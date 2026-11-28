@@ -4,6 +4,64 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: transfers and loads the loop registers left; TailDedup and local labels (#827)
+
+- Pass 2b drops an `ldax #v` whose A, X and flags are all dead (`dead-ldax`: what is left once its stores are
+  dropped), a dead `txa` / `tya` / `tza`, a transfer undoing the one before it (`tza; taz`), and a `txa` whose A
+  nothing reads after an `inx` / `dex` / `ldx` set its N / Z (`dex; txa; bne` → `dex; bne`; `redundant-transfer`).
+  The library 98 bytes smaller (`c45.lib`; `c45_stack.lib` 84).
+- TailDedup compared operands as written: two procs ending `bne @l` / `rts`, each `@l` its own proc's, were one tail,
+  so the second's loop ran the first's body. An operand naming a local label now matches only the same label.
+- Tests: `test_assembler.sh` (loop-register procs 8, 10 and 11; tails naming local labels).
+
+### A loop's byte values kept in X, Y or Z (#827)
+
+- cc45 finds each innermost natural loop with no call or inline asm (`ir::naturalLoops`, dominator-based: a rotated
+  loop's header is its test) and names its byte values in the register pool, counters first (`.loop_vars N, $30, …`),
+  tagging each block with its loop (`.loop N`). ca45's new `LoopRegs` pass (after Pass 2b), once the loop's code
+  exists, keeps each in the register the loop leaves alone and nothing reads after it: `lda b` → `txa`, `sta b` →
+  `tax`, `inc b` → `inx`, an index `ldy b` dropped when every `,y` read finds Y holding b. Loaded at the loop's entries
+  where the loop reads it (`ld<R> #v` when just set from a constant; Z by `taz`, `lda b` / `taz`, or with `pha` / `pla`
+  only when A is live), stored at the exits (once at an exit target only the loop reaches); a `tya` where A holds Y
+  already is dropped, so a rotated loop stays rotated in cc45's size trial.
+- c-bench-64: `crc8` 2.30 s → 1.84 s (−20%, 8 bytes smaller), `aes256` 43.4 s → 42.9 s (57 bytes smaller); the other
+  nine unchanged. The library 215 bytes smaller (39 objects smaller, one 8 bytes larger); on at `-Os` too.
+- `-fno-loop-registers` (ca45 `-PNoLoopRegs`), `CC45_NO_LOOP_REGS=1`, `CA45_NO_LOOP_REGS=1`.
+- ca45's dead base-page stores (Pass 1h): a table of the object's own segment indexed (`sta _buf,y`: its value an offset
+  in DATA until linked) and a load into the registers (`ldax #_tab`) no longer count as reads of the pool, so stores
+  before them are dropped too.
+- `src/bench/run_bench.py --work DIR`: a relative directory works (xemu runs in the output directory; every run timed
+  out).
+- Tests: `test_loop_regs_xemu.c` (both conventions), `test_assembler.sh` (ten procs; dead stores in an object).
+
+### A static-allocation parameter has one slot, not two (#791)
+
+- Every parameter of a static-allocation function whose vreg was in memory got, beside its `_f__param_<name>`
+  slot, a `_f__local_<n>` slot for its vreg that nothing named (every access to a parameter goes to
+  `_f__param_<name>`). No longer emitted, in either convention. The library's SAC storage (`cc45.sacsize`, summed):
+  stack convention 7,789 → 6,422 bytes (−18%; 9,426 before #790), ZP convention 6,827 → 6,476 (−5%); the examples'
+  3,952 → 3,372 and 3,424 → 3,374.
+  Test: `src/test/test_alloc_report.sh`.
+
+### Where each variable is placed, and why: `cc45 -Ralloc`, ln45 `-M` (#248); SAC slot sharing works again (#790)
+
+- `cc45 -Ralloc`: for each function, static allocation or a stack frame (and why), its convention, the frame, static
+  and base-page bytes; each parameter, local and temporary with where it is (A/X, X/Y/Z, the ZP parameter block, the
+  register pool with the IR instructions it is live over, the base-page block, a static slot and the variables
+  sharing its bytes, a frame offset) and why (address taken, volatile, an array, a loop counter, used where the
+  caller put it, kept across calls…). On stderr; with `-S` also as `; alloc:` comments. The object is the same.
+- ln45 `-M`: a **Static Allocation** section, each static-allocation function's block with the functions sharing
+  its bytes in the SAC overlay or why it has its own (`active at the same time as …`, `--no-sac-overlay`, an object
+  whose static storage stays in place); under each base-page block's line, the functions sharing its bytes. The
+  existing **Base Page** lines are unchanged.
+- **Fixed (#790)**: SAC slot sharing (#324) had shared nothing since 2026-10-21: every slot was named outside its
+  function by its base-page plan record (`cc45.zc.<slot>`, #304) and its debug record (`.dbg_var`, #202), which kept
+  it; and in the stack convention the entry thunk's argument list after `jsr __sac_args` counted as data in the
+  code, making every slot live. Programs' static blocks are smaller again (the test's `chain` 23 → 9 bytes).
+- Found: #791 (a stack-convention parameter also gets an unused `_f__local_<n>` slot).
+- Tests: `bin/test_validation alloc` (SacSlotShare and VRegAllocator on their own), `src/test/test_alloc_report.sh`
+  (the report, the same object with and without it, the map's sections, sharing happening at all).
+
 ## [v1.5.1] - 2026-11-28
 
 Fixes to v1.5.0 (wrong code), from `release/1.5.1`.

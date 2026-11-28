@@ -666,6 +666,11 @@ private:
     bool tryFusedRMW(const ir::Inst& load, const std::string& zpPair, int yOff);
     size_t currentBlockIdx_ = 0;
     std::set<size_t> loopBlocks_;   // the current function's blocks inside a loop (ir::loopBlocks)
+    // #827: the innermost loop (1..n) each block of the current function is
+    // in, for the loops whose byte values ca45 may keep in a register
+    // (.loop / .loop_vars); empty when no loop has candidates
+    std::map<size_t, int> blockLoop_;
+    void planLoopRegisters(const ir::Function& fn);
     size_t currentInstInBlock_ = 0; // index within current block's inst vector
 
     // Peek at the next instruction in the current block (or null if at end)
@@ -699,9 +704,15 @@ public:
     // cl45 (#199): the stack frame of each function that has one (bytes),
     // and no warning of its own about recursion (the linter's rule reports it)
     void setLintMode(bool on) { lintMode_ = on; }
+    // -Ralloc (#248): "; @alloc" comments after each function: where its
+    // parameters, locals and temporaries are, and why
+    void setAllocReport(bool on) { allocReport_ = on; }
     const std::map<std::string, int>& frameSizes() const { return frameSizes_; }
 private:
     bool lintMode_ = false;
+    bool allocReport_ = false;
+    int sacBlockBytes_ = 0;      // the SAC block's size as emitted (before #324's sharing)
+    void emitAllocReport(const ir::Function& fn, bool useSAC, bool fnZp);
     std::map<std::string, int> frameSizes_;
 public:
 private:
