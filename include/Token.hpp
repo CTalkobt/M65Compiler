@@ -21,6 +21,9 @@ enum class TokenType {
     UNION,
     VOLATILE,
     STATIC_ASSERT,
+    TRUE_KW,    // true (C23): (_Bool)1
+    FALSE_KW,   // false (C23): (_Bool)0
+    NULLPTR,    // nullptr (C23): a null pointer constant
     ALIGNAS,
     ALIGNOF,
     NORETURN,
@@ -170,6 +173,9 @@ struct Token {
             case TokenType::UNION: return "UNION";
             case TokenType::VOLATILE: return "VOLATILE";
             case TokenType::STATIC_ASSERT: return "STATIC_ASSERT";
+            case TokenType::TRUE_KW: return "TRUE";
+            case TokenType::FALSE_KW: return "FALSE";
+            case TokenType::NULLPTR: return "NULLPTR";
             case TokenType::ALIGNAS: return "ALIGNAS";
             case TokenType::ALIGNOF: return "ALIGNOF";
             case TokenType::NORETURN: return "NORETURN";

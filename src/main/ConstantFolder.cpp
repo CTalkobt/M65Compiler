@@ -118,7 +118,7 @@ void ConstantFolder::visit(StaticAssert& node) {
     auto* lit = dynamic_cast<IntegerLiteral*>(condition.get());
     if (lit) {
         if (litValue(*lit) == 0) {
-            throw std::runtime_error("Static assertion failed at " + std::to_string(node.line) + ":" + std::to_string(node.column) + ": " + node.message);
+            throw std::runtime_error(node.failure());
         }
     } else {
         // If it's not a literal after folding, it might not be a constant expression

@@ -3342,6 +3342,14 @@ for zmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sizeof_string_xemu.c $zname (compilation/linking failed)" "src/test-resources/test_sizeof_string_xemu.c" "build/test/test_sizeof_string_${zname}_xemu.prg" "$zflags" -- "test_sizeof_string_$zname" "build/test/test_sizeof_string_${zname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: C23 literals and keywords: binary constants, digit separators,
+# static_assert without a message, bool / true / false / nullptr (#799-#802)
+for zmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r zname zflags <<< "$zmode"
+    echo "Testing test_c23_syntax_xemu.c ($zname)..."
+    xemu_case "FAIL: test_c23_syntax_xemu.c $zname (compilation/linking failed)" "src/test-resources/test_c23_syntax_xemu.c" "build/test/test_c23_syntax_${zname}_xemu.prg" "$zflags" -- "test_c23_syntax_$zname" "build/test/test_c23_syntax_${zname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: functions returning a function pointer declared without a typedef,
 # T (*f(params))(sig): prototypes, definitions, calls through the result (#752)
 for zmode in "zp|" "stack|-fno-zpcall"; do

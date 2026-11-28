@@ -4296,6 +4296,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
             fixedConvertTo(node.initializer, node.type, 0);
         }
     }
+    if (node.initializer && node.arrayDims.empty())
+        nullptrCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
     // a near pointer initializing a pointer or far pointer: its address (#68)
     if (node.initializer && node.arrayDims.empty() && currentFunc_ && !node.isStatic &&
         !dynamic_cast<InitializerList*>(node.initializer.get()))
@@ -5501,6 +5503,12 @@ void IRBuilder::visit(Assignment& node) {
                            std::to_string(v) + " becomes " + std::to_string((uint64_t)v & ((1ull << bits) - 1)) +
                            "; declare it 'signed' (or use -fsigned-default)");
             }
+        }
+    }
+    if (node.op == "=") {
+        if (auto* lit = dynamic_cast<IntegerLiteral*>(node.expression.get()); lit && lit->isNullptr) {
+            IRTypeInfo tt = getExprTypeInfo(node.target.get());
+            if (tt.type != ir::Type::PTR) nullptrCheck(lit, tt.typeName.empty() ? "int" : tt.typeName, 0);
         }
     }
     if (farUsed_ && emitFarAssign(node)) return;
@@ -7549,6 +7557,7 @@ void IRBuilder::visit(FunctionCall& node) {
                 if (declaredName != "__fx32_mul" && declaredName != "__fx32_div")
                     fixedConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nearConvertTo(node.arguments[i], par.type, par.pointerLevel);
+                nullptrCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
                 if (par.pointerLevel) continue;
                 std::string wn = getAggregateName(par.type);
                 if (wn.rfind("struct ", 0) == 0) wn = wn.substr(7);
@@ -8767,6 +8776,7 @@ void IRBuilder::visit(ReturnStatement& node) {
     if (const FunctionDeclaration* rf = returningFunction(); rf && node.expression) {
         fixedConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nearConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
+        nullptrCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
         // a wide integer result (long long, __int128) from an integer: its
         // value converted, sign-extended for a signed one (it copied the
         // integer's bytes and the 8 that followed; ~a complemented &a)

@@ -598,6 +598,8 @@ private:
     bool emitFarArith(BinaryOperation& node);
     bool emitNearCast(CastExpression& node);
     void nearConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr);
+    // nullptr (C23, #799) converted to a type that is no pointer (nor _Bool): an error
+    void nullptrCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr = false);
     void markStaticLinkProvider();
     // GCC vectors (struct __vec_<T>_<s|u>_<n> { T e[n]; })
     std::string vecOfType(const std::string& typeName, int ptrLevel);

@@ -32,6 +32,7 @@ Running allocation report tests (cc45 -Ralloc, ln45 -M)...|bash src/test/test_al
 Running configuration tests...|bash src/test/test_config.sh
 Running function-local state tests...|bash src/test/test_function_locals.sh
 Running string escape tests...|bash src/test/test_string_escapes.sh
+Running C23 literal and keyword tests (binary, digit separators, static_assert, bool, nullptr)...|bash src/test/test_c23_syntax.sh
 Running signedness tests...|bash src/test/test_signedness.sh
 Running installed toolchain tests...|bash src/test/test_install.sh
 Running asmCvt45 tests...|bash src/test/test_asmCvt45.sh

@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / cp45: C23 literals and keywords: `0b` constants (#801), digit separators (#802), `static_assert` (#800), `bool` / `true` / `false` / `nullptr` (#799)
+
+- **`0b` / `0B` binary constants** (#801), with the integer suffixes, typed as hexadecimal ones are; a digit other
+  than 0 or 1 is an error (`invalid digit '2' in binary constant`).
+- **Digit separators** (#802): a `'` between two digits of an integer or floating constant is skipped (`1'000`,
+  `0xFF'FF`, `0b1010'0101`); one at the start or end, doubled, or next to the prefix, the radix point, the exponent
+  or a suffix is an error (`include/DigitSeparator.hpp`, shared by cc45 and cp45).
+- **cp45**: the same constants in `#if` (with the same errors); the `'` of `1'000` no longer starts a character
+  constant (pp-numbers, comment stripping, scans of macro arguments); `true` is 1 in `#if`.
+- **`static_assert`** (#800) is `_Static_assert`; the message is optional for both (the error then names the
+  condition); also among a struct's members.
+- **`bool`, `true`, `false`, `nullptr`** (#799) are keywords: `bool` is `_Bool`, `true` / `false` are `(_Bool)1` /
+  `(_Bool)0`, `nullptr` is `(void *)0`, converted to any pointer or `_Bool`, to an integer only with a cast (an error
+  otherwise: initializer, assignment, argument, return). `<stdbool.h>`'s macros name the keywords, each under
+  `#ifndef`.
+- Tests: `test_c23_syntax_xemu.c` (both conventions), `test_c23_syntax.sh` (the errors) in `make test`. Docs:
+  `cc45.md` (constants, grammar), `cp45.md`, `stdlib.md`.
+
 ### cc45: a function defined with `extern` is a definition (#832)
 
 - `extern int f(int a){…}` lost its body: the parser made every `extern` function a prototype, so no code was

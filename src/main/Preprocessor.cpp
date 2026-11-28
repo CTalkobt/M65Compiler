@@ -2,6 +2,7 @@
 #include <climits>
 #include <cstdio>
 #include "Preprocessor.hpp"
+#include "DigitSeparator.hpp"
 #include "Version.hpp"
 #include <fstream>
 #include <sstream>
@@ -162,7 +163,7 @@ bool Preprocessor::hasOpenMacroCall(const std::string& line) const {
     size_t i = 0, n = line.size();
     while (i < n) {
         char c = line[i];
-        if (c == '"' || c == '\'') {                 // a literal: skipped
+        if ((c == '"' || c == '\'') && !digitsep::continuesNumber(line, i)) {   // a literal: skipped
             char q = c;
             for (i++; i < n && line[i] != q; i++) if (line[i] == '\\') i++;
             i++;
@@ -179,7 +180,7 @@ bool Preprocessor::hasOpenMacroCall(const std::string& line) const {
         int depth = 0;
         for (; k < n; k++) {
             char d = line[k];
-            if (d == '"' || d == '\'') {
+            if ((d == '"' || d == '\'') && !digitsep::continuesNumber(line, k)) {
                 char q = d;
                 for (k++; k < n && line[k] != q; k++) if (line[k] == '\\') k++;
                 continue;
@@ -237,7 +238,9 @@ std::vector<Preprocessor::PPTok> Preprocessor::lexPP(const std::string& text) {
         } else if (std::isdigit((unsigned char)c) || (c == '.' && i + 1 < n && std::isdigit((unsigned char)text[i + 1]))) {
             // a pp-number (1.0F, 0x1fUL, 1e-5) is one token
             i++;
+            // (and C23's digit separator: 1'000, 0xD0'20 — no character constant there)
             while (i < n && (isId(text[i]) || text[i] == '.' ||
+                             (text[i] == '\'' && i + 1 < n && isId(text[i + 1])) ||
                              ((text[i] == '+' || text[i] == '-') && std::strchr("eEpP", text[i - 1]))))
                 i++;
             t.kind = 'n';
@@ -597,7 +600,7 @@ struct ExprPath {
             while (pos < s.length()) {
                 char c = s[pos];
                 if ((c == '+' || c == '-') && std::strchr("eEpP", s[pos - 1])) pos++;
-                else if (c == '\'' && pos + 1 < s.length() && std::isalnum((unsigned char)s[pos + 1])) pos++;
+                else if (c == '\'') pos++;    // (a digit separator; a misplaced one is number()'s error)
                 else if (std::isalnum((unsigned char)c) || c == '_' || c == '.') pos++;
                 else break;
             }
@@ -677,8 +680,9 @@ long Preprocessor::evaluateExpression(const std::string& expr) {
         std::string cleaned;
         ExprPath q{e};
         for (std::string t; !(t = q.nextToken()).empty(); ) {
+            // (true is 1: a keyword, C23 6.10.1)
             if ((std::isalpha((unsigned char)t[0]) || t[0] == '_') && t.find('\'') == std::string::npos)
-                t = "0";
+                t = t == "true" ? "1" : "0";
             cleaned += t + " ";
         }
         e = cleaned;
@@ -704,8 +708,11 @@ long Preprocessor::evaluateExpression(const std::string& expr) {
     std::function<Val()> parseCond;
 
     auto number = [&](const std::string& t) -> Val {
-        std::string d;
-        for (char c : t) if (c != '\'') d += c;
+        if (t.find('\'') != std::string::npos) {     // digit separators (1'000; #802)
+            std::string err = digitsep::error(t);
+            if (!err.empty()) fail(err);
+        }
+        std::string d = digitsep::strip(t);
         size_t end = d.size();
         bool u = false;
         int ls = 0;
@@ -726,6 +733,7 @@ long Preprocessor::evaluateExpression(const std::string& expr) {
         for (; i < d.size(); i++) {
             int x = std::isdigit((unsigned char)d[i]) ? d[i] - '0'
                   : std::isxdigit((unsigned char)d[i]) ? std::tolower((unsigned char)d[i]) - 'a' + 10 : 99;
+            if (x >= base && base == 2 && x < 10) fail(std::string("invalid digit '") + d[i] + "' in binary constant");
             if (x >= base) fail("invalid integer constant '" + t + "'");
             if (v > (~0ULL - x) / base) over = true;
             v = v * base + x;
@@ -899,7 +907,7 @@ static std::string stripCommentsAndStrings(const std::string& s) {
             for (i += 2; i < r.size() && !(r[i] == '*' && i + 1 < r.size() && r[i + 1] == '/'); i++)
                 if (r[i] != '\n') r[i] = ' ';
             if (i < r.size()) { r[i] = ' '; if (i + 1 < r.size()) r[++i] = ' '; }
-        } else if (r[i] == '"' || r[i] == '\'') {
+        } else if ((r[i] == '"' || r[i] == '\'') && !digitsep::continuesNumber(r, i)) {
             char q = r[i];
             for (i++; i < r.size() && r[i] != q && r[i] != '\n'; i++) {
                 if (r[i] == '\\' && i + 1 < r.size()) r[i++] = ' ';
@@ -1098,7 +1106,7 @@ bool Preprocessor::parseEmbed(const std::string& text, EmbedSpec& spec, std::str
             int depth = 0;
             for (; i < t.size(); i++) {
                 char c = t[i];
-                if (c == '"' || c == '\'') {
+                if ((c == '"' || c == '\'') && !digitsep::continuesNumber(t, i)) {
                     for (i++; i < t.size() && t[i] != c; i++) if (t[i] == '\\') i++;
                 } else if (c == '(') {
                     depth++;
@@ -1214,7 +1222,7 @@ std::string Preprocessor::stripComments(const std::string& line, bool& inBlockCo
         } else if (line[i] == '"') {
             inString = true;
             result += '"';
-        } else if (line[i] == '\'') {
+        } else if (line[i] == '\'' && !digitsep::continuesNumber(line, i)) {
             inChar = true;
             result += '\'';
         } else {
