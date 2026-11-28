@@ -4,13 +4,6 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
-### Block-scope statics of the same name in one function are separate variables (#828)
-
-- Two `static` locals of the same name in different blocks of one function (a table per `case`) were one symbol,
-  `__f__local_g`, the last initializer winning: every letter of a font drawn as the last. The second is now
-  `__f__local_g__2`, then `__3`, … (a name already taken, as by a static named `g__2`, skipped).
-- Tests: `test_block_statics_xemu.c` (both conventions).
-
 ### ca45: transfers and loads the loop registers left; TailDedup and local labels (#827)
 
 - Pass 2b drops an `ldax #v` whose A, X and flags are all dead (`dead-ldax`: what is left once its stores are
@@ -41,23 +34,6 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   out).
 - Tests: `test_loop_regs_xemu.c` (both conventions), `test_assembler.sh` (ten procs; dead stores in an object).
 
-### Division fixes: signed 16-bit `%` (#794), 32-bit division by 1 (#795); ca45 TailDedup and data (#796)
-
-- **#794**: signed 16-bit `%` (ca45 `mod.s16`, the library's `__mods16`) subtracted the high bytes before the low
-  ones, losing the borrow: the high byte of the remainder was one too high whenever the low byte borrowed
-  (`256 % 255` gave `$0101`, `-32768 % 32767` gave `$FEFF`). Now the low byte first (+4 bytes).
-- **#795**: the MEGA65's hardware divider (Goldschmidt iterations, `fast_divide.vhdl`; xemu models it bit for bit)
-  returns one less than the quotient for a divisor of 1 and a dividend over `$88000000` (every dividend checked
-  against xemu's model); other divisors give the truncated quotient. `0xFFFFFFFFUL / 1` was `0xFFFFFFFE` and `% 1` was 1; `div.32`, `mod.32`, `div.s32` and
-  `mod.s32` now take the dividend as the quotient when the divisor is 1 (a constant divisor of 1 reads the
-  dividend directly). `__divu32` +25 bytes, `__divs32` +18, `__mods32` +11, `__modu32` +6.
-- **#796**: ca45's tail deduplication compared only the instructions of two procs' tails, skipping the directives
-  among them, so tails differing only in data (`jsr enter` / `.word code_f` vs `.word code_g`: an argument list the
-  routine reads from its return address) were merged and one proc ran with the other's data. A directive that
-  places bytes (`.byte`, `.word`, `.res`, `.align`…) now ends a tail.
-- Tests: `test_divmod_sweep_xemu.c` (`/` and `%` at 16 and 32 bits, signed and unsigned, over tables of values,
-  against a shift-and-subtract division in C), `test_taildedup_data.s45` (`test_assembler.sh`).
-
 ### A static-allocation parameter has one slot, not two (#791)
 
 - Every parameter of a static-allocation function whose vreg was in memory got, beside its `_f__param_<name>`
@@ -85,6 +61,41 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Found: #791 (a stack-convention parameter also gets an unused `_f__local_<n>` slot).
 - Tests: `bin/test_validation alloc` (SacSlotShare and VRegAllocator on their own), `src/test/test_alloc_report.sh`
   (the report, the same object with and without it, the map's sections, sharing happening at all).
+
+## [v1.5.1] - 2026-11-28
+
+Fixes to v1.5.0 (wrong code), from `release/1.5.1`.
+
+### Block-scope statics of the same name in one function are separate variables (#828)
+
+- Two `static` locals of the same name in different blocks of one function (a table per `case`) were one symbol,
+  `__f__local_g`, the last initializer winning: every letter of a font drawn as the last. The second is now
+  `__f__local_g__2`, then `__3`, … (a name already taken, as by a static named `g__2`, skipped).
+- Tests: `test_block_statics_xemu.c` (both conventions).
+
+### ca45: TailDedup and local labels
+
+- TailDedup compared operands as written: two procs ending `bne @l` / `rts`, each `@l` its own proc's, were one tail,
+  so the second's loop ran the first's body. An operand naming a local label now matches only the same label, in
+  the exact and the suffix match; a tail branching to a global label is still shared (found with #827).
+- Test: `test_assembler.sh` (tails naming local labels).
+
+### Division fixes: signed 16-bit `%` (#794), 32-bit division by 1 (#795); ca45 TailDedup and data (#796)
+
+- **#794**: signed 16-bit `%` (ca45 `mod.s16`, the library's `__mods16`) subtracted the high bytes before the low
+  ones, losing the borrow: the high byte of the remainder was one too high whenever the low byte borrowed
+  (`256 % 255` gave `$0101`, `-32768 % 32767` gave `$FEFF`). Now the low byte first (+4 bytes).
+- **#795**: the MEGA65's hardware divider (Goldschmidt iterations, `fast_divide.vhdl`; xemu models it bit for bit)
+  returns one less than the quotient for a divisor of 1 and a dividend over `$88000000` (every dividend checked
+  against xemu's model); other divisors give the truncated quotient. `0xFFFFFFFFUL / 1` was `0xFFFFFFFE` and `% 1` was 1; `div.32`, `mod.32`, `div.s32` and
+  `mod.s32` now take the dividend as the quotient when the divisor is 1 (a constant divisor of 1 reads the
+  dividend directly). `__divu32` +25 bytes, `__divs32` +18, `__mods32` +11, `__modu32` +6.
+- **#796**: ca45's tail deduplication compared only the instructions of two procs' tails, skipping the directives
+  among them, so tails differing only in data (`jsr enter` / `.word code_f` vs `.word code_g`: an argument list the
+  routine reads from its return address) were merged and one proc ran with the other's data. A directive that
+  places bytes (`.byte`, `.word`, `.res`, `.align`…) now ends a tail.
+- Tests: `test_divmod_sweep_xemu.c` (`/` and `%` at 16 and 32 bits, signed and unsigned, over tables of values,
+  against a shift-and-subtract division in C), `test_taildedup_data.s45` (`test_assembler.sh`).
 
 ## [v1.5.0] - 2026-11-24
 
