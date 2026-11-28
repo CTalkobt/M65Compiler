@@ -1097,6 +1097,57 @@ else
     failed=$((failed + 1))
 fi
 
+# Tails naming local labels (found with #827): two procs ending dex / bne @l / rts,
+# each @l its own proc's: not one tail (the second's loop would run the
+# first's body); the same tail with a global label still shared
+cat > build/test_tail_local.s45 << 'END'
+    .segment "code"
+    .global _t1, _t2, _t3, _t4
+proc _t1
+    ldx #4
+@l: sta $0400,x
+    lda #1
+    dex
+    bne @l
+    rts
+endproc
+proc _t2
+    ldx #4
+@l: sta $0500,x
+    lda #1
+    dex
+    bne @l
+    rts
+endproc
+proc _t3
+    lda #3
+    sta $0600
+    lda $41
+    adc #9
+    bne _shared
+    sta $33
+    rts
+endproc
+proc _t4
+    lda $41
+    adc #9
+    bne _shared
+    sta $33
+    rts
+endproc
+_shared:
+    rts
+END
+D=$($AS -c -O2 build/test_tail_local.s45 -o build/test_tail_local.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_tail_local.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+T2=$(awk 'index($0,"<_t2>:"){on=1;next} /^[0-9a-f]+ </{on=0} on' <<< "$D")
+if [ -n "$D" ] && grep -q '^bne' <<< "$T2" && grep -q '^jmp' <<< "$D"; then
+    echo "SUCCESS: tails naming a proc's local labels kept apart, a global one's shared (found with #827)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: tails with local labels (found with #827): $(tr '\n' ';' <<< "$D")"
+    failed=$((failed + 1))
+fi
+
 # Register knowledge at a merge (#350): a ?: result stored on both paths is
 # in A / X at the label (no reload); a byte stored from a register holding a
 # constant, loaded into another register holding the same one, is a

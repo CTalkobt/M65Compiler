@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: TailDedup and local labels
+
+- TailDedup compared operands as written: two procs ending `bne @l` / `rts`, each `@l` its own proc's, were one tail,
+  so the second's loop ran the first's body. An operand naming a local label now matches only the same label, in
+  the exact and the suffix match; a tail branching to a global label is still shared (found with #827).
+- Test: `test_assembler.sh` (tails naming local labels).
+
 ### Division fixes: signed 16-bit `%` (#794), 32-bit division by 1 (#795); ca45 TailDedup and data (#796)
 
 - **#794**: signed 16-bit `%` (ca45 `mod.s16`, the library's `__mods16`) subtracted the high bytes before the low

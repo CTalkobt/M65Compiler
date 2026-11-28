@@ -2911,6 +2911,26 @@ bool AssemblerOptimizer::optimizeInternal(
                         return "";
                 }
             };
+            // a label an operand names, as the label is kept (a local one,
+            // @b or one in a proc, has its scope: two procs' bne @b branch
+            // to different code, #827 found a tail merged across them)
+            std::set<std::string> labelNames;
+            for (const auto& t : parser->statements)
+                if (!t->deleted && !t->label.empty()) labelNames.insert(t->label);
+            auto labelOf = [&](size_t k) -> std::string {
+                const auto* s = parser->statements[k].get();
+                std::string op = s->instr.operand;
+                size_t c = op.find(',');                              // bbr0 $12, @x
+                if (c != std::string::npos && s->instr.mode == AddressingMode::BASE_PAGE_RELATIVE) op = op.substr(c + 1);
+                op.erase(0, op.find_first_not_of(" \t"));
+                op.erase(op.find_last_not_of(" \t") + 1);
+                if (op.empty()) return "";
+                for (const std::string& l : {s->scopePrefix + op, s->localLabelScope + ":" + op})
+                    if (l != op && labelNames.count(l)) return "=" + l;
+                // (an expression with a local label in it: only its own scope's tails match)
+                if (op.find('@') != std::string::npos) return "=" + s->localLabelScope + ":" + s->scopePrefix;
+                return "";
+            };
 
         // Find all procedure end points and extract tail sequences
         if (parser->optFlags.tailDedup) {
@@ -2998,7 +3018,8 @@ bool AssemblerOptimizer::optimizeInternal(
                 auto* instr = parser->statements[idx].get();
                 std::string m = instr->instr.mnemonic;
                 std::transform(m.begin(), m.end(), m.begin(), ::toupper);
-                sig += m + "|" + std::to_string((int)instr->instr.mode) + "|" + instr->instr.operand + ownBasePage(idx) + "|";
+                sig += m + "|" + std::to_string((int)instr->instr.mode) + "|" + instr->instr.operand + ownBasePage(idx) +
+                       labelOf(idx) + "|";
                 tailSize += instr->size;
             }
 
@@ -3111,7 +3132,8 @@ bool AssemblerOptimizer::optimizeInternal(
                         if (shortInstr->instr.mnemonic != longInstr->instr.mnemonic ||
                             shortInstr->instr.mode != longInstr->instr.mode ||
                             shortInstr->instr.operand != longInstr->instr.operand ||
-                            ownBasePage(shortTail[k]) != ownBasePage(longTail[longTail.size() - shortTail.size() + k])) {
+                            ownBasePage(shortTail[k]) != ownBasePage(longTail[longTail.size() - shortTail.size() + k]) ||
+                            labelOf(shortTail[k]) != labelOf(longTail[longTail.size() - shortTail.size() + k])) {
                             isSuffix = false;
                             break;
                         }
