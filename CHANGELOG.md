@@ -4,6 +4,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+## [v1.5.1] - 2026-11-28
+
+Fixes to v1.5.0 (wrong code), from `release/1.5.1`.
+
 ### Block-scope statics of the same name in one function are separate variables (#828)
 
 - Two `static` locals of the same name in different blocks of one function (a table per `case`) were one symbol,

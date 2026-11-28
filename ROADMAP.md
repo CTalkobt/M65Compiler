@@ -6,7 +6,7 @@
 > — [all milestones](https://github.com/CTalkobt/M65Compiler/milestones). What each release
 > contains is CHANGELOG.md. Every item below that was still open has an issue, named where it is.
 
-**Current Status:** v1.5.0 released (2026-11-24)
+**Current Status:** v1.5.1 released (2026-11-28), fixes to v1.5.0
 **Last Updated:** 2026-11-24
 **Maintainer:** Craig Taylor (CTalkobt)
 
