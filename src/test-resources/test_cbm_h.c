@@ -39,7 +39,7 @@ void test_all_parameterized(void) {
     cbm_chrout('A');
     cbm_setlfs(1, 8, 15);
     cbm_setnam("TEST", 4);
-    cbm_close(1);
+    cbm_k_close(1);
     cbm_chkin(1);
     cbm_chkout(1);
     cbm_gotoxy(0, 0);
@@ -55,7 +55,7 @@ void test_no_arg(void) {
     cbm_getin();
     cbm_chrin();
     cbm_readst();
-    cbm_open();
+    cbm_k_open();
     cbm_clrchn();
     cbm_clall();
     cbm_stop();

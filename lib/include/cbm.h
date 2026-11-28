@@ -104,13 +104,10 @@ static __forceinline __regparm int cbm_load_far(char *name, char len, char devic
     return err;
 }
 
-/* Open a logical file (call cbm_setlfs and cbm_setnam first)
- * Returns 0 on success, 1 on error (carry set)
+/* OPEN and CLOSE of a logical file are cbm_k_open() / cbm_k_close(fd) below
+ * (#806): cbm_open / cbm_close are <stdio.h>'s, cc65's file functions
+ * (device, name, type), so the two headers can be included together.
  */
-static __forceinline int cbm_open(void) { return __jsr(KERNAL_OPEN).Carry; }
-
-/* Close a logical file */
-static __forceinline __regparm void cbm_close(char lfn) { __jsr(KERNAL_CLOSE, .A = lfn); }
 
 /* Set input channel. Returns 0 on success, 1 on error. */
 static __forceinline __regparm int cbm_chkin(char lfn) { return __jsr(KERNAL_CHKIN, .X = lfn).Carry; }

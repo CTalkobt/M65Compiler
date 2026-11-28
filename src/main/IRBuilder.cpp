@@ -1612,6 +1612,92 @@ void IRBuilder::checkGlobalRedeclarations(TranslationUnit& node) {
     }
 }
 
+// File-scope declarations of one function must agree, and it has one body
+// (C99 6.7p4, 6.9p3, #806): the return type, the parameter list's length,
+// `...`, and each parameter's type (base type, pointer level, the pointee's
+// const, a function pointer). A declaration without a parameter list (f(),
+// a K&R definition) agrees with any. The body of an extern (inline) function
+// is not its definition (gnu89: the plain one that follows is). Struct
+// methods (overloaded operators) and nested functions are not checked. Two
+// definitions used to reach ca45 as duplicate labels.
+void IRBuilder::checkFunctionRedeclarations(TranslationUnit& node) {
+    auto integer = [](const std::string& t) {
+        return t == "char" || t == "short" || t == "int" || t == "long";
+    };
+    auto paramText = [&](const Parameter& p) {
+        if (p.isFunctionPointer) return p.type + " (*)(...)";
+        std::string t = (p.pointerLevel && p.isConst ? "const " : "") +
+                        std::string(integer(p.type) ? (p.isSigned ? "signed " : "unsigned ") : "") + p.type;
+        if (p.pointerLevel) t += " " + std::string(p.pointerLevel, '*');
+        return t;
+    };
+    auto funcText = [&](const FunctionDeclaration* f) {
+        std::string t = std::string(integer(f->returnType) ? (f->isSigned ? "signed " : "unsigned ") : "") +
+                        f->returnType;
+        if (f->returnPointerLevel) t += " " + std::string(f->returnPointerLevel, '*');
+        t += " (";
+        if (f->hasParamTypes) {
+            for (size_t i = 0; i < f->parameters.size(); ++i)
+                t += (i ? ", " : "") + paramText(f->parameters[i]);
+            if (f->isVariadic) t += f->parameters.empty() ? "..." : ", ...";
+            else if (f->parameters.empty()) t += "void";
+        }
+        return t + ")";
+    };
+    auto sameParam = [&](const Parameter& a, const Parameter& b) {
+        if (a.isFunctionPointer || b.isFunctionPointer) return a.isFunctionPointer == b.isFunctionPointer;
+        return a.type == b.type && a.pointerLevel == b.pointerLevel &&
+               (!integer(a.type) || a.isSigned == b.isSigned) &&
+               (!a.pointerLevel || a.isConst == b.isConst);
+    };
+    auto sameType = [&](const FunctionDeclaration* a, const FunctionDeclaration* b) {
+        if (a->returnType != b->returnType || a->returnPointerLevel != b->returnPointerLevel ||
+            (integer(a->returnType) && a->isSigned != b->isSigned))
+            return false;
+        if (!a->hasParamTypes || !b->hasParamTypes) return true;
+        if (a->isVariadic != b->isVariadic || a->parameters.size() != b->parameters.size()) return false;
+        for (size_t i = 0; i < a->parameters.size(); ++i)
+            if (!sameParam(a->parameters[i], b->parameters[i])) return false;
+        return true;
+    };
+    // where the earlier one is: its line, with its file when another (a header)
+    auto at = [](const FunctionDeclaration* p, const FunctionDeclaration* f) {
+        return (p->sourceFile != f->sourceFile && !p->sourceFile.empty() ? p->sourceFile + ":" : std::string("line ")) +
+               std::to_string(p->line);
+    };
+    std::map<std::string, FunctionDeclaration*> first;    // the first with a parameter list, else the first
+    std::map<std::string, FunctionDeclaration*> defined;  // its definition
+    for (auto& d : node.topLevelDecls) {
+        auto* f = dynamic_cast<FunctionDeclaration*>(d.get());
+        if (!f || f->isMethod || f->parentFunc) continue;
+        bool isDefinition = f->body && !f->isPrototype;
+        auto it = first.find(f->name);
+        if (it == first.end()) {
+            first[f->name] = f;
+            if (isDefinition) defined[f->name] = f;
+            continue;
+        }
+        const FunctionDeclaration* p = it->second;
+        // (the types first: two definitions of different types conflict)
+        if (!sameType(p, f)) {
+            errors_.push_back(formatDiagnostic(f->sourceFile, f->line, f->column, Severity::Error,
+                "conflicting types for '" + f->name + "': '" + funcText(f) + "', was '" + funcText(p) +
+                "' (previous declaration at " + at(p, f) + ")"));
+            continue;
+        }
+        if (isDefinition) {
+            auto dt = defined.find(f->name);
+            if (dt != defined.end()) {
+                errors_.push_back(formatDiagnostic(f->sourceFile, f->line, f->column, Severity::Error,
+                    "redefinition of '" + f->name + "' (previous definition at " + at(dt->second, f) + ")"));
+                continue;
+            }
+            defined[f->name] = f;
+        }
+        if (!p->hasParamTypes && f->hasParamTypes) it->second = f;
+    }
+}
+
 // #pragma cc45 optimize(off) / optimize(on) (".optimize off" / "on"): at file
 // scope for the functions that follow, in a body for that function. Found
 // before the functions are built: a call made before its callee's definition
@@ -1682,6 +1768,7 @@ void IRBuilder::visit(TranslationUnit& node) {
             for (auto& g : cs->statements) clash(dynamic_cast<VariableDeclaration*>(g.get()));
     }
     checkGlobalRedeclarations(node);
+    checkFunctionRedeclarations(node);
     declareBuiltinPrototypes();
     // Now visit all declarations
     for (auto& decl : node.topLevelDecls) {

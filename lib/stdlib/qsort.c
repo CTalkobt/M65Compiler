@@ -17,12 +17,12 @@ int __sort_cmp(const void *a, const void *b) {
 __fastcall__ void __qsort_core(void *base, int nmemb, int size);
 __fastcall__ void *__bsearch_core(const void *key, const void *base, int nmemb, int size);
 
-void qsort(void *base, int nmemb, int size, int (*cmpfunc)()) {
+void qsort(void *base, size_t nmemb, size_t size, int (*cmpfunc)()) {
     __sort_fn = cmpfunc;
     __qsort_core(base, nmemb, size);
 }
 
-void *bsearch(const void *key, const void *base, int nmemb, int size, int (*cmpfunc)()) {
+void *bsearch(const void *key, const void *base, size_t nmemb, size_t size, int (*cmpfunc)()) {
     __sort_fn = cmpfunc;
     return __bsearch_core(key, base, nmemb, size);
 }

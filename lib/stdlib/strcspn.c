@@ -1,6 +1,8 @@
 /* strcspn.c — Length of initial segment not matching reject characters */
 
-int strcspn(const char *s, const char *reject) {
+#include <stddef.h>
+
+size_t strcspn(const char *s, const char *reject) {
     int count = 0;
     const char *r;
     while (*s) {

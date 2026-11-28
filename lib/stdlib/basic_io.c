@@ -226,7 +226,7 @@ static void trans(const unsigned char *t, unsigned char count) {
     cbm_setlfs(dosla, dosfa, dossa);
     cbm_clrchn();
     cbm_setbnk(0, 0);
-    cbm_open();
+    __jsr(KERNAL_OPEN);
     __jsr(0xFFC3, .A = dosla, .Carry = 1);
 }
 
@@ -418,7 +418,7 @@ void _bas_dos28(void) {   /* _bas_m 28 */
         cbm_setbnk(0, 0);
         cbm_clrchn();
         cbm_setlfs(0, dosfa, 0x6F);
-        cbm_open();
+        __jsr(KERNAL_OPEN);
         __jsr(0xFFC3, .A = 0, .Carry = 1);
         dosfa = nu;
         KFA = nu;
@@ -436,7 +436,7 @@ void _bas_dos29(void) {   /* _bas_m 29 */
     cbm_setbnk(0, 0);
     cbm_clrchn();
     cbm_setlfs(0, dosfa, 0x6F);
-    cbm_open();
+    __jsr(KERNAL_OPEN);
     __jsr(0xFFC3, .A = 0, .Carry = 1);
     ds[0] = 0;
 }
@@ -851,7 +851,7 @@ static void dsread(void) {
     if (u < 8) u = unitfa ? unitfa : DEFDRV;
     cbm_setlfs(0, u, 0x6F);
     cbm_setnam(0, 0);
-    cbm_open();
+    __jsr(KERNAL_OPEN);
     if (__jsr(0xFFC6, .X = 0, .A -> e).Carry) {
         cbm_clrchn();
         __jsr(0xFFC3, .A = 0, .Carry = 1);

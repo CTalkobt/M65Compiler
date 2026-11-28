@@ -152,13 +152,18 @@ int wherey(void) {
  * TEXT ATTRIBUTES
  * ============================================================================ */
 
-void textcolor(int color) {
+/* (as <conio.h> declares them: the old colour returned, #806) */
+unsigned char textcolor(unsigned char color) {
+    unsigned char old = cur_color;
     cur_color = (unsigned char)(color & 0x0F);
+    return old;
 }
 
 /* Text mode has no per-character background: the screen's ($D021) */
-void textbackground(int color) {
+unsigned char textbackground(int color) {
+    unsigned char old = VIC(0x21) & 0x0F;
     VIC(0x21) = (unsigned char)(color & 0x0F);
+    return old;
 }
 
 /* Reversed characters from now on (1) or not (0); returns the old setting */

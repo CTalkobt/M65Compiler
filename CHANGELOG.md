@@ -4,6 +4,31 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: conflicting function declarations and redefinitions are errors (#806)
+
+- Two definitions of one function (`int f(int a){…}` then `int f(char *s){…}`) were not caught: cc45 warned about
+  an unused parameter and ca45 then failed on duplicate labels (`_f__ar`, `_f:_f__sac`). Now cc45 reports an error at
+  the later one, naming the earlier one's line, as #287 does for objects:
+  - `conflicting types for 'f': '…', was '…'`: a file-scope declaration or definition whose return type, number of
+    parameters, `...`, or a parameter's type (base type, signedness, pointer level, the pointee's `const`, a function
+    pointer) differs from an earlier one;
+  - `redefinition of 'f'`: a second body of the same type.
+- Still accepted: a declaration without a parameter list (`int f();`, a K&R definition) beside a prototype, `int a[]`
+  for `int *a`, and gnu89's `extern inline` body followed by the definition. Struct methods (overloaded operators)
+  and nested functions are not checked. An earlier declaration in another file (a header) is named by file and line.
+- The library's headers now give the standard functions C's types, which programs declaring them themselves (the GCC
+  torture tests) conflicted with under `-fsigned-default`, where a plain `int` is signed: `size_t` for the lengths
+  and counts of `strlen`, `strnlen`, `strspn`, `strcspn`, `strncpy`, `strncmp`, `strncat`, `memcpy`, `memmove`,
+  `memset`, `memcmp`, `memchr` (`<string.h>`, which now includes `<stddef.h>`), `qsort`, `bsearch` (`<stdlib.h>`),
+  `snprintf`, `vsnprintf` (`<stdio.h>`), and the library's definitions to match. In cc45's default mode nothing
+  changes (a plain `int` is unsigned); the library is built signed, so `memchr`, `strnlen` and `vsnprintf` now take
+  a count or size of 32768 or more as one (they returned at once, as for a negative one).
+- **`<cbm.h>`'s `static` `cbm_open(void)` and `cbm_close(char)` are removed**: their types conflict with `<stdio.h>`'s
+  `cbm_open(device, filename, type)` / `cbm_close(fd)`, so a file including both headers (documented as "the
+  `cbm.h` versions win") is now an error. The KERNAL's OPEN and CLOSE are `cbm_k_open()` (0, or the KERNAL's status)
+  and `cbm_k_close(lfn)`; the two headers can be included together. Code calling `cbm_open()` / `cbm_close(lfn)`
+  from `<cbm.h>` changes to those.
+
 ### ca45: transfers and loads the loop registers left; TailDedup and local labels (#827)
 
 - Pass 2b drops an `ldax #v` whose A, X and flags are all dead (`dead-ldax`: what is left once its stores are

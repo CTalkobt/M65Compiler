@@ -55,14 +55,14 @@ Test: `src/test-resources/test_cbm_xemu.c` (the wrappers at run time).
 | `cbm_load` | `unsigned int cbm_load(const char *name, unsigned char device, void *data)` | cc65's (library, `stdlib_asm/cbm_kernal.s45`): file `name` loaded from `device` to `data` (secondary address 0), or to the address in the file for `NULL` (1); the bytes loaded (for `NULL` the end address, as cc65's), 0 on an error with `_oserror` set. (The earlier `cbm_load(addr)` of this header is `cbm_k_load(0, addr)` now: its end address, or `addr` on an error) |
 | `cbm_save` | `unsigned char cbm_save(const char *name, unsigned char device, const void *data, unsigned int size)` | cc65's (library): `size` bytes at `data` saved as `name`; 0, or the KERNAL's error (also in `_oserror`) |
 | `cbm_load_far` | `int cbm_load_far(char *name, char len, char device, unsigned long lin)` | LOAD file `name` (`len` characters, in bank 0) from `device` to the linear address `lin` in chip RAM (banks 0-5), its two-byte header skipped: `cbm_setbnk`, `cbm_setnam`, `cbm_setlfs` with secondary address 0 and LOAD (`$FFD5`), then the banks back to 0. Returns 0 on success, 1 on error. `examples/c/glamlambs` loads its music into bank 5 and its salon's picture into banks 4 and 5 with it |
-| `cbm_open` | `int cbm_open(void)` | Open the logical file set up by `cbm_setlfs`/`cbm_setnam` (KERNAL `$FFC0`). Returns 0 on success, 1 on error |
-| `cbm_close` | `void cbm_close(char lfn)` | Close a logical file (KERNAL `$FFC3`) |
+| `cbm_k_open` | `unsigned char cbm_k_open(void)` | Open the logical file set up by `cbm_setlfs`/`cbm_setnam` (KERNAL `$FFC0`; library, `stdlib/stdio_kernal.c`). Returns 0 on success, else the KERNAL's status (`READST`), 1 when that is 0 |
+| `cbm_k_close` | `unsigned char cbm_k_close(unsigned char lfn)` | Close a logical file (KERNAL `$FFC3`; library). Returns 0 |
 | `cbm_chkin` | `int cbm_chkin(char lfn)` | Set input channel. Returns 0 on success, 1 on error (KERNAL `$FFC6`) |
 | `cbm_chkout` | `int cbm_chkout(char lfn)` | Set output channel. Returns 0 on success, 1 on error (KERNAL `$FFC9`) |
 | `cbm_clrchn` | `void cbm_clrchn(void)` | Restore default I/O channels (KERNAL `$FFCC`) |
 | `cbm_clall` | `void cbm_clall(void)` | Close all open files (KERNAL `$FFE7`) |
 
-`stdio.h` declares a different, library-implemented `cbm_open(device, filename, type)` and `cbm_close(fd)` (cc65 style, see [stdlib.md](stdlib.md#cbm-file-api)). Do not include both headers in one source file if you need the `stdio.h` versions: the `static` definitions in `cbm.h` take over without a diagnostic.
+`cbm_open(device, filename, type)` and `cbm_close(fd)` are `stdio.h`'s, library functions in cc65's style (see [stdlib.md](stdlib.md#cbm-file-api)). `cbm.h` once had `static` `cbm_open(void)` / `cbm_close(char)` for the KERNAL's OPEN and CLOSE; with both headers in one file those took over without a diagnostic, and since #806 their conflicting types are an error, so they were removed: call `cbm_k_open()` / `cbm_k_close(lfn)` instead. The two headers can be included together.
 
 ### File I/O Example
 
@@ -76,7 +76,7 @@ void read_file(void) {
     // Open file "DATA" on device 8, secondary address 0
     cbm_setlfs(1, DEV_DISK_8, 0);
     cbm_setnam("data", 4);
-    if (cbm_open()) return;      // error
+    if (cbm_k_open()) return;    // error
 
     cbm_chkin(1);                 // set as input channel
 
@@ -87,7 +87,7 @@ void read_file(void) {
     } while (st == 0);
 
     cbm_clrchn();
-    cbm_close(1);
+    cbm_k_close(1);
 }
 ```
 

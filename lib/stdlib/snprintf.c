@@ -1,6 +1,6 @@
 /* snprintf.c — Size-limited formatted string output
  *
- * int snprintf(char *buf, int size, char *fmt, ...);
+ * int snprintf(char *buf, size_t size, char *fmt, ...);
  *
  * Like sprintf but writes at most size-1 characters, always NUL-terminates
  * (when size > 0). Returns the number of characters that would have been
@@ -8,10 +8,11 @@
  */
 
 #include <stdarg.h>
+#include <stddef.h>
 
-int vsnprintf(char *buf, int size, char *fmt, va_list ap);
+int vsnprintf(char *buf, size_t size, char *fmt, va_list ap);
 
-int snprintf(char *buf, int size, char *fmt, ...) {
+int snprintf(char *buf, size_t size, char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     int len = vsnprintf(buf, size, fmt, ap);

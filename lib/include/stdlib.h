@@ -100,6 +100,6 @@ __fastcall__ void _randomize(void);
 __fastcall__ void _swap(void *p, void *q, size_t size);
 
 /* Sorting and searching */
-void qsort(void *base, int nmemb, int size, int (*cmpfunc)());
-void *bsearch(const void *key, const void *base, int nmemb, int size,
+void qsort(void *base, size_t nmemb, size_t size, int (*cmpfunc)());
+void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (*cmpfunc)());

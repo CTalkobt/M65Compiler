@@ -1,6 +1,8 @@
 /* memchr.c — Find byte in memory for cc45 / MEGA65 */
 
-void *memchr(const void *s, int c, int n) {
+#include <stddef.h>
+
+void *memchr(const void *s, int c, size_t n) {
     const char *p = (const char *)s;
     char uc = (char)c;
     int i;
