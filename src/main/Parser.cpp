@@ -665,8 +665,11 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                 decl->isFar = decl->isFar || isFarSpec;
                 decl->isRegparm = isRegparm;
                 decl->isInline = isInlineFunc;
+                // extern without a body, or gnu89's extern inline (its body only for
+                // inlining; the plain definition is the function), is no definition;
+                // extern with a body is an ordinary one (C11 6.9.1)
+                if (isExtern && (!decl->body || isInlineFunc)) decl->isPrototype = true;  // (#832)
                 decl->isStatic = isStatic;
-                if (isExtern) decl->isPrototype = true;
                 flushPending(*unit);
                 unit->topLevelDecls.push_back(std::move(decl));
             }
@@ -687,9 +690,8 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                     decl->isFar = decl->isFar || isFarSpec;
                     decl->isRegparm = isRegparm;
                     decl->isInline = isInlineFunc;
+                    if (isExtern && (!decl->body || isInlineFunc)) decl->isPrototype = true;  // (#832)
                     decl->isStatic = isStatic;
-                    // extern functions are always prototypes (no body)
-                    if (isExtern) decl->isPrototype = true;
                     flushPending(*unit);
                     unit->topLevelDecls.push_back(std::move(decl));
                 } else {
@@ -736,6 +738,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                 decl->isFar = decl->isFar || isFarSpec;
                     decl->isRegparm = isRegparm;
                     decl->isInline = isInlineFunc;
+                    if (isExtern && (!decl->body || isInlineFunc)) decl->isPrototype = true;  // (#832)
                 flushPending(*unit);
                 unit->topLevelDecls.push_back(std::move(decl));
             }
@@ -772,6 +775,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                     if (isUnsig) decl->isSigned = false;
                     decl->isStatic = isStatic;
                     decl->isInline = isInlineFunc;
+                    if (isExtern && (!decl->body || isInlineFunc)) decl->isPrototype = true;  // (#832)
                     flushPending(*unit);
                     unit->topLevelDecls.push_back(std::move(decl));
                     continue;
@@ -806,6 +810,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
             decl->isFar = decl->isFar || isFarSpec;
             decl->isRegparm = isRegparm;
             decl->isInline = isInlineFunc;
+            if (isExtern && (!decl->body || isInlineFunc)) decl->isPrototype = true;  // (#832)
             decl->isStatic = isStatic;
             flushPending(*unit);
             unit->topLevelDecls.push_back(std::unique_ptr<Statement>(std::move(decl)));

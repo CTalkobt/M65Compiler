@@ -1067,6 +1067,54 @@ else
     failed=$((failed + 1))
 fi
 
+# File-scope declarations of a function must agree and it has one body
+# (Issue #806): the issue's two definitions are a cc45 error at the second
+# (not duplicate labels from ca45), and so are a different return type,
+# parameter, parameter count or `...`, and a second body of the same type;
+# f() then a prototype, a[] and *a, a K&R definition and extern inline
+# followed by the definition are not
+fr_ok=1
+printf 'int f(int a){return a;}\nint f(char *s){return 0;}\nint main(void){return f(1);}\n' > build/test/fredecl.c
+fr_out=$($CC -c build/test/fredecl.c -o build/test/fredecl.o45 2>&1) && fr_ok=0
+echo "$fr_out" | grep -q "fredecl.c:2:1: error: conflicting types for 'f'.*previous declaration at line 1" || fr_ok=0
+echo "$fr_out" | grep -q "Assembler failed" && fr_ok=0
+for src in 'int g(int a){return a;}\nint g(int a){return a+1;}' 'char *s(const char *x);\nchar *s(char *x){return x;}' \
+           'int v(int, ...);\nint v(int n){return n;}' 'signed int r(void);\nunsigned int r(void){return 1;}' \
+           'int n(int a);\nint n(int a, int b){return a+b;}' 'int q(int a);\nlong q(int a);'; do
+    printf "$src\n" > build/test/fredecl.c
+    $CC -c build/test/fredecl.c -o build/test/fredecl.o45 >/dev/null 2>&1 && fr_ok=0
+done
+for src in 'int h();\nint h(int a, int b);\nint h(int a, int b){return a+b;}' 'int k(int a[]);\nint k(int *a){return a[0];}' \
+           'int v(int, ...);\nint v(int n, ...){return n;}' 'int kr(a) int a; {return a;}\nint kr(int a);' \
+           'extern inline int ei(int a){return a;}\nint ei(int a){return a+1;}' \
+           'const char *s(const char *x);\nconst char *s(const char *x){return x;}'; do
+    printf "$src\n" > build/test/fredecl.c
+    $CC -c build/test/fredecl.c -o build/test/fredecl.o45 >/dev/null 2>&1 || fr_ok=0
+done
+if [ $fr_ok -eq 1 ]; then
+    echo "SUCCESS: conflicting function declarations and redefinitions are errors"
+else
+    echo "FAIL: conflicting function declarations and redefinitions are errors"
+    failed=$((failed + 1))
+fi
+
+# A function defined with extern is a definition (Issue #832): its body was
+# dropped (no _g in the object, undefined at link); extern inline followed by
+# the plain definition stays gnu89's (the plain one exported)
+ed_ok=1
+printf 'extern int g(int a){return a+1;}\nextern inline int h(int a){return a;}\nint h(int a){return a+2;}\nint main(void){return g(1)+h(1);}\n' > build/test/externdef.c
+$CC -c build/test/externdef.c -o build/test/externdef.o45 >/dev/null 2>&1 || ed_ok=0
+./bin/nm45 build/test/externdef.o45 2>/dev/null | grep -q " T _g$" || ed_ok=0
+./bin/nm45 build/test/externdef.o45 2>/dev/null | grep -q " T _h$" || ed_ok=0
+$CC -S build/test/externdef.c -o build/test/externdef.s45 >/dev/null 2>&1 && grep -q "adc #2" build/test/externdef.s45 || ed_ok=0
+$CC build/test/externdef.c -o build/test/externdef.prg >/dev/null 2>&1 || ed_ok=0
+if [ $ed_ok -eq 1 ]; then
+    echo "SUCCESS: a function defined with extern is a definition (#832)"
+else
+    echo "FAIL: a function defined with extern is a definition (#832)"
+    failed=$((failed + 1))
+fi
+
 # The constants of byte operations are bytes (Issue #288): p & ~0x80 on an
 # unsigned char is and #127, with no "8-bit operand overflow" from ca45
 printf 'unsigned char r;\nvoid f(unsigned char p) { r = p & ~0x80; r = p - 300; }\n' > build/test/byteimm.c

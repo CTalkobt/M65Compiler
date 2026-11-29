@@ -11,8 +11,7 @@
 
 #include <string.h>
 
-/* Standard memcpy from asm for fallback and small blocks */
-__fastcall__ void *memcpy(void *dest, const void *src, int n);
+/* (memcpy, the assembly one for the fallback and small blocks: <string.h>) */
 
 /* Fast unrolled copy for 4-byte aligned blocks (common case) */
 static inline void *memcpy_aligned_4(char *dest, const char *src, signed int n)

@@ -1,6 +1,8 @@
 /* strnlen.c — Length-limited string length */
 
-int strnlen(const char *s, int maxlen) {
+#include <stddef.h>
+
+size_t strnlen(const char *s, size_t maxlen) {
     int len = 0;
     while (len < maxlen && s[len]) {
         len++;

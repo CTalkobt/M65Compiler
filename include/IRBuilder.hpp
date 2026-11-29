@@ -154,6 +154,7 @@ public:
     void visit(TranslationUnit& node) override;
     void scanNoOptimize(TranslationUnit& node);
     void checkGlobalRedeclarations(TranslationUnit& node);
+    void checkFunctionRedeclarations(TranslationUnit& node);
 
     void emitConditionBranches(Expression* cond, const std::string& trueLabel,
                                const std::string& falseLabel, ir::SourceLoc sl);

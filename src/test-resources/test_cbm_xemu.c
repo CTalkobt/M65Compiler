@@ -35,11 +35,11 @@ int main(void) {
     cbm_gotoxy(10, 4);
     cbm_setlfs(1, 3, 0);
     cbm_setnam("", 0);
-    if (cbm_open() != 0) ok = 0;
+    if (cbm_k_open() != 0) ok = 0;
     if (cbm_chkout(1) != 0) ok = 0;
     cbm_chrout('z');
     cbm_clrchn();
-    cbm_close(1);
+    cbm_k_close(1);
     OUT[4] = ok && SCREEN[4 * 80 + 10] == 26;
 
     {

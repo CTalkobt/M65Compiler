@@ -1,6 +1,8 @@
 /* strspn.c — Length of initial segment matching accept characters */
 
-int strspn(const char *s, const char *accept) {
+#include <stddef.h>
+
+size_t strspn(const char *s, const char *accept) {
     int count = 0;
     const char *a;
     int found;

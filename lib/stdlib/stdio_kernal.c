@@ -25,7 +25,7 @@ unsigned char cbm_k_setlfs(unsigned char fd, unsigned char device, unsigned char
 
 /* 0 on success, else the I/O status (or 1 when OPEN reported an error) */
 unsigned char cbm_k_open(void) {
-    if (cbm_open()) {
+    if (__jsr(KERNAL_OPEN).Carry) {
         unsigned char st = (unsigned char)cbm_readst();
         return st ? st : 1;
     }
@@ -33,7 +33,7 @@ unsigned char cbm_k_open(void) {
 }
 
 unsigned char cbm_k_close(unsigned char fd) {
-    cbm_close(fd);
+    __jsr(KERNAL_CLOSE, .A = fd);
     return 0;
 }
 

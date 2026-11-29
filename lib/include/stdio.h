@@ -20,12 +20,12 @@ __fastcall__ int puts(char *s);
  * printf("text") -- no %, result unused -- as putstr("text") */
 __fastcall__ int putstr(const char *s);
 int sprintf(char *restrict buf, char *restrict fmt, ...);
-int snprintf(char *restrict buf, int size, char *restrict fmt, ...);
+int snprintf(char *restrict buf, size_t size, char *restrict fmt, ...);
 int printf(char *restrict fmt, ...);
 int sscanf(const char *restrict str, const char *restrict fmt, ...);
 int vsscanf(const char *restrict str, const char *restrict fmt, va_list ap);
 int vsprintf(char *restrict buf, char *restrict fmt, va_list ap);
-int vsnprintf(char *restrict buf, int size, char *restrict fmt, va_list ap);
+int vsnprintf(char *restrict buf, size_t size, char *restrict fmt, va_list ap);
 
 /* ============================================================================
  * FILE STRUCTURE & TRADITIONAL FILE I/O

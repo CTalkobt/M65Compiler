@@ -1,12 +1,13 @@
 /* vsnprintf.c — Size-limited formatted string output (va_list version)
  *
- * int vsnprintf(char *buf, int size, char *fmt, va_list ap);
+ * int vsnprintf(char *buf, size_t size, char *fmt, va_list ap);
  *
  * Writes at most size-1 characters and a terminating NUL (nothing when
  * size is 0). Returns the length the whole output would have (C99).
  */
 
 #include <stdarg.h>
+#include <stddef.h>
 
 /* __vformat (stdlib_asm/__vformat.s45) and its callbacks use the ZP convention */
 __fastcall__ int __vformat(void (*put)(int c, void *ctx), void *ctx, char *fmt, va_list ap,
@@ -23,7 +24,7 @@ static __fastcall__ void vsn_put(int c, void *ctx) {
     }
 }
 
-int vsnprintf(char *buf, int size, char *fmt, va_list ap) {
+int vsnprintf(char *buf, size_t size, char *fmt, va_list ap) {
     struct __vsn_ctx k;
     k.p = buf;
     k.room = size;
