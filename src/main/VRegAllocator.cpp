@@ -25,6 +25,7 @@ static void recordUse(std::map<uint32_t, VRegAllocator::LiveRange>& map,
     lr.vregId = vregId;
     lr.type = type;
     if (lr.firstDef < 0) lr.firstDef = instIdx;
+    if (lr.firstUse < 0) lr.firstUse = instIdx;
     lr.lastUse = instIdx;
 }
 
@@ -34,6 +35,7 @@ static void recordDef(std::map<uint32_t, VRegAllocator::LiveRange>& map,
     lr.vregId = vregId;
     lr.type = type;
     if (lr.firstDef < 0) lr.firstDef = instIdx;
+    if (lr.firstWrite < 0) lr.firstWrite = instIdx;
     if (lr.lastUse < instIdx) lr.lastUse = instIdx;
 }
 
@@ -192,6 +194,15 @@ void VRegAllocator::extendLiveRangesAcrossLoops(const ir::Function& fn) {
                 if (lr.firstDef > loop.start && lr.firstDef <= loop.end && lr.lastUse > loop.end) {
                     lr.firstDef = loop.start;
                     changed = moved = true;
+                }
+                // read in the loop before it is first written there (a
+                // rotated loop's test at the bottom loads m_n[k], which the
+                // body reuses: the value comes round the back-edge): live
+                // over the whole loop, from its start (the bytes between the
+                // loop's start and the read were given to another vreg)
+                if (lr.firstUse >= loop.start && lr.firstWrite > lr.firstUse && lr.firstWrite <= loop.end) {
+                    if (lr.firstDef > loop.start) { lr.firstDef = loop.start; changed = moved = true; }
+                    if (lr.lastUse < loop.end) { lr.lastUse = loop.end; changed = true; }
                 }
             }
         }

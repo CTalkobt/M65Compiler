@@ -325,5 +325,38 @@ printf 'float a, b, c, r;\nvoid f(void) { r = a * b + c; }\n' > $T/fa.c
 ./bin/cc45 -O2 -S $T/fa.c -o $T/fa.s 2>/dev/null
 [ "$(grep -c '@__fcpy_[0-9]*:' $T/fa.s)" = 4 ] && pass || fail "a * b + c: $(grep -c '@__fcpy_[0-9]*:' $T/fa.s) float copies, not 4 (a, b, c, r: the product left in __float_a)"
 
+# Byte comparisons (#826, #820): signed chars compared as bytes (no sxt.8 /
+# cmp.s16), bit 7 of a byte and a sign tested on N (lda / bmi, no and #$80).
+# Whole functions' sizes from the symbol addresses (each up to the next function)
+cat > $T/bytecmp.c <<'EOF'
+signed char a, b; unsigned char c, m; int n;
+void g(void) { if (a <= b) n = 1; }
+void f(void) { if (c & 0x80) m = 1; else m = 2; }
+void h(void) { if ((signed char)c < 0) m = 1; }
+unsigned char crc8(const unsigned char *d, unsigned char len) {
+    unsigned char crc = 0, j;
+    while (len--) { crc ^= *d++;
+        for (j = 8; j; j--)
+            if ((crc & 0x80) != 0) crc = (crc << 1) ^ 0x1d;
+            else crc <<= 1; }
+    return crc;
+}
+void zz_end(void) { }
+EOF
+./bin/cc45 -O2 -c $T/bytecmp.c -o $T/bytecmp.o45 2>/dev/null
+fsize() {
+    ./bin/nm45 $T/bytecmp.o45 | python3 -c '
+import sys
+s = sorted((int(p[0], 16), p[2]) for p in (l.split() for l in sys.stdin) if len(p) >= 3 and p[1] == "T" and not p[2].endswith("__sac"))
+print(next((b - a for (a, n), (b, _) in zip(s, s[1:]) if n == "_" + sys.argv[1]), -1))' "$1"
+}
+[ "$(fsize g)" -le 29 ] && pass || fail "g (if (a <= b) n = 1; on signed chars): $(fsize g) bytes, the whole function (73 before #826; 29 expected)"
+[ "$(fsize h)" -le 11 ] && pass || fail "h (if ((signed char)c < 0) m = 1;): $(fsize h) bytes, the whole function (25 before #820; 11 expected: lda / bpl / lda / sta / rts)"
+[ "$(fsize f)" -le 17 ] && pass || fail "f (if (c & 0x80) m = 1; else m = 2;): $(fsize f) bytes, the whole function (19 before #820; 17 expected)"
+[ "$(fsize crc8)" -le 55 ] && pass || fail "crc8: $(fsize crc8) bytes, the whole function (59 before #820; 55 expected)"
+./bin/cc45 -O2 -S $T/bytecmp.c -o $T/bytecmp.s 2>/dev/null
+! grep -qE 'sxt\.8|cmp\.s16|and #128' $T/bytecmp.s && grep -q 'bmi' $T/bytecmp.s && pass ||
+    fail "byte compares: sxt.8 / cmp.s16 / and #128 left, or no bmi"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

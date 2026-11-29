@@ -1106,6 +1106,21 @@ bool AssemblerOptimizer::optimizeInternal(
             if (t < 0 || (size_t)t == i) continue;
             auto* ts = st[t].get();
             if (uncond && isRts(ts)) {
+                // (not a BRA a conditional branch skips: bmi @t / bra @e / @t:
+                // is bpl @e by branch inversion, a byte less than an RTS
+                // here, the RTS at @e then shared)
+                if (m == "BRA" && parser->optFlags.branchInvert && s->label.empty()) {
+                    size_t p = i;
+                    while (p > 0 && st[p - 1]->deleted) --p;
+                    if (p > 0) {
+                        auto* ps = st[p - 1].get();
+                        uint32_t pa;
+                        if (!ps->deleted && !ps->noOpt && ps->type == AssemblerParser::Statement::INSTRUCTION &&
+                            condBranches.count(upper(ps->instr.mnemonic)) && isBranchMode(ps->instr.mode) &&
+                            targetOf(ps, pa) >= 0 && pa == s->address + s->size)
+                            continue;
+                    }
+                }
                 report("jump-rts", s, m + " " + s->instr.operand + " → RTS (saved " + std::to_string(s->size - 1) + " bytes)");
                 s->instr.mnemonic = "rts";
                 s->instr.mode = AddressingMode::IMPLIED;
@@ -2781,25 +2796,13 @@ bool AssemblerOptimizer::optimizeInternal(
                     }
                 }
 
-                // Don't eliminate a load just before a label (a merge point:
-                // up to 3 statements ahead, e.g. LDA $28; LDX $29; label)
-                // (line info is not counted: the code is the same without it)
+                // (a load just before a label goes too: the register holds
+                // the value on this path, which is the only one the load is
+                // on; other paths into the label are unchanged. N/Z: below,
+                // nzLiveAfter follows the fall-through past labels. It was
+                // kept before a label, which a branch inverted onto a shared
+                // rts left referenced, #820)
                 bool isBeforeCFChange = false;
-                for (size_t lookahead = 1, seen = 0; seen < 3 && i + lookahead < parser->statements.size(); ++lookahead) {
-                    auto* nextStmt = parser->statements[i + lookahead].get();
-                    if (!nextStmt || nextStmt->deleted) { seen++; continue; }
-                    if (isLocDirective(nextStmt)) continue;
-                    seen++;
-                    if (!nextStmt->label.empty()) {
-                        // (a local label nothing refers to is no merge point:
-                        // cc45's @__return once its branches became RTS, #342)
-                        std::string ll = localOf(nextStmt->label);
-                        auto rc = refCount.find(keyOf(nextStmt, ll));
-                        if (!ll.empty() && ll[0] == '@' && (rc == refCount.end() || rc->second == 0)) continue;
-                        isBeforeCFChange = true;
-                        break;
-                    }
-                }
 
                 // The load also sets N/Z from the register (Issue #282: lda $30
                 // after ldx #0, for a bne): it goes only when the flags already

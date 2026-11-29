@@ -6630,6 +6630,57 @@ bool IRCodeGen::frameAddrUsedAfterCall() const {
     return false;  // No frame usage found after the call
 }
 
+// every use of inst's byte result is an 8-bit operand of an instruction
+// that reads only A (a compare, and / or / xor of bytes, a branch, a byte
+// store): no ldx #0 after its load (#826, #820; the zero in X also set N
+// and Z from X, hiding the load's flags)
+bool IRCodeGen::byteOnlyUses(const ir::Inst& inst) const {
+    if (!inst.dest.isVreg() || !currentFn_ || inst.resultType != ir::Type::I8) return false;
+    uint32_t v = inst.dest.vregId;
+    if (localSlotVregs_.count(v)) return false;
+    bool any = false;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts) {
+            if (&u == &inst) continue;
+            if (u.dest.isVreg() && u.dest.vregId == v && u.op != ir::Op::BR_COND) return false;   // redefined
+            for (const auto& a : u.args) if (a.isVreg() && a.vregId == v) return false;
+            bool at1 = u.src1.isVreg() && u.src1.vregId == v, at2 = u.src2.isVreg() && u.src2.vregId == v;
+            if (!at1 && !at2) continue;
+            any = true;
+            if ((at1 && u.src1.type != ir::Type::I8) || (at2 && u.src2.type != ir::Type::I8)) return false;
+            bool cmp = u.op >= ir::Op::CMP_EQ && u.op <= ir::Op::CMP_GEU;
+            bool bitw = (u.op == ir::Op::AND || u.op == ir::Op::OR || u.op == ir::Op::XOR) &&
+                        u.resultType == ir::Type::I8;
+            bool store = u.op == ir::Op::STORE && at1 && !at2 && u.resultType == ir::Type::I8;
+            bool sext = u.op == ir::Op::SEXT;   // (sxt.8 sets X)
+            if (!cmp && !bitw && !store && !sext && u.op != ir::Op::BR_COND) return false;
+        }
+    return any;
+}
+
+bool IRCodeGen::nextBranchesOn(const ir::Inst& inst) const {
+    if (!inst.dest.isVreg() || !currentFn_) return false;
+    const auto& blk = currentFn_->blocks[currentBlockIdx_];
+    if (blk.insts.empty() || &inst < &blk.insts.front() || &inst > &blk.insts.back()) return false;
+    size_t j = (size_t)(&inst - &blk.insts[0]) + 1;
+    while (j < blk.insts.size() && blk.insts[j].op == ir::Op::NOP) j++;
+    if (!(j < blk.insts.size() && blk.insts[j].op == ir::Op::BR_COND && blk.insts[j].src1.isVreg() &&
+          blk.insts[j].src1.vregId == inst.dest.vregId))
+        return false;
+    // the branch is the result's only reader: a fused result is not stored
+    // (a switch's and is compared again by the next case)
+    uint32_t v = inst.dest.vregId;
+    int uses = 0;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts) {
+            for (const ir::Operand* o : {&u.src1, &u.src2})
+                if (o->isVreg() && o->vregId == v) uses++;
+            for (const auto& a : u.args) if (a.isVreg() && a.vregId == v) uses++;
+            if (u.op == ir::Op::STORE && u.dest.isVreg() && u.dest.vregId == v) uses++;
+        }
+    return uses == 1;
+}
+
 void IRCodeGen::emitInst(const ir::Inst& inst) {
     // a float constant, load or store done in place (planF32Aliases)
     if (!f32Skip_.empty() && f32Skip_.count(&inst)) return;
@@ -7515,17 +7566,17 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // I8 fast path: use native 8-bit bitwise ops
             if (inst.resultType == ir::Type::I8) {
                 // Check for single-bit AND test fused with BR_COND → BBS/BBR
-                bool canFuse = false;
-                if (inst.dest.isVreg() && currentFn_) {
+                // (bbs / bbr only when the branch is the very next
+                // instruction, as before: with NOPs between, the byte is in A
+                // and and / bne is shorter than storing it for bbs; the N / V
+                // tests and and / bne fuse across NOPs, #820)
+                bool canFuse = nextBranchesOn(inst);
+                bool adjacentBranch = false;
+                {
                     auto& blk = currentFn_->blocks[currentBlockIdx_];
                     size_t instIdx = &inst - &blk.insts[0];
-                    if (instIdx + 1 < blk.insts.size()) {
-                        const auto& next = blk.insts[instIdx + 1];
-                        if (next.op == ir::Op::BR_COND && next.src1.isVreg() &&
-                            next.src1.vregId == inst.dest.vregId) {
-                            canFuse = true;
-                        }
-                    }
+                    adjacentBranch = canFuse && instIdx + 1 < blk.insts.size() &&
+                                     blk.insts[instIdx + 1].op == ir::Op::BR_COND;
                 }
 
                 // Single-bit AND with fused branch: use BBS/BBR if source is in ZP
@@ -7547,6 +7598,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
                 if (canFuse && inst.op == ir::Op::AND && andMask >= 0) {
                     int64_t mask = andMask;
+                    bool bbsOk = adjacentBranch;
                     int bitN = -1;
                     if (mask > 0 && (mask & (mask - 1)) == 0) {
                         // Power of 2 — find bit number
@@ -7555,13 +7607,23 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         }
                     }
                     // (a __zp byte not loaded: zpBitAlias_)
-                    if (bitN >= 0 && inst.src1.isVreg() && zpBitAlias_.count(inst.src1.vregId)) {
+                    if (bitN >= 0 && bbsOk && inst.src1.isVreg() && zpBitAlias_.count(inst.src1.vregId)) {
                         lastCmp_ = {ir::Op::CMP_NE, inst.dest.vregId, true};
                         lastCmp_.bbsZpAddr = zpBitAlias_[inst.src1.vregId];
                         lastCmp_.bbsBitN = bitN;
                         break;
                     }
-                    if (bitN >= 0 && inst.src1.isVreg()) {
+                    // bit 7 (#820): N after the load, A holding the byte
+                    // (ca45 can then drop reloads of it); bmi / bpl
+                    if (bitN == 7 && inst.src1.isVreg()) {
+                        loadOperandA(inst.src1);
+                        if (flagReg_ != 'A' || staleFlags_) emit("cmp #0");
+                        staleFlags_ = 0;
+                        lastCmp_ = {ir::Op::CMP_NE, inst.dest.vregId, true};
+                        lastCmp_.flagBranch = 'N';
+                        break;
+                    }
+                    if (bitN >= 0 && bbsOk && inst.src1.isVreg()) {
                         auto srcAlloc = alloc_.getAlloc(inst.src1.vregId);
                         if (srcAlloc.loc == VRegAllocator::IN_ZP) {
                             // BBS/BBR: test bit directly in ZP, branch without touching registers
@@ -7572,6 +7634,17 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                             lastCmp_.bbsBitN = bitN;
                             break;
                         }
+                    }
+                }
+
+                // bit 6 as a branch condition (#820): V from bit (A kept)
+                if (canFuse && inst.op == ir::Op::AND && andMask == 0x40 && inst.src1.isVreg()) {
+                    std::string m = justStored(inst.src1.vregId) ? "" : directByte(inst.src1, 0);
+                    if (!m.empty() && m[0] != '#') {
+                        emit("bit " + m, irDesc("bit 6 into V"));
+                        lastCmp_ = {ir::Op::CMP_NE, inst.dest.vregId, true};
+                        lastCmp_.flagBranch = 'V';
+                        break;
                     }
                 }
 
@@ -8235,6 +8308,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // (cmpOp: the comparison the flags answer; <= / > against a
             // constant may become < / >= with the next constant)
             ir::Op cmpOp = inst.op;
+            // the result only branched on (the next BR_COND): the flags may
+            // answer it (signFlag: N, set or clear, #820) instead of C / Z
+            bool fuseNext = nextBranchesOn(inst);
+            char signFlag = 0;
+            bool signFlagSet = true;
             if (inst.src2.isVreg() && zextAlias_.count(inst.src2.vregId)) {
                 // a zero-extended byte (not emitted): the high byte against 0
                 std::string b = directByte(inst.src2, 0);
@@ -8335,8 +8413,14 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     loadOperand(inst.src1);
                     emit(top == 3 ? "tza" : "txa", irDesc("sign test"));
                 }
-                emit("eor #$80");
-                emit("asl a");
+                if (fuseNext) {
+                    // the top byte's N: bmi / bpl (#820)
+                    signFlag = 'N';
+                    signFlagSet = inst.op == ir::Op::CMP_LT;
+                } else {
+                    emit("eor #$80");
+                    emit("asl a");
+                }
             } else if (directZeroTest) {
                 // a value in memory is 0 when all its bytes OR to 0
                 emit("lda " + directByte(inst.src1, 0));
@@ -8370,7 +8454,49 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     emit("ora __zp_scratch");
                 }
             } else {
-                if (inst.src1.type == ir::Type::I8) {
+                if (inst.src1.type == ir::Type::I8 && isSigned) {
+                    // signed bytes (#826; the IR compares them unwidened):
+                    // against 0 the sign (N, #820), else a - b with C = not
+                    // less from N xor V; <= / > as >= / < of the swapped pair
+                    ir::Op op = inst.op;
+                    std::string rhs2 = src2IsConst ? "#" + std::to_string((int)(src2ConstVal & 0xFF)) : src2;
+                    if (src2IsConst && (src2ConstVal & 0xFF) == 0 && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE)) {
+                        loadOperandA(inst.src1);
+                        if (fuseNext) {
+                            if (flagReg_ != 'A' || staleFlags_) emit("cmp #0");
+                            staleFlags_ = 0;
+                            signFlag = 'N';
+                            signFlagSet = op == ir::Op::CMP_LT;
+                        } else {
+                            emit("eor #$80", irDesc("sign of a byte: C = not negative"));
+                            emit("asl a");
+                            ms_.invalidateAll();
+                        }
+                    } else {
+                        if (op == ir::Op::CMP_LE || op == ir::Op::CMP_GT) {
+                            op = op == ir::Op::CMP_LE ? ir::Op::CMP_GE : ir::Op::CMP_LT;
+                            std::string lhs = inst.src1.isVreg() && !justStored(inst.src1.vregId)
+                                                  ? directByte(inst.src1, 0) : "";
+                            if (lhs.empty()) {
+                                loadOperandA(inst.src1);
+                                emit("sta __zp_scratch");
+                                lhs = "__zp_scratch";
+                            }
+                            emit("lda " + rhs2, irDesc("signed byte compare, swapped: C = not less"));
+                            emit("sec");
+                            emit("sbc " + lhs);
+                        } else {
+                            loadOperandA(inst.src1);
+                            emit("sec", irDesc("signed byte compare: C = not less"));
+                            emit("sbc " + rhs2);
+                        }
+                        emit("bvs *+4");
+                        emit("eor #$80");
+                        emit("asl a");
+                        ms_.invalidateAll();
+                        cmpOp = op;
+                    }
+                } else if (inst.src1.type == ir::Type::I8) {
                     loadOperandA(inst.src1); // A-only: preserves N/Z flags for peephole
                     emit("cmp " + src2);
                 } else if (inst.src1.type == ir::Type::I32) {
@@ -8413,23 +8539,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
 
             // Check if this CMP result is consumed solely by the next BR_COND.
             // If so, skip boolean materialization and let BR_COND use flags directly.
-            bool canFuse = false;
-            if (inst.dest.isVreg() && currentFn_) {
-                // Peek at next instruction in current block
-                auto& blk = currentFn_->blocks[currentBlockIdx_];
-                size_t instIdx = &inst - &blk.insts[0];
-                if (instIdx + 1 < blk.insts.size()) {
-                    const auto& next = blk.insts[instIdx + 1];
-                    if (next.op == ir::Op::BR_COND && next.src1.isVreg() &&
-                        next.src1.vregId == inst.dest.vregId) {
-                        canFuse = true;
-                    }
-                }
-            }
+            bool canFuse = fuseNext;   // (the same test: signFlag relies on it)
 
             if (canFuse) {
                 // Record for the following BR_COND to use
                 lastCmp_ = {cmpOp, inst.dest.vregId, true};
+                lastCmp_.flagBranch = signFlag;
+                lastCmp_.flagSet = signFlagSet;
                 // Don't materialize boolean — BR_COND will branch on flags.
                 // NOTE: For I16 CMP_EQ/CMP_NE against 0, the compare code above
                 // (ora __zp_scratch) already set Z correctly. For other comparisons,
@@ -8886,7 +9002,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         emitOptimized("ldz " + inst.src1.name + "+3");
                     } else if (inst.resultType != ir::Type::I8) {
                         emitOptimized("ldx " + inst.src1.name + "+1");
-                    } else {
+                    } else if (!byteOnlyUses(inst)) {
                         emit("ldx #0");
                     }
                 }
@@ -10084,6 +10200,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     break;
                 }
 
+                if (lastCmp_.flagBranch) {
+                    const char* br = lastCmp_.flagBranch == 'N' ? (lastCmp_.flagSet ? "bmi " : "bpl ")
+                                                                : (lastCmp_.flagSet ? "bvs " : "bvc ");
+                    emit(br + trueTarget);
+                    if (!falseFallsThrough && !falseTarget.empty()) emit("bra " + falseTarget);
+                    lastCmp_.valid = false;
+                    lastCmp_.flagBranch = 0;
+                    break;
+                }
                 switch (lastCmp_.op) {
                     case ir::Op::CMP_EQ:
                         emit("beq " + trueTarget);
@@ -10703,7 +10828,9 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::SEXT: {
-            loadOperand(inst.src1);
+            // (a byte: A only; sxt.8 sets X, #826)
+            if (inst.src1.type == ir::Type::I8) loadOperandA(inst.src1);
+            else loadOperand(inst.src1);
             if (inst.src1.type == ir::Type::I8 && inst.resultType == ir::Type::I16) {
                 emit("sxt.8");
             } else if (inst.src1.type == ir::Type::I8 && inst.resultType == ir::Type::I32) {

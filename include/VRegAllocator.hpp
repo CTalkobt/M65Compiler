@@ -20,6 +20,8 @@ public:
         int firstDef = -1;    // instruction index of definition
         int lastUse = -1;     // instruction index of last use
         ir::Type type = ir::Type::I16;
+        int firstUse = -1;    // the first use, and the first real definition
+        int firstWrite = -1;  // (firstDef: whichever comes first)
     };
 
     // Analyze a function: compute live ranges and assign allocations

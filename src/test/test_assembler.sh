@@ -328,6 +328,37 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing a BRA to an RTS that a conditional branch skips (#820)..."
+# bmi @t / bra @e / @t: ... @e: rts is bpl @e (branch inversion, 2 bytes),
+# not bmi @t / rts (jump-rts, 1 byte); a BRA to an RTS not skipped by a
+# branch is still an RTS
+cat > build/test/jump_rts_skip.s45 <<'EOF'
+        * = $2000
+f:      lda $02
+        bmi t
+        bra e
+t:      lda #1
+        sta $03
+e:      rts
+g:      lda $04
+        beq q
+        lda #2
+        bra e2
+q:      lda #3
+        sta $05
+e2:     rts
+EOF
+JR=$($AS -O2 -Roptimizer build/test/jump_rts_skip.s45 -o build/test/jump_rts_skip.bin 2>&1)
+if grep -q "asm:3: \[branch-invert\]" <<< "$JR" && grep -q "asm:11: \[jump-rts\]" <<< "$JR" &&
+   ! grep -q "asm:4: \[jump-rts\]" <<< "$JR" &&
+   [ "$(xxd -p build/test/jump_rts_skip.bin | tr -d '\n')" = "a5021004a901850360a504f003a90260a903850560" ]; then
+    echo "SUCCESS: a skipped BRA to an RTS is inverted into the branch; others become an RTS"
+    passed=$((passed + 1))
+else
+    echo "FAIL: BRA to an RTS skipped by a branch ($(grep -E 'jump-rts|branch-invert' <<< "$JR" | tr '\n' ';'))"
+    failed=$((failed + 1))
+fi
+
 echo "Testing relocatable operands beside a .zpsym range (Issue #660)..."
 # an operand naming an extern or a label of a relocatable segment keeps its
 # offset, whatever its value before linking: with .zpsym _zs, $90, 7,
