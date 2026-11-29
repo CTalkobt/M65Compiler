@@ -25,6 +25,9 @@ public:
         // run-time dimension ("" for a constant one)
         std::vector<std::string> vlaDimVars;
         bool isFunctionType = false;   // typedef void fn(int): a function type (a parameter: its pointer)
+        // volatile anywhere in it (typedef volatile T V, typedef volatile T *VP): a
+        // variable or pointer target of the type is volatile (#825)
+        bool isVolatile = false;
     };
 
     Parser(const std::vector<Token>& tokens);

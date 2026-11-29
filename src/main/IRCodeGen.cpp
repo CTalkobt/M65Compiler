@@ -2635,6 +2635,15 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
     std::map<std::string, std::set<std::string>> irCallees;
     for (const auto& fn : mod.functions) {
         FuncClobbers clobbers = computeFuncClobbers(fn);
+        // A ZP-convention function's entry may copy its parameters through
+        // __zp_args (the SAC thunk's list), which uses A, X and Y: a caller
+        // through that entry must not take Y as kept (a body using no Y
+        // left it out: a constant pointer argument made every access
+        // absolute, #823, and the caller's (p),y after the call had no ldy)
+        if (relocMode_ && fn.argLists && fn.conv == ir::CallConv::ZP && !fn.isVariadic && !fn.paramTypes.empty()) {
+            clobbers.regs |= 0x07;
+            clobbers.flags |= 0x0F;
+        }
         // (what an earlier generation of the module measured, #607)
         auto ov = clobberOverrides_.find(fn.name);
         if (ov != clobberOverrides_.end()) { clobbers.regs |= ov->second.regs; clobbers.flags |= ov->second.flags; }

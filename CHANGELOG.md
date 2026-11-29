@@ -4,6 +4,38 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: store-to-load forwarding through pointers (#825); element addresses a constant apart (#824); constant variables and global addresses (#823)
+
+- **#825**: CSE gives a load through a pointer the value a store in the same block just wrote to the same address,
+  when nothing between may write memory (`a[l + 1] = a[l]` right after `a[l] = w` stores `w`; `s->b = v; return
+  s->b`). Only through addresses into objects that are not `volatile`: a pointer parameter or local whose target type
+  is not `volatile` (IRBuilder records them, `Function::plainPtrVregs`), a global or local, element addresses and
+  pointer arithmetic on them; never through a cast constant, a pointer loaded from memory or a call's result. The
+  parser now records `volatile` on struct members and typedefs (both were dropped; the constant folder's copy of a
+  struct lost the member's too), so a struct with a `volatile` member is taken as `volatile` (its loads are never
+  reused, also by #320's) and `typedef volatile unsigned char vu8; vu8 *p` is a pointer to `volatile`.
+- **#824**: `&B[x + c]` with `&B[x + c']` computed in the block (a 16-bit index, `B` not a global) is that address
+  plus `(c - c')` elements, and a row of a row (`&b[l + 20][l]`) the element of the other row plus 20 rows: each one
+  constant from the element computed in full, which its access takes as the `y` of `(p),y`. The issue's `p8` (not
+  static): 298 → 186 bytes, one multiply for `b`'s rows instead of two.
+- **Fix**: CSE took two element addresses of the same base and index but different element sizes for one (`p[i] +
+  ((int *)p)[i]` read the int at `&p[i]` of a char); the element size is now part of the key.
+- **Fix**: a ZP-convention function's entry that copies its parameters through `__zp_args` (which uses Y) declared
+  only its body's clobbers; a caller through that entry kept Y across the call (`sta ($32),y` with no `ldy`) once the
+  body used no Y. Such functions now clobber A, X and Y.
+- Forwarding (#825) leaves a read-modify-write alone (the address stored again later in the block: `__bit` flags'
+  `tsb` / `trb`), as #320's load reuse does.
+- **#823** (the rest): a variable assigned one constant before any read (`l = v + 5`, `v` a constant argument) is
+  that constant at every read and is not stored; a load or store through a temp holding a global's address and
+  pointers made from it by adding constants is absolute (`sta _A1+18`). The issue's `p8` with its constant arguments:
+  259 → 70 bytes with its caller, only absolute stores left.
+- Tests: `test_store_forward_ptr_xemu.c` (a pointer parameter, a local pointer, `p->field`; not across a store
+  through another pointer, a call, a narrower load, a pointer changed between), `test_elem_offset_ptr_xemu.c`
+  (`p[i ± c]`, rows of a 2D array, a struct member's array, the index changed between, elements of 1, 2 and 5
+  bytes, a char and an int element through one pointer), both conventions; `test_optimizations.sh`: forwarding and
+  its `volatile` cases (`volatile T *`, a `volatile` typedef, a struct with a `volatile` member, a cast address,
+  another pointer), `p8`'s sizes and its absolute stores.
+
 ### cc45: a function defined after its caller is inlined (#822); a static function's constant arguments (#823)
 
 - **#822**: a small function was inlined only when its definition came before the call, so in the common layout

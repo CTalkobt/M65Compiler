@@ -675,7 +675,7 @@ public:
 
             StructMember sm;
             sm.type = m.type; sm.pointerLevel = m.pointerLevel; sm.isSigned = m.isSigned;
-            sm.name = m.name; sm.isConst = m.isConst;
+            sm.name = m.name; sm.isConst = m.isConst; sm.isVolatile = m.isVolatile;
             sm.alignment = m.alignment > 1 ? m.alignment : 1;
             if (auto* lit = dynamic_cast<IntegerLiteral*>(alignExprs[i].get()))
                 if (litValue(*lit) > sm.alignment) sm.alignment = (int)litValue(*lit);

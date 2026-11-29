@@ -54,9 +54,12 @@ struct ExprKey {
     std::string name;
     int elemOffset = 0;   // ADDR_ELEM / LOAD: bytes added to a global base
     std::string base;     // LOAD: the global its address is in (#320)
+    // the instruction's args (ADDR_ELEM: its element size; &p[i] of a char
+    // and of an int are not one address)
+    std::string args;
 
     bool operator==(const ExprKey& o) const {
-        return op == o.op && elemOffset == o.elemOffset &&
+        return op == o.op && elemOffset == o.elemOffset && args == o.args &&
                src1.kind == o.src1.kind && src1.vregId == o.src1.vregId && src1.immVal == o.src1.immVal && src1.name == o.src1.name &&
                src2.kind == o.src2.kind && src2.vregId == o.src2.vregId && src2.immVal == o.src2.immVal && src2.name == o.src2.name &&
                type == o.type &&
@@ -773,9 +776,59 @@ void optimizeCSE(Module& mod) {
             }
             return o;
         };
+        // An address in an object that is not volatile (#825): through a
+        // pointer variable whose target is not (plainPtrVregs), into a
+        // global or a local not declared volatile, by element addresses and
+        // pointer arithmetic on one, through temps defined once. Anything
+        // else (a cast constant, a pointer loaded from memory, a call's
+        // result) may be a volatile register
+        std::function<bool(const Operand&, int)> plainAddr = [&](const Operand& o, int depth) -> bool {
+            if (o.kind == OperandKind::GLOBAL) return !isVolatileGlobal(o.name);
+            if (!o.isVreg() || depth > 8) return false;
+            // (a parameter only read is no slot: defined by the call)
+            if (slots.count(o.vregId) || fn.plainPtrVregs.count(o.vregId))
+                return fn.plainPtrVregs.count(o.vregId) && !fn.volatileVregs.count(o.vregId);
+            auto n = nDefs.find(o.vregId);
+            if (n == nDefs.end() || n->second != 1) return false;
+            const Inst& d = *defOf[o.vregId];
+            if (!d.args.empty() && d.op != Op::ADDR_ELEM) return false;   // (addr_elem: its element size)
+            switch (d.op) {
+                case Op::ADDR_GLOBAL: return d.src1.kind == OperandKind::GLOBAL && !isVolatileGlobal(d.src1.name);
+                case Op::ADDR_LOCAL: return d.src1.isVreg() && !fn.volatileVregs.count(d.src1.vregId);
+                case Op::ADDR_ELEM: case Op::COPY: case Op::DEREF: return plainAddr(d.src1, depth + 1);
+                case Op::ADD: case Op::SUB: return d.resultType == Type::PTR && plainAddr(d.src1, depth + 1);
+                default: return false;
+            }
+        };
+        const bool forwardStores = !getenv("CC45_NO_STORE_FORWARD");
+        const bool elemOffsetsOn = !getenv("CC45_NO_ELEM_OFFSETS");
         for (size_t blockIdx = 0; blockIdx < fn.blocks.size(); blockIdx++) {
             auto& block = fn.blocks[blockIdx];
             std::map<uint32_t, Operand> copies;
+            // Values stored through pointers in this block (#825): a load of
+            // the same address, nothing written to memory since, is the value
+            struct Stored { Operand addr; int elemOffset; Type type; uint8_t width; Operand value; };
+            std::vector<Stored> stored;
+            // deref temps of pointer variables: the variable, while it keeps its value
+            std::map<uint32_t, uint32_t> derefOf;
+            // #824: 16-bit index temps x + c / x - c computed in this block
+            // (while x keeps its value), and the element addresses computed
+            // through a base that is not a global (&B[x + c]): another
+            // element of B differing by a constant index is one of them plus
+            // that many elements
+            std::map<uint32_t, std::pair<Operand, int64_t>> indexOf;
+            // (and pointers made in this block as another plus a constant:
+            // &b[l + 20][l] is in the row &b[l] + 2000)
+            std::map<uint32_t, std::pair<Operand, int64_t>> ptrPlus;
+            struct Elem { Operand base; int64_t baseOff; Operand x; int64_t c; std::string args; int elemOffset; Type type; Operand at; };
+            std::vector<Elem> elems;
+            auto addrKey = [&](const Operand& o) -> Operand {
+                if (o.isVreg()) {
+                    auto it = derefOf.find(o.vregId);
+                    if (it != derefOf.end()) return Operand::vreg(it->second, Type::PTR);
+                }
+                return o;
+            };
             std::vector<std::pair<ExprKey, Operand>> activeExprs;
             std::vector<PureCall> activeCalls;
             long dIdx = anyAsm || blockIdx == 0 ? -1 : idomOf(blockIdx);
@@ -880,6 +933,20 @@ void optimizeCSE(Module& mod) {
             // expression and copy that reads or names vreg v once v changes
             auto uses = [](const Operand& o, uint32_t v) { return o.isVreg() && o.vregId == v; };
             auto invalidate = [&](uint32_t v) {
+                for (auto* m : {&indexOf, &ptrPlus})
+                    for (auto it = m->begin(); it != m->end();) {
+                        if (it->first == v || uses(it->second.first, v)) it = m->erase(it);
+                        else ++it;
+                    }
+                elems.erase(std::remove_if(elems.begin(), elems.end(), [&](const Elem& e) {
+                    return uses(e.base, v) || uses(e.x, v) || uses(e.at, v);
+                }), elems.end());
+                stored.erase(std::remove_if(stored.begin(), stored.end(),
+                    [&](const Stored& f) { return uses(f.addr, v) || uses(f.value, v); }), stored.end());
+                for (auto it = derefOf.begin(); it != derefOf.end();) {
+                    if (it->first == v || it->second == v) it = derefOf.erase(it);
+                    else ++it;
+                }
                 activeExprs.erase(std::remove_if(activeExprs.begin(), activeExprs.end(),
                     [&](const auto& e) { return uses(e.first.src1, v) || uses(e.first.src2, v) || uses(e.second, v); }),
                     activeExprs.end());
@@ -936,6 +1003,11 @@ void optimizeCSE(Module& mod) {
                 // global only (#320), a store into a local none; anything
                 // else that may write memory forgets them all
                 if (!memoryNeutral(inst.op) && !purity) {
+                    // (#825: what may write memory forgets the values stored;
+                    // not an assignment to a variable in no memory)
+                    bool plainLocal = (inst.op == Op::STORE || inst.op == Op::STORE_ZP) && inst.src2.isVreg() &&
+                                      slots.count(inst.src2.vregId) && !fn.memoryVregs.count(inst.src2.vregId);
+                    if (!plainLocal) stored.clear();
                     std::string sb = storeBase(inst);
                     if (sb != "#")
                         activeExprs.erase(std::remove_if(activeExprs.begin(), activeExprs.end(), [&](const auto& pair) {
@@ -957,6 +1029,89 @@ void optimizeCSE(Module& mod) {
 
                 // The instruction (re)defines its destination
                 if (inst.dest.isVreg()) invalidate(inst.dest.vregId);
+
+                // #825: a store through a pointer into an object not volatile
+                // records its value; a load of the same address takes it
+                auto forwardable = [](Type t) {
+                    return t == Type::I8 || t == Type::I16 || t == Type::I32 || t == Type::PTR;
+                };
+                if (forwardStores && inst.op == Op::STORE && !purity && inst.args.empty() &&
+                    !(inst.src2.isVreg() && slots.count(inst.src2.vregId)) && forwardable(inst.resultType) &&
+                    (inst.src1.isImm() || (inst.src1.isVreg() && !fn.memoryVregs.count(inst.src1.vregId))) &&
+                    plainAddr(inst.src2, 0)) {
+                    bool sameType = true;
+                    if (inst.src1.isVreg()) {
+                        auto vt = fn.vregTypes.find(inst.src1.vregId);
+                        sameType = (vt != fn.vregTypes.end() ? vt->second : inst.src1.type) == inst.resultType;
+                    }
+                    Operand k = addrKey(inst.src2);
+                    if (sameType && !uses(inst.src1, k.vregId))
+                        stored.push_back({k, inst.elemOffset, inst.resultType, inst.resultByteWidth, inst.src1});
+                }
+                if (inst.op == Op::DEREF && inst.dest.isVreg() && !slots.count(inst.dest.vregId) &&
+                    inst.src1.isVreg() && slots.count(inst.src1.vregId) && inst.args.empty())
+                    derefOf[inst.dest.vregId] = inst.src1.vregId;
+                // (#824: a 16-bit index plus or minus a constant)
+                if ((inst.op == Op::ADD || inst.op == Op::SUB) && inst.resultType == Type::I16 && inst.dest.isVreg() &&
+                    !slots.count(inst.dest.vregId) && inst.args.empty()) {
+                    auto constOf = [&](const Operand& o, int64_t& c) {
+                        if (o.isImm()) { c = o.immVal; return true; }
+                        if (o.isVreg()) {
+                            auto k = callConsts.find(o.vregId);
+                            if (k != callConsts.end()) { c = k->second; return true; }
+                        }
+                        return false;
+                    };
+                    int64_t c = 0;
+                    if (constOf(inst.src2, c) && inst.src1.isVreg() && !uses(inst.src1, inst.dest.vregId))
+                        indexOf[inst.dest.vregId] = {inst.src1, inst.op == Op::SUB ? -c : c};
+                    else if (inst.op == Op::ADD && constOf(inst.src1, c) && inst.src2.isVreg() &&
+                             !uses(inst.src2, inst.dest.vregId))
+                        indexOf[inst.dest.vregId] = {inst.src2, c};
+                }
+                if (inst.op == Op::ADD && inst.resultType == Type::PTR && inst.dest.isVreg() && !slots.count(inst.dest.vregId) &&
+                    inst.args.empty() && inst.src1.isVreg() && inst.src2.isImm() && !uses(inst.src1, inst.dest.vregId)) {
+                    // (through a chain: the first pointer and the sum)
+                    auto up = ptrPlus.find(inst.src1.vregId);
+                    if (up != ptrPlus.end()) ptrPlus[inst.dest.vregId] = {up->second.first, up->second.second + inst.src2.immVal};
+                    else ptrPlus[inst.dest.vregId] = {inst.src1, inst.src2.immVal};
+                }
+                if (forwardStores && inst.op == Op::LOAD && inst.dest.isVreg() && !slots.count(inst.dest.vregId) &&
+                    !fn.memoryVregs.count(inst.dest.vregId) && inst.args.empty() && !stored.empty()) {
+                    Operand k = addrKey(inst.src1);
+                    const Stored* hit = nullptr;
+                    for (auto it = stored.rbegin(); it != stored.rend() && !hit; ++it)
+                        if (sameOperand(it->addr, k) && it->elemOffset == inst.elemOffset && it->type == inst.resultType &&
+                            it->width == inst.resultByteWidth)
+                            hit = &*it;
+                    // (a read-modify-write, the address stored again later in
+                    // the block, loads afresh as #320's do: the update stays
+                    // in place, tsb / trb of __bit flags, inc)
+                    for (size_t k = instIdx + 1; hit && k < block.insts.size(); k++) {
+                        const Inst& later = block.insts[k];
+                        if ((later.op == Op::STORE || later.op == Op::STORE_ZP) && sameOperand(later.src2, inst.src1) &&
+                            later.elemOffset == inst.elemOffset)
+                            hit = nullptr;
+                    }
+                    if (hit) {
+                        Operand v = hit->value;
+                        trace("cse", fn.name, "v" + std::to_string(inst.dest.vregId) + " is the value stored there (" +
+                              (v.isImm() ? std::to_string(v.immVal) : "v" + std::to_string(v.vregId)) + ")", inst.loc);
+                        uint32_t d = inst.dest.vregId;
+                        Type t = inst.resultType;
+                        SourceLoc where = inst.loc, callWhere = inst.callLoc;
+                        inst = Inst();
+                        inst.op = v.isImm() ? Op::CONST : Op::COPY;
+                        inst.dest = Operand::vreg(d, t);
+                        inst.src1 = v;
+                        if (v.isImm()) inst.src1.type = t;
+                        inst.resultType = t;
+                        inst.loc = where;
+                        inst.callLoc = callWhere;
+                        if (v.isVreg()) copies[d] = v;   // (a variable's value: until it changes)
+                        continue;
+                    }
+                }
 
                 // A call of a pure / const function with the arguments of an
                 // earlier one (nothing changed in between): its result
@@ -1032,6 +1187,8 @@ void optimizeCSE(Module& mod) {
                     key.byteWidth = inst.resultByteWidth;
                     key.elemOffset = inst.elemOffset;
                     key.base = loadBase;
+                    for (const auto& a : inst.args)
+                        key.args += (a.isImm() ? "#" + std::to_string(a.immVal) : "v" + std::to_string(a.vregId) + a.name) + ",";
                     // (through a copy of a restrict parameter: the parameter's
                     // value, as every other copy of it; "*" tells it from a
                     // load of the variable itself)
@@ -1063,6 +1220,50 @@ void optimizeCSE(Module& mod) {
                             found = true;
                             break;
                         }
+                    }
+
+                    // #824: &B[x + c] with &B[x + c'] computed: that address
+                    // plus (c - c') elements (B not a global: an element of
+                    // one is its address plus a constant already, elemOffset)
+                    if (!found && inst.op == Op::ADDR_ELEM && elemOffsetsOn && inst.src1.kind != OperandKind::GLOBAL &&
+                        inst.src2.isVreg() && inst.args.size() == 1 && inst.args[0].isImm() &&
+                        !slots.count(inst.dest.vregId) && !uses(inst.src1, inst.dest.vregId) &&
+                        !uses(inst.src2, inst.dest.vregId)) {
+                        Operand x = inst.src2;
+                        int64_t c = 0;
+                        auto ix = indexOf.find(inst.src2.vregId);
+                        if (ix != indexOf.end()) { x = ix->second.first; c = ix->second.second; }
+                        Operand base = inst.src1;
+                        int64_t baseOff = 0;
+                        if (base.isVreg()) {
+                            auto pp = ptrPlus.find(base.vregId);
+                            if (pp != ptrPlus.end()) { base = pp->second.first; baseOff = pp->second.second; }
+                        }
+                        auto xt = fn.vregTypes.find(x.isVreg() ? x.vregId : 0xFFFFFFFFu);
+                        bool wide = x.isVreg() && (xt != fn.vregTypes.end() ? xt->second : x.type) == Type::I16;
+                        const int64_t size = inst.args[0].immVal;
+                        // (from the element computed in full: each such address one
+                        // constant from it, which the load or store takes as its
+                        // offset, (p),y)
+                        for (auto e = elems.begin(); wide && e != elems.end(); ++e) {
+                            if (!sameOperand(e->base, base) || !sameOperand(e->x, x) || e->args != key.args ||
+                                e->elemOffset != inst.elemOffset || e->type != inst.resultType)
+                                continue;
+                            int64_t delta = ((c - e->c) * size + baseOff - e->baseOff) & 0xFFFF;
+                            trace("cse", fn.name, "v" + std::to_string(inst.dest.vregId) + " (an element address) is v" +
+                                  std::to_string(e->at.vregId) + " + " + std::to_string(delta), inst.loc);
+                            Operand at = e->at;
+                            inst.op = Op::ADD;
+                            inst.src1 = at;
+                            inst.src2 = Operand::imm(delta, Type::I16);
+                            inst.args.clear();
+                            inst.elemOffset = 0;
+                            if (!uses(at, inst.dest.vregId)) ptrPlus[inst.dest.vregId] = {at, delta};
+                            found = true;
+                            break;
+                        }
+                        if (!found && wide)
+                            elems.push_back({base, baseOff, x, c, key.args, inst.elemOffset, inst.resultType, inst.dest});
                     }
 
                     // A slot vreg's value changes with each assignment: only a
@@ -1166,6 +1367,84 @@ static std::set<std::string> addressTakenFunctions(const Module& mod) {
 // Only a function no other file can call (static) and whose address is not
 // taken; a parameter the body assigns or takes the address of keeps its
 // value as passed. The calls still pass it (ignored).
+// A variable assigned a constant once, in the entry block ahead of every
+// read (singleDefConsts: not volatile, its address not taken, no asm), is
+// that constant wherever it is read (#823: l = v + 5 with v a constant
+// argument): each read takes a constant temp, and the variable, read no
+// more, is not stored. Under AlgebraicSimplify's switch.
+void optimizeConstVariables(Module& mod) {
+    if (getenv("CC45_NO_CONST_VARS")) return;
+    for (auto& fn : mod.functions) {
+        if (fn.blocks.empty() || !runOn(fn, "AlgebraicSimplify")) continue;
+        const std::map<uint32_t, int64_t> consts = singleDefConsts(fn);
+        std::map<uint32_t, Operand> value;     // slot -> the constant temp it reads as
+        auto& entry = fn.blocks[0].insts;
+        for (size_t i = 0; i < entry.size(); i++) {
+            Inst& st = entry[i];
+            if (st.op != Op::STORE || !st.src2.isVreg() || !fn.localSlotVregs.count(st.src2.vregId) || !st.args.empty())
+                continue;
+            uint32_t slot = st.src2.vregId;
+            auto c = consts.find(slot);
+            if (c == consts.end() || value.count(slot) || fn.registerVregs.count(slot) ||
+                fn.registerXVregs.count(slot) || fn.registerYVregs.count(slot) || fn.registerZVregs.count(slot))
+                continue;
+            Type t = st.resultType;
+            if (t != Type::I8 && t != Type::I16 && t != Type::I32 && t != Type::PTR) continue;
+            if (st.src1.isVreg() && !fn.localSlotVregs.count(st.src1.vregId) && consts.count(st.src1.vregId)) {
+                auto vt = fn.vregTypes.find(st.src1.vregId);
+                if ((vt != fn.vregTypes.end() ? vt->second : st.src1.type) == t) { value[slot] = st.src1; continue; }
+            }
+            // a constant temp of its own, just before the store
+            uint32_t nv = fn.allocVreg();
+            fn.vregTypes[nv] = t;
+            Inst def;
+            def.op = Op::CONST;
+            def.dest = Operand::vreg(nv, t);
+            def.resultType = t;
+            int64_t v = c->second;
+            if (t == Type::I8) v &= 0xFF;
+            else if (t == Type::I16 || t == Type::PTR) v &= 0xFFFF;
+            else v &= 0xFFFFFFFFll;
+            def.src1 = Operand::imm(v, t);
+            def.loc = st.loc;
+            def.callLoc = st.callLoc;
+            entry.insert(entry.begin() + i, def);
+            i++;
+            value[slot] = def.dest;
+        }
+        if (value.empty()) continue;
+        for (auto& b : fn.blocks)
+            for (auto& in : b.insts) {
+                bool store = in.op == Op::STORE || in.op == Op::STORE_ZP;
+                auto sub = [&](Operand& o) {
+                    if (!o.isVreg()) return;
+                    auto it = value.find(o.vregId);
+                    if (it == value.end()) return;
+                    Type useType = o.type;
+                    o = it->second;
+                    o.type = useType;
+                };
+                if (in.op == Op::DEREF && in.src1.isVreg() && value.count(in.src1.vregId)) {
+                    // (the variable's value: a copy of the constant)
+                    in.op = Op::COPY;
+                    sub(in.src1);
+                    continue;
+                }
+                sub(in.src1);
+                if (!store) sub(in.src2);
+                for (auto& a : in.args) sub(a);
+                for (auto& p : in.phiIncoming) sub(p.first);
+            }
+        // the variable's store: nothing reads it now
+        for (auto& in : entry)
+            if (in.op == Op::STORE && in.src2.isVreg() && value.count(in.src2.vregId)) {
+                trace("constvar", fn.name, "v" + std::to_string(in.src2.vregId) + " is a constant everywhere", in.loc);
+                in = Inst();
+                in.op = Op::NOP;
+            }
+    }
+}
+
 void optimizeConstArgs(Module& mod) {
     for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
     std::set<std::string> addressTaken = addressTakenFunctions(mod);
@@ -1230,6 +1509,7 @@ void optimizeConstArgs(Module& mod) {
             if (written) continue;
             Type t = fn.paramTypes[p];
             uint32_t nv = fn.allocVreg();
+            fn.vregTypes[nv] = t;
             Inst def;
             def.dest = Operand::vreg(nv, t);
             def.resultType = t;
@@ -5075,6 +5355,41 @@ void foldGlobalOffsetAccess(Module& mod) {
             at[v] = d->src1.name + "+" + std::to_string(c);
             atOff[v] = {d->src1.name, (int)c};
         }
+        // (#823: a global's address in a temp, addr_global @g -- a constant
+        // argument -- and pointers made from one by adding constants, &a[l] +
+        // 2 with a = @A1: the global at the sum. Their loads and stores are
+        // absolute ones whatever else uses the temps)
+        std::map<uint32_t, std::pair<std::string, int64_t>> chain;
+        std::function<bool(uint32_t, int, std::pair<std::string, int64_t>&)> globalAt =
+            [&](uint32_t v, int depth, std::pair<std::string, int64_t>& r) -> bool {
+                auto known = chain.find(v);
+                if (known != chain.end()) { r = known->second; return true; }
+                if (depth > 8 || defCount[v] != 1 || fn.localSlotVregs.count(v) || fn.memoryVregs.count(v)) return false;
+                const Inst* d = def[v];
+                if (!d->args.empty()) return false;
+                if (d->op == Op::ADDR_GLOBAL && d->src1.kind == OperandKind::GLOBAL && plain.count(d->src1.name)) {
+                    r = {d->src1.name, d->src1.immVal};
+                } else if (d->op == Op::ADD && d->resultType == Type::PTR && d->src2.isImm()) {
+                    std::pair<std::string, int64_t> up;
+                    if (d->src1.kind == OperandKind::GLOBAL && plain.count(d->src1.name) && d->src1.immVal == 0)
+                        up = {d->src1.name, 0};
+                    else if (!d->src1.isVreg() || !globalAt(d->src1.vregId, depth + 1, up))
+                        return false;
+                    r = {up.first, up.second + d->src2.immVal};
+                } else {
+                    return false;
+                }
+                if (r.second < 0 || r.second > 0xFFFF) return false;
+                chain[v] = r;
+                return true;
+            };
+        if (!getenv("CC45_NO_GLOBAL_CHAIN"))
+            for (const auto& [v, n] : defCount) {
+                std::pair<std::string, int64_t> r;
+                if (at.count(v) || !globalAt(v, 0, r)) continue;
+                at[v] = r.second ? r.first + "+" + std::to_string(r.second) : r.first;
+                atOff[v] = {r.first, (int)r.second};
+            }
         if (at.empty()) continue;
         for (auto& b : fn.blocks)
             for (auto& in : b.insts) {

@@ -164,6 +164,8 @@ void CodegenStage::optimizeIR() {
         {"AlgebraicSimplify", ir::optimizeAlgebraic},
         {"TypeNarrowing",     ir::optimizeTypeNarrowing},
         {"BranchFolding",     ir::optimizeBranchFold},
+        // a variable assigned one constant before any read: the constant (#823)
+        {"AlgebraicSimplify", ir::optimizeConstVariables},
         {"CommonSubexprElim", ir::optimizeCSE},
         // (after CSE: x / 3 and x % 3 of one x, one divide)
         {"StrengthReduction", ir::optimizeShareDivMod},

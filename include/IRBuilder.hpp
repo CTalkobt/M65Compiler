@@ -400,6 +400,7 @@ private:
         int pointerLevel = 0;
         bool isSigned = false;
         bool isConst = false;
+        bool isVolatile = false;   // (#825)
         int offset = 0;
         int size = 0;
         std::vector<int> arrayDims;
@@ -425,6 +426,9 @@ private:
     std::set<std::string> debugStructs_;
     void buildDebugTypes();
     const IRStructInfo* structOf(const std::string& type);  // struct/union or typedef of one
+    // no part of an object of this type is volatile (a struct: none of its
+    // members, nested ones too; #825)
+    bool typeHasNoVolatile(const std::string& type, int ptrLevel, int depth = 0);
     const IRMemberInfo* arrayMemberOf(MemberAccess* ma);
     std::shared_ptr<FuncPtrSignature> callSignature(FunctionCall& node, std::string& calleeName);
     // Alignment of a type (an aligned struct's alignment; 1 otherwise: cc45 packs)

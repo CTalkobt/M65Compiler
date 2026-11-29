@@ -466,6 +466,7 @@ struct StructMember {
     bool isSigned = false;
     std::string name;
     bool isConst = false;
+    bool isVolatile = false;    // volatile anywhere in its type (volatile int x, int *volatile p; #825)
     int alignment = 0;
     std::unique_ptr<Expression> alignmentExpr;
     bool isAnonymous = false;
