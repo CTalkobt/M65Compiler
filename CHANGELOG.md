@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a function defined with `extern` is a definition (#832)
+
+- `extern int f(int a){…}` lost its body: the parser made every `extern` function a prototype, so no code was
+  emitted, the object had no `_f` and a program calling it failed to link (`undefined symbol '_f'`; with `-c`, no
+  diagnostic at all). `extern` on a definition is redundant in C (C11 6.2.2p5, 6.9.1): it is now an ordinary
+  definition, on every declarator form (a pointer or function-pointer return, K&R). gnu89's `extern inline` body is
+  still only for inlining, the plain definition that follows being the function; that now holds on the declarator
+  forms that emitted both bodies before.
+
 ### cc45: conflicting function declarations and redefinitions are errors (#806)
 
 - Two definitions of one function (`int f(int a){…}` then `int f(char *s){…}`) were not caught: cc45 warned about

@@ -1098,6 +1098,23 @@ else
     failed=$((failed + 1))
 fi
 
+# A function defined with extern is a definition (Issue #832): its body was
+# dropped (no _g in the object, undefined at link); extern inline followed by
+# the plain definition stays gnu89's (the plain one exported)
+ed_ok=1
+printf 'extern int g(int a){return a+1;}\nextern inline int h(int a){return a;}\nint h(int a){return a+2;}\nint main(void){return g(1)+h(1);}\n' > build/test/externdef.c
+$CC -c build/test/externdef.c -o build/test/externdef.o45 >/dev/null 2>&1 || ed_ok=0
+./bin/nm45 build/test/externdef.o45 2>/dev/null | grep -q " T _g$" || ed_ok=0
+./bin/nm45 build/test/externdef.o45 2>/dev/null | grep -q " T _h$" || ed_ok=0
+$CC -S build/test/externdef.c -o build/test/externdef.s45 >/dev/null 2>&1 && grep -q "adc #2" build/test/externdef.s45 || ed_ok=0
+$CC build/test/externdef.c -o build/test/externdef.prg >/dev/null 2>&1 || ed_ok=0
+if [ $ed_ok -eq 1 ]; then
+    echo "SUCCESS: a function defined with extern is a definition (#832)"
+else
+    echo "FAIL: a function defined with extern is a definition (#832)"
+    failed=$((failed + 1))
+fi
+
 # The constants of byte operations are bytes (Issue #288): p & ~0x80 on an
 # unsigned char is and #127, with no "8-bit operand overflow" from ca45
 printf 'unsigned char r;\nvoid f(unsigned char p) { r = p & ~0x80; r = p - 300; }\n' > build/test/byteimm.c
