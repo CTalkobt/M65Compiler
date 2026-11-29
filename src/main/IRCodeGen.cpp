@@ -7955,6 +7955,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 if (shiftCount >= 8) emit("lda #0");
                 else for (int i = 0; i < shiftCount; i++) emit("lsr", i ? "" : ">> " + std::to_string(shiftCount));
                 emit("ldx #0");
+            } else if (shiftCount >= 0 && inst.resultType == ir::Type::I8) {
+                // a signed byte: A alone (asr keeps bit 7), X its sign (#837)
+                int n = shiftCount > 7 ? 7 : shiftCount;
+                for (int i = 0; i < n; i++) emit("asr", i ? "" : ">> " + std::to_string(shiftCount));
+                emit("sxt.8");
             } else if (shiftCount >= 0) {
                 bool isASR = (inst.op == ir::Op::ASR);
                 // (an arithmetic shift by width - 1 is the sign fill too)
@@ -8015,6 +8020,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 emit("lda " + cntOp);
                 emit("sta __zp_scratch4");
                 loadOperand(inst.src1);
+                // (a signed byte loads zero-extended: its sign into X for the 16-bit shifts, #837)
+                if (inst.op == ir::Op::ASR && inst.resultType == ir::Type::I8) emit("sxt.8");
                 emit("inc __zp_scratch4");
                 emit("dec __zp_scratch4");
                 emit("beq " + done);

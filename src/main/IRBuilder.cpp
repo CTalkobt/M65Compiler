@@ -5515,6 +5515,7 @@ void IRBuilder::visit(VariableReference& node) {
         inst.loc = loc(node);
         emit(inst);
         lastValue_ = dest;
+        lastValueSigned_ = info.isSigned;
 }
 
 // An expression with a side effect: ++ / -- (pre or post), an assignment, a
@@ -5925,7 +5926,9 @@ void IRBuilder::visit(Assignment& node) {
             node.target->accept(*this);
         }
         auto lhsVal = lastValue_;
-        bool lhsSigned = lastValueSigned_;
+        // the target's signedness from its type: what visiting it leaves in
+        // lastValueSigned_ is stale for a global or an array element (#837)
+        bool lhsSigned = once ? onceInfo.isSigned : (lhsTypeHint.isSigned || lastValueSigned_);
         auto rhsInfo = getExprTypeInfo(node.expression.get());
 
         // Determine the operation
