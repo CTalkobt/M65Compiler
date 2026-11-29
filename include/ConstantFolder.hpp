@@ -73,6 +73,7 @@ public:
         result->castPointerLevel = node.castPointerLevel;
         result->castIsSigned = node.castIsSigned;
         result->isLongLong = node.isLongLong;
+        result->isNullptr = node.isNullptr;
         lastExpr = std::move(result);
     }
     void visit(FloatLiteral& node) override {

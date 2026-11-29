@@ -2783,19 +2783,51 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
     return decl;
 }
 
+// The tokens [b, e) as source text (sizeof(int) == 2): a static_assert's
+// condition in its error
+static std::string tokensText(const std::vector<Token>& t, size_t b, size_t e) {
+    std::string r;
+    for (size_t i = b; i < e && i < t.size(); i++) {
+        TokenType c = t[i].type;
+        if (i > b) {
+            TokenType p = t[i - 1].type;
+            bool tight = p == TokenType::OPEN_PAREN || p == TokenType::OPEN_SQUARE || p == TokenType::DOT ||
+                         p == TokenType::ARROW || p == TokenType::BANG || p == TokenType::TILDE ||
+                         c == TokenType::CLOSE_PAREN || c == TokenType::CLOSE_SQUARE || c == TokenType::COMMA ||
+                         c == TokenType::DOT || c == TokenType::ARROW || c == TokenType::OPEN_SQUARE ||
+                         (c == TokenType::OPEN_PAREN && (p == TokenType::IDENTIFIER || p == TokenType::SIZEOF ||
+                                                         p == TokenType::ALIGNOF || p == TokenType::GENERIC));
+            if (!tight) r += ' ';
+        }
+        if (c == TokenType::STRING_LITERAL || c == TokenType::ASCII_STRING_LITERAL) r += "\"" + t[i].value + "\"";
+        else r += t[i].value;
+    }
+    return r;
+}
+
+// _Static_assert / static_assert (C23, #800): (expr) or (expr, "message")
 std::unique_ptr<StaticAssert> Parser::parseStaticAssert() {
     const Token& startToken = expect(TokenType::STATIC_ASSERT, "Expected '_Static_assert'");
-    expect(TokenType::OPEN_PAREN, "Expected '(' after '_Static_assert'");
+    std::string kw = startToken.value;
+    expect(TokenType::OPEN_PAREN, "Expected '(' after '" + kw + "'");
+    size_t condStart = pos;
     auto condition = parseExpression();
-    expect(TokenType::COMMA, "Expected ',' after condition in '_Static_assert'");
-    std::string message = expect(TokenType::STRING_LITERAL, "Expected string literal for '_Static_assert' message").value;
-    expect(TokenType::CLOSE_PAREN, "Expected ')' after '_Static_assert'");
+    std::string text = tokensText(tokens, condStart, pos);
+    std::string message;
+    if (match(TokenType::COMMA)) {
+        message = expect(TokenType::STRING_LITERAL, "Expected string literal for '" + kw + "' message").value;
+        // "a" "b": one message
+        while (peek().type == TokenType::STRING_LITERAL) message += advance().value;
+    }
+    expect(TokenType::CLOSE_PAREN, "Expected ')' after '" + kw + "'");
     expect(TokenType::SEMICOLON, "Expected ';'");
     // Evaluated here, where the declarations so far give sizeof x (the
     // folder, which checks it, knows no variable's size): its value as a
     // literal. One the parser cannot evaluate is left to the folder
     if (long cv; evalConstInt(condition.get(), cv)) condition = setPos(std::make_unique<IntegerLiteral>(cv != 0), startToken);
-    return setPos(std::make_unique<StaticAssert>(std::move(condition), message), startToken);
+    auto sa = setPos(std::make_unique<StaticAssert>(std::move(condition), message), startToken);
+    sa->exprText = text;
+    return sa;
 }
 
 std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
@@ -2845,6 +2877,17 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
     }
 
     while (peek().type != TokenType::CLOSE_BRACE && peek().type != TokenType::END_OF_FILE) {
+        // _Static_assert / static_assert among the members: checked here
+        // (the members so far are not variables the folder could size)
+        if (peek().type == TokenType::STATIC_ASSERT) {
+            auto sa = parseStaticAssert();
+            auto* lit = dynamic_cast<IntegerLiteral*>(sa->condition.get());
+            if (!lit)
+                throw std::runtime_error("Static assertion condition is not a constant expression at " +
+                                         std::to_string(sa->line) + ":" + std::to_string(sa->column));
+            if (lit->value == 0) throw std::runtime_error(sa->failure());
+            continue;
+        }
         // Check for struct method: type name(params) { body }
         // Handle 'static', 'virtual' keywords
         bool methodIsVirtual = false;
@@ -4082,6 +4125,20 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
             lit->castIsSigned = false;
         }
         expr = setPos(std::move(lit), litToken);
+    } else if (peek().type == TokenType::TRUE_KW || peek().type == TokenType::FALSE_KW) {
+        // true / false (C23, #799): (_Bool)1 / (_Bool)0
+        const Token& t = advance();
+        auto lit = std::make_unique<IntegerLiteral>(t.type == TokenType::TRUE_KW ? 1 : 0);
+        lit->castType = "_Bool";
+        expr = setPos(std::move(lit), t);
+    } else if (peek().type == TokenType::NULLPTR) {
+        // nullptr (C23, #799): (void *)0, to no integer without a cast
+        const Token& t = advance();
+        auto lit = std::make_unique<IntegerLiteral>(0);
+        lit->castType = "void";
+        lit->castPointerLevel = 1;
+        lit->isNullptr = true;
+        expr = setPos(std::move(lit), t);
     } else if (peek().type == TokenType::FLOAT_LITERAL) {
         const Token& litToken = advance();
         double val = std::stod(litToken.value);

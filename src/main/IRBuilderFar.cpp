@@ -474,6 +474,17 @@ bool IRBuilder::emitNearCast(CastExpression& node) {
     return true;
 }
 
+// nullptr for a target that is no pointer: an error (a cast says so; C23
+// lets it become a _Bool, false)
+void IRBuilder::nullptrCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr) {
+    auto* lit = dynamic_cast<IntegerLiteral*>(e);
+    if (!lit || !lit->isNullptr || ptr > 0 || funcPtr) return;
+    if (isFarPointerType(targetType) || isNearPointerType(targetType) || isBoolType(targetType)) return;
+    if (targetType.empty() || targetType == "void" || TypeSystem::isAggregate(targetType)) return;   // (others' errors)
+    errors_.push_back(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error,
+        "nullptr converted to '" + targetType + "' without a cast (it is a null pointer constant, not an integer)"));
+}
+
 // e converted for a pointer or far pointer target: a near pointer value
 // wrapped in a cast (its base-page address)
 void IRBuilder::nearConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr) {

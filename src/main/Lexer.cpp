@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "Lexer.hpp"
+#include "DigitSeparator.hpp"
 #include <cctype>
 #include <map>
 #include <cstdint>
@@ -259,6 +260,10 @@ Token Lexer::lexIdentifierOrKeyword() {
         {"union", TokenType::UNION},
         {"volatile", TokenType::VOLATILE},
         {"_Static_assert", TokenType::STATIC_ASSERT},
+        {"static_assert", TokenType::STATIC_ASSERT},     // (C23)
+        {"true", TokenType::TRUE_KW},                    // (C23)
+        {"false", TokenType::FALSE_KW},
+        {"nullptr", TokenType::NULLPTR},
         {"_Alignas", TokenType::ALIGNAS},
         {"_Alignof", TokenType::ALIGNOF},
         {"__alignof__", TokenType::ALIGNOF},
@@ -283,6 +288,7 @@ Token Lexer::lexIdentifierOrKeyword() {
         {"extern", TokenType::EXTERN},
         {"static", TokenType::STATIC},
         {"_Bool", TokenType::BOOL},
+        {"bool", TokenType::BOOL},                       // (C23)
         {"restrict", TokenType::RESTRICT},
         {"__restrict", TokenType::RESTRICT},
         {"__restrict__", TokenType::RESTRICT},
@@ -359,20 +365,72 @@ Token Lexer::lexIdentifierOrKeyword() {
 Token Lexer::lexNumber() {
     int startLine = line;
     int startCol = column;
+    auto fail = [&](const std::string& why) {
+        throw std::runtime_error(sourceFile + ":" + std::to_string(startLine) + ":" + std::to_string(startCol) + ": error: " + why);
+    };
+    // Digit separators (1'000, 0xD0'20; #802): the literal as written is
+    // checked first, then a ' between two digits is skipped as it is read
+    {
+        size_t e = pos;
+        auto inNum = [&](size_t k) {
+            char c = source[k];
+            if (std::isalnum((unsigned char)c) || c == '_' || c == '\'') return true;
+            if (c == '.') return !(k + 1 < source.size() && source[k + 1] == '.');   // (not a case range's ...)
+            return (c == '+' || c == '-') && k > pos && std::strchr("eEpP", source[k - 1]) &&
+                   !(source[pos] == '0' && pos + 1 < source.size() && (source[pos + 1] == 'x' || source[pos + 1] == 'X') &&
+                     (source[k - 1] == 'e' || source[k - 1] == 'E'));
+        };
+        while (e < source.size() && inNum(e)) e++;
+        std::string lit = source.substr(pos, e - pos);
+        if (lit.find('\'') != std::string::npos) {
+            std::string err = digitsep::error(lit);
+            if (!err.empty()) fail(err + " in '" + lit + "'");
+        }
+    }
+    // digits accepted by isd (a ' between two of them skipped) onto out
+    auto digits = [&](std::string& out, int (*isd)(int)) {
+        for (;;) {
+            if (isd((unsigned char)peek())) out += get();
+            else if (peek() == '\'' && !out.empty() && isd((unsigned char)out.back()) &&
+                     pos + 1 < source.size() && isd((unsigned char)source[pos + 1])) get();
+            else break;
+        }
+    };
     std::string value;
     if (peek() == '0') {
         value += get();
+        if (peek() == 'b' || peek() == 'B') {
+            // Binary constant (#801): 0b101, 0B1010'0101u; its type as a hex one's
+            value += get();
+            std::string bits;
+            digits(bits, [](int c) { return (c == '0' || c == '1') ? 1 : 0; });
+            if (std::isdigit((unsigned char)peek())) fail(std::string("invalid digit '") + peek() + "' in binary constant");
+            if (bits.empty()) fail("binary constant '" + value + "' has no digits");
+            std::string suffix;
+            while (peek() == 'L' || peek() == 'l' || peek() == 'U' || peek() == 'u') suffix += get();
+            bool ll = std::count_if(suffix.begin(), suffix.end(), [](char c) { return c == 'l' || c == 'L'; }) >= 2;
+            unsigned long long val = 0;
+            if (bits.size() > 64) {
+                std::cerr << startLine << ":" << startCol << ": warning: binary literal " << value << bits << " overflows integer" << std::endl;
+            } else {
+                unsigned long long ull = std::stoull(bits, nullptr, 2);
+                if (ull > 0xFFFFFFFF && !ll)
+                    std::cerr << startLine << ":" << startCol << ": warning: binary literal " << value << bits << " overflows 32-bit integer" << std::endl;
+                val = ll ? ull : static_cast<uint32_t>(ull);
+            }
+            return {TokenType::INTEGER_LITERAL, std::to_string(val) + suffix, startLine, startCol, sourceFile};
+        }
         if (peek() == 'x' || peek() == 'X') {
             value += get();
-            while (std::isxdigit(peek())) value += get();
+            digits(value, std::isxdigit);
             // Hex float: 0x1.8p3, 0x.8p1, 0x1p-2 (binary exponent required)
             if (peek() == '.' || peek() == 'p' || peek() == 'P') {
                 std::string text = value;
-                if (peek() == '.') { text += get(); while (std::isxdigit(peek())) text += get(); }
+                if (peek() == '.') { text += get(); digits(text, std::isxdigit); }
                 if (peek() == 'p' || peek() == 'P') {
                     text += get();
                     if (peek() == '+' || peek() == '-') text += get();
-                    while (std::isdigit(peek())) text += get();
+                    digits(text, std::isdigit);
                 }
                 while (peek() == 'f' || peek() == 'F' || peek() == 'l' || peek() == 'L') get();
                 char buf[40];
@@ -397,9 +455,7 @@ Token Lexer::lexNumber() {
             return {TokenType::INTEGER_LITERAL, std::to_string(val) + suffix, startLine, startCol, sourceFile};
         }
     }
-    while (std::isdigit(peek())) {
-        value += get();
-    }
+    digits(value, std::isdigit);
     // Decimal float suffix: 0.DD, 1.DF, 2.DL — consume dot + suffix, treat as float
     if (peek() == '.' && pos + 1 < source.length() && (source[pos + 1] == 'D' || source[pos + 1] == 'd')) {
         get(); // consume '.'
@@ -410,12 +466,12 @@ Token Lexer::lexNumber() {
     // point), 1. / 1.f / 1.e5 (none after it; not the ... of a case range)
     if (peek() == '.' && !(pos + 1 < source.length() && source[pos + 1] == '.')) {
         value += get(); // consume '.'
-        while (std::isdigit(peek())) value += get();
+        digits(value, std::isdigit);
         // Optional exponent: e/E followed by optional sign and digits
         if (peek() == 'e' || peek() == 'E') {
             value += get();
             if (peek() == '+' || peek() == '-') value += get();
-            while (std::isdigit(peek())) value += get();
+            digits(value, std::isdigit);
         }
         // Handle suffix combinations: f, fi, if, i, l, li
         if (peek() == 'i' || peek() == 'I') {
@@ -436,7 +492,7 @@ Token Lexer::lexNumber() {
         expPart += get(); // consume e/E
         if (peek() == '+' || peek() == '-') expPart += get();
         if (std::isdigit(peek())) {
-            while (std::isdigit(peek())) expPart += get();
+            digits(expPart, std::isdigit);
             value += expPart;
             if (peek() == 'i' || peek() == 'I') {
                 get();

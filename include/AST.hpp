@@ -47,6 +47,7 @@ public:
     int castPointerLevel = 0;
     bool castIsSigned = false;
     bool isLongLong = false;   // an LL suffix: a long long (64 bits) when the value needs them
+    bool isNullptr = false;    // nullptr (C23, #799): (void *)0 that converts to no integer without a cast
     IntegerLiteral(int64_t v) : value(v) {}
     void accept(ASTVisitor& visitor) override;
 };
@@ -429,7 +430,13 @@ public:
 class StaticAssert : public Statement {
 public:
     std::unique_ptr<Expression> condition;
-    std::string message;
+    std::string message;        // "" for static_assert(expr) (C23, #800)
+    std::string exprText;       // the condition as written: the error's text without a message
+    // the error when the condition is false
+    std::string failure() const {
+        return "Static assertion failed at " + std::to_string(line) + ":" + std::to_string(column) + ": " +
+               (message.empty() ? exprText : message);
+    }
     StaticAssert(std::unique_ptr<Expression> c, const std::string& m)
         : condition(std::move(c)), message(m) {}
     void accept(ASTVisitor& visitor) override;
