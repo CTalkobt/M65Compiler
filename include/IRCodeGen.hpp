@@ -624,7 +624,15 @@ private:
         // For BBS/BBR single-bit branch optimization
         std::string bbsZpAddr;  // non-empty = use BBS/BBR instead of flags
         int bbsBitN = -1;       // bit number (0-7)
+        // a branch on a flag (#820): 'N' (bmi / bpl) or 'V' (bvs / bvc), true
+        // when it is set (flagSet) or clear; 0 = the op's carry / zero branch
+        char flagBranch = 0;
+        bool flagSet = true;
     } lastCmp_;
+    // the instruction after inst (NOPs, which emit nothing, skipped) is a
+    // BR_COND on inst's result: the flags inst leaves can be branched on
+    bool nextBranchesOn(const ir::Inst& inst) const;
+    bool byteOnlyUses(const ir::Inst& inst) const;
 
     // Current function, block, and instruction index for peephole lookahead
     const ir::Function* currentFn_ = nullptr;

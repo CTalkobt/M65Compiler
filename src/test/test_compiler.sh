@@ -285,7 +285,7 @@ fi
 
 # __bit / __bits (#204; the runtime test is test_bits_xemu.c): a volatile
 # register written with one load and one store (lda/and/ora/sta), a bit
-# test without shifts (bbs7), and the errors: not an integer, a bit outside
+# test without shifts (bbs7, or lda / bmi for bit 7: #820), and the errors: not an integer, a bit outside
 # the operand, lo > hi, a position not constant, its address
 printf '#define VIC (*(volatile unsigned char *)0xD011)\nunsigned char g, h;\nvoid w(void) { __bits(VIC, 4, 6) = 3; }\nvoid s(void) { __bit(g, 5) = 1; }\nvoid t(void) { if (__bit(g, 7)) h = 1; }\n' > build/test/test_bits_cg.c
 bits_ok=1
@@ -294,7 +294,9 @@ if ./bin/cc45 -O2 -S build/test/test_bits_cg.c -o build/test/test_bits_cg.s45 >/
     S=$(sed -n '/proc _s$/,/endproc/p' build/test/test_bits_cg.s45 | grep -cE '^\s+(and|lsr|asl)')
     [ "$W" = " lda \$D011 and #143 ora #48 sta \$D011 " ] || bits_ok=0
     [ "$S" = 0 ] || bits_ok=0
-    sed -n '/proc _t$/,/endproc/p' build/test/test_bits_cg.s45 | grep -q 'bbs7' || bits_ok=0
+    # (bit 7: lda / bmi, #820, or bbs7; no and / shifts)
+    T=$(sed -n '/proc _t$/,/endproc/p' build/test/test_bits_cg.s45)
+    grep -qE 'bbs7|bmi|bpl' <<< "$T" && ! grep -qE '^\s+(and|lsr|asl) ' <<< "$T" || bits_ok=0
 else
     bits_ok=0
 fi

@@ -4,6 +4,34 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: signed char comparisons on the bytes (#826); bit 7 / bit 6 and sign tests branch on N / V (#820)
+
+- **#826**: a relational comparison of two `signed char`s (or one and a constant in -128..127) sign-extended both
+  sides to 16 bits and compared as words: 73 bytes for the function `if (a <= b) n = 1;`, 56 per iteration for the loop test of
+  `for (c = 'A'; c <= b; ++c)`. The IR now compares the bytes (type narrowing, as it already did for zero-extended
+  ones), and the code is `sec / sbc / bvs / eor #$80 / asl` (C = not less from N xor V; `<=` / `>` with the operands
+  swapped): 29 bytes for the example's whole function, 11 for the loop test. A sign extension of a byte no longer loads X twice
+  (`ldx #0` before `sxt.8`), and a byte loaded from a global and used only as a byte gets no `ldx #0`.
+- **#820**: `x & 0x80` as a condition (`if`, `!= 0`, `== 0`) is `lda x / bmi` (or `bpl`), not `and #$80 / beq`: A
+  keeps the byte, so ca45 can drop its reloads; `x & 0x40` is `bit x / bvs` when the byte is in memory. A `signed
+  char` against 0 is the load and `bmi` / `bpl` (`lda c / bpl`, 5 bytes: 11 for the whole function `if ((signed char)c < 0) m = 1;`, 25 before), and a
+  signed `int` / `long` against 0 branches on its top byte's N (no `eor #$80 / asl`). A branch on a byte compared
+  with 0 branches on the byte, and a compare or bit test followed by a branch through NOPs is fused with it.
+  c-bench-64's `crc8` inner loop is `txa / bpl / asl / eor #$1d / tax`.
+- **ca45**: a `bra` to an `rts` that a conditional branch skips (`bmi @t / bra @e / @t: …`) is left to branch
+  inversion (`bpl @e`, 2 bytes saved) instead of becoming an `rts` (`jump-rts`, 1 byte): `if ((signed char)c < 0)
+  m = 1;` is `lda c / bpl + / lda #1 / sta m / + rts`, 11 bytes.
+  ca45's redundant-load pass also removes a load just before a label (it kept them: a label is reached by other
+  paths, which the load is not on); together the library's code is 0.8 % smaller.
+- **Loop rotation miscompile (existing, found by these changes)**: with a loop's test at the bottom, a value the
+  test loads and the body reuses (`m_n[k]` in `while (i + 1 < m_n[k]) { … m_n[k]--; }`) reaches the body round the
+  back-edge; its base-page bytes were live only from the body's read on, so a value loaded at the top of the body
+  took them, and `m_n[k]--` wrote that back. A value read in a loop before it is first written there is now live over
+  the whole loop (`VRegAllocator::extendLiveRangesAcrossLoops`). It showed with `-frotate-loops`, or wherever the size
+  trial kept the rotation: `test_far_malloc_xemu.c`'s random test once ca45's code was smaller rotated;
+  `test_rotate_backedge_xemu.c`.
+- Tests: `test_schar_cmp_xemu.c` and `test_bit7_branch_xemu.c` (both conventions), sizes in `test_optimizations.sh`. The ca45 rule: `test_assembler.sh`.
+
 ### cc45 / cp45: C23 literals and keywords: `0b` constants (#801), digit separators (#802), `static_assert` (#800), `bool` / `true` / `false` / `nullptr` (#799)
 
 - **`0b` / `0B` binary constants** (#801), with the integer suffixes, typed as hexadecimal ones are; a digit other

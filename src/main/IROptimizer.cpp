@@ -2503,6 +2503,26 @@ static void forwardNarrowing(Function& fn) {
         src = s1;
         return true;
     };
+    // a sign-extended byte (#826): the I8 source vreg, when the sext is in
+    // this block before position `at` and nothing between may change the byte
+    // (the IR is not SSA: a variable's vreg is assigned by its store)
+    auto sextByte = [&](const Operand& o, Operand& src, const Block& blk, size_t at) -> bool {
+        if (!o.isVreg()) return false;
+        auto it = def.find(o.vregId);
+        if (it == def.end() || it->second->op != Op::SEXT) return false;
+        const Operand& s1 = it->second->src1;
+        if (!s1.isVreg() || s1.type != Type::I8) return false;
+        for (size_t j = at; j-- > 0; ) {
+            const Inst& x = blk.insts[j];
+            if (&x == it->second) { src = s1; return true; }
+            if (x.dest.isVreg() && x.dest.vregId == s1.vregId) return false;
+            if ((x.op == Op::STORE || x.op == Op::STORE_ZP) && x.src2.isVreg() && x.src2.vregId == s1.vregId)
+                return false;
+            if (x.op == Op::CALL || x.op == Op::CALL_INDIRECT || x.op == Op::CALL_VOID || x.op == Op::ASM_INLINE)
+                return false;
+        }
+        return false;
+    };
     auto isInt = [](Type t) { return t == Type::I8 || t == Type::I16 || t == Type::I32; };
 
     // 1. ZEXT/SEXT/TRUNC of a constant: a constant of the new width (a
@@ -2545,12 +2565,84 @@ static void forwardNarrowing(Function& fn) {
             if (inst.op == Op::BR_COND) {
                 Operand b;
                 if (zextByte(inst.src1, b)) inst.src1 = b;
+                // br_cond (cmp_ne x, 0) on a byte x: br_cond x (cmp_eq: the
+                // targets swapped), the compare just before (NOPs between)
+                // and read only here: the branch then tests x itself (bit 7
+                // of x & 0x80 on N, #820)
+                // (counted now: the narrowing above makes vregs of its own;
+                // a use by a value nothing reads, the zext the narrowing left
+                // in the old and's place, does not count)
+                auto readers = [&](uint32_t v, bool skipDead, auto& self) -> int {
+                    int u = 0;
+                    for (const auto& b2 : fn.blocks)
+                        for (const auto& x : b2.insts) {
+                            int here = 0;
+                            for (const Operand* o : {&x.src1, &x.src2}) if (o->isVreg() && o->vregId == v) here++;
+                            for (const auto& a : x.args) if (a.isVreg() && a.vregId == v) here++;
+                            if (x.op == Op::STORE && x.dest.isVreg() && x.dest.vregId == v) here++;
+                            if (!here) continue;
+                            bool pure = x.op == Op::ZEXT || x.op == Op::SEXT || x.op == Op::TRUNC || x.op == Op::COPY ||
+                                        x.op == Op::AND || x.op == Op::OR || x.op == Op::XOR ||
+                                        (x.op >= Op::CMP_EQ && x.op <= Op::CMP_GEU);
+                            if (skipDead && pure && x.dest.isVreg() && x.dest.vregId != v &&
+                                !fn.localSlotVregs.count(x.dest.vregId) && self(x.dest.vregId, false, self) == 0)
+                                continue;
+                            u += here;
+                        }
+                    return u;
+                };
+                auto usesNow = [&](uint32_t v) { return readers(v, true, readers); };
+                if (inst.src1.isVreg() && usesNow(inst.src1.vregId) == 1) {
+                    auto it = def.find(inst.src1.vregId);
+                    size_t j = i;
+                    while (j > 0 && block.insts[j - 1].op == Op::NOP) j--;
+                    if (it != def.end() && j > 0 && &block.insts[j - 1] == it->second) {
+                        Inst& c = *it->second;
+                        int64_t k;
+                        // (only an and's result, read only by the compare: a
+                        // load compared with 0 is already its flags, fused with
+                        // the compare; a switch compares the and's byte again)
+                        auto ad = c.src1.isVreg() ? def.find(c.src1.vregId) : def.end();
+                        if ((c.op == Op::CMP_NE || c.op == Op::CMP_EQ) && c.src1.isVreg() &&
+                            c.src1.type == Type::I8 && constOf(c.src2, k) && (k & 0xFF) == 0 &&
+                            ad != def.end() && ad->second->op == Op::AND && usesNow(c.src1.vregId) == 1) {
+                            inst.src1 = c.src1;
+                            if (c.op == Op::CMP_EQ) std::swap(inst.dest, inst.src2);
+                            trace("narrow", fn.name, "branch on a byte compared with 0: on the byte", inst.loc);
+                            // (the compare, read only by this branch, is gone)
+                            uint32_t cv = c.dest.vregId;
+                            def.erase(cv);
+                            c.op = Op::NOP;
+                            c.dest = Operand::none();
+                            c.src1 = Operand::none();
+                            c.src2 = Operand::none();
+                            c.resultType = Type::VOID;
+                        }
+                    }
+                }
                 continue;
             }
             if (!bitwise && !cmp) continue;
             if (inst.src1.type != Type::I16 && inst.src1.type != Type::I32) continue;
             Operand a, b;
             int64_t k;
+            // signed bytes compared (#826): both sides sign-extended, or one
+            // a constant in -128..127, compare as the bytes; promotion does
+            // not change the order or equality
+            if (cmp && sextByte(inst.src1, a, block, i)) {
+                bool ok = sextByte(inst.src2, b, block, i);
+                if (!ok && constOf(inst.src2, k) && k >= -128 && k <= 127) {
+                    b = Operand::imm(k & 0xFF, Type::I8);
+                    ok = true;
+                }
+                if (ok && (inst.op == Op::CMP_EQ || inst.op == Op::CMP_NE || inst.op == Op::CMP_LT ||
+                           inst.op == Op::CMP_LE || inst.op == Op::CMP_GT || inst.op == Op::CMP_GE)) {
+                    inst.src1 = a;
+                    inst.src2 = b;
+                    trace("narrow", fn.name, "compare of sign-extended bytes on the bytes", inst.loc);
+                    continue;
+                }
+            }
             bool aByte = zextByte(inst.src1, a);
             bool bByte = zextByte(inst.src2, b);
             bool bConst = constOf(inst.src2, k);
