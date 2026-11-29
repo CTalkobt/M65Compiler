@@ -4,6 +4,43 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a function defined after its caller is inlined (#822); a static function's constant arguments (#823)
+
+- **#822**: a small function was inlined only when its definition came before the call, so in the common layout
+  (prototypes first, `main`, then the definitions; c-bench-64's Dhrystone) nothing was. IRBuilder now builds such a
+  function before the function that calls it (callees of callees first), so it is an inline candidate when the call
+  is built, under the same rules (size, recursion, `#pragma weak`, `optimize(off)`, …); the module's functions keep
+  their source order. Only when nothing but function declarations lies between the two: an object, a pragma or a
+  type between them would be missing from the callee's build, which then stays in order (and is called).
+- **#823**: a new IR pass, `-fconst-args` (on from `-O1`): a parameter of a `static` function (its address never
+  taken) that every call passes the same constant for, an integer or a global's address, and that the body never
+  assigns or takes the address of, is that constant in the body; the passes after fold it (Dhrystone's
+  `Proc_8(Arr_1_Glob, Arr_2_Glob, …)`: the element addresses from the globals). The issue's `p8` is 259 bytes for
+  294.
+- Tests: `test_inline_later_xemu.c` (a callee after its caller, a chain in reverse order, a static local, `#pragma
+  weak`, mutual recursion, a global between), `test_const_arg_spec_xemu.c` (pointer and integer constants, a
+  parameter another call passes something else for, an address-taken function, a parameter assigned or whose address
+  is taken, recursion, a non-static function), both conventions; sizes in `test_optimizations.sh`.
+
+### ca45: a load that only re-sets N/Z is dropped (#821)
+
+- cc45's loop tests reloaded a counter only to set Z, right after the instruction that changed it had set N and Z
+  from the same byte: `dec $30 / lda $30 / bne`, `dex / txa / bne`. ca45 now drops such a load of a base-page byte
+  (or a transfer) when the register it loads is not read after it on any path and every path into it already has
+  N / Z from that byte or register (a forward analysis in Pass 2b: what the flags were last set from, through stores
+  of that value; at a label, what all its paths agree on). The entry path of a rotated loop counts too: `lda #8 /
+  sta $30 / bra @test` has the flags of `$30` already, and so has `ldx #8 / bra`. Not for an absolute address (an
+  I/O register is read again), after `inw` / `dew` (Z of the word), or at a label anything but branches refers to.
+  The count-down loops `for (j = 8; j; j--)` and `do … while (--c)` end in `dex / bne` and `dec $30 / bne`.
+- **`stq` sets N and Z** (an existing error in ca45's flag tracking, found by this): `stq` is `neg / neg / sta`, and
+  its prefix sets N and Z from A (as xemu runs it: after `ldz #$80` / `stq`, `bmi` is not taken). ca45 took it as
+  leaving the flags alone, and its `quad` pass merged `sta / stx / sty / stz` into `stq` before a `bmi` that read the
+  flags of the load before them (a `long`'s sign test, once its `tza` reload went). It merges stores only when the
+  flags before them are not read after, and its flag tracking and `nzLiveAfter` count `stq` as setting them
+  (`test_stq_flags.s45`).
+- Tests: `test_flag_reload.s45` in `test_assembler.sh` (removed, and kept: the register read after, a path with
+  another value's flags, `inw`, an I/O address), `test_flag_reload_xemu.c` (both conventions).
+
 ### cc45: signed char comparisons on the bytes (#826); bit 7 / bit 6 and sign tests branch on N / V (#820)
 
 - **#826**: a relational comparison of two `signed char`s (or one and a constant in -128..127) sign-extended both

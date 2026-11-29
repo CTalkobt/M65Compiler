@@ -157,6 +157,8 @@ void CodegenStage::optimizeIR() {
     static const Pass passes[] = {
         {"LoopUnrolling",     ir::optimizeLoopUnroll},   // first: its constants feed the others
         // before TypeNarrowing, which then computes on the narrowed bytes
+        // a static function's parameters every call passes the same constant for (#823)
+        {"ConstArgs",         ir::optimizeConstArgs},
         {"ParamNarrowing",    ir::optimizeParamNarrowing},
         {"StrengthReduction", ir::optimizeStrengthReduction},
         {"AlgebraicSimplify", ir::optimizeAlgebraic},

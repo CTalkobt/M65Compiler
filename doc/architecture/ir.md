@@ -22,7 +22,7 @@ assembler, not to this path.
 **IR-level optimization.** `CodegenStage::optimizeIR()` runs the passes of
 `src/main/IROptimizer.cpp` after IR generation (`-O1` and up), in this order:
 `inferPurity` (which functions are `const` / pure), `optimizeLoopUnroll`
-(from `-O4`), `optimizeParamNarrowing`, `optimizeStrengthReduction`,
+(from `-O4`), `optimizeConstArgs`, `optimizeParamNarrowing`, `optimizeStrengthReduction`,
 `optimizeAlgebraic`, `optimizeTypeNarrowing`, `optimizeBranchFold`, `optimizeCSE`,
 `optimizeShareDivMod`, `optimizeLICM`, `optimizeLoopStrengthReduction`,
 `optimizeCopyChains`, then `optimizeTypeNarrowing`, `optimizeCopyChains`,

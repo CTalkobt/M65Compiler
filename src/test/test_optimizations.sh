@@ -194,10 +194,11 @@ if ! echo "$out" | grep -qE "= (xor|mul_u|mul) "; then pass; else fail "constant
 # nothing zero-extended (an add, a compare), not when one would (a multiply),
 # nor in a function other files can call
 printf 'volatile unsigned w = 1000;\nstatic unsigned add(unsigned p, unsigned x) { return x + p > 1200; }\nstatic unsigned mul(unsigned p, unsigned x) { return x * p; }\nunsigned pub(unsigned p, unsigned x) { return x + p; }\nint main(void) { return add(200, w) + add(7, w) + mul(3, w) + pub(4, w); }\n' > $T/pn.c
-$CC -S -fno-inline-small-functions $T/pn.c -o $T/pn.s 2>/dev/null
+# (-fno-const-args: mul's one call passes 3, which would make p a constant, #823)
+$CC -S -fno-inline-small-functions -fno-const-args $T/pn.c -o $T/pn.s 2>/dev/null
 if grep -q "proc _add__pn, B#@_p_p, W#@_p_x" $T/pn.s && grep -q "proc _mul__pn, W#@_p_p" $T/pn.s &&
    grep -q "proc _pub, W#@_p_p" $T/pn.s; then pass; else fail "param narrowing ($(grep 'proc _' $T/pn.s | tr '\n' ' '))"; fi
-$CC -S -fno-inline-small-functions -fno-param-narrowing $T/pn.c -o $T/pn2.s 2>/dev/null
+$CC -S -fno-inline-small-functions -fno-const-args -fno-param-narrowing $T/pn.c -o $T/pn2.s 2>/dev/null
 grep -q "proc _add__pn, W#@_p_p" $T/pn2.s && pass || fail "-fno-param-narrowing still narrows"
 
 # a temporary's register that nothing reads is not written (a[i]: the index
@@ -357,6 +358,36 @@ print(next((b - a for (a, n), (b, _) in zip(s, s[1:]) if n == "_" + sys.argv[1])
 ./bin/cc45 -O2 -S $T/bytecmp.c -o $T/bytecmp.s 2>/dev/null
 ! grep -qE 'sxt\.8|cmp\.s16|and #128' $T/bytecmp.s && grep -q 'bmi' $T/bytecmp.s && pass ||
     fail "byte compares: sxt.8 / cmp.s16 / and #128 left, or no bmi"
+
+# #822: a function defined after its caller is inlined as one defined before
+# (call7 had a jsr _Proc_7, 27 bytes); not past a global between them
+printf 'void Proc_7(int x, int y, int *r);\nint g7;\nvoid call7(void) { Proc_7(2, 3, &g7); }\nvoid Proc_7(int x, int y, int *r) { int t = x + 2; *r = y + t; }\n' > $T/later.c
+./bin/cc45 -O3 -S $T/later.c -o $T/later.s 2>/dev/null
+sed -n '/proc _call7$/,/endproc/p' $T/later.s | grep -q 'jsr _Proc_7' && fail "#822: Proc_7, defined after call7, not inlined" || pass
+printf 'void Proc_7(int x, int y, int *r);\nint g7;\nvoid call7(void) { Proc_7(2, 3, &g7); }\nint between;\nvoid Proc_7(int x, int y, int *r) { int t = x + 2; *r = y + t; }\n' > $T/later2.c
+./bin/cc45 -O3 -S $T/later2.c -o $T/later2.s 2>/dev/null
+sed -n '/proc _call7$/,/endproc/p' $T/later2.s | grep -q 'jsr _Proc_7' && pass || fail "#822: Proc_7 inlined past a global between it and its caller"
+
+# #823: a static function's parameters every call passes the same constant
+# for are constants in its body (the issue's p8: A1, A2, 3, 7): smaller than
+# with -fno-const-args, which keeps them parameters
+cat > $T/carg.c <<'EOF'
+int A1[50]; int A2[50][50];
+static void p8(int *a, int (*b)[50], int v, int w) {
+    int l = v + 5;
+    a[l] = w;
+    a[l + 1] = a[l];
+    a[l + 30] = l;
+    b[l][l] = l;
+    b[l + 20][l] = a[l];
+}
+void caller(void) { p8(A1, A2, 3, 7); }
+EOF
+tsz() { ./bin/cc45 -O3 "$@" -c $T/carg.c -o $T/carg.o45 2>/dev/null && echo $((16#$(./bin/objdump45 -h $T/carg.o45 | awk '$2 == "TEXT" {print $3}'))); }
+on=$(tsz); off=$(tsz -fno-const-args)
+[ -n "$on" ] && [ -n "$off" ] && [ "$on" -lt "$off" ] && pass || fail "#823: p8 with constant arguments $on bytes, -fno-const-args $off"
+./bin/cc45 -O3 -Roptir -c $T/carg.c -o $T/carg.o45 2>&1 | grep -c '\[constarg\]' | grep -qx 4 && pass ||
+    fail "#823: not all four of p8's parameters replaced by their constants"
 
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

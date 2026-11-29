@@ -1979,9 +1979,12 @@ bool AssemblerOptimizer::optimizeInternal(
             "ASL", "LSR", "ROL", "ROR", "ASR", "INC", "DEC", "NEG", "INX", "DEX", "INY", "DEY",
             "INZ", "DEZ", "INW", "DEW", "ASW", "ROW", "CMP", "CPX", "CPY", "CPZ", "BIT",
             "ADCQ", "SBCQ", "ANDQ", "ORQ", "EORQ", "ASLQ", "LSRQ", "ROLQ", "RORQ", "ASRQ",
-            "INQ", "DEQ", "INCQ", "DECQ", "NEGQ", "CMPQ", "BITQ"};
+            "INQ", "DEQ", "INCQ", "DECQ", "NEGQ", "CMPQ", "BITQ",
+            // (stq is neg / neg / sta: its prefix sets N and Z from A, as xemu
+            // runs it; the flags before it are gone)
+            "STQ"};
         static const std::set<std::string> keepsNZ = {
-            "STA", "STX", "STY", "STZ", "STQ", "PHA", "PHX", "PHY", "PHZ", "PHW",
+            "STA", "STX", "STY", "STZ", "PHA", "PHX", "PHY", "PHZ", "PHW",
             "CLC", "SEC", "CLD", "SED", "CLI", "SEI", "CLV", "NOP", "EOM", "TXS", "TYS",
             "TSB", "TRB"};                 // (Z only: N is still the old one)
         for (size_t j = i + 1; j < parser->statements.size() && j < i + 64; ++j) {
@@ -3188,7 +3191,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     ms.invalidateReg(REG_A); ms.invalidateReg(REG_X);
                     ms.invalidateReg(REG_Y); ms.invalidateReg(REG_Z);
                 }
-                if (m != "STQ") ms.flags.invalidate();
+                ms.flags.invalidate();   // (stq too: its neg / neg prefix sets N and Z from A)
             }
             // Other read-modify-write instructions on memory
             else if (m == "TSB" || m == "TRB" || (m.size() == 4 && (m.compare(0, 3, "RMB") == 0 || m.compare(0, 3, "SMB") == 0))) {
@@ -3383,6 +3386,169 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             return -1;
         };
+        // What N / Z describe (#821): before each statement, the registers
+        // and the numeric base-page bytes holding the value the flags were
+        // last set from (dec $30: $30; lda $30: A and $30; then sta $31 while
+        // A holds it: $31 too). Forward over the statements, a label meeting
+        // its paths (fall-through and the branches to it); a label other than
+        // a local one, or one something else refers to, knows nothing. A
+        // load or transfer that would set N / Z from such a value, its
+        // register not read after, is then not needed (dec $30 / lda $30 /
+        // bne; dex / txa / bne with ldx #8 / bra on the entry path)
+        struct NZ { bool top = true; uint8_t regs = 0; std::bitset<256> bp; };
+        std::vector<NZ> nzIn(n);
+        {
+            auto bpNum = [](const std::string& o, long& v) {
+                if (o.empty()) return false;
+                char* end = nullptr;
+                const char* b = o.c_str() + (o[0] == '$' ? 1 : 0);
+                v = strtol(b, &end, o[0] == '$' ? 16 : 10);
+                return end != b && *end == 0 && v >= 0 && v < 256;
+            };
+            auto rbit = [](char r) -> uint8_t { return r == 'a' ? 1 : r == 'x' ? 2 : r == 'y' ? 4 : r == 'z' ? 8 : 0; };
+            // the statements a label is reached from by a branch or jump, and
+            // whether something else refers to it
+            std::vector<std::vector<size_t>> from(n);
+            std::vector<bool> unknownFrom(n, false);
+            std::vector<long> jumpTo(n, -1);
+            std::vector<bool> falls(n, true);
+            static const std::set<std::string> cbr = {"bcc", "bcs", "beq", "bne", "bmi", "bpl", "bvc", "bvs",
+                                                      "lbcc", "lbcs", "lbeq", "lbne", "lbmi", "lbpl", "lbvc", "lbvs"};
+            for (size_t i = 0; i < n; ++i) {
+                auto* t = st[i].get();
+                if (t->deleted || t->type != AssemblerParser::Statement::INSTRUCTION) continue;
+                std::string m = lower(t->instr.mnemonic);
+                bool bb = m.size() == 4 && (m.compare(0, 3, "bbr") == 0 || m.compare(0, 3, "bbs") == 0);
+                bool jmpAbs = m == "jmp" && t->instr.mode == AddressingMode::ABSOLUTE;
+                if (cbr.count(m) || bb || m == "bra" || m == "lbra" || jmpAbs) {
+                    long tg = target(t, t->instr.operand);
+                    if (tg >= 0) { jumpTo[i] = tg; from[tg].push_back(i); }
+                }
+                if (m == "bra" || m == "lbra" || m == "jmp" || m == "rts" || m == "rti" || m == "rtn" || m == "brk")
+                    falls[i] = false;
+            }
+            // a label: local (@name) and referred to only by those branches
+            for (size_t i = 0; i < n; ++i) {
+                auto* t = st[i].get();
+                if (t->deleted || t->label.empty()) continue;
+                std::string l = t->label;
+                size_t c = l.rfind(':');
+                std::string local = c == std::string::npos ? l : l.substr(c + 1);
+                if (local.empty() || local[0] != '@') { unknownFrom[i] = true; continue; }
+                // any other statement naming it (data, an address taken, a
+                // jump through a table): its paths are not known
+                size_t known = from[i].size(), named = 0;
+                for (size_t k = 0; k < n && !unknownFrom[i]; ++k) {
+                    auto* u = st[k].get();
+                    if (u->deleted || u->scopePrefix != t->scopePrefix) continue;
+                    if (u->type == AssemblerParser::Statement::INSTRUCTION) {
+                        if (u->instr.operand.find(local) != std::string::npos) named++;
+                    } else if (u->type != AssemblerParser::Statement::NONE) {
+                        // a directive or data in the same scope: count it as naming every local label
+                        if (u->type != AssemblerParser::Statement::DIRECTIVE || !quietDirs.count(lower(u->dir.name))) {
+                            if (u->type == AssemblerParser::Statement::DIRECTIVE && lower(u->dir.name) == "loc") continue;
+                            unknownFrom[i] = true;
+                        }
+                    }
+                }
+                if (named > known) unknownFrom[i] = true;
+            }
+            std::vector<NZ> nzOut(n);
+            auto meet = [](NZ& a, const NZ& b) {
+                if (b.top) return;
+                if (a.top) { a = b; return; }
+                a.regs &= b.regs;
+                a.bp &= b.bp;
+            };
+            auto none = []() { NZ z; z.top = false; return z; };
+            for (bool more = true; more; ) {
+                more = false;
+                long prev = -1;   // the last statement that runs before the next one in order
+                for (size_t i = 0; i < n; ++i) {
+                    auto* t = st[i].get();
+                    NZ in;
+                    bool entry = t->type == AssemblerParser::Statement::INSTRUCTION && t->instr.mnemonic == "proc";
+                    if (entry || unknownFrom[i] || (!t->label.empty() && !cc45At[i])) in = none();
+                    else {
+                        if (prev >= 0 && falls[prev]) meet(in, nzOut[prev]);
+                        else if (prev < 0) in = none();
+                        for (size_t f : from[i]) meet(in, nzOut[f]);
+                    }
+                    // what this statement leaves
+                    NZ out = in;
+                    if (t->deleted || t->type == AssemblerParser::Statement::NONE) {
+                        // (passes on)
+                    } else if (t->type == AssemblerParser::Statement::DIRECTIVE) {
+                        if (!quietDirs.count(lower(t->dir.name))) out = none();
+                    } else if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp() || entry) {
+                        out = none();
+                    } else {
+                        std::string m = lower(t->instr.mnemonic);
+                        AddressingMode md = t->instr.mode;
+                        long a = -1;
+                        bool bp = md == AddressingMode::BASE_PAGE && bpNum(t->instr.operand, a);
+                        bool acc = md == AddressingMode::ACCUMULATOR || md == AddressingMode::IMPLIED;
+                        if (out.top) out = none();
+                        if (m.size() == 3 && m[0] == 'l' && m[1] == 'd' && rbit(m[2]) && m != "ldq") {
+                            out = none();
+                            out.regs = rbit(m[2]);
+                            if (bp) out.bp.set(a);
+                        } else if (m.size() == 3 && m[0] == 't' && rbit(m[1]) && rbit(m[2])) {
+                            out = none();                       // tax, txa, tyx ...: N / Z of the value moved
+                            out.regs = rbit(m[1]) | rbit(m[2]);
+                            if (!in.top && (in.regs & rbit(m[1]))) {
+                                // (the flags were the source's already: what held it still does)
+                                out.regs |= in.regs & ~rbit(m[2]);
+                                out.bp = in.bp;
+                            }
+                        } else if ((m == "inx" || m == "dex") || (m == "iny" || m == "dey") || (m == "inz" || m == "dez")) {
+                            out = none();
+                            out.regs = rbit(m[2]);
+                        } else if ((m == "adc" || m == "sbc" || m == "and" || m == "ora" || m == "eor" || m == "neg" ||
+                                    m == "pla") ||
+                                   ((m == "asl" || m == "lsr" || m == "rol" || m == "ror" || m == "asr" ||
+                                     m == "inc" || m == "dec") && acc)) {
+                            out = none();
+                            out.regs = 1;
+                        } else if (m == "plx" || m == "ply" || m == "plz") {
+                            out = none();
+                            out.regs = rbit(m[2]);
+                        } else if ((m == "asl" || m == "lsr" || m == "rol" || m == "ror" || m == "asr" ||
+                                    m == "inc" || m == "dec") && bp) {
+                            out = none();
+                            out.bp.set(a);
+                        } else if (m.size() == 3 && m[0] == 's' && m[1] == 't' && rbit(m[2]) && m != "stq") {
+                            // a store: the byte holds the register's value now
+                            if (bp) {
+                                if (in.regs & rbit(m[2])) out.bp.set(a); else out.bp.reset(a);
+                            } else if (md == AddressingMode::BASE_PAGE ||
+                                       !(md == AddressingMode::ABSOLUTE || md == AddressingMode::ABSOLUTE_X ||
+                                         md == AddressingMode::ABSOLUTE_Y)) {
+                                out.bp.reset();     // (a symbol or a pointer: any byte)
+                            }
+                        } else if (m.size() == 4 && (m.compare(0, 3, "rmb") == 0 || m.compare(0, 3, "smb") == 0)) {
+                            if (bp) out.bp.reset(a); else out.bp.reset();
+                        } else if (cbr.count(m) || m == "bra" || m == "lbra" || m == "jmp" ||
+                                   (m.size() == 4 && (m.compare(0, 3, "bbr") == 0 || m.compare(0, 3, "bbs") == 0)) ||
+                                   m == "clc" || m == "sec" || m == "cli" || m == "sei" || m == "cld" || m == "sed" ||
+                                   m == "clv" || m == "nop" || m == "pha" || m == "phx" || m == "phy" || m == "phz" ||
+                                   m == "php" || m == "txs" || m == "tys") {
+                            // (the flags and the bytes as they were; a jmp's
+                            // target is met above, its fall-through is none)
+                        } else {
+                            out = none();   // cmp, bit, jsr, rts, Q, tab, trb / tsb, inw / dew ... : nothing known
+                        }
+                    }
+                    auto same = [](const NZ& x, const NZ& y) { return x.top == y.top && x.regs == y.regs && x.bp == y.bp; };
+                    if (!same(in, nzIn[i]) || !same(out, nzOut[i])) { nzIn[i] = in; nzOut[i] = out; more = true; }
+                    if (!t->deleted && t->type != AssemblerParser::Statement::NONE &&
+                        !(t->type == AssemblerParser::Statement::DIRECTIVE && quietDirs.count(lower(t->dir.name))))
+                        prev = (long)i;
+                    else if (!t->deleted && t->type == AssemblerParser::Statement::NONE)
+                        prev = (long)i;   // (a label alone passes the state on: it falls through)
+                }
+            }
+        }
         for (char reg : {'X', 'A', 'Y', 'Z'}) {
         if (reg == 'Z' && parser->cpu6502) continue;      // (no Z register on the 6502)
         std::vector<uint8_t> eff(n, 0);
@@ -3499,6 +3665,36 @@ bool AssemblerOptimizer::optimizeInternal(
                     changed = true;
                 }
             }
+        }
+        // (#821) a load of a base-page byte, or a transfer, whose N / Z the
+        // flags already are (nzIn), into a register not read after it
+        for (size_t i = 0; i < n; ++i) {
+            auto* s = st[i].get();
+            if (s->deleted || s->noOpt || s->type != AssemblerParser::Statement::INSTRUCTION || !cc45At[i]) continue;
+            const NZ& f = nzIn[i];
+            if (f.top || (liveOut(i) & 1)) continue;
+            std::string m = lower(s->instr.mnemonic);
+            char r = (char)tolower(reg);
+            bool drop = false;
+            std::string why;
+            if (m.size() == 3 && m[0] == 'l' && m[1] == 'd' && m[2] == r && s->instr.mode == AddressingMode::BASE_PAGE) {
+                const std::string& o = s->instr.operand;
+                char* end = nullptr;
+                const char* b = o.c_str() + (!o.empty() && o[0] == '$' ? 1 : 0);
+                long a = o.empty() ? -1 : strtol(b, &end, !o.empty() && o[0] == '$' ? 16 : 10);
+                drop = end != b && end && *end == 0 && a >= 0 && a < 256 && f.bp.test(a);
+                why = "N/Z already from " + o;
+            } else if (m.size() == 3 && m[0] == 't' && m[2] == r && std::string("axyz").find(m[1]) != std::string::npos) {
+                uint8_t sb = m[1] == 'a' ? 1 : m[1] == 'x' ? 2 : m[1] == 'y' ? 4 : 8;
+                drop = (f.regs & sb) != 0;
+                why = std::string("N/Z already from ") + (char)toupper(m[1]);
+            }
+            if (!drop) continue;
+            report("flag-reload", s, upper(m) + " " + s->instr.operand + " eliminated (" + std::string(1, reg) +
+                                     " not read after; " + why + ")");
+            s->deleted = true;
+            s->size = 0;
+            changed = true;
         }
         const std::string ld = reg == 'X' ? "ldx" : reg == 'Y' ? "ldy" : reg == 'Z' ? "ldz" : "lda";
         const std::string inc = reg == 'X' ? "inx" : reg == 'Z' ? "inz" : "iny";
@@ -4357,11 +4553,14 @@ bool AssemblerOptimizer::optimizeInternal(
                 "lda", "ldx", "ldy", "ldz", "ldq", "adc", "sbc", "and", "ora", "eor", "cmp", "cpx", "cpy", "cpz",
                 "inc", "dec", "inx", "iny", "inz", "dex", "dey", "dez", "tax", "tay", "taz", "txa", "tya", "tza",
                 "tsx", "tsy", "pla", "plx", "ply", "plz", "asl", "lsr", "rol", "ror", "asr", "neg", "bit", "inw", "dew",
-                "adcq", "sbcq", "andq", "orq", "eorq", "cpq", "aslq", "lsrq", "rolq", "rorq", "asrq", "inq", "deq", "incq", "decq"};
+                "adcq", "sbcq", "andq", "orq", "eorq", "cpq", "aslq", "lsrq", "rolq", "rorq", "asrq", "inq", "deq", "incq", "decq",
+                "stq"};   // (its neg / neg prefix sets N and Z from A)
             static const std::set<std::string> neutral = {
-                "sta", "stx", "sty", "stz", "stq", "clc", "sec", "cld", "sed", "clv", "nop", "pha", "phx", "phy", "phz"};
+                "sta", "stx", "sty", "stz", "clc", "sec", "cld", "sed", "clv", "nop", "pha", "phx", "phy", "phz"};
             for (size_t j = next(i); j < st.size(); j = next(j)) {
                 auto* n = st[j].get();
+                // (line info is no code: the same with or without it)
+                if (isLocDirective(n) && n->label.empty()) continue;
                 if (n->type != AssemblerParser::Statement::INSTRUCTION || !n->label.empty()) return true;
                 std::string m = n->instr.mnemonic;
                 std::transform(m.begin(), m.end(), m.begin(), ::tolower);
@@ -4405,7 +4604,10 @@ bool AssemblerOptimizer::optimizeInternal(
                 idx[k] = j;
             }
             if (!ok) continue;
-            if (set == loads && nzRead(idx[3])) continue;
+            // (ldq sets N / Z from all 32 bits, stq from A by its neg / neg
+            // prefix: not when the flags before are read after; #821's
+            // dropped reloads leave dec / lda flags read past stores)
+            if (nzRead(idx[3])) continue;
             s0->instr.mnemonic = set == stores ? "stq" : "ldq";
             for (int k = 1; k < 4; ++k) st[idx[k]]->deleted = true;
             report("quad", s0, std::string(set == stores ? "stores" : "loads") + " of " + s0->instr.operand + " -> " +
