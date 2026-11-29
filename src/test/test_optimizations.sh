@@ -389,5 +389,40 @@ on=$(tsz); off=$(tsz -fno-const-args)
 ./bin/cc45 -O3 -Roptir -c $T/carg.c -o $T/carg.o45 2>&1 | grep -c '\[constarg\]' | grep -qx 4 && pass ||
     fail "#823: not all four of p8's parameters replaced by their constants"
 
+# #825: a load through a pointer of what a store just wrote there takes the
+# stored value (a pointer parameter, p->field); never when what the pointer
+# reaches is volatile (volatile T *, a typedef of a volatile type, a struct
+# with a volatile member, a cast address), nor past a store through another
+# pointer
+cat > $T/fwd.c <<'EOF'
+struct S { int a, b; };
+struct V { int a; volatile int b; };
+typedef volatile unsigned char vu8;
+int f1(int *a, unsigned char v, int w) { a[v] = w; a[v + 1] = a[v]; return a[v + 1]; }
+int f2(struct S *s, int v) { s->b = v; return s->b; }
+int n1(volatile int *p) { *p = 1; return *p; }
+int n2(vu8 *p) { *p = 1; return *p; }
+int n3(struct V *s) { s->b = 1; return s->b; }
+int n4(void) { *(volatile unsigned char *)0xD020 = 1; return *(volatile unsigned char *)0xD020; }
+int n5(int *a, int *b) { a[1] = 10; b[1] = 20; return a[1]; }
+EOF
+fwd=$(./bin/cc45 -O2 -Roptir -c $T/fwd.c -o $T/fwd.o45 2>&1 | grep 'is the value stored there')
+echo "$fwd" | grep -q '_f1 ' && echo "$fwd" | grep -q '_f2 ' && pass || fail "#825: a[v] / s->b just stored not forwarded"
+echo "$fwd" | grep -qE '_n[1-5] ' && fail "#825: forwarded through a volatile target or past a store through another pointer: $(echo "$fwd" | grep -E '_n[1-5] ')" || pass
+
+# #824: &a[l + 1], &a[l + 30] are &a[l] + 2, + 60 (one address, (p),y
+# offsets), &b[l + 20] is &b[l] + 2000 (one multiply); p8 not static (its
+# parameters stay parameters): 298 bytes before
+sed 's/^static void p8/void p8/' $T/carg.c > $T/elem.c
+./bin/cc45 -O3 -S $T/elem.c -o $T/elem.s 2>/dev/null
+[ "$(grep -c 'mul\.16' $T/elem.s)" -eq 1 ] && pass || fail "#824: p8's rows of b multiplied $(grep -c 'mul\.16' $T/elem.s) times (1 expected)"
+esz=$(./bin/cc45 -O3 -c $T/elem.c -o $T/elem.o45 2>/dev/null && echo $((16#$(./bin/objdump45 -h $T/elem.o45 | awk '$2 == "TEXT" {print $3}'))))
+[ -n "$esz" ] && [ "$esz" -le 190 ] && pass || fail "#824: p8 (and caller) $esz bytes (298 before; at most 190 expected)"
+# #823: with the constant arguments, l = v + 5 is 8 everywhere and every
+# access an absolute address (sta _A1+16): no (zp),y left in p8
+./bin/cc45 -O3 -S $T/carg.c -o $T/carg.s 2>/dev/null
+sed -n '/proc _p8/,/endproc/p' $T/carg.s | grep -qE '\),y|\(\$' && fail "#823: p8 with constant arguments still reaches A1 / A2 through a pointer" || pass
+[ -n "$on" ] && [ "$(tsz)" -le 80 ] && pass || fail "#823: p8 with constant arguments (and caller) $(tsz) bytes (259 before; at most 80 expected)"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

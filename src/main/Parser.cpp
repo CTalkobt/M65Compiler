@@ -2983,8 +2983,10 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         }
 
         bool mIsConst = false;
+        bool mIsVolatile = false;   // (volatile anywhere in the member's type, #825)
         while (match(TokenType::VOLATILE) || match(TokenType::CONST) || match(TokenType::RESTRICT)) {
             if (tokens[pos-1].type == TokenType::CONST) mIsConst = true;
+            if (tokens[pos-1].type == TokenType::VOLATILE) mIsVolatile = true;
         }
 
         std::string type;
@@ -3019,6 +3021,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             memberTypedefVla = ts.vlaDimVars;
             memberFpSig = ts.funcPtrSig;
             if (ts.isConst) mIsConst = true;
+            if (ts.isVolatile) mIsVolatile = true;
             // with '*'s in the declarator, only a const after the last one
             // makes the member itself const
             if (ts.starsParsed) mIsConst = ts.lastStarConst;
@@ -3037,7 +3040,8 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
                 isConst = false;
                 for (;;) {
                     if (match(TokenType::CONST)) { isConst = true; continue; }
-                    if (match(TokenType::VOLATILE) || match(TokenType::RESTRICT) || tryParseAttribute() ||
+                    if (match(TokenType::VOLATILE)) { mIsVolatile = true; continue; }
+                    if (match(TokenType::RESTRICT) || tryParseAttribute() ||
                         match(TokenType::EXTENSION)) continue;
                     break;
                 }
@@ -3049,7 +3053,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             advance(); // consume ':'
             int bw = parseBitfieldWidth(type, "", true);
             StructMember sm;
-            sm.type = type; sm.pointerLevel = ptrLevel; sm.isSigned = mIsSigned;
+            sm.type = type; sm.pointerLevel = ptrLevel; sm.isSigned = mIsSigned; sm.isVolatile = mIsVolatile;
             sm.name = "__unnamed_bf_" + std::to_string(def->members.size());
             sm.bitWidth = bw;
             while (tryParseAttribute()) {}
@@ -3139,7 +3143,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         while (tryParseAttribute()) {}
         StructMember sm;
         memberType(sm, ptrLevel);
-        sm.name = memberName; sm.isConst = mIsConst; sm.alignment = takePendingAlign();
+        sm.name = memberName; sm.isConst = mIsConst; sm.isVolatile = mIsVolatile; sm.alignment = takePendingAlign();
         takePendingSection(false);
         sm.alignmentExpr = std::move(mAlignmentExpr); sm.isAnonymous = false;
         sm.arrayDims = memberArrayDims; sm.bitWidth = memberBitWidth;
@@ -3191,7 +3195,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             while (tryParseAttribute()) {}
             StructMember esm;
             memberType(esm, extraPtr);
-            esm.name = extraName; esm.isConst = extraConst;
+            esm.name = extraName; esm.isConst = extraConst; esm.isVolatile = mIsVolatile;
             esm.arrayDims = extraDims; esm.bitWidth = extraBitWidth;
             if (type == "__bit" && extraPtr == 0 && extraDims.empty() && esm.bitWidth == 0) esm.bitWidth = 1;
             esm.isFlexible = extraFlex;
@@ -4518,6 +4522,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         ts.name = ta.baseType;
         ts.isSigned = ta.isSigned;
         ts.fromTypedef = true;
+        if (ta.isVolatile) ts.isVolatile = true;   // (typedef volatile T V; #825)
         ts.pointerLevel = ta.pointerLevel;
         ts.arrayDims = ta.arrayDims;
         ts.vlaDimVars = ta.vlaDimVars;
@@ -4874,6 +4879,7 @@ bool Parser::tryParseAttribute() {
 }
 
 void Parser::parseTypedef() {
+    bool tdVolatile = false;
     int tdSpace = 0;   // (3: __far)
     std::string baseType;
     bool isSigned = false;
@@ -4890,6 +4896,7 @@ void Parser::parseTypedef() {
         basePtrLevel = ts.pointerLevel;
         typedefArrayDims = ts.arrayDims;
         tdSpace = ts.addressSpace;
+        tdVolatile = ts.isVolatile;
     }
     // Skip __attribute__ after type: typedef short __attribute__((...)) T;
     while (tryParseAttribute()) {}
@@ -4975,6 +4982,7 @@ void Parser::parseTypedef() {
     farPointer(declBase, ptrLevel, tdSpace, declSigned);   // typedef T __far *name
     applyVectorMode(declBase, ptrLevel, declSigned);
     TypeAlias ta{declBase, ptrLevel, declSigned, false, nullptr, arrayDims};
+    ta.isVolatile = tdVolatile;
     bool anyVla = false;
     for (const auto& v : vlaDimVars) if (!v.empty()) anyVla = true;
     if (anyVla) {

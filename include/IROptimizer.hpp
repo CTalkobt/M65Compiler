@@ -35,6 +35,7 @@ namespace ir {
     // every call passes a value that fits in fewer bytes gets that type
     void optimizeParamNarrowing(Module& mod);
     void optimizeConstArgs(Module& mod);   // #823: a static function's parameter every call passes the same constant for
+    void optimizeConstVariables(Module& mod);   // #823: a variable assigned one constant before any read: that constant
 
     // Type narrowing: replace wide ops with I8 when result is truncated
     void optimizeTypeNarrowing(Module& mod);

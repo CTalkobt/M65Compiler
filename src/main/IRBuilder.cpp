@@ -2358,6 +2358,9 @@ void IRBuilder::visit(FunctionDeclaration& node) {
             }
         }
         if (p.isVolatile) { currentFunc_->memoryVregs.insert(vreg.vregId); currentFunc_->volatileVregs.insert(vreg.vregId); }
+        // (a pointer whose target is not volatile, #825)
+        if (p.pointerLevel == 1 && !p.isVolatile && !p.funcPtrSig && typeHasNoVolatile(p.type, 0))
+            currentFunc_->plainPtrVregs.insert(vreg.vregId);
         if (p.isPlainUnsigned) lintPlainParams_.insert(p.name);
         currentFunc_->localSlotVregs.insert(vreg.vregId);
         if (p.isRestrict) currentFunc_->restrictVregs.insert(vreg.vregId);
@@ -4398,7 +4401,9 @@ void IRBuilder::visit(VariableDeclaration& node) {
     if (node.initializer && node.arrayDims.empty() && currentFunc_ && !node.isStatic &&
         !dynamic_cast<InitializerList*>(node.initializer.get()))
         nearConvertTo(node.initializer, node.type, node.pointerLevel);
-    if (node.isVolatile) volatileNames_.insert(node.name);
+    // (a struct with a volatile member: its loads are never reused either, #825)
+    const bool volatilePart = node.pointerLevel == 0 && !typeHasNoVolatile(node.type, 0);
+    if (node.isVolatile || volatilePart) volatileNames_.insert(node.name);
     // extern in a block: the file-scope variable (a local of the name hidden
     // to the block's end, which restores it: saveShadowed), declared as at
     // file scope
@@ -4976,7 +4981,15 @@ void IRBuilder::visit(VariableDeclaration& node) {
             }
         }
     }
-    if (node.isVolatile && currentFunc_) { currentFunc_->memoryVregs.insert(vreg.vregId); currentFunc_->volatileVregs.insert(vreg.vregId); }
+    if ((node.isVolatile || (node.pointerLevel == 0 && !typeHasNoVolatile(node.type, 0))) && currentFunc_) {
+        currentFunc_->memoryVregs.insert(vreg.vregId);
+        currentFunc_->volatileVregs.insert(vreg.vregId);
+    }
+    // T *p, its target not volatile: a load through it may take a value just
+    // stored there (#825)
+    if (currentFunc_ && node.pointerLevel == 1 && node.arrayDims.empty() && !node.isVolatile && !node.pointeeVolatile &&
+        !node.isFunctionPointer && typeHasNoVolatile(node.type, 0))
+        currentFunc_->plainPtrVregs.insert(vreg.vregId);
     if (node.isRegister && currentFunc_) currentFunc_->registerVregs.insert(vreg.vregId);
     if (currentFunc_) currentFunc_->localSlotVregs.insert(vreg.vregId);
     if (currentFunc_) {
@@ -10915,6 +10928,7 @@ void IRBuilder::visit(StructDefinition& node) {
         mi.pointerLevel = m.pointerLevel;
         mi.isSigned = m.isSigned;
         mi.isConst = m.isConst;
+        mi.isVolatile = m.isVolatile;
         mi.arrayDims = m.arrayDims;
         mi.bitWidth = m.bitWidth;
         mi.funcPtrSig = m.funcPtrSig;
@@ -11859,6 +11873,17 @@ void IRBuilder::registerAllStructDefinitions(TranslationUnit& unit) {
         // Note: Variable declarations are visited normally during IR generation
         // and will establish typedef mappings through getExprTypeInfo()
     }
+}
+
+bool IRBuilder::typeHasNoVolatile(const std::string& type, int ptrLevel, int depth) {
+    if (type.find("volatile") != std::string::npos) return false;
+    if (ptrLevel > 0) return true;
+    if (depth > 16) return false;
+    const IRStructInfo* si = structOf(type);
+    if (!si) return true;
+    for (const auto& m : si->members)
+        if (m.second.isVolatile || !typeHasNoVolatile(m.second.type, m.second.pointerLevel, depth + 1)) return false;
+    return true;
 }
 
 std::string IRBuilder::resolveTypedefToStruct(const std::string& typedefName) {
