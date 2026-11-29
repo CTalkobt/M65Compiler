@@ -443,6 +443,11 @@ xemu_case "FAIL: test_store_forward_ptr_xemu.c -fno-zpcall (compilation/linking 
 echo "Testing test_elem_offset_ptr_xemu.c (element addresses a constant index apart, through pointers; #824)..."
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_xemu.prg" -- "test_elem_offset_ptr" "build/test/test_elem_offset_ptr_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_stack_xemu.prg" "-fno-zpcall" -- "test_elem_offset_ptr_stack" "build/test/test_elem_offset_ptr_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
+
+echo "Testing test_signed_compound_xemu.c (>>=, /=, %=, *= on signed variables in memory; #837)..."
+xemu_case "FAIL: test_signed_compound_xemu.c (compilation/linking failed)" "src/test-resources/test_signed_compound_xemu.c" "build/test/test_signed_compound_xemu.prg" -- "test_signed_compound" "build/test/test_signed_compound_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
+xemu_case "FAIL: test_signed_compound_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_signed_compound_xemu.c" "build/test/test_signed_compound_stack_xemu.prg" "-fno-zpcall" -- "test_signed_compound_stack" "build/test/test_signed_compound_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
+
 echo "Testing test_flag_reload_xemu.c (count-down loops without the N/Z reload; #821)..."
 xemu_case "FAIL: test_flag_reload_xemu.c (compilation/linking failed)" "src/test-resources/test_flag_reload_xemu.c" "build/test/test_flag_reload_xemu.prg" -- "test_flag_reload" "build/test/test_flag_reload_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_flag_reload_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_flag_reload_xemu.c" "build/test/test_flag_reload_stack_xemu.prg" "-fno-zpcall" -- "test_flag_reload_stack" "build/test/test_flag_reload_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"

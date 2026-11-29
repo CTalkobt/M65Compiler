@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: compound assignment on signed variables in memory (#837)
+
+- **Fix**: `x >>= n`, `x /= n`, `x %= n` and `x *= n` on a signed global, file static, static local, array element
+  or struct member were unsigned operations (`lsr`, an unsigned division): the target's signedness came from what
+  visiting it left behind, which a global's load never set. It is now the target's type (`x = x >> n`, locals and
+  `*p >>= n` were right).
+- **Fix**: an arithmetic shift of a byte (`asr i8`, from `gc >>= 1` of a `signed char`) was a 16-bit shift of the
+  byte zero-extended: the sign lost. It is now `asr` on A (a variable count: the byte sign-extended first).
+
 ### cc45: store-to-load forwarding through pointers (#825); element addresses a constant apart (#824); constant variables and global addresses (#823)
 
 - **#825**: CSE gives a load through a pointer the value a store in the same block just wrote to the same address,
