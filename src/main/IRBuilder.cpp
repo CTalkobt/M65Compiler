@@ -1770,9 +1770,105 @@ void IRBuilder::visit(TranslationUnit& node) {
     checkGlobalRedeclarations(node);
     checkFunctionRedeclarations(node);
     declareBuiltinPrototypes();
-    // Now visit all declarations
-    for (auto& decl : node.topLevelDecls) {
-        decl->accept(*this);
+    // Now visit all declarations. A function defined after a function
+    // that calls it is built first (#822), so that it is an inline candidate
+    // when the call is built: when only function declarations lie between
+    // (no object, pragma, type or asm whose state the callee would then
+    // miss) and it may be inlined at all; callees of callees first, a cycle
+    // left as it is. The module's functions are put back in source order.
+    std::map<std::string, size_t> defAt;   // a function's definition: its index
+    for (size_t k = 0; k < node.topLevelDecls.size(); ++k)
+        if (auto* fd = dynamic_cast<FunctionDeclaration*>(node.topLevelDecls[k].get()))
+            if (fd->body && !fd->isPrototype && !fd->isMethod && !defAt.count(fd->name)) defAt[fd->name] = k;
+    // the first index from `from` that is not a function declaration
+    std::vector<size_t> nextNonFunc(node.topLevelDecls.size() + 1, node.topLevelDecls.size());
+    for (size_t k = node.topLevelDecls.size(); k-- > 0; )
+        nextNonFunc[k] = dynamic_cast<FunctionDeclaration*>(node.topLevelDecls[k].get()) ? nextNonFunc[k + 1] : k;
+    // where each function is first declared (a prototype or its definition)
+    std::map<std::string, size_t> declAt;
+    for (size_t k = 0; k < node.topLevelDecls.size(); ++k)
+        if (auto* fd = dynamic_cast<FunctionDeclaration*>(node.topLevelDecls[k].get()))
+            if (!declAt.count(fd->name)) declAt[fd->name] = k;
+    struct CallNames : ASTWalker {
+        using ASTWalker::visit;
+        std::vector<std::string> names;
+        void visit(FunctionCall& c) override {
+            if (!c.callExpr) names.push_back(c.name);
+            ASTWalker::visit(c);
+        }
+    };
+    std::vector<bool> built(node.topLevelDecls.size(), false), busy(node.topLevelDecls.size(), false);
+    std::vector<std::pair<size_t, size_t>> fnRange;   // (decl index, first function) per visit
+    auto visitAt = [&](size_t k) {
+        fnRange.push_back({k, module_.functions.size()});
+        node.topLevelDecls[k]->accept(*this);
+        built[k] = true;
+    };
+    std::function<void(size_t, size_t)> buildCallees = [&](size_t k, size_t pos) {
+        auto* fd = dynamic_cast<FunctionDeclaration*>(node.topLevelDecls[k].get());
+        if (!fd || !fd->body || fd->isPrototype || fd->isMethod) return;
+        busy[k] = true;
+        CallNames calls;
+        fd->body->accept(calls);
+        for (const auto& name : calls.names) {
+            auto it = defAt.find(name);
+            if (it == defAt.end()) continue;
+            size_t j = it->second;
+            if (j <= pos || built[j] || busy[j] || nextNonFunc[pos] <= j) continue;
+            auto* callee = static_cast<FunctionDeclaration*>(node.topLevelDecls[j].get());
+            if (!(inlineFunctions || callee->isInline || callee->isAlwaysInline)) continue;
+            buildCallees(j, pos);
+            if (built[j]) continue;
+            // every function the callee calls must be declared by then: itself,
+            // one declared before `pos`, or one built already (ping calls pong
+            // defined later, pong calls ping, declared only by its definition:
+            // pong stays in order)
+            CallNames inner;
+            callee->body->accept(inner);
+            bool known = true;
+            for (const auto& c : inner.names) {
+                if (c == callee->name) continue;
+                auto d = declAt.find(c);
+                if (d == declAt.end() || d->second < pos) continue;   // (a builtin, or declared before)
+                auto df = defAt.find(c);
+                if (df != defAt.end() && built[df->second]) continue;
+                known = false;
+                break;
+            }
+            if (known) visitAt(j);
+        }
+        busy[k] = false;
+    };
+    for (size_t k = 0; k < node.topLevelDecls.size(); ++k) {
+        if (built[k]) continue;
+        buildCallees(k, k);
+        visitAt(k);
+    }
+    // source order again (a function built early moves back to its place;
+    // nested functions stay with their parent's range)
+    bool moved = false;
+    for (size_t r = 1; r < fnRange.size(); ++r) if (fnRange[r].first < fnRange[r - 1].first) moved = true;
+    if (moved) {
+        // (a list: the functions are spliced, never copied; pointers to them stay)
+        auto& fl = module_.functions;
+        std::vector<std::pair<size_t, std::list<ir::Function>>> parts;
+        std::list<ir::Function> head;
+        size_t before = fnRange[0].second;
+        auto it = fl.begin();
+        std::advance(it, (long)before);
+        head.splice(head.end(), fl, fl.begin(), it);
+        for (size_t r = 0; r < fnRange.size(); ++r) {
+            size_t cnt = (r + 1 < fnRange.size() ? fnRange[r + 1].second : before + fl.size()) - fnRange[r].second;
+            if (r + 1 >= fnRange.size()) cnt = fl.size();
+            auto e = fl.begin();
+            std::advance(e, (long)cnt);
+            std::list<ir::Function> part;
+            part.splice(part.end(), fl, fl.begin(), e);
+            parts.push_back({fnRange[r].first, std::move(part)});
+        }
+        std::stable_sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        fl.splice(fl.end(), head);
+        for (auto& pr : parts) fl.splice(fl.end(), pr.second);
     }
 }
 

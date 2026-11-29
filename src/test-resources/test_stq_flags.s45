@@ -1,0 +1,28 @@
+; test_stq_flags.s45 — stq sets N and Z (its neg / neg prefix, as xemu runs
+; it): four stores are not merged into one while the flags from before them
+; are read after (line 10); they are when nothing reads them (line 21)
+    proc _keep
+    .var cc45.fp = 0
+    lda $40
+    ldx $41
+    ldy $42
+    ldz $43
+    sta $0400
+    stx $0401
+    sty $0402
+    stz $0403
+    bmi @n
+    lda #0
+@n: rts
+    endproc
+    proc _merge
+    .var cc45.fp = 0
+    lda $40
+    sta $0404
+    stx $0405
+    sty $0406
+    stz $0407
+    lda #1
+    bne @m
+@m: rts
+    endproc

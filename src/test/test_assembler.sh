@@ -359,6 +359,34 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing a load that only re-sets N/Z (#821)..."
+# dec $30 / lda $30 / bne: the lda goes when A is not read after and every
+# path into it has N/Z from $30 (a label's entry path too: lda #8 / sta $30 /
+# bra; dex / txa with ldx #8 / bra); kept with A read after, a path whose
+# flags are another value's, inw (Z of the word), an I/O address
+FR=$($AS -c -O2 -Roptimizer src/test-resources/test_flag_reload.s45 -o build/test/test_flag_reload.o45 2>&1 |
+     grep -o 'asm:[0-9]*: \[flag-reload\]' | sort | tr '\n' ' ')
+if [ "$FR" = "asm:57: [flag-reload] asm:67: [flag-reload] asm:8: [flag-reload] " ]; then
+    echo "SUCCESS: N/Z reloads removed only where every path has the flags already and the register is dead"
+    passed=$((passed + 1))
+else
+    echo "FAIL: N/Z reloads (#821): $FR"
+    failed=$((failed + 1))
+fi
+
+echo "Testing stores not merged into stq while N/Z are read after them..."
+# stq is neg / neg / sta: its prefix sets N and Z from A (xemu): sta / stx /
+# sty / stz then bmi keep the four stores (line 10), merged when no flags are
+# read (line 21)
+SQ=$($AS -c -O2 -Roptimizer src/test-resources/test_stq_flags.s45 -o build/test/test_stq_flags.o45 2>&1 | grep -o 'asm:[0-9]*: \[quad\]' | tr '\n' ' ')
+if [ "$SQ" = "asm:21: [quad] " ]; then
+    echo "SUCCESS: stq only where the flags before it are not read"
+    passed=$((passed + 1))
+else
+    echo "FAIL: stores merged into stq with N/Z read after ($SQ)"
+    failed=$((failed + 1))
+fi
+
 echo "Testing relocatable operands beside a .zpsym range (Issue #660)..."
 # an operand naming an extern or a label of a relocatable segment keeps its
 # offset, whatever its value before linking: with .zpsym _zs, $90, 7,

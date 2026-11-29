@@ -262,6 +262,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "ConstArgs", "Constant Arguments",
+        "A static function's parameter every call passes the same constant (an integer, a global's address) for is that constant in its body",
+        OptimizationCategory::BOTH, 1, -1, "-fconst-args", false, 2
+    });
+
+    catalog_.push_back({
         "ParamNarrowing", "Parameter Narrowing",
         "A static function's int/long parameter gets the narrower type every call's argument fits in",
         OptimizationCategory::BOTH, 1, -1, "-fparam-narrowing", false, 2
@@ -318,6 +324,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"LoopIdioms",           OptimizationImpl::BUILDER,   "", 10},   // (only with -floop-idioms)
         {"StrengthReduction",    OptimizationImpl::IR_PASS,   "", 1},
         {"AlgebraicSimplify",    OptimizationImpl::IR_PASS,   "", 1},
+        {"ConstArgs",            OptimizationImpl::IR_PASS,   "", 1},
         {"ParamNarrowing",       OptimizationImpl::IR_PASS,   "", 1},
         {"TypeNarrowing",        OptimizationImpl::IR_PASS,   "", 1},
         {"BranchFolding",        OptimizationImpl::IR_PASS,   "", 1},

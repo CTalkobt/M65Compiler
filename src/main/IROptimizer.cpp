@@ -1132,11 +1132,9 @@ static bool namesSymbol(const std::string& text, const std::string& sym) {
     return false;
 }
 
-void optimizeParamNarrowing(Module& mod) {
-    // (a nested function reaches its parent's parameters from its own frame)
-    for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
-
-    // Functions whose address is taken (code, data, asm) may be called with anything
+// Functions whose address is taken (code, data, asm): they may be called
+// with anything, from anywhere
+static std::set<std::string> addressTakenFunctions(const Module& mod) {
     std::set<std::string> addressTaken;
     auto mentions = [&](const std::string& text) {
         for (const auto& fn : mod.functions) if (namesSymbol(text, fn.name)) addressTaken.insert(fn.name);
@@ -1158,6 +1156,118 @@ void optimizeParamNarrowing(Module& mod) {
                 for (const auto& a : in.args) if (a.kind == OperandKind::GLOBAL) addressTaken.insert(a.name);
                 if (in.op == Op::ASM_INLINE) mentions(in.asmText);
             }
+    return addressTaken;
+}
+
+// A static function every call of which passes the same constant for a
+// parameter (#823): the parameter is that constant in its body (an integer,
+// or a global's address: Dhrystone's Proc_8(Arr_1_Glob, Arr_2_Glob, ...)),
+// which the passes after fold (addr_elem of a global, constant indexes).
+// Only a function no other file can call (static) and whose address is not
+// taken; a parameter the body assigns or takes the address of keeps its
+// value as passed. The calls still pass it (ignored).
+void optimizeConstArgs(Module& mod) {
+    for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
+    std::set<std::string> addressTaken = addressTakenFunctions(mod);
+    // a call's argument as a constant: kind 1 an integer, 2 a global's address
+    struct K { int kind = 0; int64_t v = 0; std::string name; Type t = Type::VOID; };
+    auto constArg = [](const Function& caller, const Operand& a) -> K {
+        K k;
+        if (a.isImm()) { k.kind = 1; k.v = a.immVal; k.t = a.type; return k; }
+        if (a.kind == OperandKind::GLOBAL) { k.kind = 2; k.name = a.name; k.v = a.immVal; return k; }
+        if (!a.isVreg() || caller.localSlotVregs.count(a.vregId) || caller.memoryVregs.count(a.vregId)) return k;
+        const Inst* d = nullptr;
+        int defs = 0;
+        for (const auto& b : caller.blocks)
+            for (const auto& in : b.insts)
+                if (in.dest.isVreg() && in.dest.vregId == a.vregId && in.op != Op::BR_COND) { defs++; d = &in; }
+        if (defs != 1 || !d) return k;
+        if (d->op == Op::CONST && d->src1.isImm()) { k.kind = 1; k.v = d->src1.immVal; k.t = d->resultType; }
+        else if (d->op == Op::ADDR_GLOBAL && d->src1.kind == OperandKind::GLOBAL) { k.kind = 2; k.name = d->src1.name; k.v = d->src1.immVal; }
+        return k;
+    };
+    for (auto& fn : mod.functions) {
+        if (!fn.isStatic || fn.isWeak || fn.isMethod || fn.blocks.empty() || fn.isVariadic || fn.isInterrupt ||
+            fn.isNaked || fn.isRegparm || fn.isFar || fn.noOptimize || addressTaken.count(fn.name) ||
+            !runOn(fn, "ConstArgs"))
+            continue;
+        const size_t np = fn.paramTypes.size();
+        if (!np) continue;
+        std::vector<K> same(np);
+        std::vector<bool> ok(np, true);
+        int calls = 0;
+        for (const auto& caller : mod.functions)
+            for (const auto& b : caller.blocks)
+                for (const auto& in : b.insts) {
+                    if ((in.op != Op::CALL && in.op != Op::CALL_VOID) || in.src1.kind != OperandKind::GLOBAL ||
+                        in.src1.name != fn.name)
+                        continue;
+                    calls++;
+                    for (size_t p = 0; p < np; p++) {
+                        if (!ok[p]) continue;
+                        if (p >= in.args.size()) { ok[p] = false; continue; }
+                        K k = constArg(caller, in.args[p]);
+                        if (!k.kind) { ok[p] = false; continue; }
+                        if (calls == 1) same[p] = k;
+                        else if (k.kind != same[p].kind || k.v != same[p].v || k.name != same[p].name) ok[p] = false;
+                    }
+                }
+        if (!calls) continue;
+        for (size_t p = 0; p < np; p++) {
+            if (!ok[p]) continue;
+            uint32_t pv = (uint32_t)p;   // (the parameters are %0 .. %n-1)
+            // (a parameter is a slot: assigned by a store to it, checked below)
+            if (fn.memoryVregs.count(pv) || fn.restrictVregs.count(pv)) continue;
+            bool written = false;
+            for (const auto& b : fn.blocks)
+                for (const auto& in : b.insts) {
+                    if (in.dest.isVreg() && in.dest.vregId == pv && in.op != Op::BR_COND) written = true;
+                    if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.src2.isVreg() && in.src2.vregId == pv &&
+                        fn.localSlotVregs.count(pv))
+                        written = true;
+                    if (in.op == Op::ADDR_LOCAL && in.src1.isVreg() && in.src1.vregId == pv) written = true;
+                }
+            if (written) continue;
+            Type t = fn.paramTypes[p];
+            uint32_t nv = fn.allocVreg();
+            Inst def;
+            def.dest = Operand::vreg(nv, t);
+            def.resultType = t;
+            if (same[p].kind == 1) {
+                def.op = Op::CONST;
+                int64_t v = same[p].v;
+                if (t == Type::I8) v &= 0xFF;
+                else if (t == Type::I16 || t == Type::PTR) v &= 0xFFFF;
+                def.src1 = Operand::imm(v, t);
+            } else {
+                def.op = Op::ADDR_GLOBAL;
+                def.src1 = Operand::global(same[p].name);
+                def.src1.immVal = same[p].v;
+            }
+            auto& entry = fn.blocks[0].insts;
+            if (!entry.empty()) def.loc = entry.front().loc;
+            for (auto& b : fn.blocks)
+                for (auto& in : b.insts) {
+                    for (Operand* o : {&in.src1, &in.src2, &in.dest})
+                        if (o->isVreg() && o->vregId == pv && !(o == &in.dest && in.op != Op::STORE)) {
+                            Type ot = o->type;
+                            *o = Operand::vreg(nv, ot);
+                        }
+                    for (auto& a : in.args)
+                        if (a.isVreg() && a.vregId == pv) a = Operand::vreg(nv, a.type);
+                }
+            entry.insert(entry.begin(), def);
+            trace("constarg", fn.name, "parameter " + (p < fn.paramNames.size() ? fn.paramNames[p] : std::to_string(p)) +
+                  ": " + (same[p].kind == 1 ? std::to_string(same[p].v) : "@" + same[p].name) + " in every call",
+                  def.loc);
+        }
+    }
+}
+
+void optimizeParamNarrowing(Module& mod) {
+    // (a nested function reaches its parent's parameters from its own frame)
+    for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
+    std::set<std::string> addressTaken = addressTakenFunctions(mod);
 
     // Narrowing a function makes the arguments of its own calls zero-extended
     // values: again until nothing changes

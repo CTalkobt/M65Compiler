@@ -1,0 +1,70 @@
+; test_flag_reload.s45 — a load that only re-sets N/Z (#821): removed where every
+; path into it has N/Z from the same byte / register and the register is
+; not read after (lines 5, 54, 64); kept otherwise (test_assembler.sh)
+    proc _rm1
+    .var cc45.fp = 0
+@l: inc $31
+    dec $30
+    lda $30
+    bne @l
+    rts
+    endproc
+    proc _keep_read
+    .var cc45.fp = 0
+@l: inc $31
+    dec $30
+    lda $30
+    bne @l
+    sta $0400
+    rts
+    endproc
+    proc _keep_entry
+    .var cc45.fp = 0
+    lda #8
+    sta $30
+    lda #0
+    sta $0401
+    bra @t
+@b: inc $31
+    dec $30
+@t: lda $30
+    bne @b
+    rts
+    endproc
+    proc _keep_inw
+    .var cc45.fp = 0
+@l: inc $31
+    inw $30
+    lda $30
+    bne @l
+    rts
+    endproc
+    proc _keep_io
+    .var cc45.fp = 0
+@l: inc $31
+    dec $D020
+    lda $D020
+    bne @l
+    rts
+    endproc
+    proc _rm_entry
+    .var cc45.fp = 0
+    lda #8
+    sta $30
+    bra @t
+@b: inc $31
+    dec $30
+@t: lda $30
+    bne @b
+    rts
+    endproc
+    proc _rm_txa
+    .var cc45.fp = 0
+    ldx #8
+    bra @t
+@b: inc $31
+    dex
+@t: txa
+    bne @b
+    rts
+    endproc
