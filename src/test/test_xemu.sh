@@ -448,6 +448,14 @@ echo "Testing test_elem_offset_ptr_xemu.c (element addresses a constant index ap
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_xemu.prg" -- "test_elem_offset_ptr" "build/test/test_elem_offset_ptr_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_stack_xemu.prg" "-fno-zpcall" -- "test_elem_offset_ptr_stack" "build/test/test_elem_offset_ptr_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 
+echo "Testing test_using_alias_xemu.c (using Name = type; #798)..."
+xemu_case "FAIL: test_using_alias_xemu.c (compilation/linking failed)" "src/test-resources/test_using_alias_xemu.c" "build/test/test_using_alias_xemu.prg" -- "test_using_alias" "build/test/test_using_alias_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+xemu_case "FAIL: test_using_alias_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_using_alias_xemu.c" "build/test/test_using_alias_stack_xemu.prg" "-fno-zpcall" -- "test_using_alias_stack" "build/test/test_using_alias_stack_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+
+echo "Testing test_if_init_xemu.c (if and switch with an initializer; #805)..."
+xemu_case "FAIL: test_if_init_xemu.c (compilation/linking failed)" "src/test-resources/test_if_init_xemu.c" "build/test/test_if_init_xemu.prg" -- "test_if_init" "build/test/test_if_init_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+xemu_case "FAIL: test_if_init_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_if_init_xemu.c" "build/test/test_if_init_stack_xemu.prg" "-fno-zpcall" -- "test_if_init_stack" "build/test/test_if_init_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+
 echo "Testing test_signed_compound_xemu.c (>>=, /=, %=, *= on signed variables in memory; #837)..."
 xemu_case "FAIL: test_signed_compound_xemu.c (compilation/linking failed)" "src/test-resources/test_signed_compound_xemu.c" "build/test/test_signed_compound_xemu.prg" -- "test_signed_compound" "build/test/test_signed_compound_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_signed_compound_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_signed_compound_xemu.c" "build/test/test_signed_compound_stack_xemu.prg" "-fno-zpcall" -- "test_signed_compound_stack" "build/test/test_signed_compound_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"

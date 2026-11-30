@@ -4433,6 +4433,14 @@ void IRBuilder::visit(VariableDeclaration& node) {
         localPointedToTypeName_.erase(node.name);
         localPtrLevel_.erase(node.name);
     }
+    // what only some declarations set, left from an earlier one of the name (a
+    // block's local stays in these after its block: { int r[2]; } { struct P *r; }
+    // is not an array), set again below when this one has it
+    if (currentFunc_) {
+        localArrayDims_.erase(node.name); localPointedToType_.erase(node.name);
+        localPointedToTypeName_.erase(node.name); localConstPtrValue_.erase(node.name);
+        paramArrayDims_.erase(node.name); paramVlaDims_.erase(node.name);
+    }
     if (node.isFunctionPointer && node.funcPtrSig) fnPtrSigs_[node.name] = node.funcPtrSig;
     // a run-time array size needs automatic storage
     if ((!currentFunc_ || node.isStatic) && !node.isExtern) {

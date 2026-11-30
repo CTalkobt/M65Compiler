@@ -158,6 +158,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
         while (match(TokenType::EXTENSION) || tryParseAttribute()) {}
         // Skip stray semicolons at top level (e.g., }; after function)
         if (match(TokenType::SEMICOLON)) continue;
+        rewriteUsingAlias();
         if (match(TokenType::TYPEDEF)) {
             parseTypedef(); pendingAlign_ = 0; takePendingSection(false);  // aligned on a typedef is not supported
             continue;
@@ -1030,6 +1031,137 @@ void Parser::insertTokens(size_t at, const std::vector<Token>& v) {
     tokens.insert(tokens.begin() + at, v.begin(), v.end());
 }
 
+// using Name = type-name; (#798) is the typedef it is the same as: the tokens
+// rewritten in place to typedef <type-name with Name where an abstract
+// declarator's name goes> ;, one token shorter (using and = dropped, typedef
+// added), so pos moves one on. A name goes after the specifiers and inside
+// any grouping parentheses, after the stars and qualifiers: int (*)(int) is
+// int (*Name)(int), unsigned int[2] unsigned int Name[2], char __far * char
+// __far *Name, void(int) void Name(int). using is not a keyword: only
+// using <identifier> = is taken.
+bool Parser::rewriteUsingAlias() {
+    if (pos + 3 >= tokens.size() || tokens[pos].type != TokenType::IDENTIFIER || tokens[pos].value != "using" ||
+        tokens[pos + 1].type != TokenType::IDENTIFIER || tokens[pos + 2].type != TokenType::EQUALS)
+        return false;
+    size_t a = pos + 3;   // the type-name
+    size_t semi = a;
+    int depth = 0;
+    for (; semi < tokens.size(); ++semi) {
+        TokenType t = tokens[semi].type;
+        if (t == TokenType::END_OF_FILE) break;
+        if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE || t == TokenType::OPEN_BRACE) depth++;
+        else if (t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE || t == TokenType::CLOSE_BRACE) depth--;
+        else if (t == TokenType::SEMICOLON && depth == 0) break;
+    }
+    if (semi >= tokens.size() || tokens[semi].type != TokenType::SEMICOLON)
+        throw std::runtime_error(formatDiagnostic(tokens[pos].sourceFile, tokens[pos].line, tokens[pos].column, Severity::Error,
+            "Expected ';' after 'using " + tokens[pos + 1].value + " = type'"));
+    if (semi == a)
+        throw std::runtime_error(formatDiagnostic(tokens[a].sourceFile, tokens[a].line, tokens[a].column, Severity::Error,
+            "Expected a type after 'using " + tokens[pos + 1].value + " ='"));
+    auto skipGroup = [&](size_t i) {   // i at an opening bracket: past its match
+        int d = 0;
+        for (; i < semi; ++i) {
+            TokenType t = tokens[i].type;
+            if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE || t == TokenType::OPEN_BRACE) d++;
+            else if (t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE || t == TokenType::CLOSE_BRACE) {
+                if (--d == 0) return i + 1;
+            }
+        }
+        return i;
+    };
+    // the specifiers: up to the first * ( [ that is not a keyword's own argument
+    size_t i = a;
+    while (i < semi) {
+        TokenType t = tokens[i].type;
+        if (t == TokenType::OPEN_BRACE) { i = skipGroup(i); continue; }
+        if (t == TokenType::STAR || t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE) break;
+        bool takesArg = t == TokenType::TYPEOF || t == TokenType::ATTRIBUTE || t == TokenType::ALIGNAS ||
+                        t == TokenType::INT_N || t == TokenType::UINT_N;
+        i++;
+        if (takesArg && i < semi && tokens[i].type == TokenType::OPEN_PAREN) i = skipGroup(i);
+    }
+    // the abstract declarator: into grouping parentheses, past stars and qualifiers
+    while (i < semi) {
+        TokenType t = tokens[i].type;
+        if (t == TokenType::STAR || t == TokenType::CONST || t == TokenType::VOLATILE || t == TokenType::RESTRICT ||
+            t == TokenType::FAR || t == TokenType::NEAR) { i++; continue; }
+        if (t == TokenType::ATTRIBUTE) {
+            i++;
+            if (i < semi && tokens[i].type == TokenType::OPEN_PAREN) i = skipGroup(i);
+            continue;
+        }
+        if (t == TokenType::OPEN_PAREN && i + 1 < semi &&
+            (tokens[i + 1].type == TokenType::STAR || tokens[i + 1].type == TokenType::OPEN_PAREN)) { i++; continue; }
+        break;
+    }
+    Token kw = tokens[pos];
+    kw.type = TokenType::TYPEDEF;
+    kw.value = "typedef";
+    Token name = tokens[pos + 1];
+    // typedef, the type's tokens up to i, the name, the rest: into [pos+1, semi)
+    std::vector<Token> out;
+    out.reserve(semi - pos);
+    out.push_back(kw);
+    for (size_t k = a; k < i; ++k) out.push_back(tokens[k]);
+    out.push_back(name);
+    for (size_t k = i; k < semi; ++k) out.push_back(tokens[k]);
+    std::copy(out.begin(), out.end(), tokens.begin() + pos + 1);
+    pos++;
+    return true;
+}
+
+// if / switch with an initializer (#805): (init; cond), init a declaration or
+// an expression statement, or (T x = e), the declaration as the condition
+// (C++), whose condition is then x. After the '('; the initializer parsed
+// (it ends with its ';'), pos at the condition; nullptr without one.
+std::unique_ptr<Statement> Parser::parseConditionInit() {
+    size_t close = pos, semi = 0, eq = 0;
+    int depth = 0;
+    for (; close < tokens.size(); ++close) {
+        TokenType t = tokens[close].type;
+        if (t == TokenType::END_OF_FILE) return nullptr;
+        if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE || t == TokenType::OPEN_BRACE) depth++;
+        else if (t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE || t == TokenType::CLOSE_BRACE) {
+            if (depth == 0) break;
+            depth--;
+        } else if (depth == 0 && t == TokenType::SEMICOLON && !semi) semi = close;
+        else if (depth == 0 && t == TokenType::EQUALS && !eq) eq = close;
+    }
+    if (close >= tokens.size()) return nullptr;
+    if (!semi) {
+        // (T x = e): a declaration where the condition is
+        TokenType t = peek().type;
+        bool declStart = t == TokenType::INT || t == TokenType::SHORT || t == TokenType::LONG || t == TokenType::CHAR ||
+            t == TokenType::BOOL || t == TokenType::VOID || t == TokenType::TYPEOF || t == TokenType::FLOAT ||
+            t == TokenType::DOUBLE || t == TokenType::COMPLEX || t == TokenType::INT_N || t == TokenType::UINT_N ||
+            t == TokenType::UNSIGNED || t == TokenType::SIGNED || t == TokenType::STRUCT || t == TokenType::UNION ||
+            t == TokenType::ENUM || t == TokenType::CONST || t == TokenType::VOLATILE || t == TokenType::REGISTER ||
+            t == TokenType::STATIC || t == TokenType::AUTO || t == TokenType::FAR || t == TokenType::NEAR ||
+            (t == TokenType::IDENTIFIER && isTypedef(peek().value) &&
+             pos + 1 < close && tokens[pos + 1].type != TokenType::OPEN_PAREN);
+        if (!declStart) return nullptr;
+        if (!eq || tokens[eq - 1].type != TokenType::IDENTIFIER)
+            throw std::runtime_error(formatDiagnostic(peek().sourceFile, peek().line, peek().column, Severity::Error,
+                "a declaration as a condition needs an initializer: (type name = value)"));
+        Token sc = tokens[close];
+        sc.type = TokenType::SEMICOLON;
+        sc.value = ";";
+        insertTokens(close, {sc, tokens[eq - 1]});   // (T x = e; x)
+    }
+    return parseStatement();
+}
+
+// { init; st }: the initializer's names in scope in the statement only
+std::unique_ptr<Statement> Parser::wrapConditionInit(std::unique_ptr<Statement> init, std::unique_ptr<Statement> st,
+                                                     const Token& at) {
+    if (!init) return st;
+    auto block = setPos(std::make_unique<CompoundStatement>(), at);
+    block->statements.push_back(std::move(init));
+    block->statements.push_back(std::move(st));
+    return block;
+}
+
 // A declarator's name in parentheses, (f) or ((f)): they only group (C17
 // 6.7.6), and are dropped. void (f)(int) declares f as void f(int) does; the
 // parentheses keep a function-like macro f from expanding there (#376). A
@@ -1692,6 +1824,7 @@ std::unique_ptr<Statement> Parser::parseStatement() {
         return setPos(std::make_unique<LabelledStatement>(label, parseStatement()), tokens[pos-2]);
     }
 
+    rewriteUsingAlias();
     if (match(TokenType::TYPEDEF)) {
         parseTypedef(); pendingAlign_ = 0; takePendingSection(false);  // aligned on a typedef is not supported
         auto group = setPos(std::make_unique<CompoundStatement>(), tokens[pos-1]);
@@ -1938,7 +2071,9 @@ std::unique_ptr<Statement> Parser::parseStatement() {
     if (match(TokenType::IF)) {
 
         const Token& startToken = tokens[pos-1];
+        EnumScope initScope(*this);   // a declaration in the initializer ends with the statement
         expect(TokenType::OPEN_PAREN, "Expected '(' after 'if'");
+        auto init = parseConditionInit();   // if (init; cond) (#805)
         auto condition = parseCommaExpression();
         expect(TokenType::CLOSE_PAREN, "Expected ')' after if condition");
         // the condition's hint (!__likely(x): expected false)
@@ -1958,7 +2093,8 @@ std::unique_ptr<Statement> Parser::parseStatement() {
         }
         auto ifs = std::make_unique<IfStatement>(std::move(condition), std::move(thenBranch), std::move(elseBranch));
         ifs->hint = hint;
-        return setPos(std::move(ifs), startToken);
+        std::unique_ptr<Statement> st = setPos(std::move(ifs), startToken);
+        return wrapConditionInit(std::move(init), std::move(st), startToken);
     }
 
     if (match(TokenType::WHILE)) {
@@ -2088,11 +2224,14 @@ std::unique_ptr<Statement> Parser::parseStatement() {
 
     if (match(TokenType::SWITCH)) {
         const Token& startToken = tokens[pos-1];
+        EnumScope initScope(*this);   // a declaration in the initializer ends with the statement
         expect(TokenType::OPEN_PAREN, "Expected '(' after 'switch'");
+        auto init = parseConditionInit();   // switch (init; value) (#805)
         auto expression = parseCommaExpression();
         expect(TokenType::CLOSE_PAREN, "Expected ')' after switch expression");
         auto body = parseStatement();
-        return setPos(std::make_unique<SwitchStatement>(std::move(expression), std::move(body)), startToken);
+        std::unique_ptr<Statement> st = setPos(std::make_unique<SwitchStatement>(std::move(expression), std::move(body)), startToken);
+        return wrapConditionInit(std::move(init), std::move(st), startToken);
     }
 
     if (match(TokenType::CASE)) {
