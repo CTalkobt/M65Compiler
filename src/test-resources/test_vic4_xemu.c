@@ -1,6 +1,6 @@
 // test_vic4_xemu: VIC-IV struct overlay and VREG direct access
 // Validates struct offsets, VREG defines, and 8-bit store width.
-// Results at $4000 (19 bytes).
+// Results at $4000 (24 bytes).
 
 #include <mega65.h>
 
@@ -59,6 +59,27 @@ void main() {
     r[15] = COLOR_LGREY;   // 0x0F
     r[16] = VIC4_DEN;      // 0x10
     r[17] = VIC4_FAST;     // 0x40
-    r[18] = VIC4_FCM;      // 0x04
+    r[18] = VIC4_FCLRHI;   // 0x04
+
+    // --- Test 6: the bits mega65.h had on the wrong bit (#842; all of them:
+    // src/test/check_reg_bits.py) ---
+    r[19] = VIC3_ROME;     // 0x80 ($D030 bit 7)
+    r[20] = VIC4_SPRH640;  // 0x10 ($D054 bit 4)
+    r[21] = VIC4_VFAST;    // 0x40 ($D054 bit 6)
+
+    // --- Test 7: vic4_fast() sets VFAST ($D054 bit 6) as well as FAST ($D031
+    // bit 6, already on), and leaves the hot registers bit ($D05D bit 7) as
+    // it was; vic4_unlock() leaves the MEGA65 I/O on (the VIC-III knock hid
+    // the VIC-IV's registers: back at BASIC, xemu stopped on a dialog) ---
+    {
+        unsigned char hot = *(volatile unsigned char *)0xD05D & 0x80;
+        vic4_unlock();
+        *(volatile unsigned char *)0xD05D &= 0x7F;
+        *(volatile unsigned char *)0xD054 &= 0xBF;   // (VFAST off: FAST stays, the CPU at 3.5 MHz)
+        *(volatile unsigned char *)0xD05D |= hot;
+        vic4_fast();
+        r[22] = (*(volatile unsigned char *)0xD031 & 0x40) | ((*(volatile unsigned char *)0xD054 & 0x40) >> 1); // 0x60
+        r[23] = (*(volatile unsigned char *)0xD05D & 0x80) == hot ? 0xAA : 0x00;
+    }
 
 }

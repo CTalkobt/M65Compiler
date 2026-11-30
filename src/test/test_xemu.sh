@@ -569,7 +569,7 @@ done
 # char and wide bitfields, ZP-convention calls (with variadic callees,
 # nesting, recursion, long returns), both conventions
 for c2t in "test_mega65_regs_xemu|C0C0|01 01 01 01 AA" \
-           "test_vic4_xemu|4000|AA BB CC DD 0F 11 22 E1 FF E3 C1 99 C3 00 06 0F 10 40 04" \
+           "test_vic4_xemu|4000|AA BB CC DD 0F 11 22 E1 FF E3 C1 99 C3 00 06 0F 10 40 04 80 10 40 60 AA" \
            "test_bitfield_wide_xemu|4000|01 05 0C 06 F4 1E" \
            "test_zpcall_mixed_xemu|4000|3C 00 48 00 96 00 63 50 AA" \
            "test_zpcall_regression_xemu|4000|70 00 07 4D 00 37 00 E0 93 04 00 78 00 01 00 64 3C AA"; do

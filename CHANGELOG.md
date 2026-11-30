@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `mega65.h`'s VIC register bits (#842)
+
+- **Fix**: five bit macros selected the wrong bit of their register (mega65-core's `iomap.txt`): `VIC3_ROME` is
+  `$D030` bit 7 (`0x80`, was bit 6, `CROM9`, now `VIC3_CROM9`); `VIC4_SPRH640` is `$D054` bit 4 (`0x10`, was bit 6,
+  VFAST). `VIC4_FCM` and `VIC4_MCM2` were `$D031` bits 2 and 1, H1280 and MONO, not full-colour or multicolour modes:
+  removed, the bits are `VIC3_H1280` / `VIC3_MONO` (full-colour characters are `VIC4_FCLRLO` / `VIC4_FCLRHI` in
+  `$D054`). `VIC4_VIC400` (`$D054` bit 4) removed: 400 lines are `VIC4_V400` in `$D031`. New `VIC4_VFAST` (`$D054` bit 6).
+- **Fix**: `vic4_fast()` set only `$D031`'s FAST (3.5 MHz); it sets VFAST too, for the 40.5 MHz it promised, with the
+  hot registers off meanwhile (as `hw_set_cpu_speed`). The comments of `VIC4_FAST`, `VIC3_PAL`, `VIC4_SMTH` and the
+  header's usage example (it enabled H1280) are corrected.
+- **Fix**: `vic4_unlock()` wrote the VIC-III knock (`$A5`, `$96`), which leaves the C65 I/O: the VIC-IV's registers
+  (`$D040`-`$D07F`, so `$D054` and `$D05D`) hidden, until the next MEGA65 knock (xemu stopped on a dialog back at
+  BASIC). It writes `$47`, `$53` (new `VIC4_KEY1` / `VIC4_KEY2`), the MEGA65 I/O crt0 sets.
+- `src/test/check_reg_bits.py` (`make test`) checks each bit macro of `mega65.h`'s `$Dxxx` bit sections against the
+  register map's field for that bit; `test_vic4_xemu.c` reads `vic4_fast()`'s bits back.
+
 ### cc45: compound assignment on signed variables in memory (#837)
 
 - **Fix**: `x >>= n`, `x /= n`, `x %= n` and `x *= n` on a signed global, file static, static local, array element
