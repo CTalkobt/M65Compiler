@@ -378,6 +378,7 @@ private:
     bool isBooleanValue(const ir::Operand& v) const;
     std::set<std::string> reportedUnused_;  // location keys of warnings already issued (unused names, x < 0)
     std::set<std::string> externalUsedVars_;
+    std::set<std::string> maybeUnused_;   // [[maybe_unused]] names of the function being lowered (#803)
 
     // Track signedness of last expression result (for comparison op selection)
     bool lastValueSigned_ = false;

@@ -1188,7 +1188,7 @@ std::unique_ptr<Expression> cloneAndSubstituteExpression(Expression* expr, const
     if (auto* ref = dynamic_cast<VariableReference*>(expr)) {
         if (ref->name == varName)
             return std::make_unique<IntegerLiteral>(value);
-        return std::make_unique<VariableReference>(ref->name);
+        return VariableReference::copyOf(*ref);
     }
     if (auto* lit = dynamic_cast<IntegerLiteral*>(expr))
         return std::make_unique<IntegerLiteral>(lit->value);
@@ -1297,7 +1297,7 @@ std::unique_ptr<Expression> cloneExpression(Expression* expr) {
     if (auto* lit = dynamic_cast<StringLiteral*>(expr))
         return StringLiteral::copyOf(*lit);
     if (auto* ref = dynamic_cast<VariableReference*>(expr))
-        return std::make_unique<VariableReference>(ref->name);
+        return VariableReference::copyOf(*ref);
     if (auto* binOp = dynamic_cast<BinaryOperation*>(expr))
         return std::make_unique<BinaryOperation>(binOp->op, cloneExpression(binOp->left.get()), cloneExpression(binOp->right.get()));
     if (auto* unOp = dynamic_cast<UnaryOperation*>(expr))

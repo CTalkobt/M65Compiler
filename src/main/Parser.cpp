@@ -114,6 +114,27 @@ Parser::Parser(const std::vector<Token>& tokens) : tokens(tokens), pos(0) {
         else
             i++;
     }
+    rewriteStdAttributes();   // [[...]] (#803)
+    // constexpr (C23, #804) is a const the parser checks: a CONST token that
+    // keeps its text (declIsConstexpr). Only where a declaration's specifier
+    // can be: an identifier named constexpr (int constexpr = 1;) stays one
+    for (size_t i = 0; i + 1 < this->tokens.size(); i++) {
+        auto& t = this->tokens;
+        if (t[i].type != TokenType::IDENTIFIER || t[i].value != "constexpr") continue;
+        TokenType n = t[i + 1].type;
+        bool spec = n == TokenType::INT || n == TokenType::CHAR || n == TokenType::SHORT || n == TokenType::LONG ||
+                    n == TokenType::SIGNED || n == TokenType::UNSIGNED || n == TokenType::BOOL || n == TokenType::FLOAT ||
+                    n == TokenType::DOUBLE || n == TokenType::VOID || n == TokenType::COMPLEX || n == TokenType::STRUCT ||
+                    n == TokenType::UNION || n == TokenType::ENUM || n == TokenType::TYPEOF || n == TokenType::CONST ||
+                    n == TokenType::VOLATILE || n == TokenType::STATIC || n == TokenType::EXTERN || n == TokenType::AUTO ||
+                    n == TokenType::REGISTER || n == TokenType::ZP || n == TokenType::FAR || n == TokenType::NEAR ||
+                    n == TokenType::ATTRIBUTE || n == TokenType::ALIGNAS || n == TokenType::INT_N || n == TokenType::UINT_N;
+        // constexpr T x, T a typedef name: an identifier then an identifier or *
+        if (n == TokenType::IDENTIFIER && i + 2 < t.size() &&
+            (t[i + 2].type == TokenType::IDENTIFIER || t[i + 2].type == TokenType::STAR))
+            spec = true;
+        if (spec) t[i].type = TokenType::CONST;
+    }
     this->tokens.reserve(tokens.size() * 2 + 1024);  // room for insertTokens
     // Built-in type aliases for wide integers
     typedefs["__int128"] = {"struct __int128", 0, false, false, {}, {}};
@@ -1564,6 +1585,8 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             }
             params.push_back({pType, pPtrLevel, pIsSigned, pName, pIsVolatile, pIsConst, pIsPointerConst, false, nullptr});
             params.back().isPlainUnsigned = pPlain && pPtrLevel == 0;
+            params.back().isMaybeUnused = pendingUnused_;   // (#803)
+            pendingUnused_ = false;
             params.back().isRestrict = (pRestrict || (pBaseRestrict && pPtrLevel == pBasePtrLevel)) && pPtrLevel > 0;
             params.back().vlaSizeExpr = std::move(pVlaSize);
             params.back().innerArrayDims = pInnerDims;
@@ -1683,6 +1706,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         func->returnPointerLevel = returnPtrLevel;
         func->isSigned = isSigned;
         func->parameters = std::move(params);
+        takeDeclAttrs(name, true);   // (#803)
         func->isNoreturn = isNR;
         func->isFastcall = isFC;
         func->isInterrupt = isInterrupt;
@@ -1721,6 +1745,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     func->returnPointerLevel = returnPtrLevel;
     func->isSigned = isSigned;
     func->parameters = std::move(params);
+    takeDeclAttrs(name, true);   // (#803)
     func->isNoreturn = isNR;
     func->isFastcall = isFC;
     func->isInterrupt = isInterrupt;
@@ -2362,6 +2387,14 @@ std::unique_ptr<Statement> Parser::parseStatement() {
         expr = setPos(std::make_unique<BinaryOperation>(",", std::move(expr), std::move(right)), commaToken);
     }
     expect(TokenType::SEMICOLON, "Expected ';'");
+    // a nodiscard function's result dropped (#803); (void)f() does not warn
+    if (auto* call = dynamic_cast<FunctionCall*>(expr.get()); call && !call->callExpr) {
+        if (auto nd = nodiscardFns_.find(call->name); nd != nodiscardFns_.end())
+            std::cerr << formatDiagnostic(call->sourceFile.empty() ? startToken.sourceFile : call->sourceFile,
+                call->line ? call->line : startToken.line, call->line ? call->column : startToken.column, Severity::Warning,
+                "ignoring the result of '" + call->name + "', declared nodiscard" +
+                (nd->second.empty() ? "" : ": " + nd->second)) << "\n";
+    }
     return setPos(std::make_unique<ExpressionStatement>(std::move(expr)), startToken);
 }
 
@@ -2377,6 +2410,8 @@ std::unique_ptr<Expression> Parser::parseCommaExpression() {
 }
 
 std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, bool isConst, bool isStatic, bool isRegister, bool isStriped) {
+    int constexprSign = -1;
+    const bool isConstexpr = declIsConstexpr(pos, constexprSign);   // (#804)
     std::unique_ptr<Expression> alignmentExpr = nullptr;
     if (match(TokenType::ALIGNAS)) {
         expect(TokenType::OPEN_PAREN, "Expected '(' after '_Alignas'");
@@ -2790,9 +2825,11 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
     decl->section = takePendingSection(true);
     decl->bank = takePendingBank();
     pendingPurity_ = 0;   // (on a variable: no effect)
+    if (takeDeclAttrs(decl->name, false)) decl->isMaybeUnused = true;   // (#803)
     applyAlias(decl->name);
     applyVectorMode(decl->type, decl->pointerLevel, decl->isSigned);
     declTypes_[decl->name] = {decl->type, decl->pointerLevel, decl->isSigned};
+    if (isConstexpr) registerConstexpr(*decl, constexprSign);
 
     // --- Multi-variable declarations: int a, b = 3, *c, d[4]; ---
     if (peek().type == TokenType::COMMA) {
@@ -2911,6 +2948,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
                 else if (auto* il = dynamic_cast<InitializerList*>(extraDecl->initializer.get()))
                     extraDecl->arrayDims[0] = initListLength(*il);
             }
+            if (isConstexpr) registerConstexpr(*extraDecl, constexprSign);
             compound->statements.push_back(std::move(extraDecl));
         }
 
@@ -4221,6 +4259,9 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
         }
         if (auto al = aliasNames_.find(actualName); al != aliasNames_.end()) actualName = al->second;
 
+        if (auto dep = deprecated_.find(name); dep != deprecated_.end())   // (#803)
+            std::cerr << formatDiagnostic(nameToken.sourceFile, nameToken.line, nameToken.column, Severity::Warning,
+                "'" + name + "' is deprecated" + (dep->second.empty() ? "" : ": " + dep->second)) << "\n";
         auto enumIt = enumConstants.find(name);
         if (enumIt != enumConstants.end()) {
             return setPos(std::make_unique<IntegerLiteral>(enumIt->second), nameToken);
@@ -4250,6 +4291,8 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
             expr = std::move(call);
         } else {
             expr = setPos(std::make_unique<VariableReference>(actualName), nameToken);
+            if (auto c = constexprVals_.find(name); c != constexprVals_.end())
+                static_cast<VariableReference*>(expr.get())->constexprValue = c->second;   // (#804)
         }
     } else if (peek().type == TokenType::INTEGER_LITERAL) {
         const Token& litToken = advance();
@@ -4887,6 +4930,23 @@ bool Parser::tryParseAttribute() {
                 canonical.substr(canonical.size() - 2) == "__")
                 canonical = canonical.substr(2, canonical.size() - 4);
 
+            // nodiscard / deprecated / unused (#803): their effects; "why" kept
+            if (canonical == "warn_unused_result" || canonical == "nodiscard" || canonical == "deprecated") {
+                std::string msg;
+                if (match(TokenType::OPEN_PAREN)) {
+                    while (peek().type == TokenType::STRING_LITERAL) msg += advance().value;
+                    expect(TokenType::CLOSE_PAREN, "Expected ')' after the attribute's message");
+                }
+                if (canonical == "deprecated") pendingDeprecated_ = msg;
+                else pendingNodiscard_ = msg;
+                match(TokenType::COMMA);
+                continue;
+            }
+            if (canonical == "unused" || canonical == "maybe_unused") {
+                pendingUnused_ = true;
+                match(TokenType::COMMA);
+                continue;
+            }
             if (canonical == "always_inline") pendingAlwaysInline_ = true;
             if (canonical == "noinline") pendingNoInline_ = true;
             // noescape on an object: keep it with its code (Issue #301); on
@@ -5517,6 +5577,14 @@ void Parser::recordVarSize(const std::string& name, const std::string& type, int
 
 void Parser::hideEnumConstant(const std::string& name) {
     if (enumScopes_.empty()) return;   // file scope: a redeclaration
+    if (auto c = constexprVals_.find(name); c != constexprVals_.end()) {
+        constexprScopes_.back().push_back({name, c->second});
+        constexprVals_.erase(c);
+    }
+    if (auto d = deprecated_.find(name); d != deprecated_.end()) {
+        deprecatedScopes_.back().push_back({name, d->second});
+        deprecated_.erase(d);
+    }
     auto it = enumConstants.find(name);
     if (it == enumConstants.end()) return;
     enumScopes_.back().push_back({name, it->second});
@@ -5531,7 +5599,202 @@ void Parser::setEnumConstant(const std::string& name, int value) {
     enumConstants[name] = value;
 }
 
+bool Parser::takeDeclAttrs(const std::string& name, bool isFunction) {
+    if (pendingDeprecated_) {
+        if (!deprecatedScopes_.empty()) {
+            auto it = deprecated_.find(name);
+            deprecatedScopes_.back().push_back({name, it == deprecated_.end() ? std::nullopt
+                                                                               : std::optional<std::string>(it->second)});
+        }
+        deprecated_[name] = *pendingDeprecated_;
+    }
+    if (pendingNodiscard_ && isFunction) nodiscardFns_[name] = *pendingNodiscard_;
+    bool unused = pendingUnused_;
+    clearDeclAttrs();
+    return unused;
+}
+
+// [[a, b(x), gnu::c, cc45::d]] (C23 / C++11, #803): the tokens rewritten to
+// [_Noreturn] __attribute__((a, b(x), c, d)), the names mapped to those
+// cc45 knows (maybe_unused unused, nodiscard warn_unused_result, fallthrough
+// dropped, unsequenced const, reproducible pure; gnu:: as GCC's, cc45::section
+// and cc45::bank as __section / __bank); an unknown one (or of another vendor)
+// warns and is dropped. [[ starts nothing else in C (a[[b]] is not an index).
+void Parser::rewriteStdAttributes() {
+    auto& t = tokens;
+    for (size_t i = 0; i + 1 < t.size(); i++) {
+        if (t[i].type != TokenType::OPEN_SQUARE || t[i + 1].type != TokenType::OPEN_SQUARE) continue;
+        // the closing ]] at depth 0
+        size_t e = i + 2;
+        int depth = 0;
+        for (; e + 1 < t.size(); e++) {
+            TokenType k = t[e].type;
+            if (k == TokenType::END_OF_FILE) break;
+            if (k == TokenType::OPEN_PAREN || k == TokenType::OPEN_SQUARE) depth++;
+            else if (k == TokenType::CLOSE_PAREN) depth--;
+            else if (k == TokenType::CLOSE_SQUARE) {
+                if (depth == 0 && t[e + 1].type == TokenType::CLOSE_SQUARE) break;
+                depth--;
+            }
+        }
+        if (e + 1 >= t.size() || t[e].type != TokenType::CLOSE_SQUARE)
+            throw std::runtime_error(formatDiagnostic(t[i].sourceFile, t[i].line, t[i].column, Severity::Error,
+                "Expected ']]' to end the attribute list"));
+        bool noreturn = false;
+        std::vector<Token> attrs;   // the __attribute__ list's tokens
+        size_t k = i + 2;
+        while (k < e) {
+            if (t[k].type == TokenType::COMMA) { k++; continue; }
+            const Token& first = t[k];
+            std::string vendor, name;
+            // an attribute's name may be a keyword (const): its text
+            name = t[k].value;
+            k++;
+            if (k < e && t[k].type == TokenType::SCOPE_RESOLUTION) {
+                vendor = name;
+                k++;
+                name = k < e ? t[k].value : "";
+                k++;
+            }
+            size_t argB = k, argE = k;   // the (...) after it
+            if (k < e && t[k].type == TokenType::OPEN_PAREN) {
+                int d = 0;
+                for (; k < e; k++) {
+                    if (t[k].type == TokenType::OPEN_PAREN) d++;
+                    else if (t[k].type == TokenType::CLOSE_PAREN && --d == 0) { k++; break; }
+                }
+                argE = k;
+            }
+            auto strip = [](std::string s) {
+                if (s.size() > 4 && s.compare(0, 2, "__") == 0 && s.compare(s.size() - 2, 2, "__") == 0)
+                    s = s.substr(2, s.size() - 4);
+                return s;
+            };
+            std::string v = strip(vendor), n = strip(name), mapped;
+            if (v.empty()) {
+                if (n == "noreturn" || n == "_Noreturn") { noreturn = true; continue; }
+                if (n == "fallthrough") continue;
+                if (n == "maybe_unused") mapped = "unused";
+                else if (n == "nodiscard") mapped = "warn_unused_result";
+                else if (n == "deprecated") mapped = "deprecated";
+                else if (n == "unsequenced") mapped = "const";
+                else if (n == "reproducible") mapped = "pure";
+            } else if (v == "gnu") {
+                mapped = n;
+            } else if (v == "cc45") {
+                mapped = n == "section" ? "cc45_section" : n == "bank" ? "cc45_bank" : n;
+            }
+            if (mapped.empty()) {
+                std::cerr << formatDiagnostic(first.sourceFile, first.line, first.column, Severity::Warning,
+                    "unknown attribute '" + (vendor.empty() ? name : vendor + "::" + name) + "' ignored") << "\n";
+                continue;
+            }
+            if (!attrs.empty()) { Token c = first; c.type = TokenType::COMMA; c.value = ","; attrs.push_back(c); }
+            Token a = first;
+            a.type = mapped == "const" ? TokenType::CONST : TokenType::IDENTIFIER;
+            a.value = mapped;
+            attrs.push_back(a);
+            for (size_t q = argB; q < argE; q++) attrs.push_back(t[q]);
+        }
+        std::vector<Token> out;
+        Token base = t[i];
+        if (noreturn) { Token nr = base; nr.type = TokenType::NORETURN; nr.value = "_Noreturn"; out.push_back(nr); }
+        if (!attrs.empty()) {
+            Token at = base; at.type = TokenType::ATTRIBUTE; at.value = "__attribute__"; out.push_back(at);
+            Token op = base; op.type = TokenType::OPEN_PAREN; op.value = "("; out.push_back(op); out.push_back(op);
+            out.insert(out.end(), attrs.begin(), attrs.end());
+            Token cp = base; cp.type = TokenType::CLOSE_PAREN; cp.value = ")"; out.push_back(cp); out.push_back(cp);
+        }
+        t.erase(t.begin() + (long)i, t.begin() + (long)e + 2);
+        t.insert(t.begin() + (long)i, out.begin(), out.end());
+        i += out.size();
+        if (i > 0) i--;   // (the loop's i++)
+    }
+}
+
+void Parser::setConstexpr(const std::string& name, std::shared_ptr<Expression> value) {
+    if (!constexprScopes_.empty()) {
+        auto it = constexprVals_.find(name);
+        constexprScopes_.back().push_back({name, it == constexprVals_.end() ? nullptr : it->second});
+    }
+    constexprVals_[name] = std::move(value);
+}
+
+// constexpr is a CONST token whose text is "constexpr" (the constructor's):
+// one among the specifiers taken before the declaration's type
+bool Parser::declIsConstexpr(size_t at, int& signSpec) const {
+    bool found = false;
+    signSpec = -1;
+    for (size_t i = at; i-- > 0;) {
+        TokenType t = tokens[i].type;
+        if (t == TokenType::CONST) { if (tokens[i].value == "constexpr") found = true; continue; }
+        if (t == TokenType::SIGNED && signSpec < 0) { signSpec = 1; continue; }
+        if (t == TokenType::UNSIGNED && signSpec < 0) { signSpec = 0; continue; }
+        if (t == TokenType::VOLATILE || t == TokenType::STATIC || t == TokenType::EXTERN || t == TokenType::REGISTER ||
+            t == TokenType::AUTO || t == TokenType::RESTRICT || t == TokenType::INLINE || t == TokenType::ZP ||
+            t == TokenType::SIGNED || t == TokenType::UNSIGNED || t == TokenType::INT || t == TokenType::CHAR ||
+            t == TokenType::SHORT || t == TokenType::LONG || t == TokenType::STRIPED || t == TokenType::ABS)
+            continue;
+        break;
+    }
+    return found;
+}
+
+// constexpr T x = e; (#804): a const whose initializer is a constant
+// expression; a scalar's value is kept for the constant expressions after it
+// (array sizes, case labels, _Static_assert, enum values, initializers)
+void Parser::registerConstexpr(VariableDeclaration& d, int signSpec) {
+    d.isConst = true;
+    const bool isSigned = signSpec == 1 ? true : signSpec == 0 ? false : d.isSigned;
+    const bool plainUnsigned = signSpec < 0 && d.isPlainUnsigned;
+    auto err = [&](const std::string& m) {
+        throw std::runtime_error(formatDiagnostic(d.sourceFile, d.line, d.column, Severity::Error, m));
+    };
+    if (!d.initializer) err("constexpr variable '" + d.name + "' needs an initializer");
+    const bool scalar = d.pointerLevel == 0 && d.arrayDims.empty() && d.type.rfind("struct ", 0) != 0 &&
+                        d.type.rfind("union ", 0) != 0 && d.type != "void";
+    if (!scalar) return;   // (an array's or struct's elements are not checked)
+    ConstValue v;
+    if (!ConstEval::eval(d.initializer.get(), *this, v))
+        err("constexpr variable '" + d.name + "' initializer is not a constant expression");
+    const bool isFloatT = ConstEval::isFloatType(d.type, 0);
+    ConstValue cv;
+    if (!isFloatT && ConstEval::cast(d.type, 0, isSigned, v, cv) && cv.isInt()) {
+        // the value exactly as the type holds it (C23 6.7.2)
+        bool exact = v.isFloat() ? (double)cv.intValue() == v.fvalue : cv.intValue() == v.intValue();
+        if (!exact) {
+            std::string val = v.isFloat() ? std::to_string(v.fvalue) : std::to_string(v.intValue());
+            err("constexpr variable '" + d.name + "': " + val + " does not fit in its type '" +
+                std::string(isSigned ? "signed " : plainUnsigned ? "" : "unsigned ") + d.type + "'" +
+                (plainUnsigned && !v.isFloat() && v.intValue() < 0 ? " (plain integers are unsigned in cc45: declare it signed)" : ""));
+        }
+        auto lit = cv.toLiteral();
+        lit->castType = d.type;
+        lit->castIsSigned = isSigned;
+        lit->sourceFile = d.sourceFile; lit->line = d.line; lit->column = d.column;
+        setConstexpr(d.name, std::shared_ptr<Expression>(std::move(lit)));
+    } else if (isFloatT) {
+        auto f = std::make_unique<FloatLiteral>(v.asDouble());
+        f->sourceFile = d.sourceFile; f->line = d.line; f->column = d.column;
+        auto c = std::make_shared<CastExpression>(d.type, 0, isSigned, std::move(f));
+        c->sourceFile = d.sourceFile; c->line = d.line; c->column = d.column;
+        setConstexpr(d.name, c);
+    }
+}
+
 Parser::EnumScope::~EnumScope() {
+    auto& dsaved = p.deprecatedScopes_.back();
+    for (auto it = dsaved.rbegin(); it != dsaved.rend(); ++it) {
+        if (it->second) p.deprecated_[it->first] = *it->second;
+        else p.deprecated_.erase(it->first);
+    }
+    p.deprecatedScopes_.pop_back();
+    auto& csaved = p.constexprScopes_.back();
+    for (auto it = csaved.rbegin(); it != csaved.rend(); ++it) {
+        if (it->second) p.constexprVals_[it->first] = it->second;
+        else p.constexprVals_.erase(it->first);
+    }
+    p.constexprScopes_.pop_back();
     auto& saved = p.enumScopes_.back();
     for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
         if (it->second) p.enumConstants[it->first] = *it->second;

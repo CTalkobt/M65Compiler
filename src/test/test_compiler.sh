@@ -1402,6 +1402,40 @@ if $CC -c $T721/lo.c -o $T721/lo.o45 >/dev/null 2>&1 && ./bin/objdump45 -d $T721
     echo "SUCCESS: a long-returning function starts its text, no __struct_buf (#727)"
 else echo "FAIL: __struct_buf before a long-returning function (#727)"; failed=$((failed + 1)); fi
 
+# [[attributes]] (#803): nodiscard warns when a call's result is dropped (not
+# for (void)f()), deprecated at each use with its message, an unknown one is
+# ignored with a warning, maybe_unused silences the unused warning
+mkdir -p build/test/stdattr
+sa=build/test/stdattr/a.c
+printf '[[nodiscard("check")]] int f(void);\n[[deprecated("use g2")]] int g(void);\nint f(void) { return 1; }\nint g(void) { return 2; }\n[[frob]] int z;\nint h(void) {\n    [[maybe_unused]] int quiet;\n    int loud;\n    f();\n    (void)f();\n    return g();\n}\n' > $sa
+sa_out=$($CC -O2 -c $sa -o build/test/stdattr/a.o45 2>&1)
+if grep -q "a.c:9:5: warning: ignoring the result of 'f', declared nodiscard: check" <<< "$sa_out" &&
+   [ "$(grep -c 'declared nodiscard' <<< "$sa_out")" = 1 ] &&
+   grep -q "a.c:11:12: warning: 'g' is deprecated: use g2" <<< "$sa_out" && [ "$(grep -c 'is deprecated' <<< "$sa_out")" = 1 ] &&
+   grep -q "a.c:5:3: warning: unknown attribute 'frob' ignored" <<< "$sa_out" &&
+   grep -q "unused variable 'loud'" <<< "$sa_out" && ! grep -q "'quiet'" <<< "$sa_out"; then
+    echo "SUCCESS: [[nodiscard]], [[deprecated]], [[maybe_unused]] and an unknown attribute warn as they should (#803)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: [[attribute]] warnings (#803): $sa_out"
+    failed=$((failed + 1))
+fi
+
+# constexpr (#804): an initializer that is no constant, one missing, a value its
+# type does not hold, are errors
+ce_err() { printf '%s\n' "$1" > build/test/stdattr/c.c; $CC -O2 -c build/test/stdattr/c.c -o build/test/stdattr/c.o45 2>&1; }
+if ce_err 'int y; constexpr int S = y;' | grep -q "constexpr variable 'S' initializer is not a constant expression" &&
+   ce_err 'constexpr int T;' | grep -q "constexpr variable 'T' needs an initializer" &&
+   ce_err 'constexpr unsigned char Q = 300;' | grep -q "constexpr variable 'Q': 300 does not fit in its type 'unsigned char'" &&
+   ce_err 'constexpr int R = -1;' | grep -q "'R': -1 does not fit in its type 'int' (plain integers are unsigned in cc45" &&
+   ! ce_err 'constexpr signed int K = -1; int a[K + 3];' | grep -q error; then
+    echo "SUCCESS: constexpr initializers are checked (#804)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: constexpr initializer checks (#804)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

@@ -90,7 +90,7 @@ public:
         // Variables can be modified, and their values can change at runtime.
         // Replacing them with literals breaks code that accesses variables after function calls.
         // Just return the variable reference as-is.
-        lastExpr = copyPos(std::make_unique<VariableReference>(node.name), node);
+        lastExpr = copyPos(VariableReference::copyOf(node), node);
     }
 
     void visit(Assignment& node) override {
@@ -445,6 +445,7 @@ public:
         decl->isConst = node.isConst;
         decl->isPointerConst = node.isPointerConst;
         decl->isGlobal = node.isGlobal;
+        decl->isMaybeUnused = node.isMaybeUnused;
         decl->isExtern = node.isExtern;
         decl->isStatic = node.isStatic;
         decl->isRegister = node.isRegister;

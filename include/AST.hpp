@@ -89,7 +89,16 @@ public:
     // Phase 91.3.4: Specialization tracking
     bool isConstantSpecialized = false;
     long specializedConstantValue = 0;
+    // a constexpr variable's value (#804): its literal, cast to the variable's
+    // type, set by the parser where the name is the constexpr one
+    std::shared_ptr<Expression> constexprValue;
     VariableReference(const std::string& n) : name(n) {}
+    // a copy of the reference (its name and constexpr value)
+    static std::unique_ptr<VariableReference> copyOf(const VariableReference& v) {
+        auto r = std::make_unique<VariableReference>(v.name);
+        r->constexprValue = v.constexprValue;
+        return r;
+    }
     void accept(ASTVisitor& visitor) override;
 };
 
@@ -243,6 +252,7 @@ public:
     // away (T *const *p: bit 1, *p is const; #334)
     unsigned innerConstMask = 0;
     bool isGlobal = false;
+    bool isMaybeUnused = false;   // [[maybe_unused]] / __attribute__((unused)): no unused warning (#803)
     bool isExtern = false;
     bool isStatic = false;
     bool isRegister = false;
@@ -526,6 +536,7 @@ struct Parameter {
     bool isRestrict = false;  // T *restrict p, T p[restrict] (Issue #77): p's object is reached only through p
     // a plain char/short/int/long (unsigned only by cc45's default; cl45's mega65-signedness)
     bool isPlainUnsigned = false;
+    bool isMaybeUnused = false;   // [[maybe_unused]] / __attribute__((unused)) (#803)
 };
 
 class FunctionDeclaration : public Statement {
