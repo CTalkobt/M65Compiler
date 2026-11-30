@@ -1,0 +1,254 @@
+; tgi_bp.s45 — <tgi.h>'s bitplane drivers (generic, tgi_gen.s45; #656): the
+; VIC-III's bitplanes as BASIC 65 lays them out, "mega65-bp320.tgi"
+; (tgi_static_bp320: 320x200, 256 colours), "mega65-bp640.tgi" (640x200,
+; 16), "mega65-bp320i.tgi" (320x400 interlaced, 16), "mega65-bp640i.tgi"
+; (640x400, 4); tgi_ioctl(TGI_IOCTL_PLANES) sets fewer planes. Their install,
+; uninstall, init, done and clear are stdlib/tgi_bpsetup.c's; the pixels are
+; here.
+;
+; A plane's byte of pixel (x, y): line = y (400 lines: y >> 1, the odd lines
+; in the plane's second segment), offset (line >> 3) * 320 (640: * 640) +
+; (x & ~7) + (line & 7) in the plane's segment (bank 4 for even planes, 5 for
+; odd; tgi_bpsetup.c's ___tgi_bp_hi0 / _hi1 its address bits 8-15), bit 7 -
+; (x & 7). A pixel's colour: bit p of it on plane p.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+    .cpu 45gs02
+
+.global _tgi_static_bp320, _tgi_static_bp640, _tgi_static_bp320i, _tgi_static_bp640i
+.global ___tgi_bp320_name, ___tgi_bp640_name, ___tgi_bp320i_name, ___tgi_bp640i_name
+.extern ___tgi_gv, ___tgi_bp_uninstall, ___tgi_bp_init, ___tgi_bp_done
+.extern ___tgi_bp_install0, ___tgi_bp_install1, ___tgi_bp_install2, ___tgi_bp_install3
+.extern ___tgi_bp_clear, ___tgi_bp_wide, ___tgi_bp_tall, ___tgi_bp_planes
+.extern ___tgi_bp_hi0, ___tgi_bp_hi1
+
+PIX = $08                   ; an address (32 bits)
+
+.segment "data"
+_tgi_static_bp320:
+    .byte $74, $67, $69, $05        ; 't' 'g' 'i' TGI_API_VERSION
+    .word ___tgi_bp320_name
+    .word 320, 200          ; xres, yres
+    .byte 0, 1              ; colours (256), pages
+    .byte 8, 8              ; the bitmap font
+    .word $00D4             ; aspect ratio: 200 / 320 * 4 / 3 (8.8)
+    .byte 0                 ; flags
+    .byte $40               ; mode: generic
+    .word __tbp_t0          ; draw: the routines
+    .word 0                 ; heap
+_tgi_static_bp640:
+    .byte $74, $67, $69, $05
+    .word ___tgi_bp640_name
+    .word 640, 200
+    .byte 16, 1
+    .byte 8, 8
+    .word $006A
+    .byte 0
+    .byte $40
+    .word __tbp_t1
+    .word 0
+_tgi_static_bp320i:
+    .byte $74, $67, $69, $05
+    .word ___tgi_bp320i_name
+    .word 320, 400
+    .byte 16, 1
+    .byte 8, 8
+    .word $01A8
+    .byte 0
+    .byte $40
+    .word __tbp_t2
+    .word 0
+_tgi_static_bp640i:
+    .byte $74, $67, $69, $05
+    .word ___tgi_bp640i_name
+    .word 640, 400
+    .byte 4, 1
+    .byte 8, 8
+    .word $00D4
+    .byte 0
+    .byte $40
+    .word __tbp_t3
+    .word 0
+; "mega65-bp320.tgi" ... (as C strings: PETSCII)
+___tgi_bp320_name:
+    .byte $4D, $45, $47, $41, $36, $35, $2D, $42, $50, $33, $32, $30, $2E, $54, $47, $49, 0
+___tgi_bp640_name:
+    .byte $4D, $45, $47, $41, $36, $35, $2D, $42, $50, $36, $34, $30, $2E, $54, $47, $49, 0
+___tgi_bp320i_name:
+    .byte $4D, $45, $47, $41, $36, $35, $2D, $42, $50, $33, $32, $30, $49, $2E, $54, $47, $49, 0
+___tgi_bp640i_name:
+    .byte $4D, $45, $47, $41, $36, $35, $2D, $42, $50, $36, $34, $30, $49, $2E, $54, $47, $49, 0
+; install, uninstall, init, done, clear, set, get (tgi_gen.s45)
+__tbp_t0:
+    .word ___tgi_bp_install0, ___tgi_bp_uninstall, ___tgi_bp_init, ___tgi_bp_done, ___tgi_bp_clear
+    .word __tbp_set, __tbp_get
+__tbp_t1:
+    .word ___tgi_bp_install1, ___tgi_bp_uninstall, ___tgi_bp_init, ___tgi_bp_done, ___tgi_bp_clear
+    .word __tbp_set, __tbp_get
+__tbp_t2:
+    .word ___tgi_bp_install2, ___tgi_bp_uninstall, ___tgi_bp_init, ___tgi_bp_done, ___tgi_bp_clear
+    .word __tbp_set, __tbp_get
+__tbp_t3:
+    .word ___tgi_bp_install3, ___tgi_bp_uninstall, ___tgi_bp_init, ___tgi_bp_done, ___tgi_bp_clear
+    .word __tbp_set, __tbp_get
+__tbp_link: .word ___tgi_gv  ; (tgi_gen.s45, tgi_gendraw.c)
+__tbp_bit:  .byte $80, $40, $20, $10, $08, $04, $02, $01
+
+.segment "bss"
+__tbp_off:  .res 2          ; the byte's offset in a plane's segment
+__tbp_mask: .res 1          ; the pixel's bit
+__tbp_odd:  .res 1          ; 400 lines: an odd line (the second segment)
+__tbp_col:  .res 1          ; the colour
+__tbp_t:    .res 1          ; a temporary
+
+.segment "code"
+
+; __tbp_off, __tbp_mask, __tbp_odd of pixel ($10 x, $12 y)
+proc __tbp_addr
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta __tbp_odd
+    lda ___tgi_bp_tall
+    beq @v200
+    lda $13                 ; line = y >> 1, odd = y & 1
+    lsr a
+    lda $12
+    ror a
+    rol __tbp_odd
+    bra @line
+@v200:
+    lda $12
+@line:
+    tay
+    and #7                  ; line & 7
+    sta __tbp_off
+    lda #0
+    sta __tbp_off+1
+    tya                     ; row = line >> 3: row * 64 ...
+    lsr a
+    lsr a
+    lsr a
+    sta __tbp_t
+    sta PIX
+    lda #0
+    sta PIX+1
+    ldx #6
+@s:
+    asl PIX
+    rol PIX+1
+    dex
+    bne @s
+    clc                     ; ... + row * 256: row * 320
+    lda __tbp_t
+    adc PIX+1
+    sta PIX+1
+    lda ___tgi_bp_wide      ; 640: row * 640
+    beq @w
+    asl PIX
+    rol PIX+1
+@w:
+    clc
+    lda PIX
+    adc __tbp_off
+    sta __tbp_off
+    lda PIX+1
+    adc #0
+    sta __tbp_off+1
+    lda $10                 ; + x & ~7
+    and #$F8
+    clc
+    adc __tbp_off
+    sta __tbp_off
+    lda $11
+    adc __tbp_off+1
+    sta __tbp_off+1
+    lda $10
+    and #7
+    tax
+    lda __tbp_bit,x
+    sta __tbp_mask
+    rts
+endproc
+
+; PIX := plane X's byte (X kept)
+proc __tbp_plane
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    lda __tbp_off
+    sta PIX
+    ldy __tbp_odd
+    beq @even
+    lda ___tgi_bp_hi1,x
+    bra @hi
+@even:
+    lda ___tgi_bp_hi0,x
+@hi:
+    clc
+    adc __tbp_off+1
+    sta PIX+1
+    txa                     ; bank 4 (even planes), 5 (odd)
+    and #1
+    ora #4
+    sta PIX+2
+    lda #0
+    sta PIX+3
+    rts
+endproc
+
+; pixel ($10, $12) := A: bit p of it on plane p
+proc __tbp_set
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __tbp_col
+    jsr __tbp_addr
+    lda __tbp_mask
+    eor #$FF
+    sta __tbp_t
+    ldz #0
+    ldx #0
+@plane:
+    cpx ___tgi_bp_planes
+    bcs @done
+    jsr __tbp_plane
+    lsr __tbp_col
+    bcc @off
+    lda [PIX],z
+    ora __tbp_mask
+    bra @put
+@off:
+    lda [PIX],z
+    and __tbp_t
+@put:
+    sta [PIX],z
+    inx
+    bra @plane
+@done:
+    rts
+endproc
+
+; A := pixel ($10, $12): bit p from plane p
+proc __tbp_get
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __tbp_addr
+    lda #0
+    sta __tbp_col
+    ldz #0
+    ldx ___tgi_bp_planes
+@plane:
+    dex
+    bmi @done
+    jsr __tbp_plane
+    lda [PIX],z
+    and __tbp_mask
+    cmp #1                  ; carry: the bit
+    rol __tbp_col
+    bra @plane
+@done:
+    lda __tbp_col
+    rts
+endproc

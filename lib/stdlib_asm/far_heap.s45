@@ -1,5 +1,5 @@
 ; far_heap.s45 — <far_ptr.h>'s chip RAM heap in banks 4 and 5: far_malloc,
-; far_free, far_size_long, far_reserve, bank_reset, bank_reset_all (the rest
+; far_free, far_size_long, far_reserve, far_unreserve, bank_reset, bank_reset_all (the rest
 ; of the API, and attic RAM's pointers, are stdlib/far_malloc.c)
 ;
 ; A bank's heap is $0100-$FFFF, described by up to 32 records in address
@@ -20,7 +20,7 @@ cc45.icallinfo = 1
 
 RECS = 32                   ; records a bank
 
-.global _far_malloc, _far_free, _far_size_long, _far_reserve, _bank_reset, _bank_reset_all
+.global _far_malloc, _far_free, _far_size_long, _far_reserve, _far_unreserve, _bank_reset, _bank_reset_all
 .global ___far_heap_avail
 .weak ___far_attic_alloc_route, ___far_attic_free_route, ___far_attic_size_route
 .extern ___ovl_store_bank, ___ovl_store_first, ___ovl_store_last
@@ -49,6 +49,7 @@ __fh_hi:        .res 2
 __fh_lf:        .res 4      ; carve_linear's range
 __fh_ll:        .res 4
 __fh_t:         .res 2      ; a temporary
+__fh_part:      .res 1      ; far_reserve: part of the range was not free
 
 .segment "code"
 
@@ -380,6 +381,14 @@ proc __fh_init
     sta __fh_sizh,x
     inc __fh_end
     jsr __fh_setn
+    jmp __fh_recarve
+endproc
+
+; The bank's code overlay stores and far_reserve's ranges carved out (what
+; is free of them kept)
+proc __fh_recarve
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
     lda #<___ovl_store_bank
     cmp __fh_bank
     bne @s2
@@ -605,7 +614,20 @@ proc _far_free
     bcs @out
     lda #1
     sta __fh_st,x
-    ldx __fh_base           ; merge free neighbours
+    jmp __fh_merge
+@out:
+    rts
+@attic:
+    jsr ___far_attic_free_route
+    rts
+    .func_flags zp_call
+endproc
+
+; The bank's free neighbours merged
+proc __fh_merge
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldx __fh_base
 @merge:
     inx
     cpx __fh_end
@@ -644,10 +666,6 @@ proc _far_free
     bra @merge
 @out:
     rts
-@attic:
-    jsr ___far_attic_free_route
-    rts
-    .func_flags zp_call
 endproc
 
 ; unsigned long far_size_long(far_ptr_t ptr): $10 the pointer's address
@@ -723,6 +741,103 @@ proc ___far_heap_avail
     .func_flags zp_call
 endproc
 
+; __fh_lf / __fh_ll := $10 / $14 (far_reserve's, far_unreserve's range)
+proc __fh_lfll
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    ldx #3
+@cp:
+    lda $10,x
+    sta __fh_lf,x
+    lda $14,x
+    sta __fh_ll,x
+    dex
+    bpl @cp
+    rts
+endproc
+
+; __fh_lf .. __fh_ll (linear)'s part in the bank (__fh_sel'd) as offsets
+; __fh_first .. __fh_last: carry clear; none in it: carry set
+proc __fh_inbank
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    lda __fh_lf+3           ; first above the bank: none
+    bne @out
+    lda __fh_bank
+    cmp __fh_lf+2
+    bcc @out
+    beq @fin
+    lda #0                  ; first below it: from 0
+    sta __fh_first
+    sta __fh_first+1
+    bra @last
+@fin:
+    lda __fh_lf
+    sta __fh_first
+    lda __fh_lf+1
+    sta __fh_first+1
+@last:
+    lda __fh_ll+3           ; last above it: to $FFFF
+    bne @top
+    lda __fh_ll+2
+    cmp __fh_bank
+    bcc @out                ; last below it: none
+    bne @top
+    lda __fh_ll
+    sta __fh_last
+    lda __fh_ll+1
+    sta __fh_last+1
+    clc
+    rts
+@top:
+    lda #$FF
+    sta __fh_last
+    sta __fh_last+1
+    clc
+    rts
+@out:
+    sec
+    rts
+endproc
+
+; __fh_first .. __fh_last all in one free record of the bank: carry clear
+proc __fh_isfree
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    ldx __fh_base
+@rec:
+    cpx __fh_end
+    bcs @out
+    lda __fh_st,x
+    cmp #1
+    bne @nx
+    lda __fh_first          ; offset <= first
+    cmp __fh_offl,x
+    lda __fh_first+1
+    sbc __fh_offh,x
+    bcc @nx
+    clc                     ; last < offset + size (17 bits)
+    lda __fh_offl,x
+    adc __fh_sizl,x
+    sta __fh_t
+    lda __fh_offh,x
+    adc __fh_sizh,x
+    sta __fh_t+1
+    bcs @yes                ; (the record ends at $10000)
+    lda __fh_last
+    cmp __fh_t
+    lda __fh_last+1
+    sbc __fh_t+1
+    bcc @yes
+@nx:
+    inx
+    bra @rec
+@yes:
+    clc
+@out:
+    rts
+endproc
+
 ; int far_reserve(unsigned long first, unsigned long last): $10, $14
 proc _far_reserve
     .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
@@ -746,6 +861,12 @@ proc _far_reserve
     lda $12
     cmp #6
     bcs @no
+    lda #0                  ; the range: was all of it free? (its banks set up first)
+    sta __fh_part
+    lda #4
+    jsr @check
+    lda #5
+    jsr @check
     lda __fh_resn
     asl a
     asl a
@@ -767,7 +888,9 @@ proc _far_reserve
     jsr @bank
     lda #5
     jsr @bank
-    lda #1
+    lda #1                  ; 1, or 2: part of it was not free
+    clc
+    adc __fh_part
     ldx #0
     rts
 @no:
@@ -781,6 +904,140 @@ proc _far_reserve
     beq @unused
     jmp __fh_carve_linear
 @unused:
+    rts
+@check:                     ; A: a bank the range is in: set up, all of it free?
+    jsr __fh_sel
+    jsr __fh_lfll           ; (the bank's set-up uses __fh_lf / __fh_ll)
+    jsr __fh_inbank
+    bcs @cx
+    jsr __fh_init
+    jsr __fh_lfll
+    jsr __fh_inbank
+    jsr __fh_isfree
+    bcc @cx
+    lda #1
+    sta __fh_part
+@cx:
+    rts
+    .func_flags zp_call
+endproc
+
+; int far_unreserve(unsigned long first, unsigned long last): $10, $14 a
+; range far_reserve kept (the same first and last): no longer kept, what of
+; it is kept made free again (but what another range or the code overlays'
+; store keeps): 1; 0 when there is no such range
+proc _far_unreserve
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __fh_lfll
+    lda #0                  ; the range in the list
+    sta __fh_i
+@find:
+    lda __fh_i
+    cmp __fh_resn
+    bcs @no
+    asl a
+    asl a
+    tax
+    ldy #0
+@cmp:
+    lda __fh_resf,x
+    cmp __fh_lf,y
+    bne @nx
+    lda __fh_resl,x
+    cmp __fh_ll,y
+    bne @nx
+    inx
+    iny
+    cpy #4
+    bne @cmp
+    ldy __fh_i
+    bra @found
+@nx:
+    inc __fh_i
+    bra @find
+@no:
+    lda #0
+    tax
+    rts
+@found:
+    tya                     ; the ones after it down a place
+    asl a
+    asl a
+    tax
+@down:
+    cpx #28
+    bcs @last
+    lda __fh_resf+4,x
+    sta __fh_resf,x
+    lda __fh_resl+4,x
+    sta __fh_resl,x
+    inx
+    bra @down
+@last:
+    dec __fh_resn
+    lda #4
+    jsr @bank
+    lda #5
+    jsr @bank
+    lda #1
+    ldx #0
+    rts
+@bank:                      ; A: a bank in use the range is in: its kept
+    jsr __fh_sel            ; records inside it free, merged, the rest carved again
+    lda __fh_end
+    cmp __fh_base
+    beq @bx
+    jsr __fh_lfll
+    jsr __fh_inbank
+    bcs @bx
+    ldx __fh_base
+@rec:
+    cpx __fh_end
+    bcs @merge
+    lda __fh_st,x
+    cmp #2
+    bne @rn
+    lda __fh_offl,x         ; offset >= first
+    cmp __fh_first
+    lda __fh_offh,x
+    sbc __fh_first+1
+    bcc @rn
+    clc                     ; offset + size - 1 <= last
+    lda __fh_offl,x
+    adc __fh_sizl,x
+    sta __fh_t
+    lda __fh_offh,x
+    adc __fh_sizh,x
+    sta __fh_t+1
+    bcs @end                ; (to $FFFF: last must be $FFFF)
+    lda __fh_t
+    bne @d
+    dec __fh_t+1
+@d:
+    dec __fh_t
+    lda __fh_last
+    cmp __fh_t
+    lda __fh_last+1
+    sbc __fh_t+1
+    bcc @rn
+    bra @free
+@end:
+    lda __fh_last
+    and __fh_last+1
+    cmp #$FF
+    bne @rn
+@free:
+    lda #1
+    sta __fh_st,x
+@rn:
+    inx
+    bra @rec
+@merge:
+    jsr __fh_merge
+    jmp __fh_recarve
+@bx:
     rts
     .func_flags zp_call
 endproc

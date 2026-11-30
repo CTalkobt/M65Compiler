@@ -212,9 +212,16 @@ far_ptr_t far_malloc_long(unsigned long size, bank_t bank);
 __fastcall__ unsigned long far_size_long(far_ptr_t ptr);
 
 /* Keep first..last (linear addresses in banks 4 and 5, $40000-$5FFFF) from
- * the far heap: a program's own buffers at fixed addresses. Call it before
- * the first allocation there (what is allocated already stays so);
- * bank_reset keeps it. At most 8 ranges; 0 when full or outside banks 4-5. */
+ * the far heap: a program's own buffers at fixed addresses (what is
+ * allocated already stays so); bank_reset keeps it. 1 when all of it was
+ * free, 2 when part of it was allocated or kept already (or below $x0100,
+ * where the heap does not reach); 0 when 8 ranges are kept already or it is
+ * outside banks 4-5. */
 __fastcall__ int far_reserve(unsigned long first, unsigned long last);
+
+/* A range far_reserve kept (the same first and last) given back to the far
+ * heap: what of it is still kept by another range or the code overlays'
+ * store stays so. 1, or 0 when no such range is kept. */
+__fastcall__ int far_unreserve(unsigned long first, unsigned long last);
 
 #endif

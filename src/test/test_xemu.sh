@@ -448,6 +448,10 @@ echo "Testing test_elem_offset_ptr_xemu.c (element addresses a constant index ap
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_xemu.prg" -- "test_elem_offset_ptr" "build/test/test_elem_offset_ptr_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_stack_xemu.prg" "-fno-zpcall" -- "test_elem_offset_ptr_stack" "build/test/test_elem_offset_ptr_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 
+echo "Testing test_tgi_bitplane_xemu.c (<tgi.h>'s bitplane drivers; #656)..."
+xemu_case "FAIL: test_tgi_bitplane_xemu.c (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_xemu.prg" -- "test_tgi_bitplane" "build/test/test_tgi_bitplane_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+xemu_case "FAIL: test_tgi_bitplane_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_stack_xemu.prg" "-fno-zpcall" -- "test_tgi_bitplane_stack" "build/test/test_tgi_bitplane_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+
 echo "Testing test_std_attributes_xemu.c ([[attribute]] syntax; #803)..."
 xemu_case "FAIL: test_std_attributes_xemu.c (compilation/linking failed)" "src/test-resources/test_std_attributes_xemu.c" "build/test/test_std_attributes_xemu.prg" -- "test_std_attributes" "build/test/test_std_attributes_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 xemu_case "FAIL: test_std_attributes_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_std_attributes_xemu.c" "build/test/test_std_attributes_stack_xemu.prg" "-fno-zpcall" -- "test_std_attributes_stack" "build/test/test_std_attributes_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
