@@ -1,0 +1,8 @@
+; mouse_regs.s45 — the registers <mouse.h>'s update reads (mouse.s45): the
+; paddle lines ($D620-$D623) and the CIA's ports ($DC00/$DC01). Weak, in a
+; member of their own: a program (test_mouse_xemu.c) that defines them (RAM)
+; links its own and not this one.
+
+.weak ___mouse_pots, ___mouse_cia
+___mouse_pots = $D620
+___mouse_cia = $DC00

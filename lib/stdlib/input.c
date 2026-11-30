@@ -69,6 +69,11 @@ static unsigned char pot_button(unsigned char value, unsigned char type) {
     return type == JOYTYPE_SEGA ? value >= 0x80 : value < 0x80;
 }
 
+unsigned char input_paddle(unsigned char port, unsigned char n) {
+    if ((port != 1 && port != 2) || n > 1) return 0;
+    return REG(0xD620 + ((port - 1) << 1) + n);
+}
+
 unsigned char input_joy(unsigned char port) {
     unsigned char bits, type, potx, poty;
     if (port != 1 && port != 2) return 0;

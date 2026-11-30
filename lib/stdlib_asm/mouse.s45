@@ -1,0 +1,392 @@
+; mouse.s45 — <mouse.h>'s update, its interrupt hook and the position
+; functions (#851; stdlib/mouse_drv.c is the rest)
+;
+; ___mouse_update reads the port's paddle lines (___mouse_pots: $D620/$D621,
+; port 2 $D622/$D623) and moves the position by their change, as cc65's 1351
+; driver does: the change (new - old) & $7F, below $40 a move right (up) of
+; half of it, else left (down) of half of it sign-extended ($7F: none); x
+; plus it, y minus it; then clipped to the box. The buttons are the
+; joystick lines (___mouse_cia: $DC01 port 1, $DC00 port 2; low when held,
+; $DC00 at $FF while read): left the fire line (bit 4), right the up line
+; (bit 0). With the default pointer shown (___mouse_spr) it puts sprite
+; MOUSE_SPRITE (0) at the position (+ SPRITE_X0 24, SPRITE_Y0 50), writing
+; the VIC's registers itself.
+;
+; ___mouse_hook, in the KERNAL's IRQ vector ($0314; entered with A X Y Z B
+; pushed and base page 0: absolute addressing only), updates and jumps to
+; the vector it replaced. It, the update and their variables are in the
+; "init" segment, below $4000, as <hw_raster.h>'s handler (float_map.s45
+; maps the ROM over $4000-$7FFF while the float routines run).
+;
+; ___mouse_pots and ___mouse_cia are mouse_regs.s45's weak $D620 / $DC00: a
+; test defines its own (RAM) and that member is not linked.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+    .cpu 45gs02
+
+.global ___mouse_update, ___mouse_hook, ___mouse_irq_set, ___mouse_place
+.global ___mouse_xy, ___mouse_box, ___mouse_btn, ___mouse_port, ___mouse_spr
+.global ___mouse_ox, ___mouse_on
+.global _mouse_setbox, _mouse_getbox, _mouse_move, _mouse_buttons, _mouse_pos, _mouse_info
+.global _mouse_static_stddrv, _mouse_stddrv
+.extern ___mouse_pots, ___mouse_cia   ; (mouse_regs.s45: weak, so a test can point them at RAM)
+
+IIRQ = $0314
+
+.segment "data"
+; the driver (built in): a description of nothing but itself
+_mouse_static_stddrv:
+    .byte $6D, $6F, $75, $00        ; 'm' 'o' 'u' 0
+; "mega65-1351.mou" (as a C string: PETSCII)
+_mouse_stddrv:
+    .byte $4D, $45, $47, $41, $36, $35, $2D, $31, $33, $35, $31, $2E, $4D, $4F, $55, 0
+
+.segment "init"
+___mouse_xy:    .word 160, 100      ; x, y (signed)
+___mouse_box:   .word 0, 0, 319, 199  ; minx, miny, maxx, maxy
+___mouse_btn:   .byte 0     ; MOUSE_BTN_ bits
+___mouse_port:  .byte 1     ; 1 or 2
+___mouse_spr:   .byte 0     ; the default pointer shown: the sprite moved
+___mouse_ox:    .byte 0, 0  ; the paddle lines as last read (x, y)
+___mouse_on:    .byte 0     ; the hook updates
+__mo_hooked:    .byte 0     ; the hook in the vector (or chained by a later one)
+__mo_oldv:      .word 0     ; the vector it replaced
+__mo_d:         .word 0     ; a change
+__mo_i:         .byte 0     ; the port's first paddle register
+__mo_cia:       .byte 0     ; $DC00 as it was
+
+; the interrupt
+___mouse_hook:
+    lda ___mouse_on
+    beq @pass
+    jsr ___mouse_update
+@pass:
+    jmp (__mo_oldv)
+
+; the position and buttons from the port now
+___mouse_update:
+    lda ___mouse_port
+    sec
+    sbc #1
+    and #1
+    asl a
+    sta __mo_i
+    tax
+    lda ___mouse_pots,x
+    ldx #0
+    jsr __mo_delta
+    clc                     ; x + the change
+    lda ___mouse_xy
+    adc __mo_d
+    sta ___mouse_xy
+    lda ___mouse_xy+1
+    adc __mo_d+1
+    sta ___mouse_xy+1
+    ldx __mo_i
+    lda ___mouse_pots+1,x
+    ldx #1
+    jsr __mo_delta
+    sec                     ; y - the change
+    lda ___mouse_xy+2
+    sbc __mo_d
+    sta ___mouse_xy+2
+    lda ___mouse_xy+3
+    sbc __mo_d+1
+    sta ___mouse_xy+3
+    ldx #0
+    jsr __mo_clip
+    ldx #2
+    jsr __mo_clip
+    lda ___mouse_cia        ; the buttons (no keyboard row selected)
+    sta __mo_cia
+    lda #$FF
+    sta ___mouse_cia
+    ldx #1                  ; port 1: $DC01, port 2: $DC00
+    lda ___mouse_port
+    cmp #1
+    beq @p1
+    ldx #0
+@p1:
+    lda ___mouse_cia,x
+    eor #$FF
+    and #$11
+    sta ___mouse_btn
+    lda __mo_cia
+    sta ___mouse_cia
+    lda ___mouse_spr
+    beq @out
+    jmp ___mouse_place
+@out:
+    rts
+
+; A: a paddle line now, X: 0 for x, 1 for y; __mo_d := its move (signed)
+__mo_delta:
+    tay
+    sec
+    sbc ___mouse_ox,x
+    pha
+    tya
+    sta ___mouse_ox,x
+    pla
+    and #$7F
+    cmp #$40
+    bcs @neg
+    lsr a                   ; (the 1351's noise bit)
+    sta __mo_d
+    lda #0
+    sta __mo_d+1
+    rts
+@neg:
+    ora #$C0
+    cmp #$FF
+    beq @none
+    sec
+    ror a
+    sta __mo_d
+    lda #$FF
+    sta __mo_d+1
+    rts
+@none:
+    lda #0
+    sta __mo_d
+    sta __mo_d+1
+    rts
+
+; X 0 (x) or 2 (y): clipped to the box's min (box + X) and max (box + 4 + X)
+__mo_clip:
+    sec                     ; v - min (signed): below 0, min
+    lda ___mouse_xy,x
+    sbc ___mouse_box,x
+    lda ___mouse_xy+1,x
+    sbc ___mouse_box+1,x
+    bvc @s1
+    eor #$80
+@s1:
+    bpl @max
+    lda ___mouse_box,x
+    sta ___mouse_xy,x
+    lda ___mouse_box+1,x
+    sta ___mouse_xy+1,x
+    rts
+@max:
+    sec                     ; max - v (signed): below 0, max
+    lda ___mouse_box+4,x
+    sbc ___mouse_xy,x
+    lda ___mouse_box+5,x
+    sbc ___mouse_xy+1,x
+    bvc @s2
+    eor #$80
+@s2:
+    bpl @in
+    lda ___mouse_box+4,x
+    sta ___mouse_xy,x
+    lda ___mouse_box+5,x
+    sta ___mouse_xy+1,x
+@in:
+    rts
+
+; sprite MOUSE_SPRITE (0) at the position: x + 24 ($D000, bit 8 $D010 bit 0,
+; bit 9 $D05F bit 0), y + 50 ($D001, $D077, $D078)
+___mouse_place:
+    clc
+    lda ___mouse_xy
+    adc #24
+    sta $D000
+    lda ___mouse_xy+1
+    adc #0
+    tax
+    lsr a
+    lda $D010
+    and #$FE
+    adc #0
+    sta $D010
+    txa
+    lsr a
+    lsr a
+    lda $D05F
+    and #$FE
+    adc #0
+    sta $D05F
+    clc
+    lda ___mouse_xy+2
+    adc #50
+    sta $D001
+    lda ___mouse_xy+3
+    adc #0
+    tax
+    lsr a
+    lda $D077
+    and #$FE
+    adc #0
+    sta $D077
+    txa
+    lsr a
+    lsr a
+    lda $D078
+    and #$FE
+    adc #0
+    sta $D078
+    rts
+
+.segment "code"
+
+; void __mouse_irq_set(unsigned char on): $10. The hook into the vector
+; (once), or out of it when it is still there (another handler chained
+; after it: left there, doing nothing)
+proc ___mouse_irq_set
+    .zp_uses $10, $11
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    lda $10
+    beq @off
+    lda __mo_hooked
+    bne @on
+    lda IIRQ
+    sta __mo_oldv
+    lda IIRQ+1
+    sta __mo_oldv+1
+    lda #<___mouse_hook
+    sta IIRQ
+    lda #>___mouse_hook
+    sta IIRQ+1
+    lda #1
+    sta __mo_hooked
+@on:
+    lda #1
+    sta ___mouse_on
+    plp
+    rts
+@off:
+    lda #0
+    sta ___mouse_on
+    lda __mo_hooked
+    beq @done
+    lda IIRQ
+    cmp #<___mouse_hook
+    bne @done
+    lda IIRQ+1
+    cmp #>___mouse_hook
+    bne @done
+    lda __mo_oldv
+    sta IIRQ
+    lda __mo_oldv+1
+    sta IIRQ+1
+    lda #0
+    sta __mo_hooked
+@done:
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; void mouse_setbox(const struct mouse_box *box): $10
+proc _mouse_setbox
+    .zp_uses $10, $11
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    php
+    sei
+    ldy #7
+@c:
+    lda ($10),y
+    sta ___mouse_box,y
+    dey
+    bpl @c
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; void mouse_getbox(struct mouse_box *box): $10
+proc _mouse_getbox
+    .zp_uses $10, $11
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    php
+    sei
+    ldy #7
+@c:
+    lda ___mouse_box,y
+    sta ($10),y
+    dey
+    bpl @c
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; void mouse_move(signed int x, signed int y): $10, $12 (not clipped)
+proc _mouse_move
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    ldx #3
+@c:
+    lda $10,x
+    sta ___mouse_xy,x
+    dex
+    bpl @c
+    lda ___mouse_spr
+    beq @out
+    jsr ___mouse_place
+@out:
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; unsigned char mouse_buttons(void)
+proc _mouse_buttons
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    lda ___mouse_btn
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+; void mouse_pos(struct mouse_pos *pos): $10
+proc _mouse_pos
+    .zp_uses $10, $11
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    php
+    sei
+    ldy #3
+@c:
+    lda ___mouse_xy,y
+    sta ($10),y
+    dey
+    bpl @c
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; void mouse_info(struct mouse_info *info): $10 (the position, the buttons)
+proc _mouse_info
+    .zp_uses $10, $11
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    php
+    sei
+    ldy #4
+    lda ___mouse_btn
+    sta ($10),y
+    dey
+@c:
+    lda ___mouse_xy,y
+    sta ($10),y
+    dey
+    bpl @c
+    plp
+    rts
+    .func_flags zp_call
+endproc
