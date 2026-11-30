@@ -377,6 +377,9 @@ private:
     // Track parameter names for each function (for SAC naming consistency)
     // Maps function name → vector of parameter names
     std::map<std::string, std::vector<std::string>> functionParameterNames_;
+    // a static ZP-convention function's parameters its body never reads: a
+    // direct call leaves their slots unwritten (#841)
+    std::map<std::string, std::vector<bool>> unreadParams_;
     std::map<std::string, std::vector<ir::Type>> functionParameterTypes_;  // (same unit)
     std::set<std::string> emittedLabelRefs_;  // @labels named by the emitted code (this function)
     int skipInsts_ = 0;                      // instructions emitted with the one before (g += c)

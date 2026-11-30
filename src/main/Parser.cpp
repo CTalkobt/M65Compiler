@@ -2983,7 +2983,14 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         }
 
         bool mIsConst = false;
-        bool mIsVolatile = false;   // (volatile anywhere in the member's type, #825)
+        // the member itself volatile (#825): a volatile before the type
+        // qualifies the base type, so a pointer member is volatile only
+        // with a volatile after its last '*' (volatile char *p is a plain
+        // pointer to volatile chars, char *volatile p a volatile pointer;
+        // #840). A pointer a typedef made: volatile when the typedef was
+        // (whichever level it qualified)
+        bool mIsVolatile = false;
+        bool baseVolatileOf = false;   // (the base type's: before the type, or the typedef's)
         while (match(TokenType::VOLATILE) || match(TokenType::CONST) || match(TokenType::RESTRICT)) {
             if (tokens[pos-1].type == TokenType::CONST) mIsConst = true;
             if (tokens[pos-1].type == TokenType::VOLATILE) mIsVolatile = true;
@@ -3022,9 +3029,10 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             memberFpSig = ts.funcPtrSig;
             if (ts.isConst) mIsConst = true;
             if (ts.isVolatile) mIsVolatile = true;
+            baseVolatileOf = mIsVolatile;
             // with '*'s in the declarator, only a const after the last one
-            // makes the member itself const
-            if (ts.starsParsed) mIsConst = ts.lastStarConst;
+            // makes the member itself const (and volatile, #840)
+            if (ts.starsParsed) { mIsConst = ts.lastStarConst; mIsVolatile = ts.lastStarVolatile; }
             declStars = ts.starsParsed;
         }
         // Skip __attribute__ after type, before pointer/name
@@ -3034,20 +3042,22 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         // the member itself is const only with a const after its last '*'
         // (const char *p can be changed, char *const p cannot)
         const bool baseConst = mIsConst;
-        auto parsePtrQuals = [&](int& level, bool& isConst) {
+        const bool baseVolatile = baseVolatileOf;
+        auto parsePtrQuals = [&](int& level, bool& isConst, bool& isVolatile) {
             while (match(TokenType::STAR)) {
                 level++;
                 isConst = false;
+                isVolatile = false;
                 for (;;) {
                     if (match(TokenType::CONST)) { isConst = true; continue; }
-                    if (match(TokenType::VOLATILE)) { mIsVolatile = true; continue; }
+                    if (match(TokenType::VOLATILE)) { isVolatile = true; continue; }
                     if (match(TokenType::RESTRICT) || tryParseAttribute() ||
                         match(TokenType::EXTENSION)) continue;
                     break;
                 }
             }
         };
-        parsePtrQuals(ptrLevel, mIsConst);
+        parsePtrQuals(ptrLevel, mIsConst, mIsVolatile);
         // Unnamed bitfield: int : 6;  (no member name, colon follows type)
         if (peek().type == TokenType::COLON) {
             advance(); // consume ':'
@@ -3164,7 +3174,8 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             // made b a char **, #333)
             int extraPtr = basePtrLevel - declStars;
             bool extraConst = baseConst;
-            parsePtrQuals(extraPtr, extraConst);
+            bool extraVolatile = baseVolatile;
+            parsePtrQuals(extraPtr, extraConst, extraVolatile);
             std::string extraName = expect(TokenType::IDENTIFIER, "Expected member name").value;
             std::vector<int> extraDims;
             bool extraFlex = false;
@@ -3195,7 +3206,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             while (tryParseAttribute()) {}
             StructMember esm;
             memberType(esm, extraPtr);
-            esm.name = extraName; esm.isConst = extraConst; esm.isVolatile = mIsVolatile;
+            esm.name = extraName; esm.isConst = extraConst; esm.isVolatile = extraVolatile;
             esm.arrayDims = extraDims; esm.bitWidth = extraBitWidth;
             if (type == "__bit" && extraPtr == 0 && extraDims.empty() && esm.bitWidth == 0) esm.bitWidth = 1;
             esm.isFlexible = extraFlex;
@@ -4566,9 +4577,11 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         ts.starsParsed++;
         ts.lastStarConst = false;
         ts.lastStarRestrict = false;
+        ts.lastStarVolatile = false;
         while (match(TokenType::CONST) || match(TokenType::VOLATILE) || match(TokenType::RESTRICT)) {
             if (tokens[pos-1].type == TokenType::CONST) { ts.isConst = true; ts.lastStarConst = true; }
             if (tokens[pos-1].type == TokenType::RESTRICT) ts.lastStarRestrict = true;
+            if (tokens[pos-1].type == TokenType::VOLATILE) ts.lastStarVolatile = true;
         }
     }
     // A pointer to a typedef'd function pointer (fp *p, #402): a pointer to a
