@@ -8,7 +8,7 @@
  *   vic4->border = 0;          // black border
  *   vic4->bg0 = 6;             // blue background
  *   vic4->sprite_enable = 0x01; // enable sprite 0
- *   vic4->ctrl_b |= VIC4_FCM;  // enable full-colour mode
+ *   vic4->ctrl_c |= VIC4_CHR16 | VIC4_FCLRHI;  // 16-bit characters, full-colour above $FF
  */
 
 #pragma once
@@ -144,36 +144,46 @@ struct vic4_regs {
 #define VIC4_IRQ_LP      0x08  /* Light pen */
 
 /* ===== $D02F (key) unlock values ===== */
-#define VIC3_KEY1     0xA5  /* Write first to unlock VIC-III */
-#define VIC3_KEY2     0x96  /* Write second to unlock VIC-III */
+#define VIC3_KEY1     0xA5  /* Write first for the C65 / VIC-III I/O (hides the VIC-IV's) */
+#define VIC3_KEY2     0x96  /* Write second for the C65 / VIC-III I/O */
+#define VIC4_KEY1     0x47  /* Write first for the MEGA65 / VIC-IV I/O (crt0 does) */
+#define VIC4_KEY2     0x53  /* Write second for the MEGA65 / VIC-IV I/O */
+
+/* The bits of $D011-$D054 are mega65-core's iomap.txt's (checked by
+ * src/test/check_reg_bits.py). Removed (#842): VIC4_FCM and VIC4_MCM2 were
+ * $D031 bits 2 and 1, H1280 and MONO (now VIC3_H1280 / VIC3_MONO), not
+ * full-colour or multicolour modes: full-colour characters are VIC4_FCLRLO /
+ * VIC4_FCLRHI in $D054; VIC4_VIC400 was $D054 bit 4, which is SPR!H640 (400
+ * lines are VIC4_V400 in $D031) */
 
 /* ===== $D030 (ctrl_a) bits ===== */
-#define VIC3_CRAM2K   0x01  /* Enable 2K colour RAM */
-#define VIC3_EXTSYNC  0x02  /* External sync */
-#define VIC3_PAL      0x04  /* PAL (vs NTSC) */
+#define VIC3_CRAM2K   0x01  /* Map the 2nd KB of colour RAM at $DC00-$DFFF */
+#define VIC3_EXTSYNC  0x02  /* External video sync (genlock) */
+#define VIC3_PAL      0x04  /* Palette RAM (1) or ROM (0) for colours 0-15 */
 #define VIC3_ROM8     0x08  /* Map ROM at $8000 */
 #define VIC3_ROMA     0x10  /* Map ROM at $A000 */
 #define VIC3_ROMC     0x20  /* Map ROM at $C000 */
-#define VIC3_ROME     0x40  /* Map ROM at $E000 */
+#define VIC3_CROM9    0x40  /* C64 / C65 character set (not implemented) */
+#define VIC3_ROME     0x80  /* Map ROM at $E000 */
 
 /* ===== $D031 (ctrl_b) bits ===== */
 #define VIC4_V400     0x08  /* 400-line (interlace) mode */
 #define VIC4_H640     0x80  /* 640-pixel horizontal mode */
-#define VIC4_FAST     0x40  /* 40 MHz CPU speed */
+#define VIC4_FAST     0x40  /* C65 FAST mode (3.5 MHz; 40.5 MHz with VIC4_VFAST in $D054) */
 #define VIC4_ATTR     0x20  /* Enable VIC-III attributes */
 #define VIC4_BPM      0x10  /* Bitplane mode */
-#define VIC4_FCM      0x04  /* Full-colour mode */
-#define VIC4_MCM2     0x02  /* VIC-III multicolour */
+#define VIC3_H1280    0x04  /* 1280 horizontal pixels (not implemented; disables PALEMU) */
+#define VIC3_MONO     0x02  /* MONO composite video output */
 #define VIC4_INT      0x01  /* VIC-III interlace */
 
 /* ===== $D054 (ctrl_c) bits ===== */
 #define VIC4_CHR16    0x01  /* 16-bit character numbers */
 #define VIC4_FCLRLO   0x02  /* Full-colour characters for numbers <= $FF */
 #define VIC4_FCLRHI   0x04  /* Full-colour characters for numbers > $FF */
-#define VIC4_SMTH     0x08  /* Enable smooth scrolling */
-#define VIC4_VIC400   0x10  /* VIC-IV 400 scanline mode */
+#define VIC4_SMTH     0x08  /* Video output horizontal smoothing */
+#define VIC4_SPRH640  0x10  /* Sprite H640 mode */
 #define VIC4_PALEMU   0x20  /* PAL CRT emulation */
-#define VIC4_SPRH640  0x40  /* Sprite H640 mode */
+#define VIC4_VFAST    0x40  /* MEGA65 FAST mode (40.5 MHz, with VIC4_FAST in $D031) */
 #define VIC4_ALPHAEN  0x80  /* Alpha blending enable */
 
 /* ===== Colour constants ===== */
@@ -196,16 +206,25 @@ struct vic4_regs {
 
 /* ===== Convenience functions ===== */
 
-/* Unlock VIC-III/IV registers (required before accessing $D030+) */
+/* The MEGA65 I/O personality: the VIC-IV's registers ($D040-$D07F) and the
+ * VIC-III's (crt0 sets it at start; VIC3_KEY1 / VIC3_KEY2 would leave only
+ * the VIC-III's, #842) */
 static void vic4_unlock(void) {
-    vic4->key = VIC3_KEY1;
-    vic4->key = VIC3_KEY2;
+    vic4->key = VIC4_KEY1;
+    vic4->key = VIC4_KEY2;
 }
 
-/* Unlock and enable 40 MHz */
+/* Unlock and enable 40.5 MHz (FAST in $D031 and VFAST in $D054; the hot
+ * registers off meanwhile: a $D031 write with them on resets the VIC-IV's
+ * modes, as hw_set_cpu_speed does) */
 static void vic4_fast(void) {
+    unsigned char hot;
     vic4_unlock();
+    hot = vic4->side_border_hi & 0x80;
+    vic4->side_border_hi &= 0x7F;
+    vic4->ctrl_c |= VIC4_VFAST;
     vic4->ctrl_b |= VIC4_FAST;
+    vic4->side_border_hi |= hot;
 }
 
 /* Set sprite N position (X may be > 255) */
