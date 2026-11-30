@@ -143,7 +143,7 @@ int fsetpos(FILE *stream, const fpos_t *pos);
 int feof(FILE *stream);
 int ferror(FILE *stream);
 void clearerr(FILE *stream);
-int fileno(FILE *stream);
+/* fileno(stream): a macro (below), no function */
 
 /* Temporary files */
 FILE *tmpfile(void);
