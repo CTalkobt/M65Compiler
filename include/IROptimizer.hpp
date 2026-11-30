@@ -65,6 +65,7 @@ void foldGlobalOffsetAccess(Module& mod);
 void optimizeShareDivMod(Module& mod);
 // p[c] through a far pointer: the access at p with the byte offset c (its
 // Z index; c >= 256: p + (c & $FF00) shared by the accesses in a block)
+void forwardGlobalStores(Module& mod);   // #841: a load of @g+o of what a store in the block wrote there
 void foldFarOffset(Module& mod);
 // p[-k] (k 1..255) as (p - 256)[256 - k]: one p - 256 per pointer in a block
 // for every such access, read with ldy #256-k (#545)

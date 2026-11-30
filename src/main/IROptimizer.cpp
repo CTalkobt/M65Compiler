@@ -5533,6 +5533,135 @@ void optimizeShareDivMod(Module& mod) {
 // p[129]). Only in a block, the add (or copy) before the access, p not
 // written between; the add is then dead (removeDeadTemps). Under
 // AddrElemFusion's switch.
+// A load of @g+o (after foldGlobalOffsetAccess) of what a store in the block
+// just wrote there (#841): CSE's forwarding (#825) stops at any store whose
+// address it cannot tell from the one it recorded (a[l + 30] between a[l] = w
+// and a[l]); at their addresses, two stores into different globals, or into
+// non-overlapping bytes of one, do not touch each other. Not volatile
+// globals; a store through a pointer, a call, asm (anything not
+// memoryNeutral) clears what is recorded; a value's vreg defined again too
+// (vregs are not SSA)
+void forwardGlobalStores(Module& mod) {
+    if (getenv("CC45_NO_GLOBAL_FORWARD")) return;
+    std::set<std::string> plain;
+    for (const auto& g : mod.globals)
+        if (g.addressSpace == 0) plain.insert(g.name);
+    for (const auto& e : mod.externs)
+        if (!mod.zpExterns.count(e)) plain.insert(e);
+    auto isVolatileGlobal = [&](const std::string& g) {
+        if (mod.volatileGlobals.count(g)) return true;
+        size_t at = g.rfind("__local_");
+        return at != std::string::npos && mod.volatileGlobals.count("_" + g.substr(at + 8));
+    };
+    // an address as (global, offset): foldGlobalOffsetAccess writes g+N in
+    // the symbol's name ("_A1+16"), an operand's immVal adds to it
+    auto split = [](const Operand& o, std::string& g, int64_t& off) {
+        g = o.name;
+        off = o.immVal;
+        size_t plus = g.rfind('+');
+        if (plus != std::string::npos && plus + 1 < g.size() &&
+            g.find_first_not_of("0123456789", plus + 1) == std::string::npos) {
+            off += std::stoll(g.substr(plus + 1));
+            g = g.substr(0, plus);
+        }
+    };
+    auto plainAt = [&](const Operand& o) {
+        if (o.kind != OperandKind::GLOBAL) return false;
+        std::string g; int64_t off;
+        split(o, g, off);
+        return plain.count(g) && !isVolatileGlobal(g);
+    };
+    auto width = [](Type t) -> int {
+        switch (t) {
+            case Type::I8: return 1;
+            case Type::I16: case Type::PTR: return 2;
+            case Type::I32: return 4;
+            default: return 0;
+        }
+    };
+    struct Stored { std::string g; int64_t off; int w; Type t; Operand v; };
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "CommonSubexprElim") || fn.noOptimize) continue;
+        // (a value that is a constant, a vreg defined once by a CONST and not
+        // a slot: the load becomes the constant, no register kept for it)
+        std::map<uint32_t, int> nDefs;
+        std::map<uint32_t, int64_t> constOf;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if (in.dest.isVreg()) {
+                    nDefs[in.dest.vregId]++;
+                    if (in.op == Op::CONST && in.src1.isImm()) constOf[in.dest.vregId] = in.src1.immVal;
+                }
+        auto constValue = [&](const Operand& v, int64_t& c) {
+            if (v.isImm()) { c = v.immVal; return true; }
+            if (!v.isVreg() || nDefs[v.vregId] != 1 || !constOf.count(v.vregId) ||
+                fn.localSlotVregs.count(v.vregId) || fn.memoryVregs.count(v.vregId))
+                return false;
+            c = constOf[v.vregId];
+            return true;
+        };
+        for (auto& b : fn.blocks) {
+            std::vector<Stored> st;
+            for (size_t ii = 0; ii < b.insts.size(); ii++) {
+                auto& in = b.insts[ii];
+                // a load of a recorded store's bytes, of its width and type
+                if (in.op == Op::LOAD && in.args.empty() && plainAt(in.src1) && in.dest.isVreg()) {
+                    int w = width(in.resultType);
+                    std::string lg; int64_t loff;
+                    split(in.src1, lg, loff);
+                    // (not one the block stores to again later: a read-modify-
+                    // write, x |= 1 after x &= 2, stays one in place, tsb / trb)
+                    bool rmw = false;
+                    for (size_t jj = ii + 1; jj < b.insts.size() && !rmw; jj++) {
+                        const auto& later = b.insts[jj];
+                        if (later.op != Op::STORE || later.src2.kind != OperandKind::GLOBAL) continue;
+                        std::string sg; int64_t soff;
+                        split(later.src2, sg, soff);
+                        rmw = sg == lg && soff == loff;
+                    }
+                    if (rmw) w = 0;
+                    for (const auto& e : st)
+                        if (w && e.g == lg && e.off == loff && e.w == w && e.t == in.resultType) {
+                            trace("cse", fn.name, "v" + std::to_string(in.dest.vregId) + " is the value stored at @" +
+                                  e.g + "+" + std::to_string(e.off), in.loc);
+                            int64_t c;
+                            if (constValue(e.v, c)) {
+                                in.op = Op::CONST;
+                                in.src1 = Operand::imm(c, in.resultType);
+                            } else {
+                                in.op = Op::COPY;
+                                in.src1 = e.v;
+                                in.src1.type = in.resultType;
+                            }
+                            in.src2 = Operand::none();
+                            break;
+                        }
+                }
+                // a vreg defined again: values recorded as it are gone
+                if (in.dest.isVreg())
+                    st.erase(std::remove_if(st.begin(), st.end(), [&](const Stored& e) {
+                        return e.v.isVreg() && e.v.vregId == in.dest.vregId; }), st.end());
+                if (in.op == Op::STORE && in.args.empty() && plainAt(in.src2)) {
+                    // (a store's width: its type, else its value's)
+                    Type stT = width(in.resultType) ? in.resultType : in.src1.type;
+                    int w = width(stT);
+                    std::string g; int64_t off;
+                    split(in.src2, g, off);
+                    int span = w ? w : 256;
+                    // (what it overlaps is gone)
+                    st.erase(std::remove_if(st.begin(), st.end(), [&](const Stored& e) {
+                        return e.g == g && e.off < off + span && off < e.off + e.w; }), st.end());
+                    if (w && (in.src1.isImm() || in.src1.isVreg()) && !(in.src1.isVreg() &&
+                        (fn.localSlotVregs.count(in.src1.vregId) || fn.memoryVregs.count(in.src1.vregId))))
+                        st.push_back({g, off, w, stT, in.src1});
+                    continue;
+                }
+                if (!memoryNeutral(in.op)) st.clear();
+            }
+        }
+    }
+}
+
 void foldFarOffset(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "AddrElemFusion")) continue;

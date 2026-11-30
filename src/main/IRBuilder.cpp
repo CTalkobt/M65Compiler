@@ -11879,8 +11879,11 @@ void IRBuilder::registerAllStructDefinitions(TranslationUnit& unit) {
 }
 
 bool IRBuilder::typeHasNoVolatile(const std::string& type, int ptrLevel, int depth) {
-    if (type.find("volatile") != std::string::npos) return false;
+    // (a pointer is a plain object whatever it points to: volatile char *p
+    // in a struct leaves the struct plain, #840; T *volatile p is the
+    // member's isVolatile)
     if (ptrLevel > 0) return true;
+    if (type.find("volatile") != std::string::npos) return false;
     if (depth > 16) return false;
     const IRStructInfo* si = structOf(type);
     if (!si) return true;

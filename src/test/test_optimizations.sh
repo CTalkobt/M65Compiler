@@ -423,6 +423,42 @@ esz=$(./bin/cc45 -O3 -c $T/elem.c -o $T/elem.o45 2>/dev/null && echo $((16#$(./b
 ./bin/cc45 -O3 -S $T/carg.c -o $T/carg.s 2>/dev/null
 sed -n '/proc _p8/,/endproc/p' $T/carg.s | grep -qE '\),y|\(\$' && fail "#823: p8 with constant arguments still reaches A1 / A2 through a pointer" || pass
 [ -n "$on" ] && [ "$(tsz)" -le 80 ] && pass || fail "#823: p8 with constant arguments (and caller) $(tsz) bytes (259 before; at most 80 expected)"
+# #841: the last a[l] is the 7 stored at _A1+16 (not reloaded across the
+# stores to _A1+76 and _A2+816), and caller stores none of p8's arguments
+sed -n '/proc _p8/,/endproc/p' $T/carg.s | grep -qE 'lda _A1\+16' && fail "#841: p8 reloads a[l] (_A1+16) it stored" || pass
+sed -n '/proc _caller/,/endproc/p' $T/carg.s | grep -qE 'st[axq] \$1[0-7]' && fail "#841: caller stores p8's arguments, which p8 never reads" || pass
+[ -n "$on" ] && [ "$(tsz)" -le 60 ] && pass || fail "#841: p8 with constant arguments (and caller) $(tsz) bytes (70 before; at most 60 expected)"
+# #841: a load of g+o of what was stored there, across stores into other
+# globals and other bytes; not across an overlapping store, a store through
+# a pointer, a call, for a volatile global
+cat > $T/gfwd.c <<'EOF'
+int G[8]; int H; volatile int VG;
+void ext(void);
+int g1(void) { G[0] = 5; H = 3; G[1] = 4; return G[0]; }
+int m1(void) { G[2] = 0x1234; ((unsigned char *)G)[5] = 0; return G[2]; }
+int m2(int *p) { G[3] = 5; *p = 1; return G[3]; }
+int m3(void) { G[4] = 2; ext(); return G[4]; }
+int m4(void) { VG = 7; return VG; }
+EOF
+gf=$(./bin/cc45 -O2 -Roptir -c $T/gfwd.c -o $T/gfwd.o45 2>&1 | grep 'is the value stored at @')
+echo "$gf" | grep -q '_g1 ' && pass || fail "#841: G[0] not forwarded across stores to H and G[1]"
+echo "$gf" | grep -qE '_m[1-4] ' && fail "#841: forwarded across an overlapping store, a pointer, a call or for a volatile: $(echo "$gf" | grep -E '_m[1-4] ')" || pass
+# #840: a struct whose member is a pointer to volatile is not volatile (its
+# other members' stores forwarded); a volatile pointer member or a volatile
+# member makes it volatile
+cat > $T/vmem.c <<'EOF'
+struct D { volatile unsigned char *reg; int count; };
+struct D2 { volatile unsigned char *a, *b; int count; };
+struct N { unsigned char *volatile reg; int count; };
+struct N2 { volatile int x; int count; };
+int v1(struct D *d, int v) { d->count = v; return d->count; }
+int v2(struct D2 *d, int v) { d->count = v; return d->count; }
+int w1(struct N *d, int v) { d->count = v; return d->count; }
+int w2(struct N2 *d, int v) { d->count = v; return d->count; }
+EOF
+vm=$(./bin/cc45 -O2 -Roptir -c $T/vmem.c -o $T/vmem.o45 2>&1 | grep 'is the value stored there')
+echo "$vm" | grep -q '_v1 ' && echo "$vm" | grep -q '_v2 ' && pass || fail "#840: a struct with a volatile T * member taken as volatile"
+echo "$vm" | grep -qE '_w[12] ' && fail "#840: forwarded in a struct with a volatile member: $(echo "$vm" | grep -E '_w[12] ')" || pass
 
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

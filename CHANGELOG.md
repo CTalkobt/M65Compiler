@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: pointer-to-volatile members (#840); stored values at global addresses and unread arguments (#841)
+
+- **#840**: a struct whose member is a pointer to `volatile` (`volatile unsigned char *reg`) is no longer taken as
+  `volatile` as a whole: its other members' stores are forwarded to the loads that follow (#825). The parser records a
+  member as `volatile` only when the member itself is: no `*` and `volatile` in its type, or `volatile` after its last
+  `*` (`char *volatile p`); a pointer a typedef made stays `volatile` when the typedef's type was.
+- **#841**: a load of `g+o` takes what a store in the block wrote there, across stores into other globals and other
+  bytes of the same one (new pass after `foldGlobalOffsetAccess`, where the addresses are known; not for a
+  `volatile` global, not across an overlapping store, a store through a pointer, a call or asm). The issue's `p8`
+  stores `#7` instead of reloading `a[l]`.
+- **#841**: a direct ZP-convention call of a static function does not store an argument for a parameter the function
+  never reads (one `-fconst-args` made a constant, or one not used); the other arguments keep their slots. The issue's
+  `main`: `jsr _p8__p8` alone (20 bytes of argument stores before). `p8` with its caller: 70 → 42 bytes.
 ### Library: `mega65.h`'s VIC register bits (#842)
 
 - **Fix**: five bit macros selected the wrong bit of their register (mega65-core's `iomap.txt`): `VIC3_ROME` is

@@ -230,6 +230,8 @@ void CodegenStage::optimizeIR() {
     // g.y and a[3] at their addresses (after the passes: they see the add)
     if (ranAny) {
         ir::foldGlobalOffsetAccess(*irModule_);
+        // (at the addresses it leaves: stores into other bytes keep a value, #841)
+        ir::forwardGlobalStores(*irModule_);
         ir::foldFarOffset(*irModule_);
         ir::foldNegOffset(*irModule_);
         ir::removeDeadTemps(*irModule_);

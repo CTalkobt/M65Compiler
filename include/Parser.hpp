@@ -186,6 +186,7 @@ private:
         int starsParsed = 0;    // '*'s after the type consumed here
         bool lastStarConst = false; // a const after the last of them (T *const)
         bool lastStarRestrict = false; // a restrict after the last of them (T *restrict)
+        bool lastStarVolatile = false; // a volatile after the last of them (T *volatile)
     };
     std::unique_ptr<Expression> parseCommaExpression();   // expression , expression ...
     TypeSpec parseTypeSpecifier();    // consume type keywords + qualifiers, return TypeSpec

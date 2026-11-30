@@ -2742,6 +2742,32 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
     weakDefaults_.clear();
     for (const auto& fn : mod.functions)
         if (fn.isWeak && !fn.isMethod) weakDefaults_.insert(fn.name);
+    // a static function's parameters it never reads (one -fconst-args made
+    // a constant, #841; or one not used): its direct ZP calls do not store
+    // them. Not with nested functions (they read their parent's through
+    // the static chain), inline asm (it can name one), va_start
+    unreadParams_.clear();
+    if (!std::any_of(mod.functions.begin(), mod.functions.end(),
+                     [](const ir::Function& f) { return f.isNested || f.staticLinkVreg != -1; }))
+        for (const auto& fn : mod.functions) {
+            if (!fn.isStatic || fn.isWeak || fn.isMethod || fn.blocks.empty() || fn.isVariadic || fn.isNaked ||
+                fn.isRegparm || fn.isInterrupt || fn.conv != ir::CallConv::ZP || fn.paramTypes.empty())
+                continue;
+            const size_t np = fn.paramTypes.size();
+            std::vector<bool> unread(np, true);
+            bool any = true;
+            auto use = [&](const ir::Operand& o) { if (o.isVreg() && o.vregId < np) unread[o.vregId] = false; };
+            for (const auto& b : fn.blocks)
+                for (const auto& in : b.insts) {
+                    if (in.op == ir::Op::ASM_INLINE || in.op == ir::Op::VA_START) any = false;
+                    use(in.src1); use(in.src2); use(in.dest);
+                    for (const auto& a : in.args) use(a);
+                    for (const auto& ph : in.phiIncoming) use(ph.first);
+                }
+            for (size_t p = 0; p < np; p++)
+                if (fn.memoryVregs.count(p)) unread[p] = false;   // (its address taken)
+            if (any && std::find(unread.begin(), unread.end(), true) != unread.end()) unreadParams_[fn.name] = unread;
+        }
     if (staticAllocMode) {
         for (const auto& fn : mod.functions) {
             // Pre-populate parameter names for all functions so SAC call sites
@@ -10350,6 +10376,14 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         // (loading them goes through A/X); its slot stays free
                         zpOff += slot;
                         continue;
+                    }
+                    // (a parameter the callee never reads: nothing to store, #841)
+                    if (inst.src1.kind == ir::OperandKind::GLOBAL && (inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID)) {
+                        auto ur = unreadParams_.find(inst.src1.name);
+                        if (ur != unreadParams_.end() && argIdx < ur->second.size() && ur->second[argIdx]) {
+                            zpOff += slot;
+                            continue;
+                        }
                     }
                     // (computed in its slot: findArgTargets)
                     if (arg.isVreg() && argTargets_.count(arg.vregId) && argTargets_[arg.vregId] == zpOff) {
