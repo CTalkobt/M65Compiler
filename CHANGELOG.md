@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `[[attribute]]` syntax (#803); `constexpr` variables (#804)
+
+- **#803**: `[[...]]` attribute lists, rewritten by the parser to `_Noreturn` / `__attribute__((...))`: `noreturn`,
+  `nodiscard`, `deprecated`, `maybe_unused`, `fallthrough`, `unsequenced`, `reproducible`, `gnu::x`, `cc45::x`; an
+  unknown one warns. New effects (for the GCC forms too): `nodiscard` / `warn_unused_result` warn when a call's result
+  is dropped, `deprecated` at each use (with its message), `maybe_unused` / `unused` silence the unused warning.
+- **#804**: `constexpr` objects: the initializer must be a constant the type holds exactly (errors otherwise); a
+  scalar's value is a constant in later constant expressions (array sizes, `case`, `_Static_assert`, enums,
+  initializers) and its reads fold to it. Scoped as variables are.
+
 ### cc45: `using` type aliases (#798); `if` and `switch` with an initializer (#805)
 
 - **#798**: `using Name = type-name;` declares the typedef it is the same as (`using fp = int (*)(int);` is

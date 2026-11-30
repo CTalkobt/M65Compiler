@@ -242,7 +242,10 @@ bool eval(Expression* e, ConstEvalContext& ctx, ConstValue& out) {
     if (!e) return false;
     if (auto* l = dynamic_cast<IntegerLiteral*>(e)) { out = ConstValue::ofLiteral(*l); return true; }
     if (auto* f = dynamic_cast<FloatLiteral*>(e)) { out = ConstValue::ofFloat(f->value); return true; }
-    if (auto* v = dynamic_cast<VariableReference*>(e)) return ctx.identifier(*v, out);
+    if (auto* v = dynamic_cast<VariableReference*>(e)) {
+        if (v->constexprValue) return eval(v->constexprValue.get(), ctx, out);   // (#804)
+        return ctx.identifier(*v, out);
+    }
     if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
         ConstValue v;
         if (u->op == "&") {

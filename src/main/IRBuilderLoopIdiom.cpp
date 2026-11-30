@@ -42,7 +42,7 @@ std::unique_ptr<Expression> cloneSimple(Expression* e) {
         c->castIsSigned = l->castIsSigned;
         return c;
     }
-    if (auto* v = dynamic_cast<VariableReference*>(e)) return at(std::make_unique<VariableReference>(v->name), *e);
+    if (auto* v = dynamic_cast<VariableReference*>(e)) return at(VariableReference::copyOf(*v), *e);
     if (auto* b = dynamic_cast<BinaryOperation*>(e)) {
         if (b->op != "+" && b->op != "-" && b->op != "*" && b->op != "/" && b->op != "<<" && b->op != ">>" &&
             b->op != "&" && b->op != "|")

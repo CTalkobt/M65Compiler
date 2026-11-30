@@ -2442,11 +2442,16 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         }
     }
 
+    // [[maybe_unused]] parameters (#803); the body's locals add theirs
+    maybeUnused_.clear();
+    for (const auto& p : node.parameters) if (p.isMaybeUnused) maybeUnused_.insert(p.name);
+
     // Visit body
     node.body->accept(*this);
 
     // Check for unused local variables and parameters
     for (const auto& [name, vregOp] : locals_) {
+        if (maybeUnused_.count(name)) continue;
         // (__sret and a method's __this are hidden parameters, a nested
         // function's __static_link its static chain)
         if (name != "__sret" && name != "__this" && name != "__static_link" && usedVregs_.find(vregOp.vregId) == usedVregs_.end() &&
@@ -3505,7 +3510,7 @@ std::string IRBuilder::complexKindOf(Expression* e) {
 // A copy of a side-effect-free lvalue/constant expression, or nullptr
 std::unique_ptr<Expression> IRBuilder::cloneSimpleExpr(Expression* e) {
     std::unique_ptr<Expression> r;
-    if (auto* v = dynamic_cast<VariableReference*>(e)) r = std::make_unique<VariableReference>(v->name);
+    if (auto* v = dynamic_cast<VariableReference*>(e)) r = VariableReference::copyOf(*v);
     else if (auto* i = dynamic_cast<IntegerLiteral*>(e)) {
         auto l = std::make_unique<IntegerLiteral>(i->value);
         l->castType = i->castType; l->castPointerLevel = i->castPointerLevel; l->castIsSigned = i->castIsSigned;
@@ -4441,6 +4446,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         localPointedToTypeName_.erase(node.name); localConstPtrValue_.erase(node.name);
         paramArrayDims_.erase(node.name); paramVlaDims_.erase(node.name);
     }
+    if (node.isMaybeUnused && currentFunc_) maybeUnused_.insert(node.name);   // (#803)
     if (node.isFunctionPointer && node.funcPtrSig) fnPtrSigs_[node.name] = node.funcPtrSig;
     // a run-time array size needs automatic storage
     if ((!currentFunc_ || node.isStatic) && !node.isExtern) {
@@ -5300,6 +5306,12 @@ void IRBuilder::visit(StringLiteral& node) {
 }
 
 void IRBuilder::visit(VariableReference& node) {
+    // a constexpr scalar read (#804): its value, not a load (its address, &N, is the object's)
+    if (node.constexprValue && !computeAddressOnly_) {
+        if (auto l = locals_.find(node.name); l != locals_.end()) usedVregs_.insert(l->second.vregId);   // (a use)
+        node.constexprValue->accept(*this);
+        return;
+    }
     if (!bankedVars_.empty() && emitFarRead(node)) return;   // a __bank(n) variable (#69)
     if (const BitVar* b = bitVarOf(&node)) {
         if (computeAddressOnly_) {

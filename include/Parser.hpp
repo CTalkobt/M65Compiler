@@ -212,9 +212,33 @@ private:
     std::vector<std::vector<std::pair<std::string, std::optional<int>>>> enumScopes_;
     void hideEnumConstant(const std::string& name);     // a local declaration's name
     void setEnumConstant(const std::string& name, int value);
+    // constexpr variables (#804): their values as cast literals, scoped as the
+    // enum constants are (a block's end restores what it hid)
+    std::map<std::string, std::shared_ptr<Expression>> constexprVals_;
+    std::vector<std::vector<std::pair<std::string, std::shared_ptr<Expression>>>> constexprScopes_;
+    void setConstexpr(const std::string& name, std::shared_ptr<Expression> value);
+    // the specifiers before token 'at' have constexpr; signSpec: 1 signed, 0
+    // unsigned among them (a file-scope declaration's, applied after), -1 neither
+    bool declIsConstexpr(size_t at, int& signSpec) const;
+    void registerConstexpr(VariableDeclaration& d, int signSpec);
+    // [[attr, ...]] (C23, #803): rewritten by the constructor to what cc45
+    // takes already, _Noreturn and __attribute__((...))
+    void rewriteStdAttributes();
+    // nodiscard / warn_unused_result, deprecated and unused from the attributes
+    // of the declaration being parsed (#803)
+    std::optional<std::string> pendingNodiscard_, pendingDeprecated_;
+    bool pendingUnused_ = false;
+    std::map<std::string, std::string> nodiscardFns_;   // a function: its message ("" none)
+    std::map<std::string, std::string> deprecated_;     // a function or variable: its message
+    std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> deprecatedScopes_;
+    // the declaration of name takes the pending attributes; true when unused was among them
+    bool takeDeclAttrs(const std::string& name, bool isFunction);
+    void clearDeclAttrs() { pendingNodiscard_.reset(); pendingDeprecated_.reset(); pendingUnused_ = false; }
     struct EnumScope {
         Parser& p;
-        explicit EnumScope(Parser& parser) : p(parser) { p.enumScopes_.emplace_back(); }
+        explicit EnumScope(Parser& parser) : p(parser) {
+            p.enumScopes_.emplace_back(); p.constexprScopes_.emplace_back(); p.deprecatedScopes_.emplace_back();
+        }
         ~EnumScope();
     };
     // Byte sizes of declared variables with known scalar/array types (sizeof var
