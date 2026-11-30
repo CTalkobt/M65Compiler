@@ -50,6 +50,14 @@ private:
     // tokens held by callers stay valid; beyond it this is an error.
     void insertTokens(size_t at, const std::vector<Token>& v);
     void unparenName(size_t at);
+    // using Name = type-name; (#798): rewritten in place to the typedef it is
+    // the same as (typedef type-name with Name at its declarator's place);
+    // true when it was, pos then at the typedef
+    bool rewriteUsingAlias();
+    // if / switch (init; cond) and if (T x = e) (#805): after the '(', the
+    // initializer statement (nullptr when there is none), pos at the condition
+    std::unique_ptr<Statement> parseConditionInit();
+    std::unique_ptr<Statement> wrapConditionInit(std::unique_ptr<Statement> init, std::unique_ptr<Statement> st, const Token& at);
     size_t pos;
 
     const Token& peek() const;

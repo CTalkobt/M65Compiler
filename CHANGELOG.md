@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `using` type aliases (#798); `if` and `switch` with an initializer (#805)
+
+- **#798**: `using Name = type-name;` declares the typedef it is the same as (`using fp = int (*)(int);` is
+  `typedef int (*fp)(int);`), at file scope and in a block: scalars, pointers, function pointers and function types,
+  arrays, structs (defined there too), far pointers, `typeof`. The parser rewrites the tokens to the typedef, the name
+  where an abstract declarator's goes. `using` stays an identifier elsewhere.
+- **#805**: `if (init; cond)`, `switch (init; value)` and C++'s `if (T x = e)`: the initializer's names in scope in
+  the statement only (`{ init; if (cond) ... }`).
+- **Fix**: a local declared in a block kept, after the block, the array dimensions (and pointed-to type) the
+  IRBuilder records by name; a later block's local of the same name without them was taken as that array:
+  `{ unsigned int r[2]; ... } { struct P *r = &a; r->y; }` read `r`'s own bytes, not `a.y`. A declaration now clears
+  them first.
+
 ### cc45: pointer-to-volatile members (#840); stored values at global addresses and unread arguments (#841)
 
 - **#840**: a struct whose member is a pointer to `volatile` (`volatile unsigned char *reg`) is no longer taken as
