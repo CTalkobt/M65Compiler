@@ -454,8 +454,7 @@ callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`
 (the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `hw_peripherals.h`
 (CPU speed, debug output; the joystick ports' detection is `input.h`'s), `rrb.h` (16-bit character rows, GOTOX tokens)
-(#645). 29 other headers (`sprite_*.h`, uart, game framework...) declare
-functions that no library implements: kept for the future, their contents inside `#ifdef CC45_FUTURE` (#642).
+(#645). The headers once kept for the future (`#ifdef CC45_FUTURE`, no library behind them) are gone (#850).
 
 ## Known Bugs (found in the 2026-10-11 doc audit; not yet fixed unless noted)
 

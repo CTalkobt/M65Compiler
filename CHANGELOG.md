@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: the headers kept for the future removed (#850, closes #645)
+
+- The 29 headers in `lib/include` whose contents were inside `#ifdef CC45_FUTURE` (the 16 `sprite_*.h`, `uart.h`,
+  `lightpen.h`, `paddle_mouse.h`, `audio.h`, `simd.h`, `cache_opt.h`, `persistence.h`, `procedural_content.h`,
+  `resource_manager.h`, `scripting.h`, `test_harness.h`, `ui.h`, `world.h`) and their sources (`lib/src/*.c`, never
+  built; 10 of the sprite ones did not compile) are removed, with the two GoogleTest files that tested them. What is
+  wanted of them has an issue: #756, #757, #847, #848, #849, #851.
+- The stale `lib/stdlib/*.s` and `lib/stdlib_asm/*.s` (`strcspn`, `strdup`, `strlcpy`, `strnlen`, `strpbrk`, `strspn`,
+  `strstr`, `uart`: never built, the C / `.s45` versions are the library's) are removed.
+- `stdio.h` no longer declares a `fileno` function; `fileno(stream)` is the macro it always was.
+
 ### Library: bitplane screens for C (#656); `far_unreserve`
 
 - **#656**: `<tgi.h>` drivers for the VIC-III's bitplanes: `mega65-bp320.tgi` (320x200, 256 colours),

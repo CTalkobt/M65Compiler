@@ -95,7 +95,6 @@ The C99 prototypes take `restrict` where the standard has it (`<string.h>`: `mem
 | `sincos.h`, `sincos16.h` | integer sine tables ([§14](#14-headers-without-a-library-implementation)) | header only (`static` tables and code) |
 | `overlay.h` | `__ovl_current` (the code overlay in the region), `__ovl_region`: in a program with code overlays (the runtime `stdlib_asm/ovl.s45`, and `ovl_load.s45`, `ovl_map.s45`, `ovl_jmp.s45` when needed, #689; [ln45: Code Overlays](../bin/ln45.md#code-overlays)) | library / ln45 |
 | `conio.h`, `far_ptr.h`, `far_ops.h`, `far_string.h`, `dma_controller.h`, `audio_digi.h`, `audio_midi.h`, `audio_sid.h`, `intwide.h`, `complex.h` | see [§12](#12-other-library-backed-headers) | library / compiler |
-| `uart.h` and the `sprite_*`, input and game-framework headers | see [§14](#14-headers-without-a-library-implementation) | **no library implementation** |
 
 ## 3. Core Headers & Types
 
@@ -1074,21 +1073,7 @@ A program that leaves the area writable has it protected again when it ends: crt
 
 ## 14. Headers Without a Library Implementation
 
-29 of the headers in `lib/include` are kept for future work: they declare functions that no library defines, their sources (`lib/src/*.c`, `lib/stdlib/uart.s`) not being built into any archive. Each begins with a comment saying so, and its whole contents are inside `#ifdef CC45_FUTURE`: included by accident, such a header declares nothing, and a call of one of its functions is a compile error ("implicit declaration of function") instead of a failed link. `-DCC45_FUTURE` brings the declarations back, for work on an implementation.
-
-They are, by family:
-
-| Family | Headers |
-|---|---|
-| Software sprites | the 16 `sprite_*.h` headers (not `sprites.h`, the library's hardware sprites) |
-| Hardware access | `uart.h` (use `serial.h`, the library's serial port; `mega65.h`, `hw_io.h`, `hw_peripherals.h`) |
-| Input | `lightpen.h`, `paddle_mouse.h` (use `input.h`, `joystick.h`) |
-| Audio and vectors | `audio.h` (use `audio_tune.h`, `audio_sid.h`, `audio_digi.h`), `simd.h` |
-| Application framework | `cache_opt.h`, `persistence.h`, `procedural_content.h`, `resource_manager.h`, `scripting.h`, `test_harness.h`, `ui.h`, `world.h` |
-
-The future graphics framework (`graphics.h`, `graphics_hal.h`, `graphics_text80x50.h`, `graphics_rrb.h`, `graphics_sprites.h`, `graphics_sprites_advanced.h`, `graphics_particles.h`) is gone (#645): its bitmap modes, block graphics and rectangle copy are `tgi.h`'s drivers and `tgi_copyrect` ([§12a](#12a-graphics-tgih)), its raster rewrite buffer `rrb.h` ([§13](#raster-rewrite-buffer-rrbh)); a software-sprite manager with animation and particle emitters are #756 and #757.
-
-In headers that are otherwise implemented, a few declarations have no definition either: `stdio.h`'s `fileno` is declared as a function, but only the macro exists.
+The 29 headers once kept here for future work, inside `#ifdef CC45_FUTURE` with no library behind them (the 16 `sprite_*.h`, `uart.h`, `lightpen.h`, `paddle_mouse.h`, `audio.h`, `simd.h` and an application framework), and their unbuilt sources are gone (#850, closing #645): what of them is wanted is an issue of its own: software sprites #756, particles #757, paths #847, 3D #848, a hardware-sprite multiplexer #849, `<mouse.h>` and paddles #851. The serial port is `serial.h`; the joysticks, mouse detection and the paddle lines `input.h` and `joystick.h`; sound `audio_tune.h`, `audio_sid.h`, `audio_digi.h`.
 
 `sincos.h` and `sincos16.h` contain only `static` code and tables and work without the library: `isin(angle)` / `icos(angle)` (macros: a 256-entry table, the angle 0-255 a full turn, the value a `signed char` in 1.7 fixed point, -127 … 127), `fixmul(a, b)` (a 1.7 value times an integer), `isin_q` / `icos_q`; `sincos16.h` the same in 1.15 (`isin16`, `icos16`, `fixmul16`).
 
