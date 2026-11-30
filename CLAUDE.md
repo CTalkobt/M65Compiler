@@ -291,7 +291,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1249 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1251 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -445,7 +445,7 @@ it, `far_attic_init`/`far_attic_enable`: a buddy allocator in `far_attic.c`,
 power-of-two blocks aligned to their size, `far_malloc_long` over 64 KB) and
 `dma_controller.h`, `rom_ram.h` (the unused C64 ROM space, `$2A000`-`$2BFFF` and `$2E000`-`$2FFFF`, as RAM: the hypervisor's `$D641` write protection lifted; `__exit` protects it again). `conio.h` has a full-colour mode (a background colour per character:
 glyphs made from the font, cached in bank 4/5). `tgi.h` is cc65's TGI (320x200, 256 colours, one or two
-pages of VIC-IV full-colour characters in bank 4/5; 640x200, 16 colours, nibble-colour characters; the VIC-II bitmaps (`mega65-hires`, `mega65-mcm`) and the
+pages of VIC-IV full-colour characters in bank 4/5; 640x200, 16 colours, nibble-colour characters; the VIC-II bitmaps (`mega65-hires`, `mega65-mcm`); the VIC-III's bitplanes (`mega65-bp320`, `bp640`, `bp320i`, `bp640i`: up to 256 colours, laid out and registered as BASIC 65's graphics kernel does, `tgi_bp.s45`, `tgi_bpsetup.c`, #656) and the
 KERNAL's 40x25 / 80x50 text screens with block characters (`mega65-text-*`: the generic drivers, `tgi_gen.s45`;
 `tgi_toggle_case`, `tgi_copyrect`, #645);
 `stdlib/tgi*.c`, `stdlib_asm/tgi_*.s45`). `sprites.h` is the VIC-IV's 8 hardware sprites

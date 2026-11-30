@@ -23,7 +23,9 @@
  *   [8] far_reserve: before the first block (skipped), after it (the free
  *       room carved), bank_reset keeps it, ranges refused (outside banks
  *       4-5, last < first, a ninth)
- *   [9] 01
+ *   [9] far_unreserve (run before [8]): far_reserve's 1 (all free) or 2
+ *       (part allocated, kept by another range), its range given back and
+ *       merged; what another range keeps stays kept; an unknown range 0
  *  [10] $AA sentinel
  */
 #include <far_ptr.h>
@@ -286,6 +288,36 @@ static unsigned char t_random(void) {
     return 1;
 }
 
+/* far_unreserve; far_reserve's 1 / 2 (no range left kept) */
+static unsigned char t_unreserve(void) {
+    far_ptr_t a, b, c, e, f, g;
+    bank_reset_all();
+    a = far_malloc(0x100, BANK4);                              /* $0100 */
+    if (off(a) != 0x0100) return 0;
+    if (far_reserve(0x40100UL, 0x401FFUL) != 2) return 0;    /* allocated already */
+    if (far_unreserve(0x40100UL, 0x401FFUL) != 1) return 0;
+    if (far_reserve(0x42000UL, 0x43FFFUL) != 1) return 0;    /* all free */
+    b = far_malloc(0x3000, BANK4);                             /* $0200-$1FFF too small */
+    if (off(b) != 0x4000) return 0;
+    if (far_unreserve(0x42000UL, 0x43FFFUL) != 1) return 0;
+    if (far_unreserve(0x42000UL, 0x43FFFUL) != 0) return 0;  /* gone already */
+    c = far_malloc(0x3E00, BANK4);                             /* $0200-$3FFF merged */
+    if (off(c) != 0x0200) return 0;
+    /* overlapping ranges: the part the other keeps stays kept */
+    if (far_reserve(0x48000UL, 0x48FFFUL) != 1) return 0;
+    if (far_reserve(0x48800UL, 0x497FFUL) != 2) return 0;
+    if (far_unreserve(0x48000UL, 0x48FFFUL) != 1) return 0;
+    e = far_malloc(0x1800, BANK4);                             /* $7000-$87FF */
+    f = far_malloc(0x100, BANK4);                              /* not $8800: kept */
+    if (off(e) != 0x7000 || off(f) != 0x9800) return 0;
+    if (far_unreserve(0x48800UL, 0x497FFUL) != 1) return 0;
+    g = far_malloc(0x100, BANK4);
+    if (off(g) != 0x8800) return 0;
+    if (far_unreserve(0x50000UL, 0x500FFUL) != 0) return 0;  /* never kept */
+    bank_reset_all();
+    return 1;
+}
+
 /* far_reserve (last: bank_reset keeps its ranges) */
 static unsigned char t_reserve(void) {
     far_ptr_t a, b, c;
@@ -325,7 +357,7 @@ int main(void) {
     OUT[5] = t_calloc_realloc();
     OUT[6] = t_current();
     OUT[7] = t_random();
+    OUT[9] = t_unreserve();
     OUT[8] = t_reserve();
-    OUT[9] = 1;
     return 0;
 }

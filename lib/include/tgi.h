@@ -15,6 +15,10 @@
  *   tgi_static_mcm                  "mega65-mcm.tgi"   160x200, 4 colours a cell
  *   tgi_static_text40               "mega65-text-40x25.tgi" 80x50: block characters
  *   tgi_static_text80               "mega65-text-80x50.tgi" 160x100, the same
+ *   tgi_static_bp320                "mega65-bp320.tgi"  320x200 bitplanes, 256 colours (#656)
+ *   tgi_static_bp640                "mega65-bp640.tgi"  640x200 bitplanes, 16 colours
+ *   tgi_static_bp320i               "mega65-bp320i.tgi" 320x400 bitplanes, 16 colours
+ *   tgi_static_bp640i               "mega65-bp640i.tgi" 640x400 bitplanes, 4 colours
  *
  * The 320x200 ones show a VIC-IV full-colour (FCM) screen: a byte a pixel,
  * the byte the palette entry; the 640x200 one nibble-colour characters (NCM):
@@ -72,6 +76,9 @@
 #define TGI_IOCTL_DRAWPAGE_ADDR 0x80    /* *(unsigned long *)data := the draw page's address */
 #define TGI_IOCTL_VIEWPAGE_ADDR 0x81    /* *(unsigned long *)data := the view page's address */
 #define TGI_IOCTL_LAYOUT        0x82    /* *(tgi_layout_t *)data := the draw page's layout */
+/* (0x83, 0x84 kept for #756's software sprites) */
+#define TGI_IOCTL_PLANES        0x85    /* bitplane drivers, before tgi_init: *(unsigned char *)data planes */
+#define TGI_IOCTL_BASIC_SCREEN  0x86    /* bitplane drivers: *(unsigned char *)data := BASIC's screen number */
 
 /* A page's layout, for drawing on it directly (DMA, far pointers). Every
  * driver's page is character columns of col_bytes (1600) bytes, one after
@@ -142,6 +149,25 @@ extern const void tgi_static_mcm[];
  * and character set back (stdlib_asm/tgi_txt.s45; #645). */
 extern const void tgi_static_text40[];
 extern const void tgi_static_text80[];
+
+/* The VIC-III's bitplanes (#656; stdlib_asm/tgi_bp.s45, stdlib/tgi_bpsetup.c),
+ * laid out as BASIC 65 lays them out: a plane in 8 KB segments, even planes
+ * in bank 4, odd ones in bank 5; colour c has bit p on plane p (planes 0 ..
+ * n-1), so it is the palette's entry c. tgi_install takes the segments from
+ * the far heap (far_reserve; TGI_ERR_NO_RES when they are not free) and enters
+ * the screen in BASIC 65's graphics screen table, so a program that is part
+ * BASIC (basic45 --link, --compile) draws on the same screen; tgi_uninstall
+ * gives them back. Each driver shows the most planes that fit (320 wide 8,
+ * 640 wide 4; 400 lines halve what fits): tgi_ioctl(TGI_IOCTL_PLANES, &n)
+ * between tgi_install and tgi_init sets n (1-8, 640 wide 1-4; 2^n colours);
+ * tgi_ioctl(TGI_IOCTL_BASIC_SCREEN, &s) gives its number in BASIC's table
+ * (0-3, for SCREEN SET and the like). Pixels are drawn a plane byte at a time.
+ * tgi_load_driver does not know these names (it links every driver it finds
+ * by name): install them with tgi_install. */
+extern const void tgi_static_bp320[];
+extern const void tgi_static_bp640[];
+extern const void tgi_static_bp320i[];
+extern const void tgi_static_bp640i[];
 
 /* The character set (any driver: the text screen's): the upper-case /
  * graphics one or the lower / upper-case one, CHR$(142) / CHR$(14) to the

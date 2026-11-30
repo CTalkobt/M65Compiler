@@ -44,6 +44,9 @@ __fastcall__ void __tgi_n_bar(int x1, int y1, int x2, int y2) { (void)x1; (void)
 __fastcall__ void __tgi_g_bar(int x1, int y1, int x2, int y2) { (void)x1; (void)y1; (void)x2; (void)y2; }
 #pragma weak __tgi_g_clear
 __fastcall__ void __tgi_g_clear(void) { }
+/* The bitplane drivers' tgi_ioctl codes (tgi_bpsetup.c, linked with them) */
+#pragma weak __tgi_bp_ioctl
+__fastcall__ unsigned __tgi_bp_ioctl(unsigned char code, void *data) { (void)code; (void)data; return TGI_ERR_INV_FUNC; }
 #pragma weak __tgi_pbar
 __fastcall__ int __tgi_pbar(int x1, int y1, int x2, int y2) { (void)x1; (void)y1; (void)x2; (void)y2; return 0; }
 static unsigned char pal[256];          /* tgi_getpalette (after tgi_setpalette) */
@@ -94,8 +97,10 @@ unsigned tgi_ioctl(unsigned char code, void *data) {
     if (tgi_drv) {
         /* (a generic driver's screen has no page of tgi.c's layout) */
         if (__tgi_mode & 0x40) {
-            tgi_error = TGI_ERR_INV_FUNC;
-            return TGI_ERR_INV_FUNC;
+            unsigned r = TGI_ERR_INV_FUNC;
+            if (code == TGI_IOCTL_PLANES || code == TGI_IOCTL_BASIC_SCREEN) r = __tgi_bp_ioctl(code, data);
+            if (r != TGI_ERR_OK) tgi_error = (unsigned char)r;
+            return r;
         }
         if (code == TGI_IOCTL_DRAWPAGE_ADDR) {
             *(unsigned long *)data = __tgi_draw;

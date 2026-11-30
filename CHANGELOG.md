@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: bitplane screens for C (#656); `far_unreserve`
+
+- **#656**: `<tgi.h>` drivers for the VIC-III's bitplanes: `mega65-bp320.tgi` (320x200, 256 colours),
+  `mega65-bp640.tgi` (640x200, 16), `mega65-bp320i.tgi` (320x400 interlaced, 16), `mega65-bp640i.tgi` (640x400, 4);
+  `tgi_ioctl(TGI_IOCTL_PLANES, &n)` before `tgi_init` sets fewer planes, `TGI_IOCTL_BASIC_SCREEN` gives the screen's
+  number in BASIC's table; installed with `tgi_install` (`tgi_load_driver` does not name them: it links every driver
+  it names). The planes are laid out as BASIC 65's graphics kernel lays them out (8 KB segments, even
+  planes in bank 4, odd in bank 5) and the screen is entered in its screen table at `$1F00`, so a program part BASIC,
+  part C sees one screen. The segments come from the far heap (`far_reserve`), given back at `tgi_uninstall`.
+- **`far_unreserve(first, last)`** gives a `far_reserve` range back to the far heap; `far_reserve` now returns 2
+  (not 1) when part of the range was allocated or kept already.
+
 ### cc45: `[[attribute]]` syntax (#803); `constexpr` variables (#804)
 
 - **#803**: `[[...]]` attribute lists, rewritten by the parser to `_Noreturn` / `__attribute__((...))`: `noreturn`,
