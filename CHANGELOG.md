@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<mouse.h>` and `input_paddle` (#851)
+
+- **`<mouse.h>`**: cc65's mouse API with a built-in driver for a 1351 mouse (or an Amiga mouse the MEGA65 reads as
+  one) on port 1 or 2: install / uninstall, hide / show, box, move, buttons, position, info, ioctl. The position is
+  updated from a handler chained into the KERNAL's IRQ vector (below `$4000`, put back at uninstall and exit) or, with
+  `MOUSE_IOCTL_POLL`, by `mouse_poll()`. `mouse_def_callbacks` show an arrow on hardware sprite 0; a program's
+  callbacks move its own pointer from `mouse_poll`.
+- **`input_paddle(port, n)`** in `<input.h>`: a paddle's value (`$D620`-`$D623`).
+
 ### Library: the headers kept for the future removed (#850, closes #645)
 
 - The 29 headers in `lib/include` whose contents were inside `#ifdef CC45_FUTURE` (the 16 `sprite_*.h`, `uart.h`,

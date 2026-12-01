@@ -93,6 +93,12 @@ void input_joy_type(unsigned char port, unsigned char type);
 /* Port 1 or 2: JOY_ bits of what is held down */
 __fastcall__ unsigned char input_joy(unsigned char port);
 
+/* Paddle n (0: POT X, 1: POT Y) of port 1 or 2 (#851): its value now, 0-255
+ * ($D620-$D623; a paddle's fire buttons are the joystick lines, input_joy's
+ * JOY_LEFT / JOY_RIGHT); 0 for another port or n. A 1351 mouse gives its
+ * position there (<mouse.h> reads it). */
+unsigned char input_paddle(unsigned char port, unsigned char n);
+
 /* What is on joystick port 1 or 2 (#645; stdlib/input_joyport.c), from
  * the port's lines now:
  *   JOYPORT_EMPTY        nothing pressed and no paddle line in use (also

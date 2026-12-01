@@ -452,6 +452,10 @@ echo "Testing test_tgi_bitplane_xemu.c (<tgi.h>'s bitplane drivers; #656)..."
 xemu_case "FAIL: test_tgi_bitplane_xemu.c (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_xemu.prg" -- "test_tgi_bitplane" "build/test/test_tgi_bitplane_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 xemu_case "FAIL: test_tgi_bitplane_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_stack_xemu.prg" "-fno-zpcall" -- "test_tgi_bitplane_stack" "build/test/test_tgi_bitplane_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 
+echo "Testing test_mouse_xemu.c (<mouse.h>, input_paddle; #851)..."
+xemu_case "FAIL: test_mouse_xemu.c (compilation/linking failed)" "src/test-resources/test_mouse_xemu.c" "build/test/test_mouse_xemu.prg" -- "test_mouse" "build/test/test_mouse_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
+xemu_case "FAIL: test_mouse_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_mouse_xemu.c" "build/test/test_mouse_stack_xemu.prg" "-fno-zpcall" -- "test_mouse_stack" "build/test/test_mouse_stack_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
+
 echo "Testing test_std_attributes_xemu.c ([[attribute]] syntax; #803)..."
 xemu_case "FAIL: test_std_attributes_xemu.c (compilation/linking failed)" "src/test-resources/test_std_attributes_xemu.c" "build/test/test_std_attributes_xemu.prg" -- "test_std_attributes" "build/test/test_std_attributes_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 xemu_case "FAIL: test_std_attributes_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_std_attributes_xemu.c" "build/test/test_std_attributes_stack_xemu.prg" "-fno-zpcall" -- "test_std_attributes_stack" "build/test/test_std_attributes_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"

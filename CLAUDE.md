@@ -291,7 +291,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1251 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1253 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -433,7 +433,7 @@ stdio (printf family; `%f`/`%e`/`%g` through the weak/strong float printf, digit
 BASIC 65 ROM's FOUT, full float range), stdlib,
 string, ctype, math (ROM-backed float functions; domain/range errors set
 `errno` instead of reaching the ROM), time (frame clock, RTC calendar, `strftime`, `clock_gettime`), errno, setjmp,
-`inttypes.h`, `signal.h`, `locale.h`, `zlib.h` (`crc32`, `adler32`), `unistd.h` (`sleep`, `getopt`), `joystick.h` (cc65's, over `input_joy`), cc65's `cbm_k_` functions, `serial.h` (cc65's API on the buffered UART at `$D0E0`),
+`inttypes.h`, `signal.h`, `locale.h`, `zlib.h` (`crc32`, `adler32`), `unistd.h` (`sleep`, `getopt`), `joystick.h` (cc65's, over `input_joy`), `mouse.h` (cc65's: a 1351 or Amiga mouse, updated from the IRQ vector or `mouse_poll`, an arrow sprite; #851), cc65's `cbm_k_` functions, `serial.h` (cc65's API on the buffered UART at `$D0E0`),
 assert, alloca, conio (all of cc65's, in assembly), CBM file I/O (`cbm_load_far`: a file to any chip RAM bank), `palette.h` (all 256
 entries), `seam.h` (two-byte cell screens: full-colour characters among text), stepped DMA
 (`dma_copy_far_step`), a tune (song) player (`audio_tune.h`, assembly, callable
