@@ -189,14 +189,28 @@ int hw_fdc_write_sector(int track, int sector, const void *buffer) {
 
 /* ===== Ethernet ===== */
 
+static void eth_wait(unsigned int frames) {
+    clock_t t = clock();
+    while (clock() - t < frames) { }
+}
+
+/* $D6E0 bit 0 = 0 holds the controller and the PHY in reset, bit 1 = 0 its
+ * state machines and receive ring: about 100 ms each way (#855's brief) */
 void hw_eth_reset(void) {
-    REG(0xD6E0) = 0x00;         /* the controller held in reset */
-    REG(0xD6E0) = 0x03;         /* and let go: transmitting too */
+    unsigned int t = (unsigned int)CLOCKS_PER_SEC / 10 + 1;
+    REG(0xD6E0) = 0x00;
+    eth_wait(t);
+    REG(0xD6E0) = 0x03;
+    eth_wait(t);
 }
 
 int hw_eth_init(void) {
     hw_eth_reset();
-    REG(0xD6E5) = (unsigned char)(REG(0xD6E5) | 0x10);   /* broadcast frames accepted */
+    REG(0xD6E1) = 0x00;         /* interrupts off */
+    /* after the reset (xemu's rewrites $D6E5): frames for our address and
+       broadcast (bits 0, 4), no bad CRCs (bit 1: the MAC registers would
+       read debug values), no multicast (5); TX phase kept, RX phase 1 */
+    REG(0xD6E5) = (unsigned char)((REG(0xD6E5) & 0x0C) | 0x11 | 0x40);
     return 1;
 }
 
@@ -209,11 +223,13 @@ int hw_eth_rx_ready(void) {
 }
 
 int hw_eth_send_packet(const void *data, int length) {
-    unsigned long n;
+    clock_t t = clock();
     unsigned int len = (unsigned int)length;
-    if (!data || len < 8 || len > 2048) return 0;
-    for (n = 0; n < 200000UL && !hw_eth_tx_ready(); n++) ;
-    if (!hw_eth_tx_ready()) return 0;
+    if (!data || length < 14 || len > 1514) return 0;
+    while (!hw_eth_tx_ready())
+        if (clock() - t > 10) return 0;
+    if (len & 1) len++;         /* an odd length padded (mega-ip's field fix; the byte after the data is sent) */
+    REG(0xD6E0) = 0x03;
     dma_copy_far(ETH_BUF, (unsigned long)(unsigned int)data, len);
     REG(0xD6E2) = (unsigned char)len;
     REG(0xD6E3) = (unsigned char)(len >> 8);
@@ -224,11 +240,15 @@ int hw_eth_send_packet(const void *data, int length) {
 int hw_eth_recv_packet(void *buffer, int max_length) {
     unsigned char hdr[2];
     unsigned int len;
-    if (!buffer || !hw_eth_rx_ready()) return 0;
-    /* the next frame into the CPU's view: its length, then its bytes */
-    REG(0xD6E1) = 0x01;
-    REG(0xD6E1) = 0x03;
+    unsigned char irq;
+    if (!buffer || max_length <= 0 || !hw_eth_rx_ready()) return 0;
+    /* the next frame into the CPU's view (rotate first: it is in the buffer
+       after the CPU's), the interrupt enables kept; its length, then its bytes */
+    irq = (unsigned char)(REG(0xD6E1) & 0xC0);
+    REG(0xD6E1) = (unsigned char)(irq | 0x01);
+    REG(0xD6E1) = (unsigned char)(irq | 0x03);
     dma_copy_far((unsigned long)(unsigned int)hdr, ETH_BUF, 2);
+    if (hdr[1] & 0x80) return 0;    /* a bad CRC */
     len = (hdr[0] | ((unsigned int)hdr[1] << 8)) & 0x7FF;
     if (len > (unsigned int)max_length) len = (unsigned int)max_length;
     if (len) dma_copy_far((unsigned long)(unsigned int)buffer, ETH_BUF + 2, len);

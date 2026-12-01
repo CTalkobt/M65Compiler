@@ -1,0 +1,130 @@
+/* net.h — TCP/IP over the MEGA65's Ethernet port, with a socket API (#855)
+ *
+ *   net_init();                         the controller out of reset, the PHY
+ *                                       given time to come up (about 4 s)
+ *   net_dhcp();                         an address from the network's DHCP server
+ *   (or net_config(ip, mask, gateway, dns) for a fixed one)
+ *   s = socket(AF_INET, SOCK_DGRAM, 0);
+ *   sendto(s, buf, n, 0, (struct sockaddr *)&to, sizeof to);
+ *   n = recvfrom(s, buf, sizeof buf, 0, (struct sockaddr *)&from, &len);
+ *   closesocket(s);
+ *
+ * The stack runs when the program calls it: net_poll() takes the frames
+ * waiting (ARP, ICMP echo, UDP for the sockets, DHCP), answers what needs an
+ * answer and runs the timers (the DHCP lease's renewal); a blocking call
+ * (recvfrom, sendto waiting for ARP, net_dhcp, gethostbyname) polls until it
+ * is done or net_timeout's time (5 s at first) has passed. Call net_poll
+ * often (every frame) when nothing else does.
+ *
+ * Sockets: NET_MAX_SOCKETS at once. UDP (SOCK_DGRAM) now; TCP (SOCK_STREAM)
+ * is the next step (EPROTONOSUPPORT until then). A socket keeps the
+ * datagrams it receives in a buffer of NET_SOCK_BUF bytes from the far heap
+ * (banks 4-5); a datagram that does not fit is dropped. Blocking at first;
+ * net_nonblock(s, 1): calls return -1 with errno EAGAIN instead of waiting.
+ *
+ * Addresses (in_addr_t, sin_port) are in network byte order, as POSIX's:
+ * htons(53), inet_addr("192.168.1.1"). Functions return -1 and set errno
+ * (EAGAIN, ETIMEDOUT, EHOSTUNREACH, EMFILE, EBADF, ...) on an error.
+ *
+ * Library: stdlib/net_*.c (net_drv.c the controller: $D6E0-$D6EE, the frame
+ * window at $FFDE800).
+ */
+#ifndef _NET_H
+#define _NET_H
+
+#define NET_MAX_SOCKETS 4
+#define NET_SOCK_BUF    1536
+
+#define AF_INET      2
+#define PF_INET      AF_INET
+#define SOCK_STREAM  1
+#define SOCK_DGRAM   2
+#define IPPROTO_IP   0
+#define IPPROTO_ICMP 1
+#define IPPROTO_TCP  6
+#define IPPROTO_UDP  17
+
+typedef unsigned long in_addr_t;         /* network byte order */
+typedef unsigned int in_port_t;          /* network byte order */
+typedef unsigned int socklen_t;
+typedef unsigned int sa_family_t;
+
+#define INADDR_ANY       ((in_addr_t)0x00000000UL)
+#define INADDR_BROADCAST ((in_addr_t)0xFFFFFFFFUL)
+#define INADDR_NONE      ((in_addr_t)0xFFFFFFFFUL)
+
+struct in_addr {
+    in_addr_t s_addr;
+};
+
+struct sockaddr {
+    sa_family_t sa_family;
+    char sa_data[14];
+};
+
+struct sockaddr_in {
+    sa_family_t sin_family;              /* AF_INET */
+    in_port_t sin_port;
+    struct in_addr sin_addr;
+    unsigned char sin_zero[8];
+};
+
+struct hostent {
+    char *h_name;
+    char **h_aliases;
+    signed int h_addrtype;               /* AF_INET */
+    signed int h_length;                 /* 4 */
+    char **h_addr_list;
+};
+#define h_addr h_addr_list[0]
+
+/* Byte order: the 45GS02 is little-endian, the network big-endian */
+unsigned int htons(unsigned int v);
+unsigned int ntohs(unsigned int v);
+unsigned long htonl(unsigned long v);
+unsigned long ntohl(unsigned long v);
+
+/* "a.b.c.d" to an address (INADDR_NONE if it is not one) and back (a static buffer) */
+in_addr_t inet_addr(const char *cp);
+char *inet_ntoa(struct in_addr in);
+
+/* Sockets: -1 and errno on an error */
+signed int socket(signed int domain, signed int type, signed int protocol);
+signed int bind(signed int s, const struct sockaddr *addr, socklen_t len);
+signed int connect(signed int s, const struct sockaddr *addr, socklen_t len);
+signed int send(signed int s, const void *buf, unsigned int len, signed int flags);
+signed int recv(signed int s, void *buf, unsigned int len, signed int flags);
+signed int sendto(signed int s, const void *buf, unsigned int len, signed int flags,
+                  const struct sockaddr *to, socklen_t tolen);
+signed int recvfrom(signed int s, void *buf, unsigned int len, signed int flags,
+                    struct sockaddr *from, socklen_t *fromlen);
+signed int closesocket(signed int s);
+/* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
+signed int net_nonblock(signed int s, signed int on);
+
+/* A name's address by DNS (or "a.b.c.d" as it is); NULL on an error
+ * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know) */
+struct hostent *gethostbyname(const char *name);
+
+/* The stack */
+typedef struct {
+    in_addr_t ip, mask, gateway, dns;    /* network byte order; ip 0: none yet */
+    unsigned char mac[6];
+    unsigned long lease;                 /* DHCP: seconds left of the lease (0: none / fixed) */
+} net_info_t;
+
+/* The controller reset and set up (filters: our address, broadcast), the
+ * PHY given about 4 s to link: 0, -1 when there is no controller */
+signed int net_init(void);
+/* A fixed configuration (no DHCP) */
+void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns);
+/* An address by DHCP (renewed by net_poll before the lease ends): 0, -1
+ * (ETIMEDOUT) when no server answered */
+signed int net_dhcp(void);
+/* The frames waiting taken and answered, the timers run */
+void net_poll(void);
+/* How long blocking calls wait, in frames (clock()); 0: forever */
+void net_timeout(unsigned int frames);
+const net_info_t *net_info(void);
+
+#endif

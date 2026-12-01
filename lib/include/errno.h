@@ -32,3 +32,16 @@ extern unsigned char _oserror;
 #define EEXIST  7   /* File exists (63 FILE EXISTS) */
 #define EACCES  8   /* Permission denied (26 WRITE PROTECT ON) */
 #define EIO     9   /* I/O error (another drive error, or no drive) */
+/* <net.h>'s sockets (#855) */
+#define EAGAIN       10  /* Resource temporarily unavailable: a non-blocking socket has nothing yet */
+#define EWOULDBLOCK  EAGAIN
+#define ETIMEDOUT    11  /* Timed out (no answer: ARP, DHCP, DNS, a blocking recv) */
+#define EHOSTUNREACH 12  /* No route to host (no address configured, no gateway) */
+#define EADDRINUSE   13  /* Address (port) already in use */
+#define EMFILE       14  /* Too many sockets open (NET_MAX_SOCKETS) */
+#define EBADF        15  /* Not a socket */
+#define EMSGSIZE     16  /* Message too long for a frame */
+#define ENOTCONN     17  /* Socket not connected (send / recv without connect) */
+#define EPROTONOSUPPORT 18  /* Protocol not supported (SOCK_STREAM until TCP) */
+#define EAFNOSUPPORT 19  /* Address family not supported (not AF_INET) */
+#define EDESTADDRREQ 20  /* Destination address required */
