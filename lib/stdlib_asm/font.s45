@@ -28,6 +28,7 @@ cc45.icallinfo = 1
 .global _font_from, _font_install, _font_select, _font_glyph_width, _font_width
 .global _font_ramp, _font_clip, _font_draw_bitmap, _font_draw_fcm, _font_draw_ncm
 .global _font_put_cells
+.global __font_rampv, __font_clipv      ; (font_tgi.c reads them: _font_rampv, _font_clipv)
 .extern ___font_glyph, ___dma_copy_far
 
 FP = $08                    ; the font_t (2 bytes)

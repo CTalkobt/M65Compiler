@@ -633,6 +633,9 @@ proc _tgi_init
     inx
     cpx #17
     bne @save
+    lda __ts_old+1          ; ($D011 bit 7 reads the raster's bit 8: written back
+    and #$7F                ; set, it moves the compare past line 255, the
+    sta __ts_old+1          ; KERNAL's, and its interrupt stops)
     lda __ts_old            ; 320x200: H640, V400 off; 640x200: H640 on
     and #$77
     bit ___tgi_mode

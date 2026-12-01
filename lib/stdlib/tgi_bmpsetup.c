@@ -69,7 +69,9 @@ __fastcall__ void __tgi_b_init(void) {
     esc('4');                       /* 40x25 */
     old_hot = REG(0xD05D) & 0x80;
     REG(0xD05D) &= 0x7F;
-    old_d011 = REG(0xD011);
+    old_d011 = REG(0xD011) & 0x7F;   /* (bit 7 reads the raster's bit 8: written
+                                        back set, it moves the compare past the
+                                        KERNAL's line, 255, and its interrupt stops) */
     old_d016 = REG(0xD016);
     old_d054 = REG(0xD054);
     for (i = 0; i < 4; i++) old_scr[i] = REG(0xD060 + i);
