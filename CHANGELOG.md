@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<net.h>`'s ping (`net_ping_send`, `net_ping_recv`); `examples/c/ping`
+
+- ICMP echo requests from a program: `net_ping_send(ip, seq, size)` and `net_ping_recv(&reply)` (who answered, the
+  sequence number, the size, the TTL), and `net_ping(ip, size, &reply)`, which sends, waits for the reply (ARP and
+  `net_timeout` handled) and returns the round trip in microseconds. The core hands echo replies to a weak hook, so a
+  program that does not ping links none of it.
+- `<time.h>`'s `clock_us()`: microseconds since power-on, the frame counter refined by the raster line (tens of
+  microseconds; `clock()` counts whole frames).
+- `examples/c/ping`: `RUN "PING" : REM WWW.CNN.COM` (host and count from the BASIC line in `argc` / `argv`): DHCP, DNS,
+  a request a second (`net_ping`), each reply's time and the statistics. Checked on a
+  MEGA65 (4 replies, 0% loss).
+
 ### Library: the bitplane drivers' bars and lines by DMA; BASIC and C on one screen tested (#656)
 
 - `tgi_bar`, and `tgi_line` along an axis, on the bitplane drivers (`mega65-bp320.tgi` & co.): each plane's

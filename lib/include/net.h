@@ -174,6 +174,31 @@ __fastcall__ const net_stats_t *net_stats(void);
 __fastcall__ void net_tap_rx(const unsigned char *frame, unsigned int len);
 __fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len);
 
+/* ICMP echo ("ping", stdlib/net_ping.c): net_ping_send sends an echo
+ * request of size data bytes (0 to NET_PING_MAX) with sequence number seq
+ * to ip: 1 sent; 0 not yet, the address being asked for by ARP (call
+ * net_poll, then send again: the frame is built anew); -1 and errno
+ * (EMSGSIZE, EHOSTUNREACH: no address or route yet), or the controller
+ * busy. net_ping_recv polls the network once and gives the reply that came
+ * for this program's requests (its identifier): 1 with *r filled, else 0.
+ * One reply is kept until taken (a second before then is dropped), so ping
+ * one at a time. Timing is the program's (clock(): frames). */
+#define NET_PING_MAX 1472
+typedef struct {
+    in_addr_t from;                      /* who answered (network order) */
+    unsigned int seq;                    /* the request's sequence number */
+    unsigned int size;                   /* its data bytes */
+    unsigned char ttl;                   /* the reply's time to live */
+} net_ping_reply_t;
+__fastcall__ signed int net_ping_send(in_addr_t ip, unsigned int seq, unsigned int size);
+__fastcall__ signed int net_ping_recv(net_ping_reply_t *r);
+/* A ping and its reply waited for (stdlib/net_ping_wait.c): a request of
+ * size data bytes (its own sequence numbers), sent again while ARP asks
+ * for the next hop, the reply for it taken (into *reply unless NULL); the
+ * round trip in microseconds (<time.h>'s clock_us), or -1 and errno
+ * (ETIMEDOUT after net_timeout from the call; EMSGSIZE, EHOSTUNREACH). */
+__fastcall__ signed long net_ping(in_addr_t ip, unsigned int size, net_ping_reply_t *reply);
+
 /* A line of text to the network, as Linux's netconsole: a UDP datagram to
  * net_log_to's address and port (broadcast, port 6666 at first), the
  * program's PETSCII sent as ASCII (a socket of the 4 taken while it sends,
