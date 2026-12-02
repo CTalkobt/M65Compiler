@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45 / library: `negq` warns, the library negates Q without it (#863)
+
+- `negq` (`$42 $42 $42`) is a 32-bit negate only on newer MEGA65 cores (mega65-core #645). On older ones, as on a
+  MEGA65 measured, those are three `NEG`s, which negate A alone; xemu runs them as a 32-bit negate, so the runtime
+  tests passed. ca45 now assembles `negq` with a warning saying so; `neg.32` negates Q on every core.
+- `clock()` (2^24 minus the KERNAL's frame counter) jumped back 255 frames whenever the counter's low byte was 0. On
+  hardware that broke every `<net.h>` timeout (DHCP gave up early, the lease looked expired). `strtol` / `strtoul`
+  and `scanf` gave wrong negative 32-bit values. All three now complement and add 1 (`clock` is 46 bytes).
+- The mandelbrot example uses `neg.32 .q`. `opcodes.md`, `ca45.md` and the language server's opcode data say
+  which cores have NEGQ.
+
 ### ca45: `#>(buf + N - 6)` and `#<(N + buf)` are relocated (#861, the related limit)
 
 - A byte-selected immediate or `.byte` value naming the label and a constant name (`#>(buf + DNS_MAX - 6)`) was

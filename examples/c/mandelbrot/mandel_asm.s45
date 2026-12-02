@@ -1,7 +1,7 @@
 ; mandel_asm.s45 — the Mandelbrot iteration in 45GS02 assembly
 ;
 ; Fixed point 4.28 in 32 bits (1.0 = $10000000), Q register arithmetic
-; (ldq/stq/adcq/sbcq/aslq/lsrq/negq) and the MEGA65 hardware multiplier
+; (ldq/stq/adcq/sbcq/aslq/lsrq; neg.32 to negate Q: the 45GS02 has no negq) and the MEGA65 hardware multiplier
 ; ($D770 x $D774 -> 64-bit product at $D778, unsigned).
 ;
 ;   unsigned char mandel_iter(void)
@@ -224,7 +224,7 @@ proc _mandel_iter
     jsr fmul_abs
     bit sgn
     bpl @tpos
-    negq
+    neg.32 .q
 @tpos:
     ; zi = 2t + ci
     aslq
@@ -255,7 +255,7 @@ proc _mandel_iter
 proc absval
     cpz #$80
     bcc @done
-    negq
+    neg.32 .q
 @done:
     rts
     endproc
@@ -264,7 +264,7 @@ proc absval
 proc absval_sgn
     cpz #$80
     bcc @done
-    negq
+    neg.32 .q
     pha
     lda sgn
     eor #$80

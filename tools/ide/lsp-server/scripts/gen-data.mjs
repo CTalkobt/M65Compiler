@@ -81,7 +81,7 @@ const INFO = {
   aslq: ['Arithmetic shift left Q or memory (32 bits)', 'N Z C'], lsrq: ['Logical shift right Q or memory (32 bits)', 'N Z C'],
   rolq: ['Rotate Q or memory left (32 bits)', 'N Z C'], rorq: ['Rotate Q or memory right (32 bits)', 'N Z C'],
   asrq: ['Arithmetic shift right Q or memory (32 bits)', 'N Z C'], inq: ['Increment Q or memory (32 bits)', 'N Z'],
-  deq: ['Decrement Q or memory (32 bits)', 'N Z'], negq: ['Negate Q (32 bits)', 'N Z'],
+  deq: ['Decrement Q or memory (32 bits)', 'N Z'], negq: ['Negate Q (32 bits): newer cores only; older ones negate A alone', 'N Z'],
 };
 
 function parseArray(src, name) {

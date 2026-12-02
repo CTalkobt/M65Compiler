@@ -3,7 +3,8 @@
 ; The C65 KERNAL has no C64-style jiffy clock (its RDTIM reads the CIA
 ; time-of-day clock in BCD). Its raster interrupt decrements a 24-bit
 ; counter at $110C-$110E once per frame, starting from 0 at reset, so the
-; frames elapsed are 2^24 minus its value. CLOCKS_PER_SEC is the frame
+; frames elapsed are 2^24 minus its value (the 24 bits negated by hand: the
+; 45GS02 has no 32-bit negate, and NEGQ's $42 $42 $42 negates A alone). CLOCKS_PER_SEC is the frame
 ; rate: 50 (PAL) or 60 (NTSC).
 ;
 ;   clock_t clock(void)      the frames, in A/X/Y (Z = 0)
@@ -31,8 +32,19 @@ proc _clock
     bne @read
     cpy $110E
     bne @read
-    ldz #0
-    negq                    ; 2^24 - counter, the top byte dropped
+    eor #$FF                ; 2^24 - counter: its 24 bits complemented, + 1
+    clc                     ; (not negq: the 45GS02 has none, $42 $42 $42
+    adc #1                  ; negates A alone)
+    pha
+    txa
+    eor #$FF
+    adc #0
+    tax
+    tya
+    eor #$FF
+    adc #0
+    tay
+    pla
     ldz #0
     rts
     .func_flags zp_call

@@ -3189,7 +3189,7 @@
   },
   {
    "mnemonic": "NEGQ",
-   "description": "Negate Q (32 bits)",
+   "description": "Negate Q (32 bits): newer cores only; older ones negate A alone",
    "flags": [
     "N",
     "Z"

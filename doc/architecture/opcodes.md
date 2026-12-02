@@ -117,7 +117,11 @@ The Q register is A (bits 0–7), X, Y, Z (bits 24–31). ca45 assembles a Quad 
 | `ASRQ` | `ASR` | `asrq` → `42 42 43`; `asrq $20` → `42 42 44 20` |
 | `INCQ` (also `INQ`), `DECQ` (also `DEQ`) | `INC`, `DEC` | `inq` → `42 42 1A`; `inq $30` → `42 42 E6 30` |
 | `BITQ` | `BIT` | `bitq $20` → `42 42 24 20` |
-| `NEGQ` | `NEG` | `42 42 42` |
+
+`NEGQ` (`42 42 42`) negates Q only on newer cores (mega65-core #645; xemu emulates it). Older cores run it as
+three `NEG`s, which negate A alone (measured on a MEGA65: `$12345678` gives `$12345688`), so a program using it
+works in xemu and not on such a board. ca45 assembles `negq` with a warning saying so; `neg.32` (complement and
+add 1) negates Q on every core, and the library uses that (#863).
 
 Only the modes the 45GS02 defines for Q are accepted; any other is an error with the list of valid ones (`adcq #5`, `ldq $36,x`, `cmpq ($10),y`):
 

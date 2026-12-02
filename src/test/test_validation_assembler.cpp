@@ -51,6 +51,20 @@ nop
     CHECK(failed_correctly, "nop mnemonic disallowed fails with expected error");
 }
 
+// negq: assembled ($42 $42 $42), with a warning: a 32-bit negate only on
+// newer cores; older ones run three NEGs, A alone negated (#863)
+void test_negq_warns() {
+    std::string code = R"(.org 0
+    negq
+)";
+    bool ok = assemblySucceeded(code);
+    std::string bin = readFile("build/test_validation_assembler_temp.bin");
+    std::string out = assembleCode(code);
+    CHECK(ok && bin == std::string("\x42\x42\x42", 3) &&
+          out.find("warning: negq ($42 $42 $42) negates Q only on newer MEGA65 cores") != std::string::npos,
+          "negq assembles as $42 $42 $42 with a warning (older cores negate A alone)");
+}
+
 // Test 2: Explicit #$00 assembles correctly
 void test_bare_hash_defaults_to_zero() {
     std::string code = R"(.org 0
@@ -127,6 +141,7 @@ int main() {
 
     // Error case tests - test the core error conditions
     test_nop_disallowed();
+    test_negq_warns();
     test_bare_hash_defaults_to_zero();
     test_bad_addressing_syntax();
     test_duplicate_label();

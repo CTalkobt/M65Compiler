@@ -480,9 +480,19 @@ proc ___vscanf_core
 @gotnum:
     lda sc_neg
     beq @pos
-    ldq sc_val
-    negq
-    stq sc_val
+    lda #0                  ; sc_val = -sc_val (no negq: the 45GS02 has no
+    sec                     ; 32-bit negate, $42 $42 $42 negates A alone)
+    sbc sc_val
+    sta sc_val
+    lda #0
+    sbc sc_val+1
+    sta sc_val+1
+    lda #0
+    sbc sc_val+2
+    sta sc_val+2
+    lda #0
+    sbc sc_val+3
+    sta sc_val+3
 @pos:
     lda sc_suppress
     bne @counted
