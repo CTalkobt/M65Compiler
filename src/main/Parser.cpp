@@ -1785,8 +1785,12 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
 
     {
         EnumScope paramScope(*this);   // the parameters hide enum constants
-        for (const auto& prm : func->parameters) hideEnumConstant(prm.name);
+        for (const auto& prm : func->parameters) {
+            hideEnumConstant(prm.name);
+            if (!prm.name.empty()) declareLocal(prm.name, {prm.sourceFile, prm.line, prm.column, false});
+        }
         func->signedDefault = signedDefault;
+        nextBlockIsFunctionBody_ = true;
         func->body = parseCompoundStatement();
     }
 
@@ -1800,6 +1804,8 @@ std::unique_ptr<CompoundStatement> Parser::parseCompoundStatement() {
     const Token& startToken = expect(TokenType::OPEN_BRACE, "Expected '{'");
     auto compound = setPos(std::make_unique<CompoundStatement>(), startToken);
     EnumScope enumScope(*this);
+    localScopes_.back().sharesParent = nextBlockIsFunctionBody_;
+    nextBlockIsFunctionBody_ = false;
     while (peek().type != TokenType::CLOSE_BRACE && peek().type != TokenType::END_OF_FILE) {
         size_t pendingBefore = pendingDefinitions.size();
         auto stmt = parseStatement();
@@ -1816,10 +1822,37 @@ std::unique_ptr<CompoundStatement> Parser::parseCompoundStatement() {
                 i++;
             }
         }
+        declareLocals(stmt.get());
         compound->statements.push_back(std::move(stmt));
     }
     expect(TokenType::CLOSE_BRACE, "Expected '}'");
     return compound;
+}
+
+// #859: C11 6.7p3, an identifier with no linkage is declared once in a scope
+void Parser::declareLocal(const std::string& name, const LocalDecl& d) {
+    if (localScopes_.empty()) return;
+    size_t n = localScopes_.size();
+    for (size_t i = n; i-- > 0;) {
+        auto it = localScopes_[i].names.find(name);
+        if (it != localScopes_[i].names.end()) {
+            if (it->second.isExtern && d.isExtern) return;   // extern int x; extern int x;
+            const LocalDecl& p = it->second;
+            std::string where = p.line ? " (previous declaration at " +
+                (p.file.empty() || p.file == d.file ? "line " : p.file + ":") + std::to_string(p.line) + ")" : "";
+            throw std::runtime_error(formatDiagnostic(d.file, d.line, d.column, Severity::Error,
+                "redeclaration of '" + name + "'" + where));
+        }
+        if (!localScopes_[i].sharesParent) break;
+    }
+    localScopes_.back().names[name] = d;
+}
+
+void Parser::declareLocals(Statement* st) {
+    if (auto* vd = dynamic_cast<VariableDeclaration*>(st))
+        declareLocal(vd->name, {vd->sourceFile, vd->line, vd->column, vd->isExtern});
+    else if (auto* cs = dynamic_cast<CompoundStatement*>(st); cs && cs->isDeclGroup)
+        for (auto& x : cs->statements) declareLocals(x.get());
 }
 
 std::unique_ptr<Statement> Parser::parseStatement() {
@@ -2169,6 +2202,7 @@ std::unique_ptr<Statement> Parser::parseStatement() {
                 }
                 match(TokenType::AUTO); // consume auto if present
                 initializer = parseVariableDeclaration(isVolatile, isConst, false, isRegister);
+                declareLocals(initializer.get());
                 // parseVariableDeclaration expects and consumes a semicolon
             } else {
                 auto expr = parseCommaExpression();
@@ -5783,6 +5817,7 @@ void Parser::registerConstexpr(VariableDeclaration& d, int signSpec) {
 }
 
 Parser::EnumScope::~EnumScope() {
+    p.localScopes_.pop_back();
     auto& dsaved = p.deprecatedScopes_.back();
     for (auto it = dsaved.rbegin(); it != dsaved.rend(); ++it) {
         if (it->second) p.deprecated_[it->first] = *it->second;
