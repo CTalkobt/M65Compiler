@@ -192,6 +192,12 @@ typedef struct {
 } net_ping_reply_t;
 __fastcall__ signed int net_ping_send(in_addr_t ip, unsigned int seq, unsigned int size);
 __fastcall__ signed int net_ping_recv(net_ping_reply_t *r);
+/* A ping and its reply waited for (stdlib/net_ping_wait.c): a request of
+ * size data bytes (its own sequence numbers), sent again while ARP asks
+ * for the next hop, the reply for it taken (into *reply unless NULL); the
+ * round trip in microseconds (<time.h>'s clock_us), or -1 and errno
+ * (ETIMEDOUT after net_timeout from the call; EMSGSIZE, EHOSTUNREACH). */
+__fastcall__ signed long net_ping(in_addr_t ip, unsigned int size, net_ping_reply_t *reply);
 
 /* A line of text to the network, as Linux's netconsole: a UDP datagram to
  * net_log_to's address and port (broadcast, port 6666 at first), the

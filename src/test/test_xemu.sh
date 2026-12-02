@@ -3267,6 +3267,13 @@ for comode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_conio_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_conio_xemu.c" "build/test/test_conio_${coname}_xemu.prg" "$coflags" -- "test_conio_$coname" "build/test/test_conio_${coname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: <time.h>'s clock_us (frames and the raster line)
+for cumode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r cuname cuflags <<< "$cumode"
+    echo "Testing test_clock_us_xemu.c ($cuname)..."
+    xemu_case "FAIL: test_clock_us_xemu.c $cuname (compilation/linking failed)" "src/test-resources/test_clock_us_xemu.c" "build/test/test_clock_us_${cuname}_xemu.prg" "$cuflags" -- "test_clock_us_$cuname" "build/test/test_clock_us_${cuname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+done
+
 # Test: <conio.h>'s videomode (the KERNAL's ESC 4 / 8 / 5) and the far
 # heap keeping the 80x50 screen ($40000-$41FFF) and the KERNAL's regions
 for vmmode in "zp|" "stack|-fno-zpcall"; do

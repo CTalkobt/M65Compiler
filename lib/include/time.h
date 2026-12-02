@@ -27,6 +27,12 @@ static inline clock_t __clocks_per_sec(void) {
 
 /* Frames since power-on (wraps after 2^24, about 3.9 days at 50 Hz) */
 __fastcall__ clock_t clock(void);
+
+/* Microseconds since power-on (wraps after about 71 minutes): clock()'s
+ * frames and the raster line within the frame, good to tens of
+ * microseconds (stdlib/clock_us.c). The first call measures the frame's
+ * lines (about 3 frames); with interrupts off it counts whole frames. */
+__fastcall__ unsigned long clock_us(void);
 time_t time(time_t *tp);
 signed long difftime(time_t t2, time_t t1);
 

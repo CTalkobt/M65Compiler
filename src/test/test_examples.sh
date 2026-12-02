@@ -422,6 +422,14 @@ test_text "bob_rrb" "$EXAMPLES/c/bob_rrb/rrbcheck.prg" "BOB RRB CHECK OK, 150 FR
 
 }
 
+unit_36() {   # ping
+build_example "$EXAMPLES/c/ping"
+# run without a host (no RUN line: argc 1): the usage, no network used (the
+# network itself is tested on a MEGA65: xemu's Ethernet is not relied on)
+test_text "ping" "$EXAMPLES/c/ping/ping.prg" "USAGE:" 10
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10
