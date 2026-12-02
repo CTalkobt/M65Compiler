@@ -1,0 +1,1036 @@
+; net_dhcp.s45 — <net.h>'s net_dhcp (#855; was stdlib/net_dhcp.c): an
+; address from a DHCP server (RFC 2131), and the lease renewed
+;
+;   signed int net_dhcp(void)       0, -1 ETIMEDOUT when no server answered
+;   unsigned char __net_dhcp_in(const unsigned char *ip, const unsigned char *udp,
+;       unsigned int len)           ip $10, udp $12, len $14 (the core's, for
+;       port 68): 1 when it was ours (taken), 0 not
+;   void __net_dhcp_tick(void)      net_poll's: the lease's renewal
+;
+; DISCOVER (broadcast) -> OFFER -> REQUEST (broadcast, the offered address
+; and the server's id) -> ACK: the address, mask (option 1), gateway (3),
+; DNS server (6) and lease (51; T1 58, T2 59, else a half and 7/8 of it). A
+; NAK starts again; DISCOVER and REQUEST are sent again every 2 s while
+; waiting, for up to 3 times net_timeout's time (net_timeout 0: forever).
+; net_poll then renews: at T1 a REQUEST to the server (unicast, every 4 s),
+; at T2 broadcast; an ACK starts the lease again, and at its end without one
+; the address is dropped (net_info()->ip 0: call net_dhcp again). While
+; net_dhcp waits, IP frames for any address are taken (the server may send
+; the offer to the offered address). Times are frames (clock()); seconds
+; times the frame rate by the hardware multiplier, the lease left by the
+; divider ($D770).
+; The ZP convention in either library (__fastcall__ in the headers).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _net_dhcp, ___net_dhcp_in, ___net_dhcp_tick
+.extern _clock, _errno, _net_poll, ___net_random, ___net_udp_send
+.extern ___net_tx, ___net_cfg, ___net_wait, ___net_bcast_ok
+
+ETIMEDOUT = 11
+MULTINA = $D770
+MULTINB = $D774
+PRODUCT = $D778
+DIVQUOT = $D76C
+MATHBUSY = $D70F
+
+; the states
+D_IDLE = 0
+D_SELECT = 1                ; DISCOVER sent
+D_REQUEST = 2               ; REQUEST sent
+D_BOUND = 3
+D_RENEW = 4
+D_REBIND = 5
+
+; __dh_v's 32-bit values
+V_START = 0                 ; net_dhcp's start
+V_SENT = 4                  ; the last message's
+V_BOUND = 8                 ; the lease's start
+V_T1 = 12                   ; renew, rebind, end: frames after V_BOUND
+V_T2 = 16
+V_TEND = 20
+V_LIMIT = 24                ; net_dhcp's limit (0: none)
+V_E = 28                    ; frames since something
+V_A = 32                    ; a value being worked on
+V_TWO = 36                  ; 2 s
+
+; __dh_o: what a message offered (the last three little-endian)
+O_MASK = 0
+O_ROUTER = 4
+O_DNS = 8
+O_LEASE = 12
+O_T1 = 16
+O_T2 = 20
+
+.segment "bss"
+__dh_state: .res 1
+__dh_got:   .res 1          ; 1 OFFER, 2 ACK, 3 NAK
+__dh_xid:   .res 4
+__dh_offered: .res 4
+__dh_server: .res 4
+__dh_o:     .res 24
+__dh_v:     .res 40
+__dh_type:  .res 1          ; the message's (option 53)
+__dh_end:   .res 2          ; its end
+__dh_n:     .res 1          ; an option's length
+__dh_ask:   .res 1          ; dhcp_send: the offered address and server asked for
+__dh_dst:   .res 1          ;   to the server (1) or broadcast (0)
+__dh_k:     .res 1          ; temporaries
+__dh_d:     .res 4
+__dh_r:     .res 2
+
+.segment "data"
+__dh_bcast: .byte 255, 255, 255, 255
+
+.segment "code"
+
+; ---- times -----------------------------------------------------------------
+
+; V_E = clock() - v[X]
+proc __dh_since
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    stx __dh_k
+    jsr _clock
+    sta __dh_v+V_E
+    stx __dh_v+V_E+1
+    sty __dh_v+V_E+2
+    ldz #0
+    stz __dh_v+V_E+3
+    ldx __dh_k
+    ldy #0
+    ldz #4                  ; (counted by Z: CPY would break the borrow chain)
+    sec
+@sub:
+    lda __dh_v+V_E,y
+    sbc __dh_v,x
+    sta __dh_v+V_E,y
+    inx
+    iny
+    dez
+    bne @sub
+    rts
+endproc
+
+; C = (V_E >= v[X]); A = 0 when they are equal
+proc __dh_cmp
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    phx
+    ldy #0
+    ldz #4                  ; (counted by Z: CPY would break the borrow chain)
+    sec
+@sub:
+    lda __dh_v+V_E,y
+    sbc __dh_v,x
+    sta __dh_d,y
+    inx
+    iny
+    dez
+    bne @sub
+    plx
+    lda __dh_d              ; (ORA keeps C)
+    ora __dh_d+1
+    ora __dh_d+2
+    ora __dh_d+3
+    rts
+endproc
+
+; the frame rate in A (50 or 60)
+proc __dh_hz
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #50
+    bit $D06F
+    bpl @out
+    lda #60
+@out:
+    rts
+endproc
+
+; V_A *= the frame rate: C set when it overflows 32 bits
+proc __dh_mulhz
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@in:
+    lda __dh_v+V_A,x
+    sta MULTINA,x
+    ldz #0
+    stz MULTINB,x
+    dex
+    bpl @in
+    jsr __dh_hz
+    sta MULTINB
+    ldx #3
+@out:
+    lda PRODUCT,x
+    sta __dh_v+V_A,x
+    dex
+    bpl @out
+    lda PRODUCT+4
+    ora PRODUCT+5
+    ora PRODUCT+6
+    ora PRODUCT+7
+    cmp #1
+    rts
+endproc
+
+; v[Y] = V_A (4 bytes from offset X to offset Y of __dh_v, X = V_A)
+proc __dh_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldz #4
+@copy:
+    lda __dh_v,x
+    sta __dh_v,y
+    inx
+    iny
+    dez
+    bne @copy
+    rts
+endproc
+
+; ---- messages --------------------------------------------------------------
+
+; a DHCP message of type A to the server (__dh_dst 1) or broadcast, the
+; offered address and server id with it when __dh_ask; renewing: ciaddr ours
+proc __dh_send
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    ldx #240
+@zero:
+    ldz #0
+    stz ___net_tx+41,x
+    dex
+    bne @zero
+    lda #1
+    sta ___net_tx+42        ; BOOTREQUEST
+    sta ___net_tx+43        ; Ethernet
+    lda #6
+    sta ___net_tx+44
+    ldx #3
+@xid:
+    lda __dh_xid,x
+    sta ___net_tx+46,x
+    dex
+    bpl @xid
+    lda __dh_state
+    cmp #D_RENEW
+    bcc @broadcast_reply
+    ldx #3
+@ciaddr:
+    lda ___net_cfg,x
+    sta ___net_tx+54,x
+    dex
+    bpl @ciaddr
+    bra @mac
+@broadcast_reply:
+    lda #$80                ; broadcast replies, please
+    sta ___net_tx+52
+@mac:
+    ldx #5
+@chaddr:
+    lda ___net_cfg+16,x
+    sta ___net_tx+70,x
+    dex
+    bpl @chaddr
+    ldx #3
+@cookie:
+    lda @magic,x
+    sta ___net_tx+278,x
+    dex
+    bpl @cookie
+    ldx #0                  ; the options from ___net_tx + 282
+    lda #53
+    jsr @opt
+    lda #1
+    jsr @opt
+    pla
+    jsr @opt
+    lda __dh_ask
+    beq @list
+    lda #50
+    jsr @opt
+    lda #4
+    jsr @opt
+    ldy #0
+@offered:
+    lda __dh_offered,y
+    jsr @opt
+    iny
+    cpy #4
+    bne @offered
+    lda #54
+    jsr @opt
+    lda #4
+    jsr @opt
+    ldy #0
+@server:
+    lda __dh_server,y
+    jsr @opt
+    iny
+    cpy #4
+    bne @server
+@list:
+    ldy #0
+@tail:
+    lda @request,y
+    jsr @opt
+    iny
+    cpy #6
+    bne @tail
+    txa                     ; the length: 240 + the options
+    clc
+    adc #240
+    sta $16
+    lda #0
+    adc #0
+    sta $17
+    jsr _clock
+    sta __dh_v+V_SENT
+    stx __dh_v+V_SENT+1
+    sty __dh_v+V_SENT+2
+    ldz #0
+    stz __dh_v+V_SENT+3
+    lda #<__dh_bcast
+    ldx #>__dh_bcast
+    ldy __dh_dst
+    beq @to
+    lda #<__dh_server
+    ldx #>__dh_server
+@to:
+    sta $10
+    stx $11
+    ldz #0
+    stz $12                 ; from port 68 to 67 (network order)
+    lda #68
+    sta $13
+    stz $14
+    lda #67
+    sta $15
+    jmp ___net_udp_send
+@opt:
+    sta ___net_tx+282,x
+    inx
+    rts
+@magic:
+    .byte 99, 130, 83, 99
+@request:
+    .byte 55, 3, 1, 3, 6, 255   ; mask, router, DNS; the end
+endproc
+
+proc ___net_dhcp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __dh_state
+    beq @no
+    cmp #D_BOUND
+    beq @no
+    lda $15                 ; 248 bytes at least
+    bne @long
+    lda $14
+    cmp #248
+    bcc @no
+@long:
+    lda $12                 ; $08 the message (past the UDP header)
+    clc
+    adc #8
+    sta $08
+    lda $13
+    adc #0
+    sta $09
+    lda $12                 ; its end
+    clc
+    adc $14
+    sta __dh_end
+    lda $13
+    adc $15
+    sta __dh_end+1
+    ldy #0
+    lda ($08),y
+    cmp #2                  ; a BOOTREPLY
+    bne @no
+    ldy #4                  ; our xid
+    ldx #0
+@xid:
+    lda ($08),y
+    cmp __dh_xid,x
+    bne @no
+    iny
+    inx
+    cpx #4
+    bne @xid
+    ldy #28                 ; our MAC
+    ldx #0
+@mac:
+    lda ($08),y
+    cmp ___net_cfg+16,x
+    bne @no
+    iny
+    inx
+    cpx #6
+    bne @mac
+    ldy #236                ; the magic cookie
+    ldx #0
+@cookie:
+    lda ($08),y
+    cmp __dh_magic,x
+    bne @no
+    iny
+    inx
+    cpx #4
+    bne @cookie
+    bra @options
+@no:
+    lda #0
+    rts
+@options:
+    ldx #23
+@clear:
+    ldz #0
+    stz __dh_o,x
+    dex
+    bpl @clear
+    stz __dh_type
+    lda $08                 ; $0A the options
+    clc
+    adc #240
+    sta $0A
+    lda $09
+    adc #0
+    sta $0B
+@option:
+    lda #1                  ; within the message?
+    ldy #0
+    jsr __dh_room
+    bcs @decide
+    lda ($0A),y
+    cmp #255
+    beq @decide
+    cmp #0
+    bne @sized
+    lda #1                  ; a pad
+    jsr __dh_skip
+    bra @option
+@sized:
+    lda #2
+    jsr __dh_room
+    bcs @decide
+    ldy #1
+    lda ($0A),y
+    sta __dh_n
+    ldy #2
+    jsr __dh_room
+    bcs @decide
+    jsr __dh_take
+    lda __dh_n
+    ldy #2
+    jsr __dh_skip
+    bra @option
+@decide:
+    lda __dh_state
+    cmp #D_SELECT
+    bne @not_select
+    lda __dh_type
+    cmp #2                  ; an OFFER
+    bne @taken
+    lda #1
+    bra @yiaddr
+@not_select:
+    lda __dh_type
+    cmp #6                  ; a NAK
+    bne @not_nak
+    lda #3
+    sta __dh_got
+    bra @taken
+@not_nak:
+    cmp #5                  ; an ACK
+    bne @taken
+    lda #2
+@yiaddr:
+    sta __dh_got
+    ldy #16
+    ldx #0
+@offered:
+    lda ($08),y
+    sta __dh_offered,x
+    iny
+    inx
+    cpx #4
+    bne @offered
+@taken:
+    lda #1
+    rts
+    .func_flags zp_call
+endproc
+
+__dh_magic:
+    .byte 99, 130, 83, 99
+
+; C set when $0A + A is past the message's end
+; C set when $0A + A + Y is past the message's end
+proc __dh_room
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    adc $0A
+    sta __dh_r
+    lda $0B
+    adc #0
+    sta __dh_r+1
+    tya
+    clc
+    adc __dh_r
+    sta __dh_r
+    bcc @cmp
+    inc __dh_r+1
+@cmp:
+    lda __dh_end            ; C: end >= p + A + Y
+    cmp __dh_r
+    lda __dh_end+1
+    sbc __dh_r+1
+    bcs @fits
+    sec
+    rts
+@fits:
+    clc
+    rts
+endproc
+
+; $0A += A
+; $0A += A + Y
+proc __dh_skip
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    adc $0A
+    sta $0A
+    bcc @y
+    inc $0B
+@y:
+    tya
+    clc
+    adc $0A
+    sta $0A
+    bcc @out
+    inc $0B
+@out:
+    rts
+endproc
+
+; the option at $0A (its length __dh_n, all of it within the message) taken
+proc __dh_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+    lda ($0A),y
+    cmp #53
+    bne @not_type
+    lda __dh_n
+    beq @out
+    ldy #2
+    lda ($0A),y
+    sta __dh_type
+@out:
+    rts
+@not_type:
+    ldx __dh_n              ; the others: 4 bytes at least
+    cpx #4
+    bcc @out
+    cmp #54
+    bne @not_server
+    ldx __dh_state          ; the server id: while selecting
+    cpx #D_SELECT
+    bne @out
+    ldy #2
+    ldx #0
+@server:
+    lda ($0A),y
+    sta __dh_server,x
+    iny
+    inx
+    cpx #4
+    bne @server
+    rts
+@not_server:
+    ldx #5
+@find:
+    cmp @codes,x
+    beq @found
+    dex
+    bpl @find
+    rts
+@found:
+    lda @offsets,x
+    cpx #3
+    bcs @value
+    tax                     ; mask, router, DNS: as they are
+    ldy #2
+@bytes:
+    lda ($0A),y
+    sta __dh_o,x
+    iny
+    inx
+    cpy #6
+    bne @bytes
+    rts
+@value:
+    clc                     ; a 32-bit value: big-endian to little
+    adc #3
+    tax
+    ldy #2
+@be:
+    lda ($0A),y
+    sta __dh_o,x
+    iny
+    dex
+    cpy #6
+    bne @be
+    rts
+@codes:
+    .byte 1, 3, 6, 51, 58, 59
+@offsets:
+    .byte O_MASK, O_ROUTER, O_DNS, O_LEASE, O_T1, O_T2
+endproc
+
+; ---- the lease -------------------------------------------------------------
+
+; the ACK taken: the configuration and the lease's times
+proc __dh_bind
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@cfg:
+    lda __dh_offered,x
+    sta ___net_cfg,x
+    lda __dh_o+O_MASK,x
+    sta ___net_cfg+4,x
+    lda __dh_o+O_ROUTER,x
+    sta ___net_cfg+8,x
+    lda __dh_o+O_DNS,x
+    sta ___net_cfg+12,x
+    lda __dh_o+O_LEASE,x
+    sta ___net_cfg+22,x
+    sta __dh_v+V_A,x
+    dex
+    bpl @cfg
+    jsr _clock
+    sta __dh_v+V_BOUND
+    stx __dh_v+V_BOUND+1
+    sty __dh_v+V_BOUND+2
+    ldz #0
+    stz __dh_v+V_BOUND+3
+    lda __dh_v+V_A          ; no lease, or one too long: no renewal
+    ora __dh_v+V_A+1
+    ora __dh_v+V_A+2
+    ora __dh_v+V_A+3
+    beq @forever
+    jsr __dh_mulhz
+    bcs @forever
+    ldx #V_A
+    ldy #V_TEND
+    jsr __dh_put
+    ldx #O_T1               ; T1: given (and within the lease), else a half
+    jsr __dh_given
+    bcs @t1
+    ldx #3
+@half:
+    lda __dh_o+O_LEASE,x
+    sta __dh_v+V_A,x
+    dex
+    bpl @half
+    lsr __dh_v+V_A+3
+    ror __dh_v+V_A+2
+    ror __dh_v+V_A+1
+    ror __dh_v+V_A
+@t1:
+    jsr __dh_mulhz
+    ldx #V_A
+    ldy #V_T1
+    jsr __dh_put
+    ldx #O_T2               ; T2: given, else 7/8: lease - lease / 8
+    jsr __dh_given
+    bcs @t2
+    ldx #3
+@eighth:
+    lda __dh_o+O_LEASE,x
+    sta __dh_v+V_A,x
+    dex
+    bpl @eighth
+    ldy #3
+@shift:
+    lsr __dh_v+V_A+3
+    ror __dh_v+V_A+2
+    ror __dh_v+V_A+1
+    ror __dh_v+V_A
+    dey
+    bne @shift
+    jsr __dh_seven          ; (lease / 8 * 7)
+@t2:
+    jsr __dh_mulhz
+    ldx #V_A
+    ldy #V_T2
+    jsr __dh_put
+    bra @bound
+@forever:
+    ldx #3
+@none:
+    ldz #0
+    stz __dh_v+V_T1,x
+    stz __dh_v+V_T2,x
+    stz __dh_v+V_TEND,x
+    stz ___net_cfg+22,x
+    dex
+    bpl @none
+@bound:
+    lda #D_BOUND
+    sta __dh_state
+    ldz #0
+    stz ___net_bcast_ok
+    rts
+endproc
+
+; V_A (lease / 8) := V_A * 7
+proc __dh_seven
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@in:
+    lda __dh_v+V_A,x
+    sta MULTINA,x
+    ldz #0
+    stz MULTINB,x
+    dex
+    bpl @in
+    lda #7
+    sta MULTINB
+    ldx #3
+@out:
+    lda PRODUCT,x
+    sta __dh_v+V_A,x
+    dex
+    bpl @out
+    rts
+endproc
+
+; the option at offset X of __dh_o (T1 or T2) into V_A: C set when it was
+; given and is under the lease
+proc __dh_given
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+@copy:
+    lda __dh_o,x
+    sta __dh_v+V_A,y
+    inx
+    iny
+    cpy #4
+    bne @copy
+    lda __dh_v+V_A
+    ora __dh_v+V_A+1
+    ora __dh_v+V_A+2
+    ora __dh_v+V_A+3
+    beq @no
+    lda __dh_v+V_A          ; C: it < the lease
+    cmp __dh_o+O_LEASE
+    lda __dh_v+V_A+1
+    sbc __dh_o+O_LEASE+1
+    lda __dh_v+V_A+2
+    sbc __dh_o+O_LEASE+2
+    lda __dh_v+V_A+3
+    sbc __dh_o+O_LEASE+3
+    bcs @no
+    sec
+    rts
+@no:
+    clc
+    rts
+endproc
+
+proc _net_dhcp
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    sta __dh_v+V_START
+    stx __dh_v+V_START+1
+    sty __dh_v+V_START+2
+    ldz #0
+    stz __dh_v+V_START+3
+    lda ___net_wait         ; the limit: net_timeout * 3
+    sta __dh_v+V_LIMIT
+    lda ___net_wait+1
+    sta __dh_v+V_LIMIT+1
+    stz __dh_v+V_LIMIT+2
+    stz __dh_v+V_LIMIT+3
+    ldx #1
+@times3:
+    lda ___net_wait
+    clc
+    adc __dh_v+V_LIMIT
+    sta __dh_v+V_LIMIT
+    lda ___net_wait+1
+    adc __dh_v+V_LIMIT+1
+    sta __dh_v+V_LIMIT+1
+    lda #0
+    adc __dh_v+V_LIMIT+2
+    sta __dh_v+V_LIMIT+2
+    dex
+    bpl @times3
+    jsr __dh_hz             ; 2 s
+    asl a
+    sta __dh_v+V_TWO
+    ldz #0
+    stz __dh_v+V_TWO+1
+    stz __dh_v+V_TWO+2
+    stz __dh_v+V_TWO+3
+    jsr ___net_random
+    sta __dh_xid
+    stx __dh_xid+1
+    jsr ___net_random
+    sta __dh_xid+2
+    stx __dh_xid+3
+    ldx #3
+@no_ip:
+    ldz #0
+    stz ___net_cfg,x
+    dex
+    bpl @no_ip
+    lda #1
+    sta ___net_bcast_ok
+    stz __dh_got
+@discover:
+    lda #D_SELECT
+    sta __dh_state
+    lda #1
+@send:
+    jsr __dh_send_bcast
+@wait:
+    jsr _net_poll
+    lda __dh_got
+    cmp #1                  ; an OFFER: REQUEST it
+    bne @not_offer
+    ldz #0
+    stz __dh_got
+    lda #D_REQUEST
+    sta __dh_state
+@request:
+    lda #1
+    sta __dh_ask
+    ldz #0
+    stz __dh_dst
+    lda #3
+    jsr __dh_send
+    bra @wait
+@not_offer:
+    cmp #2                  ; an ACK
+    bne @not_ack
+    jsr __dh_bind
+    lda #0
+    tax
+    rts
+@not_ack:
+    cmp #3                  ; a NAK: from the start
+    bne @times
+    ldz #0
+    stz __dh_got
+    bra @discover
+@times:
+    lda __dh_v+V_LIMIT
+    ora __dh_v+V_LIMIT+1
+    ora __dh_v+V_LIMIT+2
+    beq @resend
+    ldx #V_START            ; past the limit?
+    jsr __dh_since
+    ldx #V_LIMIT
+    jsr __dh_cmp
+    bcc @resend
+    bne @timeout
+@resend:
+    ldx #V_SENT             ; 2 s without an answer: again
+    jsr __dh_since
+    ldx #V_TWO
+    jsr __dh_cmp
+    bcc @wait
+    beq @wait
+    lda __dh_state
+    cmp #D_SELECT
+    bne @request
+    lda #1
+    bra @send
+@timeout:
+    ldz #0
+    stz __dh_state
+    stz ___net_bcast_ok
+    lda #ETIMEDOUT
+    sta _errno
+    stz _errno+1
+    lda #$FF
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; a message of type A broadcast, nothing asked
+proc __dh_send_bcast
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldz #0
+    stz __dh_ask
+    stz __dh_dst
+    jmp __dh_send
+endproc
+
+proc ___net_dhcp_tick
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __dh_state
+    cmp #D_BOUND
+    bcc @out
+    lda __dh_v+V_TEND
+    ora __dh_v+V_TEND+1
+    ora __dh_v+V_TEND+2
+    ora __dh_v+V_TEND+3
+    beq @out
+    ldx #V_BOUND
+    jsr __dh_since          ; V_E: the frames since the lease began
+    ldx #V_TEND             ; the seconds left: (tend - now) / hz, or 0
+    jsr __dh_cmp
+    bcs @over
+    sec
+    ldx #0
+    ldy #4
+@left:
+    lda __dh_v+V_TEND,x
+    sbc __dh_v+V_E,x
+    sta MULTINA,x
+    ldz #0
+    stz MULTINB,x
+    inx
+    dey
+    bne @left
+    jsr __dh_hz
+    sta MULTINB
+@busy:
+    bit MATHBUSY
+    bmi @busy
+    ldx #3
+@quot:
+    lda DIVQUOT,x
+    sta ___net_cfg+22,x
+    dex
+    bpl @quot
+    bra @got
+@over:
+    ldx #3
+@zero:
+    ldz #0
+    stz ___net_cfg+22,x
+    dex
+    bpl @zero
+@got:
+    lda __dh_got
+    cmp #2                  ; renewed
+    bne @not_ack
+    ldz #0
+    stz __dh_got
+    jmp __dh_bind
+@not_ack:
+    cmp #3                  ; refused, or over: no address
+    beq @drop
+    ldx #V_TEND
+    jsr __dh_cmp
+    bcc @times
+@drop:
+    ldz #0
+    stz __dh_got
+    stz __dh_state
+    ldx #3
+@no_ip:
+    ldz #0
+    stz ___net_cfg,x
+    stz ___net_cfg+22,x
+    dex
+    bpl @no_ip
+@out:
+    rts
+@times:
+    ldx #V_T2               ; T2: rebind (broadcast)
+    jsr __dh_cmp
+    bcc @t1
+    lda __dh_state
+    cmp #D_REBIND
+    beq @t1
+    lda #D_REBIND
+    sta __dh_state
+    ldz #0
+    stz __dh_ask
+    stz __dh_dst
+    lda #3
+    jmp __dh_send
+@t1:
+    ldx #V_T1               ; T1: renew (to the server)
+    jsr __dh_cmp
+    bcc @again
+    lda __dh_state
+    cmp #D_BOUND
+    bne @again
+    lda #D_RENEW
+    sta __dh_state
+    bra @to_server
+@again:
+    lda __dh_state          ; renewing: every 4 s
+    cmp #D_RENEW
+    bcc @out
+    jsr __dh_four
+    bcc @out
+    lda __dh_state
+    cmp #D_REBIND
+    beq @rebind
+@to_server:
+    ldz #0
+    stz __dh_ask
+    lda #1
+    sta __dh_dst
+    lda #3
+    jmp __dh_send
+@rebind:
+    ldz #0
+    stz __dh_ask
+    stz __dh_dst
+    lda #3
+    jmp __dh_send
+    .func_flags zp_call
+endproc
+
+; C set when V_SENT is more than 4 s ago
+proc __dh_four
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #V_SENT
+    jsr __dh_since
+    jsr __dh_hz
+    asl a
+    asl a
+    sta __dh_v+V_A
+    ldz #0
+    stz __dh_v+V_A+1
+    stz __dh_v+V_A+2
+    stz __dh_v+V_A+3
+    ldx #V_A
+    jsr __dh_cmp
+    bcc @no
+    beq @no
+    sec
+    rts
+@no:
+    clc
+    rts
+endproc

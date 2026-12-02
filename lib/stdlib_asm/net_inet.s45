@@ -1,0 +1,201 @@
+; net_inet.s45 — <net.h>'s byte order and address text (#855; was
+; stdlib/net_inet.c)
+;
+;   unsigned int htons(unsigned int v) / ntohs     v $10
+;   unsigned long htonl(unsigned long v) / ntohl   v $10-$13
+;   in_addr_t inet_addr(const char *cp)            cp $10: "a.b.c.d", each
+;       0-255 in 1-3 digits: the address in network order (the first number
+;       its lowest byte); INADDR_NONE otherwise
+;   char *inet_ntoa(struct in_addr in)             in $10-$13 (a 4-byte struct
+;       by value: in its slot): "a.b.c.d" in a static buffer, overwritten by
+;       the next call
+;
+; The ZP convention in either library (__fastcall__ in <net.h>).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _htons, _ntohs, _htonl, _ntohl, _inet_addr, _inet_ntoa
+
+.segment "bss"
+__ia_b:     .res 4          ; inet_addr's bytes
+__ia_v:     .res 1          ; the number so far
+__ia_n:     .res 1          ; its digits
+__ia_t:     .res 1
+__in_s:     .res 16         ; inet_ntoa's text
+
+.segment "code"
+
+proc _htons
+    .flag_clobbers C, N, Z, V
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    lda $11
+    ldx $10
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _ntohs
+    .flag_clobbers C, N, Z, V
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    lda $11
+    ldx $10
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _htonl
+    .flag_clobbers C, N, Z, V
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    lda $10
+    taz
+    ldy $11
+    ldx $12
+    lda $13
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _ntohl
+    .flag_clobbers C, N, Z, V
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    lda $10
+    taz
+    ldy $11
+    ldx $12
+    lda $13
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _inet_addr
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0                  ; the text's offset
+    ldx #0                  ; the number's
+@number:
+    ldz #0
+    stz __ia_v
+    stz __ia_n
+@digit:
+    lda ($10),y
+    sec
+    sbc #'0'
+    cmp #10
+    bcs @end_number
+    sta __ia_t
+    lda __ia_v              ; v * 10 + d, at most 255
+    cmp #26
+    bcs @none
+    asl
+    sta __ia_b,x            ; (v * 2, for now)
+    asl
+    asl
+    clc
+    adc __ia_b,x
+    adc __ia_t
+    bcs @none
+    sta __ia_v
+    iny
+    inc __ia_n
+    lda __ia_n
+    cmp #4
+    bcc @digit
+    bra @none               ; (more than 3 digits)
+@end_number:
+    lda __ia_n
+    beq @none
+    lda __ia_v
+    sta __ia_b,x
+    inx
+    cpx #4
+    beq @last
+    lda ($10),y
+    cmp #'.'
+    bne @none
+    iny
+    bra @number
+@last:
+    lda ($10),y
+    bne @none
+    ldq __ia_b
+    rts
+@none:
+    lda #$FF
+    tax
+    tay
+    taz
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _inet_ntoa
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq $10
+    stq __ia_b
+    ldx #0                  ; the text's offset
+    ldz #0                  ; the byte's
+@byte:
+    tza
+    tay
+    lda __ia_b,y
+    cmp #100
+    bcc @tens
+    ldy #'0'-1              ; hundreds
+@hundreds:
+    iny
+    sec
+    sbc #100
+    bcs @hundreds
+    adc #100
+    sty __in_s,x
+    inx
+    ldy #'0'-1              ; tens, the hundreds' 0 kept
+@tens_all:
+    iny
+    sec
+    sbc #10
+    bcs @tens_all
+    adc #10
+    sty __in_s,x
+    inx
+    bra @ones
+@tens:
+    cmp #10
+    bcc @ones
+    ldy #'0'-1
+@tens_some:
+    iny
+    sec
+    sbc #10
+    bcs @tens_some
+    adc #10
+    sty __in_s,x
+    inx
+@ones:
+    ora #'0'
+    sta __in_s,x
+    inx
+    inz
+    cpz #4
+    beq @done
+    lda #'.'
+    sta __in_s,x
+    inx
+    bra @byte
+@done:
+    ldz #0
+    stz __in_s,x
+    lda #<__in_s
+    ldx #>__in_s
+    rts
+    .func_flags zp_call, leaf
+endproc

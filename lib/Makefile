@@ -68,10 +68,6 @@ $(BUILD)/%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(BUILD)
 $(BUILD)/zp_%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(BUILD)
 	$(CC45) -c -fzpcall $(LIB_CFLAGS) $< -o $@
 
-# <net.h>'s files share their internal header (its socket table among them)
-NET_C := $(notdir $(wildcard stdlib/net_*.c))
-$(addprefix $(BUILD)/,$(NET_C:.c=.o45)) $(addprefix $(BUILD)/zp_,$(NET_C:.c=.o45)): stdlib/net_int.h
-
 $(BUILD)/c45_stack.lib: $(CRT_OBJECTS) $(STDLIB_OBJECTS) | $(BUILD)
 	rm -f $@
 	$(AR45) c $@ $(CRT_OBJECTS) $(STDLIB_OBJECTS)
