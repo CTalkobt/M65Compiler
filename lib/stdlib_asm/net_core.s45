@@ -1,0 +1,1241 @@
+; net_core.s45 — <net.h>'s core (#855; was stdlib/net_core.c): the
+; configuration, net_poll, ARP, IPv4 and ICMP echo
+;
+; A frame is read into __net_rx and a frame to send built in __net_tx (both
+; here, 1516 bytes). ARP: a cache of 4 addresses (learnt from replies and
+; from requests for us, RFC 826), requests answered; an address not known
+; yet is asked for (again after a second) and the caller retries. IPv4:
+; version 4, the header's length and checksum, the total length within the
+; frame, for us (or broadcast) and not a fragment, else dropped; sent with
+; TTL 64 and no options, through the gateway when the address is not on our
+; network. ICMP: echo requests answered. UDP, TCP and DHCP are reached
+; through weak defaults (net_weak.s45), so a program links only what it
+; uses.
+;
+;   signed int net_init(void)                    0, -1 EIO (no controller)
+;   void net_config(in_addr_t ip, mask, gateway, dns)    $10, $14, $18, $1C
+;   void net_timeout(unsigned int frames)        $10
+;   const net_info_t *net_info(void)
+;   void net_poll(void)
+;   unsigned int __net_get16(const unsigned char *p)          p $10
+;   void __net_put16(unsigned char *p, unsigned int v)        p $10, v $12
+;   unsigned long __net_csum_add(const unsigned char *p, unsigned int len,
+;       unsigned long sum)     p $10, len $12, sum $14: the big-endian words
+;       of p (an odd last byte padded) added to sum
+;   unsigned int __net_csum(p, len, sum)   the same, folded and complemented
+;   unsigned int __net_random(void)
+;   unsigned char __net_waiting(unsigned long t)   t $10: 1 while a wait
+;       begun at t is within net_timeout (or that is 0), else 0
+;   signed char __net_ip_send(const unsigned char *dst, unsigned char proto,
+;       unsigned int len)      dst $10, proto $12, len $14: the datagram of
+;       len bytes at __net_tx + 34 sent to dst (4 bytes): 1 sent, 0 waiting
+;       for ARP (a request sent), -1 (errno EMSGSIZE, EHOSTUNREACH) or the
+;       controller busy
+;
+; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22 (26 bytes).
+; The ZP convention in either library (__fastcall__ in the headers).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___net_rx, ___net_tx, ___net_cfg, ___net_wait, ___net_bcast_ok
+.global _net_init, _net_config, _net_timeout, _net_info, _net_poll
+.global ___net_get16, ___net_put16, ___net_csum_add, ___net_csum, ___net_random
+.global ___net_waiting, ___net_ip_send
+.extern _clock, _errno, _memcpy
+.extern ___net_drv_init, ___net_drv_recv, ___net_drv_send
+.extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+
+
+EIO = 9
+EHOSTUNREACH = 12
+EMSGSIZE = 16
+
+.segment "data"
+___net_wait:    .word 250   ; net_timeout's frames (5 s at 50 Hz; 0 forever)
+__nc_x:         .word $2A5B ; __net_random's state
+
+.segment "bss"
+___net_rx:      .res 1516   ; 1514 and a byte of padding (odd lengths), rounded
+___net_tx:      .res 1516
+___net_cfg:     .res 26
+___net_bcast_ok: .res 1     ; DHCP running: IP frames for any address taken
+__arp_ip:       .res 16     ; the cache: byte b of entry e at b * 4 + e
+__arp_mac:      .res 24
+__arp_used:     .res 4
+__arp_next:     .res 1
+__arp_tx:       .res 42     ; ARP's own frame (__net_tx may hold a datagram)
+__asked_ip:     .res 4      ; the address asked for last, and when
+__asked_at:     .res 3
+__nc_e:         .res 1      ; an entry
+__nc_dst:       .res 2      ; __net_ip_send's arguments
+__nc_proto:     .res 1
+__nc_len:       .res 2
+__nc_d:         .res 4      ; the destination
+__nc_hop:       .res 2      ; the address resolved (dst or the gateway's)
+__nc_id:        .res 2      ; IP's identification
+__nc_hl:        .res 1      ; ip_in: the header's length, the datagram's
+__nc_tl:        .res 2      ;   total, the payload's
+__nc_pl:        .res 2
+__nc_n:         .res 1      ; net_poll's frames
+__nc_t:         .res 1
+
+.segment "code"
+
+; ---- helpers ---------------------------------------------------------------
+
+proc ___net_get16
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y
+    ldy #0
+    lda ($10),y
+    tax
+    iny
+    lda ($10),y
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_put16
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, Y
+    ldy #0
+    lda $13
+    sta ($10),y
+    iny
+    lda $12
+    sta ($10),y
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_csum_add
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+@pair:
+    lda $13                 ; two bytes left?
+    bne @two
+    lda $12
+    cmp #2
+    bcc @tail
+@two:
+    iny
+    lda ($10),y             ; the low byte
+    dey
+    clc
+    adc $14
+    sta $14
+    lda ($10),y             ; the high one
+    adc $15
+    sta $15
+    bcc @no_carry
+    inc $16
+    bne @no_carry
+    inc $17
+@no_carry:
+    iny
+    iny
+    bne @same_page
+    inc $11
+@same_page:
+    lda $12
+    sec
+    sbc #2
+    sta $12
+    bcs @pair
+    dec $13
+    bra @pair
+@tail:
+    lsr
+    bcc @done
+    lda ($10),y             ; an odd last byte: the high one
+    clc
+    adc $15
+    sta $15
+    bcc @done
+    inc $16
+    bne @done
+    inc $17
+@done:
+    ldq $14
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_csum
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr ___net_csum_add
+@fold:
+    lda $16
+    ora $17
+    beq @fin
+    clc
+    lda $14
+    adc $16
+    sta $14
+    lda $15
+    adc $17
+    sta $15
+    lda #0
+    adc #0
+    sta $16
+    ldz #0
+    stz $17
+    bra @fold
+@fin:
+    lda $15
+    eor #$FF
+    tax
+    lda $14
+    eor #$FF
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___net_random
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $D7EF
+    eor __nc_x
+    sta __nc_x
+    lda $D7EF
+    eor __nc_x+1
+    sta __nc_x+1
+    lda __nc_x+1            ; x ^= x << 7
+    lsr
+    lda __nc_x
+    ror
+    eor __nc_x+1
+    sta __nc_x+1
+    lda #0
+    ror
+    eor __nc_x
+    sta __nc_x
+    lda __nc_x+1            ; x ^= x >> 9
+    lsr
+    eor __nc_x
+    sta __nc_x
+    jsr _clock              ; x ^= clock()
+    eor __nc_x
+    sta __nc_x
+    txa
+    eor __nc_x+1
+    sta __nc_x+1
+    tax
+    lda __nc_x
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___net_waiting
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___net_wait
+    ora ___net_wait+1
+    beq @yes
+    jsr _clock
+    sec
+    sbc $10
+    sta $08
+    txa
+    sbc $11
+    sta $09
+    tya
+    sbc $12
+    tax
+    lda #0
+    sbc $13
+    stx $0A
+    ora $0A
+    bne @no
+    lda $08
+    cmp ___net_wait
+    lda $09
+    sbc ___net_wait+1
+    bcc @yes
+@no:
+    lda #0
+    rts
+@yes:
+    lda #1
+    rts
+    .func_flags zp_call
+endproc
+
+; ---- the configuration -----------------------------------------------------
+
+proc _net_init
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #25
+@zero:
+    ldz #0
+    stz ___net_cfg,x
+    dex
+    bpl @zero
+    lda #<(___net_cfg+16)
+    sta $10
+    lda #>(___net_cfg+16)
+    sta $11
+    jsr ___net_drv_init
+    tax
+    bne @fail
+    txa
+    rts
+@fail:
+    lda #EIO
+    sta _errno
+    ldz #0
+    stz _errno+1
+    lda #$FF
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+proc _net_config
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    ldx #15
+@copy:
+    lda $10,x
+    sta ___net_cfg,x
+    dex
+    bpl @copy
+    ldx #3
+@lease:
+    ldz #0
+    stz ___net_cfg+22,x
+    dex
+    bpl @lease
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _net_timeout
+    .zp_uses $10, $11
+    .reg_clobbers A
+    lda $10
+    sta ___net_wait
+    lda $11
+    sta ___net_wait+1
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _net_info
+    .reg_clobbers A, X
+    lda #<___net_cfg
+    ldx #>___net_cfg
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; ---- ARP -------------------------------------------------------------------
+
+; the entry for the address at ($08): C set and X the entry, else C clear
+proc __nc_find
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    ldx #3
+@entry:
+    lda __arp_used,x
+    beq @next
+    stx __nc_e
+    ldy #3
+@byte:
+    tya
+    asl
+    asl
+    ora __nc_e
+    tax
+    lda ($08),y
+    cmp __arp_ip,x
+    bne @differs
+    dey
+    bpl @byte
+    ldx __nc_e
+    sec
+    rts
+@differs:
+    ldx __nc_e
+@next:
+    dex
+    bpl @entry
+    clc
+    rts
+endproc
+
+; the received ARP packet's sender learnt (its address merged, or a new
+; entry in turn)
+proc __nc_learn
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    lda #<(___net_rx+28)
+    sta $08
+    lda #>(___net_rx+28)
+    sta $09
+    jsr __nc_find
+    bcs @have
+    ldx __arp_next
+    txa
+    inc a
+    and #3
+    sta __arp_next
+    lda #1
+    sta __arp_used,x
+    stx __nc_e
+    ldy #3
+@ip:
+    tya
+    asl
+    asl
+    ora __nc_e
+    tax
+    lda ___net_rx+28,y
+    sta __arp_ip,x
+    dey
+    bpl @ip
+    ldx __nc_e
+@have:
+    stx __nc_e
+    ldy #5
+@mac:
+    tya
+    asl
+    asl
+    ora __nc_e
+    tax
+    lda ___net_rx+22,y
+    sta __arp_mac,x
+    dey
+    bpl @mac
+    rts
+endproc
+
+; an ARP packet with op A (1 request, 2 reply) from us, its addresses
+; filled by the caller, sent
+proc __nc_arp_send
+    .zp_clobbers $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __arp_tx+21
+    ldz #0
+    stz __arp_tx+20
+    ldx #5
+@macs:
+    lda ___net_cfg+16,x
+    sta __arp_tx+6,x        ; the frame's source
+    sta __arp_tx+22,x       ; the sender's
+    dex
+    bpl @macs
+    ldx #3
+@ip:
+    lda ___net_cfg,x
+    sta __arp_tx+28,x
+    dex
+    bpl @ip
+    ldx #7
+@fixed:
+    lda @head,x
+    sta __arp_tx+12,x
+    dex
+    bpl @fixed
+    lda #<__arp_tx
+    sta $10
+    lda #>__arp_tx
+    sta $11
+    lda #42
+    sta $12
+    ldz #0
+    stz $13
+    jmp ___net_drv_send
+@head:
+    .byte $08, $06, $00, $01, $08, $00, $06, $04  ; ARP; Ethernet, IPv4, 6, 4
+endproc
+
+proc __nc_arp_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __nc_tl+1           ; (the frame's length) at least 42
+    bne @long
+    lda __nc_tl
+    cmp #42
+    bcc @out
+@long:
+    ldx #5
+@hdr:
+    lda ___net_rx+14,x
+    cmp @want,x
+    bne @out
+    dex
+    bpl @hdr
+    lda ___net_cfg                ; for us?
+    ora ___net_cfg+1
+    ora ___net_cfg+2
+    ora ___net_cfg+3
+    beq @not_us
+    ldx #3
+@us:
+    lda ___net_rx+38,x
+    cmp ___net_cfg,x
+    bne @not_us
+    dex
+    bpl @us
+    jsr __nc_learn          ; (RFC 826: the sender, merged)
+    lda ___net_rx+20               ; a request (op 1)?
+    bne @out
+    lda ___net_rx+21
+    cmp #1
+    bne @out
+    ldx #5                  ; a request: the reply
+@reply:
+    lda ___net_rx+22,x
+    sta __arp_tx,x
+    sta __arp_tx+32,x
+    dex
+    bpl @reply
+    ldx #3
+@tpa:
+    lda ___net_rx+28,x
+    sta __arp_tx+38,x
+    dex
+    bpl @tpa
+    lda #2
+    jmp __nc_arp_send
+@not_us:                    ; a reply still teaches an address we asked for
+    lda ___net_rx+20
+    bne @out
+    lda ___net_rx+21
+    cmp #2
+    bne @out
+    ldx #3
+@asked:
+    lda ___net_rx+28,x
+    cmp __asked_ip,x
+    bne @out
+    dex
+    bpl @asked
+    jmp __nc_learn
+@out:
+    rts
+@want:
+    .byte $00, $01, $08, $00, $06, $04
+endproc
+
+; the MAC for the address at __nc_hop into the frame's destination: C set;
+; C clear when it is being asked for
+proc __nc_resolve
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nc_hop
+    sta $08
+    lda __nc_hop+1
+    sta $09
+    jsr __nc_find
+    bcc @unknown
+    stx __nc_e
+    ldy #5
+@mac:
+    tya
+    asl
+    asl
+    ora __nc_e
+    tax
+    lda __arp_mac,x
+    sta ___net_tx,y
+    dey
+    bpl @mac
+    sec
+    rts
+@unknown:
+    ldy #3                  ; asked for already, within a second?
+@same:
+    lda ($08),y
+    cmp __asked_ip,y
+    bne @ask
+    dey
+    bpl @same
+    jsr _clock
+    sec
+    sbc __asked_at
+    sta $0A
+    txa
+    sbc __asked_at+1
+    sta $0B
+    tya
+    sbc __asked_at+2
+    bne @ask
+    lda $0B
+    bne @ask
+    ldx #50                 ; CLOCKS_PER_SEC
+    bit $D06F
+    bpl @hz
+    ldx #60
+@hz:
+    stx $0B
+    lda $0B
+    cmp $0A                 ; asked within the second: wait
+    bcs @wait
+@ask:
+    lda __nc_hop
+    sta $08
+    lda __nc_hop+1
+    sta $09
+    ldy #3
+@remember:
+    lda ($08),y
+    sta __asked_ip,y
+    sta __arp_tx+38,y       ; (the target's address)
+    dey
+    bpl @remember
+    jsr _clock
+    sta __asked_at
+    stx __asked_at+1
+    sty __asked_at+2
+    ldx #5
+@bcast:
+    lda #$FF
+    sta __arp_tx,x
+    ldz #0
+    stz __arp_tx+32,x
+    dex
+    bpl @bcast
+    lda #1
+    jsr __nc_arp_send
+@wait:
+    clc
+    rts
+endproc
+
+; ---- IPv4 ------------------------------------------------------------------
+
+proc ___net_ip_send
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __nc_dst
+    sta __nc_hop
+    lda $11
+    sta __nc_dst+1
+    sta __nc_hop+1
+    lda $12
+    sta __nc_proto
+    lda $14
+    sta __nc_len
+    ldx $15
+    stx __nc_len+1
+    cpx #>1481              ; 1480 at most
+    bcc @size_ok
+    bne @too_long
+    cmp #<1481
+    bcc @size_ok
+@too_long:
+    lda #EMSGSIZE
+    bra @fail
+@size_ok:
+    ldy #3
+@dst:
+    lda ($10),y
+    sta __nc_d,y
+    dey
+    bpl @dst
+    ; broadcast: all ones, or our subnet's (with an address and a mask)
+    lda __nc_d
+    and __nc_d+1
+    and __nc_d+2
+    and __nc_d+3
+    cmp #$FF
+    beq @broadcast
+    jsr __nc_have_net
+    bcc @unicast
+    ldx #3
+@subnet_bcast:
+    lda __nc_d,x
+    ora ___net_cfg+4,x
+    cmp #$FF
+    bne @unicast
+    dex
+    bpl @subnet_bcast
+    jsr __nc_on_net
+    bcs @broadcast
+@unicast:
+    lda ___net_cfg
+    ora ___net_cfg+1
+    ora ___net_cfg+2
+    ora ___net_cfg+3
+    beq @unreachable
+    jsr __nc_on_net
+    bcs @resolve
+    lda ___net_cfg+8                ; not on our network: the gateway
+    ora ___net_cfg+8+1
+    ora ___net_cfg+8+2
+    ora ___net_cfg+8+3
+    beq @unreachable
+    lda #<(___net_cfg+8)
+    sta __nc_hop
+    lda #>(___net_cfg+8)
+    sta __nc_hop+1
+@resolve:
+    jsr __nc_resolve
+    bcs @build
+    lda #0                  ; waiting for ARP
+    tax
+    rts
+@unreachable:
+    lda #EHOSTUNREACH
+@fail:
+    sta _errno
+    ldz #0
+    stz _errno+1
+@busy:
+    lda #$FF
+    tax
+    rts
+@broadcast:
+    ldx #5
+    lda #$FF
+@ff:
+    sta ___net_tx,x
+    dex
+    bpl @ff
+@build:
+    ldx #5
+@src:
+    lda ___net_cfg+16,x
+    sta ___net_tx+6,x
+    dex
+    bpl @src
+    lda #$08
+    sta ___net_tx+12
+    lda #$45
+    sta ___net_tx+14
+    lda #$00
+    sta ___net_tx+13
+    sta ___net_tx+15
+    sta ___net_tx+21
+    sta ___net_tx+24
+    sta ___net_tx+25
+    lda #$40                ; don't fragment
+    sta ___net_tx+20
+    sta ___net_tx+22               ; TTL 64
+    lda __nc_proto
+    sta ___net_tx+23
+    lda __nc_len            ; the total length: 20 + len
+    clc
+    adc #20
+    sta ___net_tx+17
+    lda __nc_len+1
+    adc #0
+    sta ___net_tx+16
+    inc __nc_id
+    bne @id
+    inc __nc_id+1
+@id:
+    lda __nc_id+1
+    sta ___net_tx+18
+    lda __nc_id
+    sta ___net_tx+19
+    ldx #3
+@addrs:
+    lda ___net_cfg,x
+    sta ___net_tx+26,x
+    lda __nc_d,x
+    sta ___net_tx+30,x
+    dex
+    bpl @addrs
+    lda #<(___net_tx+14)
+    sta $10
+    lda #>(___net_tx+14)
+    sta $11
+    lda #20
+    sta $12
+    ldz #0
+    stz $13
+    stz $14
+    stz $15
+    stz $16
+    stz $17
+    jsr ___net_csum
+    stx ___net_tx+24
+    sta ___net_tx+25
+    lda #<___net_tx
+    sta $10
+    lda #>___net_tx
+    sta $11
+    lda __nc_len
+    clc
+    adc #34
+    sta $12
+    lda __nc_len+1
+    adc #0
+    sta $13
+    jsr ___net_drv_send
+    tax
+    beq @busy
+    lda #1
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+; C set when we have an address and a mask
+proc __nc_have_net
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    lda ___net_cfg
+    ora ___net_cfg+1
+    ora ___net_cfg+2
+    ora ___net_cfg+3
+    beq @no
+    lda ___net_cfg+4
+    ora ___net_cfg+4+1
+    ora ___net_cfg+4+2
+    ora ___net_cfg+4+3
+    beq @no
+    sec
+    rts
+@no:
+    clc
+    rts
+endproc
+
+; C set when __nc_d is on our network ((d ^ ip) & mask == 0)
+proc __nc_on_net
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    ldx #3
+@byte:
+    lda __nc_d,x
+    eor ___net_cfg,x
+    and ___net_cfg+4,x
+    bne @no
+    dex
+    bpl @byte
+    sec
+    rts
+@no:
+    clc
+    rts
+endproc
+
+; the pseudo-header's sum (the addresses at ___net_rx+26, protocol A, the
+; payload's length __nc_pl) into $14-$17
+proc __nc_pseudo
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __nc_t
+    lda #<(___net_rx+26)
+    sta $10
+    lda #>(___net_rx+26)
+    sta $11
+    lda #8
+    sta $12
+    ldz #0
+    stz $13
+    lda __nc_pl             ; the proto and the length, added up front
+    clc
+    adc __nc_t
+    sta $14
+    lda __nc_pl+1
+    adc #0
+    sta $15
+    ldz #0
+    stz $16
+    stz $17
+    jsr ___net_csum_add
+    stq $14
+    rts
+endproc
+
+; the payload ($10, __nc_pl bytes) checked with the sum in $14: Z set when
+; it is right
+proc __nc_check
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nc_pl
+    sta $12
+    lda __nc_pl+1
+    sta $13
+    jsr ___net_csum
+    stx __nc_t
+    ora __nc_t
+    rts
+endproc
+
+; $10 the payload's address (___net_rx + 14 + hl)
+proc __nc_payload
+    .zp_clobbers $10, $11
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    lda #<(___net_rx+14)
+    clc
+    adc __nc_hl
+    sta $10
+    lda #>(___net_rx+14)
+    adc #0
+    sta $11
+    rts
+endproc
+
+proc __nc_icmp_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nc_pl+1           ; 8 bytes at least, 1480 at most
+    bne @long
+    lda __nc_pl
+    cmp #8
+    bcc @out
+    bra @size_ok
+@long:
+    cmp #>1481
+    bcc @size_ok
+    bne @out
+    lda __nc_pl
+    cmp #<1481
+    bcs @out
+@size_ok:
+    jsr __nc_payload
+    ldy #0
+    lda ($10),y
+    cmp #8                  ; echo requests only
+    bne @out
+    ldz #0
+    stz $14
+    stz $15
+    stz $16
+    stz $17
+    jsr __nc_check
+    bne @out
+    jsr __nc_payload        ; the reply: the request, copied
+    lda $10
+    sta $12
+    lda $11
+    sta $13
+    lda #<(___net_tx+34)
+    sta $10
+    lda #>(___net_tx+34)
+    sta $11
+    lda __nc_pl
+    sta $14
+    lda __nc_pl+1
+    sta $15
+    jsr _memcpy
+    ldz #0
+    stz ___net_tx+34               ; echo reply
+    stz ___net_tx+36
+    stz ___net_tx+37
+    lda #<(___net_tx+34)
+    sta $10
+    lda #>(___net_tx+34)
+    sta $11
+    ldz #0
+    stz $14
+    stz $15
+    stz $16
+    stz $17
+    lda __nc_pl
+    sta $12
+    lda __nc_pl+1
+    sta $13
+    jsr ___net_csum
+    stx ___net_tx+36
+    sta ___net_tx+37
+    lda #<(___net_rx+26)           ; to its sender
+    sta $10
+    lda #>(___net_rx+26)
+    sta $11
+    lda #1
+    sta $12
+    lda __nc_pl
+    sta $14
+    lda __nc_pl+1
+    sta $15
+    jmp ___net_ip_send
+@out:
+    rts
+endproc
+
+; the hooks' arguments: ip $10, the payload $12, its length $14
+proc __nc_hook_args
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    jsr __nc_payload
+    lda $10
+    sta $12
+    lda $11
+    sta $13
+    lda #<(___net_rx+14)
+    sta $10
+    lda #>(___net_rx+14)
+    sta $11
+    lda __nc_pl
+    sta $14
+    lda __nc_pl+1
+    sta $15
+    rts
+endproc
+
+proc __nc_ip_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nc_tl+1           ; the frame: 34 bytes at least
+    bne @long_enough
+    lda __nc_tl
+    cmp #34
+    bcc @out
+@long_enough:
+    lda ___net_rx+14
+    tax
+    and #$F0
+    cmp #$40
+    bne @out
+    txa
+    and #$0F
+    asl
+    asl
+    sta __nc_hl
+    cmp #20
+    bcc @out
+    lda __nc_tl             ; the frame's length - 14
+    sec
+    sbc #14
+    sta $08
+    lda __nc_tl+1
+    sbc #0
+    sta $09
+    lda ___net_rx+17               ; tl: hl <= tl <= the frame's
+    sta __nc_tl
+    lda ___net_rx+16
+    sta __nc_tl+1
+    lda $08
+    cmp __nc_tl
+    lda $09
+    sbc __nc_tl+1
+    bcc @out
+    lda __nc_tl
+    sec
+    sbc __nc_hl
+    sta __nc_pl
+    lda __nc_tl+1
+    sbc #0
+    sta __nc_pl+1
+    bcc @out
+    lda #<(___net_rx+14)           ; the header's checksum
+    sta $10
+    lda #>(___net_rx+14)
+    sta $11
+    lda __nc_hl
+    sta $12
+    ldz #0
+    stz $13
+    stz $14
+    stz $15
+    stz $16
+    stz $17
+    jsr ___net_csum
+    stx __nc_t
+    ora __nc_t
+    bne @out
+    lda ___net_rx+20               ; a fragment (MF or an offset)
+    and #$3F
+    ora ___net_rx+21
+    bne @out
+    ldx #3                  ; for us?
+@dst:
+    lda ___net_rx+30,x
+    sta __nc_d,x
+    dex
+    bpl @dst
+    ldx #3
+@ours:
+    lda __nc_d,x
+    cmp ___net_cfg,x
+    bne @not_ours
+    dex
+    bpl @ours
+    bra @take
+@out:
+    rts
+@not_ours:
+    lda __nc_d
+    and __nc_d+1
+    and __nc_d+2
+    and __nc_d+3
+    cmp #$FF
+    beq @take
+    lda ___net_cfg+4              ; our subnet's broadcast
+    ora ___net_cfg+4+1
+    ora ___net_cfg+4+2
+    ora ___net_cfg+4+3
+    beq @any
+    ldx #3
+@sub:
+    lda __nc_d,x
+    ora ___net_cfg+4,x
+    cmp #$FF
+    bne @any
+    dex
+    bpl @sub
+    jsr __nc_on_net
+    bcs @take
+@any:
+    lda ___net_bcast_ok
+    beq @out
+@take:
+    lda ___net_rx+23
+    cmp #1
+    bne @not_icmp
+    jmp __nc_icmp_in
+@not_icmp:
+    cmp #6
+    bne @not_tcp
+    lda ___net_bcast_ok
+    bne @out
+    lda __nc_pl+1           ; 20 bytes at least
+    bne @tcp_size
+    lda __nc_pl
+    cmp #20
+    bcc @out
+@tcp_size:
+    lda #6
+    jsr __nc_pseudo
+    jsr __nc_payload
+    jsr __nc_check
+    bne @out
+    ldx #3                  ; (TCP: our address only)
+@tcp_us:
+    lda __nc_d,x
+    cmp ___net_cfg,x
+    bne @out
+    dex
+    bpl @tcp_us
+    jsr __nc_hook_args
+    jmp ___net_tcp_in
+@not_tcp:
+    cmp #17
+    bne @out
+    lda __nc_pl+1           ; 8 bytes at least
+    bne @udp_size
+    lda __nc_pl
+    cmp #8
+    bcc @out
+@udp_size:
+    jsr __nc_payload
+    ldy #4                  ; its length: 8 <= ul <= the payload's
+    lda ($10),y
+    sta $0A
+    iny
+    lda ($10),y
+    sta __nc_t
+    ldx $0A
+    bne @ul_long
+    cmp #8
+    bcc @out2
+@ul_long:
+    lda __nc_pl
+    cmp __nc_t
+    lda __nc_pl+1
+    sbc $0A
+    bcc @out2
+    lda __nc_t
+    sta __nc_pl
+    lda $0A
+    sta __nc_pl+1
+    ldy #6                  ; a checksum given: checked (with the pseudo-header)
+    lda ($10),y
+    iny
+    ora ($10),y
+    beq @udp_go
+    lda #17
+    jsr __nc_pseudo
+    jsr __nc_payload
+    jsr __nc_check
+    bne @out2
+@udp_go:
+    jsr __nc_payload
+    ldy #2                  ; to port 68: DHCP's first
+    lda ($10),y
+    bne @udp
+    iny
+    lda ($10),y
+    cmp #68
+    bne @udp
+    jsr __nc_hook_args
+    jsr ___net_dhcp_in
+    tax
+    bne @out2
+@udp:
+    jsr __nc_hook_args
+    jmp ___net_udp_in
+@out2:
+    rts
+endproc
+
+proc _net_poll
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #8                  ; a burst at a time
+    sta __nc_n
+@frame:
+    lda #<___net_rx
+    sta $10
+    lda #>___net_rx
+    sta $11
+    jsr ___net_drv_recv
+    sta __nc_tl
+    stx __nc_tl+1
+    ora __nc_tl+1
+    beq @ticks
+    ldx #5                  ; to us, or broadcast
+@ours:
+    lda ___net_rx,x
+    cmp ___net_cfg+16,x
+    bne @bcast
+    dex
+    bpl @ours
+    bra @type
+@bcast:
+    ldx #5
+@ff:
+    lda ___net_rx,x
+    cmp #$FF
+    bne @next
+    dex
+    bpl @ff
+@type:
+    lda ___net_rx+12
+    cmp #$08
+    bne @next
+    lda ___net_rx+13
+    bne @not_ip
+    jsr __nc_ip_in
+    bra @next
+@not_ip:
+    cmp #$06
+    bne @next
+    jsr __nc_arp_in
+@next:
+    dec __nc_n
+    bne @frame
+@ticks:
+    jsr ___net_dhcp_tick
+    jmp ___net_tcp_tick
+    .func_flags zp_call
+endproc

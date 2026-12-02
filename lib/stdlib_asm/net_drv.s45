@@ -1,0 +1,404 @@
+; net_drv.s45 — <net.h>'s Ethernet controller (#855; was stdlib/net_drv.c):
+; reset, a frame in, a frame out (mega65-core ethernet.vhdl)
+;
+;   $D6E0  bit 0: 0 holds the controller and the PHY in reset; bit 1: 0
+;          the state machines and the receive ring; bit 7 (read): the
+;          transmitter idle. Running: $03
+;   $D6E1  bit 5 (read): a frame waits in the buffer after the CPU's; a 0->1
+;          edge of bit 1 rotates the CPU's view to it ($01 then $03; the
+;          write also sets the interrupt enables, bits 7/6: off here)
+;   $D6E2/3 the frame's length to send; $D6E4 = $01 sends it (the CRC added,
+;          a frame under 60 bytes padded by the hardware)
+;   $D6E5  filters: bit 0 drop unicast not for us, bit 1 deliver bad CRCs
+;          (and the MAC registers then read debug values), bit 4 broadcast,
+;          bit 5 multicast; bits 3-2 / 7-6 the clock phases
+;   $D6E6  MII management: the PHY's address (bits 7-5) and register; its
+;          value at $D6E7/$D6E8 a moment later (no busy flag)
+;   $D6E9-$D6EE the MAC address (the hypervisor sets it from the config)
+;   $FFDE800 the frame window: reads the CPU's receive buffer (+0/+1 the
+;          length, 11 bits, the flags in +1's bits 4-7: bit 7 a bad CRC;
+;          the frame from +2, its 4 CRC bytes counted on hardware, not on
+;          xemu), writes the transmit buffer
+;
+;   unsigned char __net_drv_init(unsigned char *mac)    mac $10: the
+;       controller reset and set up, its MAC address into mac, the PHY's
+;       link waited for (at most about 4 s); 0
+;   unsigned int __net_drv_recv(unsigned char *buf)     buf $10: the next
+;       frame waiting (1514 bytes at most): its length; 0 when none, or one
+;       with a bad CRC (dropped)
+;   unsigned char __net_drv_send(const unsigned char *buf, unsigned int len)
+;       buf $10, len $12: a frame of 14-1514 bytes sent (an odd length padded
+;       by a byte: mega-ip's field fix; buf has room for it): 1, 0 when the
+;       transmitter stayed busy
+;
+; The three are weak: a test defines its own (frames from a simulated
+; network) and this member is not linked.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.weak ___net_drv_init, ___net_drv_recv, ___net_drv_send
+.global ___net_drv_init, ___net_drv_recv, ___net_drv_send
+.extern _clock, ___dma_copy_far
+
+FRAME_MAX = 1514
+
+.segment "bss"
+__nd_buf:   .res 2          ; the caller's buffer
+__nd_len:   .res 2
+__nd_t:     .res 3          ; a wait's start (clock)
+__nd_n:     .res 1          ; its frames
+__nd_phy:   .res 1          ; the PHY's address (32: none)
+__nd_k:     .res 1
+__nd_hdr:   .res 2          ; the received frame's length and flags
+
+.segment "code"
+
+; the frames since __nd_t in A (255 at most); X, Y, Z clobbered
+proc __nd_since
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    sec
+    sbc __nd_t
+    pha
+    txa
+    sbc __nd_t+1
+    tax
+    tya
+    sbc __nd_t+2
+    stx __nd_k
+    ora __nd_k
+    beq @low
+    pla
+    lda #$FF
+    rts
+@low:
+    pla
+    rts
+endproc
+
+; __nd_t = clock()
+proc __nd_start
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    sta __nd_t
+    stx __nd_t+1
+    sty __nd_t+2
+    rts
+endproc
+
+; wait A frames
+proc __nd_wait
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __nd_n
+    jsr __nd_start
+@loop:
+    jsr __nd_since
+    cmp __nd_n
+    bcc @loop
+    rts
+endproc
+
+; PHY register 1 of the PHY at X: A low byte, X high byte
+proc __nd_mii1
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    txa
+    asl
+    asl
+    asl
+    asl
+    asl
+    ora #1
+    sta $D6E6
+    ldx #8                  ; (a moment: the management interface's 64 bits)
+    ldy #0
+@delay:
+    dey
+    bne @delay
+    dex
+    bne @delay
+    lda $D6E7
+    ldx $D6E8
+    rts
+endproc
+
+; the DMA copy of A:X bytes ($18/$19 set by the caller) between bank 0's
+; __nd_buf and the frame window: C clear in from $FFDE800 + Y (0 or 2), C
+; set out to $FFDE800
+proc __nd_dma
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $18
+    stx $19
+    bcs @out
+    lda __nd_buf            ; in: to the buffer, from the window
+    sta $10
+    lda __nd_buf+1
+    sta $11
+    ldz #0
+    stz $12
+    stz $13
+    tya
+    ora #$00
+    sta $14
+    lda #$E8
+    sta $15
+    lda #$FD
+    sta $16
+    lda #$0F
+    sta $17
+    jmp ___dma_copy_far
+@out:
+    ldz #0
+    stz $10                 ; out: to the window, from the buffer
+    lda #$E8
+    sta $11
+    lda #$FD
+    sta $12
+    lda #$0F
+    sta $13
+    lda __nd_buf
+    sta $14
+    lda __nd_buf+1
+    sta $15
+    ldz #0
+    stz $16
+    stz $17
+    jmp ___dma_copy_far
+endproc
+
+proc ___net_drv_init
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __nd_buf
+    lda $11
+    sta __nd_buf+1
+    ldz #0
+    stz $D6E0               ; controller and PHY in reset
+    jsr __nd_tenth
+    lda #$03
+    sta $D6E0
+    jsr __nd_tenth
+    ldz #0
+    stz $D6E1               ; interrupts off
+    ; our address and broadcast, no bad CRCs, no multicast; TX phase kept,
+    ; RX phase 1 (as WeeIP); after the reset: xemu's rewrites $D6E5
+    lda $D6E5
+    and #$0C
+    ora #$51
+    sta $D6E5
+    lda __nd_buf
+    sta $08
+    lda __nd_buf+1
+    sta $09
+    ldy #5
+@mac:
+    lda $D6E9,y
+    sta ($08),y
+    dey
+    bpl @mac
+    ; the link: PHY register 1 bit 2, at the first PHY address that
+    ; answers; none (xemu): about 4 s, as the other stacks wait
+    ldz #0
+    stz __nd_phy
+@find:
+    ldx __nd_phy
+    jsr __nd_mii1
+    cmp #$FF
+    bne @answers
+    cpx #$FF
+    beq @next
+@answers:
+    stx __nd_k
+    ora __nd_k
+    bne @link
+@next:
+    inc __nd_phy
+    lda __nd_phy
+    cmp #32
+    bcc @find
+@link:
+    lda #40                 ; 4 s in 5-frame steps (48 at 60 Hz)
+    bit $D06F
+    bpl @steps
+    lda #48
+@steps:
+    sta __nd_len
+@wait:
+    lda __nd_phy
+    cmp #32
+    bcs @slow
+    tax
+    jsr __nd_mii1
+    and #$04
+    bne @done
+@slow:
+    lda #5
+    jsr __nd_wait
+    dec __nd_len
+    bne @wait
+@done:
+    lda #0
+    rts
+    .func_flags zp_call
+endproc
+
+; a tenth of a second and a frame
+proc __nd_tenth
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #6
+    bit $D06F
+    bpl @wait
+    lda #7
+@wait:
+    jmp __nd_wait
+endproc
+
+proc ___net_drv_recv
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $D6E1
+    and #$20
+    beq @none
+    lda #$01                ; rotate first: the frame is in the next buffer
+    sta $D6E1
+    lda #$03
+    sta $D6E1
+    lda $10
+    pha
+    lda $11
+    pha
+    lda #<__nd_hdr          ; the length and flags
+    sta __nd_buf
+    lda #>__nd_hdr
+    sta __nd_buf+1
+    lda #2
+    ldx #0
+    ldy #0
+    clc
+    jsr __nd_dma
+    pla
+    sta __nd_buf+1
+    pla
+    sta __nd_buf
+    lda __nd_hdr+1
+    bmi @none               ; a bad CRC
+    and #$07
+    tax
+    lda __nd_hdr
+    ; (too long for us: dropped; the CRC beyond 1514: the protocols'
+    ; lengths say what is data)
+    cpx #>(FRAME_MAX+5)
+    bcc @fits
+    bne @none
+    cmp #<(FRAME_MAX+5)
+    bcs @none
+@fits:
+    cpx #>FRAME_MAX
+    bcc @short
+    bne @cut
+    cmp #<(FRAME_MAX+1)
+    bcc @short
+@cut:
+    lda #<FRAME_MAX
+    ldx #>FRAME_MAX
+@short:
+    cpx #0
+    bne @copy
+    cmp #14
+    bcc @none
+@copy:
+    sta __nd_len
+    stx __nd_len+1
+    ldy #2
+    clc
+    jsr __nd_dma
+    lda __nd_len
+    ldx __nd_len+1
+    rts
+@none:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___net_drv_send
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __nd_buf
+    lda $11
+    sta __nd_buf+1
+    lda $12
+    sta __nd_len
+    ldx $13
+    stx __nd_len+1
+    bne @not_short
+    cmp #14
+    bcc @fail
+@not_short:
+    cpx #>FRAME_MAX
+    bcc @size_ok
+    bne @fail
+    cmp #<(FRAME_MAX+1)
+    bcs @fail
+@size_ok:
+    jsr __nd_start
+@idle:
+    bit $D6E0               ; the transmitter idle (bit 7)
+    bmi @ready
+    jsr __nd_since
+    cmp #11
+    bcc @idle
+@fail:
+    lda #0
+    rts
+@ready:
+    lda __nd_len
+    lsr
+    bcc @even
+    lda __nd_buf            ; odd: a 0 after it
+    clc
+    adc __nd_len
+    sta $08
+    lda __nd_buf+1
+    adc __nd_len+1
+    sta $09
+    lda #0
+    tay
+    sta ($08),y
+    inc __nd_len
+    bne @even
+    inc __nd_len+1
+@even:
+    lda #$03
+    sta $D6E0
+    lda __nd_len
+    ldx __nd_len+1
+    sec
+    jsr __nd_dma
+    lda __nd_len
+    sta $D6E2
+    lda __nd_len+1
+    sta $D6E3
+    lda #$01
+    sta $D6E4
+    lda #1
+    rts
+    .func_flags zp_call
+endproc
