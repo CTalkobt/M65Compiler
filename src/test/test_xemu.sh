@@ -3278,6 +3278,13 @@ for comode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_conio_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_conio_xemu.c" "build/test/test_conio_${coname}_xemu.prg" "$coflags" -- "test_conio_$coname" "build/test/test_conio_${coname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s X25519 against RFC 7748's vectors (#877)
+for xmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r xname xflags <<< "$xmode"
+    echo "Testing test_x25519_xemu.c ($xname)..."
+    xemu_case "FAIL: test_x25519_xemu.c $xname (compilation/linking failed)" "src/test-resources/test_x25519_xemu.c" "build/test/test_x25519_${xname}_xemu.prg" "$xflags" -- "test_x25519_$xname" "build/test/test_x25519_${xname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: <time.h>'s clock_us (frames and the raster line)
 for cumode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r cuname cuflags <<< "$cumode"
