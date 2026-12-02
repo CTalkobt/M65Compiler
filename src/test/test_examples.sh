@@ -413,6 +413,15 @@ test_text "bob_demo" "$EXAMPLES/c/bob_demo/bobcheck.prg" "BOB DEMO CHECK OK, 150
 
 }
 
+unit_35() {   # bob_rrb
+build_example "$EXAMPLES/c/bob_rrb"
+# the test build: 150 frames of two sets of balls on the raster rewrite
+# buffer, then bob_done: the picture untouched, every RRB cell a token again
+make -C "$EXAMPLES/c/bob_rrb" check >/dev/null 2>&1
+test_text "bob_rrb" "$EXAMPLES/c/bob_rrb/rrbcheck.prg" "BOB RRB CHECK OK, 150 FRAMES" 20
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

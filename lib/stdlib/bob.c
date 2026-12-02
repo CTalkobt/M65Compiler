@@ -18,6 +18,8 @@
 extern unsigned char __tgi_mode;          /* tgi_vars.s45: $80 nibble colour, $40 generic */
 __fastcall__ void __bob_hw_init(void);    /* bob_core.s45's weak ones; bob_hw.c's */
 __fastcall__ void __bob_hw_done(void);
+__fastcall__ unsigned char __bob_rrb_init(bob_set_t *s);   /* bob_rrb.c's */
+__fastcall__ void __bob_rrb_done(bob_set_t *s);
 
 unsigned char bob_init(bob_set_t *s, const bob_driver_t *drv, bob_t *bobs, unsigned char *order, unsigned char max,
                        const bob_image_t *images, unsigned char nimages, unsigned char erase) {
@@ -32,6 +34,7 @@ unsigned char bob_init(bob_set_t *s, const bob_driver_t *drv, bob_t *bobs, unsig
     s->background = 0;
     s->count = 0;
     s->last = 0xFF;
+    s->ncell = 0;
     for (i = 0; i < max; i++) bobs[i].flags = 0;
     if (drv->kind == 0) {
         if (!tgi_drv) return BOB_ERR_DRIVER;
@@ -44,6 +47,7 @@ unsigned char bob_init(bob_set_t *s, const bob_driver_t *drv, bob_t *bobs, unsig
             if (images[i].fmt != BOB_FMT_FCM && images[i].fmt != BOB_FMT_NCM) return BOB_ERR_FORMAT;
         return BOB_OK;
     }
+    if (drv->kind == 1) return __bob_rrb_init(s);
     if (drv->kind == 2) {
         want = BOB_FMT_HW;
         for (i = 0; i < nimages; i++)
@@ -58,6 +62,7 @@ void bob_done(bob_set_t *s) {
     unsigned char i;
     bob_erase(s);
     if (s->drv->kind == 2) __bob_hw_done();
+    if (s->drv->kind == 1) __bob_rrb_done(s);
     for (i = 0; i < s->max; i++) s->bobs[i].flags = 0;
     s->count = 0;
 }

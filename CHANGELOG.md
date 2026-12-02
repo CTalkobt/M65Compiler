@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `bob_rrb`, software sprites on the raster rewrite buffer (#756, step 3)
+
+- `<bob.h>`'s third back-end: bobs written as GOTOX tokens and characters in cells after each row of the TGI screen,
+  which the VIC-IV draws over the picture as it builds each raster line, so nothing is drawn into the page and
+  nothing is erased. Images are columns of full-colour (or, at 640x200, nibble-colour) characters with a blank at
+  each end (`BOB_FMT_CHARS`, `bob_chars_from_rows`), placed to the pixel vertically by the token's Y offset (the
+  upward offset every core has). Depth order within a set; a set made later is in front of one made earlier; the
+  clip rectangle by the token's row mask and by columns, the right one trimmed. `<tgi.h>`: `TGI_IOCTL_RRB` gives
+  each row n cells (CHRCOUNT, LINESTEP), `TGI_IOCTL_SCREEN` the draw page's screen (`tgi_screen_t`); each page now
+  has its own colour RAM. Test `test_bob_rrb_xemu.c`, example `examples/c/bob_rrb`.
+
 ### Library: software sprites, `<bob.h>` (#756, step 2)
 
 - Bobs: a set of the program's bobs, a table of images and a back-end. `bob_blit` draws into the TGI draw page with

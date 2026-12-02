@@ -6,6 +6,9 @@
  *   bob_blit  drawn into the TGI draw page with tgi_putimage (any driver:
  *             a DMA job a column on the 320x200 / 640x200 ones), what they
  *             covered put back by bob_erase
+ *   bob_rrb   GOTOX tokens and characters after each row of the TGI
+ *             screen (the raster rewrite buffer; the 320x200 and 640x200
+ *             drivers): nothing drawn into the page, nothing to erase
  *   bob_hw    up to 8 bobs on the hardware sprites (<sprites.h>); needs no
  *             TGI driver
  *
@@ -43,6 +46,19 @@
  * image's colours are those of the sprite it gets: give the 8 the same 16.
  * Its coordinates are the screen's at 320 x 200 (SPRITE_X0, SPRITE_Y0 added).
  *
+ * bob_rrb's images are BOB_FMT_CHARS (bob_chars_from_rows): columns of
+ * full-colour characters (8 pixels wide, bpp 8, on the 320x200 driver; 16,
+ * bpp 4, on the 640x200 one), each a blank character, the image's top to
+ * bottom, another blank; at a multiple of 64 from $4000 to $7FFFF; colour 0
+ * transparent. bob_init takes the screen's RRB cells (tgi_ioctl
+ * TGI_IOCTL_RRB: max times the widest image's columns + 1, up to 120, when
+ * the screen has none) and a run of them for the set; a set made later is
+ * in front of one made earlier. A row of the screen holds what fits of a
+ * set's run (a column of an image a cell, and one more for each bob); what
+ * does not fit is not shown. The VIC-IV draws a row's cells in the time of
+ * a raster line: many bobs on one row can run out of it (the row garbled).
+ * With two pages bob_draw writes the draw page's screen.
+ *
  * Coordinates are signed (plain int is unsigned in cc45): a bob's (x, y)
  * is where its image's hot spot (hot_x, hot_y) goes. Collisions are by hit
  * box (box_*: in image pixels; all 0: the whole image), visible bobs only.
@@ -55,11 +71,12 @@ typedef struct bob_driver {
     unsigned char kind;               /* 0 blit, 1 rrb, 2 hw */
 } bob_driver_t;
 extern const bob_driver_t bob_blit;   /* into the TGI draw page (tgi_putimage) */
+extern const bob_driver_t bob_rrb;    /* on the raster rewrite buffer, after the TGI screen's rows */
 extern const bob_driver_t bob_hw;     /* up to 8 bobs on the hardware sprites */
 
 #define BOB_FMT_FCM    0              /* tgi_image_t stripes, 8 bpp (bob_blit) */
 #define BOB_FMT_NCM    1              /* stripes, 4 bpp (bob_blit) */
-#define BOB_FMT_CHARS  2              /* characters, column by column (bob_rrb, to come) */
+#define BOB_FMT_CHARS  2              /* characters, column by column (bob_rrb) */
 #define BOB_FMT_HW     3              /* hardware sprite data (bob_hw) */
 
 typedef struct {
@@ -112,12 +129,14 @@ typedef struct {
     unsigned char     *order;         /* max bytes from the program: bob indices in depth order */
     unsigned char      count;         /* the library's: bobs in use (in order) */
     unsigned char      last;          /* the library's: the bob drawn last ($FF: none) */
+    unsigned char      cell, ncell;   /* bob_rrb's: the set's run of a row's RRB cells */
+    unsigned char      rows[8];       /* bob_rrb's: the rows each page's run is in use in */
 } bob_set_t;
 
 #define BOB_OK          0
 #define BOB_ERR_DRIVER  1             /* the back-end doesn't work with the installed TGI driver */
 #define BOB_ERR_FORMAT  2             /* an image's format is not the back-end's */
-#define BOB_ERR_FULL    3             /* no free bob / hardware sprite */
+#define BOB_ERR_FULL    3             /* no free bob / hardware sprite / RRB cells */
 
 unsigned char bob_init(bob_set_t *s, const bob_driver_t *drv, bob_t *bobs, unsigned char *order, unsigned char max,
                        const bob_image_t *images, unsigned char nimages, unsigned char erase);
@@ -152,3 +171,8 @@ __fastcall__ bob_t *bob_at(const bob_set_t *s, signed int x, signed int y);     
  * (hot spot and box 0); returns the address after it */
 unsigned long bob_image_from_rows(bob_image_t *img, const unsigned char *rows, unsigned int w, unsigned int h,
                                   unsigned char bpp, signed int transparent, unsigned long dst);
+/* the same to bob_rrb's layout (BOB_FMT_CHARS) from dst rounded up to a
+ * multiple of 64 (bpp 8 or 4; colour 0 transparent); returns the address
+ * after it */
+unsigned long bob_chars_from_rows(bob_image_t *img, const unsigned char *rows, unsigned int w, unsigned int h,
+                                  unsigned char bpp, unsigned long dst);

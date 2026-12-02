@@ -19,6 +19,7 @@ cc45.icallinfo = 1
 .global _tgi_install, _tgi_uninstall, _tgi_init, _tgi_done
 .global _tgi_setviewpage, _tgi_setdrawpage
 .global ___tgi_draw, ___tgi_view, ___tgi_page, ___tgi_palsave, ___tgi_palset
+.global ___tgi_scr, ___tgi_rrbn, ___tgi_cells, ___tgi_ls, ___tgi_ssz, ___tgi_rrb_set
 .global ___tgi_heap, ___tgi_unheap
 .weak ___tgi_heap, ___tgi_unheap
 ; a generic driver's (___tgi_mode bit 6: tgi_gen.s45, linked with them):
@@ -48,6 +49,10 @@ ___tgi_draw:    .res 4      ; the draw page
 ___tgi_view:    .res 1      ; the view page
 ___tgi_page:    .res 8      ; the pages
 ___tgi_scr:     .res 8      ; their screens
+___tgi_rrbn:    .res 1      ; TGI_IOCTL_RRB's cells a row (0: none)
+___tgi_cells:   .res 1      ; a row's characters (CHRCOUNT): 40, or 40 + n + 2
+___tgi_ls:      .res 2      ; a row's bytes (LINESTEP): 2 a character
+___tgi_ssz:     .res 2      ; a screen's bytes (25 rows), and a page's colour RAM's
 ___tgi_palsave: .res 4      ; the palette at tgi_install: R, G, B (768 bytes)
 ___tgi_palset:  .res 1      ; tgi_setpalette changed the palette
 __ts_fblk:      .res 15     ; the memory (far pointers): pages, screens, palette
@@ -61,6 +66,7 @@ __ts_addr:      .res 4      ; its result
 __ts_n:         .res 2      ; take_screen's character number
 __ts_col:       .res 1
 __ts_drv:       .res 2      ; tgi_install's driver
+__ts_err:       .res 1      ; __tgi_rrb_set's result
 
 .segment "code"
 
@@ -104,7 +110,23 @@ __ts_vicregs:
 proc __ts_free
     ldx #0
 @blk:
-    lda __ts_fblk,x         ; a far pointer (k = X / 3)
+    phx
+    jsr __ts_free1
+    plx
+    inx
+    cpx #5
+    bne @blk
+    rts
+endproc
+
+; Free block X (0-4: the pages, the screens, the palette)
+proc __ts_free1
+    stx __ts_k
+    txa                     ; its far pointer: 3 X
+    asl a
+    adc __ts_k              ; (C clear: X < 128)
+    tax
+    lda __ts_fblk,x
     ora __ts_fblk+1,x
     ora __ts_fblk+2,x
     beq @heap
@@ -123,16 +145,12 @@ proc __ts_free
     sta __ts_fblk+1,x
     sta __ts_fblk+2,x
 @heap:
-    inx
-    inx
-    inx
-    cpx #15
-    bne @blk
-    ldx #0
-@hblk:
+    lda __ts_k              ; its heap block: 2 X
+    asl a
+    tax
     lda __ts_hblk,x
     ora __ts_hblk+1,x
-    beq @next
+    beq @out
     lda __ts_hblk,x
     sta $10
     lda __ts_hblk+1,x
@@ -143,12 +161,64 @@ proc __ts_free
     lda #0
     sta __ts_hblk,x
     sta __ts_hblk+1,x
-@next:
-    inx
-    inx
-    cpx #10
-    bne @hblk
+@out:
     rts
+endproc
+
+; unsigned char __tgi_rrb_set(unsigned char n) (tgi_ioctl's TGI_IOCTL_RRB):
+; the pages' screens taken again with n cells (0-120: a row's cells are
+; written with Z, under 256 bytes) after each row's 40 characters, shown if
+; tgi_init has; 0, or the error (TGI_ERR_*)
+proc ___tgi_rrb_set
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    cmp #121
+    bcc @n
+    lda #ERR_INV_ARG
+    rts
+@n:
+    sta ___tgi_rrbn
+    lda #0
+    sta __ts_err
+@again:
+    jsr __ts_layout
+    ldx #2                  ; the screens given back, then taken
+    jsr __ts_free1
+    ldx #3
+    jsr __ts_free1
+    ldx #0
+    jsr __ts_take_screen
+    beq @none
+    lda _tgi_pagecount
+    cmp #2
+    bcc @show
+    ldx #1
+    jsr __ts_take_screen
+    beq @none
+@show:
+    lda _tgi_gmode
+    beq @ok
+    jsr __ts_colours
+    lda ___tgi_view
+    jsr __ts_show
+@ok:
+    lda __ts_err            ; (after falling back to none: ERR_NO_RES)
+    rts
+@none:
+    lda ___tgi_rrbn         ; no room: back to none (what tgi_install had)
+    beq @lost
+    lda #0
+    sta ___tgi_rrbn
+    lda #ERR_NO_RES
+    sta __ts_err
+    bra @again
+@lost:
+    lda #ERR_NO_RES
+    rts
+    .func_flags zp_call
 endproc
 
 ; Block X (0..4): __ts_size bytes in bank 4 or 5, else (__ts_heap) the
@@ -278,7 +348,10 @@ proc __ts_take_page
 endproc
 
 ; Page X's screen: its characters' numbers, a column of 25 after another
-; (page / 64 up): Z clear when taken
+; (page / 64 up), rows ___tgi_ls bytes apart; with TGI_IOCTL_RRB's n cells,
+; after a row's 40 characters n GOTOX tokens to the right edge (320, 640
+; on the 640x200 driver), another, and a character drawn there (the VIC-IV
+; shows a row only up to the last character it drew): Z clear when taken
 proc __ts_take_screen
     phx
     txa
@@ -297,9 +370,9 @@ proc __ts_take_screen
     rol __ts_n+1
     dey
     bne @shift
-    lda #<2000
+    lda ___tgi_ssz
     sta __ts_size
-    lda #>2000
+    lda ___tgi_ssz+1
     sta __ts_size+1
     lda #1
     sta __ts_heap
@@ -352,13 +425,14 @@ proc __ts_take_screen
     bne @next
     inc __ts_n+1
 @next:
-    clc                     ; the next row: 80 bytes on
+    clc                     ; the next row: ___tgi_ls bytes on
     lda P
-    adc #80
+    adc ___tgi_ls
     sta P
+    lda P+1
+    adc ___tgi_ls+1
+    sta P+1
     bcc @same
-    inc P+1
-    bne @same
     inc P+2
 @same:
     dex
@@ -367,8 +441,92 @@ proc __ts_take_screen
     lda __ts_col
     cmp #40
     bne @col
+    lda ___tgi_rrbn
+    beq @done
+    clc                     ; P = the screen + 80: the first row's cells
+    lda __ts_addr
+    adc #80
+    sta P
+    lda __ts_addr+1
+    adc #0
+    sta P+1
+    lda __ts_addr+2
+    adc #0
+    sta P+2
+    ldx #25
+@rrow:
+    ldz #0
+    ldy ___tgi_rrbn
+    iny                     ; n + 1 GOTOX tokens
+@tok:
+    lda #<320
+    bit ___tgi_mode
+    bpl @t320
+    lda #<640
+@t320:
+    sta [P],z
+    inz
+    lda #>320
+    bit ___tgi_mode
+    bpl @h320
+    lda #>640
+@h320:
+    sta [P],z
+    inz
+    dey
+    bne @tok
+    lda #32                 ; and a character
+    sta [P],z
+    inz
+    lda #0
+    sta [P],z
+    clc
+    lda P
+    adc ___tgi_ls
+    sta P
+    lda P+1
+    adc ___tgi_ls+1
+    sta P+1
+    bcc @rsame
+    inc P+2
+@rsame:
+    dex
+    bne @rrow
+@done:
     lda #1
 @out:
+    rts
+endproc
+
+; ___tgi_cells, ___tgi_ls, ___tgi_ssz for ___tgi_rrbn
+proc __ts_layout
+    lda #40
+    ldx ___tgi_rrbn
+    beq @n
+    txa
+    clc
+    adc #42
+@n:
+    sta ___tgi_cells
+    asl a                   ; LINESTEP: 2 bytes a character
+    sta ___tgi_ls
+    lda #0
+    rol a
+    sta ___tgi_ls+1
+    lda #0                  ; the screen: 25 rows (16 + 8 + 1)
+    sta ___tgi_ssz
+    sta ___tgi_ssz+1
+    ldx #25
+@mul:
+    clc
+    lda ___tgi_ssz
+    adc ___tgi_ls
+    sta ___tgi_ssz
+    lda ___tgi_ssz+1
+    adc ___tgi_ls+1
+    sta ___tgi_ssz+1
+    dex
+    bne @mul
     rts
 endproc
 
@@ -426,6 +584,20 @@ proc __ts_show
     and #$F0
     ora Q
     sta $D063
+    lda #<TGI_COLOURS       ; its colour RAM: TGI_COLOURS + page * ___tgi_ssz
+    ldy #>TGI_COLOURS
+    cpx #0
+    beq @col
+    clc
+    adc ___tgi_ssz
+    pha
+    tya
+    adc ___tgi_ssz+1
+    tay
+    pla
+@col:
+    sta $D064
+    sty $D065
     rts
 endproc
 
@@ -477,6 +649,9 @@ proc _tgi_install
     bne @err
     bra @setdrv
 @vicpages:
+    lda #0                  ; no RRB cells yet
+    sta ___tgi_rrbn
+    jsr __ts_layout
     ldx #0                  ; the pages, then what fits beside them
     jsr __ts_take_page
     beq @nores
@@ -656,53 +831,7 @@ proc _tgi_init
     lda __ts_old+5          ; CHR16, FCLRHI
     ora #$05
     sta $D054
-    lda #80                 ; 2 bytes a character
-    sta $D058
-    lda #40
-    sta $D05E
-    lda #<TGI_COLOURS
-    sta $D064
-    lda #>TGI_COLOURS
-    sta $D065
-    ldx #3                  ; the colour RAM: 0 ($08: nibble colour), every
-@cr:                        ; second byte $FF ($0F)
-    lda @crad,x
-    sta $10,x
-    dex
-    bpl @cr
-    lda #<2000
-    sta $14
-    lda #>2000
-    sta $15
-    lda ___tgi_mode
-    lsr a
-    lsr a
-    lsr a
-    lsr a                   ; ($80: $08)
-    sta $16
-    jsr ___dma_fill_far
-    ldx #3
-@cr2:
-    lda @crad,x
-    sta $10,x
-    dex
-    bpl @cr2
-    inc $10
-    lda #<1000
-    sta $14
-    lda #>1000
-    sta $15
-    lda #$FF
-    bit ___tgi_mode
-    bpl @fcm
-    lda #$0F
-@fcm:
-    sta $16
-    lda #2
-    sta $18
-    lda #0
-    sta $19
-    jsr ___dma_fill_far_step
+    jsr __ts_colours
     lda #1
     sta _tgi_gmode
     lda #0
@@ -748,9 +877,117 @@ proc _tgi_init
     lda _tgi_fontheight
     sta _tgi_charheight+1
     rts
-@crad:
-    .byte $00, $30, $F8, $0F    ; COLOUR_RAM + TGI_COLOURS ($FF83000)
     .func_flags zp_call
+endproc
+
+; The rows' layout ($D058/$D059 LINESTEP, $D05E CHRCOUNT) and the pages'
+; colour RAM (TGI_COLOURS + page * ___tgi_ssz): a character's first byte 0
+; ($08: nibble colour), its second $FF ($0F); the RRB cells' GOTOX ($10, 0)
+proc __ts_colours
+    lda ___tgi_ls
+    sta $D058
+    lda ___tgi_ls+1
+    sta $D059
+    lda ___tgi_cells
+    sta $D05E
+    lda ___tgi_ssz          ; $14 = the bytes: the pages' (1 or 2)
+    sta $14
+    lda ___tgi_ssz+1
+    sta $15
+    lda _tgi_pagecount
+    cmp #2
+    bcc @one
+    asl $14
+    rol $15
+@one:
+    lda $14
+    pha
+    lda $15
+    pha
+    jsr @crad
+    lda ___tgi_mode
+    lsr a
+    lsr a
+    lsr a
+    lsr a                   ; ($80: $08)
+    sta $16
+    jsr ___dma_fill_far
+    jsr @crad
+    inc $10
+    pla                     ; every second byte: half as many
+    lsr a
+    sta $15
+    pla
+    ror a
+    sta $14
+    lda #$FF
+    bit ___tgi_mode
+    bpl @fcm
+    lda #$0F
+@fcm:
+    sta $16
+    lda #2
+    sta $18
+    lda #0
+    sta $19
+    jsr ___dma_fill_far_step
+    lda ___tgi_rrbn
+    beq @out
+    jsr @crad               ; P = the first row's cells
+    ldx #3
+@p:
+    lda $10,x
+    sta P,x
+    dex
+    bpl @p
+    clc
+    lda P
+    adc #80
+    sta P
+    bcc @rows
+    inc P+1
+@rows:
+    lda #25
+    ldx _tgi_pagecount
+    cpx #2
+    bcc @r1
+    lda #50                 ; (page 1's rows follow page 0's: ___tgi_ssz on)
+@r1:
+    tax
+@row:
+    ldz #0
+    ldy ___tgi_rrbn
+    iny
+@cell:
+    lda #$10
+    sta [P],z
+    inz
+    lda #0
+    sta [P],z
+    inz
+    dey
+    bne @cell
+    clc
+    lda P
+    adc ___tgi_ls
+    sta P
+    lda P+1
+    adc ___tgi_ls+1
+    sta P+1
+    dex
+    bne @row
+@out:
+    rts
+@crad:                      ; $10-$13 = COLOUR_RAM + TGI_COLOURS ($FF83000)
+    lda #$00
+    sta $10
+    lda #$30
+    sta $11
+    lda #$F8
+    sta $12
+    lda #$0F
+    sta $13
+    rts
 endproc
 
 ; Q := register X's address (__ts_vicregs), Y 0

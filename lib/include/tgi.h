@@ -76,7 +76,8 @@
 #define TGI_IOCTL_DRAWPAGE_ADDR 0x80    /* *(unsigned long *)data := the draw page's address */
 #define TGI_IOCTL_VIEWPAGE_ADDR 0x81    /* *(unsigned long *)data := the view page's address */
 #define TGI_IOCTL_LAYOUT        0x82    /* *(tgi_layout_t *)data := the draw page's layout */
-/* (0x83, 0x84 kept for #756's software sprites) */
+#define TGI_IOCTL_RRB           0x83    /* *(unsigned char *)data RRB cells after each row's 40 characters (0-120) */
+#define TGI_IOCTL_SCREEN        0x84    /* *(tgi_screen_t *)data := the draw page's screen */
 #define TGI_IOCTL_PLANES        0x85    /* bitplane drivers, before tgi_init: *(unsigned char *)data planes */
 #define TGI_IOCTL_BASIC_SCREEN  0x86    /* bitplane drivers: *(unsigned char *)data := BASIC's screen number */
 
@@ -93,6 +94,23 @@ typedef struct {
     unsigned char col_px;               /* pixels a character column: 8 (FCM) / 16 (NCM) */
     unsigned char bpp;                  /* bits a pixel: 8 (FCM) / 4 (NCM) */
 } tgi_layout_t;
+
+/* The 320x200 and 640x200 drivers' screen: 25 rows of 16-bit characters
+ * (CHR16), linestep bytes apart, the colour RAM's rows likewise. A row is
+ * the page's 40 characters, then (after tgi_ioctl(TGI_IOCTL_RRB, &n)) n
+ * cells from first_free_cell, each a GOTOX token to the right edge (screen
+ * word 320, 640 at 640x200; colour word $0010) until the program writes
+ * its own there, then a closing GOTOX and a character (the VIC-IV shows a
+ * row only as far as the last character it drew). With two pages each has
+ * its screen and colour RAM; this is the draw page's. For bob_rrb
+ * (<bob.h>), or the program's own GOTOX tokens over a TGI picture (<rrb.h>). */
+typedef struct {
+    unsigned long screen;               /* the screen's address (row 0, character 0) */
+    unsigned long colour;               /* its colour RAM's ($FF8xxxx) */
+    unsigned int  linestep;             /* bytes a row */
+    unsigned char first_free_cell;      /* the first RRB cell: 40 */
+    unsigned char cells;                /* RRB cells a row (n) */
+} tgi_screen_t;
 
 /* The byte of pixel (x, y) (0 <= x <= tgi_getmaxx(), 0 <= y <= tgi_getmaxy())
  * of a page with layout *l, and the pixel's nibble in it (NCM; 0 the low one,

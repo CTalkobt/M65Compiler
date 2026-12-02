@@ -29,6 +29,11 @@ extern unsigned long __tgi_page[2];     /* the pages */
 extern unsigned long __tgi_palsave;     /* the palette at tgi_install: R, G, B (768 bytes) */
 extern unsigned char __tgi_palset;      /* tgi_setpalette changed the palette */
 extern unsigned char __tgi_mode;        /* tgi_vars.s45's: $80, the 640x200 driver; $40 a generic one ($20 a text one) */
+extern unsigned long __tgi_scr[2];      /* tgi_setup.s45's: the pages' screens */
+extern unsigned char __tgi_rrbn;        /* TGI_IOCTL_RRB's cells a row */
+extern unsigned int  __tgi_ls;          /* a row's bytes (LINESTEP) */
+extern unsigned int  __tgi_ssz;         /* a screen's bytes, and a page's colour RAM's */
+__fastcall__ unsigned char __tgi_rrb_set(unsigned char n);
 
 /* The drivers' bars (tgi_fcm.s45, tgi_ncm.s45, each linked with its
  * drivers; without one, nothing) */
@@ -122,6 +127,21 @@ unsigned tgi_ioctl(unsigned char code, void *data) {
                 l->col_px = 8;
                 l->bpp = 8;
             }
+            return TGI_ERR_OK;
+        }
+        if (code == TGI_IOCTL_RRB) {
+            unsigned char r = __tgi_rrb_set(*(unsigned char *)data);
+            if (r != TGI_ERR_OK) tgi_error = r;
+            return r;
+        }
+        if (code == TGI_IOCTL_SCREEN) {
+            tgi_screen_t *t = (tgi_screen_t *)data;
+            unsigned char k = (tgi_pagecount > 1 && __tgi_draw == __tgi_page[1]) ? 1 : 0;
+            t->screen = __tgi_scr[k];
+            t->colour = 0xFF83000ul + (k ? __tgi_ssz : 0);
+            t->linestep = __tgi_ls;
+            t->first_free_cell = 40;
+            t->cells = __tgi_rrbn;
             return TGI_ERR_OK;
         }
     }

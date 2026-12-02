@@ -314,6 +314,23 @@ text screen.
 
 ![bob_demo](images/bob_demo.png)
 
+### bob_rrb
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/bob_rrb) —
+`<bob.h>`'s software sprites on the raster rewrite buffer (`bob_rrb`, #756).
+Thirty spinning balls bounce over a picture on the 320x200 TGI screen without
+being drawn into it: each is a GOTOX token and a character per column in
+cells after each row of the screen (`TGI_IOCTL_RRB`), which the VIC-IV draws
+over the picture as it builds each raster line, so nothing is erased. A ball
+is placed to the pixel vertically by the token's Y offset, its image columns
+of characters with a blank at each end (`bob_chars_from_rows`). Lower balls
+are nearer (`bob_depth` by y), and a second set of three big balls, made
+later, is in front of them all. A key quits. `make check` builds a test that
+runs 150 frames, then checks the picture was never touched and `bob_done`
+left only unused tokens, and reports on the text screen.
+
+![bob_rrb](images/bob_rrb.png)
+
 ### map_decode
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
