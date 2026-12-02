@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: `#>(buf + N - 6)` and `#<(N + buf)` are relocated (#861, the related limit)
+
+- A byte-selected immediate or `.byte` value naming the label and a constant name (`#>(buf + DNS_MAX - 6)`) was
+  refused, "it holds the address of a label … in part": the check moved the selected byte, not the expression it is
+  taken from. It now checks the expression under `<` / `>`. And the label no longer has to come first
+  (`#>(N + buf - 6)`, `.byte <(N + buf)`, an `.extern` label too): it was taken from the first name in the parentheses.
+  `2*buf` and `buf + buf` are still errors.
+
 ### ca45: an equate of a relocatable label keeps its relocation (#861)
 
 - In `ca45 -c`, `AL = buf` took `buf`'s offset in its segment as a plain constant: `lda AL+12` was assembled without

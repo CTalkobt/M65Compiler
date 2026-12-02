@@ -2368,6 +2368,26 @@ done
 if [ $r861 = 1 ]; then
     echo "SUCCESS: an equate of a relocatable label is relocated (#861)"
 else echo "FAIL: an equate of a relocatable label is relocated (#861)"; failed=$((failed + 1)); fi
+# #<expr / #>expr with two names (#>(buf + DN - 6)) was refused ("in part":
+# the check moved the byte, not expr) and with the label after a constant
+# (#>(DN + buf)) got no relocation; linked they are the bytes of buf + 294.
+# 2*buf and buf + buf stay errors
+i861=1
+for e in 'lda #>(buf + DN - 6)|a921' 'lda #<(buf + DN - 6)|a92b' 'lda #>(DN + buf - 6)|a921' 'lda #>(buf + (DN - 6))|a921' \
+         'lda #>(bend - buf + DN)|a902' '.byte <(DN + buf - 6), >(DN + buf - 6)|2b21'; do
+    printf 'DN = 300\n.segment "bss"\n    .res 2\nbuf: .res 400\nbend:\n.segment "code"\n    %s\n    rts\n' "${e%%|*}" > $T861/imm.s45
+    rm -f $T861/imm.bin
+    ./bin/ca45 -c $T861/imm.s45 -o $T861/imm.o45 >/dev/null 2>&1 && ./bin/ln45 -t 0x2000 -o $T861/imm.bin $T861/imm.o45 >/dev/null 2>&1
+    [ -f $T861/imm.bin ] && [ "$(xxd -p -l 2 $T861/imm.bin)" = "${e#*|}" ] || { i861=0; echo "  ${e%%|*}: $(xxd -p -l 2 $T861/imm.bin 2>&1)"; }
+done
+for e in 'lda #>(2*buf + DN)' 'lda #<(buf + buf + DN)'; do
+    printf 'DN = 300\n.segment "bss"\nbuf: .res 4\n.segment "code"\n    %s\n    rts\n' "$e" > $T861/imm.s45
+    ./bin/ca45 -c $T861/imm.s45 -o $T861/imm.o45 >/dev/null 2>$T861/imm.err && { i861=0; echo "  $e: accepted"; }
+    grep -q "can't be relocated" $T861/imm.err || { i861=0; echo "  $e: $(cat $T861/imm.err)"; }
+done
+if [ $i861 = 1 ]; then
+    echo "SUCCESS: #<(lbl + a + b) and #>(a + lbl) are relocated"
+else echo "FAIL: #<(lbl + a + b) and #>(a + lbl) are relocated"; failed=$((failed + 1)); fi
 
 if [ $failed -eq 0 ]; then
     echo "All assembler feature tests passed!"
