@@ -448,7 +448,7 @@ glyphs made from the font, cached in bank 4/5). `tgi.h` is cc65's TGI (320x200, 
 pages of VIC-IV full-colour characters in bank 4/5; 640x200, 16 colours, nibble-colour characters; the VIC-II bitmaps (`mega65-hires`, `mega65-mcm`); the VIC-III's bitplanes (`mega65-bp320`, `bp640`, `bp320i`, `bp640i`: up to 256 colours, laid out and registered as BASIC 65's graphics kernel does, `tgi_bp.s45`, `tgi_bpsetup.c`, #656) and the
 KERNAL's 40x25 / 80x50 text screens with block characters (`mega65-text-*`: the generic drivers, `tgi_gen.s45`;
 `tgi_toggle_case`, `tgi_copyrect`, #645);
-`stdlib/tgi*.c`, `stdlib_asm/tgi_*.s45`). `sprites.h` is the VIC-IV's 8 hardware sprites
+`stdlib/tgi*.c`, `stdlib_asm/tgi_*.s45`; images: `tgi_getimage` / `tgi_putimage` / `tgi_putimage_scaled`, vertical stripes drawn a DMA job a column, `tgi_image.s45`, #756). `sprites.h` is the VIC-IV's 8 hardware sprites
 (`stdlib_asm/sprites.s45`). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
 callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.h` (fine and coarse scrolling of the
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`

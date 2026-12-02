@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: images in `<tgi.h>` (#756, step 1)
+
+- `tgi_imagesize`, `tgi_getimage`, `tgi_putimage` (`TGI_PUT_COPY`, `TGI_PUT_MASK`) and `tgi_putimage_scaled`, after
+  BGI's: an image (`tgi_image_t`) is w x h pixels at a 28-bit address in vertical stripes, the draw page's own
+  layout, so on the 320x200 drivers each visible column is one DMA job (the mask the DMA's transparency, scaling its
+  fractional source step) and on the 640x200 ones a 4 bpp image at an even x a job a column of byte pairs; the
+  generic drivers and the other cases a pixel at a time. Clipped to the screen; `tgi_getimage` reads 0 off it.
+  `stdlib_asm/tgi_image.s45` (linked only when used), `stdlib/tgi_imgsize.c`. Test `test_tgi_image_xemu.c`, example
+  `examples/c/tgi_images`. The software sprites of `<bob.h>` draw with them (steps 2 and 3).
+
 ### cc45 / ca45 / al45: STQ sets N and Z from A (#865)
 
 - On a MEGA65 STQ's `NEG NEG` prefix leaves N and Z set from A (the low byte), not unchanged as the Book's STQ entry

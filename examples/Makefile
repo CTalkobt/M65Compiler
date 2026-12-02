@@ -31,6 +31,7 @@ SUBDIRS = \
 	c/fcm_graphics \
 	c/fonts \
 	c/tgi_demo \
+	c/tgi_images \
 	c/map_decode \
 	c/tunes \
 	c/drums \
