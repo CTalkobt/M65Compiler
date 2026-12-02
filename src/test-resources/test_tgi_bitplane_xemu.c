@@ -17,9 +17,13 @@
  *       not know the bitplane drivers' names (TGI_ERR_CANNOT_LOAD)
  *   [6] mega65-bp320i.tgi: 400 lines, even and odd lines' segments
  *   [7] mega65-bp640i.tgi: 2 planes, 4 colours; 3 planes do not fit
+ *   [8] bars and lines along an axis (the DMA path, tgi_bpsetup.c's
+ *       __tgi_bp_bar) on each driver: ragged ends, one byte, whole character
+ *       rows, the full width, 400 lines' even and odd lines; every pixel
+ *       around them checked
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 AA
  */
 #include <tgi.h>
 #include <tgi/tgi-error.h>
@@ -68,15 +72,45 @@ static unsigned char colour_at(unsigned char n, unsigned int x, unsigned int y) 
     return c;
 }
 
+/* the screen cleared, (x1, y1)-(x2, y2) drawn in colour c (a bar, or a line:
+ * l), the pixels of the window around it checked (c inside, 0 outside) */
+static unsigned char bar_ok(unsigned char n, signed int x1, signed int y1, signed int x2, signed int y2, unsigned char c, unsigned char l) {
+    signed int x, y, wx1 = x1 - 9, wy1 = y1 - 3, wx2 = x2 + 9, wy2 = y2 + 3;
+    unsigned char in;
+    if (wx1 < 0) wx1 = 0;
+    if (wy1 < 0) wy1 = 0;
+    if (wx2 > (signed int)tgi_getmaxx()) wx2 = (signed int)tgi_getmaxx();
+    if (wy2 > (signed int)tgi_getmaxy()) wy2 = (signed int)tgi_getmaxy();
+    tgi_clear();
+    tgi_setcolor(c);
+    if (l) tgi_line(x2, y2, x1, y1);
+    else tgi_bar(x2, y2, x1, y1);
+    for (y = wy1; y <= wy2; y++)
+        for (x = wx1; x <= wx2; x++) {
+            in = x >= x1 && x <= x2 && y >= y1 && y <= y2;
+            if (colour_at(n, (unsigned int)x, (unsigned int)y) != (in ? c : 0)) return 0;
+        }
+    return 1;
+}
+
 static unsigned char entry(void) {
     unsigned char s = 0xFF;
     if (tgi_ioctl(TGI_IOCTL_BASIC_SCREEN, &s) != TGI_ERR_OK) return 0xFF;
     return (unsigned char)(s << 2);
 }
 
+/* driver d shown, n planes, BASIC's segments found */
+static void show(const void *d, unsigned char w, unsigned char t) {
+    tgi_install(d);
+    tgi_init();
+    assign(entry());
+    wide = w;
+    tall = t;
+}
+
 int main(void) {
     unsigned char i, e, ok, n;
-    for (i = 0; i < 9; i++) RESULT(i) = 0;
+    for (i = 0; i < 10; i++) RESULT(i) = 0;
 
     /* [0] */
     tgi_install(tgi_static_bp320);
@@ -202,6 +236,32 @@ int main(void) {
     tgi_uninstall();
     RESULT(7) = ok ? 8 : 0;
 
-    RESULT(8) = 0xAA;
+    /* [8] */
+    show(tgi_static_bp320, 0, 0);
+    ok = bar_ok(8, 3, 5, 77, 30, 0xA5, 0) &&      /* ends in a byte, rows 8-23 whole */
+         bar_ok(8, 17, 40, 21, 50, 0x5A, 0) &&    /* inside one byte */
+         bar_ok(8, 24, 60, 31, 61, 0xFF, 0) &&    /* one whole byte */
+         bar_ok(8, 0, 9, 319, 47, 0x3C, 0) &&     /* the full width */
+         bar_ok(8, 100, 3, 100, 60, 0x81, 1) &&   /* lines */
+         bar_ok(8, 5, 70, 200, 70, 0x7E, 1) && bar_ok(8, 300, 190, 319, 199, 0x11, 0);
+    tgi_done();
+    tgi_uninstall();
+    show(tgi_static_bp320i, 0, 1);
+    ok = ok && bar_ok(4, 13, 7, 50, 60, 9, 0) && bar_ok(4, 8, 16, 15, 47, 6, 0) && bar_ok(4, 0, 0, 319, 47, 5, 0) &&
+         bar_ok(4, 40, 101, 40, 398, 15, 1) && bar_ok(4, 0, 380, 319, 399, 12, 0);
+    tgi_done();
+    tgi_uninstall();
+    show(tgi_static_bp640, 1, 0);
+    ok = ok && bar_ok(4, 601, 100, 639, 140, 6, 0) && bar_ok(4, 0, 150, 639, 199, 11, 0) &&
+         bar_ok(4, 333, 7, 600, 7, 3, 1);
+    tgi_done();
+    tgi_uninstall();
+    show(tgi_static_bp640i, 1, 1);
+    ok = ok && bar_ok(2, 1, 1, 30, 40, 2, 0) && bar_ok(2, 620, 380, 639, 399, 3, 0);
+    tgi_done();
+    tgi_uninstall();
+    RESULT(8) = ok ? 9 : 0;
+
+    RESULT(9) = 0xAA;
     return 0;
 }
