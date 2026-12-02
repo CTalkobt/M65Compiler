@@ -2011,6 +2011,13 @@ void AssemblerParser::pass1() {
                     if (!cpu6502) throwAt(stmt->line, 1, "nop disallowed (it is eom on the 45GS02; .cpu 6502 allows it)");
                     stmt->instr.mnemonic = "eom";
                 }
+                // ($42 $42 $42: a 32-bit negate only on newer cores (mega65-core #645,
+                // as xemu emulates it); older ones run it as three NEGs, A alone
+                // negated, #863. Assembled, with a warning.)
+                if (stmt->instr.mnemonic == "negq")
+                    addWarning(formatDiagnostic(fileForLine(stmt->line), stmt->line, 1, Severity::Warning,
+                        "negq ($42 $42 $42) negates Q only on newer MEGA65 cores; on older ones it runs as three "
+                        "NEGs, which negate A alone (neg.32, or complement and add 1, works on every core)"));
                 if (stmt->instr.mnemonic == "proc") {
                     if (currentProc != nullptr) {
                         addError(formatDiagnostic(stmtFile(*stmt), stmt->line, 1, Severity::Error,

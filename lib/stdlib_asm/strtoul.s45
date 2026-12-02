@@ -249,9 +249,7 @@ proc _strtoul
 @value:
     lda __strto_neg
     beq @pos
-    ldq __strto_r
-    negq
-    rts
+    jmp __strto_negate
 @pos:
     ldq __strto_r
     rts
@@ -362,9 +360,7 @@ proc _strtol
     ldq __strto_r
     rts
 @negate:
-    ldq __strto_r
-    negq
-    rts
+    jmp __strto_negate
 @huge:
     lda #ERANGE
     sta _errno
@@ -400,4 +396,26 @@ proc _strtol
     taz
     rts
     .func_flags zp_call
+endproc
+
+; Q = -__strto_r (the 45GS02 has no 32-bit negate: NEGQ's $42 $42 $42
+; negates A alone)
+proc __strto_negate
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sec
+    sbc __strto_r
+    pha
+    lda #0
+    sbc __strto_r+1
+    tax
+    lda #0
+    sbc __strto_r+2
+    tay
+    lda #0
+    sbc __strto_r+3
+    taz
+    pla
+    rts
 endproc

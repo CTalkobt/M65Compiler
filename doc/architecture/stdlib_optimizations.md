@@ -28,7 +28,7 @@ Until `srand`: two reads of the hardware RNG (`$D7EF`), each after waiting for `
 
 ### clock — `clock.s45`
 
-Reads the KERNAL's 24-bit frame counter (`$110C`–`$110E`) until no byte changed since, and negates it (`negq`): 32 bytes (the C version was 222).
+Reads the KERNAL's 24-bit frame counter (`$110C`–`$110E`) until no byte changed since, and negates it (complemented, + 1: not `negq`, which the 45GS02 does not have; `$42 $42 $42` negates A alone): 46 bytes (the C version was 222).
 
 ### strtoul / strtol — `strtoul.s45`
 
