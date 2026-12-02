@@ -151,9 +151,10 @@ Only the modes the 45GS02 defines for Q are accepted; any other is an error with
 | `TSB TRB` | Z |
 | `CLC SEC`, `CLI SEI`, `CLD SED`, `CLV`, `CLE SEE` | the named flag |
 | `PLP`, `RTI` | all |
-| `STA STX STY STZ STQ`, `TXS TYS TAB`, `PHA PHP PHX PHY PHZ PHW`, `SMBn RMBn`, branches, `JMP JSR BSR RTS RTN`, `MAP EOM` | none |
+| `STQ` | N, Z **from A** (the low byte, not the 32-bit value): its `NEG NEG` prefix runs as two NEGs (#865) |
+| `STA STX STY STZ`, `TXS TYS TAB`, `PHA PHP PHX PHY PHZ PHW`, `SMBn RMBn`, branches, `JMP JSR BSR RTS RTN`, `MAP EOM` | none |
 
-`MAP` loads the memory mapper from A/X/Y/Z and inhibits interrupts until the next `EOM`. `TAB` sets the base page; `TYS`/`TXS` set the stack pointer high/low byte (`CLE` enables the 16-bit stack). Quad instructions set the flags from the 32-bit result.
+`MAP` loads the memory mapper from A/X/Y/Z and inhibits interrupts until the next `EOM`. `TAB` sets the base page; `TYS`/`TXS` set the stack pointer high/low byte (`CLE` enables the 16-bit stack). Quad instructions set the flags from the 32-bit result, except `STQ`: on a MEGA65 it leaves N and Z set from A (measured: `$00000600` stored gives Z = 1, `$00000080` N = 1), so a branch on the flags of a 32-bit result goes before the `stq` (or `php` / `stq` / `plp`). xemu keeps the flags, which is why only hardware shows it.
 
 ---
 

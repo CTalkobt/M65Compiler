@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45 / al45: STQ sets N and Z from A (#865)
+
+- On a MEGA65 STQ's `NEG NEG` prefix leaves N and Z set from A (the low byte), not unchanged as the Book's STQ entry
+  and xemu have it: measured, storing `$00000600` sets Z, `$00000080` N. In `<net.h>`'s assembly TCP a `sbcq` /
+  `stq` / `beq` took every ACK whose difference had a low byte of `$00` or `$80`+ as old. The tools now model it:
+  cc45's flag-restore pruning counts `stq` as setting N/Z, al45's `mega65-flag-stale` reports a branch on a
+  comparison's N/Z after a `stq` (`php` / `stq` / `plp` keeps them), and ca45's tracked flags forget N/Z at a `stq`
+  (C and V kept). `opcodes.md` lists it. Neither cc45's code (the library, the runtime and GCC torture tests in both
+  conventions) nor the library's assembly branches on flags across a `stq`.
+
 ### ca45: a proc may not reuse a label's name (#864)
 
 - `proc twice` after `twice: .res 4` (or before it) was accepted, and every use of the name took the proc's address:
