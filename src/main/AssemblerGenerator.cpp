@@ -727,6 +727,17 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                             int ni = ti + 1;
                             while (ti >= 0 && ni + 1 < (int)parser->tokens.size() &&
                                    parser->tokens[ni].type == AssemblerTokenType::OPEN_PAREN) ni++;
+                            // (<(N + buf): the label need not come first)
+                            for (int t = ni; ti >= 0 && t < (int)parser->tokens.size(); ++t) {
+                                const auto& tok = parser->tokens[t];
+                                if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE ||
+                                    (tok.type == AssemblerTokenType::COMMA)) break;
+                                if (tok.type == AssemblerTokenType::IDENTIFIER &&
+                                    (parser->isExternSymbol(tok.value) || parser->isRelocatableSymbolIn(tok.value, stmt->scopePrefix))) {
+                                    ni = t;
+                                    break;
+                                }
+                            }
                             if (ti >= 0 && !a.empty() && (a[0] == '<' || a[0] == '>') && ni < (int)parser->tokens.size() &&
                                 parser->tokens[ni].type == AssemblerTokenType::IDENTIFIER) {
                                 std::string name = parser->tokens[ni].value;

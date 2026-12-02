@@ -484,6 +484,17 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         // gives the carry byte
         int exprIdx = idx;
         while (idx + 1 < (int)parser.tokens.size() && parser.tokens[idx].value == "(") idx++;
+        // (#>(N + buf - 6): the label need not come first; relocatedAs checks
+        // the expression holds it once)
+        for (int t = idx; t < (int)parser.tokens.size(); ++t) {
+            const auto& tok = parser.tokens[t];
+            if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE) break;
+            if (tok.type == AssemblerTokenType::IDENTIFIER &&
+                (parser.isExternSymbol(tok.value) || parser.isRelocatableSymbolIn(tok.value, stmt->scopePrefix))) {
+                idx = t;
+                break;
+            }
+        }
 
         std::string symName = parser.tokens[idx].value;
         Symbol* sym = parser.resolveSymbol(symName, stmt->scopePrefix);
@@ -798,8 +809,16 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                          parser.isRelocatableSymbolIn(tok.value, st.scopePrefix)) { first = tok.value; break; }
             }
             if (first.empty()) return;
+            // #<expr / #>expr: the relocation (R_LOWX / R_HIGH) takes the
+            // byte, so expr is what must hold the label once (#>(buf + N - 6),
+            // two names: the high byte moved $10 for a step of $1000, "in part")
+            int from = st.instr.operandTokenIndex;
+            if (from >= 0 && from < (int)parser.tokens.size() && parser.tokens[from].type == AssemblerTokenType::HASH) from++;
+            if (from >= 0 && from + 1 < (int)parser.tokens.size() &&
+                (parser.tokens[from].type == AssemblerTokenType::LESS_THAN ||
+                 parser.tokens[from].type == AssemblerTokenType::GREATER_THAN)) from++;
             std::map<std::string, int> m;
-            try { m = parser.segmentMultiples(st.instr.operandTokenIndex, st.scopePrefix); }
+            try { m = parser.segmentMultiples(from, st.scopePrefix); }
             catch (...) { return; }
             if (m.empty()) {
                 Symbol* s = parser.resolveSymbol(first, st.scopePrefix);
