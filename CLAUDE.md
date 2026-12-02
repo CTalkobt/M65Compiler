@@ -291,7 +291,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1261 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1265 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -448,8 +448,10 @@ glyphs made from the font, cached in bank 4/5). `tgi.h` is cc65's TGI (320x200, 
 pages of VIC-IV full-colour characters in bank 4/5; 640x200, 16 colours, nibble-colour characters; the VIC-II bitmaps (`mega65-hires`, `mega65-mcm`); the VIC-III's bitplanes (`mega65-bp320`, `bp640`, `bp320i`, `bp640i`: up to 256 colours, laid out and registered as BASIC 65's graphics kernel does, `tgi_bp.s45`, `tgi_bpsetup.c`, #656) and the
 KERNAL's 40x25 / 80x50 text screens with block characters (`mega65-text-*`: the generic drivers, `tgi_gen.s45`;
 `tgi_toggle_case`, `tgi_copyrect`, #645);
-`stdlib/tgi*.c`, `stdlib_asm/tgi_*.s45`). `sprites.h` is the VIC-IV's 8 hardware sprites
-(`stdlib_asm/sprites.s45`). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
+`stdlib/tgi*.c`, `stdlib_asm/tgi_*.s45`; images: `tgi_getimage` / `tgi_putimage` / `tgi_putimage_scaled`, vertical stripes drawn a DMA job a column, `tgi_image.s45`, #756). `sprites.h` is the VIC-IV's 8 hardware sprites
+(`stdlib_asm/sprites.s45`). `bob.h` is software sprites (bobs, #756): drawn into the TGI page (`bob_blit`: DMA,
+save-under or a clean copy, depth order) or on the hardware sprites (`bob_hw`), animation, collisions
+(`stdlib/bob*.c`, `stdlib_asm/bob_core.s45`, `bob_blit.s45`). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
 callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.h` (fine and coarse scrolling of the
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`
 (the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, DHCP, DNS, ARP, ICMP; TCP next; #855), `hw_peripherals.h`

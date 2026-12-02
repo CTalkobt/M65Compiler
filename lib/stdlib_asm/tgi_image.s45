@@ -1,0 +1,1382 @@
+; tgi_image.s45 — <tgi.h>'s images (a cc45 extension, after BGI's getimage /
+; putimage; #756): tgi_getimage, tgi_putimage, tgi_putimage_scaled
+; (tgi_imagesize is stdlib/tgi_image.c's)
+;
+; An image (tgi_image_t) is w x h pixels at a 28-bit address in vertical
+; stripes: bpp 8, pixel (x, y) at data + x * h + y; bpp 4, pixels 2k and
+; 2k + 1 of row y the low and high nibble of data + k * h + y. The draw
+; page of the full-colour (FCM, ___tgi_mode 0) and nibble-colour (NCM, $80)
+; drivers keeps a pixel column as every 8th byte (tgi_pixel.s45's
+; __tgi_addr: a character column is 1600 bytes, a pixel row 8 bytes of it),
+; so a column of the image is one DMA job: source step 1, destination step
+; 8 (getimage: the other way round). TGI_PUT_MASK leaves the pixels of the
+; image's transparent colour as they are: the DMA's transparency on FCM.
+; tgi_putimage_scaled steps the source by a fraction (the DMA's source step
+; 8.8 down a column; across the columns here).
+;
+; NCM: an image of 4 bpp at an even x (TGI_PUT_COPY, and getimage at an
+; even x1) is copied a byte column (2 pixels) at a time; an odd last
+; column, an odd x, TGI_PUT_MASK (a byte holds two pixels, the DMA's
+; transparency is by byte) and every other case go a pixel at a time
+; through tgi_setpixel / tgi_getpixel, as the generic drivers ($40: text,
+; bitmap, bitplanes) do; so does an image whose bpp is not the screen's.
+;
+; Coordinates are signed; what is off the screen is not drawn (getimage
+; reads it as 0).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _tgi_getimage, _tgi_putimage, _tgi_putimage_scaled
+; for <bob.h> (bob_blit.s45): a clip rectangle, a rectangle from another page
+.global ___tgi_imclip, ___tgi_copyfrom
+.extern ___tgi_mode, __tgi_addr, _tgi_setpixel, _tgi_getpixel, _tgi_color
+.extern _tgi_drv, _tgi_xmax, _tgi_ymax, _tgi_error, ___tgi_draw
+
+PIX = $08                   ; a screen address (__tgi_addr's result, 32 bits)
+IP = $0C                    ; an image address (32 bits)
+
+; tgi_image_t
+IMG_W = 0
+IMG_H = 2
+IMG_BPP = 4
+IMG_T = 5
+IMG_DATA = 7
+IMG_SIZE = 11
+
+TGI_ERR_INV_ARG = 5
+TGI_ERR_INV_FUNC = 6
+
+.segment "bss"
+; on (not 0): the images are clipped to x1, y1, x2, y2 (words, signed; within
+; the screen) instead of the screen
+___tgi_imclip:  .res 9
+; the image (tgi_image_t's order: copied in one loop)
+__ti_img:
+__ti_w:         .res 2
+__ti_h:         .res 2      ; (a column's bytes)
+__ti_bpp:       .res 1
+__ti_t:         .res 2      ; the transparent colour (-1: none)
+__ti_data:      .res 4
+; the drawing
+__ti_x:         .res 2      ; the image's left column on the screen
+__ti_y:         .res 2      ; its top row
+__ti_cw:        .res 2      ; its size on the screen (scaled: the scaled size)
+__ti_ch:        .res 2
+__ti_ss:        .res 2      ; the source step across (8.8: $100 one to one)
+__ti_sy:        .res 2      ; down
+__ti_get:       .res 1      ; $80: getimage (the screen to the image)
+__ti_tron:      .res 1      ; 1: the transparent colour is left as it is
+; (__ti_span's pairs: x then y, 2 bytes apart)
+__ti_sx0:       .res 2      ; the columns on the screen: sx0 .. sx1
+__ti_sy0:       .res 2      ; the first row on the screen
+__ti_sx1:       .res 2
+__ti_rows:      .res 2      ; the rows on the screen
+__ti_lx:        .res 2      ; the bounds: the screen's, or ___tgi_imclip's
+__ti_ly:        .res 2
+__ti_hx:        .res 2
+__ti_hy:        .res 2
+__ti_ic0:       .res 2      ; the image's column (screen pixels) at sx0
+__ti_ir0:       .res 2      ; its row at sy0
+__ti_r0:        .res 2      ; the first row a column copy reads (scaled: ir0 * sy)
+__ti_acc:       .res 3      ; the source column (16.8)
+__ti_n:         .res 2      ; columns to go
+__ti_cb:        .res 1      ; the screen column's x & 7 (byte column's on NCM)
+__ti_base:      .res 4      ; the image's column: data + column * h + r0
+__ti_src:       .res 4
+__ti_dst:       .res 4
+__ti_len:       .res 2
+__ti_col:       .res 2      ; the pixel path: the screen column
+__ti_cend:      .res 2      ;   its last
+__ti_py:        .res 2      ;   the screen row
+__ti_r:         .res 2      ;   rows to go
+__ti_c:         .res 1      ;   tgi_color, kept
+__ti_v:         .res 1
+__ti_size:      .res 4      ; getimage: the image's bytes
+__ti_ph:        .res 1      ; the fraction of r0 (scaled and clipped at the top:
+                            ; the columns by the CPU, the DMA starts at .0)
+__ti_fr:        .res 1
+
+.segment "code"
+; An enhanced (F018B) DMA job: options (format, megabytes, steps,
+; transparency), then a copy
+__ti_job:
+    .byte $0B
+    .byte $80, 0            ; source megabyte (+2)
+    .byte $81, 0            ; destination megabyte (+4)
+    .byte $82, 0            ; source step, fraction (+6)
+    .byte $83, 1            ; source step (+8)
+    .byte $84, 0            ; destination step, fraction
+    .byte $85, 1            ; destination step (+12)
+    .byte $06               ; transparency: $06 off, $07 on (+13)
+    .byte $86, 0            ; the transparent byte (+15)
+    .byte $00
+    .byte 0                 ; command: 0 copy, 3 fill (+17)
+    .byte 0, 0              ; length (+18)
+    .byte 0, 0, 0           ; source bits 0-15, bank (+20)
+    .byte 0, 0, 0           ; destination (+23)
+    .byte 0, 0, 0           ; sub-command, modulo
+
+; ----------------------------------------------------------------------------
+; Internal routines
+; ----------------------------------------------------------------------------
+
+; A = the megabyte (bits 20-27) of the address whose byte 2 is A, byte 3 X
+proc __ti_mb
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta __ti_v
+    txa
+    asl a
+    asl a
+    asl a
+    asl a
+    ora __ti_v
+    rts
+endproc
+
+; The job: __ti_len bytes from __ti_src to __ti_dst (the steps, the
+; transparency and the command as set)
+proc __ti_dma
+    lda __ti_len
+    sta __ti_job+18
+    lda __ti_len+1
+    sta __ti_job+19
+    lda __ti_src
+    sta __ti_job+20
+    lda __ti_src+1
+    sta __ti_job+21
+    lda __ti_src+2
+    and #$0F
+    sta __ti_job+22
+    lda __ti_src+2
+    ldx __ti_src+3
+    jsr __ti_mb
+    sta __ti_job+2
+    lda __ti_dst
+    sta __ti_job+23
+    lda __ti_dst+1
+    sta __ti_job+24
+    lda __ti_dst+2
+    and #$0F
+    sta __ti_job+25
+    lda __ti_dst+2
+    ldx __ti_dst+3
+    jsr __ti_mb
+    sta __ti_job+4
+    php
+    sei
+    lda #0
+    sta $D702               ; list in bank 0
+    sta $D704               ; megabyte 0
+    lda #>__ti_job
+    sta $D701
+    lda #<__ti_job
+    sta $D705               ; start (enhanced job)
+    plp
+    rts
+endproc
+
+; The job's steps: source A (whole) and __ti_v (fraction), destination X;
+; no transparency, a copy
+proc __ti_steps
+    sta __ti_job+8
+    lda __ti_v
+    sta __ti_job+6
+    stx __ti_job+12
+    lda #$06
+    sta __ti_job+13
+    lda #0
+    sta __ti_job+17
+    rts
+endproc
+
+; The product of A/X and Y/Z (16 bits each) on the hardware multiplier:
+; $D778-$D77B
+proc __ti_mul
+    sta $D770
+    stx $D771
+    sty $D774
+    stz $D775
+    lda #0
+    sta $D772
+    sta $D773
+    sta $D776
+    sta $D777
+@busy:
+    bit $D70F
+    bvs @busy
+    rts
+endproc
+
+; __ti_base := __ti_data + (A/X) * __ti_h + __ti_r0 (the image's column A/X:
+; a byte column)
+proc __ti_cbase
+    ldy __ti_h
+    ldz __ti_h+1
+    jsr __ti_mul
+    clc
+    lda $D778
+    adc __ti_r0
+    sta __ti_base
+    lda $D779
+    adc __ti_r0+1
+    sta __ti_base+1
+    lda $D77A
+    adc #0
+    sta __ti_base+2
+    lda $D77B
+    adc #0
+    sta __ti_base+3
+    clc
+    lda __ti_base
+    adc __ti_data
+    sta __ti_base
+    lda __ti_base+1
+    adc __ti_data+1
+    sta __ti_base+1
+    lda __ti_base+2
+    adc __ti_data+2
+    sta __ti_base+2
+    lda __ti_base+3
+    adc __ti_data+3
+    sta __ti_base+3
+    rts
+endproc
+
+; Clipping: the image of __ti_cw x __ti_ch pixels at (__ti_x, __ti_y) on
+; the screen (or within ___tgi_imclip's rectangle while it is on); C set
+; when none of it is, else __ti_sx0, __ti_sx1, __ti_sy0, __ti_rows,
+; __ti_ic0, __ti_ir0
+proc __ti_clip
+    lda _tgi_drv
+    ora _tgi_drv+1
+    beq @none
+    lda __ti_cw
+    ora __ti_cw+1
+    beq @none
+    lda __ti_ch
+    ora __ti_ch+1
+    beq @none
+    ldx #7                  ; the bounds: the screen or the clip
+    lda ___tgi_imclip
+    beq @screen
+@cl:
+    lda ___tgi_imclip+1,x
+    sta __ti_lx,x
+    dex
+    bpl @cl
+    bra @across
+@screen:
+    lda #0
+    sta __ti_lx
+    sta __ti_lx+1
+    sta __ti_ly
+    sta __ti_ly+1
+    lda _tgi_xmax
+    sta __ti_hx
+    lda _tgi_xmax+1
+    sta __ti_hx+1
+    lda _tgi_ymax
+    sta __ti_hy
+    lda _tgi_ymax+1
+    sta __ti_hy+1
+@across:
+    ldx #0                  ; x: sx0, sx1
+    jsr __ti_span
+    bcs @none
+    ldx #2                  ; y: sy0, rows (the last row meanwhile)
+    jsr __ti_span
+    bcs @none
+    sec                     ; rows = sy1 - sy0 + 1
+    lda __ti_rows
+    sbc __ti_sy0
+    sta __ti_rows
+    lda __ti_rows+1
+    sbc __ti_sy0+1
+    sta __ti_rows+1
+    inc __ti_rows
+    bne @y3
+    inc __ti_rows+1
+@y3:
+    sec                     ; ic0 = sx0 - x, ir0 = sy0 - y
+    lda __ti_sx0
+    sbc __ti_x
+    sta __ti_ic0
+    lda __ti_sx0+1
+    sbc __ti_x+1
+    sta __ti_ic0+1
+    sec
+    lda __ti_sy0
+    sbc __ti_y
+    sta __ti_ir0
+    lda __ti_sy0+1
+    sbc __ti_y+1
+    sta __ti_ir0+1
+    clc
+    rts
+@none:
+    sec
+    rts
+endproc
+
+; One axis (X 0: x, 2: y): its first = max(pos, low), its last = min(pos +
+; size - 1, high) (signed); C set when first > last. The pairs are
+; __ti_x/__ti_y, __ti_cw/__ti_ch, __ti_lx/__ti_ly, __ti_hx/__ti_hy and the
+; results __ti_sx0/__ti_sy0, __ti_sx1/__ti_rows (each pair 2 bytes apart)
+proc __ti_span
+    lda __ti_x,x            ; first = pos
+    sta __ti_sx0,x
+    lda __ti_x+1,x
+    sta __ti_sx0+1,x
+    lda __ti_x,x            ; pos < low: low
+    cmp __ti_lx,x
+    lda __ti_x+1,x
+    sbc __ti_lx+1,x
+    bvc @s1
+    eor #$80
+@s1:
+    bpl @f
+    lda __ti_lx,x
+    sta __ti_sx0,x
+    lda __ti_lx+1,x
+    sta __ti_sx0+1,x
+@f:
+    clc                     ; last = pos + size - 1
+    lda __ti_x,x
+    adc __ti_cw,x
+    sta __ti_sx1,x
+    lda __ti_x+1,x
+    adc __ti_cw+1,x
+    sta __ti_sx1+1,x
+    lda __ti_sx1,x
+    bne @d
+    dec __ti_sx1+1,x
+@d:
+    dec __ti_sx1,x
+    lda __ti_hx,x           ; high < last: high
+    cmp __ti_sx1,x
+    lda __ti_hx+1,x
+    sbc __ti_sx1+1,x
+    bvc @s2
+    eor #$80
+@s2:
+    bpl @l
+    lda __ti_hx,x
+    sta __ti_sx1,x
+    lda __ti_hx+1,x
+    sta __ti_sx1+1,x
+@l:
+    lda __ti_sx1,x          ; last < first: none
+    cmp __ti_sx0,x
+    lda __ti_sx1+1,x
+    sbc __ti_sx0+1,x
+    bvc @s3
+    eor #$80
+@s3:
+    asl a                   ; (C := the sign)
+    rts
+endproc
+
+; __ti_n := sx1 - sx0 + 1 (the columns on the screen)
+proc __ti_width
+    sec
+    lda __ti_sx1
+    sbc __ti_sx0
+    sta __ti_n
+    lda __ti_sx1+1
+    sbc __ti_sx0+1
+    sta __ti_n+1
+    inc __ti_n
+    bne @done
+    inc __ti_n+1
+@done:
+    rts
+endproc
+
+; __ti_n columns by DMA: the image's column __ti_acc >> 8 (+ __ti_ss each
+; time) and the screen's at PIX (x & 7 in __ti_cb: +1 in a character
+; column, +1593 to the next), __ti_rows rows each (the job's steps set)
+proc __ti_cols
+    lda __ti_rows
+    sta __ti_len
+    lda __ti_rows+1
+    sta __ti_len+1
+@col:
+    lda __ti_acc+1
+    ldx __ti_acc+2
+    jsr __ti_cbase
+    ldx #3
+    bit __ti_get
+    bmi @get
+@put:
+    lda __ti_base,x
+    sta __ti_src,x
+    lda PIX,x
+    sta __ti_dst,x
+    dex
+    bpl @put
+    bra @go
+@get:
+    lda PIX,x
+    sta __ti_src,x
+    lda __ti_base,x
+    sta __ti_dst,x
+    dex
+    bpl @get
+@go:
+    lda __ti_ph
+    bne @cpu
+    jsr __ti_dma
+    bra @adv
+@cpu:
+    jsr __ti_cpucol
+@adv:
+    clc                     ; the next source column
+    lda __ti_acc
+    adc __ti_ss
+    sta __ti_acc
+    lda __ti_acc+1
+    adc __ti_ss+1
+    sta __ti_acc+1
+    bcc @scr
+    inc __ti_acc+2
+@scr:
+    lda __ti_cb             ; the next screen column
+    inc a
+    and #7
+    sta __ti_cb
+    beq @next
+    inw PIX
+    bra @count
+@next:
+    clc
+    lda PIX
+    adc #<1593
+    sta PIX
+    lda PIX+1
+    adc #>1593
+    sta PIX+1
+@count:
+    lda __ti_n
+    bne @dec
+    dec __ti_n+1
+@dec:
+    dec __ti_n
+    lda __ti_n
+    ora __ti_n+1
+    bne @col
+    rts
+endproc
+
+; A column put by the CPU (FCM; a scaled image clipped at the top): rows
+; __ti_rows from __ti_base + .__ti_ph, stepping __ti_sy, to PIX (+8 a row)
+proc __ti_cpucol
+    ldx #3
+@c:
+    lda __ti_base,x
+    sta IP,x
+    lda PIX,x
+    sta $10,x
+    dex
+    bpl @c
+    lda __ti_ph
+    sta __ti_fr
+    lda __ti_rows
+    sta __ti_r
+    lda __ti_rows+1
+    sta __ti_r+1
+@row:
+    ldz #0
+    lda [IP],z
+    ldx __ti_tron
+    beq @w
+    cmp __ti_t
+    beq @nw
+@w:
+    sta [$10],z
+@nw:
+    clc                     ; the screen: the next row
+    lda $10
+    adc #8
+    sta $10
+    bcc @s
+    inc $11
+@s:
+    clc                     ; the image: + sy
+    lda __ti_fr
+    adc __ti_sy
+    sta __ti_fr
+    lda IP
+    adc __ti_sy+1
+    sta IP
+    bcc @n
+    inc IP+1
+    bne @n
+    inc IP+2
+    bne @n
+    inc IP+3
+@n:
+    lda __ti_r
+    bne @d
+    dec __ti_r+1
+@d:
+    dec __ti_r
+    lda __ti_r
+    ora __ti_r+1
+    bne @row
+    rts
+endproc
+
+; __ti_acc := A/X * __ti_ss (the source column of image column A/X)
+proc __ti_acc0
+    ldy __ti_ss
+    ldz __ti_ss+1
+    jsr __ti_mul
+    lda $D778
+    sta __ti_acc
+    lda $D779
+    sta __ti_acc+1
+    lda $D77A
+    sta __ti_acc+2
+    rts
+endproc
+
+; PIX := the address of byte column A/X, row __ti_sy0, of the draw page
+; (__ti_cb its x & 7)
+proc __ti_scr
+    sta $10
+    stx $11
+    and #7
+    sta __ti_cb
+    lda __ti_sy0
+    sta $12
+    lda __ti_sy0+1
+    sta $13
+    jmp __tgi_addr
+endproc
+
+; Columns __ti_col .. __ti_cend of the visible rows a pixel at a time
+; (tgi_setpixel; getimage: tgi_getpixel)
+proc __ti_pix
+    lda _tgi_color
+    sta __ti_c
+@col:
+    sec                     ; the image's column: col - x
+    lda __ti_col
+    sbc __ti_x
+    sta __ti_v
+    tay
+    lda __ti_col+1
+    sbc __ti_x+1
+    tax
+    tya
+    ldy __ti_bpp            ; 4 bpp: a byte column of two
+    cpy #4
+    bne @b8
+    stx __ti_n
+    lsr __ti_n
+    ror a
+    ldx __ti_n
+@b8:
+    pha
+    lda __ti_ir0
+    sta __ti_r0
+    lda __ti_ir0+1
+    sta __ti_r0+1
+    pla
+    jsr __ti_cbase
+    ldx #3
+@ip:
+    lda __ti_base,x
+    sta IP,x
+    dex
+    bpl @ip
+    lda __ti_sy0
+    sta __ti_py
+    lda __ti_sy0+1
+    sta __ti_py+1
+    lda __ti_rows
+    sta __ti_r
+    lda __ti_rows+1
+    sta __ti_r+1
+@row:
+    lda __ti_col
+    sta $10
+    lda __ti_col+1
+    sta $11
+    lda __ti_py
+    sta $12
+    lda __ti_py+1
+    sta $13
+    bit __ti_get
+    bmi @get
+    ldz #0                  ; the image's pixel
+    lda [IP],z
+    ldx __ti_bpp
+    cpx #4
+    bne @have
+    ldx __ti_v
+    jsr __ti_nib
+@have:
+    ldx __ti_tron
+    beq @set
+    cmp __ti_t
+    beq @skip
+@set:
+    sta _tgi_color
+    jsr _tgi_setpixel
+    bra @skip
+@get:
+    jsr _tgi_getpixel
+    ldx __ti_bpp
+    cpx #4
+    bne @store
+    and #$0F
+    sta __ti_n
+    ldz #0
+    lda __ti_v
+    lsr a
+    lda [IP],z
+    bcs @high
+    and #$F0
+    ora __ti_n
+    bra @store
+@high:
+    and #$0F
+    asl __ti_n
+    asl __ti_n
+    asl __ti_n
+    asl __ti_n
+    ora __ti_n
+@store:
+    ldz #0
+    sta [IP],z
+@skip:
+    inc IP                  ; the next row
+    bne @ipd
+    inc IP+1
+    bne @ipd
+    inc IP+2
+    bne @ipd
+    inc IP+3
+@ipd:
+    inc __ti_py
+    bne @iw1
+    inc __ti_py+1
+@iw1:
+    lda __ti_r
+    bne @rdec
+    dec __ti_r+1
+@rdec:
+    dec __ti_r
+    lda __ti_r
+    ora __ti_r+1
+    bne @row
+    lda __ti_col            ; the next column
+    cmp __ti_cend
+    bne @cnext
+    lda __ti_col+1
+    cmp __ti_cend+1
+    beq @done
+@cnext:
+    inc __ti_col
+    bne @iw2
+    inc __ti_col+1
+@iw2:
+    jmp @col
+@done:
+    lda __ti_c
+    sta _tgi_color
+    rts
+endproc
+
+; A := the nibble of byte A for pixel X (bit 0: the high one)
+proc __ti_nib
+    pha
+    txa
+    lsr a
+    pla
+    bcc @low
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+@low:
+    and #$0F
+    rts
+endproc
+
+; The visible part (clipped) of the image: put or get by the screen's way
+proc __ti_draw
+    lda #0
+    sta __ti_r0
+    sta __ti_r0+1
+    bit ___tgi_mode
+    bvs @pix                ; generic: a pixel at a time
+    bmi @ncm
+    lda __ti_bpp            ; FCM: an image of 8 bpp by DMA
+    cmp #8
+    bne @pix
+    jmp __ti_fcm
+@ncm:
+    lda __ti_bpp            ; NCM: 4 bpp, an even x, no transparency
+    cmp #4
+    bne @pix
+    lda __ti_tron
+    bne @pix
+    lda __ti_x
+    lsr a
+    bcs @pix
+    jmp __ti_ncm
+@pix:
+    lda __ti_sx0
+    sta __ti_col
+    lda __ti_sx0+1
+    sta __ti_col+1
+    lda __ti_sx1
+    sta __ti_cend
+    lda __ti_sx1+1
+    sta __ti_cend+1
+    jmp __ti_pix
+endproc
+
+; FCM: a DMA job a column (scaled: the source steps __ti_ss across,
+; __ti_sy down)
+proc __ti_fcm
+    lda __ti_ir0            ; r0 = ir0 * sy >> 8
+    ldx __ti_ir0+1
+    ldy __ti_sy
+    ldz __ti_sy+1
+    jsr __ti_mul
+    lda $D778
+    sta __ti_ph
+    lda $D779
+    sta __ti_r0
+    lda $D77A
+    sta __ti_r0+1
+    lda __ti_ic0
+    ldx __ti_ic0+1
+    jsr __ti_acc0
+    bit __ti_get
+    bmi @get
+    lda __ti_sy             ; put: the source steps sy, the screen 8
+    sta __ti_v
+    lda __ti_sy+1
+    ldx #8
+    jsr __ti_steps
+    lda __ti_tron
+    beq @go
+    lda #$07                ; TGI_PUT_MASK: the DMA's transparency
+    sta __ti_job+13
+    lda __ti_t
+    sta __ti_job+15
+    bra @go
+@get:
+    lda #0                  ; get: the screen steps 8, the image 1
+    sta __ti_v
+    lda #8
+    ldx #1
+    jsr __ti_steps
+@go:
+    lda __ti_sx0
+    ldx __ti_sx0+1
+    jsr __ti_scr
+    jsr __ti_width
+    jmp __ti_cols
+endproc
+
+; NCM, an image of 4 bpp at an even x: the byte columns whose two pixels
+; are on the screen by DMA, an odd last one a pixel at a time
+proc __ti_ncm
+    lda #0
+    sta __ti_ph
+    lda __ti_ir0
+    sta __ti_r0
+    lda __ti_ir0+1
+    sta __ti_r0+1
+    lda __ti_ic0+1          ; the image's byte column ic0 / 2 (ic0 even)
+    lsr a
+    tax
+    lda __ti_ic0
+    ror a
+    jsr __ti_acc0           ; (ss = $100)
+    lda #0
+    sta __ti_v
+    bit __ti_get
+    bmi @get
+    lda #1                  ; put: the image steps 1, the screen 8
+    ldx #8
+    bra @steps
+@get:
+    lda #8
+    ldx #1
+@steps:
+    jsr __ti_steps
+    jsr __ti_width          ; pairs: n / 2
+    lsr __ti_n+1
+    ror __ti_n
+    lda __ti_n
+    ora __ti_n+1
+    beq @odd
+    lda __ti_sx0+1          ; the screen's byte column sx0 / 2
+    lsr a
+    tax
+    lda __ti_sx0
+    ror a
+    jsr __ti_scr
+    jsr __ti_cols
+@odd:
+    lda __ti_sx1            ; sx1 - sx0 even: the last column alone
+    sec
+    sbc __ti_sx0
+    lsr a
+    bcs @done
+    lda __ti_sx1
+    sta __ti_col
+    sta __ti_cend
+    lda __ti_sx1+1
+    sta __ti_col+1
+    sta __ti_cend+1
+    jmp __ti_pix
+@done:
+    rts
+endproc
+
+; The image at ($14) to __ti_img; (x, y) = ($10, $12)
+proc __ti_load
+    ldy #IMG_SIZE-1
+@copy:
+    lda ($14),y
+    sta __ti_img,y
+    dey
+    bpl @copy
+    lda $10
+    sta __ti_x
+    lda $11
+    sta __ti_x+1
+    lda $12
+    sta __ti_y
+    lda $13
+    sta __ti_y+1
+    lda #0
+    sta __ti_get
+    rts
+endproc
+
+; __ti_tron := op A is TGI_PUT_MASK and the image has a transparent colour
+proc __ti_mask
+    cmp #0
+    beq @off
+    lda __ti_t+1            ; (-1: none; 0-255)
+    bne @none
+    lda #1
+    bra @off
+@none:
+    lda #0
+@off:
+    sta __ti_tron
+    rts
+endproc
+
+; ----------------------------------------------------------------------------
+; The API
+; ----------------------------------------------------------------------------
+
+; void tgi_putimage(int x, int y, const tgi_image_t *img, unsigned char op):
+; the image's top left pixel at (x, y); op TGI_PUT_COPY (0) every pixel,
+; TGI_PUT_MASK (1) all but the transparent colour's
+proc _tgi_putimage
+    .zp_uses $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ti_load
+    lda $16
+    jsr __ti_mask
+    lda __ti_w
+    sta __ti_cw
+    lda __ti_w+1
+    sta __ti_cw+1
+    lda __ti_h
+    sta __ti_ch
+    lda __ti_h+1
+    sta __ti_ch+1
+    lda #0
+    sta __ti_ss
+    sta __ti_sy
+    lda #1
+    sta __ti_ss+1
+    sta __ti_sy+1
+    jsr __ti_clip
+    bcs @out
+    jmp __ti_draw
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; The pixels a source step A/X (8.8, not 0) gives an image of Y/Z pixels:
+; the n with (n - 1) * step >> 8 < size, A/X (at most 2048)
+proc __ti_scaled
+    sta __ti_src            ; the step
+    stx __ti_src+1
+    sty __ti_dst            ; the size
+    stz __ti_dst+1
+    lda #0
+    sta __ti_acc
+    sta __ti_acc+1
+    sta __ti_acc+2
+    sta __ti_len
+    sta __ti_len+1
+@more:
+    lda __ti_acc+1          ; acc >> 8 < size
+    cmp __ti_dst
+    lda __ti_acc+2
+    sbc __ti_dst+1
+    bcs @done
+    lda __ti_len+1
+    cmp #8
+    bcs @done
+    inc __ti_len
+    bne @iw3
+    inc __ti_len+1
+@iw3:
+    clc
+    lda __ti_acc
+    adc __ti_src
+    sta __ti_acc
+    lda __ti_acc+1
+    adc __ti_src+1
+    sta __ti_acc+1
+    bcc @more
+    inc __ti_acc+2
+    bra @more
+@done:
+    lda __ti_len
+    ldx __ti_len+1
+    rts
+endproc
+
+; void tgi_putimage_scaled(int x, int y, const tgi_image_t *img,
+; unsigned sx, unsigned sy, unsigned char op): the image drawn with the
+; source stepping sx across and sy down (8.8: $100 one to one, $80 twice the
+; size, $200 half); FCM drivers and 8 bpp only (else TGI_ERR_INV_FUNC; a
+; step 0 TGI_ERR_INV_ARG)
+proc _tgi_putimage_scaled
+    .zp_uses $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ti_load
+    lda #TGI_ERR_INV_FUNC
+    bit ___tgi_mode
+    bvs @err
+    bmi @err
+    ldx __ti_bpp
+    cpx #8
+    bne @err
+    lda #TGI_ERR_INV_ARG
+    ldx $16
+    bne @sx
+    ldx $17
+    beq @err
+@sx:
+    ldx $18
+    bne @sy
+    ldx $19
+    beq @err
+@sy:
+    lda $1A
+    jsr __ti_mask
+    lda $16
+    sta __ti_ss
+    lda $17
+    sta __ti_ss+1
+    lda $18
+    sta __ti_sy
+    lda $19
+    sta __ti_sy+1
+    lda __ti_ss             ; the size on the screen
+    ldx __ti_ss+1
+    ldy __ti_w
+    ldz __ti_w+1
+    jsr __ti_scaled
+    sta __ti_cw
+    stx __ti_cw+1
+    lda __ti_sy
+    ldx __ti_sy+1
+    ldy __ti_h
+    ldz __ti_h+1
+    jsr __ti_scaled
+    sta __ti_ch
+    stx __ti_ch+1
+    jsr __ti_clip
+    bcs @out
+    jmp __ti_fcm
+@err:
+    sta _tgi_error
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; void tgi_getimage(int x1, int y1, int x2, int y2, unsigned long buf,
+; tgi_image_t *img): the rectangle (corners in any order) to buf, *img
+; describing it (the screen's bpp: 4 on NCM, else 8; no transparent
+; colour); what is off the screen reads as 0
+proc _tgi_getimage
+    .zp_uses $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10                 ; x1 <= x2 (signed)
+    cmp $14
+    lda $11
+    sbc $15
+    bvc @xs
+    eor #$80
+@xs:
+    bmi @xok
+    ldx #0
+    jsr __ti_swap
+@xok:
+    lda $12                 ; y1 <= y2
+    cmp $16
+    lda $13
+    sbc $17
+    bvc @ys
+    eor #$80
+@ys:
+    bmi @yok
+    ldx #2
+    jsr __ti_swap
+@yok:
+    sec                     ; w = x2 - x1 + 1, h = y2 - y1 + 1
+    lda $14
+    sbc $10
+    sta __ti_w
+    lda $15
+    sbc $11
+    sta __ti_w+1
+    inc __ti_w
+    bne @iw4
+    inc __ti_w+1
+@iw4:
+    sec
+    lda $16
+    sbc $12
+    sta __ti_h
+    lda $17
+    sbc $13
+    sta __ti_h+1
+    inc __ti_h
+    bne @iw5
+    inc __ti_h+1
+@iw5:
+    lda #$FF
+    sta __ti_t
+    sta __ti_t+1
+    ldx #3
+@buf:
+    lda $18,x
+    sta __ti_data,x
+    dex
+    bpl @buf
+    lda ___tgi_mode         ; NCM: 4 bpp (a byte column is two pixels)
+    and #$C0
+    cmp #$80
+    lda __ti_w
+    ldx __ti_w+1
+    ldy #8
+    bcc @b8
+    ldy #4
+    clc                     ; (w + 1) / 2 bytes across
+    adc #1
+    bcc @half
+    inx
+@half:
+    stx __ti_v
+    lsr __ti_v
+    ror a
+    ldx __ti_v
+@b8:
+    sty __ti_bpp
+    ldy __ti_h              ; the size
+    ldz __ti_h+1
+    jsr __ti_mul
+    ldx #3
+@sz:
+    lda $D778,x
+    sta __ti_size,x
+    dex
+    bpl @sz
+    ldy #IMG_SIZE-1         ; *img
+@img:
+    lda __ti_img,y
+    sta ($1C),y
+    dey
+    bpl @img
+    lda $10
+    sta __ti_x
+    lda $11
+    sta __ti_x+1
+    lda $12
+    sta __ti_y
+    lda $13
+    sta __ti_y+1
+    lda #$80
+    sta __ti_get
+    lda #0
+    sta __ti_tron
+    sta __ti_ss
+    sta __ti_sy
+    lda #1
+    sta __ti_ss+1
+    sta __ti_sy+1
+    lda __ti_w
+    sta __ti_cw
+    lda __ti_w+1
+    sta __ti_cw+1
+    lda __ti_h
+    sta __ti_ch
+    lda __ti_h+1
+    sta __ti_ch+1
+    jsr __ti_clip
+    bcc @vis
+    jmp __ti_zero           ; none on the screen: all 0
+@vis:
+    lda __ti_ic0            ; all of it on the screen: no clearing
+    ora __ti_ic0+1
+    ora __ti_ir0
+    ora __ti_ir0+1
+    bne @clear
+    sec
+    lda __ti_sx1
+    sbc __ti_sx0
+    tay
+    lda __ti_sx1+1
+    sbc __ti_sx0+1
+    tax
+    iny
+    bne @wc
+    inx
+@wc:
+    cpy __ti_w
+    bne @clear
+    cpx __ti_w+1
+    bne @clear
+    lda __ti_rows
+    cmp __ti_h
+    bne @clear
+    lda __ti_rows+1
+    cmp __ti_h+1
+    beq @draw
+@clear:
+    jsr __ti_zero           ; (what is off the screen: 0)
+@draw:
+    jmp __ti_draw
+    .func_flags zp_call
+endproc
+
+; Swap the words at $10,x and $14,x
+proc __ti_swap
+    lda $10,x
+    ldy $14,x
+    sta $14,x
+    sty $10,x
+    lda $11,x
+    ldy $15,x
+    sta $15,x
+    sty $11,x
+    rts
+endproc
+
+; The image's __ti_size bytes at __ti_data := 0 (DMA fills of up to 65535
+; bytes)
+proc __ti_zero
+    lda #0
+    sta __ti_v
+    lda #1
+    ldx #1
+    jsr __ti_steps
+    lda #3                  ; fill (the source's low byte: 0)
+    sta __ti_job+17
+    lda #0
+    sta __ti_src
+    sta __ti_src+1
+    sta __ti_src+2
+    sta __ti_src+3
+    ldx #3
+@d:
+    lda __ti_data,x
+    sta __ti_dst,x
+    dex
+    bpl @d
+@chunk:
+    lda __ti_size+2         ; 64 KB or more: 65535 now
+    ora __ti_size+3
+    beq @last
+    lda #$FF
+    sta __ti_len
+    sta __ti_len+1
+    jsr __ti_dma
+    sec
+    lda __ti_size
+    sbc #$FF
+    sta __ti_size
+    lda __ti_size+1
+    sbc #$FF
+    sta __ti_size+1
+    lda __ti_size+2
+    sbc #0
+    sta __ti_size+2
+    lda __ti_size+3
+    sbc #0
+    sta __ti_size+3
+    clc
+    lda __ti_dst
+    adc #$FF
+    sta __ti_dst
+    lda __ti_dst+1
+    adc #$FF
+    sta __ti_dst+1
+    lda __ti_dst+2
+    adc #0
+    sta __ti_dst+2
+    lda __ti_dst+3
+    adc #0
+    sta __ti_dst+3
+    bra @chunk
+@last:
+    lda __ti_size
+    ora __ti_size+1
+    beq @done
+    lda __ti_size
+    sta __ti_len
+    lda __ti_size+1
+    sta __ti_len+1
+    jsr __ti_dma
+@done:
+    rts
+endproc
+
+; void __tgi_copyfrom(int x, int y, unsigned w, unsigned h, unsigned long page):
+; the w x h rectangle at (x, y) (clipped) copied from page, a picture laid out
+; as the draw page (a clean copy of it), to the draw page: a DMA job a
+; column (the 640x200 drivers: a column of byte pairs, so the pixel beside
+; an odd edge comes too); nothing on the generic drivers
+proc ___tgi_copyfrom
+    .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .zp_clobbers $08, $09, $0A, $0B, $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@a:
+    lda $10,x
+    sta __ti_x,x
+    lda $14,x
+    sta __ti_cw,x
+    dex
+    bpl @a
+    sec                     ; the page's distance from the draw page
+    ldx #0
+    ldy #4
+@d:
+    lda $18,x
+    sbc ___tgi_draw,x
+    sta __ti_base,x
+    inx
+    dey
+    bne @d
+    jsr __ti_clip
+    bcs @out
+    bit ___tgi_mode
+    bvs @out
+    bmi @ncm
+    lda __ti_sx0
+    ldx __ti_sx0+1
+    jsr __ti_scr
+    jsr __ti_width
+    bra @go
+@ncm:
+    lda __ti_sx1+1          ; byte columns sx0 / 2 .. sx1 / 2
+    lsr a
+    sta __ti_n+1
+    lda __ti_sx1
+    ror a
+    sta __ti_n
+    lda __ti_sx0+1
+    lsr a
+    tax
+    lda __ti_sx0
+    ror a
+    pha
+    sec
+    eor #$FF                ; n = sx1 / 2 - sx0 / 2 + 1
+    adc __ti_n
+    sta __ti_n
+    txa
+    eor #$FF
+    adc __ti_n+1
+    sta __ti_n+1
+    inc __ti_n
+    bne @n
+    inc __ti_n+1
+@n:
+    pla
+    jsr __ti_scr
+@go:
+    lda #0
+    sta __ti_v
+    lda #8
+    ldx #8
+    jsr __ti_steps
+    lda __ti_rows
+    sta __ti_len
+    lda __ti_rows+1
+    sta __ti_len+1
+@col:
+    clc
+    ldx #0
+    ldy #4
+@s:
+    lda PIX,x
+    sta __ti_dst,x
+    adc __ti_base,x
+    sta __ti_src,x
+    inx
+    dey
+    bne @s
+    jsr __ti_dma
+    lda __ti_cb             ; the next column
+    inc a
+    and #7
+    sta __ti_cb
+    beq @next
+    inw PIX
+    bra @count
+@next:
+    clc
+    lda PIX
+    adc #<1593
+    sta PIX
+    lda PIX+1
+    adc #>1593
+    sta PIX+1
+@count:
+    lda __ti_n
+    bne @dec
+    dec __ti_n+1
+@dec:
+    dec __ti_n
+    lda __ti_n
+    ora __ti_n+1
+    bne @col
+@out:
+    rts
+    .func_flags zp_call
+endproc
