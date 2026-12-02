@@ -26,6 +26,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `stdlib_asm/tgi_image.s45` (linked only when used), `stdlib/tgi_imgsize.c`. Test `test_tgi_image_xemu.c`, example
   `examples/c/tgi_images`. The software sprites of `<bob.h>` draw with them (steps 2 and 3).
 
+### Library: `<conio.h>`'s `videomode`; the far heap keeps the KERNAL's 80x50 screen
+
+- `videomode(mode)` (cc65's): `VIDEOMODE_40x25`, `VIDEOMODE_80x25`, `VIDEOMODE_80x50` (also `VIDEOMODE_40COL` /
+  `VIDEOMODE_80COL`) by the screen editor's ESC 4 / ESC 8 / ESC 5; the mode before, or `VIDEOMODE_ERROR`.
+- The KERNAL keeps the 80x50 screen in bank 4 at `$40000`-`$41FFF`, which the far heap did not know: the first blocks
+  `far_malloc` gave out in bank 4 overwrote it. `videomode(VIDEOMODE_80x50)` keeps that region from the far heap
+  (`far_reserve`) and gives it back when the size changes again; and the far heap leaves out the 8 KB regions the
+  KERNAL's masks (`$02A5`, `$02AB`, `$02AD`; bank 5's `$02AC`, `$02AE`, `$02AF`) show in use when a bank is first used
+  (a program started in 80x50, BASIC's graphics screens). A program that calls only `videomode` links no far heap.
+
 ### cc45 / ca45 / al45: STQ sets N and Z from A (#865)
 
 - On a MEGA65 STQ's `NEG NEG` prefix leaves N and Z set from A (the low byte), not unchanged as the Book's STQ entry
