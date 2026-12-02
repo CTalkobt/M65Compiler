@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<net.h>`'s TCP (#855, second part)
+
+- **TCP** (`SOCK_STREAM`): `connect`, or `listen` (a backlog of up to 3) and `accept`; `send` / `recv` (0 at the end
+  of the stream), `shutdown`, `closesocket` (a FIN after what is still to send; the slot comes back when the
+  connection has closed). RFC 793's states; segments taken only within the window and in order, RSTs only at exactly
+  the next sequence and SYNs on a connection answered with a challenge ACK (RFC 5961); random initial sequence
+  numbers; the MSS option; a send ring in the far heap, sent again from the oldest unacknowledged byte after a timeout
+  (1 s doubling to 8 s, the connection dropped after 6: `ETIMEDOUT`); the window advertised is the receive buffer's
+  free room. TCP's code (about 12 KB) is linked only by a program that names `SOCK_STREAM`.
+- New `errno` values: `ECONNREFUSED`, `ECONNRESET`, `EINPROGRESS` (a non-blocking `connect`), `EISCONN`, `EOPNOTSUPP`.
+
 ### Library: `<net.h>`, TCP/IP over the Ethernet port (#855, first part)
 
 - **`<net.h>`**: a socket API (`socket`, `bind`, `connect`, `send` / `recv`, `sendto` / `recvfrom`, `closesocket`,

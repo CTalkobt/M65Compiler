@@ -42,6 +42,11 @@ extern unsigned char _oserror;
 #define EBADF        15  /* Not a socket */
 #define EMSGSIZE     16  /* Message too long for a frame */
 #define ENOTCONN     17  /* Socket not connected (send / recv without connect) */
-#define EPROTONOSUPPORT 18  /* Protocol not supported (SOCK_STREAM until TCP) */
+#define EPROTONOSUPPORT 18  /* Protocol not supported (not UDP or TCP) */
 #define EAFNOSUPPORT 19  /* Address family not supported (not AF_INET) */
 #define EDESTADDRREQ 20  /* Destination address required */
+#define ECONNREFUSED 21  /* Connection refused (a RST answered the SYN) */
+#define ECONNRESET   22  /* Connection reset by the peer */
+#define EINPROGRESS  23  /* A non-blocking connect is under way */
+#define EISCONN      24  /* Socket already connected */
+#define EOPNOTSUPP   25  /* Operation not supported (listen / accept on UDP) */

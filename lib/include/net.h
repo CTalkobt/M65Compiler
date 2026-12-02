@@ -16,11 +16,15 @@
  * is done or net_timeout's time (5 s at first) has passed. Call net_poll
  * often (every frame) when nothing else does.
  *
- * Sockets: NET_MAX_SOCKETS at once. UDP (SOCK_DGRAM) now; TCP (SOCK_STREAM)
- * is the next step (EPROTONOSUPPORT until then). A socket keeps the
- * datagrams it receives in a buffer of NET_SOCK_BUF bytes from the far heap
- * (banks 4-5); a datagram that does not fit is dropped. Blocking at first;
- * net_nonblock(s, 1): calls return -1 with errno EAGAIN instead of waiting.
+ * Sockets: NET_MAX_SOCKETS at once (a connection accept takes is one): UDP
+ * (SOCK_DGRAM) and TCP (SOCK_STREAM: connect, or listen and accept; send,
+ * recv, 0 at the end of the stream; closesocket sends a FIN after what is
+ * still to send, and the connection's slot comes back when it has closed).
+ * A socket keeps what it receives in NET_SOCK_BUF bytes from the far heap
+ * (banks 4-5; a TCP socket as much again for what it sends): a datagram
+ * that does not fit is dropped; TCP advertises the free room as its window.
+ * Blocking at first; net_nonblock(s, 1): calls return -1 with errno EAGAIN
+ * (a TCP connect EINPROGRESS) instead of waiting.
  *
  * Addresses (in_addr_t, sin_port) are in network byte order, as POSIX's:
  * htons(53), inet_addr("192.168.1.1"). Functions return -1 and set errno
@@ -37,7 +41,11 @@
 
 #define AF_INET      2
 #define PF_INET      AF_INET
-#define SOCK_STREAM  1
+/* SOCK_STREAM names net_tcp.c's __net_sock_stream (1), so a program that uses
+ * it links TCP and one that does not, does not: its value is 1, but it is
+ * not a constant expression (no case label) */
+extern const signed int __net_sock_stream;
+#define SOCK_STREAM  __net_sock_stream
 #define SOCK_DGRAM   2
 #define IPPROTO_IP   0
 #define IPPROTO_ICMP 1
@@ -99,6 +107,16 @@ signed int sendto(signed int s, const void *buf, unsigned int len, signed int fl
 signed int recvfrom(signed int s, void *buf, unsigned int len, signed int flags,
                     struct sockaddr *from, socklen_t *fromlen);
 signed int closesocket(signed int s);
+/* TCP: wait for connections on a bound socket (up to backlog not yet
+ * accepted, at most 3), and take one: a new socket (-1 EAGAIN non-blocking,
+ * ETIMEDOUT blocking past net_timeout); addr, if given, the peer's */
+signed int listen(signed int s, signed int backlog);
+signed int accept(signed int s, struct sockaddr *addr, socklen_t *addrlen);
+/* TCP: no more sending (how SHUT_WR or SHUT_RDWR: a FIN after what was sent) */
+#define SHUT_RD   0
+#define SHUT_WR   1
+#define SHUT_RDWR 2
+signed int shutdown(signed int s, signed int how);
 /* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
 signed int net_nonblock(signed int s, signed int on);
 

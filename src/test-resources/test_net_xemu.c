@@ -19,7 +19,7 @@
  *   [7] gethostbyname: example.com, "10.1.2.3", nosuch.test (ENOENT)
  *   [8] an address off our network goes to the gateway's MAC
  *   [9] frames dropped: a bad IP checksum, a fragment, another MAC's
- *  [10] NET_MAX_SOCKETS sockets, then EMFILE; EBADF; a port in use
+ *  [10] NET_MAX_SOCKETS sockets, then EMFILE; TCP not linked; EBADF; a port in use
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
  * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B AA
@@ -394,7 +394,7 @@ int main(void) {
         unsigned char k = 0;
         for (i = 2; i < NET_MAX_SOCKETS; i++) extra[k++] = socket(AF_INET, SOCK_DGRAM, 0);
         ok = socket(AF_INET, SOCK_DGRAM, 0) < 0 && errno == EMFILE;
-        ok = ok && socket(AF_INET, SOCK_STREAM, 0) < 0;
+        ok = ok && socket(AF_INET, 1, 0) < 0;      /* (SOCK_STREAM's value: naming it would link TCP) */
         while (k) ok = ok && closesocket(extra[--k]) == 0;
         ok = ok && closesocket(s) == 0 && closesocket(s) < 0 && errno == EBADF;
         s = socket(AF_INET, SOCK_DGRAM, 0);
