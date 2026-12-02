@@ -1100,6 +1100,36 @@ else
     failed=$((failed + 1))
 fi
 
+# A second declaration of a local in the same block is an error (Issue #859):
+# it was accepted, the later one winning; also a parameter declared again in
+# the body's outermost block, and two in a for's initializer. Shadowing in an
+# inner block, extern twice, a for variable declared again in its body (C11
+# 6.8.5p5: the body is an inner scope) and sibling blocks are not
+lr_ok=1
+printf 'int main(void) {\n    int x;\n    int x;\n    x = 1;\n    return x;\n}\n' > build/test/lredecl.c
+lr_out=$($CC -c build/test/lredecl.c -o build/test/lredecl.o45 2>&1) && lr_ok=0
+echo "$lr_out" | grep -q "lredecl.c:3:.*error: redeclaration of 'x' (previous declaration at line 2)" || lr_ok=0
+for src in 'int main(void){int x; char *x; x = 0; return 0;}' 'int f(int a){int a = 2; return a;}' \
+           'int main(void){int i = 0; {int j; static int j;} return i;}' \
+           'int main(void){for (int i = 0, i = 1; i < 2; i++) {} return 0;}' \
+           'int main(void){extern int e; int e; return 0;}'; do
+    printf "$src\n" > build/test/lredecl.c
+    $CC -c build/test/lredecl.c -o build/test/lredecl.o45 >/dev/null 2>&1 && { lr_ok=0; echo "  accepted: $src"; }
+done
+for src in 'int main(void){int x = 1; {int x = 2; x++;} return x;}' 'int f(int a){{int a = 2; return a;}}' \
+           'int e;\nint main(void){extern int e; extern int e; return e;}' \
+           'int main(void){int s = 0; for (int i = 0; i < 2; i++) {int i = 5; s += i;} return s;}' \
+           'int main(void){{int t = 1; t++;} {int t = 2; return t;}}'; do
+    printf "$src\n" > build/test/lredecl.c
+    $CC -c build/test/lredecl.c -o build/test/lredecl.o45 >/dev/null 2>&1 || { lr_ok=0; echo "  rejected: $src"; }
+done
+if [ $lr_ok -eq 1 ]; then
+    echo "SUCCESS: a local declared twice in one block is an error"
+else
+    echo "FAIL: a local declared twice in one block is an error"
+    failed=$((failed + 1))
+fi
+
 # A function defined with extern is a definition (Issue #832): its body was
 # dropped (no _g in the object, undefined at link); extern inline followed by
 # the plain definition stays gnu89's (the plain one exported)

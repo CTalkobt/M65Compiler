@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a local declared twice in one block is an error (#859)
+
+- `int x; int x;` (or `int x; char *x;`) in one block was accepted, the later declaration silently winning: in
+  `net_tcp.c` that surfaced only as "Member 'state' not found in struct 'char'" on a later use. Now cc45 reports
+  `redeclaration of 'x' (previous declaration at line N)` at the second (C11 6.7p3), for a block's declarations, a
+  parameter declared again in the body's outermost block, and two in a `for`'s initializer. Declaring the name again
+  in an inner block (shadowing), `extern` twice, and a `for` variable declared again in the loop's body (an inner
+  scope, C11 6.8.5p5) are still allowed.
+
 ### Library: `<net.h>`'s TCP (#855, second part)
 
 - **TCP** (`SOCK_STREAM`): `connect`, or `listen` (a backlog of up to 3) and `accept`; `send` / `recv` (0 at the end

@@ -234,10 +234,20 @@ private:
     // the declaration of name takes the pending attributes; true when unused was among them
     bool takeDeclAttrs(const std::string& name, bool isFunction);
     void clearDeclAttrs() { pendingNodiscard_.reset(); pendingDeprecated_.reset(); pendingUnused_ = false; }
+    // The objects a block declares (#859: a second declaration in the same
+    // scope is an error, unless both are extern). A function body's outermost
+    // block shares the parameters' scope (sharesParent).
+    struct LocalDecl { std::string file; int line = 0, column = 0; bool isExtern = false; };
+    struct LocalScope { std::map<std::string, LocalDecl> names; bool sharesParent = false; };
+    std::vector<LocalScope> localScopes_;
+    bool nextBlockIsFunctionBody_ = false;
+    void declareLocal(const std::string& name, const LocalDecl& d);
+    void declareLocals(Statement* st);   // a declaration or a group of them
     struct EnumScope {
         Parser& p;
         explicit EnumScope(Parser& parser) : p(parser) {
             p.enumScopes_.emplace_back(); p.constexprScopes_.emplace_back(); p.deprecatedScopes_.emplace_back();
+            p.localScopes_.emplace_back();
         }
         ~EnumScope();
     };
