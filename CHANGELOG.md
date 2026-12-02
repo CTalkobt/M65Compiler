@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a proc may not reuse a label's name (#864)
+
+- `proc twice` after `twice: .res 4` (or before it) was accepted, and every use of the name took the proc's address:
+  `lda twice` read the proc's code. In `<net.h>`'s assembly a BSS variable and a routine both named `__nt_ack` made
+  the stack send RSTs and garbage flags and hit a BRK on a MEGA65. Now a `proc` named like a label, equate, `.const`,
+  `.var` or another `proc` is an error, `duplicate symbol 'twice': proc 'twice' and a label of that name (line 3)`,
+  and so is an equate or `.var` named like a proc; a label after a proc of its name already was ("Duplicate label").
+
 ### ca45 / library: `negq` warns, the library negates Q without it (#863)
 
 - `negq` (`$42 $42 $42`) is a 32-bit negate only on newer MEGA65 cores (mega65-core #645). On older ones, as on a
@@ -3272,7 +3280,6 @@ interpreter runs them:
 - Assembly, a section per function; shared helpers in
   `stdlib_asm/container.s45` (an element's address, copy, swap, compare).
 
-
 ### ca45: the quad instructions as the MEGA65 Book has them; bbr/bbs targets
 
 - `orq`, `bitq` and `asrq` (the book's names; `oraq` stays), the book's
@@ -3346,7 +3353,6 @@ interpreter runs them:
   calls across conventions, a library's imports no member defines.
 - `--compare A B`: sizes, symbols added / removed / changed (attributes
   too), relocations, each function's instructions diffed without addresses.
-
 
 ### objdump45 --cycles and --vice (#144)
 

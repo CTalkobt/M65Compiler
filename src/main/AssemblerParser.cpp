@@ -892,6 +892,7 @@ void AssemblerParser::pass1() {
                 }
             }
             symbolTable[stmt->label] = {pc, true, 2, false, false, pc, false, 0, false, 0, currentSegment->name};
+            if (!nameDefs_.count(stmt->label)) nameDefs_[stmt->label] = {"a label", stmt->line};
         }
         stmt->localLabelScope = autoLabelScope;
 
@@ -907,6 +908,11 @@ void AssemblerParser::pass1() {
             }
             uint32_t val = evaluateExpressionAt((int)pos, stmt->scopePrefix);
             std::string fullSymName = stmt->scopePrefix + name;
+            if (auto d = nameDefs_.find(fullSymName); d != nameDefs_.end() && d->second.kind == "a proc")
+                addError(formatDiagnostic(stmtFile(*stmt), stmt->line, 1, Severity::Error,
+                    "duplicate symbol '" + fullSymName + "': an equate of the name of a proc (line " +
+                    std::to_string(d->second.line) + ")"));
+            else if (!nameDefs_.count(fullSymName)) nameDefs_[fullSymName] = {"an equate", stmt->line};
             if (symbolTable.count(fullSymName) && symbolTable[fullSymName].isConstant) {
                 // ('K = ...' after '.const K': the constant is assigned, #635)
                 errors.push_back("Error: Cannot redefine constant '" + fullSymName + "' with '=' (it is a .const)");
@@ -1030,6 +1036,11 @@ void AssemblerParser::pass1() {
                 if (symbolTable.count(scVN) && symbolTable[scVN].isConstant) {
                     errors.push_back("Error: Cannot redefine constant '" + scVN + "' as variable");
                 }
+                if (auto d = nameDefs_.find(scVN); d != nameDefs_.end() && d->second.kind == "a proc")
+                    addError(formatDiagnostic(stmtFile(*stmt), stmt->line, 1, Severity::Error,
+                        "duplicate symbol '" + scVN + "': a .var of the name of a proc (line " +
+                        std::to_string(d->second.line) + ")"));
+                else if (!nameDefs_.count(scVN)) nameDefs_[scVN] = {"a .var", stmt->line};
                 if (match(AssemblerTokenType::EQUALS)) {
                     stmt->dir.varType = Directive::ASSIGN;
                     stmt->dir.tokenIndex = (int)pos;
@@ -1077,6 +1088,7 @@ void AssemblerParser::pass1() {
                 uint32_t val = evaluateExpressionAt((int)pos, stmt->scopePrefix);
                 while (peek().type != AssemblerTokenType::NEWLINE && peek().type != AssemblerTokenType::END_OF_FILE) advance();
                 symbolTable[scCN] = {val, false, 2, false, true, val, false, 0, false, 0, ""};
+                if (!nameDefs_.count(scCN)) nameDefs_[scCN] = {"a .const", stmt->line};
                 stmt->size = 0;
             }
             else if (stmt->dir.name == "global") {
@@ -2026,6 +2038,15 @@ void AssemblerParser::pass1() {
                     bool unnamedProc = peek().type == AssemblerTokenType::NEWLINE || peek().type == AssemblerTokenType::END_OF_FILE;
                     std::string pN = advance().value;
                     stmt->label = pN;
+                    // (#864: every use of the name took the proc's address, a
+                    // load of the label's variable read the proc's code)
+                    if (!unnamedProc) {
+                        if (auto d = nameDefs_.find(pN); d != nameDefs_.end())
+                            addError(formatDiagnostic(stmtFile(*stmt), stmt->line, 1, Severity::Error,
+                                "duplicate symbol '" + pN + "': proc '" + pN + "' and " + d->second.kind +
+                                " of that name (line " + std::to_string(d->second.line) + ")"));
+                        else nameDefs_[pN] = {"a proc", stmt->line};
+                    }
                     symbolTable[pN] = {pc, true, 2, false, false, pc, false, 0, false, 0, currentSegment->name};
                     auto ctx = std::make_shared<ProcContext>();
                     ctx->name = pN; ctx->totalParamSize = 0;

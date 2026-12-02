@@ -2389,6 +2389,37 @@ if [ $i861 = 1 ]; then
     echo "SUCCESS: #<(lbl + a + b) and #>(a + lbl) are relocated"
 else echo "FAIL: #<(lbl + a + b) and #>(a + lbl) are relocated"; failed=$((failed + 1)); fi
 
+# #864: a proc may not take the name of a label, equate, .const, .var or proc,
+# nor a label / equate / .var a proc's, in either order (uses of the name all
+# took the proc's address: lda of a BSS variable read the proc's code, no
+# message). .global / .extern before the proc and a label of that name inside
+# another proc are not definitions of it
+T864=build/test/asm864
+mkdir -p $T864
+r864=1
+for src in '.global _f\n.segment "bss"\ntwice: .res 4\n.segment "code"\nproc _f\n    lda twice\n    jsr twice\n    rts\nendproc\nproc twice\n    rts\nendproc\n' \
+           'proc twice\n    rts\nendproc\n.segment "bss"\ntwice: .res 4\n' \
+           'twice = $1234\nproc twice\n    rts\nendproc\n' 'proc twice\n    rts\nendproc\ntwice = $1234\n' \
+           '.const twice = 3\nproc twice\n    rts\nendproc\n' '.var twice = 3\nproc twice\n    rts\nendproc\n' \
+           'proc twice\n    rts\nendproc\n.var twice = 3\n' 'proc twice\n    rts\nendproc\nproc twice\n    rts\nendproc\n'; do
+    printf "$src" > $T864/dup.s45
+    ./bin/ca45 -c $T864/dup.s45 -o $T864/dup.o45 >/dev/null 2>$T864/dup.err && { r864=0; echo "  accepted: $src"; }
+    grep -qiE "duplicate (symbol|label) 'twice'" $T864/dup.err || { r864=0; echo "  $src: $(cat $T864/dup.err)"; }
+done
+printf '.global _f\n.segment "bss"\ntwice: .res 4\n.segment "code"\nproc _f\n    lda twice\n    rts\nendproc\nproc twice\n    rts\nendproc\n' > $T864/msg.s45
+./bin/ca45 -c $T864/msg.s45 -o $T864/msg.o45 >/dev/null 2>$T864/msg.err
+grep -q "msg.s45:9:1: error: duplicate symbol 'twice': proc 'twice' and a label of that name (line 3)" $T864/msg.err ||
+    { r864=0; echo "  the message: $(cat $T864/msg.err)"; }
+for src in '.global f\n.global g\nproc f\n    jsr g\n    rts\nendproc\nproc g\n    rts\nendproc\n' \
+           '.extern g\nproc f\n    jsr g\n    rts\nendproc\nproc g\n    rts\nendproc\n' \
+           'proc f\ntwice:\n    rts\nendproc\nproc twice\n    rts\nendproc\n'; do
+    printf "$src" > $T864/ok.s45
+    ./bin/ca45 -c $T864/ok.s45 -o $T864/ok.o45 >/dev/null 2>&1 || { r864=0; echo "  rejected: $src"; }
+done
+if [ $r864 = 1 ]; then
+    echo "SUCCESS: a proc and a label, equate or .var of one name are an error (#864)"
+else echo "FAIL: a proc and a label, equate or .var of one name are an error (#864)"; failed=$((failed + 1)); fi
+
 if [ $failed -eq 0 ]; then
     echo "All assembler feature tests passed!"
     exit 0

@@ -346,6 +346,11 @@ private:
 
     // .global / .extern / .weak tracking
     std::set<std::string> globalSymbols;         // symbols declared with .global
+    // #864: where pass 1 defined each name (a label, an equate, a .var, a
+    // .const, a proc): a proc may not take a name defined otherwise, nor an
+    // equate / .var a proc's (uses resolved to the proc's code, silently)
+    struct NameDef { std::string kind; int line = 0; };
+    std::map<std::string, NameDef> nameDefs_;
     std::set<int> zpYWarned_;                    // operand tokens already warned for zp → absolute
     std::set<std::string> weakSymbols;           // symbols declared with .weak
     std::vector<std::string> externSymbols;      // symbols declared with .extern (ordered)
