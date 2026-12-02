@@ -3604,6 +3604,15 @@ for timode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_tgi_image_xemu.c $tiname (compilation/linking failed)" "src/test-resources/test_tgi_image_xemu.c" "build/test/test_tgi_image_${tiname}_xemu.prg" "$tiflags" -- "test_tgi_image_$tiname" "build/test/test_tgi_image_${tiname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: <bob.h>'s software sprites (#756): bob_blit (save-under, restore from
+# attic RAM, none), depth, hot spots, clipping, animation, collisions, 4 bpp
+# bobs at 640x200, bob_hw on the hardware sprites
+for bbmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r bbname bbflags <<< "$bbmode"
+    echo "Testing test_bob_xemu.c ($bbname)..."
+    xemu_case "FAIL: test_bob_xemu.c $bbname (compilation/linking failed)" "src/test-resources/test_bob_xemu.c" "build/test/test_bob_${bbname}_xemu.prg" "$bbflags" -- "test_bob_$bbname" "build/test/test_bob_${bbname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: the tune player's digi voices against tune45's model: SID 1 and
 # the audio DMA's registers (channels 2-3: tune_digi_channels(2), the third
 # voice left out) after each of 150 frames, in both conventions (hits alone

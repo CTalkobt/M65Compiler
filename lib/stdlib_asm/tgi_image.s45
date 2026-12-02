@@ -29,8 +29,10 @@
 cc45.icallinfo = 1
 
 .global _tgi_getimage, _tgi_putimage, _tgi_putimage_scaled
+; for <bob.h> (bob_blit.s45): a clip rectangle, a rectangle from another page
+.global ___tgi_imclip, ___tgi_copyfrom
 .extern ___tgi_mode, __tgi_addr, _tgi_setpixel, _tgi_getpixel, _tgi_color
-.extern _tgi_drv, _tgi_xmax, _tgi_ymax, _tgi_error
+.extern _tgi_drv, _tgi_xmax, _tgi_ymax, _tgi_error, ___tgi_draw
 
 PIX = $08                   ; a screen address (__tgi_addr's result, 32 bits)
 IP = $0C                    ; an image address (32 bits)
@@ -47,6 +49,9 @@ TGI_ERR_INV_ARG = 5
 TGI_ERR_INV_FUNC = 6
 
 .segment "bss"
+; on (not 0): the images are clipped to x1, y1, x2, y2 (words, signed; within
+; the screen) instead of the screen
+___tgi_imclip:  .res 9
 ; the image (tgi_image_t's order: copied in one loop)
 __ti_img:
 __ti_w:         .res 2
@@ -63,10 +68,15 @@ __ti_ss:        .res 2      ; the source step across (8.8: $100 one to one)
 __ti_sy:        .res 2      ; down
 __ti_get:       .res 1      ; $80: getimage (the screen to the image)
 __ti_tron:      .res 1      ; 1: the transparent colour is left as it is
+; (__ti_span's pairs: x then y, 2 bytes apart)
 __ti_sx0:       .res 2      ; the columns on the screen: sx0 .. sx1
-__ti_sx1:       .res 2
 __ti_sy0:       .res 2      ; the first row on the screen
+__ti_sx1:       .res 2
 __ti_rows:      .res 2      ; the rows on the screen
+__ti_lx:        .res 2      ; the bounds: the screen's, or ___tgi_imclip's
+__ti_ly:        .res 2
+__ti_hx:        .res 2
+__ti_hy:        .res 2
 __ti_ic0:       .res 2      ; the image's column (screen pixels) at sx0
 __ti_ir0:       .res 2      ; its row at sy0
 __ti_r0:        .res 2      ; the first row a column copy reads (scaled: ir0 * sy)
@@ -238,8 +248,9 @@ proc __ti_cbase
 endproc
 
 ; Clipping: the image of __ti_cw x __ti_ch pixels at (__ti_x, __ti_y) on
-; the screen; C set when none of it is, else __ti_sx0, __ti_sx1, __ti_sy0,
-; __ti_rows, __ti_ic0, __ti_ir0
+; the screen (or within ___tgi_imclip's rectangle while it is on); C set
+; when none of it is, else __ti_sx0, __ti_sx1, __ti_sy0, __ti_rows,
+; __ti_ic0, __ti_ir0
 proc __ti_clip
     lda _tgi_drv
     ora _tgi_drv+1
@@ -250,87 +261,43 @@ proc __ti_clip
     lda __ti_ch
     ora __ti_ch+1
     beq @none
-    ; across
-    lda #0                  ; sx0 = max(x, 0)
-    sta __ti_sx0
-    sta __ti_sx0+1
-    lda __ti_x+1
-    bmi @x0
-    sta __ti_sx0+1
-    lda __ti_x
-    sta __ti_sx0
-@x0:
-    clc                     ; sx1 = x + w - 1
-    lda __ti_x
-    adc __ti_cw
-    sta __ti_sx1
-    lda __ti_x+1
-    adc __ti_cw+1
-    sta __ti_sx1+1
-    lda __ti_sx1
-    bne @x1
-    dec __ti_sx1+1
-@x1:
-    dec __ti_sx1
-    lda __ti_sx1+1          ; left of the screen
-    bmi @none
-    lda _tgi_xmax           ; sx1 = min(sx1, xmax)
-    cmp __ti_sx1
-    lda _tgi_xmax+1
-    sbc __ti_sx1+1
-    bcs @x2
-    lda _tgi_xmax
-    sta __ti_sx1
-    lda _tgi_xmax+1
-    sta __ti_sx1+1
-@x2:
-    lda __ti_sx1            ; sx0 <= sx1 (both >= 0)
-    cmp __ti_sx0
-    lda __ti_sx1+1
-    sbc __ti_sx0+1
-    bcc @none
-    ; down (__ti_rows: the last row meanwhile)
+    ldx #7                  ; the bounds: the screen or the clip
+    lda ___tgi_imclip
+    beq @screen
+@cl:
+    lda ___tgi_imclip+1,x
+    sta __ti_lx,x
+    dex
+    bpl @cl
+    bra @across
+@screen:
     lda #0
-    sta __ti_sy0
-    sta __ti_sy0+1
-    lda __ti_y+1
-    bmi @y0
-    sta __ti_sy0+1
-    lda __ti_y
-    sta __ti_sy0
-@y0:
-    clc
-    lda __ti_y
-    adc __ti_ch
-    sta __ti_rows
-    lda __ti_y+1
-    adc __ti_ch+1
-    sta __ti_rows+1
-    lda __ti_rows
-    bne @y1
-    dec __ti_rows+1
-@y1:
-    dec __ti_rows
-    lda __ti_rows+1
-    bmi @none
+    sta __ti_lx
+    sta __ti_lx+1
+    sta __ti_ly
+    sta __ti_ly+1
+    lda _tgi_xmax
+    sta __ti_hx
+    lda _tgi_xmax+1
+    sta __ti_hx+1
     lda _tgi_ymax
-    cmp __ti_rows
+    sta __ti_hy
     lda _tgi_ymax+1
-    sbc __ti_rows+1
-    bcs @y2
-    lda _tgi_ymax
-    sta __ti_rows
-    lda _tgi_ymax+1
-    sta __ti_rows+1
-@y2:
-    sec                     ; rows = sy1 - sy0 + 1 (none when negative)
+    sta __ti_hy+1
+@across:
+    ldx #0                  ; x: sx0, sx1
+    jsr __ti_span
+    bcs @none
+    ldx #2                  ; y: sy0, rows (the last row meanwhile)
+    jsr __ti_span
+    bcs @none
+    sec                     ; rows = sy1 - sy0 + 1
     lda __ti_rows
     sbc __ti_sy0
     sta __ti_rows
     lda __ti_rows+1
     sbc __ti_sy0+1
     sta __ti_rows+1
-    bcc @none
     inc __ti_rows
     bne @y3
     inc __ti_rows+1
@@ -353,6 +320,64 @@ proc __ti_clip
     rts
 @none:
     sec
+    rts
+endproc
+
+; One axis (X 0: x, 2: y): its first = max(pos, low), its last = min(pos +
+; size - 1, high) (signed); C set when first > last. The pairs are
+; __ti_x/__ti_y, __ti_cw/__ti_ch, __ti_lx/__ti_ly, __ti_hx/__ti_hy and the
+; results __ti_sx0/__ti_sy0, __ti_sx1/__ti_rows (each pair 2 bytes apart)
+proc __ti_span
+    lda __ti_x,x            ; first = pos
+    sta __ti_sx0,x
+    lda __ti_x+1,x
+    sta __ti_sx0+1,x
+    lda __ti_x,x            ; pos < low: low
+    cmp __ti_lx,x
+    lda __ti_x+1,x
+    sbc __ti_lx+1,x
+    bvc @s1
+    eor #$80
+@s1:
+    bpl @f
+    lda __ti_lx,x
+    sta __ti_sx0,x
+    lda __ti_lx+1,x
+    sta __ti_sx0+1,x
+@f:
+    clc                     ; last = pos + size - 1
+    lda __ti_x,x
+    adc __ti_cw,x
+    sta __ti_sx1,x
+    lda __ti_x+1,x
+    adc __ti_cw+1,x
+    sta __ti_sx1+1,x
+    lda __ti_sx1,x
+    bne @d
+    dec __ti_sx1+1,x
+@d:
+    dec __ti_sx1,x
+    lda __ti_hx,x           ; high < last: high
+    cmp __ti_sx1,x
+    lda __ti_hx+1,x
+    sbc __ti_sx1+1,x
+    bvc @s2
+    eor #$80
+@s2:
+    bpl @l
+    lda __ti_hx,x
+    sta __ti_sx1,x
+    lda __ti_hx+1,x
+    sta __ti_sx1+1,x
+@l:
+    lda __ti_sx1,x          ; last < first: none
+    cmp __ti_sx0,x
+    lda __ti_sx1+1,x
+    sbc __ti_sx0+1,x
+    bvc @s3
+    eor #$80
+@s3:
+    asl a                   ; (C := the sign)
     rts
 endproc
 
@@ -1237,4 +1262,121 @@ proc __ti_zero
     jsr __ti_dma
 @done:
     rts
+endproc
+
+; void __tgi_copyfrom(int x, int y, unsigned w, unsigned h, unsigned long page):
+; the w x h rectangle at (x, y) (clipped) copied from page, a picture laid out
+; as the draw page (a clean copy of it), to the draw page: a DMA job a
+; column (the 640x200 drivers: a column of byte pairs, so the pixel beside
+; an odd edge comes too); nothing on the generic drivers
+proc ___tgi_copyfrom
+    .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .zp_clobbers $08, $09, $0A, $0B, $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@a:
+    lda $10,x
+    sta __ti_x,x
+    lda $14,x
+    sta __ti_cw,x
+    dex
+    bpl @a
+    sec                     ; the page's distance from the draw page
+    ldx #0
+    ldy #4
+@d:
+    lda $18,x
+    sbc ___tgi_draw,x
+    sta __ti_base,x
+    inx
+    dey
+    bne @d
+    jsr __ti_clip
+    bcs @out
+    bit ___tgi_mode
+    bvs @out
+    bmi @ncm
+    lda __ti_sx0
+    ldx __ti_sx0+1
+    jsr __ti_scr
+    jsr __ti_width
+    bra @go
+@ncm:
+    lda __ti_sx1+1          ; byte columns sx0 / 2 .. sx1 / 2
+    lsr a
+    sta __ti_n+1
+    lda __ti_sx1
+    ror a
+    sta __ti_n
+    lda __ti_sx0+1
+    lsr a
+    tax
+    lda __ti_sx0
+    ror a
+    pha
+    sec
+    eor #$FF                ; n = sx1 / 2 - sx0 / 2 + 1
+    adc __ti_n
+    sta __ti_n
+    txa
+    eor #$FF
+    adc __ti_n+1
+    sta __ti_n+1
+    inc __ti_n
+    bne @n
+    inc __ti_n+1
+@n:
+    pla
+    jsr __ti_scr
+@go:
+    lda #0
+    sta __ti_v
+    lda #8
+    ldx #8
+    jsr __ti_steps
+    lda __ti_rows
+    sta __ti_len
+    lda __ti_rows+1
+    sta __ti_len+1
+@col:
+    clc
+    ldx #0
+    ldy #4
+@s:
+    lda PIX,x
+    sta __ti_dst,x
+    adc __ti_base,x
+    sta __ti_src,x
+    inx
+    dey
+    bne @s
+    jsr __ti_dma
+    lda __ti_cb             ; the next column
+    inc a
+    and #7
+    sta __ti_cb
+    beq @next
+    inw PIX
+    bra @count
+@next:
+    clc
+    lda PIX
+    adc #<1593
+    sta PIX
+    lda PIX+1
+    adc #>1593
+    sta PIX+1
+@count:
+    lda __ti_n
+    bne @dec
+    dec __ti_n+1
+@dec:
+    dec __ti_n
+    lda __ti_n
+    ora __ti_n+1
+    bne @col
+@out:
+    rts
+    .func_flags zp_call
 endproc

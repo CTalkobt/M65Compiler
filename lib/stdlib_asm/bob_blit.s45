@@ -1,0 +1,580 @@
+; bob_blit.s45 — <bob.h>'s back-end drawing into the TGI draw page (#756):
+; the driver bob_blit, its bob_draw and bob_erase (bob_core.s45 goes here)
+;
+; bob_draw draws the visible bobs in the set's order (increasing depth)
+; with tgi_putimage (TGI_PUT_MASK), within the set's clip (tgi_image.s45's
+; ___tgi_imclip on meanwhile); with BOB_ERASE_SAVE it first saves the
+; rectangle it will cover to the bob's save buffer (tgi_getimage). Each
+; bob drawn is chained to the one drawn before it (bob_t's slot; the set's
+; last), so bob_erase goes back over them in reverse order, whatever was
+; added, removed or moved in between: BOB_ERASE_SAVE puts the saved
+; rectangles back (tgi_putimage, TGI_PUT_COPY), BOB_ERASE_RESTORE copies the
+; rectangles from the clean picture at the set's background
+; (___tgi_copyfrom), BOB_ERASE_NONE only forgets them. A bob removed while
+; drawn is erased, then free. bob_draw with bobs still drawn erases them
+; first.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _bob_blit, ___bob_blit_draw, ___bob_blit_erase
+.extern _tgi_getimage, _tgi_putimage, ___tgi_imclip, ___tgi_copyfrom, ___tgi_mode
+
+; bob_set_t
+S_BOBS = 2
+S_IMAGES = 4
+S_NIMAGES = 7
+S_ERASE = 8
+S_BG = 9
+S_CLIP = 13
+S_ORDER = 21
+S_COUNT = 23
+S_LAST = 24
+; bob_t
+B_SIZE = 24
+B_X = 0
+B_Y = 2
+B_IMAGE = 4
+B_FLAGS = 6
+B_DX = 12
+B_DY = 14
+B_DIMAGE = 16
+B_SLOT = 17
+B_SAVE = 18
+; bob_image_t (its tgi_image_t first)
+I_W = 0
+I_H = 2
+I_HOTX = 12
+I_HOTY = 13
+F_VISIBLE = $01
+F_REMOVED = $20
+F_DRAWN = $40
+F_USED = $80
+ERASE_SAVE = 1
+ERASE_RESTORE = 2
+TGI_PUT_COPY = 0
+TGI_PUT_MASK = 1
+
+SP = $1E                    ; the set (kept in __bb_s: the calls take $08-$1D)
+BP = $20                    ; a bob
+IP = $22                    ; its image
+
+.segment "code"
+_bob_blit:
+    .byte 0                 ; bob_driver_t: kind 0
+
+.segment "bss"
+__bb_s:     .res 2          ; the set
+__bb_i:     .res 1          ; bob_draw: the place in the order
+__bb_idx:   .res 1          ; the bob
+__bb_x:     .res 2          ; where its image's top left goes
+__bb_y:     .res 2
+__bb_img:   .res 11         ; a tgi_image_t: tgi_getimage's, the saved rectangle
+__bb_t:     .res 1
+__bb_t2:    .res 2
+__bb_mode:  .res 1          ; bob_erase: the set's erase
+
+.segment "code"
+
+; SP := __bb_s; BP := the set's bob A (__bb_idx := A)
+proc __bb_bob
+    sta __bb_idx
+    lda __bb_s
+    sta SP
+    lda __bb_s+1
+    sta SP+1
+    lda __bb_idx            ; bobs + idx * 24 (idx * 8 + idx * 16)
+    sta BP
+    lda #0
+    sta BP+1
+    asl BP
+    rol BP+1
+    asl BP
+    rol BP+1
+    asl BP
+    rol BP+1                ; * 8
+    lda BP
+    sta IP
+    lda BP+1
+    sta IP+1
+    asl IP
+    rol IP+1                ; * 16
+    clc
+    lda BP
+    adc IP
+    sta BP
+    lda BP+1
+    adc IP+1
+    sta BP+1
+    clc
+    ldy #S_BOBS
+    lda (SP),y
+    adc BP
+    sta BP
+    iny
+    lda (SP),y
+    adc BP+1
+    sta BP+1
+    rts
+endproc
+
+; IP := the set's image A (images + A * 19: A * 16 + A * 2 + A)
+proc __bb_image
+    sta __bb_t
+    sta IP
+    lda #0
+    sta IP+1
+    asl IP
+    rol IP+1                ; * 2
+    lda IP
+    sta __bb_t2
+    lda IP+1
+    sta __bb_t2+1
+    asl IP
+    rol IP+1
+    asl IP
+    rol IP+1
+    asl IP
+    rol IP+1                ; * 16
+    clc
+    lda IP
+    adc __bb_t2
+    sta IP
+    lda IP+1
+    adc __bb_t2+1
+    sta IP+1
+    clc
+    lda IP
+    adc __bb_t
+    sta IP
+    bcc @a
+    inc IP+1
+@a:
+    clc
+    ldy #S_IMAGES
+    lda (SP),y
+    adc IP
+    sta IP
+    iny
+    lda (SP),y
+    adc IP+1
+    sta IP+1
+    rts
+endproc
+
+; The set's clip on (tgi_image.s45's ___tgi_imclip)
+proc __bb_clip
+    ldy #S_CLIP+7
+    ldx #7
+@c:
+    lda (SP),y
+    sta ___tgi_imclip+1,x
+    dey
+    dex
+    bpl @c
+    lda #1
+    sta ___tgi_imclip
+    rts
+endproc
+
+; void __bob_blit_draw(bob_set_t *s) ($10)
+proc ___bob_blit_draw
+    lda $10
+    sta __bb_s
+    lda $11
+    sta __bb_s+1
+    sta SP+1
+    lda $10
+    sta SP
+    ldy #S_LAST             ; bobs still drawn: erased first
+    lda (SP),y
+    cmp #$FF
+    beq @fresh
+    jsr __bb_erase
+@fresh:
+    lda __bb_s
+    sta SP
+    lda __bb_s+1
+    sta SP+1
+    jsr __bb_clip
+    lda #0
+    sta __bb_i
+@loop:
+    lda __bb_s
+    sta SP
+    lda __bb_s+1
+    sta SP+1
+    ldy #S_COUNT
+    lda __bb_i
+    cmp (SP),y
+    bcc @one
+    jmp @done
+@one:
+    ldy #S_ORDER            ; the bob order[i]
+    lda (SP),y
+    sta IP
+    iny
+    lda (SP),y
+    sta IP+1
+    ldy __bb_i
+    lda (IP),y
+    jsr __bb_bob
+    ldy #B_FLAGS            ; in use and visible
+    lda (BP),y
+    and #F_USED|F_VISIBLE
+    cmp #F_USED|F_VISIBLE
+    bne @next
+    ldy #B_IMAGE
+    lda (BP),y
+    ldy #S_NIMAGES
+    cmp (SP),y
+    bcs @next
+    jsr __bb_image
+    ldy #I_W                ; an empty image: nothing
+    lda (IP),y
+    iny
+    ora (IP),y
+    beq @next
+    ldy #I_H
+    lda (IP),y
+    iny
+    ora (IP),y
+    beq @next
+    jsr __bb_place
+    lda __bb_s
+    sta SP
+    lda __bb_s+1
+    sta SP+1
+    ldy #S_ERASE
+    lda (SP),y
+    cmp #ERASE_SAVE
+    bne @draw
+    jsr __bb_save
+@draw:
+    lda __bb_idx            ; (the pointers again: a generic driver's pixels)
+    jsr __bb_bob
+    ldy #B_IMAGE
+    lda (BP),y
+    jsr __bb_image
+    jsr __bb_put
+@next:
+    inc __bb_i
+    jmp @loop
+@done:
+    lda #0
+    sta ___tgi_imclip
+    rts
+    .func_flags zp_call
+endproc
+
+; __bb_x, __bb_y := the bob's (BP) position less its image's (IP) hot spot,
+; kept as where it is drawn; the bob chained (slot: the set's last; last
+; := it), drawn
+proc __bb_place
+    ldx #0                  ; x - hot_x, y - hot_y (signed chars)
+    jsr __bb_less
+    ldx #2
+    jsr __bb_less
+    ldy #B_DX
+    lda __bb_x
+    sta (BP),y
+    iny
+    lda __bb_x+1
+    sta (BP),y
+    iny
+    lda __bb_y
+    sta (BP),y
+    iny
+    lda __bb_y+1
+    sta (BP),y
+    ldy #B_IMAGE
+    lda (BP),y
+    ldy #B_DIMAGE
+    sta (BP),y
+    ldy #S_LAST
+    lda (SP),y
+    ldy #B_SLOT
+    sta (BP),y
+    lda __bb_idx
+    ldy #S_LAST
+    sta (SP),y
+    ldy #B_FLAGS
+    lda (BP),y
+    ora #F_DRAWN
+    sta (BP),y
+    rts
+endproc
+
+; __bb_x + X := the bob's (BP) x (X 0) / y (2) less the image's (IP) hot_x / hot_y
+proc __bb_less
+    txa
+    lsr a
+    clc
+    adc #I_HOTX
+    tay
+    lda (IP),y
+    sta __bb_t
+    and #$80                ; (the high byte: 0 or $FF)
+    beq @h
+    lda #$FF
+@h:
+    sta __bb_t2
+    txa
+    tay                     ; (B_X 0, B_Y 2)
+    sec
+    lda (BP),y
+    sbc __bb_t
+    sta __bb_x,x
+    iny
+    lda (BP),y
+    sbc __bb_t2
+    sta __bb_x+1,x
+    rts
+endproc
+
+; $10-$17 := __bb_x, __bb_y, __bb_x + w - 1, __bb_y + h - 1 (the image at IP)
+proc __bb_rect
+    lda __bb_x
+    sta $10
+    lda __bb_x+1
+    sta $11
+    lda __bb_y
+    sta $12
+    lda __bb_y+1
+    sta $13
+    clc
+    ldy #I_W
+    lda (IP),y
+    adc __bb_x
+    sta $14
+    iny
+    lda (IP),y
+    adc __bb_x+1
+    sta $15
+    lda $14
+    bne @x
+    dec $15
+@x:
+    dec $14
+    clc
+    ldy #I_H
+    lda (IP),y
+    adc __bb_y
+    sta $16
+    iny
+    lda (IP),y
+    adc __bb_y+1
+    sta $17
+    lda $16
+    bne @y
+    dec $17
+@y:
+    dec $16
+    rts
+endproc
+
+; The rectangle the bob (BP) will cover to its save buffer
+proc __bb_save
+    jsr __bb_rect
+    ldy #B_SAVE
+    ldx #0
+@s:
+    lda (BP),y
+    sta $18,x
+    iny
+    inx
+    cpx #4
+    bne @s
+    lda #<__bb_img
+    sta $1C
+    lda #>__bb_img
+    sta $1D
+    jmp _tgi_getimage
+endproc
+
+; The bob's image (IP) at __bb_x, __bb_y, masked
+proc __bb_put
+    lda __bb_x
+    sta $10
+    lda __bb_x+1
+    sta $11
+    lda __bb_y
+    sta $12
+    lda __bb_y+1
+    sta $13
+    lda IP
+    sta $14
+    lda IP+1
+    sta $15
+    lda #TGI_PUT_MASK
+    sta $16
+    jmp _tgi_putimage
+endproc
+
+; void __bob_blit_erase(bob_set_t *s) ($10)
+proc ___bob_blit_erase
+    lda $10
+    sta __bb_s
+    lda $11
+    sta __bb_s+1
+    jsr __bb_erase
+    rts
+    .func_flags zp_call
+endproc
+
+; The drawn bobs, from the set's last back along the chain, erased as the
+; set's erase says; drawn and removed flags cleared
+proc __bb_erase
+    lda __bb_s
+    sta SP
+    lda __bb_s+1
+    sta SP+1
+    jsr __bb_clip
+@loop:
+    lda __bb_s
+    sta SP
+    lda __bb_s+1
+    sta SP+1
+    ldy #S_LAST
+    lda (SP),y
+    cmp #$FF
+    beq @done
+    jsr __bb_bob
+    ldy #B_SLOT             ; the chain: the one drawn before it next
+    lda (BP),y
+    ldy #S_LAST
+    sta (SP),y
+    ldy #B_FLAGS
+    lda (BP),y
+    and #F_DRAWN
+    beq @loop
+    ldy #S_ERASE
+    lda (SP),y
+    beq @forget             ; BOB_ERASE_NONE
+    sta __bb_mode
+    ldy #B_DIMAGE
+    lda (BP),y
+    jsr __bb_image
+    ldy #B_DX
+    lda (BP),y
+    sta __bb_x
+    iny
+    lda (BP),y
+    sta __bb_x+1
+    iny
+    lda (BP),y
+    sta __bb_y
+    iny
+    lda (BP),y
+    sta __bb_y+1
+    lda __bb_mode
+    cmp #ERASE_SAVE
+    bne @restore
+    jsr __bb_back
+    bra @forget
+@restore:
+    jsr __bb_copy
+@forget:
+    lda __bb_idx            ; (BP again: the calls take $08-$1D only)
+    jsr __bb_bob
+    ldy #B_FLAGS
+    lda (BP),y
+    and #$FF-F_DRAWN
+    bit #F_REMOVED
+    beq @keep
+    lda #0
+@keep:
+    sta (BP),y
+    jmp @loop
+@done:
+    lda #0
+    sta ___tgi_imclip
+    rts
+endproc
+
+; BOB_ERASE_SAVE: the bob's (BP) saved rectangle (its image's (IP) size, the
+; screen's bpp) put back at __bb_x, __bb_y
+proc __bb_back
+    ldy #I_W
+    lda (IP),y
+    sta __bb_img
+    iny
+    lda (IP),y
+    sta __bb_img+1
+    iny
+    lda (IP),y
+    sta __bb_img+2
+    iny
+    lda (IP),y
+    sta __bb_img+3
+    lda ___tgi_mode         ; bpp: 4 on the nibble-colour drivers
+    and #$C0
+    cmp #$80
+    lda #8
+    bcc @b
+    lda #4
+@b:
+    sta __bb_img+4
+    lda #$FF
+    sta __bb_img+5
+    sta __bb_img+6
+    ldy #B_SAVE
+    ldx #0
+@d:
+    lda (BP),y
+    sta __bb_img+7,x
+    iny
+    inx
+    cpx #4
+    bne @d
+    lda __bb_x
+    sta $10
+    lda __bb_x+1
+    sta $11
+    lda __bb_y
+    sta $12
+    lda __bb_y+1
+    sta $13
+    lda #<__bb_img
+    sta $14
+    lda #>__bb_img
+    sta $15
+    lda #TGI_PUT_COPY
+    sta $16
+    jmp _tgi_putimage
+endproc
+
+; BOB_ERASE_RESTORE: the rectangle copied from the set's background
+proc __bb_copy
+    lda __bb_x
+    sta $10
+    lda __bb_x+1
+    sta $11
+    lda __bb_y
+    sta $12
+    lda __bb_y+1
+    sta $13
+    ldy #I_W
+    lda (IP),y
+    sta $14
+    iny
+    lda (IP),y
+    sta $15
+    iny
+    lda (IP),y
+    sta $16
+    iny
+    lda (IP),y
+    sta $17
+    ldy #S_BG
+    ldx #0
+@b:
+    lda (SP),y
+    sta $18,x
+    iny
+    inx
+    cpx #4
+    bne @b
+    jmp ___tgi_copyfrom
+endproc

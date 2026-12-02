@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: software sprites, `<bob.h>` (#756, step 2)
+
+- Bobs: a set of the program's bobs, a table of images and a back-end. `bob_blit` draws into the TGI draw page with
+  `tgi_putimage` (a DMA job a column) in depth order, and erases by save-under (`BOB_ERASE_SAVE`), from a clean copy
+  of the page (`BOB_ERASE_RESTORE`, e.g. in attic RAM) or not at all (`BOB_ERASE_NONE`), in reverse drawing order
+  through a chain of what was drawn; `bob_hw` puts up to 8 bobs on the hardware sprites in depth order. Hot spots,
+  a clip rectangle (`bob_clip`), animations (loop, ping-pong, once with `BOB_ANIM_DONE`), collisions by hit box
+  (`bob_overlap`, `bob_hit` with groups, `bob_at`), `bob_image_from_rows`. The frame (`bob_draw`, `bob_erase`,
+  `bob_animate`, `bob_update`) is assembly, each back-end linked only with its driver. `<tgi.h>`'s images gained a
+  clip rectangle and a rectangle copy from another page for it. Test `test_bob_xemu.c`, example
+  `examples/c/bob_demo`. The raster-rewrite-buffer back-end (`bob_rrb`) is step 3.
+
 ### Library: images in `<tgi.h>` (#756, step 1)
 
 - `tgi_imagesize`, `tgi_getimage`, `tgi_putimage` (`TGI_PUT_COPY`, `TGI_PUT_MASK`) and `tgi_putimage_scaled`, after
