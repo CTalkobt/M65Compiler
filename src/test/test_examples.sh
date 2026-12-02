@@ -403,6 +403,16 @@ test_text "tgi_images" "$EXAMPLES/c/tgi_images/imgcheck.prg" "TGI IMAGES CHECK O
 
 }
 
+unit_34() {   # bob_demo
+build_example "$EXAMPLES/c/bob_demo"
+# the test build: 150 frames of the balls (save-under, depth, animation,
+# collisions) and the star, then bob_done and the picture compared; a report
+# on the text screen
+make -C "$EXAMPLES/c/bob_demo" check >/dev/null 2>&1
+test_text "bob_demo" "$EXAMPLES/c/bob_demo/bobcheck.prg" "BOB DEMO CHECK OK, 150 FRAMES" 20
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

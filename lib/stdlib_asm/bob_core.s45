@@ -1,0 +1,305 @@
+; bob_core.s45 — <bob.h>'s frame (#756): bob_draw, bob_erase, bob_animate,
+; bob_update
+;
+; bob_draw and bob_erase go to the set's back-end (bob_driver_t's kind): 0
+; bob_blit (bob_blit.s45's ___bob_blit_draw / ___bob_blit_erase), 2 bob_hw
+; (bob_hw.c's ___bob_hw_draw; it has nothing to erase). Each back-end's
+; routines replace weak ones here that do nothing, and are linked only with
+; its driver (bob_blit, bob_hw), as the TGI drivers' are.
+;
+; bob_animate steps every animated bob in use one tick: when it has shown
+; its frame `ticks` times (0 as 1), the next frame (BOB_ANIM_LOOP: back to
+; the first after the last; BOB_ANIM_PINGPONG: back and forth; neither:
+; the last kept and BOB_ANIM_DONE set), its image the frame's.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _bob_draw, _bob_erase, _bob_animate, _bob_update
+.global ___bob_blit_draw, ___bob_blit_erase, ___bob_hw_draw, ___bob_hw_init, ___bob_hw_done
+.weak ___bob_blit_draw, ___bob_blit_erase, ___bob_hw_draw, ___bob_hw_init, ___bob_hw_done
+
+; bob_set_t, bob_t, bob_anim_t
+S_DRV = 0
+S_BOBS = 2
+S_MAX = 6
+B_SIZE = 24
+B_IMAGE = 4
+B_FLAGS = 6
+B_ANIM = 8
+B_FRAME = 10
+B_TIMER = 11
+A_FRAMES = 0
+A_COUNT = 2
+A_FLAGS = 3
+F_DONE = $02
+F_BACK = $04
+F_USED = $80
+ANIM_LOOP = 1
+ANIM_PINGPONG = 2
+
+SP = $10                    ; the set
+BP = $12                    ; a bob
+AP = $14                    ; its animation
+FP = $16                    ; the animation's frames
+
+.segment "bss"
+__bc_s:     .res 2          ; bob_update's set
+__bc_i:     .res 1          ; bob_animate: the bob
+__bc_n:     .res 1          ;   the set's max
+__bc_cnt:   .res 1          ;   the animation's frames
+__bc_af:    .res 1          ;   its flags
+__bc_fr:    .res 1          ;   the frame
+
+.segment "code"
+
+; The back-ends' routines when they are not linked: nothing
+proc ___bob_blit_draw
+    rts
+endproc
+proc ___bob_blit_erase
+    rts
+endproc
+proc ___bob_hw_draw
+    rts
+endproc
+proc ___bob_hw_init
+    rts
+endproc
+proc ___bob_hw_done
+    rts
+endproc
+
+; A := the set's back-end (bob_driver_t's kind)
+proc __bc_kind
+    ldy #S_DRV
+    lda (SP),y
+    sta BP
+    iny
+    lda (SP),y
+    sta BP+1
+    ldy #0
+    lda (BP),y
+    rts
+endproc
+
+; void bob_draw(bob_set_t *s)
+proc _bob_draw
+    .zp_uses $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __bc_kind
+    bne @hw
+    jmp ___bob_blit_draw
+@hw:
+    cmp #2
+    bne @out
+    jmp ___bob_hw_draw
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; void bob_erase(bob_set_t *s)
+proc _bob_erase
+    .zp_uses $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __bc_kind
+    bne @out
+    jmp ___bob_blit_erase
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; void bob_update(bob_set_t *s): bob_erase, bob_animate, bob_draw
+proc _bob_update
+    .zp_uses $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda SP
+    sta __bc_s
+    lda SP+1
+    sta __bc_s+1
+    jsr _bob_erase
+    jsr __bc_set
+    jsr _bob_animate
+    jsr __bc_set
+    jmp _bob_draw
+    .func_flags zp_call
+endproc
+
+proc __bc_set
+    lda __bc_s
+    sta SP
+    lda __bc_s+1
+    sta SP+1
+    rts
+endproc
+
+; void bob_animate(bob_set_t *s)
+proc _bob_animate
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldy #S_MAX
+    lda (SP),y
+    sta __bc_n
+    beq @out
+    ldy #S_BOBS
+    lda (SP),y
+    sta BP
+    iny
+    lda (SP),y
+    sta BP+1
+    lda #0
+    sta __bc_i
+@bob:
+    ldy #B_FLAGS            ; in use, not done
+    lda (BP),y
+    bpl @next
+    and #F_DONE
+    bne @next
+    ldy #B_ANIM
+    lda (BP),y
+    sta AP
+    iny
+    lda (BP),y
+    sta AP+1
+    ora AP
+    beq @next
+    jsr __bc_tick
+@next:
+    clc
+    lda BP
+    adc #B_SIZE
+    sta BP
+    bcc @n2
+    inc BP+1
+@n2:
+    inc __bc_i
+    lda __bc_i
+    cmp __bc_n
+    bne @bob
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; One tick of the bob at BP, its animation at AP
+proc __bc_tick
+    ldy #A_COUNT
+    lda (AP),y
+    beq @out                ; (no frames)
+    sta __bc_cnt
+    iny
+    lda (AP),y
+    sta __bc_af
+    ldy #A_FRAMES
+    lda (AP),y
+    sta FP
+    iny
+    lda (AP),y
+    sta FP+1
+    ldy #B_FRAME
+    lda (BP),y
+    cmp __bc_cnt            ; (a frame past the end: the last)
+    bcc @fr
+    ldx __bc_cnt
+    dex
+    txa
+@fr:
+    sta __bc_fr
+    asl a                   ; its ticks
+    tay
+    iny
+    lda (FP),y
+    bne @t
+    lda #1
+@t:
+    sta __bc_tk
+    ldy #B_TIMER            ; timer + 1 < ticks: still this frame
+    lda (BP),y
+    inc a
+    sta (BP),y
+    cmp __bc_tk
+    bcc @out
+    lda #0
+    sta (BP),y
+    jsr __bc_next
+    ldy #B_FRAME
+    lda __bc_fr
+    sta (BP),y
+    asl a                   ; the image
+    tay
+    lda (FP),y
+    ldy #B_IMAGE
+    sta (BP),y
+@out:
+    rts
+endproc
+
+.segment "bss"
+__bc_tk:    .res 1          ; the frame's ticks
+.segment "code"
+
+; __bc_fr := the frame after it (the bob's flags at BP: back, done)
+proc __bc_next
+    lda __bc_af
+    and #ANIM_PINGPONG
+    bne @pp
+    ldx __bc_fr             ; on
+    inx
+    cpx __bc_cnt
+    bcc @to
+    lda __bc_af
+    and #ANIM_LOOP
+    beq @done
+    ldx #0
+@to:
+    stx __bc_fr
+    rts
+@done:
+    ldy #B_FLAGS            ; the last kept
+    lda (BP),y
+    ora #F_DONE
+    sta (BP),y
+    rts
+@pp:
+    lda __bc_cnt
+    cmp #2
+    bcc @one
+    ldy #B_FLAGS
+    lda (BP),y
+    and #F_BACK
+    bne @back
+    ldx __bc_fr             ; forward: at the last, turn
+    inx
+    cpx __bc_cnt
+    bcc @to
+    lda (BP),y
+    ora #F_BACK
+    sta (BP),y
+    ldx __bc_fr
+    dex
+    bra @to
+@back:
+    ldx __bc_fr             ; back: at the first, turn
+    beq @turn
+    dex
+    bra @to
+@turn:
+    lda (BP),y
+    and #$FF-F_BACK
+    sta (BP),y
+    ldx #1
+    bra @to
+@one:
+    rts
+endproc

@@ -296,6 +296,24 @@ then reports on the text screen.
 
 ![tgi_images](images/tgi_images.png)
 
+### bob_demo
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/bob_demo) —
+`<bob.h>`'s software sprites ("bobs", #756). Ten balls bounce over a picture
+on the 320x200 TGI screen: bobs of a set on `bob_blit`, drawn into the page
+by DMA (`tgi_putimage`, a job a column, colour 0 transparent), each one's
+background saved first and put back the next frame (`BOB_ERASE_SAVE`), in
+depth order: a ball lower on the screen is nearer, so its depth is its y
+(`bob_depth`). Each ball spins, an animation of four images with the
+highlight going round (`bob_anim`, `BOB_ANIM_LOOP`), and two balls that
+touch (`bob_hit`, hit boxes inside the round) bounce apart. A star circles
+above them all on a hardware sprite: a second set, on `bob_hw`. A key quits.
+`make check` builds a test that runs 150 frames, takes the balls away
+(`bob_done`) and checks the picture came back as it was, then reports on the
+text screen.
+
+![bob_demo](images/bob_demo.png)
+
 ### map_decode
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
