@@ -176,8 +176,8 @@ __fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len);
 
 /* A line of text to the network, as Linux's netconsole: a UDP datagram to
  * net_log_to's address and port (broadcast, port 6666 at first), the
- * program's PETSCII sent as ASCII (one socket kept for it, from the first
- * call). The bytes sent, or -1 and errno. (nc -lu 6666 on a PC shows them.) */
+ * program's PETSCII sent as ASCII (a socket of the 4 taken while it sends,
+ * closed after). The bytes sent, or -1 and errno. (nc -lu 6666 on a PC shows them.) */
 signed int net_log(const char *fmt, ...);
 __fastcall__ void net_log_to(in_addr_t ip, unsigned int port);
 

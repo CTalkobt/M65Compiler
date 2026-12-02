@@ -14,7 +14,7 @@
 ;          (and the MAC registers then read debug values), bit 4 broadcast,
 ;          bit 5 multicast; bits 3-2 / 7-6 the clock phases
 ;   $D6E6  MII management: the PHY's address (bits 7-5) and register; its
-;          value at $D6E7/$D6E8 a moment later (no busy flag)
+;          value at $D6E7/$D6E8 ~260 us later (MDC ~250 kHz; no busy flag)
 ;   $D6E9-$D6EE the MAC address (the hypervisor sets it from the config)
 ;   $FFDE800 the frame window: reads the CPU's receive buffer (+0/+1 the
 ;          length, 11 bits, the flags in +1's bits 4-7: bit 7 a bad CRC;
@@ -39,7 +39,7 @@
 ;   signed int net_link(void)          1 the PHY has a link, 0 not, -1 no PHY
 ;   const net_stats_t *net_stats(void) the counters (since power-on)
 ;   unsigned char __net_drv_init(unsigned char *mac)   hw_eth_init, the MAC,
-;       the PHY's link waited for (about 4 s at most): 0
+;       the PHY's link and autonegotiation waited for (about 4 s at most): 0
 ;   unsigned int __net_drv_recv(unsigned char *buf)    hw_eth_recv_packet, 1514
 ;   unsigned char __net_drv_send(const unsigned char *buf, unsigned int len)
 ; The three __net_drv_* are weak: a test defines its own (frames from a
@@ -67,7 +67,7 @@ S_TX = 16                   ; frames sent
 S_BUSY = 20                 ; not sent: the transmitter stayed busy
 
 .segment "data"
-__nd_phy:   .byte $FF       ; the PHY's address (32: none; $FF: not looked for yet)
+__nd_phy:   .byte $FF       ; the PHY's address (8 or more: none found yet)
 
 .segment "bss"
 __nd_stats: .res 24
@@ -78,6 +78,11 @@ __nd_t:     .res 3          ; a wait's start (clock)
 __nd_n:     .res 1          ; its frames
 __nd_k:     .res 1
 __nd_hdr:   .res 2          ; the received frame's length and flags
+__nd_mp:    .res 1          ; an MII read's PHY,
+__nd_mr:    .res 1          ;   register,
+__nd_mt:    .res 1          ;   tries left,
+__nd_mv:    .res 2          ;   value read,
+__nd_mw:    .res 2          ;   and the one before
 
 .segment "code"
 
@@ -158,8 +163,41 @@ proc __nd_tenth
     jmp __nd_wait
 endproc
 
-; PHY register Y of the PHY at X: A low byte, X high byte
+; PHY register Y of the PHY at X: A low byte, X high byte; read until two
+; reads agree (4 at most: on a MEGA65 one now and then comes back a bit out)
 proc __nd_mii
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    stx __nd_mp
+    sty __nd_mr
+    jsr __nd_mii1
+    lda #4
+    sta __nd_mt
+@again:
+    lda __nd_mv
+    sta __nd_mw
+    lda __nd_mv+1
+    sta __nd_mw+1
+    ldx __nd_mp
+    ldy __nd_mr
+    jsr __nd_mii1
+    lda __nd_mv
+    cmp __nd_mw
+    bne @differ
+    lda __nd_mv+1
+    cmp __nd_mw+1
+    beq @out
+@differ:
+    dec __nd_mt
+    bne @again
+@out:
+    lda __nd_mv
+    ldx __nd_mv+1
+    rts
+endproc
+
+; one MII read of register Y of the PHY at X: __nd_mv
+proc __nd_mii1
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     sty __nd_k
@@ -171,7 +209,8 @@ proc __nd_mii
     asl a
     ora __nd_k
     sta $D6E6
-    ldx #8                  ; (a moment: the management interface's 64 bits)
+    ldx #48                 ; (about 1.2 ms at 40 MHz: the 64 bits at MDC's ~250 kHz
+                            ; take ~260 us; no ready flag to read)
     ldy #0
 @delay:
     dey
@@ -179,11 +218,13 @@ proc __nd_mii
     dex
     bne @delay
     lda $D6E7
-    ldx $D6E8
+    sta __nd_mv
+    lda $D6E8
+    sta __nd_mv+1
     rts
 endproc
 
-; the PHY's address found (the first that answers register 1): __nd_phy, 32 none
+; the PHY's address found (the first of 0-7 that answers register 1): __nd_phy, 8 none
 proc __nd_find_phy
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -204,7 +245,7 @@ proc __nd_find_phy
 @next:
     inc __nd_phy
     lda __nd_phy
-    cmp #32
+    cmp #8                  ; (3 bits of PHY address)
     bcc @find
 @out:
     rts
@@ -523,14 +564,18 @@ endproc
 proc _net_link
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda __nd_phy
-    bpl @known
+    lda __nd_phy            ; none yet: looked for again (the PHY answers
+    cmp #8                  ; only some time after the controller's reset)
+    bcc @known
     jsr __nd_find_phy
 @known:
     ldx __nd_phy
-    cpx #32
+    cpx #8
     bcs @none
-    ldy #1                  ; register 1 bit 2: the link
+    ldy #1                  ; register 1 bit 2: the link (latched low: the
+    jsr __nd_mii            ; first read gives a loss since the last; the
+    ldx __nd_phy            ; second, now)
+    ldy #1
     jsr __nd_mii
     ldx #0
     and #$04
@@ -570,8 +615,10 @@ proc ___net_drv_init
     sta $10
     jsr _hw_eth_get_mac
     ; the link: PHY register 1 bit 2, at the first PHY address that
-    ; answers; none (xemu): about 4 s, as the other stacks wait
-    jsr __nd_find_phy
+    ; answers (net_link looks again until one does); none (xemu): about
+    ; 4 s, as the other stacks wait
+    lda #$FF
+    sta __nd_phy
     lda #40                 ; 4 s in 5-frame steps (48 at 60 Hz)
     bit $D06F
     bpl @steps
@@ -579,9 +626,16 @@ proc ___net_drv_init
 @steps:
     sta __nd_len
 @wait:
-    jsr _net_link
+    jsr _net_link           ; (the link read twice: latched low)
     cmp #1
+    bne @step
+    ldx __nd_phy            ; up, and autonegotiation complete (bit 5): after
+    ldy #1                  ; the reset the link comes up once before it
+    jsr __nd_mii            ; (parallel detection) and drops again
+    and #$24
+    cmp #$24
     beq @done
+@step:
     lda #5
     jsr __nd_wait
     dec __nd_len

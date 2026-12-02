@@ -13,22 +13,25 @@ etherload -5 -r nethw1.prg
 ```
 
 The network ones need `net_hw_peer.py` running on a PC on the same network
-(UDP 4567, TCP 4568: a firewall must let them in). It answers the MEGA65's
-broadcast, echoes UDP and TCP, connects to it for the listen step, and writes
-out the log lines (`D5 10` datagrams) that the diagnostics send instead of
-printing everything on the MEGA65's screen.
+(UDP 4567 and 6666, TCP 4568: a firewall must let them in). It answers the
+MEGA65's broadcast, echoes UDP and TCP, connects to it for the listen step,
+and writes out the lines the diagnostics send with `net_log` (UDP port 6666;
+`nc -lu 6666` shows them too) instead of printing everything on the MEGA65's
+screen. Broadcasts to a PC on Wi-Fi are now and then lost: a missing log line
+is not a failure.
 
 | Program | What it does |
 |---|---|
 | `net_hw.c` | `<net.h>`, PASS / FAIL per step on the screen. `-DPART=1`: init, DHCP, DNS (example.com), the helper found, UDP echo of 1, 500 and 1000 bytes. `-DPART=2`: init, DHCP, the helper found, TCP to it (3000 bytes echoed), listen / accept (the helper connects, 100 bytes each way). Two programs so that each fits bank 0 with the C stack. |
-| `net_hw_dhcp.c` | The driver (a C copy, counted) and DHCP, every frame in and out logged and sent to the helper. |
-| `tcp_hw.c` | TCP step by step (connect, 10 / 600 / 2000 bytes, close, listen), each call's result and the socket's fields (`__net_sk`) reported to the helper; every TCP segment traced, the CPU stack recorded at each send. |
+| `net_hw_dhcp.c` | The driver and DHCP: the PHYs' registers, `net_link`, every frame in and out (`net_tap_rx` / `net_tap_tx`), DHCP decoded, `net_stats`, 10 s of the lease watched; logged with `net_log`. |
+| `tcp_hw.c` | TCP step by step (connect, 10 / 600 / 2000 bytes, close, listen), each call's result and the socket's fields (`__net_sk`) reported with `net_log`; the TCP segments of the 2000-byte and listen steps traced by the frame taps. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |
 
 `fix_clock.h`, with `-DFIX_CLOCK`: a `clock()` that does not use NEGQ, in the
-program in place of the library's, until #863's fix is in the library.
+program in place of the library's; for a library from before #863's fix (the
+library's `clock()` no longer uses NEGQ).
 
 Results so far (2026-12-02, MEGA65 on a home network, a DHCP router, the
 helper on a PC over Wi-Fi):
@@ -39,3 +42,8 @@ helper on a PC over Wi-Fi):
   - `__net_udp_*` and the socket calls sharing variables;
   - DHCP's borrow chain broken by CPY;
   - `accept` reading the flags of another socket.
+- **The one driver** (`net_drv.s45`, also `<hw_io.h>`'s `hw_eth_*`), `net_link`, `net_stats`, the taps and
+  `net_log`: parts 1 and 2 5 / 5, both diagnostics complete, after these fixes found on the hardware:
+  - MII reads taken before the PHY's answer had come (MDC ~250 kHz), and the odd read a bit out (read until two agree);
+  - the link up once after the reset and down again: `net_init` waits for autonegotiation too;
+  - `net_log` keeping a socket of the 4 (a listening program had none left to accept on).

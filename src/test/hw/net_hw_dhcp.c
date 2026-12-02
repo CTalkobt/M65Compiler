@@ -16,6 +16,7 @@
  *     etherload -5 -r nethwd.prg
  */
 #include <net.h>
+#include <hw_io.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -153,6 +154,12 @@ int main(void) {
     r = net_init();
     lprintf("NET_INIT %d  MAC %02X:%02X:%02X:%02X:%02X:%02X  LINK %d\n", r, ni->mac[0], ni->mac[1], ni->mac[2],
             ni->mac[3], ni->mac[4], ni->mac[5], net_link());
+    {                                   /* the PHYs: registers 1-3 (status, ID) of each address */
+        unsigned char a;
+        for (a = 0; a < 8; a++)
+            lprintf("PHY %u: %04X %04X %04X\n", a, hw_eth_mii_read(a, 1), hw_eth_mii_read(a, 2),
+                    hw_eth_mii_read(a, 3));
+    }
     r = net_dhcp();
     lprintf("%5lu NET_DHCP %d: IP ", since(), r);
     print_ip((const unsigned char *)&ni->ip);
@@ -173,6 +180,12 @@ int main(void) {
                 lease = ni->lease;
             }
         }
+    }
+    {                                   /* MII reads again: steady? */
+        unsigned char k;
+        for (k = 0; k < 6; k++)
+            lprintf("LINK %d  PHY 0: %04X %04X %04X\n", net_link(), hw_eth_mii_read(0, 1), hw_eth_mii_read(0, 2),
+                    hw_eth_mii_read(0, 3));
     }
     lprintf("%5lu END: IP ", since());
     print_ip((const unsigned char *)&ni->ip);

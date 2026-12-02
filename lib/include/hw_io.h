@@ -91,7 +91,7 @@ __fastcall__ int hw_eth_send_packet(const void *data, int length);  /* 1 sent, 0
  * dropped: a bad CRC, over 1518 bytes, under 14 (counted: <net.h>'s net_stats) */
 __fastcall__ int hw_eth_recv_packet(void *buffer, int max_length);
 __fastcall__ void hw_eth_get_mac(unsigned char mac[6]);
-/* PHY register reg (0-31) of the PHY at address phy (0-31), by MII management */
+/* PHY register reg (0-31) of the PHY at address phy (0-7), by MII management */
 __fastcall__ unsigned int hw_eth_mii_read(unsigned char phy, unsigned char reg);
 
 /* ===== Floppy Drive API ===== */

@@ -5,8 +5,9 @@
  * PETSCII turned into ASCII (letters both ways, the rest kept when it is
  * printable ASCII, else '?'), sent as one UDP datagram to net_log_to's
  * address and port: broadcast, port 6666 (netconsole's) at first. A UDP
- * socket is opened at the first call and kept. `nc -lu 6666` on a PC on
- * the network shows the lines; so does src/test/hw/net_hw_peer.py.
+ * socket is opened for the line and closed after (<net.h> has 4: one kept
+ * would leave a listening program none to accept on). `nc -lu 6666` on a
+ * PC on the network shows the lines; so does src/test/hw/net_hw_peer.py.
  */
 
 #include <net.h>
@@ -16,7 +17,6 @@
 
 static in_addr_t log_ip = INADDR_BROADCAST;
 static unsigned int log_port = 6666;
-static signed int log_s = -1;
 
 __fastcall__ void net_log_to(in_addr_t ip, unsigned int port) {
     log_ip = ip;
@@ -28,11 +28,7 @@ signed int net_log(const char *fmt, ...) {
     struct sockaddr_in to;
     va_list ap;
     unsigned char i, c;
-    signed int n;
-    if (log_s < 0) {
-        log_s = socket(AF_INET, SOCK_DGRAM, 0);
-        if (log_s < 0) return -1;
-    }
+    signed int n, s;
     va_start(ap, fmt);
     n = vsnprintf(line, 121, fmt, ap);
     va_end(ap);
@@ -51,5 +47,9 @@ signed int net_log(const char *fmt, ...) {
     to.sin_family = AF_INET;
     to.sin_port = htons(log_port);
     to.sin_addr.s_addr = log_ip;
-    return sendto(log_s, line, (unsigned int)n, 0, (struct sockaddr *)&to, sizeof to);
+    s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return -1;
+    n = sendto(s, line, (unsigned int)n, 0, (struct sockaddr *)&to, sizeof to);
+    closesocket(s);
+    return n;
 }
