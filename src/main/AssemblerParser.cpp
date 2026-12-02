@@ -487,6 +487,44 @@ std::map<std::string, int> AssemblerParser::segmentMultiples(int index, const st
     return out;
 }
 
+bool AssemblerParser::setEquateSegment(const std::string& name, int index, const std::string& scopePrefix, bool report) {
+    std::string seg, first;
+    int depth = 0;
+    for (int t = index; t >= 0 && t < (int)tokens.size(); ++t) {
+        const auto& tok = tokens[t];
+        if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE) break;
+        if (tok.type == AssemblerTokenType::OPEN_PAREN || tok.type == AssemblerTokenType::OPEN_BRACKET) depth++;
+        else if (tok.type == AssemblerTokenType::CLOSE_PAREN || tok.type == AssemblerTokenType::CLOSE_BRACKET) {
+            if (depth == 0) break;
+            depth--;
+        } else if (tok.type == AssemblerTokenType::IDENTIFIER && first.empty() && !externIndex.count(tok.value) &&
+                   isRelocatableSymbolIn(tok.value, scopePrefix)) {
+            Symbol* sym = resolveSymbol(tok.value, scopePrefix);
+            if (sym && sym->isAddress) { first = tok.value; seg = sym->segment; }
+        }
+    }
+    if (!first.empty()) {
+        auto m = segmentMultiples(index, scopePrefix);
+        if (!m.empty()) {   // (empty: the label alone)
+            seg.clear();
+            for (const auto& [sg, k] : m) {
+                if (k == 0) continue;   // (end - buf: a constant)
+                if (k == 1 && seg.empty()) { seg = sg; continue; }
+                if (!report) return false;
+                throw std::runtime_error("'" + name + " = ...' can't be relocated: it holds the address of a label of "
+                    "segment '" + sg + "' " + (k == 0x7FFF ? std::string("in part") : std::to_string(k) + " times") +
+                    "; an equate of a relocatable label is the label plus or minus constants");
+            }
+        }
+    }
+    auto& sym = symbolTable[name];
+    bool addr = !seg.empty();
+    if (sym.segment == seg && sym.isAddress == addr) return false;
+    sym.segment = seg;
+    sym.isAddress = addr;
+    return true;
+}
+
 // The "zp" segment label a base-page operand names (its byte is relocated in
 // the program's base page), or "": the first such label from index to the
 // operand's end. One that the value does not hold once (zp_end-ptr: a
@@ -874,6 +912,7 @@ void AssemblerParser::pass1() {
                 errors.push_back("Error: Cannot redefine constant '" + fullSymName + "' with '=' (it is a .const)");
             }
             symbolTable[fullSymName] = {val, false, 2, false, false, val, false, 0, false, 0, ""};
+            try { setEquateSegment(fullSymName, (int)pos, stmt->scopePrefix, false); } catch (...) {}
             // kept as a statement (an internal .equ): pass 2 and the generator
             // evaluate it again where it stands, so it follows the labels it
             // names as their addresses settle (lbl - 1 kept lbl's first-pass
@@ -3085,6 +3124,8 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
                         symbolTable[s->dir.varName].initialValue = newVal;
                         addressRecalculationMadeChanges = true;
                     }
+                    if (setEquateSegment(s->dir.varName, s->dir.tokenIndex, s->scopePrefix, false))
+                        addressRecalculationMadeChanges = true;
                 } catch (...) {}
             }
             if (!s->label.empty()) {

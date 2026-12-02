@@ -2331,6 +2331,44 @@ if [ -n "$U" ] && [ "$(sort <<< "$U" | uniq -d | wc -l)" = 0 ] && grep -q "'_unu
     echo "SUCCESS: ln45 -v: each unused global symbol reported once (#732)"
 else echo "FAIL: ln45 -v duplicate warnings (#732): $(sort <<< "$U" | uniq -c | head -3)"; failed=$((failed + 1)); fi
 
+# #861: an equate of a relocatable label (AL = buf) is that label's kind in -c:
+# its uses relocated, absolute (it was buf's segment offset as a constant:
+# lda $0c, a base-page read); before or after the label, an equate of an
+# equate; one holding the label other than plus or minus constants an error;
+# end - buf still a constant
+T861=build/test/asm861
+mkdir -p $T861
+r861=1
+for pos in before after; do
+    { echo '.global _f'
+      [ $pos = before ] && echo 'AL = buf'
+      echo 'CFG = buf'; echo 'C_MAC = CFG+16'
+      echo '.segment "bss"'; echo 'buf: .res 40'; echo 'bend:'
+      [ $pos = after ] && echo 'AL = buf'
+      echo 'N = bend - buf'
+      printf '.segment "code"\nproc _f\n    lda buf+12\n    lda AL+12\n    lda buf+3,x\n    lda AL+3,x\n    lda C_MAC\n    lda #N\n    lda #<AL\n    rts\nendproc\n'
+    } > $T861/eq.s45
+    ./bin/ca45 -c $T861/eq.s45 -o $T861/eq.o45 2>$T861/eq.err >/dev/null || { r861=0; echo "  $pos: $(cat $T861/eq.err)"; continue; }
+    D=$(./bin/objdump45 -d $T861/eq.o45 | grep -oE '^ *[0-9a-f]{4}:\s+([0-9a-f]{2} ?)+' | sed -E 's/^ *[0-9a-f]{4}:\s+//; s/ +$//' | tr '\n' '|')
+    [ "$D" = "ad 0c 00|ad 0c 00|bd 03 00|bd 03 00|ad 10 00|a9 28|a9 00|60|" ] || { r861=0; echo "  $pos: $D"; }
+    [ "$(./bin/nm45 -r $T861/eq.o45 | grep -c 'R_WORD *BSS')" = 5 ] || { r861=0; echo "  $pos: $(./bin/nm45 -r $T861/eq.o45)"; }
+done
+# linked: AL+12 is buf+12
+printf '.segment "code"\n    lda buf+12\n    lda AL+12\n    rts\nAL = buf\n.segment "bss"\n    .res 3\nbuf: .res 40\n' > $T861/ln.s45
+if ./bin/ca45 -c $T861/ln.s45 -o $T861/ln.o45 >/dev/null 2>&1 && ./bin/ln45 -t 0x2000 -o $T861/ln.bin $T861/ln.o45 >/dev/null 2>&1; then
+    B=$(xxd -p -l 6 $T861/ln.bin)
+    [ "${B:0:6}" = "${B:6:6}" ] && [ "${B:0:2}" = ad ] && [ "${B:2:4}" != 0f00 ] || { r861=0; echo "  linked: $B"; }
+else r861=0; echo "  link failed"; fi
+for e in 'buf*2' 'buf>>1' '-buf' 'buf+buf'; do
+    printf '.segment "bss"\nbuf: .res 4\n.segment "code"\nX = %s\n    lda X\n    rts\n' "$e" > $T861/bad.s45
+    if ./bin/ca45 -c $T861/bad.s45 -o $T861/bad.o45 2>$T861/bad.err >/dev/null || ! grep -q "'X = ...' can't be relocated" $T861/bad.err; then
+        r861=0; echo "  X = $e: $(cat $T861/bad.err)"
+    fi
+done
+if [ $r861 = 1 ]; then
+    echo "SUCCESS: an equate of a relocatable label is relocated (#861)"
+else echo "FAIL: an equate of a relocatable label is relocated (#861)"; failed=$((failed + 1)); fi
+
 if [ $failed -eq 0 ]; then
     echo "All assembler feature tests passed!"
     exit 0

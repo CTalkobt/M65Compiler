@@ -684,6 +684,8 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                         parser->symbolTable[stmt->dir.varName].value =
                             parser->evaluateExpressionAt(stmt->dir.tokenIndex, stmt->scopePrefix);
                     } catch (...) {}
+                    // (its segment: an error here for one no relocation can hold)
+                    parser->setEquateSegment(stmt->dir.varName, stmt->dir.tokenIndex, stmt->scopePrefix, true);
                 } else if (stmt->dir.name == "var") {
                     if (stmt->dir.varType == Directive::ASSIGN)
                         parser->symbolTable[stmt->dir.varName].value =
