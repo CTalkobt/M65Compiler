@@ -77,4 +77,13 @@ __fastcall__ unsigned char font_put_cells(const font_t *f, unsigned long screen,
 
 const font_t *font_load(const char *name, unsigned char len, unsigned long lin);
 
+/* A string drawn on the installed <tgi.h> screen (any driver; #656), its
+ * top-left at x, y (the glyphs' cell top), each coverage level in font_ramp's
+ * palette entry (coverage 0 not drawn), kept to font_clip's rectangle and the
+ * screen; the TGI colour is left as it was. With a bitplane driver
+ * (mega65-bp*.tgi) the planes' bytes are written a glyph row's run at a time;
+ * other drivers through tgi_setpixel. Returns the x after the last glyph. A
+ * glyph set (FONT_FCM / FONT_NCM) is not drawn (x returned). stdlib/font_tgi.c */
+signed int font_draw_tgi(const font_t *f, signed int x, signed int y, const char *s);
+
 #endif

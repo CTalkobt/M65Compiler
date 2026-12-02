@@ -3463,6 +3463,8 @@ if ./bin/font45 convert src/test-resources/font45/tiny.txt --bpp 1 --proportiona
         IFS='|' read -r fname fflags <<< "$fmode"
         echo "Testing test_font_xemu.c ($fname)..."
         xemu_case "FAIL: test_font_xemu.c $fname (compilation/linking failed)" "src/test-resources/test_font_xemu.c" "build/test/test_font_${fname}_xemu.prg" "$fflags -Ibuild/test/font" "build/test/font/tiny.c build/test/font/tiny2.c" -- "test_font_$fname" "build/test/test_font_${fname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+        echo "Testing test_font_tgi_xemu.c ($fname; #656)..."
+        xemu_case "FAIL: test_font_tgi_xemu.c $fname (compilation/linking failed)" "src/test-resources/test_font_tgi_xemu.c" "build/test/test_font_tgi_${fname}_xemu.prg" "$fflags -Ibuild/test/font" "build/test/font/tiny.c build/test/font/tiny2.c" -- "test_font_tgi_$fname" "build/test/test_font_tgi_${fname}_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
     done
 else
     echo "FAIL: test_font_xemu.c: font45 failed"

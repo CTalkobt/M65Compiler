@@ -20,6 +20,8 @@ cc45.icallinfo = 1
 
 .global _tgi_static_bp320, _tgi_static_bp640, _tgi_static_bp320i, _tgi_static_bp640i
 .global ___tgi_bp320_name, ___tgi_bp640_name, ___tgi_bp320i_name, ___tgi_bp640i_name
+.global ___tgi_bp_run
+.extern _tgi_drv
 .extern ___tgi_gv, ___tgi_bp_uninstall, ___tgi_bp_init, ___tgi_bp_done
 .extern ___tgi_bp_install0, ___tgi_bp_install1, ___tgi_bp_install2, ___tgi_bp_install3
 .extern ___tgi_bp_clear, ___tgi_bp_wide, ___tgi_bp_tall, ___tgi_bp_planes
@@ -96,6 +98,8 @@ __tbp_t3:
     .word __tbp_set, __tbp_get
 __tbp_link: .word ___tgi_gv  ; (tgi_gen.s45, tgi_gendraw.c)
 __tbp_bit:  .byte $80, $40, $20, $10, $08, $04, $02, $01
+__tbp_drvl: .byte <_tgi_static_bp320, <_tgi_static_bp640, <_tgi_static_bp320i, <_tgi_static_bp640i
+__tbp_drvh: .byte >_tgi_static_bp320, >_tgi_static_bp640, >_tgi_static_bp320i, >_tgi_static_bp640i
 
 .segment "bss"
 __tbp_off:  .res 2          ; the byte's offset in a plane's segment
@@ -103,6 +107,8 @@ __tbp_mask: .res 1          ; the pixel's bit
 __tbp_odd:  .res 1          ; 400 lines: an odd line (the second segment)
 __tbp_col:  .res 1          ; the colour
 __tbp_t:    .res 1          ; a temporary
+__tbp_dr:   .res 1          ; __tgi_bp_run: the byte's pixels drawn,
+__tbp_set8: .res 8          ;   each plane's bits set in it
 
 .segment "code"
 
@@ -250,5 +256,114 @@ proc __tbp_get
     bra @plane
 @done:
     lda __tbp_col
+    rts
+endproc
+
+; unsigned char __tgi_bp_run(signed int x, signed int y, const unsigned char
+; *p, unsigned char n, unsigned char bg): $10, $12, $14, $16, $18 (font_tgi.c,
+; whose weak one gives 0). With a bitplane driver installed, the n pixels
+; p[0..n-1] (on the screen: the caller clipped them) put at (x, y) .. (x + n
+; - 1, y), those equal to bg left: each plane's byte read and written once
+; for the pixels of it the run covers. 1; 0 with another driver.
+proc ___tgi_bp_run
+    .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15, $16, $18
+    .zp_clobbers $08, $09, $0A, $0B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3                  ; a bitplane driver installed?
+@drv:
+    lda __tbp_drvl,x
+    cmp _tgi_drv
+    bne @dn
+    lda __tbp_drvh,x
+    cmp _tgi_drv+1
+    beq @mine
+@dn:
+    dex
+    bpl @drv
+    lda #0
+    ldx #0
+    rts
+@mine:
+    jsr __tbp_addr          ; the first pixel's byte, bit, line
+    lda #0
+    sta __tbp_dr
+    ldx #7
+@clr:
+    sta __tbp_set8,x
+    dex
+    bpl @clr
+    ldy #0
+@px:
+    cpy $16
+    bcs @end
+    lda ($14),y
+    cmp $18
+    beq @next
+    sta __tbp_col
+    lda __tbp_mask
+    tsb __tbp_dr
+    ldx #0
+@pl:
+    cpx ___tgi_bp_planes
+    bcs @next
+    lsr __tbp_col
+    bcc @pn
+    lda __tbp_mask
+    ora __tbp_set8,x
+    sta __tbp_set8,x
+@pn:
+    inx
+    bra @pl
+@next:
+    iny
+    lsr __tbp_mask
+    bcc @px
+    jsr __tbp_flush         ; the byte done: the next one, 8 on
+    lda #$80
+    sta __tbp_mask
+    clc
+    lda __tbp_off
+    adc #8
+    sta __tbp_off
+    bcc @px
+    inc __tbp_off+1
+    bra @px
+@end:
+    jsr __tbp_flush
+    lda #1
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+; the byte's drawn pixels into each plane's byte (Y kept)
+proc __tbp_flush
+    .reg_clobbers A, X, Z
+    .flag_clobbers C, N, Z, V
+    lda __tbp_dr
+    beq @out
+    phy
+    eor #$FF
+    sta __tbp_t
+    ldz #0
+    ldx #0
+@pl:
+    cpx ___tgi_bp_planes
+    bcs @done
+    jsr __tbp_plane
+    lda [PIX],z
+    and __tbp_t
+    ora __tbp_set8,x
+    sta [PIX],z
+    lda #0
+    sta __tbp_set8,x
+    inx
+    bra @pl
+@done:
+    lda #0
+    sta __tbp_dr
+    ply
+@out:
     rts
 endproc

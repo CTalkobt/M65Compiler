@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `font_draw_tgi` (#656); the TGI drivers' `$D011` restore
+
+- **`font_draw_tgi(f, x, y, s)`** in `<font.h>`: a string on the installed TGI screen, any driver, coverage levels in
+  `font_ramp`'s colours, clipped to `font_clip` and the screen. With the bitplane drivers a glyph row's run is written
+  into each plane's bytes at once; other drivers draw through `tgi_setpixel`.
+- **Fix**: the full-colour and bitmap TGI drivers saved `$D011` at `tgi_init` and wrote it back at `tgi_done`, but
+  `$D011` bit 7 reads the raster's bit 8: when `tgi_init` ran below line 255, `tgi_done` moved the raster compare past
+  the KERNAL's line and its interrupt (keyboard, cursor, clock) stopped. Bit 7 is now cleared when saved.
+
 ### Library: `<mouse.h>` and `input_paddle` (#851)
 
 - **`<mouse.h>`**: cc65's mouse API with a built-in driver for a 1351 mouse (or an Amiga mouse the MEGA65 reads as
