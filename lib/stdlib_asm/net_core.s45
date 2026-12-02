@@ -8,7 +8,8 @@
 ; version 4, the header's length and checksum, the total length within the
 ; frame, for us (or broadcast) and not a fragment, else dropped; sent with
 ; TTL 64 and no options, through the gateway when the address is not on our
-; network. ICMP: echo requests answered. UDP, TCP and DHCP are reached
+; network. ICMP: echo requests answered; echo replies to __net_icmp_reply
+; (net_ping.c's, for net_ping_send / net_ping_recv; net_weak.s45's: none). UDP, TCP and DHCP are reached
 ; through weak defaults (net_weak.s45), so a program links only what it
 ; uses.
 ;
@@ -46,6 +47,7 @@ cc45.icallinfo = 1
 .extern _clock, _errno, _memcpy
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+.extern ___net_icmp_reply
 
 
 ENOMEM = 2
@@ -941,8 +943,10 @@ proc __nc_icmp_in
     jsr __nc_payload
     ldy #0
     lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
-    cmp #8                  ; echo requests only
+    beq @type_ok            ; echo replies (0) and requests (8) only
+    cmp #8
     bne @out
+@type_ok:
     ldz #0
     stz $14
     stz $15
@@ -950,6 +954,16 @@ proc __nc_icmp_in
     stz $17
     jsr __nc_check
     bne @out
+    jsr __nc_payload
+    ldy #0
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    bne @request
+    lda __nc_pl             ; an echo reply: to the hook (net_ping.c's; net_weak's
+    sta $12                 ; does nothing), the ICMP message $10, its length $12
+    lda __nc_pl+1
+    sta $13
+    jmp ___net_icmp_reply
+@request:
     jsr __nc_payload        ; the reply: the request, copied
     lda $10                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta $12
