@@ -40,6 +40,12 @@ unsigned char __net_dhcp_in(const unsigned char *ip, const unsigned char *udp, u
 }
 #pragma weak __net_dhcp_tick
 void __net_dhcp_tick(void) { }
+#pragma weak __net_tcp_in
+void __net_tcp_in(const unsigned char *ip, const unsigned char *tcp, unsigned int len) {
+    (void)ip; (void)tcp; (void)len;
+}
+#pragma weak __net_tcp_tick
+void __net_tcp_tick(void) { }
 
 /* ---- helpers ---- */
 
@@ -272,6 +278,15 @@ static void ip_in(unsigned int len) {
         !__net_bcast_ok)
         return;
     if (ip[9] == IPPROTO_ICMP) icmp_in(ip, ip + hl, tl - hl);
+    else if (ip[9] == IPPROTO_TCP && tl - hl >= 20 && !__net_bcast_ok) {
+        const unsigned char *tcp = ip + hl;
+        unsigned long s = __net_csum_add(ip + 12, 8, 0);
+        s += IPPROTO_TCP;
+        s += tl - hl;
+        if (__net_csum(tcp, tl - hl, s)) return;
+        if (dst != __net_cfg.ip) return;    /* (TCP: our address only) */
+        __net_tcp_in(ip, tcp, tl - hl);
+    }
     else if (ip[9] == IPPROTO_UDP && tl - hl >= UDP_HDR) {
         const unsigned char *udp = ip + hl;
         unsigned int ul = __net_get16(udp + 4);
@@ -299,4 +314,5 @@ void net_poll(void) {
         else if (type == 0x0800) ip_in(len);
     }
     __net_dhcp_tick();
+    __net_tcp_tick();
 }

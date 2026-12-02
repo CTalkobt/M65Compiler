@@ -1,0 +1,107 @@
+/* test_tcp_xemu.c — <net.h>'s TCP (#855) as a client, on the simulated
+ * network of tcp_sim.h (the router's echo server, sink and closed port)
+ *   [0] connect: SYN (our MSS 1460), SYN-ACK, ACK; established
+ *   [1] send / recv through the echo server
+ *   [2] a segment lost: sent again after the retransmission timeout
+ *   [3] 2000 bytes to the sink (more than the send ring: blocking), in order
+ *   [4] recv in parts
+ *   [5] closesocket: our FIN after the data, the peer's FIN ACKed, the slot back
+ *   [6] connect to a closed port: ECONNREFUSED
+ *   [7] a non-blocking connect: EINPROGRESS, then established
+ *   [8] no answer to the SYN: ETIMEDOUT (net_timeout)
+ * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
+ *
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 AA
+ */
+#include "tcp_sim.h"
+
+int main(void) {
+    unsigned char i, ok, buf[64];
+    signed int s, n;
+    struct sockaddr_in a;
+    for (i = 0; i < 10; i++) RESULT(i) = 0;
+    net_init();
+    net_config(inet_addr("192.168.1.50"), inet_addr("255.255.255.0"), inet_addr("192.168.1.1"), 0);
+
+    /* [0] */
+    s = open_to(7);
+    ok = s >= 0 && syn_mss_ok && tcp_ok(last) && (T(last)[13] & F_ACK) && !(T(last)[13] & F_SYN) &&
+         g32(T(last) + 8) == 1001;
+    RESULT(0) = ok ? 1 : 0;
+
+    /* [1] */
+    ok = send(s, "hello", 5, 0) == 5;
+    memset(buf, 0, sizeof buf);
+    n = recv(s, buf, sizeof buf, 0);
+    ok = ok && n == 5 && !memcmp(buf, "hello", 5) && tcp_ok(last);
+    RESULT(1) = ok ? 2 : 0;
+
+    /* [2] */
+    pr.drop_next = 1;
+    retrans_seen = 0;
+    ok = send(s, "again", 5, 0) == 5;
+    n = recv(s, buf, sizeof buf, 0);    /* (waits for the retransmission) */
+    ok = ok && n == 5 && !memcmp(buf, "again", 5) && pr.drops == 1 && retrans_seen >= 1;
+    RESULT(2) = ok ? 3 : 0;
+
+    /* [4] (before [3]: this connection) */
+    ok = send(s, "abcdef", 6, 0) == 6;
+    drain();
+    n = recv(s, buf, 3, 0);
+    ok = ok && n == 3 && !memcmp(buf, "abc", 3);
+    n = recv(s, buf, 3, 0);
+    ok = ok && n == 3 && !memcmp(buf, "def", 3);
+
+    /* [5] */
+    ok = ok && closesocket(s) == 0;
+    drain();
+    ok = ok && pr.closed && (T(last)[13] & F_ACK) && recv(s, buf, 1, 0) < 0 && errno == EBADF;
+    RESULT(5) = ok ? 6 : 0;
+    RESULT(4) = ok ? 5 : 0;
+
+    /* [3] */
+    s = open_to(1);
+    n = send(s, BIGSRC, BIG, 0);
+    drain();
+    ok = s >= 0 && n == BIG && sinklen == BIG && !sink_bad;
+    closesocket(s);
+    drain();
+    RESULT(3) = ok ? 4 : 0;
+
+    /* [6] */
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(9);
+    memcpy(&a.sin_addr.s_addr, gw_ip, 4);
+    ok = connect(s, (struct sockaddr *)&a, sizeof a) < 0 && errno == ECONNREFUSED;
+    closesocket(s);
+    RESULT(6) = ok ? 7 : 0;
+
+    /* [7] */
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    net_nonblock(s, 1);
+    a.sin_port = htons(7);
+    memcpy(&a.sin_addr.s_addr, gw_ip, 4);
+    ok = connect(s, (struct sockaddr *)&a, sizeof a) < 0 && errno == EINPROGRESS;
+    drain();
+    ok = ok && send(s, "nb", 2, 0) == 2;
+    drain();
+    ok = ok && recv(s, buf, sizeof buf, 0) == 2 && !memcmp(buf, "nb", 2);
+    closesocket(s);
+    drain();
+    RESULT(7) = ok ? 8 : 0;
+
+    /* [8] */
+    quiet = 1;
+    net_timeout(60);
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    ok = connect(s, (struct sockaddr *)&a, sizeof a) < 0 && errno == ETIMEDOUT;
+    closesocket(s);
+    quiet = 0;
+    net_timeout(250);
+    RESULT(8) = ok ? 9 : 0;
+
+    RESULT(9) = 0xAA;
+    return 0;
+}

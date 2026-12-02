@@ -459,6 +459,11 @@ xemu_case "FAIL: test_mouse_xemu.c -fno-zpcall (compilation/linking failed)" "sr
 echo "Testing test_net_xemu.c (<net.h> on a simulated network; #855)..."
 xemu_case "FAIL: test_net_xemu.c (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_xemu.prg" -- "test_net" "build/test/test_net_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
 xemu_case "FAIL: test_net_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_stack_xemu.prg" "-fno-zpcall" -- "test_net_stack" "build/test/test_net_stack_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+echo "Testing test_tcp_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855)..."
+xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+xemu_case "FAIL: test_tcp_listen_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_xemu.prg" -- "test_tcp_listen" "build/test/test_tcp_listen_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+xemu_case "FAIL: test_tcp_listen_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_listen_stack" "build/test/test_tcp_listen_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 
 echo "Testing test_std_attributes_xemu.c ([[attribute]] syntax; #803)..."
 xemu_case "FAIL: test_std_attributes_xemu.c (compilation/linking failed)" "src/test-resources/test_std_attributes_xemu.c" "build/test/test_std_attributes_xemu.prg" -- "test_std_attributes" "build/test/test_std_attributes_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"

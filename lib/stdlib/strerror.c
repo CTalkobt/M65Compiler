@@ -25,6 +25,11 @@ char *strerror(int errnum) {
         case EPROTONOSUPPORT: return "Protocol not supported";
         case EAFNOSUPPORT: return "Address family not supported";
         case EDESTADDRREQ: return "Destination address required";
+        case ECONNREFUSED: return "Connection refused";
+        case ECONNRESET: return "Connection reset by peer";
+        case EINPROGRESS: return "Operation in progress";
+        case EISCONN: return "Socket is already connected";
+        case EOPNOTSUPP: return "Operation not supported";
         default:     return "Unknown error";
     }
 }
