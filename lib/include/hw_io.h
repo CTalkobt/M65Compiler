@@ -12,9 +12,13 @@
  * hypervisor attached), by CBM track 1-80 and sector 0-39 (256 bytes, as
  * a D81's): track - 1, side sector / 20, sector (sector % 20) / 2 + 1, the
  * half (sector & 1) of the 512 bytes. hw_fdc_seek_track moves the head.
- * Ethernet ($D6E0-$D6EE; the frame buffers at $FFDE800): a frame of 8 to
- * 2048 bytes sent; received frames read one at a time (its length first
- * in the buffer). hw_eth_init: out of reset, broadcast frames accepted.
+ * Ethernet ($D6E0-$D6EE; the frame buffers at $FFDE800): a frame of 14 to
+ * 1514 bytes sent (no CRC: the hardware adds it; an odd length padded by a
+ * byte); received frames read one at a time, frames with a bad CRC dropped
+ * (on hardware the length counts the frame's 4 CRC bytes, on xemu not: use
+ * the protocols' own lengths). hw_eth_init: the controller reset (100 ms
+ * each way), frames for our address and broadcast accepted, interrupts off;
+ * the PHY takes about 4 s more to link (<net.h>'s net_init waits for it).
  * Real-time clock: hw_rtc_read_time / hw_rtc_set_time through <time.h>'s
  * rtc_read / clock_settime (years 2000-2099; 1 done).
  * Hypervisor DOS (a trap: A the function, at $D640): hw_hyper_set_filename
@@ -51,7 +55,7 @@ typedef enum {
 /* Ethernet Control ($D6E0, $D6E1 bits) */
 typedef enum {
     ETH_RST = 0x01,         /* $D6E0: 0 holds the controller in reset */
-    ETH_TXEN = 0x02,        /* $D6E0: 0 holds transmitting in reset */
+    ETH_TXEN = 0x02,        /* $D6E0: 0 holds the state machines and the receive ring in reset */
     ETH_TXIDLE = 0x80,      /* $D6E0: a frame can be sent */
     ETH_RXIRQ = 0x20,       /* $D6E1: a frame received */
     ETH_TXDONE = 0x10,      /* $D6E1: a frame sent */

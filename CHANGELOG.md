@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<net.h>`, TCP/IP over the Ethernet port (#855, first part)
+
+- **`<net.h>`**: a socket API (`socket`, `bind`, `connect`, `send` / `recv`, `sendto` / `recvfrom`, `closesocket`,
+  `net_nonblock`; `NET_MAX_SOCKETS` 4) with UDP, and the stack under it: the controller (`net_init`), ARP, IPv4, ICMP
+  echo, DHCP with lease renewal (`net_dhcp`; or `net_config`), DNS (`gethostbyname`), `net_poll`, `net_timeout`,
+  `net_info`; `htons` & co., `inet_addr`, `inet_ntoa`. Socket buffers in the far heap. TCP is the next step.
+- New `errno` values for sockets (`EAGAIN`, `ETIMEDOUT`, `EHOSTUNREACH`, ...), known to `strerror`.
+- **Fix** (`<hw_io.h>`'s Ethernet): the reset waits 100 ms each way; `hw_eth_init` sets the filters (our address and
+  broadcast, no bad CRCs, which also made the MAC read back wrong, no multicast); `hw_eth_send_packet` takes 14-1514
+  bytes and pads odd lengths; `hw_eth_recv_packet` drops bad-CRC frames, keeps the interrupt enables and refuses a
+  negative length.
 ### Library: `font_draw_tgi` (#656); the TGI drivers' `$D011` restore
 
 - **`font_draw_tgi(f, x, y, s)`** in `<font.h>`: a string on the installed TGI screen, any driver, coverage levels in

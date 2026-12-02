@@ -14,6 +14,17 @@ char *strerror(int errnum) {
         case EEXIST: return "File exists";
         case EACCES: return "Permission denied";
         case EIO:    return "Input/output error";
+        case EAGAIN: return "Resource temporarily unavailable";
+        case ETIMEDOUT: return "Connection timed out";
+        case EHOSTUNREACH: return "No route to host";
+        case EADDRINUSE: return "Address already in use";
+        case EMFILE: return "Too many open sockets";
+        case EBADF:  return "Bad socket";
+        case EMSGSIZE: return "Message too long";
+        case ENOTCONN: return "Socket is not connected";
+        case EPROTONOSUPPORT: return "Protocol not supported";
+        case EAFNOSUPPORT: return "Address family not supported";
+        case EDESTADDRREQ: return "Destination address required";
         default:     return "Unknown error";
     }
 }
