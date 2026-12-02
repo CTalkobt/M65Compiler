@@ -3267,6 +3267,14 @@ for comode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_conio_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_conio_xemu.c" "build/test/test_conio_${coname}_xemu.prg" "$coflags" -- "test_conio_$coname" "build/test/test_conio_${coname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: <conio.h>'s videomode (the KERNAL's ESC 4 / 8 / 5) and the far
+# heap keeping the 80x50 screen ($40000-$41FFF) and the KERNAL's regions
+for vmmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vmname vmflags <<< "$vmmode"
+    echo "Testing test_videomode_xemu.c ($vmname)..."
+    xemu_case "FAIL: test_videomode_xemu.c $vmname (compilation/linking failed)" "src/test-resources/test_videomode_xemu.c" "build/test/test_videomode_${vmname}_xemu.prg" "$vmflags" -- "test_videomode_$vmname" "build/test/test_videomode_${vmname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: the rest of cc65's conio (gotox/gotoy, cputcxy, lines, hex,
 # cpeek*, vcprintf with %f, cgets / cscanf from the KERNAL keyboard buffer,
 # conio_set_width, the earlier names)

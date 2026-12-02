@@ -36,7 +36,11 @@ COL = $0C                   ; colour RAM address of the row (32 bits)
 .global _gotox, _gotoy, _cputc, _cputcxy, _cgetc, _cgets, _vcprintf, _vcscanf
 .global _cpeekc, _cpeekcolor, _cpeekrevers, _cpeeks, _cursor, _bgcolor
 .global _bordercolor, _chline, _chlinexy, _cvline, _cvlinexy, _cclear
-.global _cclearxy, _screensize, _cputhex8, _cputhex16
+.global _cclearxy, _screensize, _cputhex8, _cputhex16, _videomode
+.extern __bp_rom, __bp_prog
+; the far heap's (far_heap.s45: the 80 x 50 screen kept from it), else none
+.weak ___far_screen
+.global ___far_screen
 .global _conio_set_width, _conio_get_width
 .global ___conio_put16, ___conio_get16, ___conio_code, ___conio_chtab
 .extern _input_wait, _input_waiting, ___vformat, ___vscanf_core
@@ -1100,6 +1104,85 @@ proc _screensize
     sta ($10),y
     lda __conio_h
     sta ($12),y
+    rts
+    .func_flags zp_call
+endproc
+
+; unsigned char videomode(unsigned char mode): the KERNAL's text screen
+; 40 x 25 ($00), 80 x 25 ($80) or 80 x 50 ($81) by the screen editor's
+; ESC 4 / ESC 8 / ESC 5 (which clear it); the mode before, or $FF (nothing
+; changed) for another mode. The 80 x 50 screen's memory ($40000-$41FFF) is
+; kept from the far heap while it is shown (__far_screen).
+proc _videomode
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __conio_geom        ; the mode now
+    lda #$00
+    ldx __conio_w
+    cpx #40
+    beq @old
+    lda #$80
+    ldx __conio_h
+    cpx #26
+    bcc @old
+    lda #$81
+@old:
+    sta __conio_t
+    ldx #'4'
+    lda $10
+    beq @esc
+    ldx #'8'
+    cmp #$80
+    beq @esc
+    ldx #'5'
+    cmp #$81
+    beq @esc
+    lda #$FF
+    ldx #0
+    rts
+@esc:
+    cmp __conio_t
+    beq @same
+    phx
+    phz
+    jsr __bp_rom
+    lda #27
+    jsr $FFD2
+    plz
+    plx
+    phz
+    txa
+    jsr $FFD2
+    jsr __bp_prog
+    plz
+    lda #0                  ; cleared: the cursor home
+    sta __conio_cx
+    sta __conio_cy
+    sta __conio_rowok
+    lda $10                 ; the far heap: 80 x 50's memory kept, or given back
+    cmp #$81
+    beq @keep
+    lda __conio_t
+    cmp #$81
+    bne @same
+    lda #0
+    bra @far
+@keep:
+    lda #1
+@far:
+    jsr ___far_screen
+@same:
+    lda __conio_t
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+; the far heap's __far_screen when the program has no far heap: nothing
+proc ___far_screen
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     rts
     .func_flags zp_call
 endproc

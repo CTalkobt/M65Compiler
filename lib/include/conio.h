@@ -95,6 +95,21 @@ __fastcall__ int wherey(void);
 
 /* The screen's columns and rows (the VIC-IV's $D05E and $D07B + 1) */
 __fastcall__ void screensize(unsigned char *x, unsigned char *y);
+
+/* The KERNAL's text screen size, as cc65's videomode (its C128 values for
+ * 40 and 80 columns): the screen editor's ESC 4 / ESC 8 / ESC 5, which clear
+ * the screen (the cursor home). The mode before; VIDEOMODE_ERROR (nothing
+ * changed) for another. While 80 x 50 is shown its memory (bank 4,
+ * $40000-$41FFF) is kept from the far heap (far_reserve; given back when
+ * the size changes again): switch before taking bank 4's memory. <load.h>
+ * stages a file at $40000 unless load_stage moves it. */
+#define VIDEOMODE_40x25 0x00
+#define VIDEOMODE_80x25 0x80
+#define VIDEOMODE_80x50 0x81
+#define VIDEOMODE_40COL VIDEOMODE_40x25
+#define VIDEOMODE_80COL VIDEOMODE_80x25
+#define VIDEOMODE_ERROR 0xFF
+__fastcall__ unsigned char videomode(unsigned char mode);
 __fastcall__ int screenwidth(void);
 __fastcall__ int screenheight(void);
 

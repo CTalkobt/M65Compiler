@@ -4,8 +4,8 @@
 ;
 ; A bank's heap is $0100-$FFFF, described by up to 32 records in address
 ; order: offset, size and a state (0 allocated, 1 free, 2 kept: far_reserve's
-; ranges and the code overlays' store, carved out when the bank is first
-; used). The records are arrays of bytes, a bank's 32 after the other's
+; ranges, the code overlays' store and the 8 KB regions the KERNAL has in use,
+; carved out when the bank is first used). The records are arrays of bytes, a bank's 32 after the other's
 ; (record i of bank 4 + k at k * 32 + i), reached with X / Y. far_malloc is
 ; first fit: a block bigger than asked for is split, the rest a free record
 ; right after it (no record left: refused); far_free marks its record free
@@ -20,7 +20,18 @@ cc45.icallinfo = 1
 
 RECS = 32                   ; records a bank
 
+; the KERNAL's masks of the 8 KB regions of banks 4 and 5 in use (BASIC 65's
+; b65.src: alloc4 for BASIC, graphics_alloc4 its screens, system_alloc4 the
+; system's: bit 0 the 80 x 50 screen)
+ALLOC4 = $02AB
+ALLOC5 = $02AC
+GRAPHICS_ALLOC4 = $02AD
+GRAPHICS_ALLOC5 = $02AE
+SYSTEM_ALLOC4 = $02A5
+SYSTEM_ALLOC5 = $02AF
+
 .global _far_malloc, _far_free, _far_size_long, _far_reserve, _far_unreserve, _bank_reset, _bank_reset_all
+.global ___far_screen
 .global ___far_heap_avail
 .weak ___far_attic_alloc_route, ___far_attic_free_route, ___far_attic_size_route
 .extern ___ovl_store_bank, ___ovl_store_first, ___ovl_store_last
@@ -49,6 +60,8 @@ __fh_hi:        .res 2
 __fh_lf:        .res 4      ; carve_linear's range
 __fh_ll:        .res 4
 __fh_t:         .res 2      ; a temporary
+__fh_km:        .res 1      ; the KERNAL's regions still to carve (a mask)
+__fh_kr:        .res 1      ; the region's first page
 __fh_part:      .res 1      ; far_reserve: part of the range was not free
 
 .segment "code"
@@ -440,7 +453,73 @@ proc __fh_recarve
     iny
     bra @range
 @out:
+    ; the KERNAL's regions in use, 8 KB a bit (BASIC's FRE(4) / FRE(5): its
+    ; three masks together; bank 4's bit 0 the 80 x 50 screen, which
+    ; <conio.h>'s videomode also keeps with __far_screen)
+    lda __fh_bank
+    cmp #4
+    bne @bank5
+    lda ALLOC4
+    ora GRAPHICS_ALLOC4
+    ora SYSTEM_ALLOC4
+    bra @mask
+@bank5:
+    lda ALLOC5
+    ora GRAPHICS_ALLOC5
+    ora SYSTEM_ALLOC5
+@mask:
+    sta __fh_km
+    lda #0
+    sta __fh_kr
+@region:
+    lsr __fh_km
+    bcc @next_region
+    lda #0
+    sta __fh_first
+    lda __fh_kr
+    sta __fh_first+1
+    clc
+    adc #$1F
+    sta __fh_last+1
+    lda #$FF
+    sta __fh_last
+    jsr __fh_carve
+@next_region:
+    lda __fh_kr
+    clc
+    adc #$20
+    sta __fh_kr
+    bne @region
     rts
+endproc
+
+; void __far_screen(A): the KERNAL's 80 x 50 screen ($40000-$41FFF) kept
+; from the far heap (A 1: far_reserve) or given back (A 0: far_unreserve);
+; <conio.h>'s videomode calls it as the screen's size changes (its weak one,
+; conio.s45's, does nothing in a program without the far heap)
+proc ___far_screen
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    tax
+    lda #0
+    sta $10
+    sta $11
+    sta $13
+    sta $17
+    lda #4
+    sta $12
+    sta $16
+    lda #$FF
+    sta $14
+    lda #$1F
+    sta $15
+    txa
+    beq @give
+    jmp _far_reserve
+@give:
+    jmp _far_unreserve
+    .func_flags zp_call
 endproc
 
 ; ----------------------------------------------------------------------------
