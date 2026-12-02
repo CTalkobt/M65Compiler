@@ -217,6 +217,84 @@ __fastcall__ void __tgi_bp_clear(void) {
         if (len[b]) dma_fill_far(seg_at(b, run[b]), (unsigned int)len[b] << 13, 0);
 }
 
+/* ===== Bars (tgi_bar; tgi_line along an axis): tgi_gendraw.c's hook ===== */
+
+static unsigned char mine(void) {
+    const void *d = tgi_drv;
+    return d == tgi_static_bp320 || d == tgi_static_bp640 || d == tgi_static_bp320i || d == tgi_static_bp640i;
+}
+
+/* plane p's segment (odd: the odd lines' at 400) */
+static unsigned long plane_at(unsigned char p, unsigned char odd) {
+    return ((unsigned long)(4 + (p & 1)) << 16) | ((unsigned int)(odd ? __tgi_bp_hi1[p] : __tgi_bp_hi0[p]) << 8);
+}
+
+/* the bar's bits m of byte a := v's */
+static void edge(unsigned long a, unsigned char m, unsigned char v) {
+    volatile unsigned char __far *q = (volatile unsigned char __far *)a;
+    *q = (unsigned char)((*q & (unsigned char)~m) | (v & m));
+}
+
+/* (x1, y1)-(x2, y2), clipped, x1 <= x2, y1 <= y2, in tgi_color: for each
+ * plane its bits of the colour; a line's bytes the bar covers whole filled by
+ * DMA (every 8th byte: a plane's line), whole character rows (8 lines) as one
+ * run of bytes, the full width's rows together; the bytes at the ends read
+ * and written. 1; 0 with another driver (drawn a pixel at a time) */
+__fastcall__ unsigned char __tgi_bp_bar(int ix1, int iy1, int ix2, int iy2) {
+    unsigned int x1 = (unsigned int)ix1, x2 = (unsigned int)ix2, y, y2 = (unsigned int)iy2;
+    unsigned int rowb = __tgi_bp_wide ? 640 : 320, line, off, n, k;
+    unsigned char b1 = (unsigned char)(x1 >> 3), b2 = (unsigned char)(x2 >> 3), f1, nf;
+    unsigned char lm = (unsigned char)(0xFF >> (x1 & 7)), rm = (unsigned char)(0xFF00u >> ((x2 & 7) + 1));
+    unsigned char p, col = tgi_color, par, step = __tgi_bp_tall ? 2 : 1, rows, odd, l, v;
+    unsigned long base;
+    if (!mine()) return 0;
+    if (b1 == b2) {                 /* one byte: an end or whole */
+        lm &= rm;
+        rm = 0;
+        if (lm == 0xFF) lm = 0;
+        f1 = b1;
+        nf = lm ? 0 : 1;
+    } else {
+        if (rm == 0xFF) rm = 0;
+        if (lm == 0xFF) lm = 0;
+        f1 = (unsigned char)(lm ? b1 + 1 : b1);
+        nf = (unsigned char)((rm ? b2 - 1 : b2) - f1 + 1);
+    }
+    for (par = 0; par < step; par++) {
+        y = (unsigned int)iy1;
+        if (step == 2 && (y & 1) != par) y++;
+        while (y <= y2) {
+            line = step == 2 ? y >> 1 : y;
+            odd = step == 2 ? par : 0;
+            off = (line >> 3) * rowb + (line & 7);
+            /* whole character rows from here: rows of 8 lines */
+            rows = 0;
+            if (!(line & 7))
+                while (y + (unsigned int)(rows + 1) * 8 * step - step <= y2 && (line >> 3) + rows < 50) rows++;
+            for (p = 0; p < __tgi_bp_planes; p++) {
+                base = plane_at(p, odd);
+                v = (col >> p) & 1 ? 0xFF : 0;
+                l = rows ? 8 * rows : 1;
+                if (nf) {
+                    if (!rows) dma_fill_far_step(base + off + (unsigned int)f1 * 8, 8, nf, v);
+                    else if (nf * 8u == rowb) dma_fill_far(base + off, rows * rowb, v);
+                    else
+                        for (k = 0; k < rows; k++)
+                            dma_fill_far(base + off + k * rowb + (unsigned int)f1 * 8, (unsigned int)nf * 8, v);
+                }
+                if (lm || rm)
+                    for (k = 0; k < l; k++) {
+                        n = off + (k >> 3) * rowb + (k & 7);
+                        if (lm) edge(base + n + (unsigned int)b1 * 8, lm, v);
+                        if (rm) edge(base + n + (unsigned int)b2 * 8, rm, v);
+                    }
+            }
+            y += rows ? (unsigned int)rows * 8 * step : step;
+        }
+    }
+    return 1;
+}
+
 static void esc(unsigned char c) {
     putchar(27);
     putchar(c);

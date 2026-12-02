@@ -1,6 +1,7 @@
 /* tgi_gendraw.c — <tgi.h>'s generic drivers' drawing (tgi_gen.s45 has their
  * dispatch; each driver its own pixels): lines, glyphs and bars a pixel at a
- * time through tgi_setpixel; the text drivers' text into the screen's
+ * time through tgi_setpixel (the bitplane drivers' bars, and lines along an
+ * axis, theirs: __tgi_bp_bar); the text drivers' text into the screen's
  * cells; tgi_toggle_case; tgi_copyrect (any driver)
  *
  * Linked with a generic driver (tgi_gen.s45 refers to __tgi_gen_link), its
@@ -21,8 +22,23 @@ extern unsigned char __tgi_mode;
 
 const unsigned char __tgi_gen_link = 0;
 
-/* a line with both ends on the screen (tgi_pixel.s45's __tgi_line_on_screen) */
+/* the bitplane drivers' bars (tgi_bpsetup.c, linked with them; DMA for the
+ * whole bytes): 1 when drawn */
+#pragma weak __tgi_bp_bar
+__fastcall__ unsigned char __tgi_bp_bar(int x1, int y1, int x2, int y2) {
+    (void)x1; (void)y1; (void)x2; (void)y2;
+    return 0;
+}
+
+/* a line with both ends on the screen (tgi_pixel.s45's __tgi_line_on_screen);
+ * a horizontal or vertical one as a bar where the driver has them */
 __fastcall__ void __tgi_g_line(int x1, int y1, int x2, int y2) {
+    if (x1 == x2 || y1 == y2) {
+        int t;
+        if (x1 > x2) { t = x1; x1 = x2; x2 = t; }
+        if (y1 > y2) { t = y1; y1 = y2; y2 = t; }
+        if (__tgi_bp_bar(x1, y1, x2, y2)) return;
+    }
     int dx = x2 > x1 ? x2 - x1 : x1 - x2, sx = x1 < x2 ? 1 : -1;
     int dy = y2 > y1 ? y1 - y2 : y2 - y1, sy = y1 < y2 ? 1 : -1;
     int err = dx + dy, e2;
@@ -49,6 +65,7 @@ __fastcall__ void __tgi_g_glyph(int x, int y, unsigned long glyph) {
 /* a bar (clipped, x1 <= x2, y1 <= y2) in the current colour */
 __fastcall__ void __tgi_g_bar(int x1, int y1, int x2, int y2) {
     int x, y;
+    if (__tgi_bp_bar(x1, y1, x2, y2)) return;
     for (y = y1; y <= y2; y++)
         for (x = x1; x <= x2; x++) tgi_setpixel(x, y);
 }

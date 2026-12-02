@@ -16,6 +16,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   a request a second (`net_ping`), each reply's time and the statistics. Checked on a
   MEGA65 (4 replies, 0% loss).
 
+### Library: the bitplane drivers' bars and lines by DMA; BASIC and C on one screen tested (#656)
+
+- `tgi_bar`, and `tgi_line` along an axis, on the bitplane drivers (`mega65-bp320.tgi` & co.): each plane's
+  bytes the bar covers whole filled by DMA (whole character rows as one run, the full width's rows
+  together), only the bytes at the ends read and written, instead of a pixel at a time
+  (`__tgi_bp_bar`, `stdlib/tgi_bpsetup.c`; the hook weak in `tgi_gendraw.c`).
+- Test `test_tgi_bp_basic_xemu.bas` (`basic45 --link`): BASIC 65's `LINE`, `BOX`, `DOT` and C's
+  `<tgi.h>` drawing the same figures on one bitplane screen give the same plane bytes;
+  `test_tgi_bitplane_xemu.c` checks bars and axis lines on each driver pixel by pixel.
+
 ### Library: `bob_rrb`, software sprites on the raster rewrite buffer (#756, step 3)
 
 - `<bob.h>`'s third back-end: bobs written as GOTOX tokens and characters in cells after each row of the TGI screen,

@@ -449,8 +449,8 @@ xemu_case "FAIL: test_elem_offset_ptr_xemu.c (compilation/linking failed)" "src/
 xemu_case "FAIL: test_elem_offset_ptr_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_elem_offset_ptr_xemu.c" "build/test/test_elem_offset_ptr_stack_xemu.prg" "-fno-zpcall" -- "test_elem_offset_ptr_stack" "build/test/test_elem_offset_ptr_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 
 echo "Testing test_tgi_bitplane_xemu.c (<tgi.h>'s bitplane drivers; #656)..."
-xemu_case "FAIL: test_tgi_bitplane_xemu.c (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_xemu.prg" -- "test_tgi_bitplane" "build/test/test_tgi_bitplane_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
-xemu_case "FAIL: test_tgi_bitplane_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_stack_xemu.prg" "-fno-zpcall" -- "test_tgi_bitplane_stack" "build/test/test_tgi_bitplane_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+xemu_case "FAIL: test_tgi_bitplane_xemu.c (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_xemu.prg" -- "test_tgi_bitplane" "build/test/test_tgi_bitplane_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+xemu_case "FAIL: test_tgi_bitplane_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tgi_bitplane_xemu.c" "build/test/test_tgi_bitplane_stack_xemu.prg" "-fno-zpcall" -- "test_tgi_bitplane_stack" "build/test/test_tgi_bitplane_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
 
 echo "Testing test_mouse_xemu.c (<mouse.h>, input_paddle; #851)..."
 xemu_case "FAIL: test_mouse_xemu.c (compilation/linking failed)" "src/test-resources/test_mouse_xemu.c" "build/test/test_mouse_xemu.prg" -- "test_mouse" "build/test/test_mouse_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
@@ -1598,6 +1598,17 @@ if ./bin/basic45 --strict --link src/test-resources/test_basic45_link_xemu.c \
     run_xemu_test "test_basic45_link" "build/test/test_basic45_link_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
 else
     echo "FAIL: test_basic45_link_xemu.bas (basic45 --link failed)"
+    failed=$((failed + 1))
+fi
+# #656: one bitplane screen drawn by BASIC 65 (LINE, BOX, DOT) and by C's
+# <tgi.h> bitplane driver (basic45 --link): the same plane bytes, each side
+# reading the other's pixels
+echo "Testing test_tgi_bp_basic_xemu.bas (BASIC and C on one bitplane screen)..."
+if ./bin/basic45 --strict --link src/test-resources/test_tgi_bp_basic_xemu.c \
+       src/test-resources/test_tgi_bp_basic_xemu.bas -o build/test/test_tgi_bp_basic_xemu.prg >/dev/null 2>&1; then
+    run_xemu_test "test_tgi_bp_basic" "build/test/test_tgi_bp_basic_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+else
+    echo "FAIL: test_tgi_bp_basic_xemu.bas (basic45 --link failed)"
     failed=$((failed + 1))
 fi
 # --link-align=1: the code right after the program, not at a page boundary
