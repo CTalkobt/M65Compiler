@@ -94,7 +94,6 @@ proc _gethostbyname
     ldz #0
     stz $11
     sta $12
-    ldz #0
     stz $13
     stz $14
     stz $15
@@ -231,7 +230,8 @@ endproc
 
 ; errno A, NULL
 proc __dn_fail
-    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
     sta _errno
     ldz #0
     stz _errno+1
@@ -239,7 +239,8 @@ proc __dn_fail
 endproc
 
 proc __dn_null
-    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
     lda #0
     tax
     rts
@@ -248,8 +249,8 @@ endproc
 ; the hostent for the name asked for (its first 63 characters) and
 ; __dn_addr: its address in A/X
 proc __dn_answer
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __dn_namep
     sta $08
     lda __dn_namep+1
@@ -291,7 +292,7 @@ endproc
 ; set when the name is no good (an empty label, one over 63 characters, too
 ; long for the message)
 proc __dn_query
-    .reg_clobbers A, X, Y
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldx #11
 @header:
@@ -398,8 +399,8 @@ proc __dn_query
 endproc
 
 proc __dn_next
-    .reg_clobbers A
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     inc $0A
     bne @out
     inc $0B
@@ -534,8 +535,8 @@ endproc
 
 ; __dn_cnt counted down: C set when it was 0
 proc __dn_count
-    .reg_clobbers A
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __dn_cnt
     ora __dn_cnt+1
     beq @zero
@@ -553,7 +554,7 @@ endproc
 
 ; C set when $0A + A is past the answer's end
 proc __dn_room
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     clc
     adc $0A
@@ -575,7 +576,7 @@ endproc
 
 ; $0A += A
 proc __dn_advance
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     clc
     adc $0A
@@ -589,7 +590,7 @@ endproc
 ; past the name at $0A (labels, or a pointer that ends it): C set when it
 ; runs past the answer's end
 proc __dn_skip
-    .reg_clobbers A, X, Y
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
 @label:
     lda #1

@@ -29,7 +29,8 @@
  * X/Y = param; 1 when it succeeded, carry set). Errors: hw_hyper_trap(0x38,
  * 0) is the hypervisor's error code call.
  *
- * Library: stdlib/hw_io.c, stdlib_asm/hw_hyper.s45. Test:
+ * Library: stdlib/hw_io.c, stdlib_asm/hw_hyper.s45, stdlib_asm/net_drv.s45
+ * (Ethernet). Test:
  * test_hw_io_xemu.c (a scratch SD card image and D81).
  */
 
@@ -80,14 +81,18 @@ int hw_sd_write_sector(unsigned long sector, const void *buffer);
 int hw_sd_flush(void);
 void hw_sd_reset(void);                     /* the controller reset, the card's addressing (SDHC) kept */
 
-/* ===== Ethernet API ===== */
-int hw_eth_init(void);
-void hw_eth_reset(void);
-int hw_eth_tx_ready(void);
-int hw_eth_rx_ready(void);                  /* a received frame waiting */
-int hw_eth_send_packet(const void *data, int length);      /* 1 sent, 0 not */
-int hw_eth_recv_packet(void *buffer, int max_length);      /* its length (0 none; cut to max_length) */
-void hw_eth_get_mac(unsigned char mac[6]);
+/* ===== Ethernet API (stdlib_asm/net_drv.s45: <net.h>'s driver too) ===== */
+__fastcall__ int hw_eth_init(void);
+__fastcall__ void hw_eth_reset(void);
+__fastcall__ int hw_eth_tx_ready(void);
+__fastcall__ int hw_eth_rx_ready(void);     /* a received frame waiting */
+__fastcall__ int hw_eth_send_packet(const void *data, int length);  /* 1 sent, 0 not */
+/* the next frame: its length (at most 1514 and max_length); 0 none, or one
+ * dropped: a bad CRC, over 1518 bytes, under 14 (counted: <net.h>'s net_stats) */
+__fastcall__ int hw_eth_recv_packet(void *buffer, int max_length);
+__fastcall__ void hw_eth_get_mac(unsigned char mac[6]);
+/* PHY register reg (0-31) of the PHY at address phy (0-31), by MII management */
+__fastcall__ unsigned int hw_eth_mii_read(unsigned char phy, unsigned char reg);
 
 /* ===== Floppy Drive API ===== */
 int hw_fdc_init(void);                      /* drive 0 selected, motor on: 1 */

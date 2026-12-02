@@ -44,17 +44,18 @@ cc45.icallinfo = 1
 .global ___net_get16, ___net_put16, ___net_csum_add, ___net_csum, ___net_random
 .global ___net_waiting, ___net_ip_send
 .extern _clock, _errno, _memcpy
-.extern ___net_drv_init, ___net_drv_recv, ___net_drv_send
+.extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 
 
+ENOMEM = 2
 EIO = 9
 EHOSTUNREACH = 12
 EMSGSIZE = 16
 
 .segment "data"
 ___net_wait:    .word 250   ; net_timeout's frames (5 s at 50 Hz; 0 forever)
-__nc_x:         .word $2A5B ; __net_random's state
+__nc_x:         .word $2A5B  ; __net_random's state
 
 .segment "bss"
 ___net_rx:      .res 1516   ; 1514 and a byte of padding (odd lengths), rounded
@@ -80,14 +81,17 @@ __nc_tl:        .res 2      ;   total, the payload's
 __nc_pl:        .res 2
 __nc_n:         .res 1      ; net_poll's frames
 __nc_t:         .res 1
+__nc_wt:        .res 4      ; __net_waiting's t
+__nc_sq:        .res 4      ; __nc_send's arguments
 
 .segment "code"
 
 ; ---- helpers ---------------------------------------------------------------
 
 proc ___net_get16
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A, X, Y
+    .reg_clobbers A, X, Y, Z
     ldy #0
     lda ($10),y
     tax
@@ -98,8 +102,9 @@ proc ___net_get16
 endproc
 
 proc ___net_put16
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13
-    .reg_clobbers A, Y
+    .reg_clobbers A, X, Y, Z
     ldy #0
     lda $13
     sta ($10),y
@@ -208,7 +213,6 @@ proc ___net_random
     lda $D7EF
     eor __nc_x+1
     sta __nc_x+1
-    lda __nc_x+1            ; x ^= x << 7
     lsr
     lda __nc_x
     ror
@@ -241,18 +245,20 @@ proc ___net_waiting
     lda ___net_wait
     ora ___net_wait+1
     beq @yes
+    ldq $10                 ; (t kept: clock() is a call)
+    stq __nc_wt
     jsr _clock
     sec
-    sbc $10
+    sbc __nc_wt
     sta $08
     txa
-    sbc $11
+    sbc __nc_wt+1
     sta $09
     tya
-    sbc $12
+    sbc __nc_wt+2
     tax
     lda #0
-    sbc $13
+    sbc __nc_wt+3
     stx $0A
     ora $0A
     bne @no
@@ -270,12 +276,32 @@ proc ___net_waiting
     .func_flags zp_call
 endproc
 
+; a frame sent ($10 the frame, $12 its length): the program's tap, then the
+; controller (__net_drv_send's result)
+proc __nc_send
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq $10
+    stq __nc_sq
+    jsr _net_tap_tx
+    ldq __nc_sq
+    stq $10
+    jmp ___net_drv_send
+endproc
+
 ; ---- the configuration -----------------------------------------------------
 
 proc _net_init
-    .zp_clobbers $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    jsr ___net_rings        ; the sockets' rings kept from the far heap
+    bcc @kept
+    lda #ENOMEM
+    bra @error
+@kept:
     ldx #25
 @zero:
     ldz #0
@@ -293,6 +319,7 @@ proc _net_init
     rts
 @fail:
     lda #EIO
+@error:
     sta _errno
     ldz #0
     stz _errno+1
@@ -304,8 +331,8 @@ endproc
 
 proc _net_config
     .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
-    .reg_clobbers A, X
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx #15
 @copy:
     lda $10,x
@@ -323,8 +350,9 @@ proc _net_config
 endproc
 
 proc _net_timeout
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     lda $10
     sta ___net_wait
     lda $11
@@ -334,7 +362,8 @@ proc _net_timeout
 endproc
 
 proc _net_info
-    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
     lda #<___net_cfg
     ldx #>___net_cfg
     rts
@@ -345,8 +374,8 @@ endproc
 
 ; the entry for the address at ($08): C set and X the entry, else C clear
 proc __nc_find
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx #3
 @entry:
     lda __arp_used,x
@@ -379,8 +408,8 @@ endproc
 ; the received ARP packet's sender learnt (its address merged, or a new
 ; entry in turn)
 proc __nc_learn
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda #<(___net_rx+28)
     sta $08
     lda #>(___net_rx+28)
@@ -459,7 +488,7 @@ proc __nc_arp_send
     sta $12
     ldz #0
     stz $13
-    jmp ___net_drv_send
+    jmp __nc_send
 @head:
     .byte $08, $06, $00, $01, $08, $00, $06, $04  ; ARP; Ethernet, IPv4, 6, 4
 endproc
@@ -480,7 +509,7 @@ proc __nc_arp_in
     bne @out
     dex
     bpl @hdr
-    lda ___net_cfg                ; for us?
+    lda ___net_cfg          ; for us?
     ora ___net_cfg+1
     ora ___net_cfg+2
     ora ___net_cfg+3
@@ -493,7 +522,7 @@ proc __nc_arp_in
     dex
     bpl @us
     jsr __nc_learn          ; (RFC 826: the sender, merged)
-    lda ___net_rx+20               ; a request (op 1)?
+    lda ___net_rx+20        ; a request (op 1)?
     bne @out
     lda ___net_rx+21
     cmp #1
@@ -679,7 +708,7 @@ proc ___net_ip_send
     beq @unreachable
     jsr __nc_on_net
     bcs @resolve
-    lda ___net_cfg+8                ; not on our network: the gateway
+    lda ___net_cfg+8        ; not on our network: the gateway
     ora ___net_cfg+8+1
     ora ___net_cfg+8+2
     ora ___net_cfg+8+3
@@ -730,7 +759,7 @@ proc ___net_ip_send
     sta ___net_tx+25
     lda #$40                ; don't fragment
     sta ___net_tx+20
-    sta ___net_tx+22               ; TTL 64
+    sta ___net_tx+22        ; TTL 64
     lda __nc_proto
     sta ___net_tx+23
     lda __nc_len            ; the total length: 20 + len
@@ -782,7 +811,7 @@ proc ___net_ip_send
     lda __nc_len+1
     adc #0
     sta $13
-    jsr ___net_drv_send
+    jsr __nc_send
     tax
     beq @busy
     lda #1
@@ -793,8 +822,8 @@ endproc
 
 ; C set when we have an address and a mask
 proc __nc_have_net
-    .reg_clobbers A
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda ___net_cfg
     ora ___net_cfg+1
     ora ___net_cfg+2
@@ -814,8 +843,8 @@ endproc
 
 ; C set when __nc_d is on our network ((d ^ ip) & mask == 0)
 proc __nc_on_net
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx #3
 @byte:
     lda __nc_d,x
@@ -880,8 +909,8 @@ endproc
 ; $10 the payload's address (___net_rx + 14 + hl)
 proc __nc_payload
     .zp_clobbers $10, $11
-    .reg_clobbers A
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda #<(___net_rx+14)
     clc
     adc __nc_hl
@@ -911,7 +940,7 @@ proc __nc_icmp_in
 @size_ok:
     jsr __nc_payload
     ldy #0
-    lda ($10),y
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     cmp #8                  ; echo requests only
     bne @out
     ldz #0
@@ -922,9 +951,9 @@ proc __nc_icmp_in
     jsr __nc_check
     bne @out
     jsr __nc_payload        ; the reply: the request, copied
-    lda $10
+    lda $10                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta $12
-    lda $11
+    lda $11                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta $13
     lda #<(___net_tx+34)
     sta $10
@@ -936,14 +965,13 @@ proc __nc_icmp_in
     sta $15
     jsr _memcpy
     ldz #0
-    stz ___net_tx+34               ; echo reply
+    stz ___net_tx+34        ; echo reply
     stz ___net_tx+36
     stz ___net_tx+37
     lda #<(___net_tx+34)
     sta $10
     lda #>(___net_tx+34)
     sta $11
-    ldz #0
     stz $14
     stz $15
     stz $16
@@ -955,7 +983,7 @@ proc __nc_icmp_in
     jsr ___net_csum
     stx ___net_tx+36
     sta ___net_tx+37
-    lda #<(___net_rx+26)           ; to its sender
+    lda #<(___net_rx+26)    ; to its sender
     sta $10
     lda #>(___net_rx+26)
     sta $11
@@ -973,12 +1001,12 @@ endproc
 ; the hooks' arguments: ip $10, the payload $12, its length $14
 proc __nc_hook_args
     .zp_clobbers $10, $11, $12, $13, $14, $15
-    .reg_clobbers A
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr __nc_payload
-    lda $10
+    lda $10                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta $12
-    lda $11
+    lda $11                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta $13
     lda #<(___net_rx+14)
     sta $10
@@ -1019,7 +1047,7 @@ proc __nc_ip_in
     lda __nc_tl+1
     sbc #0
     sta $09
-    lda ___net_rx+17               ; tl: hl <= tl <= the frame's
+    lda ___net_rx+17        ; tl: hl <= tl <= the frame's
     sta __nc_tl
     lda ___net_rx+16
     sta __nc_tl+1
@@ -1036,7 +1064,7 @@ proc __nc_ip_in
     sbc #0
     sta __nc_pl+1
     bcc @out
-    lda #<(___net_rx+14)           ; the header's checksum
+    lda #<(___net_rx+14)    ; the header's checksum
     sta $10
     lda #>(___net_rx+14)
     sta $11
@@ -1052,7 +1080,7 @@ proc __nc_ip_in
     stx __nc_t
     ora __nc_t
     bne @out
-    lda ___net_rx+20               ; a fragment (MF or an offset)
+    lda ___net_rx+20        ; a fragment (MF or an offset)
     and #$3F
     ora ___net_rx+21
     bne @out
@@ -1079,7 +1107,7 @@ proc __nc_ip_in
     and __nc_d+3
     cmp #$FF
     beq @take
-    lda ___net_cfg+4              ; our subnet's broadcast
+    lda ___net_cfg+4        ; our subnet's broadcast
     ora ___net_cfg+4+1
     ora ___net_cfg+4+2
     ora ___net_cfg+4+3
@@ -1138,10 +1166,10 @@ proc __nc_ip_in
 @udp_size:
     jsr __nc_payload
     ldy #4                  ; its length: 8 <= ul <= the payload's
-    lda ($10),y
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta $0A
     iny
-    lda ($10),y
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     sta __nc_t
     ldx $0A
     bne @ul_long
@@ -1170,10 +1198,10 @@ proc __nc_ip_in
 @udp_go:
     jsr __nc_payload
     ldy #2                  ; to port 68: DHCP's first
-    lda ($10),y
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     bne @udp
     iny
-    lda ($10),y
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
     cmp #68
     bne @udp
     jsr __nc_hook_args
@@ -1203,6 +1231,15 @@ proc _net_poll
     stx __nc_tl+1
     ora __nc_tl+1
     beq @ticks
+    lda #<___net_rx         ; the program's tap (the library's does nothing)
+    sta $10
+    lda #>___net_rx
+    sta $11
+    lda __nc_tl
+    sta $12
+    lda __nc_tl+1
+    sta $13
+    jsr _net_tap_rx
     ldx #5                  ; to us, or broadcast
 @ours:
     lda ___net_rx,x

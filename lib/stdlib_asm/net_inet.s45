@@ -28,8 +28,9 @@ __in_s:     .res 16         ; inet_ntoa's text
 .segment "code"
 
 proc _htons
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     lda $11
     ldx $10
     rts
@@ -37,8 +38,9 @@ proc _htons
 endproc
 
 proc _ntohs
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     lda $11
     ldx $10
     rts
@@ -46,6 +48,7 @@ proc _ntohs
 endproc
 
 proc _htonl
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y, Z
     lda $10
@@ -58,6 +61,7 @@ proc _htonl
 endproc
 
 proc _ntohl
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y, Z
     lda $10

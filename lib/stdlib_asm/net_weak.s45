@@ -9,6 +9,8 @@
 ;   void __net_dhcp_tick(void)
 ;   void __net_tcp_in(const unsigned char *ip, const unsigned char *tcp, unsigned int len)
 ;   void __net_tcp_tick(void)
+;   __net_rings: net_init's (sockets' rings kept), nothing without net_sock.s45
+;   net_tap_rx / net_tap_tx (frame, len): nothing, unless the program has its own
 ;   and the socket calls' TCP part (net_sock.s45), without net_tcp.s45:
 ;   unsigned char __net_tcp_open(signed int s)    0 (socket: EPROTONOSUPPORT)
 ;   signed int __net_tcp_connect(s), __net_tcp_send(s, buf, len),
@@ -20,6 +22,10 @@ cc45.icallinfo = 1
 
 .weak ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .global ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+.weak ___net_rings
+.global ___net_rings
+.weak _net_tap_rx, _net_tap_tx
+.global _net_tap_rx, _net_tap_tx
 .weak ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .extern ___net_fail
@@ -29,71 +35,109 @@ EPROTONOSUPPORT = 18
 .segment "code"
 
 proc ___net_udp_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
     rts
     .func_flags zp_call, leaf
 endproc
 
 proc ___net_dhcp_in
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     lda #0
     rts
     .func_flags zp_call, leaf
 endproc
 
 proc ___net_dhcp_tick
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     rts
     .func_flags zp_call, leaf
 endproc
 
 proc ___net_tcp_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
     rts
     .func_flags zp_call, leaf
 endproc
 
 proc ___net_tcp_tick
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     rts
     .func_flags zp_call, leaf
 endproc
 
 proc ___net_tcp_open
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     lda #0
     rts
     .func_flags zp_call, leaf
 endproc
 
 proc ___net_tcp_connect
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     lda #EPROTONOSUPPORT
     jmp ___net_fail
     .func_flags zp_call
 endproc
 
 proc ___net_tcp_send
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     lda #EPROTONOSUPPORT
     jmp ___net_fail
     .func_flags zp_call
 endproc
 
 proc ___net_tcp_recv
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     lda #EPROTONOSUPPORT
     jmp ___net_fail
     .func_flags zp_call
 endproc
 
 proc ___net_tcp_close
+    .flag_clobbers C, N, Z, V
     .zp_uses $10, $11
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     lda #EPROTONOSUPPORT
     jmp ___net_fail
     .func_flags zp_call
+endproc
+
+proc ___net_rings
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _net_tap_rx
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _net_tap_tx
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
 endproc

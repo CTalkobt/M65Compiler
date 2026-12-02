@@ -20,9 +20,12 @@
  * (SOCK_DGRAM) and TCP (SOCK_STREAM: connect, or listen and accept; send,
  * recv, 0 at the end of the stream; closesocket sends a FIN after what is
  * still to send, and the connection's slot comes back when it has closed).
- * A socket keeps what it receives in NET_SOCK_BUF bytes from the far heap
- * (banks 4-5; a TCP socket as much again for what it sends): a datagram
- * that does not fit is dropped; TCP advertises the free room as its window.
+ * A socket keeps what it receives in a ring of NET_SOCK_BUF bytes (a TCP
+ * socket as much again for what it sends): a datagram that does not fit is
+ * dropped; TCP advertises the free room as its window. The rings are one
+ * block net_init keeps from the far heap (far_reserve): $4D000-$4FFFF, the
+ * top of bank 4 (clear of the KERNAL's 80 x 50 screen at $40000 and of the
+ * code overlays' store in bank 5); socket s's at $4D000 + s * $C00.
  * Blocking at first; net_nonblock(s, 1): calls return -1 with errno EAGAIN
  * (a TCP connect EINPROGRESS) instead of waiting.
  *
@@ -133,7 +136,10 @@ typedef struct {
 } net_info_t;
 
 /* The controller reset and set up (filters: our address, broadcast), the
- * PHY given about 4 s to link: 0, -1 when there is no controller */
+ * PHY given about 4 s to link, the sockets' rings kept from the far heap
+ * (with sockets linked: call it before the far heap gives out
+ * $4D000-$4FFFF): 0; -1 EIO when there is no controller, ENOMEM when the
+ * rings' memory is taken */
 __fastcall__ signed int net_init(void);
 /* A fixed configuration (no DHCP) */
 __fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns);
@@ -145,5 +151,34 @@ __fastcall__ void net_poll(void);
 /* How long blocking calls wait, in frames (clock()); 0: forever */
 __fastcall__ void net_timeout(unsigned int frames);
 __fastcall__ const net_info_t *net_info(void);
+
+/* The PHY's link: 1 up, 0 down, -1 no PHY answers (MII register 1 bit 2) */
+__fastcall__ signed int net_link(void);
+
+/* The controller's counters since power-on (net_drv.s45: also <hw_io.h>'s
+ * hw_eth_recv_packet / hw_eth_send_packet) */
+typedef struct {
+    unsigned long rx;                    /* frames taken */
+    unsigned long rx_crc;                /* dropped: a bad CRC */
+    unsigned long rx_long;               /* dropped: over 1518 bytes */
+    unsigned long rx_short;              /* dropped: under 14 bytes */
+    unsigned long tx;                    /* frames sent */
+    unsigned long tx_busy;               /* not sent: the transmitter stayed busy */
+} net_stats_t;
+__fastcall__ const net_stats_t *net_stats(void);
+
+/* Frame taps: define either in the program and it is called with every
+ * frame the stack takes (rx: after the controller's checks, before the
+ * protocols) or sends (tx); the library's do nothing. Do not send or poll
+ * from them. */
+__fastcall__ void net_tap_rx(const unsigned char *frame, unsigned int len);
+__fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len);
+
+/* A line of text to the network, as Linux's netconsole: a UDP datagram to
+ * net_log_to's address and port (broadcast, port 6666 at first), the
+ * program's PETSCII sent as ASCII (one socket kept for it, from the first
+ * call). The bytes sent, or -1 and errno. (nc -lu 6666 on a PC shows them.) */
+signed int net_log(const char *fmt, ...);
+__fastcall__ void net_log_to(in_addr_t ip, unsigned int port);
 
 #endif

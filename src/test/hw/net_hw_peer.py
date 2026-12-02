@@ -10,11 +10,12 @@ written out; a D5 01 datagram (net_hw's broadcast) is answered with D5 02; a
 D5 03 hi lo asks for a TCP connection to the sender's port hi*256+lo: 100
 bytes sent, read back, and D5 04 1 (matched) or D5 04 0 sent to it by UDP;
 any other datagram is echoed back as it is. TCP 4568: what comes is echoed
-back until the MEGA65 closes. Each event is logged; Ctrl-C ends it.
+back until the MEGA65 closes. UDP 6666: <net.h>'s net_log lines (as
+netconsole's), written out. Each event is logged; Ctrl-C ends it.
 """
 import socket, threading, time, sys
 
-UDP_PORT, TCP_PORT = 4567, 4568
+UDP_PORT, TCP_PORT, LOG_PORT = 4567, 4568, 6666
 
 
 def petscii(b):
@@ -106,8 +107,22 @@ def tcp_loop():
         threading.Thread(target=tcp_client, args=(c, addr), daemon=True).start()
 
 
+def log_loop():
+    ls = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.bind(("", LOG_PORT))
+    log(f"UDP {LOG_PORT} ready (net_log)")
+    while True:
+        d, addr = ls.recvfrom(2048)
+        # (only text: other devices broadcast on 6666 too, e.g. Tuya's discovery)
+        if not d or any(c < 0x20 and c not in (0x0A, 0x0D, 0x09) or c > 0x7E for c in d):
+            continue
+        print(f"LOG {addr[0]}| " + d.decode("ascii").rstrip("\n"), flush=True)
+
+
 if __name__ == "__main__":
     threading.Thread(target=tcp_loop, daemon=True).start()
+    threading.Thread(target=log_loop, daemon=True).start()
     try:
         udp_loop()
     except KeyboardInterrupt:

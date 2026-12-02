@@ -100,25 +100,27 @@ proc __dh_since
     ldz #0
     stz __dh_v+V_E+3
     ldx __dh_k
-    ldy #4
+    ldy #0
+    ldz #4                  ; (counted by Z: CPY would break the borrow chain)
     sec
 @sub:
-    lda __dh_v+V_E-4,y      ; (from the low byte: V_E + 4 - Y)
+    lda __dh_v+V_E,y
     sbc __dh_v,x
-    sta __dh_v+V_E-4,y
+    sta __dh_v+V_E,y
     inx
     iny
-    cpy #8
+    dez
     bne @sub
     rts
 endproc
 
 ; C = (V_E >= v[X]); A = 0 when they are equal
 proc __dh_cmp
-    .reg_clobbers A, Y
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     phx
     ldy #0
+    ldz #4                  ; (counted by Z: CPY would break the borrow chain)
     sec
 @sub:
     lda __dh_v+V_E,y
@@ -126,7 +128,7 @@ proc __dh_cmp
     sta __dh_d,y
     inx
     iny
-    cpy #4
+    dez
     bne @sub
     plx
     lda __dh_d              ; (ORA keeps C)
@@ -138,8 +140,8 @@ endproc
 
 ; the frame rate in A (50 or 60)
 proc __dh_hz
-    .reg_clobbers A
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda #50
     bit $D06F
     bpl @out
@@ -150,8 +152,8 @@ endproc
 
 ; V_A *= the frame rate: C set when it overflows 32 bits
 proc __dh_mulhz
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx #3
 @in:
     lda __dh_v+V_A,x
@@ -179,7 +181,7 @@ endproc
 ; v[Y] = V_A (4 bytes from offset X to offset Y of __dh_v, X = V_A)
 proc __dh_put
     .reg_clobbers A, X, Y, Z
-    .flag_clobbers N, Z
+    .flag_clobbers C, N, Z, V
     ldz #4
 @copy:
     lda __dh_v,x
@@ -308,7 +310,6 @@ proc __dh_send
     stz $12                 ; from port 68 to 67 (network order)
     lda #68
     sta $13
-    ldz #0
     stz $14
     lda #67
     sta $15
@@ -396,7 +397,6 @@ proc ___net_dhcp_in
     stz __dh_o,x
     dex
     bpl @clear
-    ldz #0
     stz __dh_type
     lda $08                 ; $0A the options
     clc
@@ -476,7 +476,7 @@ __dh_magic:
 ; C set when $0A + A is past the message's end
 ; C set when $0A + A + Y is past the message's end
 proc __dh_room
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     clc
     adc $0A
@@ -506,7 +506,7 @@ endproc
 ; $0A += A
 ; $0A += A + Y
 proc __dh_skip
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     clc
     adc $0A
@@ -698,7 +698,7 @@ endproc
 
 ; V_A (lease / 8) := V_A * 7
 proc __dh_seven
-    .reg_clobbers A, X
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldx #3
 @in:
@@ -722,7 +722,7 @@ endproc
 ; the option at offset X of __dh_o (T1 or T2) into V_A: C set when it was
 ; given and is under the lease
 proc __dh_given
-    .reg_clobbers A, X, Y
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldy #0
 @copy:
@@ -767,7 +767,6 @@ proc _net_dhcp
     sta __dh_v+V_LIMIT
     lda ___net_wait+1
     sta __dh_v+V_LIMIT+1
-    ldz #0
     stz __dh_v+V_LIMIT+2
     stz __dh_v+V_LIMIT+3
     ldx #1
@@ -805,7 +804,6 @@ proc _net_dhcp
     bpl @no_ip
     lda #1
     sta ___net_bcast_ok
-    ldz #0
     stz __dh_got
 @discover:
     lda #D_SELECT
@@ -872,7 +870,6 @@ proc _net_dhcp
     stz ___net_bcast_ok
     lda #ETIMEDOUT
     sta _errno
-    ldz #0
     stz _errno+1
     lda #$FF
     tax

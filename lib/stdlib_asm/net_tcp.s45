@@ -158,8 +158,8 @@ __nt_peer:  .res 4          ; a socket's peer, together
 
 ; __nt_a = the 32-bit field A of socket __nt_s (X: the field's index)
 proc __nt_ld
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     clc
     adc __nt_s
     tax
@@ -176,8 +176,8 @@ endproc
 
 ; the 32-bit field A of socket __nt_s = __nt_a
 proc __nt_st
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     clc
     adc __nt_s
     tax
@@ -194,8 +194,8 @@ endproc
 
 ; __nt_b = the 32-bit field A of socket __nt_s
 proc __nt_ldb
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr __nt_ld
     ldq __nt_a
     stq __nt_b
@@ -204,16 +204,16 @@ endproc
 
 ; X = __nt_s
 proc __nt_x
-    .reg_clobbers X
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx __nt_s
     rts
 endproc
 
 ; the receive window, NET_SOCK_BUF - used, in __nt_w; X = __nt_s
 proc __nt_rcv_wnd
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx __nt_s
     lda #<NET_SOCK_BUF
     sec
@@ -266,8 +266,8 @@ endproc
 
 ; the frame rate in A
 proc __nt_hz
-    .reg_clobbers A
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda #50
     bit $D06F
     bpl @out
@@ -278,8 +278,8 @@ endproc
 
 ; socket __nt_s's RTO = 1 s
 proc __nt_rto1
-    .reg_clobbers A, X
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr __nt_hz
     ldx __nt_s
     sta ___net_sk+F_RTO,x
@@ -368,7 +368,6 @@ proc __nt_emit
     sta $11
     lda #4
     sta $12
-    ldz #0
     stz $13
     lda __ne_len
     clc
@@ -536,7 +535,7 @@ proc __nt_bare
 endproc
 
 ; an ACK of socket __nt_s
-proc __nt_ack
+proc __nt_send_ack
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     lda #F_ACK
@@ -863,8 +862,8 @@ endproc
 ; the connection the segment is for (__nt_s; C clear), a listener on its
 ; port (the last), or none (C set)
 proc __nt_find
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __nt_tcp
     sta $08
     lda __nt_tcp+1
@@ -939,8 +938,8 @@ endproc
 
 ; the peer's MSS from the SYN's options (536 without; 1460 at most, 64 at least)
 proc __nt_take_mss
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx __nt_s
     lda #<536
     sta ___net_sk+F_MSS,x
@@ -983,7 +982,6 @@ proc __nt_take_mss
     sta __nt_w
     dey
     dey
-    lda __nt_w
     cmp #<(OUR_MSS+1)
     lda __nt_w+1
     sbc #>(OUR_MSS+1)
@@ -1005,7 +1003,7 @@ proc __nt_take_mss
     tay
     bcc @option
 @done:
-    lda ___net_sk+F_MSS+4,x ; at least 64
+    lda ___net_sk+F_MSS+4,x  ; at least 64
     bne @out
     lda ___net_sk+F_MSS,x
     cmp #64
@@ -1050,29 +1048,13 @@ proc __nt_passive
     jmp __nt_reset_for
 @slot:
     stx __nt_i
-    jsr ___net_sock_alloc   ; its rings
-    bcs @refuse
+    clc                     ; its rings: the slot's
+    jsr ___net_sock_alloc
     ldq ___nr_base
     stq __nt_b
+    ldx __nt_i
+    sec
     jsr ___net_sock_alloc
-    bcc @rings
-    ldx __nt_i              ; (the first back: the slot's ring, freed with it)
-    lda __nt_b
-    sta ___net_sk+F_BUF,x
-    lda __nt_b+1
-    sta ___net_sk+F_BUF+4,x
-    lda __nt_b+2
-    sta ___net_sk+F_BUF+8,x
-    lda __nt_b+3
-    sta ___net_sk+F_BUF+12,x
-    ldz #0
-    stz ___net_sk+F_TXBUF,x
-    stz ___net_sk+F_TXBUF+4,x
-    stz ___net_sk+F_TXBUF+8,x
-    stz ___net_sk+F_TXBUF+12,x
-    jsr ___net_sock_free
-    bra @refuse
-@rings:
     ldx __nt_i              ; the slot cleared
     ldy #SK_SIZE/4
 @clear:
@@ -1126,8 +1108,8 @@ endproc
 
 ; socket __nt_s's peer: the segment's source address and port
 proc __nt_from_segment
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __nt_ip
     sta $08
     lda __nt_ip+1
@@ -1163,8 +1145,8 @@ endproc
 
 ; SND.WND = the segment's window
 proc __nt_take_wnd
-    .reg_clobbers A, X, Y
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __nt_tcp
     sta $08
     lda __nt_tcp+1
@@ -1181,8 +1163,8 @@ endproc
 
 ; A = the state of socket __nt_s; X = __nt_s
 proc __nt_state
-    .reg_clobbers A, X
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx __nt_s
     lda ___net_sk+F_STATE,x
     rts
@@ -1307,7 +1289,7 @@ proc ___net_tcp_in
     sta ___net_sk+F_STATE,x
     ldz #0
     stz ___net_sk+F_RETRIES,x
-    jsr __nt_ack
+    jsr __nt_send_ack
     jmp __nt_output
     .func_flags zp_call
 endproc
@@ -1384,7 +1366,7 @@ proc __nt_synchronized
     lda __nt_fl
     and #F_RST
     bne @out
-    jmp __nt_ack
+    jmp __nt_send_ack
 @out:
     rts
 @acceptable:
@@ -1411,12 +1393,12 @@ proc __nt_synchronized
     beq @out
     jmp __nt_acked
 @challenge:
-    jmp __nt_ack
+    jmp __nt_send_ack
 endproc
 
 ; C set when __nt_b (a signed 32-bit difference) is in [0, __nt_w)
 proc __nt_in_window
-    .reg_clobbers A
+    .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     lda __nt_b+3
     ora __nt_b+2
@@ -1434,8 +1416,8 @@ proc __nt_in_window
 endproc
 
 proc __nt_n_inc
-    .reg_clobbers A
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     inc __nt_n
     bne @out
     inc __nt_n+1
@@ -1472,7 +1454,9 @@ proc __nt_acked
     ldq __nt_ack
     sec
     sbcq __nt_a
-    stq __nt_b              ; (the bytes ACKed)
+    php                     ; (STQ's NEG NEG prefix sets N and Z from A on the
+    stq __nt_b              ; 45GS02, #865: the flags kept around it) (the bytes ACKed)
+    plp
     bmi @old
     beq @old
     lda #F_NXT
@@ -1561,7 +1545,7 @@ proc __nt_acked
 @window:
     jmp __nt_window
 @beyond:
-    jmp __nt_ack            ; ACKs what we never sent
+    jmp __nt_send_ack       ; ACKs what we never sent
 endproc
 
 ; the segment's window, data (in order) and FIN taken
@@ -1585,7 +1569,9 @@ proc __nt_window
     ldq __nt_a
     sec
     sbcq __nt_seq
+    php                     ; (STQ sets N and Z from A, #865: the flags kept)
     stq __nt_b
+    plp
     bpl @not_early
     lda __nt_fl             ; (out of order: dropped, its FIN too)
     and #$FE
@@ -1678,7 +1664,7 @@ proc __nt_window
     lda #F_RCV
     jsr __nt_st
 @ack:
-    jsr __nt_ack
+    jsr __nt_send_ack
 @fin:
     lda __nt_fl             ; the FIN, right after the data
     and #F_FIN
@@ -1737,7 +1723,7 @@ proc __nt_window
     bne @fin_ack
     jsr __nt_timer
 @fin_ack:
-    jsr __nt_ack
+    jsr __nt_send_ack
 @output:
     jmp __nt_output
 endproc
@@ -1881,8 +1867,8 @@ endproc
 
 ; __nt_s = __nt_us; X = it
 proc __nt_me
-    .reg_clobbers A, X
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __nt_us
     sta __nt_s
     tax
@@ -1892,8 +1878,8 @@ endproc
 ; the program's socket $10 (valid: net_sock.s45 checked) into __nt_us / __nt_s
 proc __nt_arg
     .zp_uses $10
-    .reg_clobbers A, X
-    .flag_clobbers N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda $10
     sta __nt_us
     jmp __nt_me
@@ -1901,8 +1887,8 @@ endproc
 
 ; C set when the condition __nt_kind holds for socket __nt_us
 proc __nt_cond
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr __nt_me
     lda __nt_kind
     cmp #W_TXROOM
@@ -1911,7 +1897,7 @@ proc __nt_cond
     beq @readable
     cmp #W_CHILD
     beq @child
-    lda ___net_sk+F_STATE,x ; established (or later)
+    lda ___net_sk+F_STATE,x  ; established (or later)
     cmp #T_ESTAB
     rts
 @txroom:
@@ -1940,6 +1926,7 @@ proc __nt_cond
 @child:
     jsr __nt_child
     bcs @yes
+    jsr __nt_me             ; (X back to the socket: __nt_child left it past the slots)
     clc
     rts
 @yes:
@@ -1995,8 +1982,8 @@ proc ___net_tcp_open
     sta ___net_sk+F_MSS,x
     lda #>536
     sta ___net_sk+F_MSS+4,x
-    jsr ___net_sock_alloc   ; the send ring
-    bcs @none
+    sec                     ; the send ring
+    jsr ___net_sock_alloc
     ldq ___nr_base
     stq __nt_a
     lda #F_TXBUF
@@ -2080,7 +2067,7 @@ proc ___net_tcp_send
     ldz #0
     stz __nt_done
     stz __nt_done+1
-    lda ___net_sk+F_STATE,x ; still connecting: wait (blocking)
+    lda ___net_sk+F_STATE,x  ; still connecting: wait (blocking)
     cmp #T_SYN_SENT
     bne @more
     lda ___net_sk+F_NONBLOCK,x
@@ -2258,7 +2245,7 @@ proc ___net_tcp_recv
     lda ___net_sk+F_USED,x
     ora ___net_sk+F_USED+4,x
     bne @data
-    lda ___net_sk+F_RXFIN,x ; the end of the stream: 0
+    lda ___net_sk+F_RXFIN,x  ; the end of the stream: 0
     beq @no_fin
     lda #0
     tax
@@ -2350,7 +2337,7 @@ proc ___net_tcp_recv
     cmp #T_FIN_WAIT2
     bne @result
 @open:
-    jsr __nt_ack
+    jsr __nt_send_ack
 @result:
     lda __nt_n
     ldx __nt_n+1
@@ -2431,8 +2418,8 @@ endproc
 ; a valid TCP socket ($10): C clear, X = it (__nt_us); else C set, A/X -1
 proc __nt_tcp_arg
     .zp_uses $10, $11
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr ___net_valid
     bcs @out
     lda ___net_sk+F_TYPE,x
@@ -2496,8 +2483,8 @@ endproc
 ; a connection of listener __nt_us established and not yet taken: C set,
 ; X it; else C clear
 proc __nt_child
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx #0
 @sock:
     lda ___net_sk+F_TYPE,x
@@ -2564,7 +2551,7 @@ proc _accept
     ldy __nt_us
     lda ___net_sk+F_NONBLOCK,y
     sta ___net_sk+F_NONBLOCK,x
-    lda ___net_sk+F_PPORT,x ; its address
+    lda ___net_sk+F_PPORT,x  ; its address
     sta ___net_pa
     lda ___net_sk+F_PPORT+4,x
     sta ___net_pa+1

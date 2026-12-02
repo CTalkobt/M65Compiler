@@ -61,6 +61,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   in an inner block (shadowing), `extern` twice, and a `for` variable declared again in the loop's body (an inner
   scope, C11 6.8.5p5) are still allowed.
 
+### Library: `<net.h>` in assembly; its rings kept by `net_init`
+
+- The network stack (`stdlib/net_*.c`) rewritten in assembly (`stdlib_asm/net_*.s45`): 12.8 KB of code against
+  28.6 KB (TCP 5.0 KB against 12.0); the ZP convention in either library (`__fastcall__` in `<net.h>`). The socket
+  table is parallel arrays (`__net_sk`: a field of socket *s* at `F + 4 * byte + s`).
+- The sockets' rings are one block `net_init` keeps with `far_reserve`, `$4D000`-`$4FFFF`, socket *s*'s at
+  `$4D000 + s * $C00`: no allocation per socket, and clear of the KERNAL's 80 x 50 screen in bank 4, which the far
+  heap gave out before. `net_init` returns -1 `ENOMEM` when that block is taken already.
+- Verified on a MEGA65 with the hardware tests in `src/test/hw/` (etherload; PC helper `net_hw_peer.py`): DHCP, DNS,
+  UDP, TCP client and server.
+
 ### Library: `<net.h>`'s TCP (#855, second part)
 
 - **TCP** (`SOCK_STREAM`): `connect`, or `listen` (a backlog of up to 3) and `accept`; `send` / `recv` (0 at the end

@@ -48,6 +48,8 @@
 #define M_CONNECT 0x03                  /* D5 03 port-hi port-lo: connect to me */
 #define M_RESULT  0x04                  /* D5 04 ok: the listen step's result */
 
+#include "fix_clock.h"
+
 static unsigned char buf[1024];
 #define BIG 3000                        /* TCP: sent from the program's own code */
 #define BIGSRC ((const unsigned char *)0x2100)
@@ -90,12 +92,6 @@ static unsigned char step_peer(void) {
     to.sin_addr.s_addr = INADDR_BROADCAST;
     net_timeout(100);
     for (tries = 0; tries < 5; tries++) {
-        {                               /* (what the stack has now: diagnostics) */
-            const net_info_t *ni = net_info();
-            printf("\n           TRY %u IP ", tries + 1);
-            print_ip(&ni->ip);
-            printf(" LEASE %lu ", ni->lease);
-        }
         buf[0] = 0xD5;
         buf[1] = M_HELLO;
         if (sendto(s, buf, 2, 0, (struct sockaddr *)&to, sizeof to) < 0) continue;
@@ -232,28 +228,6 @@ int main(void) {
     }
     result(i);
     if (!i) goto end;
-
-    {                                   /* (diagnostics: the address watched for 5 s) */
-        clock_t t0 = clock(), last = 0;
-        unsigned long lease = ni->lease;
-        unsigned long ip = ni->ip;
-        printf("  WATCH    ");
-        while (clock() - t0 < 250) {
-            net_poll();
-            if (ni->ip != ip || ni->lease != lease) {
-                printf("\n           AT %lu: IP ", (unsigned long)(clock() - t0));
-                print_ip(&ni->ip);
-                printf(" LEASE %lu", ni->lease);
-                ip = ni->ip;
-                lease = ni->lease;
-                if (clock() - last < 5) break;
-                last = clock();
-            }
-        }
-        printf("\n           END IP ");
-        print_ip(&ni->ip);
-        printf(" LEASE %lu\n", ni->lease);
-    }
 
 #if PART == 1
     printf("3 DNS      ");

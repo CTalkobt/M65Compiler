@@ -37,8 +37,8 @@ cc45.icallinfo = 1
 .global _socket, _bind, _connect, _send, _recv, _sendto, _recvfrom, _closesocket, _net_nonblock
 .global ___net_udp_in, ___net_udp_send
 .global ___net_sk, ___net_fail, ___net_ring, ___net_sock_alloc, ___net_sock_free, ___net_ephemeral
-.global ___net_valid, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
-.extern _errno, _net_poll, _far_malloc, _far_free, _memcpy, ___dma_copy_far
+.global ___net_rings, ___net_valid, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
+.extern _errno, _net_poll, _far_reserve, _memcpy, ___dma_copy_far
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting, _clock
 .extern ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 
@@ -116,9 +116,15 @@ __ns_port:  .res 2          ; a port and address (network order; in
 __ns_ip:    .res 4          ;   this order, as in a sockaddr_in)
 __ns_rec:   .res 8          ; a datagram's record
 __ns_t:     .res 4          ; a wait's start
-__ns_far:   .res 3          ; a far_ptr_t
 __ns_k:     .res 1
+__ni_s:     .res 1          ; __net_udp_in's: the socket, the data, the record
+__ni_data:  .res 2          ;   (its own: net_poll runs it while a socket call
+__ni_rec:   .res 8          ;   waits, its variables in use)
+__nu_len:   .res 2          ; __net_udp_send's: the UDP length, the destination
+__nu_dst:   .res 2          ;   (its own: the socket calls' are in use around it)
 __ns_f:     .res 1
+__ns_g:     .res 1
+__ns_kept:  .res 1          ; the rings' block kept (net_init)
 
 .segment "data"
 __ns_next:  .word 49152     ; the next ephemeral port (host order)
@@ -129,7 +135,8 @@ __ns_next:  .word 49152     ; the next ephemeral port (host order)
 
 ; errno A, -1 in A/X
 proc ___net_fail
-    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
     sta _errno
     ldz #0
     stz _errno+1
@@ -143,8 +150,8 @@ endproc
 ; (errno EBADF, A/X = -1)
 proc ___net_valid
     .zp_uses $10, $11
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda $11
     bne @bad
     ldx $10
@@ -279,101 +286,89 @@ proc __nr_copy
     jmp ___dma_copy_far
 endproc
 
-; a ring from the far heap (bank 4, else 5): its linear address in
-; __nr_base, C clear; C set when there is no room
+; socket X's ring in __nr_base: C clear its receive ring, C set its send
+; ring. All of them are in one block net_init keeps from the far heap
+; (__net_rings, far_reserve: $4D000-$4FFFF, the top of bank 4, clear of the
+; KERNAL's 80 x 50 screen at $40000 and the code overlays' store in bank 5):
+; socket s's receive ring at $4D000 + s * $C00, its send ring $600 after it
 proc ___net_sock_alloc
-    .zp_clobbers $10, $11, $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda #4
-@bank:
-    pha
-    sta $14
-    ldz #0
-    stz $15
-    lda #<__ns_far
-    sta $10
-    lda #>__ns_far
-    sta $11
-    lda #<NET_SOCK_BUF
-    sta $12
-    lda #>NET_SOCK_BUF
-    sta $13
-    jsr _far_malloc
-    pla
-    ldx __ns_far
-    bne @got
-    ldx __ns_far+1
-    bne @got
-    ldx __ns_far+2
-    bne @got
-    inc a
-    cmp #6
-    bcc @bank
-    sec
-    rts
-@got:
-    lda __ns_far+1          ; bank and offset to linear (banks 4-5)
-    sta ___nr_base
-    lda __ns_far+2
+    lda #0
+    bcc @which
+    lda #$06
+@which:
+    sta __ns_g              ; (the send ring's $600)
+    txa                     ; s * $0C
+    asl a
+    asl a
     sta ___nr_base+1
-    lda __ns_far
+    asl a
+    clc
+    adc ___nr_base+1
+    adc #$D0
+    adc __ns_g
+    sta ___nr_base+1
+    lda #0
+    sta ___nr_base
+    sta ___nr_base+3
+    lda #$04
     sta ___nr_base+2
-    ldz #0
-    stz ___nr_base+3
     clc
     rts
-    .func_flags zp_call
+    .func_flags zp_call, leaf
 endproc
 
-; the ring at linear __nr_base (if any) back to the far heap
-proc __ns_free_ring
-    .zp_clobbers $10, $11
+; net_init's: the rings' block kept from the far heap (once): C clear; C
+; set when the far heap has already given it out (net_init: ENOMEM)
+proc ___net_rings
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda ___nr_base
-    ora ___nr_base+1
-    ora ___nr_base+2
-    beq @none
-    lda ___nr_base+2
-    sta __ns_far
-    lda ___nr_base
-    sta __ns_far+1
-    lda ___nr_base+1
-    sta __ns_far+2
-    lda #<__ns_far
-    sta $10
-    lda #>__ns_far
-    sta $11
-    jmp _far_free
-@none:
-    rts
-endproc
-
-; the slot of socket X given back (its rings freed)
-proc ___net_sock_free
-    .zp_clobbers $10, $11
-    .reg_clobbers A, X, Y, Z
-    .flag_clobbers C, N, Z, V
-    stx __ns_k
-    ldy #F_BUF
-    jsr __ns_base
-    jsr __ns_free_ring
-    ldx __ns_k
-    ldy #F_TXBUF
-    jsr __ns_base
-    jsr __ns_free_ring
-    ldx __ns_k
+    lda __ns_kept
+    bne @ok
     ldz #0
-    stz ___net_sk+F_TYPE,x
+    stz $10                 ; $4D000 - $4FFFF
+    lda #$D0
+    sta $11
+    lda #$04
+    sta $12
+    stz $13
+    lda #$FF
+    sta $14
+    sta $15
+    lda #$04
+    sta $16
+    stz $17
+    jsr _far_reserve
+    cmp #0
+    beq @no
+    lda #1
+    sta __ns_kept
+@ok:
+    clc
+    rts
+@no:
+    sec
     rts
     .func_flags zp_call
+endproc
+
+; the slot of socket X given back (its rings stay where they are: net_init's
+; block, socket X's)
+proc ___net_sock_free
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta ___net_sk+F_TYPE,x
+    rts
+    .func_flags zp_call, leaf
 endproc
 
 ; __nr_base = the 4-byte field Y of socket X
 proc __ns_base
-    .reg_clobbers A, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     sty __ns_f
     txa
     clc
@@ -393,8 +388,8 @@ endproc
 ; C set when port $08/$09 (network order) is a socket's (not a listener's
 ; connection, not closed)
 proc __ns_port_used
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     ldx #NET_MAX_SOCKETS-1
 @sock:
     lda ___net_sk+F_TYPE,x
@@ -421,8 +416,8 @@ endproc
 
 ; a port from 49152 up not in use: in A/X (network order: A the high byte)
 proc ___net_ephemeral
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
 @try:
     lda __ns_next+1
     sta $08
@@ -440,13 +435,13 @@ proc ___net_ephemeral
     lda $08
     ldx $09
     rts
-    .func_flags zp_call, leaf
+    .func_flags zp_call
 endproc
 
 ; socket X's port, one from 49152 up if it has none
 proc __ns_own_port
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda ___net_sk+F_PORT,x
     ora ___net_sk+F_PORT+4,x
     bne @out
@@ -465,8 +460,8 @@ endproc
 ; the sockaddr_in at __ns_addr (__ns_alen bytes) into __ns_ip / __ns_port:
 ; C clear; C set (errno EINVAL, EAFNOSUPPORT; A/X -1)
 proc __ns_addr_of
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __ns_addr
     sta $08
     ora __ns_addr+1
@@ -511,8 +506,8 @@ endproc
 ; a sockaddr_in into $08 (address), $0A (its length pointer): AF_INET,
 ; __ns_port, __ns_ip; nothing when either is NULL or the length short
 proc ___net_fill_addr
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda $08
     ora $09
     beq @out
@@ -566,32 +561,32 @@ proc ___net_udp_in
     lda $14                 ; the data's length
     sec
     sbc #8
-    sta __ns_rec
+    sta __ni_rec
     lda $15
     sbc #0
-    sta __ns_rec+1
+    sta __ni_rec+1
     ldy #12                 ; the sender's address and port
     ldx #0
 @ip:
     lda ($10),y
-    sta __ns_rec+2,x
+    sta __ni_rec+2,x
     iny
     inx
     cpx #4
     bne @ip
     ldy #0
     lda ($12),y
-    sta __ns_rec+6
+    sta __ni_rec+6
     iny
     lda ($12),y
-    sta __ns_rec+7
+    sta __ni_rec+7
     lda $12                 ; the data
     clc
     adc #8
-    sta __ns_buf
+    sta __ni_data
     lda $13
     adc #0
-    sta __ns_buf+1
+    sta __ni_data+1
     ldy #2                  ; to port
     lda ($12),y
     sta $08
@@ -611,22 +606,22 @@ proc ___net_udp_in
     bne @next
     lda ___net_sk+F_CONNECTED,x
     beq @take
-    lda __ns_rec+2          ; connected: from its peer only
+    lda __ni_rec+2          ; connected: from its peer only
     cmp ___net_sk+F_PEER,x
     bne @next
-    lda __ns_rec+3
+    lda __ni_rec+3
     cmp ___net_sk+F_PEER+4,x
     bne @next
-    lda __ns_rec+4
+    lda __ni_rec+4
     cmp ___net_sk+F_PEER+8,x
     bne @next
-    lda __ns_rec+5
+    lda __ni_rec+5
     cmp ___net_sk+F_PEER+12,x
     bne @next
-    lda __ns_rec+6
+    lda __ni_rec+6
     cmp ___net_sk+F_PPORT,x
     bne @next
-    lda __ns_rec+7
+    lda __ni_rec+7
     cmp ___net_sk+F_PPORT+4,x
     bne @next
     bra @take
@@ -635,7 +630,7 @@ proc ___net_udp_in
     bpl @sock
     rts
 @take:
-    stx __ns_s
+    stx __ni_s
     lda ___net_sk+F_USED,x  ; room: used + 8 + n <= the ring's size
     clc
     adc #8
@@ -645,19 +640,19 @@ proc ___net_udp_in
     sta $09
     lda $08
     clc
-    adc __ns_rec
+    adc __ni_rec
     sta $08
     lda $09
-    adc __ns_rec+1
+    adc __ni_rec+1
     sta $09
     lda #<NET_SOCK_BUF
     cmp $08
     lda #>NET_SOCK_BUF
     sbc $09
     bcc @full
-    lda #<__ns_rec          ; the record
+    lda #<__ni_rec          ; the record
     sta ___nr_ptr
-    lda #>__ns_rec
+    lda #>__ni_rec
     sta ___nr_ptr+1
     lda #8
     sta ___nr_n
@@ -666,13 +661,13 @@ proc ___net_udp_in
     jsr __ns_rx_at
     clc
     jsr ___net_ring
-    lda __ns_buf            ; the data
+    lda __ni_data           ; the data
     sta ___nr_ptr
-    lda __ns_buf+1
+    lda __ni_data+1
     sta ___nr_ptr+1
-    lda __ns_rec
+    lda __ni_rec
     sta ___nr_n
-    lda __ns_rec+1
+    lda __ni_rec+1
     sta ___nr_n+1
     jsr __ns_rx_at
     lda ___nr_at
@@ -684,7 +679,7 @@ proc ___net_udp_in
 @put:
     clc
     jsr ___net_ring
-    ldx __ns_s              ; used += 8 + n
+    ldx __ni_s              ; used += 8 + n
     lda ___net_sk+F_USED,x
     clc
     adc #8
@@ -694,10 +689,10 @@ proc ___net_udp_in
     sta ___net_sk+F_USED+4,x
     lda ___net_sk+F_USED,x
     clc
-    adc __ns_rec
+    adc __ni_rec
     sta ___net_sk+F_USED,x
     lda ___net_sk+F_USED+4,x
-    adc __ns_rec+1
+    adc __ni_rec+1
     sta ___net_sk+F_USED+4,x
 @full:
     rts
@@ -706,9 +701,9 @@ endproc
 
 ; __nr_base = socket __ns_s's receive ring, __nr_at = head + used
 proc __ns_rx_at
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
-    ldx __ns_s
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __ni_s
     ldy #F_BUF
     jsr __ns_base
     lda ___net_sk+F_HEAD,x
@@ -738,31 +733,30 @@ proc ___net_udp_send
     clc
     adc #8
     sta ___net_tx+39
-    sta __ns_len
+    sta __nu_len
     lda $17
     adc #0
     sta ___net_tx+38
-    sta __ns_len+1
+    sta __nu_len+1
     ldz #0
     stz ___net_tx+40
     stz ___net_tx+41
     lda $10
-    sta __ns_addr
+    sta __nu_dst
     lda $11
-    sta __ns_addr+1
+    sta __nu_dst+1
     lda #<___net_cfg        ; the pseudo-header: our address, dst's, UDP, the length
     sta $10
     lda #>___net_cfg
     sta $11
     lda #4
     sta $12
-    ldz #0
     stz $13
-    lda __ns_len            ; (17 + length, up front)
+    lda __nu_len            ; (17 + length, up front)
     clc
     adc #17
     sta $14
-    lda __ns_len+1
+    lda __nu_len+1
     adc #0
     sta $15
     ldz #0
@@ -770,9 +764,9 @@ proc ___net_udp_send
     stz $17
     jsr ___net_csum_add
     stq $14
-    lda __ns_addr
+    lda __nu_dst
     sta $10
-    lda __ns_addr+1
+    lda __nu_dst+1
     sta $11
     lda #4
     sta $12
@@ -784,9 +778,9 @@ proc ___net_udp_send
     sta $10
     lda #>(___net_tx+34)
     sta $11
-    lda __ns_len
+    lda __nu_len
     sta $12
-    lda __ns_len+1
+    lda __nu_len+1
     sta $13
     jsr ___net_csum
     cmp #0                  ; (0 means no checksum: $FFFF)
@@ -798,15 +792,15 @@ proc ___net_udp_send
 @sum:
     stx ___net_tx+40
     sta ___net_tx+41
-    lda __ns_addr
+    lda __nu_dst
     sta $10
-    lda __ns_addr+1
+    lda __nu_dst+1
     sta $11
     lda #17
     sta $12
-    lda __ns_len
+    lda __nu_len
     sta $14
-    lda __ns_len+1
+    lda __nu_len+1
     sta $15
     jmp ___net_ip_send
     .func_flags zp_call
@@ -863,11 +857,8 @@ proc _socket
     jmp ___net_fail
 @slot:
     stx __ns_s
+    clc                     ; its receive ring
     jsr ___net_sock_alloc
-    bcc @ring
-    lda #ENOMEM
-    jmp ___net_fail
-@ring:
     ldx __ns_s
     ldy #0                  ; the slot cleared
 @clear:
@@ -939,8 +930,8 @@ endproc
 
 proc _net_nonblock
     .zp_uses $10, $11, $12, $13
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr ___net_valid
     bcs @out
     lda $12
@@ -1004,7 +995,8 @@ endproc
 
 ; __ns_addr / __ns_alen from $12 / $14
 proc __ns_args_addr
-    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
     lda $12
     sta __ns_addr
     lda $13
@@ -1057,8 +1049,8 @@ endproc
 
 ; socket X's peer = __ns_ip:__ns_port
 proc __ns_set_peer
-    .reg_clobbers A, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __ns_port
     sta ___net_sk+F_PPORT,x
     lda __ns_port+1
@@ -1081,8 +1073,8 @@ endproc
 
 ; __ns_ip:__ns_port = socket X's peer
 proc __ns_get_peer
-    .reg_clobbers A, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda ___net_sk+F_PPORT,x
     sta __ns_port
     lda ___net_sk+F_PPORT+4,x
@@ -1207,8 +1199,8 @@ endproc
 ; clear; else C set, A/X -1)
 proc __ns_args
     .zp_uses $10, $11, $12, $13, $14, $15
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr ___net_valid
     bcs @out
     stx __ns_s
@@ -1227,7 +1219,8 @@ endproc
 
 ; $10 = s, $12 = buf, $14 = len for a TCP call
 proc __ns_tcp_args
-    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
     lda __ns_s
     sta $10
     ldz #0
@@ -1470,8 +1463,8 @@ endproc
 
 ; from / fromlen (__ns_addr / __ns_alen as pointers) filled
 proc __ns_from
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda __ns_addr
     sta $08
     lda __ns_addr+1
