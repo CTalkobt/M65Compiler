@@ -393,6 +393,16 @@ test_text "fonts" "$EXAMPLES/c/fonts/fontscheck.prg" "FONTS CHECK OK, 000050 FRA
 
 }
 
+unit_33() {   # tgi_images
+build_example "$EXAMPLES/c/tgi_images"
+# the test build: 200 frames of the bouncing ball (save-under), then the
+# ball taken away and the backdrop compared, a stamp read back; a report on
+# the text screen
+make -C "$EXAMPLES/c/tgi_images" check >/dev/null 2>&1
+test_text "tgi_images" "$EXAMPLES/c/tgi_images/imgcheck.prg" "TGI IMAGES CHECK OK, 200 FRAMES" 20
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

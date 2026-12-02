@@ -179,6 +179,42 @@ unsigned char tgi_toggle_case(void);
  * copies right; off the screen 0 is read and nothing written) */
 void tgi_copyrect(int x1, int y1, int x2, int y2, int dx, int dy);
 
+/* Images (a cc45 extension after BGI's getimage / putimage / imagesize;
+ * lib/stdlib_asm/tgi_image.s45, linked only by a program that uses them;
+ * #756). An image is w x h pixels at a 28-bit address (bank 0, 4/5, attic
+ * RAM...) in vertical stripes, the DMA's and the draw page's own layout:
+ *   bpp 8: pixel (x, y) at data + x * h + y
+ *   bpp 4: pixels (2k, y) and (2k + 1, y) the low and high nibble of data + k * h + y
+ * tgi_imagesize gives the bytes of the rectangle's image on the installed
+ * screen (bpp 4 on the 640x200 nibble-colour drivers, else 8);
+ * tgi_getimage copies the rectangle there and fills *img (no transparent
+ * colour; what is off the screen reads as 0). tgi_putimage draws an image
+ * with its top left pixel at (x, y), clipped to the screen: TGI_PUT_COPY
+ * every pixel, TGI_PUT_MASK all but those of img->transparent (0-255;
+ * TGI_TRANSPARENT: none). On the 320x200 full-colour drivers an 8 bpp
+ * image is a DMA job a column (TGI_PUT_MASK the DMA's transparency); on
+ * the 640x200 ones a 4 bpp image at an even x with TGI_PUT_COPY a job a
+ * column of byte pairs; anything else (the generic drivers, a transparent
+ * colour on 640x200, an image of the other bpp) a pixel at a time.
+ * tgi_putimage_scaled steps the source by sx across and sy down (8.8:
+ * $100 one to one, $80 twice the size, $200 half; the DMA's fractional
+ * source step), on the full-colour drivers with an 8 bpp image only
+ * (else TGI_ERR_INV_FUNC; a step of 0 TGI_ERR_INV_ARG). */
+typedef struct {
+    unsigned int  w, h;                 /* pixels */
+    unsigned char bpp;                  /* 8 or 4 */
+    signed int    transparent;          /* TGI_PUT_MASK's colour not drawn, or TGI_TRANSPARENT */
+    unsigned long data;                 /* the pixels' address */
+} tgi_image_t;
+#define TGI_PUT_COPY  0
+#define TGI_PUT_MASK  1
+__fastcall__ unsigned int tgi_imagesize(signed int x1, signed int y1, signed int x2, signed int y2);
+__fastcall__ void tgi_getimage(signed int x1, signed int y1, signed int x2, signed int y2,
+                               unsigned long buf, tgi_image_t *img);
+__fastcall__ void tgi_putimage(signed int x, signed int y, const tgi_image_t *img, unsigned char op);
+__fastcall__ void tgi_putimage_scaled(signed int x, signed int y, const tgi_image_t *img,
+                                      unsigned int sx, unsigned int sy, unsigned char op);
+
 /* A vector font definition (cc45 needs the struct complete for pointers) */
 typedef struct tgi_vectorfont tgi_vectorfont;
 #include <tgi/tgi-vectorfont.h>

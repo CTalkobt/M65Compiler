@@ -55,6 +55,7 @@ EXAMPLES = {
     "tgi_demo_640": "examples/c/tgi_demo/tgi_demo640.prg",
     "tgi_patterns": "examples/c/tgi_demo/tgi_patterns.prg",
     "tgi_patterns_640": "examples/c/tgi_demo/tgi_patterns640.prg",
+    "tgi_images": "examples/c/tgi_images/tgi_images.prg",
     "map_decode": "examples/c/map_decode/map_decode.prg",
     "tunes": "examples/c/tunes/tunes.prg",
     "drums": "examples/c/drums/drums.prg",

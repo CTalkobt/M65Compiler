@@ -276,6 +276,26 @@ frames each, then reports on the text screen; `tgi_demo640.prg` is the
 
 ![tgi_demo's fill patterns at 640x200](images/tgi_patterns_640.png)
 
+### tgi_images
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/tgi_images) —
+`<tgi.h>`'s images (a cc45 extension, after BGI's `getimage` / `putimage`;
+#756). An image is a rectangle of pixels in vertical stripes, pixel (x, y)
+of a w x h image at `data + x * h + y`: the layout of the draw page's own
+pixel columns, so `tgi_putimage` copies each column with one DMA job. The
+example makes a ball in that layout directly (a C array, colour 0 its
+transparent background), stamps it over a striped backdrop with
+`TGI_PUT_MASK` (the DMA's transparency keeps the stripes around it), then
+at twice, 3/2 and half its size, 4 times as wide and stretched tall with
+`tgi_putimage_scaled`, and bounces one across the bottom: each frame what
+it covered goes back (`tgi_putimage` of what `tgi_getimage` saved), then
+the backdrop under its new place is saved and the ball drawn. A key quits.
+`make check` builds a test that runs 200 frames, takes the ball away and
+checks the backdrop came back as it was and a stamped ball is the image,
+then reports on the text screen.
+
+![tgi_images](images/tgi_images.png)
+
 ### map_decode
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
