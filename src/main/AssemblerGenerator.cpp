@@ -25,7 +25,10 @@ static void forgetUnmodelledEffects(MachineState& ms, const std::string& mnemoni
             ms.invalidateReg(REG_A); ms.invalidateReg(REG_X);
             ms.invalidateReg(REG_Y); ms.invalidateReg(REG_Z);
         }
-        if (M != "STQ") ms.flags.invalidate();
+        if (M == "STQ") {   // (its NEG NEG prefix sets N and Z from A, C and V kept, #865)
+            ms.flags.n = ms.flags.z = FlagState::F_UNKNOWN;
+            ms.flags.nzSourceReg = -1;
+        } else ms.flags.invalidate();
         if (!regMode && (M == "STQ" || M == "ASLQ" || M == "LSRQ" || M == "ROLQ" || M == "RORQ" ||
                          M == "ASRQ" || M == "INQ" || M == "DEQ" || M == "INCQ" || M == "DECQ"))
             ms.invalidateAllMem();

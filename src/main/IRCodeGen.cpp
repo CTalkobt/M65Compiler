@@ -3991,8 +3991,9 @@ std::string IRCodeGen::pruneDeadFlagRestores(const std::string& text) {
     static const std::set<std::string> sets = {
         "lda", "ldx", "ldy", "ldz", "cmp", "cpx", "cpy", "cpz", "adc", "sbc", "and", "ora", "eor", "inc", "dec",
         "inx", "dex", "iny", "dey", "inz", "dez", "asl", "lsr", "rol", "ror", "tax", "tay", "txa", "tya", "taz",
-        "tza", "tsx", "pla", "plx", "ply", "plz", "bit", "neg", "asr", "ldq"};
-    static const std::set<std::string> leaves = {"sta", "stx", "sty", "stz", "stq", "clc", "sec", "cld", "nop", "pha",
+        "tza", "tsx", "pla", "plx", "ply", "plz", "bit", "neg", "asr", "ldq",
+        "stq"};   // (its NEG NEG prefix sets N and Z from A on the 45GS02, #865)
+    static const std::set<std::string> leaves = {"sta", "stx", "sty", "stz", "clc", "sec", "cld", "nop", "pha",
                                                   "phx", "phy", "phz"};
     auto parse = [](const std::string& l, std::string& mn) {
         size_t q = l.find_first_not_of(" \t");

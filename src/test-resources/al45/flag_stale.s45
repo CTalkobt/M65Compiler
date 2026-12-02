@@ -13,6 +13,9 @@ start:
     cpx #3              ; EXPECT mega65-flag-stale
     jsr helper          ; (a call leaves its own flags)
     bne is5
+    cmpq $26
+    stq $2a             ; (#865: its NEG NEG prefix sets N and Z from A)
+    beq is5             ; EXPECT mega65-flag-stale
 ; used as they should be
     lda $20
     cmp #5
@@ -26,6 +29,11 @@ start:
     cpy #4
     sta $24             ; (a store sets no flag)
     bne less
+    cmpq $26
+    php                 ; (the 32-bit result's flags kept across stq)
+    stq $2a
+    plp
+    beq is5
     cmp #1              ; (returned to the caller)
     rts
 is5:

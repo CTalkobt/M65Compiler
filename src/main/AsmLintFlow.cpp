@@ -89,7 +89,8 @@ bool effects(const std::string& m, AM mode, Fx& f) {
     if (m == "lda" || m == "ldx" || m == "ldy" || m == "ldz") { wr(regOf(m[2]) | NZ); if (mode != AM::IMMEDIATE) mem(true, false); return true; }
     if (m == "ldq") { wr(REGS | NZ); mem(true, false, 4); return true; }
     if (m == "sta" || m == "stx" || m == "sty" || m == "stz") { f.rd |= regOf(m[2]); mem(false, true); return true; }
-    if (m == "stq") { f.rd |= REGS; mem(false, true, 4); return true; }
+    // (the NEG NEG prefix sets N and Z from A on the 45GS02, #865)
+    if (m == "stq") { f.rd |= REGS; wr(NZ); mem(false, true, 4); return true; }
     if (m.size() == 3 && m[0] == 't' && regOf(m[1]) && regOf(m[2])) { f.rd |= regOf(m[1]); wr(regOf(m[2]) | NZ); return true; }
     if (m == "tsx") { wr(X | NZ); return true; }
     if (m == "tsy") { wr(Y | NZ); return true; }
