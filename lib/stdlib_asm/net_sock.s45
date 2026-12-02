@@ -1,0 +1,1484 @@
+; net_sock.s45 — <net.h>'s sockets and UDP (#855; was stdlib/net_sock.c)
+;
+;   signed int socket(signed int domain, signed int type, signed int protocol)   $10, $12, $14
+;   signed int bind(signed int s, const struct sockaddr *addr, socklen_t len)      $10, $12, $14
+;   signed int connect(signed int s, const struct sockaddr *addr, socklen_t len)   $10, $12, $14
+;   signed int send(signed int s, const void *buf, unsigned int len, signed int flags)
+;   signed int recv(signed int s, void *buf, unsigned int len, signed int flags)   $10, $12, $14, $16
+;   signed int sendto(s, buf, len, flags, const struct sockaddr *to, socklen_t tolen)
+;   signed int recvfrom(s, buf, len, flags, struct sockaddr *from, socklen_t *fromlen)
+;       $10, $12, $14, $16, $18, $1A
+;   signed int closesocket(signed int s)                  $10
+;   signed int net_nonblock(signed int s, signed int on)  $10, $12
+;   void __net_udp_in(ip, udp, len)                       $10, $12, $14 (the core's)
+;   signed char __net_udp_send(const unsigned char *dst, unsigned int sport,
+;       unsigned int dport, unsigned int len)             $10, $12, $14, $16: the
+;       datagram of len bytes at __net_tx + 42 sent from port sport to
+;       dst:dport (ports in network order): as __net_ip_send
+;
+; A socket: its type (UDP, or TCP: net_tcp.s45), its port (bound, or one
+; from 49152 up when it first sends), a peer (connect), non-blocking or not,
+; and NET_SOCK_BUF bytes of the far heap (banks 4-5) for what it receives.
+; UDP keeps datagrams there as records of 8 bytes (the data's length, the
+; sender's address and port, as they came) and the data, one after another
+; around the buffer (DMA copies, in two parts where one wraps); a datagram
+; that does not fit is dropped, as a network may drop one. A TCP socket's
+; calls go to net_tcp.s45's __net_tcp_*, weak (EPROTONOSUPPORT) in
+; net_weak.s45: naming SOCK_STREAM links them.
+;
+; The table, __net_sk (shared with net_tcp.s45): byte b of field F of
+; socket s at __net_sk + F + 4 * b + s, so that a field is lda __net_sk+F,x.
+; The ZP convention in either library (__fastcall__ in the headers).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _socket, _bind, _connect, _send, _recv, _sendto, _recvfrom, _closesocket, _net_nonblock
+.global ___net_udp_in, ___net_udp_send
+.global ___net_sk, ___net_fail, ___net_ring, ___net_sock_alloc, ___net_sock_free, ___net_ephemeral
+.global ___net_valid, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
+.extern _errno, _net_poll, _far_malloc, _far_free, _memcpy, ___dma_copy_far
+.extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting, _clock
+.extern ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
+
+NET_MAX_SOCKETS = 4
+NET_SOCK_BUF = 1536
+UDP_MAX = 1472
+
+EINVAL = 3
+EAGAIN = 10
+ETIMEDOUT = 11
+EADDRINUSE = 13
+EMFILE = 14
+EBADF = 15
+EMSGSIZE = 16
+ENOTCONN = 17
+EPROTONOSUPPORT = 18
+EAFNOSUPPORT = 19
+EDESTADDRREQ = 20
+EISCONN = 24
+ENOMEM = 2
+
+S_FREE = 0
+S_UDP = 1
+S_TCP = 2
+T_CLOSED = 0
+
+; the table's fields (keep in step with net_tcp.s45)
+F_TYPE = 0
+F_NONBLOCK = 4
+F_CONNECTED = 8
+F_STATE = 12
+F_ERR = 16
+F_RXFIN = 20
+F_CLOSED = 24
+F_PARENT = 28               ; $FF: none (a listener's connection not accepted: its listener)
+F_BACKLOG = 32
+F_ACCEPTED = 36
+F_RETRIES = 40
+F_FINQ = 44
+F_FINSENT = 48
+F_RESEND = 52
+F_PORT = 56                 ; 2 bytes (network order, as in memory; 0 not bound)
+F_PPORT = 64
+F_HEAD = 72                 ; the receive ring's oldest byte, the bytes in it
+F_USED = 80
+F_TXHEAD = 88               ; the send ring's (its data from SND.UNA on)
+F_TXUSED = 96
+F_SNDWND = 104
+F_MSS = 112
+F_ADVWND = 120
+F_RTO = 128
+F_TIMER = 136               ; 3 bytes (clock())
+F_PEER = 148                ; 4 bytes (network order)
+F_BUF = 164                 ; the receive ring's linear address
+F_TXBUF = 180               ; the send ring's
+F_UNA = 196                 ; SND.UNA (the initial sequence number until the SYN is ACKed)
+F_NXT = 212                 ; SND.NXT
+F_RCV = 228                 ; RCV.NXT
+SK_SIZE = 244
+
+.segment "bss"
+___net_sk:  .res SK_SIZE
+___nr_base: .res 4          ; __net_ring's: the ring,
+___nr_at:   .res 2          ;   the offset (any multiple of the ring's size over),
+___nr_ptr:  .res 2          ;   the bank-0 buffer,
+___nr_n:    .res 2          ;   the bytes
+__nr_first: .res 2
+__ns_s:     .res 1          ; the socket
+__ns_buf:   .res 2          ; a call's buffer, length, address
+__ns_len:   .res 2
+__ns_addr:  .res 2
+__ns_alen:  .res 2
+___net_pa:                  ; (net_tcp.s45's accept: the address it fills)
+__ns_port:  .res 2          ; a port and address (network order; in
+__ns_ip:    .res 4          ;   this order, as in a sockaddr_in)
+__ns_rec:   .res 8          ; a datagram's record
+__ns_t:     .res 4          ; a wait's start
+__ns_far:   .res 3          ; a far_ptr_t
+__ns_k:     .res 1
+__ns_f:     .res 1
+
+.segment "data"
+__ns_next:  .word 49152     ; the next ephemeral port (host order)
+
+.segment "code"
+
+; ---- helpers (net_tcp.s45's too) ---------------------------------------------
+
+; errno A, -1 in A/X
+proc ___net_fail
+    .reg_clobbers A, X
+    sta _errno
+    ldz #0
+    stz _errno+1
+    lda #$FF
+    tax
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; s ($10/$11) a socket in use and not closed: C clear, X = s; else C set
+; (errno EBADF, A/X = -1)
+proc ___net_valid
+    .zp_uses $10, $11
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    lda $11
+    bne @bad
+    ldx $10
+    cpx #NET_MAX_SOCKETS
+    bcs @bad
+    lda ___net_sk+F_TYPE,x
+    beq @bad
+    lda ___net_sk+F_CLOSED,x
+    bne @bad
+    clc
+    rts
+@bad:
+    lda #EBADF
+    jsr ___net_fail
+    sec
+    rts
+    .func_flags zp_call
+endproc
+
+; a DMA copy between the ring at __nr_base and the bank-0 buffer __nr_ptr:
+; __nr_n bytes at offset __nr_at (wrapping), C clear into the ring, C set
+; out of it
+proc ___net_ring
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    php
+@mod:
+    lda ___nr_at            ; at %= NET_SOCK_BUF
+    cmp #<NET_SOCK_BUF
+    lda ___nr_at+1
+    sbc #>NET_SOCK_BUF
+    bcc @in_ring
+    sta ___nr_at+1
+    lda ___nr_at
+    sbc #<NET_SOCK_BUF
+    sta ___nr_at
+    bra @mod
+@in_ring:
+    lda #<NET_SOCK_BUF      ; the first part: min(size - at, n)
+    sec
+    sbc ___nr_at
+    sta __nr_first
+    lda #>NET_SOCK_BUF
+    sbc ___nr_at+1
+    sta __nr_first+1
+    lda ___nr_n
+    cmp __nr_first
+    lda ___nr_n+1
+    sbc __nr_first+1
+    bcs @split
+    lda ___nr_n
+    sta __nr_first
+    lda ___nr_n+1
+    sta __nr_first+1
+@split:
+    lda __nr_first
+    ora __nr_first+1
+    beq @second
+    plp
+    php
+    jsr __nr_copy
+@second:
+    lda ___nr_n             ; the rest at the ring's start
+    sec
+    sbc __nr_first
+    sta ___nr_n
+    lda ___nr_n+1
+    sbc __nr_first+1
+    sta ___nr_n+1
+    ora ___nr_n
+    beq @done
+    lda ___nr_ptr
+    clc
+    adc __nr_first
+    sta ___nr_ptr
+    lda ___nr_ptr+1
+    adc __nr_first+1
+    sta ___nr_ptr+1
+    ldz #0
+    stz ___nr_at
+    stz ___nr_at+1
+    lda ___nr_n
+    sta __nr_first
+    lda ___nr_n+1
+    sta __nr_first+1
+    plp
+    php
+    jsr __nr_copy
+@done:
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; __nr_first bytes between ring + at and __nr_ptr: C clear in, C set out
+proc __nr_copy
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #$10                ; C clear: the ring is the destination ($10)
+    bcc @ring
+    ldx #$14
+@ring:
+    lda ___nr_base
+    clc
+    adc ___nr_at
+    sta $00,x
+    lda ___nr_base+1
+    adc ___nr_at+1
+    sta $01,x
+    lda ___nr_base+2
+    adc #0
+    sta $02,x
+    lda ___nr_base+3
+    adc #0
+    sta $03,x
+    txa                     ; the buffer: the other one
+    eor #$04
+    tax
+    lda ___nr_ptr
+    sta $00,x
+    lda ___nr_ptr+1
+    sta $01,x
+    ldz #0
+    stz $02,x
+    stz $03,x
+    lda __nr_first
+    sta $18
+    lda __nr_first+1
+    sta $19
+    jmp ___dma_copy_far
+endproc
+
+; a ring from the far heap (bank 4, else 5): its linear address in
+; __nr_base, C clear; C set when there is no room
+proc ___net_sock_alloc
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #4
+@bank:
+    pha
+    sta $14
+    ldz #0
+    stz $15
+    lda #<__ns_far
+    sta $10
+    lda #>__ns_far
+    sta $11
+    lda #<NET_SOCK_BUF
+    sta $12
+    lda #>NET_SOCK_BUF
+    sta $13
+    jsr _far_malloc
+    pla
+    ldx __ns_far
+    bne @got
+    ldx __ns_far+1
+    bne @got
+    ldx __ns_far+2
+    bne @got
+    inc a
+    cmp #6
+    bcc @bank
+    sec
+    rts
+@got:
+    lda __ns_far+1          ; bank and offset to linear (banks 4-5)
+    sta ___nr_base
+    lda __ns_far+2
+    sta ___nr_base+1
+    lda __ns_far
+    sta ___nr_base+2
+    ldz #0
+    stz ___nr_base+3
+    clc
+    rts
+    .func_flags zp_call
+endproc
+
+; the ring at linear __nr_base (if any) back to the far heap
+proc __ns_free_ring
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___nr_base
+    ora ___nr_base+1
+    ora ___nr_base+2
+    beq @none
+    lda ___nr_base+2
+    sta __ns_far
+    lda ___nr_base
+    sta __ns_far+1
+    lda ___nr_base+1
+    sta __ns_far+2
+    lda #<__ns_far
+    sta $10
+    lda #>__ns_far
+    sta $11
+    jmp _far_free
+@none:
+    rts
+endproc
+
+; the slot of socket X given back (its rings freed)
+proc ___net_sock_free
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    stx __ns_k
+    ldy #F_BUF
+    jsr __ns_base
+    jsr __ns_free_ring
+    ldx __ns_k
+    ldy #F_TXBUF
+    jsr __ns_base
+    jsr __ns_free_ring
+    ldx __ns_k
+    ldz #0
+    stz ___net_sk+F_TYPE,x
+    rts
+    .func_flags zp_call
+endproc
+
+; __nr_base = the 4-byte field Y of socket X
+proc __ns_base
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z
+    sty __ns_f
+    txa
+    clc
+    adc __ns_f
+    tay
+    lda ___net_sk,y
+    sta ___nr_base
+    lda ___net_sk+4,y
+    sta ___nr_base+1
+    lda ___net_sk+8,y
+    sta ___nr_base+2
+    lda ___net_sk+12,y
+    sta ___nr_base+3
+    rts
+endproc
+
+; C set when port $08/$09 (network order) is a socket's (not a listener's
+; connection, not closed)
+proc __ns_port_used
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    ldx #NET_MAX_SOCKETS-1
+@sock:
+    lda ___net_sk+F_TYPE,x
+    beq @next
+    lda ___net_sk+F_PARENT,x
+    cmp #$FF
+    bne @next
+    lda ___net_sk+F_CLOSED,x
+    bne @next
+    lda ___net_sk+F_PORT,x
+    cmp $08
+    bne @next
+    lda ___net_sk+F_PORT+4,x
+    cmp $09
+    bne @next
+    sec
+    rts
+@next:
+    dex
+    bpl @sock
+    clc
+    rts
+endproc
+
+; a port from 49152 up not in use: in A/X (network order: A the high byte)
+proc ___net_ephemeral
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+@try:
+    lda __ns_next+1
+    sta $08
+    lda __ns_next
+    sta $09
+    inc __ns_next
+    bne @check
+    inc __ns_next+1
+    bne @check
+    lda #>49152
+    sta __ns_next+1
+@check:
+    jsr __ns_port_used
+    bcs @try
+    lda $08
+    ldx $09
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; socket X's port, one from 49152 up if it has none
+proc __ns_own_port
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    lda ___net_sk+F_PORT,x
+    ora ___net_sk+F_PORT+4,x
+    bne @out
+    phx
+    jsr ___net_ephemeral
+    ply
+    sta ___net_sk+F_PORT,y
+    txa
+    sta ___net_sk+F_PORT+4,y
+    tya
+    tax
+@out:
+    rts
+endproc
+
+; the sockaddr_in at __ns_addr (__ns_alen bytes) into __ns_ip / __ns_port:
+; C clear; C set (errno EINVAL, EAFNOSUPPORT; A/X -1)
+proc __ns_addr_of
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    lda __ns_addr
+    sta $08
+    ora __ns_addr+1
+    beq @inval
+    lda __ns_addr+1
+    sta $09
+    lda __ns_alen+1
+    bne @long
+    lda __ns_alen
+    cmp #16
+    bcc @inval
+@long:
+    ldy #1
+    lda ($08),y
+    bne @family
+    dey
+    lda ($08),y
+    cmp #2
+    bne @family
+    ldy #2
+    ldx #0
+@copy:
+    lda ($08),y
+    sta __ns_port,x         ; (the port, then the address)
+    iny
+    inx
+    cpx #6
+    bne @copy
+    clc
+    rts
+@inval:
+    lda #EINVAL
+    bra @fail
+@family:
+    lda #EAFNOSUPPORT
+@fail:
+    jsr ___net_fail
+    sec
+    rts
+endproc
+
+; a sockaddr_in into $08 (address), $0A (its length pointer): AF_INET,
+; __ns_port, __ns_ip; nothing when either is NULL or the length short
+proc ___net_fill_addr
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    lda $08
+    ora $09
+    beq @out
+    lda $0A
+    ora $0B
+    beq @out
+    ldy #1
+    lda ($0A),y
+    bne @fits
+    dey
+    lda ($0A),y
+    cmp #16
+    bcc @out
+@fits:
+    ldy #15
+    lda #0
+@zero:
+    sta ($08),y
+    dey
+    bpl @zero
+    iny
+    lda #2                  ; AF_INET
+    sta ($08),y
+    ldy #2
+    ldx #0
+@copy:
+    lda __ns_port,x
+    sta ($08),y
+    iny
+    inx
+    cpx #6
+    bne @copy
+    ldy #0
+    lda #16
+    sta ($0A),y
+    tya
+    iny
+    sta ($0A),y
+@out:
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; ---- UDP ---------------------------------------------------------------------
+
+proc ___net_udp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $14                 ; the data's length
+    sec
+    sbc #8
+    sta __ns_rec
+    lda $15
+    sbc #0
+    sta __ns_rec+1
+    ldy #12                 ; the sender's address and port
+    ldx #0
+@ip:
+    lda ($10),y
+    sta __ns_rec+2,x
+    iny
+    inx
+    cpx #4
+    bne @ip
+    ldy #0
+    lda ($12),y
+    sta __ns_rec+6
+    iny
+    lda ($12),y
+    sta __ns_rec+7
+    lda $12                 ; the data
+    clc
+    adc #8
+    sta __ns_buf
+    lda $13
+    adc #0
+    sta __ns_buf+1
+    ldy #2                  ; to port
+    lda ($12),y
+    sta $08
+    iny
+    lda ($12),y
+    sta $09
+    ldx #NET_MAX_SOCKETS-1
+@sock:
+    lda ___net_sk+F_TYPE,x
+    cmp #S_UDP
+    bne @next
+    lda ___net_sk+F_PORT,x
+    cmp $08
+    bne @next
+    lda ___net_sk+F_PORT+4,x
+    cmp $09
+    bne @next
+    lda ___net_sk+F_CONNECTED,x
+    beq @take
+    lda __ns_rec+2          ; connected: from its peer only
+    cmp ___net_sk+F_PEER,x
+    bne @next
+    lda __ns_rec+3
+    cmp ___net_sk+F_PEER+4,x
+    bne @next
+    lda __ns_rec+4
+    cmp ___net_sk+F_PEER+8,x
+    bne @next
+    lda __ns_rec+5
+    cmp ___net_sk+F_PEER+12,x
+    bne @next
+    lda __ns_rec+6
+    cmp ___net_sk+F_PPORT,x
+    bne @next
+    lda __ns_rec+7
+    cmp ___net_sk+F_PPORT+4,x
+    bne @next
+    bra @take
+@next:
+    dex
+    bpl @sock
+    rts
+@take:
+    stx __ns_s
+    lda ___net_sk+F_USED,x  ; room: used + 8 + n <= the ring's size
+    clc
+    adc #8
+    sta $08
+    lda ___net_sk+F_USED+4,x
+    adc #0
+    sta $09
+    lda $08
+    clc
+    adc __ns_rec
+    sta $08
+    lda $09
+    adc __ns_rec+1
+    sta $09
+    lda #<NET_SOCK_BUF
+    cmp $08
+    lda #>NET_SOCK_BUF
+    sbc $09
+    bcc @full
+    lda #<__ns_rec          ; the record
+    sta ___nr_ptr
+    lda #>__ns_rec
+    sta ___nr_ptr+1
+    lda #8
+    sta ___nr_n
+    ldz #0
+    stz ___nr_n+1
+    jsr __ns_rx_at
+    clc
+    jsr ___net_ring
+    lda __ns_buf            ; the data
+    sta ___nr_ptr
+    lda __ns_buf+1
+    sta ___nr_ptr+1
+    lda __ns_rec
+    sta ___nr_n
+    lda __ns_rec+1
+    sta ___nr_n+1
+    jsr __ns_rx_at
+    lda ___nr_at
+    clc
+    adc #8
+    sta ___nr_at
+    bcc @put
+    inc ___nr_at+1
+@put:
+    clc
+    jsr ___net_ring
+    ldx __ns_s              ; used += 8 + n
+    lda ___net_sk+F_USED,x
+    clc
+    adc #8
+    sta ___net_sk+F_USED,x
+    lda ___net_sk+F_USED+4,x
+    adc #0
+    sta ___net_sk+F_USED+4,x
+    lda ___net_sk+F_USED,x
+    clc
+    adc __ns_rec
+    sta ___net_sk+F_USED,x
+    lda ___net_sk+F_USED+4,x
+    adc __ns_rec+1
+    sta ___net_sk+F_USED+4,x
+@full:
+    rts
+    .func_flags zp_call
+endproc
+
+; __nr_base = socket __ns_s's receive ring, __nr_at = head + used
+proc __ns_rx_at
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    ldx __ns_s
+    ldy #F_BUF
+    jsr __ns_base
+    lda ___net_sk+F_HEAD,x
+    clc
+    adc ___net_sk+F_USED,x
+    sta ___nr_at
+    lda ___net_sk+F_HEAD+4,x
+    adc ___net_sk+F_USED+4,x
+    sta ___nr_at+1
+    rts
+endproc
+
+proc ___net_udp_send
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $12                 ; the header: ports, length, no checksum yet
+    sta ___net_tx+34
+    lda $13
+    sta ___net_tx+35
+    lda $14
+    sta ___net_tx+36
+    lda $15
+    sta ___net_tx+37
+    lda $16
+    clc
+    adc #8
+    sta ___net_tx+39
+    sta __ns_len
+    lda $17
+    adc #0
+    sta ___net_tx+38
+    sta __ns_len+1
+    ldz #0
+    stz ___net_tx+40
+    stz ___net_tx+41
+    lda $10
+    sta __ns_addr
+    lda $11
+    sta __ns_addr+1
+    lda #<___net_cfg        ; the pseudo-header: our address, dst's, UDP, the length
+    sta $10
+    lda #>___net_cfg
+    sta $11
+    lda #4
+    sta $12
+    ldz #0
+    stz $13
+    lda __ns_len            ; (17 + length, up front)
+    clc
+    adc #17
+    sta $14
+    lda __ns_len+1
+    adc #0
+    sta $15
+    ldz #0
+    stz $16
+    stz $17
+    jsr ___net_csum_add
+    stq $14
+    lda __ns_addr
+    sta $10
+    lda __ns_addr+1
+    sta $11
+    lda #4
+    sta $12
+    ldz #0
+    stz $13
+    jsr ___net_csum_add
+    stq $14
+    lda #<(___net_tx+34)
+    sta $10
+    lda #>(___net_tx+34)
+    sta $11
+    lda __ns_len
+    sta $12
+    lda __ns_len+1
+    sta $13
+    jsr ___net_csum
+    cmp #0                  ; (0 means no checksum: $FFFF)
+    bne @sum
+    cpx #0
+    bne @sum
+    lda #$FF
+    tax
+@sum:
+    stx ___net_tx+40
+    sta ___net_tx+41
+    lda __ns_addr
+    sta $10
+    lda __ns_addr+1
+    sta $11
+    lda #17
+    sta $12
+    lda __ns_len
+    sta $14
+    lda __ns_len+1
+    sta $15
+    jmp ___net_ip_send
+    .func_flags zp_call
+endproc
+
+; ---- sockets -------------------------------------------------------------------
+
+proc _socket
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $11                 ; AF_INET
+    bne @family
+    lda $10
+    cmp #2
+    bne @family
+    lda $13
+    bne @proto
+    lda $12
+    cmp #2                  ; SOCK_DGRAM: protocol 0 or UDP
+    bne @stream
+    lda #17
+    bra @protocol
+@stream:
+    cmp #1                  ; SOCK_STREAM: 0 or TCP
+    bne @proto
+    lda #6
+@protocol:
+    sta __ns_k
+    lda $15
+    bne @proto
+    lda $14
+    beq @type_ok
+    cmp __ns_k
+    beq @type_ok
+@proto:
+    lda #EPROTONOSUPPORT
+    jmp ___net_fail
+@family:
+    lda #EAFNOSUPPORT
+    jmp ___net_fail
+@type_ok:
+    lda $12
+    sta __ns_buf            ; (the type)
+    ldx #0
+@free:
+    lda ___net_sk+F_TYPE,x
+    beq @slot
+    inx
+    cpx #NET_MAX_SOCKETS
+    bcc @free
+    lda #EMFILE
+    jmp ___net_fail
+@slot:
+    stx __ns_s
+    jsr ___net_sock_alloc
+    bcc @ring
+    lda #ENOMEM
+    jmp ___net_fail
+@ring:
+    ldx __ns_s
+    ldy #0                  ; the slot cleared
+@clear:
+    lda #0
+    sta ___net_sk,x
+    inx
+    inx
+    inx
+    inx
+    iny
+    cpy #SK_SIZE/4
+    bne @clear
+    ldx __ns_s
+    lda #$FF
+    sta ___net_sk+F_PARENT,x
+    lda ___nr_base
+    sta ___net_sk+F_BUF,x
+    lda ___nr_base+1
+    sta ___net_sk+F_BUF+4,x
+    lda ___nr_base+2
+    sta ___net_sk+F_BUF+8,x
+    lda ___nr_base+3
+    sta ___net_sk+F_BUF+12,x
+    lda __ns_buf
+    cmp #2
+    bne @tcp
+    lda #S_UDP
+    sta ___net_sk+F_TYPE,x
+    bra @ok
+@tcp:
+    lda #S_TCP
+    sta ___net_sk+F_TYPE,x
+    stx $10
+    ldz #0
+    stz $11
+    jsr ___net_tcp_open     ; its send ring (none without net_tcp.s45)
+    tax
+    bne @ok
+    ldx __ns_s
+    jsr ___net_sock_free
+    lda #EPROTONOSUPPORT
+    jmp ___net_fail
+@ok:
+    lda __ns_s
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+proc _closesocket
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr ___net_valid
+    bcs @out
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @udp
+    jmp ___net_tcp_close
+@udp:
+    jsr ___net_sock_free
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+proc _net_nonblock
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    jsr ___net_valid
+    bcs @out
+    lda $12
+    ora $13
+    beq @set
+    lda #1
+@set:
+    sta ___net_sk+F_NONBLOCK,x
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+proc _bind
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr ___net_valid
+    bcs @out
+    stx __ns_s
+    jsr __ns_args_addr
+    jsr __ns_addr_of
+    bcs @out
+    lda __ns_port
+    ora __ns_port+1
+    bne @given
+    jsr ___net_ephemeral
+    bra @set
+@given:
+    lda __ns_port           ; in use (by another)?
+    sta $08
+    lda __ns_port+1
+    sta $09
+    ldx __ns_s
+    cmp ___net_sk+F_PORT+4,x
+    bne @check
+    lda $08
+    cmp ___net_sk+F_PORT,x
+    beq @same
+@check:
+    jsr __ns_port_used
+    bcc @same
+    lda #EADDRINUSE
+    jmp ___net_fail
+@same:
+    lda $08
+    ldx $09
+@set:
+    ldy __ns_s
+    sta ___net_sk+F_PORT,y
+    txa
+    sta ___net_sk+F_PORT+4,y
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; __ns_addr / __ns_alen from $12 / $14
+proc __ns_args_addr
+    .reg_clobbers A
+    lda $12
+    sta __ns_addr
+    lda $13
+    sta __ns_addr+1
+    lda $14
+    sta __ns_alen
+    lda $15
+    sta __ns_alen+1
+    rts
+endproc
+
+proc _connect
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr ___net_valid
+    bcs @out
+    stx __ns_s
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @addr
+    lda ___net_sk+F_STATE,x
+    beq @addr
+    lda #EISCONN
+    jmp ___net_fail
+@addr:
+    jsr __ns_args_addr
+    jsr __ns_addr_of
+    bcs @out
+    ldx __ns_s
+    jsr __ns_set_peer
+    jsr __ns_own_port
+    lda #1
+    sta ___net_sk+F_CONNECTED,x
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @udp
+    stx $10
+    ldz #0
+    stz $11
+    jmp ___net_tcp_connect
+@udp:
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; socket X's peer = __ns_ip:__ns_port
+proc __ns_set_peer
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z
+    lda __ns_port
+    sta ___net_sk+F_PPORT,x
+    lda __ns_port+1
+    sta ___net_sk+F_PPORT+4,x
+    phx
+    ldy #0
+@ip:
+    lda __ns_ip,y
+    sta ___net_sk+F_PEER,x
+    inx
+    inx
+    inx
+    inx
+    iny
+    cpy #4
+    bne @ip
+    plx
+    rts
+endproc
+
+; __ns_ip:__ns_port = socket X's peer
+proc __ns_get_peer
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z
+    lda ___net_sk+F_PPORT,x
+    sta __ns_port
+    lda ___net_sk+F_PPORT+4,x
+    sta __ns_port+1
+    phx
+    ldy #0
+@ip:
+    lda ___net_sk+F_PEER,x
+    sta __ns_ip,y
+    inx
+    inx
+    inx
+    inx
+    iny
+    cpy #4
+    bne @ip
+    plx
+    rts
+endproc
+
+; UDP: __ns_len bytes of __ns_buf from socket __ns_s to __ns_ip:__ns_port
+; (blocking: waiting for ARP)
+proc __ns_send_to
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __ns_len            ; UDP_MAX at most
+    cmp #<(UDP_MAX+1)
+    lda __ns_len+1
+    sbc #>(UDP_MAX+1)
+    bcc @size_ok
+    lda #EMSGSIZE
+    jmp ___net_fail
+@size_ok:
+    ldx __ns_s
+    jsr __ns_own_port
+    jsr __ns_start
+@try:
+    lda #<(___net_tx+42)    ; (built again each try: net_poll's answers use __net_tx)
+    sta $10
+    lda #>(___net_tx+42)
+    sta $11
+    lda __ns_buf
+    sta $12
+    lda __ns_buf+1
+    sta $13
+    lda __ns_len
+    sta $14
+    lda __ns_len+1
+    sta $15
+    jsr _memcpy
+    lda #<__ns_ip
+    sta $10
+    lda #>__ns_ip
+    sta $11
+    ldx __ns_s
+    lda ___net_sk+F_PORT,x
+    sta $12
+    lda ___net_sk+F_PORT+4,x
+    sta $13
+    lda __ns_port
+    sta $14
+    lda __ns_port+1
+    sta $15
+    lda __ns_len
+    sta $16
+    lda __ns_len+1
+    sta $17
+    jsr ___net_udp_send
+    tax
+    beq @wait
+    bmi @error
+    lda __ns_len
+    ldx __ns_len+1
+    rts
+@error:
+    lda #$FF
+    tax
+    rts
+@wait:
+    ldx __ns_s
+    lda ___net_sk+F_NONBLOCK,x
+    beq @blocking
+    lda #EAGAIN
+    jmp ___net_fail
+@blocking:
+    jsr __ns_waiting
+    bne @poll
+    lda #ETIMEDOUT
+    jmp ___net_fail
+@poll:
+    jsr _net_poll
+    bra @try
+endproc
+
+; __ns_t = clock()
+proc __ns_start
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    sta __ns_t
+    stx __ns_t+1
+    sty __ns_t+2
+    ldz #0
+    stz __ns_t+3
+    rts
+endproc
+
+; A (Z clear) while the wait begun at __ns_t goes on
+proc __ns_waiting
+    .zp_clobbers $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq __ns_t
+    stq $10
+    jsr ___net_waiting
+    tax
+    rts
+endproc
+
+; the arguments s, buf, len into __ns_s, __ns_buf, __ns_len (s valid: C
+; clear; else C set, A/X -1)
+proc __ns_args
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    jsr ___net_valid
+    bcs @out
+    stx __ns_s
+    lda $12
+    sta __ns_buf
+    lda $13
+    sta __ns_buf+1
+    lda $14
+    sta __ns_len
+    lda $15
+    sta __ns_len+1
+    clc
+@out:
+    rts
+endproc
+
+; $10 = s, $12 = buf, $14 = len for a TCP call
+proc __ns_tcp_args
+    .reg_clobbers A
+    lda __ns_s
+    sta $10
+    ldz #0
+    stz $11
+    lda __ns_buf
+    sta $12
+    lda __ns_buf+1
+    sta $13
+    lda __ns_len
+    sta $14
+    lda __ns_len+1
+    sta $15
+    rts
+endproc
+
+proc _sendto
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ns_args
+    bcs @out
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @udp
+    jsr __ns_tcp_args       ; (the address ignored, as POSIX's)
+    jmp ___net_tcp_send
+@udp:
+    lda $18
+    ora $19
+    bne @to
+    lda ___net_sk+F_CONNECTED,x
+    bne @peer
+    lda #EDESTADDRREQ
+    jmp ___net_fail
+@peer:
+    jsr __ns_get_peer
+    jmp __ns_send_to
+@to:
+    lda $18
+    sta __ns_addr
+    lda $19
+    sta __ns_addr+1
+    lda $1A
+    sta __ns_alen
+    lda $1B
+    sta __ns_alen+1
+    jsr __ns_addr_of
+    bcs @out
+    jmp __ns_send_to
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+proc _send
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ns_args
+    bcs @out
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @udp
+    jsr __ns_tcp_args
+    jmp ___net_tcp_send
+@udp:
+    lda ___net_sk+F_CONNECTED,x
+    bne @peer
+    lda #ENOTCONN
+    jmp ___net_fail
+@peer:
+    jsr __ns_get_peer
+    jmp __ns_send_to
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+proc _recv
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldz #0
+    stz $18                 ; recvfrom(s, buf, len, flags, NULL, NULL)
+    stz $19
+    stz $1A
+    stz $1B
+    jmp _recvfrom
+    .func_flags zp_call
+endproc
+
+proc _recvfrom
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ns_args
+    bcc @valid
+    rts
+@valid:
+    lda $18
+    sta __ns_addr
+    lda $19
+    sta __ns_addr+1
+    lda $1A
+    sta __ns_alen
+    lda $1B
+    sta __ns_alen+1
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @udp
+    jsr __ns_tcp_args
+    jsr ___net_tcp_recv
+    cpx #$80
+    bcs @tcp_out
+    pha
+    phx
+    ldx __ns_s
+    jsr __ns_get_peer
+    jsr __ns_from
+    plx
+    pla
+@tcp_out:
+    rts
+@udp:
+    jsr __ns_start
+@wait:
+    jsr _net_poll
+    ldx __ns_s
+    lda ___net_sk+F_USED,x
+    ora ___net_sk+F_USED+4,x
+    bne @have
+    lda ___net_sk+F_NONBLOCK,x
+    beq @blocking
+    lda #EAGAIN
+    jmp ___net_fail
+@blocking:
+    jsr __ns_waiting
+    bne @wait
+    lda #ETIMEDOUT
+    jmp ___net_fail
+@have:
+    ldy #F_BUF              ; the record
+    jsr __ns_base
+    lda ___net_sk+F_HEAD,x
+    sta ___nr_at
+    lda ___net_sk+F_HEAD+4,x
+    sta ___nr_at+1
+    lda #<__ns_rec
+    sta ___nr_ptr
+    lda #>__ns_rec
+    sta ___nr_ptr+1
+    lda #8
+    sta ___nr_n
+    ldz #0
+    stz ___nr_n+1
+    sec
+    jsr ___net_ring
+    lda __ns_rec            ; the data: min(n, len) of it
+    cmp __ns_len
+    lda __ns_rec+1
+    sbc __ns_len+1
+    bcs @cut
+    lda __ns_rec
+    sta __ns_len
+    lda __ns_rec+1
+    sta __ns_len+1
+@cut:
+    ldx __ns_s
+    ldy #F_BUF
+    jsr __ns_base
+    lda ___net_sk+F_HEAD,x
+    clc
+    adc #8
+    sta ___nr_at
+    lda ___net_sk+F_HEAD+4,x
+    adc #0
+    sta ___nr_at+1
+    lda __ns_buf
+    sta ___nr_ptr
+    lda __ns_buf+1
+    sta ___nr_ptr+1
+    lda __ns_len
+    sta ___nr_n
+    lda __ns_len+1
+    sta ___nr_n+1
+    sec
+    jsr ___net_ring
+    ldx __ns_s              ; head = (head + 8 + n) % size, used -= 8 + n
+    lda __ns_rec
+    clc
+    adc #8
+    sta $08
+    lda __ns_rec+1
+    adc #0
+    sta $09
+    lda ___net_sk+F_USED,x
+    sec
+    sbc $08
+    sta ___net_sk+F_USED,x
+    lda ___net_sk+F_USED+4,x
+    sbc $09
+    sta ___net_sk+F_USED+4,x
+    lda ___net_sk+F_HEAD,x
+    clc
+    adc $08
+    sta ___net_sk+F_HEAD,x
+    lda ___net_sk+F_HEAD+4,x
+    adc $09
+    sta ___net_sk+F_HEAD+4,x
+    lda ___net_sk+F_HEAD,x
+    cmp #<NET_SOCK_BUF
+    lda ___net_sk+F_HEAD+4,x
+    sbc #>NET_SOCK_BUF
+    bcc @wrapped
+    sta ___net_sk+F_HEAD+4,x
+    lda ___net_sk+F_HEAD,x
+    sbc #<NET_SOCK_BUF
+    sta ___net_sk+F_HEAD,x
+@wrapped:
+    ldx #3                  ; the sender
+@sender:
+    lda __ns_rec+2,x
+    sta __ns_ip,x
+    dex
+    bpl @sender
+    lda __ns_rec+6
+    sta __ns_port
+    lda __ns_rec+7
+    sta __ns_port+1
+    jsr __ns_from
+    lda __ns_len            ; (the rest of a longer datagram dropped, as POSIX's)
+    ldx __ns_len+1
+    rts
+    .func_flags zp_call
+endproc
+
+; from / fromlen (__ns_addr / __ns_alen as pointers) filled
+proc __ns_from
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    lda __ns_addr
+    sta $08
+    lda __ns_addr+1
+    sta $09
+    lda __ns_alen
+    sta $0A
+    lda __ns_alen+1
+    sta $0B
+    jmp ___net_fill_addr
+endproc

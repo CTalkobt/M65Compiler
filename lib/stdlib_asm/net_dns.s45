@@ -1,0 +1,620 @@
+; net_dns.s45 — <net.h>'s gethostbyname (#855; was stdlib/net_dns.c): a
+; name's IPv4 address by DNS (RFC 1035), or "a.b.c.d" as it is
+;
+;   struct hostent *gethostbyname(const char *name)     name $10
+;
+; A query (recursion desired) for the name's A record goes to the
+; configured DNS server, port 53, from a socket of its own; 3 tries of
+; net_timeout each (at least 2 s). In the answer (the ID ours, a response,
+; RCODE 0) the first A record of class IN is taken (a CNAME chain's records
+; come before it); names in it may be compressed (pointers). An RCODE
+; (3: no such name): errno ENOENT. The name's letters are sent as ASCII lower
+; case whether the program's strings are PETSCII or ASCII. The hostent is
+; static (the next call overwrites it).
+; The ZP convention in either library (__fastcall__ in <net.h>).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _gethostbyname
+.extern _inet_addr, _socket, _sendto, _recvfrom, _closesocket, _errno
+.extern ___net_random, ___net_cfg, ___net_wait
+
+DNS_MAX = 512
+EINVAL = 3
+ENOENT = 6
+ETIMEDOUT = 11
+EHOSTUNREACH = 12
+
+.segment "bss"
+__dn_msg:   .res DNS_MAX-6  ; the query, then the answer
+__dn_lim:   .res 6          ; (a query's name ends before this)
+__dn_name:  .res 64         ; the hostent: its name,
+__dn_addr:  .res 4          ;   its address,
+__dn_addrs: .res 4          ;   the address list (one, then NULL),
+__dn_noal:  .res 2          ;   no aliases,
+__dn_he:    .res 10         ;   h_name, h_aliases, h_addrtype, h_length, h_addr_list
+__dn_to:    .res 16         ; the server's sockaddr_in
+__dn_namep: .res 2          ; the name asked for
+__dn_s:     .res 2          ; the socket
+__dn_id:    .res 2
+__dn_ql:    .res 2          ; the query's length
+__dn_saved: .res 2          ; net_timeout's, while waiting at least 2 s
+__dn_tries: .res 1
+__dn_end:   .res 2          ; parse: the answer's end,
+__dn_cnt:   .res 2          ;   records left
+__dn_an:    .res 2          ;   the answers'
+__dn_t:     .res 1
+__dn_u:     .res 1
+
+.segment "code"
+
+proc _gethostbyname
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __dn_namep
+    ora $11
+    beq @invalid
+    lda $11
+    sta __dn_namep+1
+    ldy #0
+    lda ($10),y
+    beq @invalid
+    jsr _inet_addr          ; "a.b.c.d" as it is
+    stq __dn_addr
+    and __dn_addr+1
+    and __dn_addr+2
+    and __dn_addr+3
+    cmp #$FF
+    beq @lookup
+    jmp __dn_answer
+@invalid:
+    lda #EINVAL
+    jmp __dn_fail
+@lookup:
+    lda ___net_cfg+12       ; a DNS server?
+    ora ___net_cfg+13
+    ora ___net_cfg+14
+    ora ___net_cfg+15
+    bne @server
+    lda #EHOSTUNREACH
+    jmp __dn_fail
+@server:
+    jsr ___net_random
+    sta __dn_id
+    stx __dn_id+1
+    jsr __dn_query
+    bcs @invalid
+    lda #2                  ; socket(AF_INET, SOCK_DGRAM, 0)
+    sta $10
+    ldz #0
+    stz $11
+    sta $12
+    ldz #0
+    stz $13
+    stz $14
+    stz $15
+    jsr _socket
+    sta __dn_s
+    stx __dn_s+1
+    txa
+    bpl @socket
+    jmp __dn_null           ; (errno: socket's)
+@socket:
+    ldx #15                 ; to: AF_INET, port 53, the server
+@zero:
+    ldz #0
+    stz __dn_to,x
+    dex
+    bpl @zero
+    lda #2
+    sta __dn_to
+    lda #53
+    sta __dn_to+3
+    ldx #3
+@dns:
+    lda ___net_cfg+12,x
+    sta __dn_to+4,x
+    dex
+    bpl @dns
+    lda ___net_wait         ; at least 2 s (unless forever)
+    sta __dn_saved
+    ldx ___net_wait+1
+    stx __dn_saved+1
+    ora ___net_wait+1
+    beq @waits
+    ldy #100
+    bit $D06F
+    bpl @two
+    ldy #120
+@two:
+    sty __dn_t
+    cpx #0
+    bne @waits
+    lda ___net_wait
+    cmp __dn_t
+    bcs @waits
+    sty ___net_wait
+@waits:
+    lda #ETIMEDOUT
+    sta _errno
+    ldz #0
+    stz _errno+1
+    lda #3
+    sta __dn_tries
+@try:
+    jsr __dn_query
+    lda __dn_s              ; sendto(s, msg, ql, 0, &to, 16)
+    sta $10
+    lda __dn_s+1
+    sta $11
+    lda #<__dn_msg
+    sta $12
+    lda #>__dn_msg
+    sta $13
+    lda __dn_ql
+    sta $14
+    lda __dn_ql+1
+    sta $15
+    ldz #0
+    stz $16
+    stz $17
+    lda #<__dn_to
+    sta $18
+    lda #>__dn_to
+    sta $19
+    lda #16
+    sta $1A
+    ldz #0
+    stz $1B
+    jsr _sendto
+    txa
+    bmi @next_try
+@receive:
+    lda __dn_s              ; recvfrom(s, msg, 512, 0, 0, 0)
+    sta $10
+    lda __dn_s+1
+    sta $11
+    lda #<__dn_msg
+    sta $12
+    lda #>__dn_msg
+    sta $13
+    lda #<DNS_MAX
+    sta $14
+    lda #>DNS_MAX
+    sta $15
+    ldx #5
+@nulls:
+    ldz #0
+    stz $16,x
+    dex
+    bpl @nulls
+    jsr _recvfrom
+    cpx #$80
+    bcs @next_try           ; timed out: again
+    jsr __dn_parse
+    beq @receive            ; not the answer: wait on
+    bmi @no_name
+    jsr __dn_done
+    jmp __dn_answer
+@no_name:
+    jsr __dn_done
+    lda #ENOENT
+    jmp __dn_fail
+@next_try:
+    dec __dn_tries
+    bne @try
+    jsr __dn_done
+    jmp __dn_null
+    .func_flags zp_call
+endproc
+
+; net_timeout back, the socket closed
+proc __dn_done
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __dn_saved
+    sta ___net_wait
+    lda __dn_saved+1
+    sta ___net_wait+1
+    lda __dn_s
+    sta $10
+    lda __dn_s+1
+    sta $11
+    jmp _closesocket
+endproc
+
+; errno A, NULL
+proc __dn_fail
+    .reg_clobbers A, X
+    sta _errno
+    ldz #0
+    stz _errno+1
+    jmp __dn_null
+endproc
+
+proc __dn_null
+    .reg_clobbers A, X
+    lda #0
+    tax
+    rts
+endproc
+
+; the hostent for the name asked for (its first 63 characters) and
+; __dn_addr: its address in A/X
+proc __dn_answer
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    lda __dn_namep
+    sta $08
+    lda __dn_namep+1
+    sta $09
+    ldy #0
+@copy:
+    lda ($08),y
+    beq @end
+    sta __dn_name,y
+    iny
+    cpy #63
+    bcc @copy
+@end:
+    lda #0
+    sta __dn_name,y
+    ldx #9
+@he:
+    lda @fixed,x
+    sta __dn_he,x
+    dex
+    bpl @he
+    lda #<__dn_addr
+    sta __dn_addrs
+    lda #>__dn_addr
+    sta __dn_addrs+1
+    ldz #0
+    stz __dn_addrs+2
+    stz __dn_addrs+3
+    stz __dn_noal
+    stz __dn_noal+1
+    lda #<__dn_he
+    ldx #>__dn_he
+    rts
+@fixed:
+    .word __dn_name, __dn_noal, 2, 4, __dn_addrs
+endproc
+
+; the query for the name into __dn_msg, its length in __dn_ql: C clear; C
+; set when the name is no good (an empty label, one over 63 characters, too
+; long for the message)
+proc __dn_query
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldx #11
+@header:
+    ldz #0
+    stz __dn_msg,x
+    dex
+    bpl @header
+    lda __dn_id+1
+    sta __dn_msg
+    lda __dn_id
+    sta __dn_msg+1
+    lda #1
+    sta __dn_msg+2          ; RD
+    sta __dn_msg+5          ; one question
+    lda __dn_namep
+    sta $08
+    lda __dn_namep+1
+    sta $09
+    lda #<(__dn_msg+12)     ; $0A where the next byte goes, $0C the label's length
+    sta $0A
+    lda #>(__dn_msg+12)
+    sta $0B
+    ldy #0
+@label:
+    lda ($08),y
+    beq @end
+    lda $0A
+    sta $0C
+    lda $0B
+    sta $0D
+    lda #0
+    sta ($0C),y
+    jsr __dn_next
+@char:
+    lda ($08),y
+    beq @label_end
+    cmp #'.'
+    beq @label_end
+    lda ($0C),y
+    cmp #63
+    bcs @bad
+    lda $0A                 ; room: up to the message's end less 6
+    cmp #<__dn_lim
+    lda $0B
+    sbc #>__dn_lim
+    bcs @bad
+    lda ($08),y             ; PETSCII letters to ASCII, any case to lower
+    cmp #$C1
+    bcc @not_shifted
+    cmp #$DB
+    bcs @put
+    sbc #$7F                ; (C clear: - $80)
+    bra @put
+@not_shifted:
+    cmp #$41
+    bcc @put
+    cmp #$5B
+    bcs @put
+    adc #$20
+@put:
+    sta ($0A),y
+    lda ($0C),y
+    inc a
+    sta ($0C),y
+    jsr __dn_next
+    inc $08
+    bne @char
+    inc $09
+    bra @char
+@label_end:
+    lda ($0C),y             ; an empty label
+    beq @bad
+    lda ($08),y
+    beq @end
+    inc $08                 ; past the '.'
+    bne @label
+    inc $09
+    bra @label
+@end:
+    sta ($0A),y             ; the root, type A, class IN
+    iny
+    sta ($0A),y
+    iny
+    lda #1
+    sta ($0A),y
+    iny
+    lda #0
+    sta ($0A),y
+    iny
+    lda #1
+    sta ($0A),y
+    lda $0A
+    sec
+    sbc #<(__dn_msg-5)
+    sta __dn_ql
+    lda $0B
+    sbc #>(__dn_msg-5)
+    sta __dn_ql+1
+    clc
+    rts
+@bad:
+    sec
+    rts
+endproc
+
+proc __dn_next
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    inc $0A
+    bne @out
+    inc $0B
+@out:
+    rts
+endproc
+
+; the answer of A:X bytes in __dn_msg: A 1 (and __dn_addr), 0 no A record,
+; $FF an error RCODE; the flags from A
+proc __dn_parse
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    cpx #0
+    bne @long
+    cmp #12
+    bcc @none
+@long:
+    clc
+    adc #<__dn_msg
+    sta __dn_end
+    txa
+    adc #>__dn_msg
+    sta __dn_end+1
+    lda __dn_msg            ; our ID, a response
+    cmp __dn_id+1
+    bne @none
+    lda __dn_msg+1
+    cmp __dn_id
+    bne @none
+    bit __dn_msg+2
+    bpl @none
+    lda __dn_msg+3
+    and #$0F
+    beq @ok
+    lda #$FF
+    rts
+@ok:
+    lda __dn_msg+7          ; the answers' count
+    sta __dn_an
+    lda __dn_msg+6
+    sta __dn_an+1
+    lda __dn_msg+5          ; the questions: skipped
+    sta __dn_cnt
+    lda __dn_msg+4
+    sta __dn_cnt+1
+    lda #<(__dn_msg+12)
+    sta $0A
+    lda #>(__dn_msg+12)
+    sta $0B
+@question:
+    jsr __dn_count
+    bcs @answers
+    jsr __dn_skip
+    bcs @none
+    lda #4
+    jsr __dn_room
+    bcs @none
+    lda #4
+    jsr __dn_advance
+    bra @question
+@none:
+    lda #0
+    rts
+@answers:
+    lda __dn_an
+    sta __dn_cnt
+    lda __dn_an+1
+    sta __dn_cnt+1
+@answer:
+    jsr __dn_count
+    bcs @none
+    jsr __dn_skip
+    bcs @none
+    lda #10
+    jsr __dn_room
+    bcs @none
+    ldy #0                  ; type A (1), class IN (1), 4 bytes?
+    lda ($0A),y
+    ldy #2
+    ora ($0A),y
+    ldy #8
+    ora ($0A),y
+    bne @not_a
+    ldy #1
+    lda ($0A),y
+    cmp #1
+    bne @not_a
+    ldy #3
+    lda ($0A),y
+    cmp #1
+    bne @not_a
+    ldy #9
+    lda ($0A),y
+    cmp #4
+    bne @not_a
+    lda #14                 ; room for the address
+    jsr __dn_room
+    bcs @none
+    ldy #13
+    ldx #3
+@addr:
+    lda ($0A),y
+    sta __dn_addr,x
+    dey
+    dex
+    bpl @addr
+    lda #1
+    rts
+@not_a:
+    ldy #8                  ; past it: 10 + rdlength
+    lda ($0A),y
+    tax
+    iny
+    lda ($0A),y
+    clc
+    adc #10
+    bcc @rd
+    inx
+@rd:
+    stx __dn_t
+    clc
+    adc $0A
+    sta $0A
+    lda __dn_t
+    adc $0B
+    sta $0B
+    lda #0                  ; still within the answer?
+    jsr __dn_room
+    bcs @none
+    bra @answer
+endproc
+
+; __dn_cnt counted down: C set when it was 0
+proc __dn_count
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    lda __dn_cnt
+    ora __dn_cnt+1
+    beq @zero
+    lda __dn_cnt
+    bne @low
+    dec __dn_cnt+1
+@low:
+    dec __dn_cnt
+    clc
+    rts
+@zero:
+    sec
+    rts
+endproc
+
+; C set when $0A + A is past the answer's end
+proc __dn_room
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    clc
+    adc $0A
+    sta __dn_t
+    lda $0B
+    adc #0
+    sta __dn_u
+    lda __dn_end            ; C: end >= p + A
+    cmp __dn_t
+    lda __dn_end+1
+    sbc __dn_u
+    bcs @fits
+    sec
+    rts
+@fits:
+    clc
+    rts
+endproc
+
+; $0A += A
+proc __dn_advance
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    clc
+    adc $0A
+    sta $0A
+    bcc @out
+    inc $0B
+@out:
+    rts
+endproc
+
+; past the name at $0A (labels, or a pointer that ends it): C set when it
+; runs past the answer's end
+proc __dn_skip
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+@label:
+    lda #1
+    jsr __dn_room
+    bcs @out
+    ldy #0
+    lda ($0A),y
+    beq @root
+    cmp #$C0
+    bcs @pointer
+    inc a                   ; past the label: 1 + its length
+    jsr __dn_advance
+    bra @label
+@root:
+    lda #1
+    jsr __dn_advance
+    clc
+    rts
+@pointer:
+    lda #2
+    jsr __dn_room
+    bcs @out
+    lda #2
+    jsr __dn_advance
+    clc
+@out:
+    rts
+endproc

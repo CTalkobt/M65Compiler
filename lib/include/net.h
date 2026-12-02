@@ -30,8 +30,9 @@
  * htons(53), inet_addr("192.168.1.1"). Functions return -1 and set errno
  * (EAGAIN, ETIMEDOUT, EHOSTUNREACH, EMFILE, EBADF, ...) on an error.
  *
- * Library: stdlib/net_*.c (net_drv.c the controller: $D6E0-$D6EE, the frame
- * window at $FFDE800).
+ * Library: stdlib_asm/net_*.s45, assembly (net_drv.s45 the controller:
+ * $D6E0-$D6EE, the frame window at $FFDE800); the ZP convention in either
+ * library (__fastcall__).
  */
 #ifndef _NET_H
 #define _NET_H
@@ -41,7 +42,7 @@
 
 #define AF_INET      2
 #define PF_INET      AF_INET
-/* SOCK_STREAM names net_tcp.c's __net_sock_stream (1), so a program that uses
+/* SOCK_STREAM names net_tcp.s45's __net_sock_stream (1), so a program that uses
  * it links TCP and one that does not, does not: its value is 1, but it is
  * not a constant expression (no case label) */
 extern const signed int __net_sock_stream;
@@ -87,42 +88,42 @@ struct hostent {
 #define h_addr h_addr_list[0]
 
 /* Byte order: the 45GS02 is little-endian, the network big-endian */
-unsigned int htons(unsigned int v);
-unsigned int ntohs(unsigned int v);
-unsigned long htonl(unsigned long v);
-unsigned long ntohl(unsigned long v);
+__fastcall__ unsigned int htons(unsigned int v);
+__fastcall__ unsigned int ntohs(unsigned int v);
+__fastcall__ unsigned long htonl(unsigned long v);
+__fastcall__ unsigned long ntohl(unsigned long v);
 
 /* "a.b.c.d" to an address (INADDR_NONE if it is not one) and back (a static buffer) */
-in_addr_t inet_addr(const char *cp);
-char *inet_ntoa(struct in_addr in);
+__fastcall__ in_addr_t inet_addr(const char *cp);
+__fastcall__ char *inet_ntoa(struct in_addr in);
 
 /* Sockets: -1 and errno on an error */
-signed int socket(signed int domain, signed int type, signed int protocol);
-signed int bind(signed int s, const struct sockaddr *addr, socklen_t len);
-signed int connect(signed int s, const struct sockaddr *addr, socklen_t len);
-signed int send(signed int s, const void *buf, unsigned int len, signed int flags);
-signed int recv(signed int s, void *buf, unsigned int len, signed int flags);
-signed int sendto(signed int s, const void *buf, unsigned int len, signed int flags,
+__fastcall__ signed int socket(signed int domain, signed int type, signed int protocol);
+__fastcall__ signed int bind(signed int s, const struct sockaddr *addr, socklen_t len);
+__fastcall__ signed int connect(signed int s, const struct sockaddr *addr, socklen_t len);
+__fastcall__ signed int send(signed int s, const void *buf, unsigned int len, signed int flags);
+__fastcall__ signed int recv(signed int s, void *buf, unsigned int len, signed int flags);
+__fastcall__ signed int sendto(signed int s, const void *buf, unsigned int len, signed int flags,
                   const struct sockaddr *to, socklen_t tolen);
-signed int recvfrom(signed int s, void *buf, unsigned int len, signed int flags,
+__fastcall__ signed int recvfrom(signed int s, void *buf, unsigned int len, signed int flags,
                     struct sockaddr *from, socklen_t *fromlen);
-signed int closesocket(signed int s);
+__fastcall__ signed int closesocket(signed int s);
 /* TCP: wait for connections on a bound socket (up to backlog not yet
  * accepted, at most 3), and take one: a new socket (-1 EAGAIN non-blocking,
  * ETIMEDOUT blocking past net_timeout); addr, if given, the peer's */
-signed int listen(signed int s, signed int backlog);
-signed int accept(signed int s, struct sockaddr *addr, socklen_t *addrlen);
+__fastcall__ signed int listen(signed int s, signed int backlog);
+__fastcall__ signed int accept(signed int s, struct sockaddr *addr, socklen_t *addrlen);
 /* TCP: no more sending (how SHUT_WR or SHUT_RDWR: a FIN after what was sent) */
 #define SHUT_RD   0
 #define SHUT_WR   1
 #define SHUT_RDWR 2
-signed int shutdown(signed int s, signed int how);
+__fastcall__ signed int shutdown(signed int s, signed int how);
 /* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
-signed int net_nonblock(signed int s, signed int on);
+__fastcall__ signed int net_nonblock(signed int s, signed int on);
 
 /* A name's address by DNS (or "a.b.c.d" as it is); NULL on an error
  * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know) */
-struct hostent *gethostbyname(const char *name);
+__fastcall__ struct hostent *gethostbyname(const char *name);
 
 /* The stack */
 typedef struct {
@@ -133,16 +134,16 @@ typedef struct {
 
 /* The controller reset and set up (filters: our address, broadcast), the
  * PHY given about 4 s to link: 0, -1 when there is no controller */
-signed int net_init(void);
+__fastcall__ signed int net_init(void);
 /* A fixed configuration (no DHCP) */
-void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns);
+__fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns);
 /* An address by DHCP (renewed by net_poll before the lease ends): 0, -1
  * (ETIMEDOUT) when no server answered */
-signed int net_dhcp(void);
+__fastcall__ signed int net_dhcp(void);
 /* The frames waiting taken and answered, the timers run */
-void net_poll(void);
+__fastcall__ void net_poll(void);
 /* How long blocking calls wait, in frames (clock()); 0: forever */
-void net_timeout(unsigned int frames);
-const net_info_t *net_info(void);
+__fastcall__ void net_timeout(unsigned int frames);
+__fastcall__ const net_info_t *net_info(void);
 
 #endif

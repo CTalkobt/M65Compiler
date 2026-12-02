@@ -1,0 +1,99 @@
+; net_weak.s45 — <net.h>'s hooks when their part is not linked (#855): the
+; core (net_core.s45) calls them for each datagram and each net_poll; UDP
+; (net_sock), TCP (net_tcp) and DHCP (net_dhcp) define them strong, so a
+; program links only the parts it uses. (A member of their own: a weak
+; definition is not overridden in the object that calls it.)
+;
+;   void __net_udp_in(const unsigned char *ip, const unsigned char *udp, unsigned int len)
+;   unsigned char __net_dhcp_in(ip, udp, len)     0: not taken
+;   void __net_dhcp_tick(void)
+;   void __net_tcp_in(const unsigned char *ip, const unsigned char *tcp, unsigned int len)
+;   void __net_tcp_tick(void)
+;   and the socket calls' TCP part (net_sock.s45), without net_tcp.s45:
+;   unsigned char __net_tcp_open(signed int s)    0 (socket: EPROTONOSUPPORT)
+;   signed int __net_tcp_connect(s), __net_tcp_send(s, buf, len),
+;       __net_tcp_recv(s, buf, len), __net_tcp_close(s)   -1 EPROTONOSUPPORT
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.weak ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+.global ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+.weak ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
+.global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
+.extern ___net_fail
+
+EPROTONOSUPPORT = 18
+
+.segment "code"
+
+proc ___net_udp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_dhcp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A
+    lda #0
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_dhcp_tick
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_tick
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_open
+    .zp_uses $10, $11
+    .reg_clobbers A
+    lda #0
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_connect
+    .zp_uses $10, $11
+    .reg_clobbers A, X
+    lda #EPROTONOSUPPORT
+    jmp ___net_fail
+    .func_flags zp_call
+endproc
+
+proc ___net_tcp_send
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X
+    lda #EPROTONOSUPPORT
+    jmp ___net_fail
+    .func_flags zp_call
+endproc
+
+proc ___net_tcp_recv
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X
+    lda #EPROTONOSUPPORT
+    jmp ___net_fail
+    .func_flags zp_call
+endproc
+
+proc ___net_tcp_close
+    .zp_uses $10, $11
+    .reg_clobbers A, X
+    lda #EPROTONOSUPPORT
+    jmp ___net_fail
+    .func_flags zp_call
+endproc
