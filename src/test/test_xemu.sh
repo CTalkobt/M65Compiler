@@ -3621,6 +3621,15 @@ for bbmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_bob_xemu.c $bbname (compilation/linking failed)" "src/test-resources/test_bob_xemu.c" "build/test/test_bob_${bbname}_xemu.prg" "$bbflags" -- "test_bob_$bbname" "build/test/test_bob_${bbname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: <bob.h>'s bob_rrb and <tgi.h>'s TGI_IOCTL_RRB / TGI_IOCTL_SCREEN
+# (#756): the rows' RRB cells, a bob's GOTOX tokens and characters (Y offset,
+# clipping, depth, two sets), bob_chars_from_rows, 640x200
+for brmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r brname brflags <<< "$brmode"
+    echo "Testing test_bob_rrb_xemu.c ($brname)..."
+    xemu_case "FAIL: test_bob_rrb_xemu.c $brname (compilation/linking failed)" "src/test-resources/test_bob_rrb_xemu.c" "build/test/test_bob_rrb_${brname}_xemu.prg" "$brflags" -- "test_bob_rrb_$brname" "build/test/test_bob_rrb_${brname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: the tune player's digi voices against tune45's model: SID 1 and
 # the audio DMA's registers (channels 2-3: tune_digi_channels(2), the third
 # voice left out) after each of 150 frames, in both conventions (hits alone

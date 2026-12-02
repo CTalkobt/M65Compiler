@@ -2,8 +2,9 @@
 ; bob_update
 ;
 ; bob_draw and bob_erase go to the set's back-end (bob_driver_t's kind): 0
-; bob_blit (bob_blit.s45's ___bob_blit_draw / ___bob_blit_erase), 2 bob_hw
-; (bob_hw.c's ___bob_hw_draw; it has nothing to erase). Each back-end's
+; bob_blit (bob_blit.s45's ___bob_blit_draw / ___bob_blit_erase), 1 bob_rrb
+; (bob_rrb.c's ___bob_rrb_draw), 2 bob_hw (bob_hw.c's ___bob_hw_draw; those
+; two have nothing to erase). Each back-end's
 ; routines replace weak ones here that do nothing, and are linked only with
 ; its driver (bob_blit, bob_hw), as the TGI drivers' are.
 ;
@@ -19,6 +20,8 @@ cc45.icallinfo = 1
 .global _bob_draw, _bob_erase, _bob_animate, _bob_update
 .global ___bob_blit_draw, ___bob_blit_erase, ___bob_hw_draw, ___bob_hw_init, ___bob_hw_done
 .weak ___bob_blit_draw, ___bob_blit_erase, ___bob_hw_draw, ___bob_hw_init, ___bob_hw_done
+.global ___bob_rrb_draw, ___bob_rrb_init, ___bob_rrb_done
+.weak ___bob_rrb_draw, ___bob_rrb_init, ___bob_rrb_done
 
 ; bob_set_t, bob_t, bob_anim_t
 S_DRV = 0
@@ -70,6 +73,16 @@ endproc
 proc ___bob_hw_done
     rts
 endproc
+proc ___bob_rrb_draw
+    rts
+endproc
+proc ___bob_rrb_init
+    lda #1                  ; BOB_ERR_DRIVER
+    rts
+endproc
+proc ___bob_rrb_done
+    rts
+endproc
 
 ; A := the set's back-end (bob_driver_t's kind)
 proc __bc_kind
@@ -94,6 +107,10 @@ proc _bob_draw
     bne @hw
     jmp ___bob_blit_draw
 @hw:
+    cmp #1
+    bne @hw2
+    jmp ___bob_rrb_draw
+@hw2:
     cmp #2
     bne @out
     jmp ___bob_hw_draw
