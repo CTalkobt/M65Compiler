@@ -209,6 +209,11 @@ public:
     // difference of two of its labels; 1: relocated against it). Empty for
     // a symbol plus or minus numbers (no need to work it out).
     std::map<std::string, int> segmentMultiples(int index, const std::string& scopePrefix);
+    // NAME = expr (#861): the segment of the label expr is plus or minus
+    // constants (the equate is then that label's kind: relocated, absolute
+    // addressing), "" for a constant; any other use of a relocatable label an
+    // error (throw: report). Sets NAME's segment and isAddress; true when changed.
+    bool setEquateSegment(const std::string& name, int index, const std::string& scopePrefix, bool report);
     // The "zp" segment label a base-page operand names (its byte relocated
     // in the program's base page), "" for none (or a constant, zp_end-ptr)
     std::string zpSegmentOperand(int index, const std::string& scopePrefix);

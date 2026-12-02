@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: an equate of a relocatable label keeps its relocation (#861)
+
+- In `ca45 -c`, `AL = buf` took `buf`'s offset in its segment as a plain constant: `lda AL+12` was assembled without
+  a relocation, and in base-page form when the offset was under 256 (`lda $0c`, the program's base page, not `buf`),
+  with no error. It was not a matter of the order or the pass (the value is evaluated again as addresses settle): the
+  equate's symbol never had a segment. Now an equate of a relocatable label plus or minus constants takes that
+  label's segment, so its uses are relocated and absolute like the label's, before or after the label and through an
+  equate of an equate (`C_MAC = CFG+16`). A constant difference (`end - buf`) stays a constant; any other relocatable
+  value (`buf*2`, `-buf`, `buf+buf`) is an error, `'X = ...' can't be relocated`.
+- The library's `___builtin_alloca = _alloca` (`alloca.s45`) was exported as an absolute 0: it is now `_alloca`'s address.
+
 ### cc45: a local declared twice in one block is an error (#859)
 
 - `int x; int x;` (or `int x; char *x;`) in one block was accepted, the later declaration silently winning: in
