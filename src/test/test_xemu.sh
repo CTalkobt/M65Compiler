@@ -3285,6 +3285,13 @@ for xmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_x25519_xemu.c $xname (compilation/linking failed)" "src/test-resources/test_x25519_xemu.c" "build/test/test_x25519_${xname}_xemu.prg" "$xflags" -- "test_x25519_$xname" "build/test/test_x25519_${xname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s ChaCha20, Poly1305 and their AEAD against RFC 8439 (#877)
+for cpmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r cpname cpflags <<< "$cpmode"
+    echo "Testing test_chacha20_poly1305_xemu.c ($cpname)..."
+    xemu_case "FAIL: test_chacha20_poly1305_xemu.c $cpname (compilation/linking failed)" "src/test-resources/test_chacha20_poly1305_xemu.c" "build/test/test_chacha20_poly1305_${cpname}_xemu.prg" "$cpflags" -- "test_chacha20_poly1305_$cpname" "build/test/test_chacha20_poly1305_${cpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: <time.h>'s clock_us (frames and the raster line)
 for cumode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r cuname cuflags <<< "$cumode"
