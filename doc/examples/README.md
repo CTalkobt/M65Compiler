@@ -605,6 +605,19 @@ Fills screen RAM with each character code 0-255 in turn with `memset`.
 
 ## Programs that print
 
+### ping
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ping) —
+ICMP echo over the Ethernet port, as the ping command: `RUN "PING" : REM
+WWW.CNN.COM` (or `REM host, count`; `main`'s `argc` / `argv` from the BASIC
+line, the `REM` keeping BASIC from making keywords of the name). It starts
+the network (`net_init`, `net_dhcp`), looks the name up (`gethostbyname`),
+pings it once a second with 56 data bytes (`net_ping`: the reply waited
+for, its round trip timed by `clock_us`, frames refined by the raster line)
+and prints each reply and the statistics; a key stops it. `make` also writes `ping.d81` with PING on it; sent with
+etherload instead, `RUN : REM WWW.CNN.COM`. Checked on a MEGA65; `make test`
+runs it without a host only (its usage), not on xemu's network.
+
 ### hello_world
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/hello_world) —

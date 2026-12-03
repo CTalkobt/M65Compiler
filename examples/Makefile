@@ -35,6 +35,7 @@ SUBDIRS = \
 	c/bob_demo \
 	c/bob_rrb \
 	c/particles \
+	c/ping \
 	c/map_decode \
 	c/tunes \
 	c/drums \
