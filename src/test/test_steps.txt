@@ -23,6 +23,7 @@ Running function attribute tests...|bash src/test/test_func_attrs.sh
 Running deploy45 tests...|bash src/test/test_deploy45.sh
 Running inline control tests...|bash src/test/test_inline_control.sh
 Running ?: sign warning tests...|bash src/test/test_ternary_sign_warning.sh
+Running tag type name tests...|bash src/test/test_tag_types.sh
 Running optimization switch tests...|bash src/test/test_optimizations.sh
 Running tune45 tests...|bash src/test/test_tune45.sh
 Running font45 tests...|bash src/test/test_font45.sh
