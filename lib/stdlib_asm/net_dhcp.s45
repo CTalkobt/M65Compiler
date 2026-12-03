@@ -9,7 +9,8 @@
 ;
 ; DISCOVER (broadcast) -> OFFER -> REQUEST (broadcast, the offered address
 ; and the server's id) -> ACK: the address, mask (option 1), gateway (3),
-; DNS server (6) and lease (51; T1 58, T2 59, else a half and 7/8 of it). A
+; DNS server (6), NTP server (42: the first; net_sntp's) and lease (51; T1
+; 58, T2 59, else a half and 7/8 of it). A
 ; NAK starts again; DISCOVER and REQUEST are sent again every 2 s while
 ; waiting, for up to 3 times net_timeout's time (net_timeout 0: forever).
 ; net_poll then renews: at T1 a REQUEST to the server (unicast, every 4 s),
@@ -63,6 +64,7 @@ O_DNS = 8
 O_LEASE = 12
 O_T1 = 16
 O_T2 = 20
+O_NTP = 24                  ; (as they are)
 
 .segment "bss"
 __dh_state: .res 1
@@ -70,7 +72,7 @@ __dh_got:   .res 1          ; 1 OFFER, 2 ACK, 3 NAK
 __dh_xid:   .res 4
 __dh_offered: .res 4
 __dh_server: .res 4
-__dh_o:     .res 24
+__dh_o:     .res 28
 __dh_v:     .res 40
 __dh_type:  .res 1          ; the message's (option 53)
 __dh_end:   .res 2          ; its end
@@ -282,7 +284,7 @@ proc __dh_send
     lda @request,y
     jsr @opt
     iny
-    cpy #6
+    cpy #7
     bne @tail
     txa                     ; the length: 240 + the options
     clc
@@ -321,7 +323,7 @@ proc __dh_send
 @magic:
     .byte 99, 130, 83, 99
 @request:
-    .byte 55, 3, 1, 3, 6, 255   ; mask, router, DNS; the end
+    .byte 55, 4, 1, 3, 6, 42, 255   ; mask, router, DNS, NTP; the end
 endproc
 
 proc ___net_dhcp_in
@@ -391,7 +393,7 @@ proc ___net_dhcp_in
     lda #0
     rts
 @options:
-    ldx #23
+    ldx #27
 @clear:
     ldz #0
     stz __dh_o,x
@@ -559,7 +561,7 @@ proc __dh_take
     bne @server
     rts
 @not_server:
-    ldx #5
+    ldx #6
 @find:
     cmp @codes,x
     beq @found
@@ -568,9 +570,9 @@ proc __dh_take
     rts
 @found:
     lda @offsets,x
-    cpx #3
+    cpx #4
     bcs @value
-    tax                     ; mask, router, DNS: as they are
+    tax                     ; mask, router, DNS, NTP: as they are
     ldy #2
 @bytes:
     lda ($0A),y
@@ -594,9 +596,9 @@ proc __dh_take
     bne @be
     rts
 @codes:
-    .byte 1, 3, 6, 51, 58, 59
+    .byte 1, 3, 6, 42, 51, 58, 59
 @offsets:
-    .byte O_MASK, O_ROUTER, O_DNS, O_LEASE, O_T1, O_T2
+    .byte O_MASK, O_ROUTER, O_DNS, O_NTP, O_LEASE, O_T1, O_T2
 endproc
 
 ; ---- the lease -------------------------------------------------------------
@@ -615,6 +617,8 @@ proc __dh_bind
     sta ___net_cfg+8,x
     lda __dh_o+O_DNS,x
     sta ___net_cfg+12,x
+    lda __dh_o+O_NTP,x
+    sta ___net_cfg+26,x
     lda __dh_o+O_LEASE,x
     sta ___net_cfg+22,x
     sta __dh_v+V_A,x

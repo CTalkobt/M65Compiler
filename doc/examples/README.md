@@ -618,6 +618,16 @@ and prints each reply and the statistics; a key stops it. `make` also writes `pi
 etherload instead, `RUN : REM WWW.CNN.COM`. Checked on a MEGA65; `make test`
 runs it without a host only (its usage), not on xemu's network.
 
+### ntptime
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ntptime) —
+The network's time beside the RTC's: `RUN "NTPTIME"` (the NTP server DHCP gave, else pool.ntp.org), `RUN "NTPTIME" :
+REM TIME.GOOGLE.COM`, or `REM POOL.NTP.ORG, -5` with the RTC's time zone (hours from UTC, or `+5:45`). It starts the
+network (`net_init`, `net_dhcp`), asks the server (`net_sntp`), reads the RTC (`clock_gettime`) and shows both and how
+far apart they are; Y sets the RTC (`clock_settime`) at the start of the network's next second, timed by `clock_us`.
+`make` also writes `ntptime.d81` with NTPTIME on it. `make test` runs `make check`'s build: a fixed network time shown,
+no network.
+
 ### hello_world
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/hello_world) —

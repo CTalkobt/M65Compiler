@@ -439,6 +439,15 @@ test_text "ping" "$EXAMPLES/c/ping/ping.prg" "USAGE:" 10
 
 }
 
+unit_38() {   # ntptime
+build_example "$EXAMPLES/c/ntptime"
+# the check build: a fixed network time (no network, no RTC) shown in a time
+# zone beside an RTC's, the difference; net_sntp itself is test_net_xemu.c's
+make -C "$EXAMPLES/c/ntptime" check >/dev/null 2>&1
+test_text "ntptime" "$EXAMPLES/c/ntptime/ntpcheck.prg" "NTPTIME CHECK OK" 15
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10
