@@ -351,6 +351,25 @@ picture came back as it was, and reports on the text screen.
 
 ![particles](images/particles.png)
 
+### comets
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/comets) —
+`<particle.h>`'s emitters (#757) with `<bob.h>`'s software sprites (#756) on the
+320x200 full-colour TGI screen, at 50 frames a second. Five balls bounce over a
+picture: bobs on `bob_blit`, each one's background saved (`BOB_ERASE_SAVE`).
+Each drags a fiery tail, an emitter of its own moved to the ball every frame,
+its style a copy of `particle_fire` pointed away from the ball's way (turned
+again when the ball bounces). Two balls that touch (`bob_hit`) blow up: a
+`particle_explosion` burst at each, the balls hidden for a second, then back
+somewhere else. Particles and bobs share the frame by order: the tails are
+drawn, then the balls in front of them, then the explosions, and they are
+erased in the reverse order, so every byte comes back as it was under it. A
+key quits. `make check` builds a test that runs 300 frames, takes it all away
+(`particle_clear`, `bob_done`) and checks the picture came back as it was and
+balls blew up, and reports on the text screen.
+
+![comets](images/comets.png)
+
 ### map_decode
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
@@ -631,6 +650,16 @@ for, its round trip timed by `clock_us`, frames refined by the raster line)
 and prints each reply and the statistics; a key stops it. `make` also writes `ping.d81` with PING on it; sent with
 etherload instead, `RUN : REM WWW.CNN.COM`. Checked on a MEGA65; `make test`
 runs it without a host only (its usage), not on xemu's network.
+
+### traceroute
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/traceroute) —
+The routers on the way to a host, as the traceroute command: `RUN "TRACEROUTE" : REM WWW.CNN.COM` (or `REM host,
+hops`). It starts the network (`net_init`, `net_dhcp`), looks the name up (`gethostbyname`), then sends ICMP echo
+requests with a time to live of 1, 2, 3 ... (`net_ping_ttl`): each router where one runs out answers "time exceeded"
+(#881), and `net_ping` gives its address and round trip; three a hop, `*` for none in 2 s, until the host's echo
+reply (or `!H` / `!N` / `!P` for a destination unreachable). `make` also writes `traceroute.d81`. `make test` runs it
+without a host only (its usage).
 
 ### ntptime
 

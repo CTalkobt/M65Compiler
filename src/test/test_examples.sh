@@ -448,7 +448,25 @@ test_text "ntptime" "$EXAMPLES/c/ntptime/ntpcheck.prg" "NTPTIME CHECK OK" 15
 
 }
 
-unit_39() {   # https_get
+unit_40() {   # comets
+build_example "$EXAMPLES/c/comets"
+# the test build: 300 frames of balls (bobs, save-under) with tails and
+# explosions (particles) sharing the frame, then all taken away: the
+# picture as it was, and balls blew up
+make -C "$EXAMPLES/c/comets" check >/dev/null 2>&1
+test_text "comets" "$EXAMPLES/c/comets/ccheck.prg" "COMETS CHECK OK, 300 FRAMES" 20
+
+}
+
+unit_39() {   # traceroute
+build_example "$EXAMPLES/c/traceroute"
+# run without a host: the usage, no network used (as ping's; traceroute
+# itself is tested on a MEGA65)
+test_text "traceroute" "$EXAMPLES/c/traceroute/traceroute.prg" "USAGE:" 10
+
+}
+
+unit_41() {   # https_get
 build_example "$EXAMPLES/c/https_get"
 # without a host: the usage only (TLS and the network are tested on a MEGA65)
 test_text "https_get" "$EXAMPLES/c/https_get/https_get.prg" "USAGE:" 10

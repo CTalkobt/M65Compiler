@@ -20,6 +20,38 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `#pragma cc45 net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)`.
 - errno: `EPROTO`, `EBADMSG`.
 
+### Examples: `comets`, particles with bobs (#757, step 3)
+
+- `examples/c/comets`: five balls (`<bob.h>` bobs on `bob_blit`, save-under) bounce, each dragging a fiery tail (an
+  emitter following it, a copy of `particle_fire` pointed away from its way); two that touch (`bob_hit`) blow up in
+  `particle_explosion` bursts. Tails, balls and explosions are drawn in that order and erased in the reverse. Its
+  check build (300 frames, then everything taken away: the picture as it was) is example test `unit_40`; on the
+  demos disk and in `doc/examples`.
+
+### Library: `<net.h>`: `net_hostname`, `net_release`; DNS keeps the last answer (#884)
+
+- `net_hostname(name)`: the host name `net_dhcp` sends (DHCP option 12), so routers list the MEGA65 by name.
+- `net_release()`: DHCPRELEASE to the server, and the address dropped.
+- `gethostbyname` keeps the last answer for its TTL: the same name again (any case) is answered without a query.
+- Names in DNS queries are now sent all lower case: PETSCII capitals came out as ASCII capitals before.
+- The rest of #884's first plan (more DHCP options, gratuitous ARP, a second DNS server, a larger cache,
+  `gethostbyaddr`) moved to #899.
+- Test: `test_net_xemu.c` check 13.
+
+### Library: `<net.h>`: ICMP destination unreachable and time exceeded; `net_ping_ttl`; `examples/c/traceroute` (#881)
+
+- The stack takes ICMP errors for what it sent instead of dropping them. A connected UDP socket's next call fails with
+  `ECONNREFUSED` (port or protocol unreachable) or `EHOSTUNREACH`; a TCP `connect` fails at once instead of after
+  its retries.
+- `net_ping_ttl(ttl)`: the TTL of the echo requests. `net_ping_reply_t` has `type` and `code`: a request a router
+  answers with time exceeded or destination unreachable gives a reply from that router (`net_ping`: the round trip
+  to it).
+- `net_icmp_error(from, type, code, orig, len)`: defined in a program, it sees every ICMP error with the original
+  datagram's header (the library's does nothing).
+- `examples/c/traceroute`: `RUN "TRACEROUTE" : REM WWW.CNN.COM`. `examples/c/ping` prints ICMP errors as ping does.
+- Fragmentation needed (path MTU discovery) is not acted on.
+- Tests: `test_net_xemu.c` check 12, `test_tcp_xemu.c` check 9.
+
 ### Library: `<net.h>`'s `net_sntp`, network time; `examples/c/ntptime` (#879)
 
 - `net_sntp(server, &ts)`: the time from an NTP server (SNTP, RFC 4330) as `<time.h>`'s `time_t` (seconds since

@@ -125,7 +125,9 @@ __fastcall__ signed int shutdown(signed int s, signed int how);
 __fastcall__ signed int net_nonblock(signed int s, signed int on);
 
 /* A name's address by DNS (or "a.b.c.d" as it is); NULL on an error
- * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know) */
+ * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know).
+ * The last answer is kept for its TTL (at most 65535 s): the same name again
+ * (any case) within it is answered without the network. */
 __fastcall__ struct hostent *gethostbyname(const char *name);
 
 /* The stack */
@@ -147,6 +149,13 @@ __fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in
 /* An address by DHCP (renewed by net_poll before the lease ends): 0, -1
  * (ETIMEDOUT) when no server answered */
 __fastcall__ signed int net_dhcp(void);
+/* The host name net_dhcp sends (option 12; routers list the machine by it):
+ * up to 32 characters, copied, sent as ASCII lower case; NULL or "" none */
+__fastcall__ void net_hostname(const char *name);
+/* DHCPRELEASE to the server, and the address dropped (net_info()->ip 0):
+ * 0; -1 EINVAL when net_dhcp gave no address, ETIMEDOUT when the server's
+ * MAC was not found by ARP in 2 s (the address dropped all the same) */
+__fastcall__ signed int net_release(void);
 /* The frames waiting taken and answered, the timers run */
 __fastcall__ void net_poll(void);
 /* How long blocking calls wait, in frames (clock()); 0: forever */
@@ -239,21 +248,43 @@ __fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len);
  * busy. net_ping_recv polls the network once and gives the reply that came
  * for this program's requests (its identifier): 1 with *r filled, else 0.
  * One reply is kept until taken (a second before then is dropped), so ping
- * one at a time. Timing is the program's (clock(): frames). */
+ * one at a time. Timing is the program's (clock(): frames). A request
+ * answered with an ICMP error (#881: time exceeded, destination
+ * unreachable, from a router) gives a reply too: its type and code say so,
+ * from is the router's address, size 0. */
 #define NET_PING_MAX 1472                /* (with full frames: see NET_FRAME_SIZE) */
 typedef struct {
     in_addr_t from;                      /* who answered (network order) */
     unsigned int seq;                    /* the request's sequence number */
-    unsigned int size;                   /* its data bytes */
+    unsigned int size;                   /* its data bytes (0: an error) */
     unsigned char ttl;                   /* the reply's time to live */
+    unsigned char type;                  /* NET_ICMP_ECHO_REPLY, or an error for the request:
+                                            NET_ICMP_TIME_EXCEEDED, NET_ICMP_UNREACH */
+    unsigned char code;                  /* the error's (NET_UNREACH_*) */
 } net_ping_reply_t;
+#define NET_ICMP_ECHO_REPLY    0
+#define NET_ICMP_UNREACH       3
+#define NET_ICMP_TIME_EXCEEDED 11
+#define NET_UNREACH_NET   0
+#define NET_UNREACH_HOST  1
+#define NET_UNREACH_PROTO 2
+#define NET_UNREACH_PORT  3
+#define NET_UNREACH_FRAG  4              /* fragmentation needed (DF set) */
+#define NET_UNREACH_ADMIN 13             /* administratively prohibited */
 __fastcall__ signed int net_ping_send(in_addr_t ip, unsigned int seq, unsigned int size);
 __fastcall__ signed int net_ping_recv(net_ping_reply_t *r);
+/* The TTL of the echo requests sent from now on (1-255; 0: 64, the
+ * default): a router where it runs out answers with time exceeded, a
+ * reply of type NET_ICMP_TIME_EXCEEDED from it (traceroute) */
+__fastcall__ void net_ping_ttl(unsigned char ttl);
 /* A ping and its reply waited for (stdlib/net_ping_wait.c): a request of
  * size data bytes (its own sequence numbers), sent again while ARP asks
  * for the next hop, the reply for it taken (into *reply unless NULL); the
  * round trip in microseconds (<time.h>'s clock_us), or -1 and errno
- * (ETIMEDOUT after net_timeout from the call; EMSGSIZE, EHOSTUNREACH). */
+ * (ETIMEDOUT after net_timeout from the call; EMSGSIZE, EHOSTUNREACH).
+ * The answer may be an ICMP error for the request (reply->type: time
+ * exceeded, unreachable) rather than the echo reply: the round trip to the
+ * router that sent it. */
 __fastcall__ signed long net_ping(in_addr_t ip, unsigned int size, net_ping_reply_t *reply);
 
 /* Network time (SNTP, RFC 4330; stdlib/net_sntp.c): the time from an NTP
@@ -266,6 +297,19 @@ __fastcall__ signed long net_ping(in_addr_t ip, unsigned int size, net_ping_repl
  * gethostbyname's errors, EMFILE when no socket is free. */
 struct timespec;
 __fastcall__ signed int net_sntp(const char *server, struct timespec *t);
+
+/* ICMP errors (#881): define it in the program and it is called (from
+ * net_poll) with every destination unreachable (type 3) and time exceeded
+ * (11) that comes for what we sent: the router or host that sent it, the
+ * type and code, and the original datagram as it came back (its IP header
+ * and at least 8 bytes of its data: the UDP or TCP ports, an echo request's
+ * identifier and sequence number), len bytes. The library's does nothing.
+ * Do not send or poll from it. The stack also acts on them itself: a
+ * connected UDP socket's next call fails with ECONNREFUSED (port or
+ * protocol unreachable) or EHOSTUNREACH, a TCP connect still waiting for
+ * the SYN-ACK at once; net_ping gets those for its requests. */
+__fastcall__ void net_icmp_error(in_addr_t from, unsigned char type, unsigned char code,
+                                 const unsigned char *orig, unsigned int len);
 
 /* A line of text to the network, as Linux's netconsole: a UDP datagram to
  * net_log_to's address and port (broadcast, port 6666 at first), the

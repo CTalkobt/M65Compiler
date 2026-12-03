@@ -10,7 +10,10 @@
 ; come before it); names in it may be compressed (pointers). An RCODE
 ; (3: no such name): errno ENOENT. The name's letters are sent as ASCII lower
 ; case whether the program's strings are PETSCII or ASCII. The hostent is
-; static (the next call overwrites it).
+; static (the next call overwrites it). The last answer is kept (#884): the
+; name as the query put it (so case does not matter; names of up to 64
+; bytes so put), its address and the record's TTL (at most 65535 s): the
+; same name asked for again within it is answered without the network.
 ; The ZP convention in either library (__fastcall__ in <net.h>).
 
 ; no calls through pointers here (ln45's call graph)
@@ -19,13 +22,17 @@ cc45.icallinfo = 1
 
 .global _gethostbyname
 .extern _inet_addr, _socket, _sendto, _recvfrom, _closesocket, _errno
-.extern ___net_random, ___net_cfg, ___net_wait
+.extern ___net_random, ___net_cfg, ___net_wait, _clock
 
 DNS_MAX = 512
 EINVAL = 3
 ENOENT = 6
 ETIMEDOUT = 11
 EHOSTUNREACH = 12
+CACHE_MAX = 64              ; the longest name (as the query puts it) kept
+MULTINA = $D770
+MULTINB = $D774
+PRODUCT = $D778
 
 .segment "bss"
 __dn_msg:   .res DNS_MAX-6  ; the query, then the answer
@@ -47,6 +54,14 @@ __dn_cnt:   .res 2          ;   records left
 __dn_an:    .res 2          ;   the answers'
 __dn_t:     .res 1
 __dn_u:     .res 1
+__dn_ttl:   .res 2          ; the answer's TTL (seconds, at most 65535)
+__dn_cok:   .res 1          ; the cache (the last answer): kept,
+__dn_cql:   .res 2          ;   its query's length,
+__dn_cname: .res CACHE_MAX  ;   the name as the query put it,
+__dn_caddr: .res 4          ;   the address,
+__dn_ct:    .res 3          ;   clock() when it came,
+__dn_cttl:  .res 3          ;   and how long it is good for (frames)
+__dn_e:     .res 3
 
 .segment "code"
 
@@ -89,6 +104,10 @@ proc _gethostbyname
     stx __dn_id+1
     jsr __dn_query
     bcs @invalid
+    jsr __dn_cached         ; the last answer, still good?
+    bcs @ask
+    jmp __dn_answer
+@ask:
     lda #2                  ; socket(AF_INET, SOCK_DGRAM, 0)
     sta $10
     ldz #0
@@ -199,6 +218,7 @@ proc _gethostbyname
     beq @receive            ; not the answer: wait on
     bmi @no_name
     jsr __dn_done
+    jsr __dn_keep
     jmp __dn_answer
 @no_name:
     jsr __dn_done
@@ -344,7 +364,7 @@ proc __dn_query
     bcc @not_shifted
     cmp #$DB
     bcs @put
-    sbc #$7F                ; (C clear: - $80)
+    sbc #$5F                ; (C clear: - $60, to lower case)
     bra @put
 @not_shifted:
     cmp #$41
@@ -507,6 +527,23 @@ proc __dn_parse
     dey
     dex
     bpl @addr
+    ldy #4                  ; the TTL (big-endian; over 65535 s: 65535)
+    lda ($0A),y
+    iny
+    ora ($0A),y
+    beq @ttl
+    lda #$FF
+    sta __dn_ttl
+    sta __dn_ttl+1
+    bra @got
+@ttl:
+    iny
+    lda ($0A),y
+    sta __dn_ttl+1
+    iny
+    lda ($0A),y
+    sta __dn_ttl
+@got:
     lda #1
     rts
 @not_a:
@@ -531,6 +568,121 @@ proc __dn_parse
     jsr __dn_room
     bcs @none
     bra @answer
+endproc
+
+; the query in __dn_msg the cached one, and within its TTL: C clear,
+; __dn_addr its address; else C set
+proc __dn_cached
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __dn_cok
+    beq @miss
+    lda __dn_ql
+    cmp __dn_cql
+    bne @miss
+    lda __dn_ql+1
+    cmp __dn_cql+1
+    bne @miss
+    sec                     ; the name: the query's length less 16
+    lda __dn_ql
+    sbc #16
+    tax
+@name:
+    dex
+    bmi @time
+    lda __dn_msg+12,x
+    cmp __dn_cname,x
+    beq @name
+@miss:
+    sec
+    rts
+@time:
+    jsr _clock              ; (24 bits: clock() - when, modulo 2^24)
+    sec
+    sbc __dn_ct
+    sta __dn_e
+    txa
+    sbc __dn_ct+1
+    sta __dn_e+1
+    tya
+    sbc __dn_ct+2
+    sta __dn_e+2
+    sec                     ; within the TTL: C clear
+    lda __dn_e
+    sbc __dn_cttl
+    lda __dn_e+1
+    sbc __dn_cttl+1
+    lda __dn_e+2
+    sbc __dn_cttl+2
+    bcs @out
+    ldq __dn_caddr
+    stq __dn_addr
+    clc
+@out:
+    rts
+endproc
+
+; the answer just taken kept: the name (the query put again into __dn_msg,
+; which held the answer), the address, when, the TTL in frames (seconds
+; times the frame rate, by the hardware multiplier); a name too long to keep
+; leaves none
+proc __dn_keep
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldz #0
+    stz __dn_cok
+    jsr __dn_query
+    bcs @out
+    lda __dn_ql+1
+    bne @out
+    lda __dn_ql
+    cmp #CACHE_MAX+16+1
+    bcs @out
+    sta __dn_cql
+    ldz #0
+    stz __dn_cql+1
+    sec
+    sbc #16
+    tax
+@name:
+    dex
+    bmi @rest
+    lda __dn_msg+12,x
+    sta __dn_cname,x
+    bra @name
+@rest:
+    ldq __dn_addr
+    stq __dn_caddr
+    lda __dn_ttl
+    sta MULTINA
+    lda __dn_ttl+1
+    sta MULTINA+1
+    ldz #0
+    stz MULTINA+2
+    stz MULTINA+3
+    stz MULTINB+1
+    stz MULTINB+2
+    stz MULTINB+3
+    lda #50
+    bit $D06F
+    bpl @hz
+    lda #60
+@hz:
+    sta MULTINB
+    lda PRODUCT
+    sta __dn_cttl
+    lda PRODUCT+1
+    sta __dn_cttl+1
+    lda PRODUCT+2
+    sta __dn_cttl+2
+    jsr _clock
+    sta __dn_ct
+    stx __dn_ct+1
+    sty __dn_ct+2
+    lda #1
+    sta __dn_cok
+@out:
+    rts
 endproc
 
 ; __dn_cnt counted down: C set when it was 0

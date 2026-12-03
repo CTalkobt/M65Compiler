@@ -9,17 +9,20 @@
  *   [6] connect to a closed port: ECONNREFUSED
  *   [7] a non-blocking connect: EINPROGRESS, then established
  *   [8] no answer to the SYN: ETIMEDOUT (net_timeout)
+ *   [9] an ICMP host unreachable for the SYN (#881): EHOSTUNREACH at once
+ *       (one SYN sent, well before the retransmission), the slot usable again
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A AA
  */
 #include "tcp_sim.h"
+#include <time.h>
 
 int main(void) {
     unsigned char i, ok, buf[64];
     signed int s, n;
     struct sockaddr_in a;
-    for (i = 0; i < 10; i++) RESULT(i) = 0;
+    for (i = 0; i < 11; i++) RESULT(i) = 0;
     net_init();
     net_config(inet_addr("192.168.1.50"), inet_addr("255.255.255.0"), inet_addr("192.168.1.1"), 0);
 
@@ -102,6 +105,23 @@ int main(void) {
     net_timeout(250);
     RESULT(8) = ok ? 9 : 0;
 
-    RESULT(9) = 0xAA;
+    /* [9] */
+    {
+        clock_t t0;
+        memcpy(&a.sin_addr.s_addr, gone_ip, 4);
+        a.sin_port = htons(80);
+        s = socket(AF_INET, SOCK_STREAM, 0);
+        sent = 0;
+        t0 = clock();
+        ok = s >= 0 && connect(s, (struct sockaddr *)&a, sizeof a) < 0 && errno == EHOSTUNREACH &&
+             clock() - t0 < 25 && sent == 1;
+        ok = ok && closesocket(s) == 0;
+        s = open_to(7);                 /* (the slot taken again: established) */
+        ok = ok && s >= 0;
+        closesocket(s);
+    }
+    RESULT(9) = ok ? 10 : 0;
+
+    RESULT(10) = 0xAA;
     return 0;
 }
