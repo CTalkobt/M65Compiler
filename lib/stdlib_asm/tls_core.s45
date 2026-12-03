@@ -2266,16 +2266,14 @@ proc __tl_alloc
     rts
 endproc
 
-; far_free(CUR's buf)
+; far_free(CUR's buf): $10 the far pointer's address
 proc __tl_free
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda CUR+T_BUF
+    lda #<(CUR+T_BUF)
     sta $10
-    lda CUR+T_BUF+1
+    lda #>(CUR+T_BUF)
     sta $11
-    lda CUR+T_BUF+2
-    sta $12
     jmp _far_free
 endproc
 

@@ -16,6 +16,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the library do: an interrupt handler starting a DMA job of its own between their register writes would have moved
   the job (`test_dma_builtin_xemu.c`).
 
+### Fix: `tls_close` frees its record buffer
+
+- `tls_close` (and a failed `tls_connect`) passed `far_free` the far pointer's bytes instead of its address, so the
+  16 KB record buffer was never given back: a program making connections one after another ran out of far memory
+  after about seven. `test_tls_xemu.c` (#878 follow-up).
+
 ### Library: `<tls.h>`, a TLS 1.3 client; `examples/c/https_get`; a smaller network and crypto library (#878)
 
 - `tls_connect` / `tls_send` / `tls_recv` / `tls_close` over a connected TCP socket: TLS 1.3 with
