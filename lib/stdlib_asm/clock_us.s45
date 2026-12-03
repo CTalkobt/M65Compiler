@@ -131,7 +131,7 @@ proc __cu_measure
     inc WRAPS
     lda WRAPS
     cmp #4
-    bcs @still               ; (interrupts off: line 0)
+    bcs @still              ; (interrupts off: line 0)
 @same:
     lda R
     sta LAST
