@@ -1,0 +1,165 @@
+; poly_core.s45 — Poly1305's block function (RFC 8439) for <crypto.h> (#877)
+;
+; h (5 words: 130 bits and a little), r (4 words, clamped) and s = r + r/4
+; (words 1-3: 5/4 r, exact as r's words 1-3 are multiples of 4) are
+; poly1305.c's, one message at a time. A block: h += the 16 bytes (and 2^128
+; unless it is a padded last block: __py_hib), then h = h r (mod 2^130 - 5)
+; in 32-bit words on the MEGA65's multiplier: 2^128 = 5/4 (mod p) folds the
+; products above 2^128 into s (OpenSSL's base 2^32 scheme), the columns
+; summed (Comba: R0 R1 R2); then h4's bits from 2 up fold as 5 times their
+; value. h stays partly reduced (below 2^131); poly1305.c reduces it below p
+; at the end.
+;
+;   void __py_block(const unsigned char *m)    m $10: 16 bytes
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___py_h, ___py_r, ___py_s, ___py_hib, ___py_block
+
+MULA = $D770
+MULB = $D774
+MULO = $D778
+
+.segment "data"
+ZERO:       .dword 0
+KNOT3:      .dword $FFFFFFFC
+K3:         .dword 3
+
+.segment "bss"
+___py_h:    .res 20         ; h: 5 words
+___py_r:    .res 16         ; r
+___py_s:    .res 16         ; s (words 1-3)
+___py_hib:  .res 4          ; 1, or 0 for a padded last block
+H = ___py_h
+R = ___py_r
+S = ___py_s
+M:          .res 16         ; the block
+D:          .res 20         ; the product, reduced
+C4:         .res 4
+R0:         .res 4          ; the column accumulator
+R1:         .res 4
+R2:         .res 4
+
+.segment "code"
+
+; R0 R1 R2 += the word at x times the word at y
+.macro prod x, y
+    ldq x
+    stq MULA
+    ldq y
+    stq MULB
+    clc
+    ldq MULO
+    adcq R0
+    stq R0
+    ldq MULO+4
+    adcq R1
+    stq R1
+    lda R2                  ; (the carry added: no branch)
+    adc #0
+    sta R2
+.endmacro
+
+; a column done: dst = R0; R0 R1 R2 shifted down a word
+.macro col dst
+    ldq R0
+    stq dst
+    ldq R1
+    stq R0
+    ldq R2
+    stq R1
+    lda #0
+    sta R2
+.endmacro
+
+proc ___py_block
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #15                 ; the block
+@copy:
+    lda ($10),y
+    sta M,y
+    dey
+    bpl @copy
+    clc                     ; h += m (+ 2^128)
+    ldq H+0
+    adcq M+0
+    stq H+0
+    ldq H+4
+    adcq M+4
+    stq H+4
+    ldq H+8
+    adcq M+8
+    stq H+8
+    ldq H+12
+    adcq M+12
+    stq H+12
+    ldq H+16
+    adcq ___py_hib
+    stq H+16
+    lda #0
+    tax
+    tay
+    taz
+    stq R0
+    stq R1
+    stq R2
+    prod H+0, R+0
+    prod H+4, S+12
+    prod H+8, S+8
+    prod H+12, S+4
+    col D+0
+    prod H+0, R+4
+    prod H+4, R+0
+    prod H+8, S+12
+    prod H+12, S+8
+    prod H+16, S+4
+    col D+4
+    prod H+0, R+8
+    prod H+4, R+4
+    prod H+8, R+0
+    prod H+12, S+12
+    prod H+16, S+8
+    col D+8
+    prod H+0, R+12
+    prod H+4, R+8
+    prod H+8, R+4
+    prod H+12, R+0
+    prod H+16, S+12
+    col D+12
+    prod H+16, R+0
+    col D+16
+    ldq D+16                ; c = (h4 & ~3) + (h4 >> 2): 5 (h4 >> 2)
+    andq KNOT3
+    stq C4
+    ldq D+16
+    lsrq
+    lsrq
+    clc
+    adcq C4
+    stq C4
+    ldq D+16
+    andq K3
+    stq D+16
+    clc
+    ldq D
+    adcq C4
+    stq H
+    ldq D+4
+    adcq ZERO
+    stq H+4
+    ldq D+8
+    adcq ZERO
+    stq H+8
+    ldq D+12
+    adcq ZERO
+    stq H+12
+    ldq D+16
+    adcq ZERO
+    stq H+16
+    rts
+    .func_flags zp_call
+endproc

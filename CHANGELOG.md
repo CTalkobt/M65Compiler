@@ -18,6 +18,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Test `test_particle_xemu.c` (both conventions); example `examples/c/particles` (a fire, two torches and
   random fireworks; its check build runs 300 frames and finds the picture as it was).
 
+### Library: `<crypto.h>` — X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes (#877)
+
+- The cryptography TLS 1.3 needs (#878), in assembly where it is hot, on the Q register and the 32-bit multiplier:
+  X25519 (RFC 7748, constant time, 1.08 s a call on a MEGA65), ChaCha20 and Poly1305 and their AEAD (RFC 8439, about
+  50 KB/s), SHA-256 (FIPS 180-4, 25 KB/s), HMAC-SHA256 (RFC 2104), HKDF (RFC 5869), and `crypto_random` (the
+  hardware random number generator conditioned by SHA-256).
+- Each checked against its standard's test vectors in xemu (both conventions) and on a MEGA65.
+- `src/test/hw/report_hw.c`: a test program run on a MEGA65 with its printed lines sent to the PC by `net_log`.
+
 ### cc45: `__builtin_memcpy` and the other `__builtin_` library functions need no header (#891)
 
 - `__builtin_memcpy`, `memcmp`, `strlen`, `strcpy`, `strcmp`, `strncpy`, `strcat`, `strchr`, `strstr`, `malloc`,

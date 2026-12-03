@@ -25,6 +25,7 @@ is not a failure.
 | `net_hw.c` | `<net.h>`, PASS / FAIL per step on the screen. `-DPART=1`: init, DHCP, DNS (example.com), the helper found, UDP echo of 1, 500 and 1000 bytes. `-DPART=2`: init, DHCP, the helper found, TCP to it (3000 bytes echoed), listen / accept (the helper connects, 100 bytes each way). Two programs so that each fits bank 0 with the C stack. |
 | `net_hw_dhcp.c` | The driver and DHCP: the PHYs' registers, `net_link`, every frame in and out (`net_tap_rx` / `net_tap_tx`), DHCP decoded, `net_stats`, 10 s of the lease watched; logged with `net_log`. |
 | `tcp_hw.c` | TCP step by step (connect, 10 / 600 / 2000 bytes, close, listen), each call's result and the socket's fields (`__net_sk`) reported with `net_log`; the TCP segments of the 2000-byte and listen steps traced by the frame taps. |
+| `report_hw.c` | Any test program run on a MEGA65 with its printed lines sent to the PC (`net_log`, UDP 6666; to one PC: the program's first argument, `RUN "X" : REM 192.168.1.96`, or `-DPC_IP='"a.b.c.d"'` for etherload `-r`, which passes none), so no one has to read the screen: `cc45 -O2 '-DTEST_FILE="../../test-resources/test_x25519_xemu.c"' src/test/hw/report_hw.c -o x.prg`. The `<crypto.h>` tests were run on the MEGA65 this way. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |

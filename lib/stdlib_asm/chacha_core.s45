@@ -1,0 +1,241 @@
+; chacha_core.s45 — ChaCha20's block function (RFC 8439) for <crypto.h> (#877)
+;
+; The state (16 words: the constants, the key, the counter, the nonce) is
+; __cc_state, which chacha20.c sets; __cc_block makes the next 64 bytes of
+; keystream in W (the 20 rounds, the state added) and counts the counter up;
+; __cc_xor (out $10, in $12, len $14: 1-64) xors them over the data. The
+; rounds are the Q register's 32-bit adds and xors; the rotations by 16 and
+; 8 move bytes through the stack, 12 and 7 are 8 and then single bits.
+;
+;   void __cc_block(void)
+;   void __cc_xor(unsigned char *out, const unsigned char *in, unsigned char len)
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___cc_state, ___cc_block, ___cc_xor
+
+.segment "bss"
+___cc_state: .res 64        ; the input words
+W:          .res 64         ; the working words; the keystream
+CNT:        .res 1          ; double rounds to go
+
+.segment "code"
+
+; Q rotated left by 16: bytes 2 3 0 1
+.macro rot16
+    pha
+    phy
+    pla
+    ply
+    phz
+    phx
+    plz
+    plx
+.endmacro
+
+; Q rotated left by 8: bytes 3 0 1 2
+.macro rot8
+    pha
+    phx
+    phy
+    phz
+    pla
+    plz
+    ply
+    plx
+.endmacro
+
+; Q rotated left by 1 (bit 31 into bit 0, through C)
+.macro rotl1
+    aslq
+    adc #0
+.endmacro
+
+; Q rotated right by 1 (bit 0 into bit 31)
+.macro rotr1
+    pha
+    lsr a
+    pla
+    rorq
+.endmacro
+
+.macro rot12
+    rot8
+    rotl1
+    rotl1
+    rotl1
+    rotl1
+.endmacro
+
+.macro rot7
+    rot8
+    rotr1
+.endmacro
+
+; the quarter round on words a b c d of W
+.macro qr a, b, c, d
+    clc                     ; a += b; d ^= a; d <<<= 16
+    ldq W+4*(a)
+    adcq W+4*(b)
+    stq W+4*(a)
+    eorq W+4*(d)
+    rot16
+    stq W+4*(d)
+    clc                     ; c += d; b ^= c; b <<<= 12
+    adcq W+4*(c)
+    stq W+4*(c)
+    eorq W+4*(b)
+    rot12
+    stq W+4*(b)
+    clc                     ; a += b; d ^= a; d <<<= 8
+    adcq W+4*(a)
+    stq W+4*(a)
+    eorq W+4*(d)
+    rot8
+    stq W+4*(d)
+    clc                     ; c += d; b ^= c; b <<<= 7
+    adcq W+4*(c)
+    stq W+4*(c)
+    eorq W+4*(b)
+    rot7
+    stq W+4*(b)
+.endmacro
+
+proc ___cc_block
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq ___cc_state+0
+    stq W+0
+    ldq ___cc_state+4
+    stq W+4
+    ldq ___cc_state+8
+    stq W+8
+    ldq ___cc_state+12
+    stq W+12
+    ldq ___cc_state+16
+    stq W+16
+    ldq ___cc_state+20
+    stq W+20
+    ldq ___cc_state+24
+    stq W+24
+    ldq ___cc_state+28
+    stq W+28
+    ldq ___cc_state+32
+    stq W+32
+    ldq ___cc_state+36
+    stq W+36
+    ldq ___cc_state+40
+    stq W+40
+    ldq ___cc_state+44
+    stq W+44
+    ldq ___cc_state+48
+    stq W+48
+    ldq ___cc_state+52
+    stq W+52
+    ldq ___cc_state+56
+    stq W+56
+    ldq ___cc_state+60
+    stq W+60
+    lda #10
+    sta CNT
+@round:
+    qr 0, 4, 8, 12
+    qr 1, 5, 9, 13
+    qr 2, 6, 10, 14
+    qr 3, 7, 11, 15
+    qr 0, 5, 10, 15
+    qr 1, 6, 11, 12
+    qr 2, 7, 8, 13
+    qr 3, 4, 9, 14
+    dec CNT
+    beq @rounds_done
+    jmp @round
+@rounds_done:
+    clc
+    ldq W+0
+    adcq ___cc_state+0
+    stq W+0
+    clc
+    ldq W+4
+    adcq ___cc_state+4
+    stq W+4
+    clc
+    ldq W+8
+    adcq ___cc_state+8
+    stq W+8
+    clc
+    ldq W+12
+    adcq ___cc_state+12
+    stq W+12
+    clc
+    ldq W+16
+    adcq ___cc_state+16
+    stq W+16
+    clc
+    ldq W+20
+    adcq ___cc_state+20
+    stq W+20
+    clc
+    ldq W+24
+    adcq ___cc_state+24
+    stq W+24
+    clc
+    ldq W+28
+    adcq ___cc_state+28
+    stq W+28
+    clc
+    ldq W+32
+    adcq ___cc_state+32
+    stq W+32
+    clc
+    ldq W+36
+    adcq ___cc_state+36
+    stq W+36
+    clc
+    ldq W+40
+    adcq ___cc_state+40
+    stq W+40
+    clc
+    ldq W+44
+    adcq ___cc_state+44
+    stq W+44
+    clc
+    ldq W+48
+    adcq ___cc_state+48
+    stq W+48
+    clc
+    ldq W+52
+    adcq ___cc_state+52
+    stq W+52
+    clc
+    ldq W+56
+    adcq ___cc_state+56
+    stq W+56
+    clc
+    ldq W+60
+    adcq ___cc_state+60
+    stq W+60
+    inq ___cc_state+48      ; the block counter
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___cc_xor
+    .zp_uses $10, $11, $12, $13, $14
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+@byte:
+    cpy $14
+    bcs @done
+    lda ($12),y
+    eor W,y
+    sta ($10),y
+    iny
+    bra @byte
+@done:
+    rts
+    .func_flags zp_call
+endproc
