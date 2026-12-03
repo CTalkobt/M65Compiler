@@ -637,6 +637,16 @@ and prints each reply and the statistics; a key stops it. `make` also writes `pi
 etherload instead, `RUN : REM WWW.CNN.COM`. Checked on a MEGA65; `make test`
 runs it without a host only (its usage), not on xemu's network.
 
+### traceroute
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/traceroute) —
+The routers on the way to a host, as the traceroute command: `RUN "TRACEROUTE" : REM WWW.CNN.COM` (or `REM host,
+hops`). It starts the network (`net_init`, `net_dhcp`), looks the name up (`gethostbyname`), then sends ICMP echo
+requests with a time to live of 1, 2, 3 ... (`net_ping_ttl`): each router where one runs out answers "time exceeded"
+(#881), and `net_ping` gives its address and round trip; three a hop, `*` for none in 2 s, until the host's echo
+reply (or `!H` / `!N` / `!P` for a destination unreachable). `make` also writes `traceroute.d81`. `make test` runs it
+without a host only (its usage).
+
 ### ntptime
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ntptime) —

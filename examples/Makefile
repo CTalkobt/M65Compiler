@@ -38,6 +38,7 @@ SUBDIRS = \
 	c/comets \
 	c/ping \
 	c/ntptime \
+	c/traceroute \
 	c/map_decode \
 	c/tunes \
 	c/drums \

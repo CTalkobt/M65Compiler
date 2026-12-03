@@ -6,7 +6,9 @@
 ;   and net_sock.s45's: unsigned char __net_tcp_open(signed int s), signed int
 ;   __net_tcp_connect(s), __net_tcp_send(s, buf, len), __net_tcp_recv(s, buf,
 ;   len), __net_tcp_close(s) ($10, $12, $14); the core's __net_tcp_in(ip,
-;   tcp, len) and __net_tcp_tick(void)
+;   tcp, len) and __net_tcp_tick(void); net_sock.s45's __net_tcp_icmp(tcp,
+;   ip, err) ($10, $12, $14): an ICMP destination unreachable for a segment
+;   we sent (#881)
 ;
 ; RFC 793's states (no simultaneous open). A segment is taken when RFC 793's
 ; acceptability test passes (its sequence within the receive window), its
@@ -34,7 +36,7 @@ cc45.icallinfo = 1
 
 .global _listen, _accept, _shutdown, ___net_sock_stream
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
-.global ___net_tcp_in, ___net_tcp_tick
+.global ___net_tcp_in, ___net_tcp_tick, ___net_tcp_icmp
 .extern ___net_sk, ___net_fail, ___net_valid, ___net_ring, ___net_sock_alloc, ___net_sock_free
 .extern ___net_ephemeral, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting
@@ -855,6 +857,65 @@ proc __nt_finish
     jmp ___net_sock_free
 @out:
     rts
+endproc
+
+; an ICMP destination unreachable for a segment we sent (#881; net_sock.s45's
+; __net_icmp_sock, which has made it the errno $14): $10 the segment's TCP
+; header (its first 8 bytes), $12 its IP header. A connection being opened
+; (SYN_SENT) from that port to that address and port fails at once (connect:
+; the errno; as Linux's) instead of after its retries; one already open
+; passes it over (RFC 1122 4.2.3.9: a soft error, the retransmissions go on)
+proc ___net_tcp_icmp
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+@sock:
+    lda ___net_sk+F_TYPE,x
+    cmp #S_TCP
+    bne @next
+    lda ___net_sk+F_STATE,x
+    cmp #T_SYN_SENT
+    bne @next
+    ldy #0                  ; our port: the segment's source
+    lda ($10),y
+    cmp ___net_sk+F_PORT,x
+    bne @next
+    iny
+    lda ($10),y
+    cmp ___net_sk+F_PORT+4,x
+    bne @next
+    iny                     ; the peer's: its destination
+    lda ($10),y
+    cmp ___net_sk+F_PPORT,x
+    bne @next
+    iny
+    lda ($10),y
+    cmp ___net_sk+F_PPORT+4,x
+    bne @next
+    stx __nt_s
+    ldy #16                 ; and the peer's address
+@peer:
+    lda ($12),y
+    cmp ___net_sk+F_PEER,x
+    bne @not
+    inx
+    inx
+    inx
+    inx
+    iny
+    cpy #20
+    bne @peer
+    lda $14
+    jmp __nt_finish         ; closed, errno $14 for connect
+@not:
+    ldx __nt_s
+@next:
+    inx
+    cpx #NET_MAX_SOCKETS
+    bcc @sock
+    rts
+    .func_flags zp_call
 endproc
 
 ; ---- receiving ---------------------------------------------------------------

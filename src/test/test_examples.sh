@@ -458,6 +458,14 @@ test_text "comets" "$EXAMPLES/c/comets/ccheck.prg" "COMETS CHECK OK, 300 FRAMES"
 
 }
 
+unit_39() {   # traceroute
+build_example "$EXAMPLES/c/traceroute"
+# run without a host: the usage, no network used (as ping's; traceroute
+# itself is tested on a MEGA65)
+test_text "traceroute" "$EXAMPLES/c/traceroute/traceroute.prg" "USAGE:" 10
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10
