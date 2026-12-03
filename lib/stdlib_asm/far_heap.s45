@@ -1,5 +1,5 @@
 ; far_heap.s45 — <far_ptr.h>'s chip RAM heap in banks 4 and 5: far_malloc,
-; far_free, far_size_long, far_reserve, far_unreserve, bank_reset, bank_reset_all (the rest
+; far_free, far_reserve, far_unreserve (far_heap_ext.s45: far_size_long, bank_reset, bank_reset_all; the rest
 ; of the API, and attic RAM's pointers, are stdlib/far_malloc.c)
 ;
 ; A bank's heap is $0100-$FFFF, described by up to 32 records in address
@@ -30,9 +30,10 @@ GRAPHICS_ALLOC5 = $02AE
 SYSTEM_ALLOC4 = $02A5
 SYSTEM_ALLOC5 = $02AF
 
-.global _far_malloc, _far_free, _far_size_long, _far_reserve, _far_unreserve, _bank_reset, _bank_reset_all
+.global _far_malloc, _far_free, _far_reserve, _far_unreserve
 .global ___far_screen
-.global ___far_heap_avail
+; for far_heap_ext.s45 (far_size_long, __far_heap_avail, bank_reset, bank_reset_all)
+.global __fh_ptr, __fh_sel, __fh_find, __fh_sizl, __fh_sizh, __fh_t, __fh_base, __fh_end, __fh_st, __fh_n
 .weak ___far_attic_alloc_route, ___far_attic_free_route, ___far_attic_size_route
 .extern ___ovl_store_bank, ___ovl_store_first, ___ovl_store_last
 .extern ___ovl_store2_bank, ___ovl_store2_first, ___ovl_store2_last
@@ -96,6 +97,7 @@ proc __fh_sel
 @no:
     sec
     rts
+    .func_flags zp_call
 endproc
 
 ; __fh_end into the bank's count
@@ -651,6 +653,7 @@ proc __fh_ptr
     lda ($10),y
     plp
     rts
+    .func_flags zp_call
 endproc
 
 ; X: the allocated record at offset __fh_first, carry clear; none: carry set
@@ -676,6 +679,7 @@ proc __fh_find
     bra @rec
 @out:
     rts
+    .func_flags zp_call
 endproc
 
 ; void far_free(far_ptr_t ptr): $10 the pointer's address
@@ -747,78 +751,7 @@ proc __fh_merge
     rts
 endproc
 
-; unsigned long far_size_long(far_ptr_t ptr): $10 the pointer's address
-proc _far_size_long
-    .zp_uses $10, $11
-    .reg_clobbers A, X, Y, Z
-    .flag_clobbers C, N, Z, V
-    jsr __fh_ptr
-    beq @zero
-    tax
-    bmi @attic
-    jsr __fh_sel
-    bcs @zero
-    jsr __fh_find
-    bcs @zero
-    lda __fh_sizl,x
-    ldy __fh_sizh,x
-    phy
-    plx
-    ldy #0
-    ldz #0
-    rts
-@zero:
-    lda #0
-    tax
-    tay
-    taz
-    rts
-@attic:
-    jsr ___far_attic_size_route
-    rts
-    .func_flags zp_call
-endproc
 
-; size_t __far_heap_avail(bank_t bank): $FF00 less the allocated and kept
-; bytes (far_malloc.c's bank_available); 0 for another bank
-proc ___far_heap_avail
-    .zp_uses $10, $11
-    .reg_clobbers A, X, Y
-    .flag_clobbers C, N, Z, V
-    lda $10
-    jsr __fh_sel
-    bcs @zero
-    lda #0
-    sta __fh_t
-    lda #$FF
-    sta __fh_t+1
-    ldx __fh_base
-@rec:
-    cpx __fh_end
-    bcs @done
-    lda __fh_st,x
-    cmp #1
-    beq @nx
-    sec
-    lda __fh_t
-    sbc __fh_sizl,x
-    sta __fh_t
-    lda __fh_t+1
-    sbc __fh_sizh,x
-    sta __fh_t+1
-@nx:
-    inx
-    bra @rec
-@done:
-    lda __fh_t
-    ldx __fh_t+1
-    rts
-@zero:
-    lda #0
-    tax
-    rts
-    .func_flags zp_call
-endproc
 
 ; __fh_lf / __fh_ll := $10 / $14 (far_reserve's, far_unreserve's range)
 proc __fh_lfll
@@ -1121,35 +1054,7 @@ proc _far_unreserve
     .func_flags zp_call
 endproc
 
-; void bank_reset(bank_t bank): every block of bank 4 or 5 free (far_reserve's
-; ranges stay: carved again at the next far_malloc)
-proc _bank_reset
-    .zp_uses $10, $11
-    .reg_clobbers A, X
-    .flag_clobbers C, N, Z, V
-    lda $10
-    cmp #4
-    bcc @out
-    cmp #6
-    bcs @out
-    tax
-    lda #0
-    sta __fh_n-4,x
-@out:
-    rts
-    .func_flags zp_call
-endproc
 
-; void bank_reset_all(void)
-proc _bank_reset_all
-    .reg_clobbers A
-    .flag_clobbers N, Z
-    lda #0
-    sta __fh_n
-    sta __fh_n+1
-    rts
-    .func_flags zp_call
-endproc
 
 ; Without far_attic_hook.c (no attic RAM): far_malloc(.., BANK_ATTIC) gives
 ; the null pointer, far_free does nothing, far_size_long is 0

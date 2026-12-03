@@ -1,0 +1,117 @@
+; far_heap_ext.s45 — the rarer parts of <far_ptr.h>'s chip RAM heap (#878: out
+; of far_heap.s45, so a program that only allocates and frees does not link
+; them): far_size_long, __far_heap_avail (bank_available), bank_reset,
+; bank_reset_all. They work on far_heap.s45's records.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _far_size_long, ___far_heap_avail, _bank_reset, _bank_reset_all
+.extern __fh_ptr, __fh_sel, __fh_find, __fh_sizl, __fh_sizh, __fh_t, __fh_base, __fh_end, __fh_st, __fh_n
+.extern ___far_attic_size_route
+
+.segment "code"
+
+; unsigned long far_size_long(far_ptr_t ptr): $10 the pointer's address
+proc _far_size_long
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __fh_ptr
+    beq @zero
+    tax
+    bmi @attic
+    jsr __fh_sel
+    bcs @zero
+    jsr __fh_find
+    bcs @zero
+    lda __fh_sizl,x
+    ldy __fh_sizh,x
+    phy
+    plx
+    ldy #0
+    ldz #0
+    rts
+@zero:
+    lda #0
+    tax
+    tay
+    taz
+    rts
+@attic:
+    jsr ___far_attic_size_route
+    rts
+    .func_flags zp_call
+endproc
+
+; size_t __far_heap_avail(bank_t bank): $FF00 less the allocated and kept
+; bytes (far_malloc.c's bank_available); 0 for another bank
+proc ___far_heap_avail
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda $10
+    jsr __fh_sel
+    bcs @zero
+    lda #0
+    sta __fh_t
+    lda #$FF
+    sta __fh_t+1
+    ldx __fh_base
+@rec:
+    cpx __fh_end
+    bcs @done
+    lda __fh_st,x
+    cmp #1
+    beq @nx
+    sec
+    lda __fh_t
+    sbc __fh_sizl,x
+    sta __fh_t
+    lda __fh_t+1
+    sbc __fh_sizh,x
+    sta __fh_t+1
+@nx:
+    inx
+    bra @rec
+@done:
+    lda __fh_t
+    ldx __fh_t+1
+    rts
+@zero:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; void bank_reset(bank_t bank): every block of bank 4 or 5 free (far_reserve's
+; ranges stay: carved again at the next far_malloc)
+proc _bank_reset
+    .zp_uses $10, $11
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    lda $10
+    cmp #4
+    bcc @out
+    cmp #6
+    bcs @out
+    tax
+    lda #0
+    sta __fh_n-4,x
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; void bank_reset_all(void)
+proc _bank_reset_all
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda #0
+    sta __fh_n
+    sta __fh_n+1
+    rts
+    .func_flags zp_call
+endproc
