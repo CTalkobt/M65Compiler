@@ -638,6 +638,30 @@ uses `NET_FRAME_SIZE(590)` and prints with `putchar` rather than `printf`.
 line to a PC (UDP 6666) too. Checked on a MEGA65 against example.com;
 `make test` runs it without a host only.
 
+### wget
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/wget) —
+A page over HTTP or HTTPS with `<http.h>`: `RUN "WGET" : REM EXAMPLE.COM/`,
+`RUN "WGET" : REM HTTPS://EXAMPLE.COM/`, or with a file name after a comma
+(`... : REM HTTPS://EXAMPLE.COM/, PAGE`) to save the page into a sequential
+file on drive 8. `http_get` follows redirects and undoes chunked transfer
+coding; each header line is shown as it comes (`http_header`), then the
+page. `HTTP_HTTPS;` links the TLS client; to fit bank 0 with it the frame
+buffers and the client's buffers go in `$1600`-`$1EFF`
+(`NET_FRAME_SIZE(590)`, `HTTP_BUFFERS_AT(0x1AA0)`) and the file is written
+with the KERNAL's own calls (`cbm_k_*`), not `stdio`. `-DWGET_LOG='"a.b.c.d"'`
+sends each line to a PC (UDP 6666). Checked on a MEGA65 against example.com
+(HTTP and HTTPS) and httpbin.org (redirects, chunked); `make test` runs it
+without a URL only.
+
+### weather
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/weather) —
+The weather in a line from wttr.in over plain HTTP: `RUN "WEATHER" : REM
+LONDON` asks for `http://wttr.in/LONDON?format=3` and shows the answer, its
+weather symbol (an emoji in UTF-8) as words. Without `HTTP_HTTPS` no TLS is
+linked: the program ends at `$7E00`.
+
 ### ping
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ping) —

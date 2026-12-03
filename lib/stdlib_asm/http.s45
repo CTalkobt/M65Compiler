@@ -1,0 +1,1277 @@
+; http.s45 — <http.h>'s HTTP/1.1 client (#880): http_get, http_info
+;
+; One connection at a time, its state here. The URL is split into the
+; scheme (http / https), the host (ASCII lower case), the port and the path
+; (ASCII); the request is put together in BUF (sent each time it fills, and
+; at its end: one TCP segment or TLS record for most) and sent; the response
+; is read into BUF (255 bytes a time) and taken a byte at a time by a state
+; machine: the status line and the headers a line at a time (LINE, to
+; http_header), then the body: runs of BUF handed to the program as they
+; are, or the chunked coding's size lines, data and CR LFs, then its
+; trailer. A redirect's response is left at the end of its headers. https
+; goes through __http_tls_* (http_tls.c, linked by HTTP_HTTPS; else
+; http_weak.c's, which refuse). The program's functions are called through
+; http_call.c, in the program's convention.
+;
+; The ZP convention in either library (__fastcall__ in the header): the URL
+; in $10, body in $12, ctx in $14.
+
+; (the program's functions are called from http_call.c)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _http_get, _http_info
+.extern _gethostbyname, _socket, _connect, _send, _recv, _closesocket, _errno
+.extern ___net_sock_stream
+.extern ___http_tls_connect, ___http_tls_send, ___http_tls_recv, ___http_tls_close, ___http_weak
+.extern ___http_call_header, ___http_call_body, ___http_body, ___http_ctx
+
+; the buffers (648 bytes): http_bufs.s45's BSS, or where the program's
+; HTTP_BUFFERS_AT puts them
+.extern ___http_bufs
+#define HOST ___http_bufs
+#define PATH ___http_bufs+64
+#define LINE ___http_bufs+264
+#define BUF ___http_bufs+392
+
+P = $08                     ; a pointer
+Q = $0A                     ; another
+
+HOPS = 5                    ; redirects followed
+EINVAL = 3
+EPROTO = 26
+RECV = 255                  ; bytes asked for a time (an index fits a byte)
+
+S_HEAD = 0                  ; the status line and headers
+S_BODY = 1                  ; the body as it comes
+S_SIZE = 2                  ; a chunk's size line
+S_DATA = 3                  ; a chunk's data
+S_CRLF = 4                  ; the CR LF after it
+S_TRAIL = 5                 ; the trailer, to its empty line
+S_DONE = 6
+
+I_STATUS = 0                ; http_info_t
+I_REDIR = 2
+I_CHUNK = 3
+I_LENGTH = 4
+I_RECV = 8
+
+.segment "data"
+S_HTTPS:    .ascii "https://"
+            .byte 0
+S_HTTP:     .ascii "http://"
+            .byte 0
+S_STATUS:   .ascii "http/"
+            .byte 0
+S_LENGTH:   .ascii "content-length:"
+            .byte 0
+S_TE:       .ascii "transfer-encoding:"
+            .byte 0
+S_CHUNKED:  .ascii "chunked"
+            .byte 0
+S_LOC:      .ascii "location:"
+            .byte 0
+R_GET:      .ascii "GET "
+            .byte 0
+R_HOST:     .ascii " HTTP/1.1\r\nHost: "
+            .byte 0
+R_COLON:    .ascii ":"
+            .byte 0
+R_END:      .ascii "\r\nUser-Agent: cc45-http (MEGA65)\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+            .byte 0
+TENS:       .word 10000, 1000, 100, 10, 1
+
+.segment "bss"
+INFO:       .res 12         ; http_info_t
+PORT:       .res 2
+TLS:        .res 1          ; https
+SOCK:       .res 2
+NL:         .res 1
+STATE:      .res 1
+HAVELOC:    .res 1
+REDIR:      .res 1          ; the response was a redirect to follow
+COUNTED:    .res 1          ; Content-Length came
+LEFT:       .res 4          ; the body's or the chunk's bytes still to come
+T4:         .res 4
+ASCII:      .res 1          ; the URL is ASCII (a Location), not PETSCII
+N:          .res 1          ; bytes in BUF
+I:          .res 1          ; the next of them
+RUN:        .res 1
+K:          .res 1          ; the request's bytes in BUF
+FAIL:       .res 1          ; a send failed
+ERR:        .res 2
+ADDR:       .res 16         ; struct sockaddr_in
+DIG:        .res 6          ; the port in digits
+
+.segment "code"
+
+proc _http_info
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    lda #<INFO
+    ldx #>INFO
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; ---- characters ---------------------------------------------------------------
+
+; A: a capital (ASCII) made small; X, Y kept
+proc __hp_lower
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    cmp #$41
+    bcc @out
+    cmp #$5B
+    bcs @out
+    adc #$20
+@out:
+    rts
+endproc
+
+; A: in ASCII, from PETSCII unless ASCII (letters: $41-$5A small, $C1-$DA
+; capitals); X, Y kept
+proc __hp_asc
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    pha
+    lda ASCII
+    bne @asis
+    pla
+    cmp #$41
+    bcc @out
+    cmp #$5B
+    bcc @small
+    cmp #$C1
+    bcc @out
+    cmp #$DB
+    bcs @out
+    sbc #$7F                ; (C clear: - $80)
+    rts
+@small:
+    adc #$20
+@out:
+    rts
+@asis:
+    pla
+    rts
+endproc
+
+; does the text at P (as __hp_asc takes it, either case) start with A/X's
+; (ASCII, small, 0 at the end): C set
+proc __hp_starts
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    sta Q
+    stx Q+1
+    ldy #0
+@loop:
+    lda (Q),y
+    beq @yes
+    tax
+    lda (P),y
+    jsr __hp_asc
+    jsr __hp_lower
+    stx T4
+    cmp T4
+    bne @no
+    iny
+    bne @loop
+@no:
+    clc
+    rts
+@yes:
+    sec
+    rts
+endproc
+
+; P += A
+proc __hp_skip
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    clc
+    adc P
+    sta P
+    bcc @out
+    inc P+1
+@out:
+    rts
+endproc
+
+; ---- numbers ------------------------------------------------------------------
+
+; LEFT <<= 1
+proc __hp_shl
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    asl LEFT
+    rol LEFT+1
+    rol LEFT+2
+    rol LEFT+3
+    rts
+endproc
+
+; LEFT = LEFT * 10 + A
+proc __hp_dec
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    pha
+    ldx #3
+@copy:
+    lda LEFT,x
+    sta T4,x
+    dex
+    bpl @copy
+    jsr __hp_shl
+    jsr __hp_shl
+    ldx #0
+    ldy #4
+    clc
+@add:
+    lda LEFT,x
+    adc T4,x
+    sta LEFT,x
+    inx
+    dey
+    bne @add
+    jsr __hp_shl
+    pla
+    clc
+    adc LEFT
+    sta LEFT
+    bcc @out
+    inc LEFT+1
+    bne @out
+    inc LEFT+2
+    bne @out
+    inc LEFT+3
+@out:
+    rts
+endproc
+
+proc __hp_zero
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda #0
+    sta LEFT
+    sta LEFT+1
+    sta LEFT+2
+    sta LEFT+3
+    rts
+endproc
+
+; LEFT = the decimal number at P (spaces before it skipped)
+proc __hp_number
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    jsr __hp_zero
+    ldy #0
+@space:
+    lda (P),y
+    cmp #$20
+    bne @digit
+    iny
+    bne @space
+@digit:
+    lda (P),y
+    sec
+    sbc #$30
+    cmp #10
+    bcs @out
+    phy
+    jsr __hp_dec
+    ply
+    iny
+    bne @digit
+@out:
+    rts
+endproc
+
+; LEFT = LINE's hex number (a chunk's size, up to a ';' or the end)
+proc __hp_hex
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    jsr __hp_zero
+    ldy #0
+@loop:
+    lda LINE,y
+    sec
+    sbc #$30
+    cmp #10
+    bcc @digit
+    lda LINE,y
+    ora #$20
+    sec
+    sbc #$61
+    cmp #6
+    bcs @out
+    adc #10
+@digit:
+    tax
+    jsr __hp_shl
+    jsr __hp_shl
+    jsr __hp_shl
+    jsr __hp_shl
+    txa
+    ora LEFT
+    sta LEFT
+    iny
+    bne @loop
+@out:
+    rts
+endproc
+
+; ---- the URL ------------------------------------------------------------------
+
+; the URL at P (ASCII set: a Location, else PETSCII) into HOST, PORT, PATH,
+; TLS: C clear; C set errno EINVAL. A Location of a path alone (already in
+; PATH) keeps the server
+proc __hp_parse
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ASCII
+    beq @full
+    ldy #0
+    lda (P),y
+    cmp #$2F                ; '/'
+    bne @full
+    clc
+    rts
+@full:
+    lda #0
+    sta TLS
+    sta PORT+1
+    lda #80
+    sta PORT
+    lda #<S_HTTPS
+    ldx #>S_HTTPS
+    jsr __hp_starts
+    bcc @not_s
+    inc TLS
+    lda #<443
+    sta PORT
+    lda #>443
+    sta PORT+1
+    lda #8
+    bra @skip
+@not_s:
+    lda #<S_HTTP
+    ldx #>S_HTTP
+    jsr __hp_starts
+    bcc @host0
+    lda #7
+@skip:
+    jsr __hp_skip
+@host0:
+    ldy #0
+@host:
+    lda (P),y
+    jsr __hp_asc
+    jsr __hp_lower
+    cmp #0
+    beq @hend
+    cmp #$2F                ; '/'
+    beq @hend
+    cmp #$3A                ; ':'
+    beq @hend
+    cpy #63
+    bcs @bad
+    sta HOST,y
+    iny
+    bne @host
+@hend:
+    tax
+    lda #0
+    sta HOST,y
+    cpy #0
+    beq @bad
+    tya
+    jsr __hp_skip
+    cpx #$3A
+    bne @path
+    lda #1                  ; ':' and the port
+    jsr __hp_skip
+    jsr __hp_number         ; (no spaces in a URL)
+    lda LEFT
+    sta PORT
+    lda LEFT+1
+    sta PORT+1
+    ora PORT
+    beq @bad
+    ldy #0                  ; past its digits
+@pd:
+    lda (P),y
+    sec
+    sbc #$30
+    cmp #10
+    bcs @pe
+    iny
+    bne @pd
+@pe:
+    tya
+    jsr __hp_skip
+@path:
+    ldx #0
+    ldy #0
+    lda (P),y
+    cmp #$2F
+    beq @copy
+    lda #$2F
+    sta PATH
+    inx
+@copy:
+    lda (P),y
+    beq @pend
+    cpx #199
+    bcs @bad
+    jsr __hp_asc
+    sta PATH,x
+    inx
+    iny
+    bne @copy
+@pend:
+    lda #0
+    sta PATH,x
+    clc
+    rts
+@bad:
+    lda #EINVAL
+    sta _errno
+    lda #0
+    sta _errno+1
+    sec
+    rts
+endproc
+
+; ---- the connection -----------------------------------------------------------
+
+; errno kept in ERR / back
+proc __hp_save
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda _errno
+    sta ERR
+    lda _errno+1
+    sta ERR+1
+    rts
+endproc
+
+proc __hp_restore
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda ERR
+    sta _errno
+    lda ERR+1
+    sta _errno+1
+    rts
+endproc
+
+; the connection closed (TLS's first), errno kept
+proc __hp_close
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __hp_save
+    lda SOCK+1
+    bmi @out
+    lda TLS
+    beq @tcp
+    jsr ___http_tls_close
+@tcp:
+    lda SOCK
+    sta $10
+    lda SOCK+1
+    sta $11
+    jsr _closesocket
+    lda #$FF
+    sta SOCK
+    sta SOCK+1
+@out:
+    jmp __hp_restore
+endproc
+
+; A/X bytes of BUF sent; FAIL set when it fails
+proc __hp_send
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy TLS
+    beq @tcp
+    sta $12
+    stx $13
+    lda #<BUF
+    sta $10
+    lda #>BUF
+    sta $11
+    jsr ___http_tls_send
+    bra @check
+@tcp:
+    sta $14
+    stx $15
+    lda SOCK
+    sta $10
+    lda SOCK+1
+    sta $11
+    lda #<BUF
+    sta $12
+    lda #>BUF
+    sta $13
+    lda #0
+    sta $16
+    sta $17
+    jsr _send
+@check:
+    txa
+    bpl @out
+    lda #1
+    sta FAIL
+@out:
+    rts
+endproc
+
+; A/X's text (0 at the end) put after the request's K bytes in BUF, BUF
+; sent each time it fills
+proc __hp_put
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta Q
+    stx Q+1
+    ldy #0
+@loop:
+    lda (Q),y
+    beq @out
+    ldx K
+    sta BUF,x
+    inx
+    stx K
+    bne @next
+    phy                     ; (256: sent)
+    lda Q
+    pha
+    lda Q+1
+    pha
+    lda #0
+    ldx #1
+    jsr __hp_send
+    pla
+    sta Q+1
+    pla
+    sta Q
+    ply
+@next:
+    iny
+    bne @loop
+@out:
+    rts
+endproc
+
+; connected to HOST:PORT (TLS's handshake when https) and the request sent:
+; C clear; C set errno
+proc __hp_request
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<HOST
+    sta $10
+    lda #>HOST
+    sta $11
+    jsr _gethostbyname
+    sta P
+    stx P+1
+    ora P+1
+    bne @found
+    sec
+    rts
+@found:
+    ldy #8                  ; h_addr_list[0]: its 4 bytes
+    lda (P),y
+    sta Q
+    iny
+    lda (P),y
+    sta Q+1
+    ldy #0
+    lda (Q),y
+    sta P
+    iny
+    lda (Q),y
+    sta P+1
+    ldy #3
+@ip:
+    lda (P),y
+    sta ADDR+4,y
+    dey
+    bpl @ip
+    lda #0
+    ldx #7
+@zero:
+    sta ADDR+8,x
+    dex
+    bpl @zero
+    sta ADDR+1
+    lda #2                  ; AF_INET
+    sta ADDR
+    lda PORT+1              ; (network order)
+    sta ADDR+2
+    lda PORT
+    sta ADDR+3
+    lda #2                  ; socket(AF_INET, SOCK_STREAM, 0)
+    sta $10
+    lda #0
+    sta $11
+    sta $14
+    sta $15
+    lda ___net_sock_stream
+    sta $12
+    lda ___net_sock_stream+1
+    sta $13
+    jsr _socket
+    sta SOCK
+    stx SOCK+1
+    txa
+    bpl @sock
+    sec
+    rts
+@sock:
+    lda SOCK
+    sta $10
+    lda SOCK+1
+    sta $11
+    lda #<ADDR
+    sta $12
+    lda #>ADDR
+    sta $13
+    lda #16
+    sta $14
+    lda #0
+    sta $15
+    jsr _connect
+    txa
+    bmi @fail
+    lda TLS
+    beq @sent
+    lda SOCK
+    sta $10
+    lda SOCK+1
+    sta $11
+    lda #<HOST
+    sta $12
+    lda #>HOST
+    sta $13
+    jsr ___http_tls_connect
+    txa
+    bmi @fail
+@sent:
+    lda #0
+    sta K
+    sta FAIL
+    lda #<R_GET
+    ldx #>R_GET
+    jsr __hp_put
+    lda #<PATH
+    ldx #>PATH
+    jsr __hp_put
+    lda #<R_HOST
+    ldx #>R_HOST
+    jsr __hp_put
+    lda #<HOST
+    ldx #>HOST
+    jsr __hp_put
+    jsr __hp_port
+    lda #<R_END
+    ldx #>R_END
+    jsr __hp_put
+    lda K
+    beq @check
+    ldx #0
+    jsr __hp_send
+@check:
+    lda FAIL
+    bne @fail
+    clc
+    rts
+@fail:
+    jsr __hp_close          ; (errno kept)
+    sec
+    rts
+endproc
+
+; ":port" put when it is not the scheme's
+proc __hp_port
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda TLS
+    bne @s
+    lda PORT
+    cmp #80
+    bne @put
+    lda PORT+1
+    bne @put
+    rts
+@s:
+    lda PORT
+    cmp #<443
+    bne @put
+    lda PORT+1
+    cmp #>443
+    bne @put
+    rts
+@put:
+    lda #<R_COLON
+    ldx #>R_COLON
+    jsr __hp_put
+    lda PORT                ; its digits: the powers of ten taken away
+    sta T4
+    lda PORT+1
+    sta T4+1
+    ldx #0                  ; (a TENS index)
+    ldy #0                  ; (digits written)
+@power:
+    lda #$30
+    sta T4+2
+@sub:
+    lda T4
+    sec
+    sbc TENS,x
+    sta T4+3
+    lda T4+1
+    sbc TENS+1,x
+    bcc @digit
+    sta T4+1
+    lda T4+3
+    sta T4
+    inc T4+2
+    bra @sub
+@digit:
+    lda T4+2
+    cpy #0                  ; (no leading zeros)
+    bne @keep
+    cmp #$30
+    bne @keep
+    cpx #8
+    bne @next
+@keep:
+    sta DIG,y
+    iny
+@next:
+    inx
+    inx
+    cpx #10
+    bcc @power
+    lda #0
+    sta DIG,y
+    lda #<DIG
+    ldx #>DIG
+    jmp __hp_put
+endproc
+
+; ---- the response -------------------------------------------------------------
+
+; is it a redirect to follow (301 302 303 307 308, a Location, fewer than
+; HOPS so far): C set
+proc __hp_redirect
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    lda HAVELOC
+    beq @no
+    lda INFO+I_REDIR
+    cmp #HOPS
+    bcs @no
+    lda INFO+I_STATUS+1
+    cmp #1
+    bne @no
+    lda INFO+I_STATUS
+    ldx #4
+@find:
+    cmp CODES,x
+    beq @yes
+    dex
+    bpl @find
+@no:
+    clc
+    rts
+@yes:
+    sec
+    rts
+CODES:
+    .byte <301, <302, <303, <307, <308
+endproc
+
+; a line's character (A): LF ends it (C set, LINE's 0 written), CR dropped,
+; the rest kept (127 at most)
+proc __hp_take
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    ldx NL
+    cmp #10
+    beq @end
+    cmp #13
+    beq @no
+    cpx #127
+    bcs @no
+    sta LINE,x
+    inc NL
+@no:
+    clc
+    rts
+@end:
+    lda #0
+    sta LINE,x
+    sec
+    rts
+endproc
+
+; a header line in LINE: the status, Content-Length, Transfer-Encoding,
+; Location; the empty line ends them. C set: not HTTP
+proc __hp_header
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<LINE
+    sta $10
+    lda #>LINE
+    sta $11
+    jsr ___http_call_header
+    lda #<LINE
+    sta P
+    lda #>LINE
+    sta P+1
+    lda INFO+I_STATUS+1
+    bpl @known
+    lda #<S_STATUS          ; the status line: HTTP/1.x NNN
+    ldx #>S_STATUS
+    jsr __hp_starts
+    bcc @bad
+    lda NL
+    cmp #12
+    bcc @bad
+    lda #9
+    jsr __hp_skip
+    jsr __hp_number
+    lda LEFT
+    sta INFO+I_STATUS
+    lda LEFT+1
+    sta INFO+I_STATUS+1
+    clc
+    rts
+@bad:
+    sec
+    rts
+@known:
+    lda NL
+    bne @field
+    lda INFO+I_CHUNK        ; the end of the headers
+    beq @plain
+    lda #S_SIZE
+    bra @state
+@plain:
+    lda #S_BODY
+    ldx COUNTED
+    beq @state
+    ldx LEFT
+    bne @state
+    ldx LEFT+1
+    bne @state
+    ldx LEFT+2
+    bne @state
+    ldx LEFT+3
+    bne @state
+    lda #S_DONE
+@state:
+    sta STATE
+    clc
+    rts
+@field:
+    lda #<S_LENGTH
+    ldx #>S_LENGTH
+    jsr __hp_starts
+    bcc @te
+    lda #15
+    jsr __hp_skip
+    jsr __hp_number
+    ldx #3
+@len:
+    lda LEFT,x
+    sta INFO+I_LENGTH,x
+    dex
+    bpl @len
+    lda #1
+    sta COUNTED
+    clc
+    rts
+@te:
+    lda #<S_TE
+    ldx #>S_TE
+    jsr __hp_starts
+    bcc @loc
+@word:
+    lda #1                  ; "chunked" anywhere after it
+    jsr __hp_skip
+    ldy #0
+    lda (P),y
+    beq @done
+    lda #<S_CHUNKED
+    ldx #>S_CHUNKED
+    jsr __hp_starts
+    bcc @word
+    lda #1
+    sta INFO+I_CHUNK
+@done:
+    clc
+    rts
+@loc:
+    lda #<S_LOC
+    ldx #>S_LOC
+    jsr __hp_starts
+    bcc @done
+    lda #9
+    jsr __hp_skip
+    ldy #0
+@sp:
+    lda (P),y
+    cmp #$20
+    bne @copy0
+    iny
+    bne @sp
+@copy0:
+    ldx #0
+@copy:
+    lda (P),y
+    sta PATH,x
+    beq @have
+    cpx #199
+    bcs @cut
+    inx
+    iny
+    bne @copy
+@cut:
+    lda #0
+    sta PATH,x
+@have:
+    lda #1
+    sta HAVELOC
+    clc
+    rts
+endproc
+
+; RUN bytes of BUF from I handed to the program (http_call.c): A nonzero
+; when it says stop; INFO's received counted
+proc __hp_body
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda RUN
+    clc
+    adc INFO+I_RECV
+    sta INFO+I_RECV
+    bcc @counted
+    inc INFO+I_RECV+1
+    bne @counted
+    inc INFO+I_RECV+2
+    bne @counted
+    inc INFO+I_RECV+3
+@counted:
+    lda #<BUF
+    clc
+    adc I
+    sta $10
+    lda #>BUF
+    adc #0
+    sta $11
+    lda RUN
+    sta $12
+    lda #0
+    sta $13
+    jsr ___http_call_body
+    stx T4
+    ora T4
+    rts
+endproc
+
+; one response read: C clear (done, stopped by the program, or a redirect
+; to follow: REDIR); C set errno
+proc __hp_response
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #$FF
+    sta INFO+I_STATUS
+    sta INFO+I_STATUS+1
+    ldx #3
+@init:
+    sta INFO+I_LENGTH,x
+    dex
+    bpl @init
+    lda #0
+    sta INFO+I_CHUNK
+    ldx #3
+@init2:
+    sta INFO+I_RECV,x
+    dex
+    bpl @init2
+    sta STATE               ; (S_HEAD)
+    sta NL
+    sta HAVELOC
+    sta COUNTED
+    sta REDIR
+    sta N
+    sta I
+    jsr __hp_zero
+@next:
+    lda STATE
+    cmp #S_DONE
+    bne @more
+@done:
+    lda INFO+I_STATUS+1     ; closed before a status line
+    bmi @eproto
+    clc
+    rts
+@more:
+    lda I
+    cmp N
+    bne @byte
+    jsr __hp_recv           ; BUF refilled
+    bcs @error
+    sta N
+    lda #0
+    sta I
+    lda N
+    bne @next
+    lda STATE               ; the server closed
+    cmp #S_HEAD
+    beq @done
+    cmp #S_BODY
+    bne @eproto
+    lda COUNTED
+    beq @ok
+@eproto:
+    lda #EPROTO
+    sta _errno
+    lda #0
+    sta _errno+1
+@error:
+    sec
+    rts
+@ok:
+    clc
+    rts
+@byte:
+    lda STATE
+    cmp #S_BODY
+    beq @run
+    cmp #S_DATA
+    beq @run
+    ldx I                   ; a line's character
+    inc I
+    lda BUF,x
+    jsr __hp_take
+    bcc @next
+    lda STATE
+    bne @chunked
+    jsr __hp_header         ; S_HEAD: a header line
+    bcs @eproto
+    lda #0
+    sta NL
+    lda STATE
+    beq @next
+    jsr __hp_redirect       ; (its headers' end)
+    bcc @next
+    lda #1                  ; a redirect: its body is not wanted
+    sta REDIR
+    clc
+    rts
+@chunked:
+    cmp #S_SIZE
+    bne @crlf
+    jsr __hp_hex
+    lda #S_DATA
+    ldx LEFT
+    bne @set
+    ldx LEFT+1
+    bne @set
+    ldx LEFT+2
+    bne @set
+    ldx LEFT+3
+    bne @set
+    lda #S_TRAIL            ; the last chunk
+    bra @set
+@crlf:
+    cmp #S_CRLF
+    bne @trail
+    lda #S_SIZE
+    bra @set
+@trail:
+    lda NL                  ; S_TRAIL: to its empty line
+    bne @clear
+    lda #S_DONE
+@set:
+    sta STATE
+@clear:
+    lda #0
+    sta NL
+    jmp @next
+@run:
+    lda N                   ; a run of the body: what is in BUF ...
+    sec
+    sbc I
+    sta RUN
+    lda STATE
+    cmp #S_DATA
+    beq @limit
+    lda COUNTED
+    beq @give
+@limit:
+    lda LEFT+1              ; ... and no more than is left
+    ora LEFT+2
+    ora LEFT+3
+    bne @give
+    lda LEFT
+    cmp RUN
+    bcs @give
+    sta RUN
+@give:
+    lda RUN
+    beq @used
+    jsr __hp_body
+    bne @ok                 ; (the program says stop)
+@used:
+    lda I
+    clc
+    adc RUN
+    sta I
+    lda STATE
+    cmp #S_DATA
+    beq @less
+    lda COUNTED
+    bne @less
+    jmp @next
+@less:
+    lda LEFT                ; LEFT -= RUN; at 0 the part is done
+    sec
+    sbc RUN
+    sta LEFT
+    bcs @zero
+    lda LEFT+1
+    bne @b1
+    lda LEFT+2
+    bne @b2
+    dec LEFT+3
+@b2:
+    dec LEFT+2
+@b1:
+    dec LEFT+1
+@zero:
+    lda LEFT
+    ora LEFT+1
+    ora LEFT+2
+    ora LEFT+3
+    beq @end
+    jmp @next
+@end:
+    lda STATE
+    cmp #S_DATA
+    beq @d
+    lda #S_DONE
+    sta STATE
+    jmp @next
+@d:
+    lda #S_CRLF
+    sta STATE
+    jmp @next
+endproc
+
+; BUF refilled: A its bytes (0: the server closed); C set errno
+proc __hp_recv
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy TLS
+    beq @tcp
+    lda #<BUF
+    sta $10
+    lda #>BUF
+    sta $11
+    lda #RECV
+    sta $12
+    lda #0
+    sta $13
+    jsr ___http_tls_recv
+    bra @check
+@tcp:
+    lda SOCK
+    sta $10
+    lda SOCK+1
+    sta $11
+    lda #<BUF
+    sta $12
+    lda #>BUF
+    sta $13
+    lda #RECV
+    sta $14
+    lda #0
+    sta $15
+    sta $16
+    sta $17
+    jsr _recv
+@check:
+    cpx #$80
+    rts
+endproc
+
+; ---- http_get -----------------------------------------------------------------
+
+proc _http_get
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $12                 ; the program's body and ctx, for http_call.c
+    sta ___http_body
+    lda $13
+    sta ___http_body+1
+    lda $14
+    sta ___http_ctx
+    lda $15
+    sta ___http_ctx+1
+    lda $10
+    sta P
+    lda $11
+    sta P+1
+    lda ___http_weak        ; (0: see http_weak.c)
+    sta INFO+I_REDIR
+    sta ASCII
+    lda #$FF
+    sta SOCK
+    sta SOCK+1
+    jsr __hp_parse
+    bcs @fail
+@get:
+    jsr __hp_request
+    bcs @fail
+    jsr __hp_response
+    php
+    jsr __hp_close          ; (errno kept)
+    plp
+    bcs @fail
+    lda REDIR
+    beq @status
+    inc INFO+I_REDIR        ; a redirect: the Location in PATH
+    lda #1
+    sta ASCII
+    lda #<PATH
+    sta P
+    lda #>PATH
+    sta P+1
+    jsr __hp_parse
+    bcc @get
+@fail:
+    lda #$FF
+    tax
+    rts
+@status:
+    lda INFO+I_STATUS
+    ldx INFO+I_STATUS+1
+    rts
+    .func_flags zp_call
+endproc

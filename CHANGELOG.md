@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<http.h>`, an HTTP/1.1 client; `examples/c/wget`, `examples/c/weather` (#880)
+
+- `http_get(url, body, ctx)`: GET over TCP, or over TLS for `https://` when the program links it with `HTTP_HTTPS;`
+  (without it a program fetching `http://` carries no TLS). Redirects followed (5 at most), chunked transfer coding
+  undone, `Content-Length` or the server's close; the headers to `http_header`, the body to the program's callback
+  a piece at a time; the status code, or -1 and errno. `http_info()`. In assembly (1.9 KB); its buffers can go in
+  `$1600`-`$1EFF` with `HTTP_BUFFERS_AT(addr)` / `#pragma cc45 http_buffers_at(addr)`.
+- `examples/c/wget`: `RUN "WGET" : REM HTTPS://EXAMPLE.COM/` shows the headers and the page, or saves the page to a
+  file. `examples/c/weather`: the weather in a line from wttr.in.
+- `test_http_xemu.c`: `http_get` against a simulated HTTP server (`tcp_sim.h`'s `TCP_SIM_HTTP`).
+
 ### Library: `<tls.h>`, a TLS 1.3 client; `examples/c/https_get`; a smaller network and crypto library (#878)
 
 - `tls_connect` / `tls_send` / `tls_recv` / `tls_close` over a connected TCP socket: TLS 1.3 with

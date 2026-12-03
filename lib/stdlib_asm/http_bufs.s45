@@ -1,0 +1,11 @@
+; http_bufs.s45 — <http.h>'s buffers (#880), in BSS: the host (64 bytes),
+; the path or a Location (200), a header line (128) and what is sent and
+; received (256). Weak: a program's HTTP_BUFFERS_AT(addr) (or #pragma cc45
+; http_buffers_at(addr)) puts them at addr instead, and this member is not
+; linked (http.s45 takes ___http_bufs as an .extern).
+
+.weak ___http_bufs
+.global ___http_bufs
+
+.segment "bss"
+___http_bufs: .res 648

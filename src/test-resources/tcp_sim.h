@@ -8,7 +8,10 @@
  * answers a segment for 10.9.9.9 with an ICMP host unreachable (#881); for a
  * listening socket the program plays the client from 192.168.1.9 (put_tcp),
  * a segment at a time, checking each answer (last). Checksums with its own
- * code.
+ * code. With TCP_SIM_HTTP (test_http_xemu.c, #880) ports 80, 8080 and 443
+ * are an HTTP server: the request kept (http_req), the test's
+ * http_sim_answer(path, port) sent back 60 bytes a segment as the stack
+ * polls, then a FIN.
  */
 #include <net.h>
 #include <string.h>
@@ -147,6 +150,50 @@ static void pr_send(unsigned char flags, const unsigned char *data, unsigned int
     if (flags & (F_SYN | F_FIN)) pr.seq++;
 }
 
+#ifdef TCP_SIM_HTTP
+static char http_req[200];              /* the request (its start), NUL-terminated */
+static unsigned int http_reqlen;
+static const char *http_resp;           /* the answer still to send */
+static unsigned int http_resplen;
+static unsigned char http_busy;         /* sending it */
+static const char *http_sim_answer(const char *path, unsigned int port);
+
+/* the request's bytes; at its empty line the answer chosen by its path */
+static void http_in(const unsigned char *d, unsigned int n) {
+    char path[64];
+    unsigned char i;
+    while (n--) {
+        if (http_reqlen < sizeof http_req - 1) http_req[http_reqlen++] = (char)*d;
+        d++;
+    }
+    http_req[http_reqlen] = 0;
+    if (http_busy || http_reqlen < 4 || memcmp(http_req + http_reqlen - 4, a"\r\n\r\n", 4)) return;
+    for (i = 0; http_req[4 + i] && http_req[4 + i] != ' ' && i < sizeof path - 1; i++) path[i] = http_req[4 + i];
+    path[i] = 0;
+    http_resp = http_sim_answer(path, pr.port);
+    http_resplen = strlen(http_resp);
+    http_busy = 1;
+}
+
+/* the answer's next segment, or its FIN, when the queue is empty */
+static void http_feed(void) {
+    unsigned int n;
+    if (!http_busy || qcount) return;
+    if (!http_resplen) {
+        if (!pr.fin_sent) {
+            pr_send(F_FIN | F_ACK, 0, 0);
+            pr.fin_sent = 1;
+        }
+        http_busy = 0;
+        return;
+    }
+    n = http_resplen < 60 ? http_resplen : 60;
+    pr_send(F_ACK | F_PSH, (const unsigned char *)http_resp, n);
+    http_resp += n;
+    http_resplen -= n;
+}
+#endif
+
 static void router_tcp(const unsigned char *t, unsigned int tl) {
     unsigned int hl = (unsigned int)(t[12] >> 4) << 2, dl = tl - hl, dport = g16(t + 2);
     unsigned char f = t[13];
@@ -164,6 +211,10 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
         pr.seq = 1000;
         pr.ack = seq + 1;
         pr.fin_sent = pr.closed = 0;
+#ifdef TCP_SIM_HTTP
+        http_reqlen = 0;
+        http_busy = 0;
+#endif
         sinklen = 0;
         sink_bad = 0;
         put_tcp(gw_mac, gw_ip, pr.port, pr.sport, pr.seq, pr.ack, F_SYN | F_ACK, 4096, 0, 0, 1);
@@ -181,6 +232,12 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
     }
     if (dl) {
         pr.ack += dl;
+#ifdef TCP_SIM_HTTP
+        if (pr.port == 80 || pr.port == 8080 || pr.port == 443) {
+            http_in(t + hl, dl);
+            pr_send(F_ACK, 0, 0);
+        } else
+#endif
         if (pr.port == 7) pr_send(F_ACK | F_PSH, t + hl, dl);         /* echo */
         else {
             unsigned int k;
@@ -210,6 +267,9 @@ unsigned char __net_drv_init(unsigned char *mac) {
 
 unsigned int __net_drv_recv(unsigned char *buf) {
     unsigned int n;
+#ifdef TCP_SIM_HTTP
+    http_feed();
+#endif
     if (!qcount) return 0;
     n = qlen[qhead];
     memcpy(buf, q[qhead], n);

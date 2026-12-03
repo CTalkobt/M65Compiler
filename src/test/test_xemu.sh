@@ -3683,6 +3683,16 @@ xemu_case "FAIL: test_particle_xemu.c (compilation/linking failed)" "src/test-re
 xemu_case "FAIL: test_particle_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_xemu.c" "build/test/test_particle_stack_xemu.prg" "-fno-zpcall" -- "test_particle_stack" "build/test/test_particle_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 # Test: <particle.h> on the 640x200 and generic drivers, particle_draw_with,
 # the presets particle_smoke, particle_rain, particle_explosion (#757 step 2)
+# Test: <http.h>'s http_get (#880) on a simulated server (tcp_sim.h's
+# TCP_SIM_HTTP): Content-Length, chunked, to the close, redirects (to another
+# port, a loop), the body callback stopping, EPROTO, EINVAL,
+# EPROTONOSUPPORT, a 404
+for htmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r htname htflags <<< "$htmode"
+    echo "Testing test_http_xemu.c ($htname)..."
+    xemu_case "FAIL: test_http_xemu.c $htname (compilation/linking failed)" "src/test-resources/test_http_xemu.c" "build/test/test_http_${htname}_xemu.prg" "$htflags" -- "test_http_$htname" "build/test/test_http_${htname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 echo "Testing test_particle_drv_xemu.c (<particle.h>'s drivers; #757)..."
 xemu_case "FAIL: test_particle_drv_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_xemu.prg" -- "test_particle_drv" "build/test/test_particle_drv_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 xemu_case "FAIL: test_particle_drv_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_stack_xemu.prg" "-fno-zpcall" -- "test_particle_drv_stack" "build/test/test_particle_drv_stack_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
