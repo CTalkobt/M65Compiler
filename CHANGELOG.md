@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fix: `cbm_rdtim`'s 12 o'clock hours (#908)
+
+- The MEGA65 KERNAL's RDTIM turns CIA 1's 12-hour clock into 24 hours by adding 12 for PM, so 12:xx PM came back as
+  `$24` and 12:xx AM as `$12`. `cbm_rdtim` corrects the two (`$24` is 12, `$12` is 0: they come from no other hour).
+  `cbm_k_settim` stays the KERNAL's, whose SETTIM sets hours 0 and 12 wrong in the same way (documented in `<cbm.h>`).
+- `test_cbm_xemu.c`: CIA 1's clock set to 12:30 PM, 12:30 AM and 1:30 PM and read back (its check of the time of day no
+  longer fails from 12:00 to 12:59). Checked on a MEGA65: the KERNAL's `$24` / `$12` without the fix, `$12` / `$00` with it.
+
 ### Library: `<http.h>`, an HTTP/1.1 client; `examples/c/wget`, `examples/c/weather` (#880)
 
 - `http_get(url, body, ctx)`: GET over TCP, or over TLS for `https://` when the program links it with `HTTP_HTTPS;`
