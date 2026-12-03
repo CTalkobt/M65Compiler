@@ -17,7 +17,9 @@
  *
  * -DWGET_LOG='"a.b.c.d"' also sends each line shown to that PC as a UDP
  * datagram to port 6666 (no file then: the room is the log's), and
- * -DURL='"..."' gets a page when there is no BASIC line (etherload -r).
+ * -DURL='"..."' gets a page when there is no BASIC line (etherload -r),
+ * -DSAVE_AS='"name"' saves it to that file then (small letters in C are
+ * the unshifted ones BASIC's line has: the name NAME on the disk).
  */
 #include <http.h>
 #include <cbm.h>
@@ -134,22 +136,27 @@ int main(int argc, char **argv) {
 #endif
     if (!url) {
         outs("usage: RUN \"WGET\" : REM url[, file]\n");
-        outs("  e.g. RUN \"WGET\" : REM EXAMPLE.COM/\n");
         return 1;
     }
 #ifndef WGET_LOG
-    if (argc > 2 && argv[2][0]) {       /* the page into a file: "NAME,S,W" */
+    {
+        const char *p = argc > 2 && argv[2][0] ? argv[2] : 0;
+#ifdef SAVE_AS
+        if (!p) p = SAVE_AS;
+#endif
+        if (p) {                        /* the page into a file: "NAME,S,W" */
         unsigned char i;
-        const char *p = argv[2];
         for (i = 0; p[i] && i < 16; i++) name[i] = p[i];
-        memcpy(name + i, ",S,W", 5);
+        memcpy(name + i, ",s,w", 5);    /* (unshifted s and w, as BASIC sends them) */
         cbm_k_setlfs(LFN, 8, 2);
         cbm_k_setnam(name);
-        if (cbm_k_open()) {
+        if (cbm_k_open() || cbm_drive_status(8)) {    /* (OPEN succeeds when the drive refuses) */
+            cbm_k_close(LFN);
             outs("cannot open the file\n");
             return 1;
         }
         file = 1;
+        }
     }
 #endif
     outs("dhcp...\n");
@@ -180,11 +187,6 @@ int main(int argc, char **argv) {
         outs(", ");
         outn(http_info()->received);
         outs(" bytes");
-        if (http_info()->redirects) {
-            outs(", ");
-            outn(http_info()->redirects);
-            outs(" redirects");
-        }
         if (file) outs(" saved");
         flush();
     }
