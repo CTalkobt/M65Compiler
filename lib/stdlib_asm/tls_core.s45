@@ -193,6 +193,92 @@ RET:        .res 2
     jmp __tl_fail
 .endmacro
 
+; jsr __tl_args, then .byte n and n times (.byte off, .word value): the
+; argument block's $10 + off = value (base-page stores: the relocated page),
+; and back after the data
+proc __tl_args
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pla                     ; (the return address - 1: the data's start - 1)
+    sta $0C
+    pla
+    sta $0D
+    ldy #1
+    lda ($0C),y
+    sta $0E
+@entry:
+    lda $0E
+    beq @back
+    iny
+    lda ($0C),y
+    tax
+    iny
+    lda ($0C),y
+    sta $10,x
+    iny
+    lda ($0C),y
+    sta $11,x
+    dec $0E
+    bra @entry
+@back:
+    tya                     ; the return address past the data
+    clc
+    adc $0C
+    tax
+    lda $0D
+    adc #0
+    pha
+    phx
+    rts
+endproc
+
+; jsr __tl_set, then .byte n and n times (.word variable, .word value): 16-bit
+; variables in memory set, and back after the data
+proc __tl_set
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pla
+    sta $0C
+    pla
+    sta $0D
+    ldy #1
+    lda ($0C),y
+    sta $0E
+@entry:
+    lda $0E
+    beq @back
+    iny
+    lda ($0C),y
+    sta $08
+    iny
+    lda ($0C),y
+    sta $09
+    iny
+    lda ($0C),y
+    sta $0A
+    iny
+    lda ($0C),y
+    phy
+    ldy #1
+    sta ($08),y
+    dey
+    lda $0A
+    sta ($08),y
+    ply
+    dec $0E
+    bra @entry
+@back:
+    tya
+    clc
+    adc $0C
+    tax
+    lda $0D
+    adc #0
+    pha
+    phx
+    rts
+endproc
+
 ; errno = A; C set
 proc __tl_fail
     .reg_clobbers A, X, Y, Z
@@ -612,8 +698,12 @@ proc __tl_chacha
     .flag_clobbers C, N, Z, V
     sta $16
     stx $17
-    argk 0, CHUNK
-    argk 2, CHUNK
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word CHUNK
+    .byte 2
+    .word CHUNK
     argv 4, NN
     argk 8, N12
     jmp _chacha20
@@ -698,11 +788,18 @@ proc __tl_read
     sta OTK,x
     dex
     bpl @otk
-    argk 0, OTK
-    argk 2, OTK
-    argk 4, 32
-    argk 6, CUR+T_RKEY
-    argk 8, N12
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word OTK
+    .byte 2
+    .word OTK
+    .byte 4
+    .word 32
+    .byte 6
+    .word CUR+T_RKEY
+    .byte 8
+    .word N12
     lda #0
     sta $1A
     sta $1B
@@ -933,10 +1030,16 @@ proc __tl_write
     sta $13
     argk 4, SENDBUF+5
     argv 6, NN
-    argk 8, SENDBUF
-    argk 10, 5
-    argk 12, CUR+T_WKEY
-    argk 14, N12
+    jsr __tl_args
+    .byte 4
+    .byte 8
+    .word SENDBUF
+    .byte 10
+    .word 5
+    .byte 12
+    .word CUR+T_WKEY
+    .byte 14
+    .word N12
     jsr _chacha20_poly1305_encrypt
     inc CUR+T_WSEQ
     bne @seq
@@ -1001,12 +1104,21 @@ endproc
 proc __tl_th
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    argk 0, TMPCTX
-    argk 2, TRANS
-    argk 4, CTX
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word TRANS
+    .byte 4
+    .word CTX
     jsr _memcpy
-    argk 0, TMPCTX
-    argk 2, TH
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word TH
     jmp _sha256_final
 endproc
 
@@ -1187,8 +1299,12 @@ proc __tl_hello
     bcc @n4
     inc NN+1
 @n4:
-    argk 0, TRANS
-    argk 2, SENDBUF+5
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word TRANS
+    .byte 2
+    .word SENDBUF+5
     argv 4, NN
     jsr _sha256_update
     lda #CT_HS              ; the record
@@ -1236,9 +1352,14 @@ endproc
 proc __tl_derived
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    argk 0, S1
-    argk 2, ZEROS
-    argk 4, 0
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word S1
+    .byte 2
+    .word ZEROS
+    .byte 4
+    .word 0
     jsr _sha256
     lda #<S1
     sta EL_OUT
@@ -1401,8 +1522,12 @@ proc __tl_server_hello
     lda SPUB+1
     beq @bad
     ; the shared secret (S2), the handshake secret, its traffic secrets
-    argk 0, S2
-    argk 2, PRIV
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word S2
+    .byte 2
+    .word PRIV
     argv 4, SPUB
     jsr _x25519
     ldx #31
@@ -1412,31 +1537,41 @@ proc __tl_server_hello
     dex
     bpl @priv
     jsr __tl_th
-    argk 0, S3              ; early secret: HKDF-Extract(0, 0) (S3: __tl_derived
-    argk 2, ZEROS           ; writes S1 before it reads the secret)
-    argk 4, 32
-    argk 6, ZEROS
-    argk 8, 32
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word S3
+    .byte 2
+    .word ZEROS
+    .byte 4
+    .word 32
+    .byte 6
+    .word ZEROS
+    .byte 8
+    .word 32
     jsr _hkdf_extract
     lda #<S3
     sta EL_SEC
     lda #>S3
     sta EL_SEC+1
     jsr __tl_derived
-    argk 0, HSSEC           ; handshake secret: HKDF-Extract(derived, shared)
-    argk 2, S1
-    argk 4, 32
-    argk 6, S2
-    argk 8, 32
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word HSSEC
+    .byte 2
+    .word S1
+    .byte 4
+    .word 32
+    .byte 6
+    .word S2
+    .byte 8
+    .word 32
     jsr _hkdf_extract
-    lda #<HSSEC
-    sta EL_SEC
-    lda #>HSSEC
-    sta EL_SEC+1
-    lda #<CHS
-    sta EL_OUT
-    lda #>CHS
-    sta EL_OUT+1
+    jsr __tl_set
+    .byte 2
+    .word EL_SEC, HSSEC
+    .word EL_OUT, CHS
     lda #<L_CHS
     ldx #>L_CHS
     jsr __tl_derive
@@ -1465,18 +1600,11 @@ proc __tl_server_hello
     lda #>SHS
     sta $0F
     jsr __tl_keylog
-    lda #<(CUR+T_RKEY)      ; records in: the server's handshake keys
-    sta TK_KEY
-    lda #>(CUR+T_RKEY)
-    sta TK_KEY+1
-    lda #<(CUR+T_RIV)
-    sta TK_IV
-    lda #>(CUR+T_RIV)
-    sta TK_IV+1
-    lda #<SHS
-    sta TK_SEC
-    lda #>SHS
-    sta TK_SEC+1
+    jsr __tl_set
+    .byte 3
+    .word TK_KEY, (CUR+T_RKEY)
+    .word TK_IV, (CUR+T_RIV)
+    .word TK_SEC, SHS
     jsr __tl_traffic
     jsr __tl_zero_rseq
     lda #1
@@ -1532,10 +1660,16 @@ proc __tl_hmac
     .flag_clobbers C, N, Z, V
     sta $10
     stx $11
-    argk 2, FK
-    argk 4, 32
-    argk 6, TH
-    argk 8, 32
+    jsr __tl_args
+    .byte 4
+    .byte 2
+    .word FK
+    .byte 4
+    .word 32
+    .byte 6
+    .word TH
+    .byte 8
+    .word 32
     jmp _hmac_sha256
 endproc
 
@@ -1548,12 +1682,21 @@ proc __tl_finished
     lda KEPT
     cmp #32
     bne @bad
-    argk 0, TMPCTX          ; the transcript up to CertificateVerify
-    argk 2, FINCTX
-    argk 4, CTX
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word FINCTX
+    .byte 4
+    .word CTX
     jsr _memcpy
-    argk 0, TMPCTX
-    argk 2, TH
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word TH
     jsr _sha256_final
     lda #<SHS
     ldx #>SHS
@@ -1583,20 +1726,23 @@ proc __tl_finished
     lda #>HSSEC
     sta EL_SEC+1
     jsr __tl_derived
-    argk 0, S2
-    argk 2, S1
-    argk 4, 32
-    argk 6, ZEROS
-    argk 8, 32
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word S2
+    .byte 2
+    .word S1
+    .byte 4
+    .word 32
+    .byte 6
+    .word ZEROS
+    .byte 8
+    .word 32
     jsr _hkdf_extract
-    lda #<S2
-    sta EL_SEC
-    lda #>S2
-    sta EL_SEC+1
-    lda #<S1                ; S1: client application traffic secret
-    sta EL_OUT
-    lda #>S1
-    sta EL_OUT+1
+    jsr __tl_set
+    .byte 2
+    .word EL_SEC, S2
+    .word EL_OUT, S1
     lda #<L_CAP
     ldx #>L_CAP
     jsr __tl_derive
@@ -1648,18 +1794,11 @@ proc __tl_finished
     sta RA_N+1
     jsr __tl_send_all
     bcs @ret
-    lda #<(CUR+T_WKEY)      ; sent with the client's handshake keys
-    sta TK_KEY
-    lda #>(CUR+T_WKEY)
-    sta TK_KEY+1
-    lda #<(CUR+T_WIV)
-    sta TK_IV
-    lda #>(CUR+T_WIV)
-    sta TK_IV+1
-    lda #<CHS
-    sta TK_SEC
-    lda #>CHS
-    sta TK_SEC+1
+    jsr __tl_set
+    .byte 3
+    .word TK_KEY, (CUR+T_WKEY)
+    .word TK_IV, (CUR+T_WIV)
+    .word TK_SEC, CHS
     jsr __tl_traffic
     jsr __tl_zero_wseq
     lda #CT_HS
@@ -1680,18 +1819,11 @@ proc __tl_finished
     sta TK_SEC+1
     jsr __tl_traffic        ; (TK_KEY / TK_IV: the write side still)
     jsr __tl_zero_wseq
-    lda #<(CUR+T_RKEY)
-    sta TK_KEY
-    lda #>(CUR+T_RKEY)
-    sta TK_KEY+1
-    lda #<(CUR+T_RIV)
-    sta TK_IV
-    lda #>(CUR+T_RIV)
-    sta TK_IV+1
-    lda #<S3
-    sta TK_SEC
-    lda #>S3
-    sta TK_SEC+1
+    jsr __tl_set
+    .byte 3
+    .word TK_KEY, (CUR+T_RKEY)
+    .word TK_IV, (CUR+T_RIV)
+    .word TK_SEC, S3
     jsr __tl_traffic
     jsr __tl_zero_rseq
     ldx #31                 ; the secrets cleared
@@ -1808,9 +1940,14 @@ proc __tl_feed
     lda B1
     cmp #HS_FIN
     bne @not_first
-    argk 0, FINCTX          ; the transcript before the server's Finished
-    argk 2, TRANS
-    argk 4, CTX
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word FINCTX
+    .byte 2
+    .word TRANS
+    .byte 4
+    .word CTX
     jsr _memcpy
 @not_first:
     ldx HPOS
@@ -2028,14 +2165,26 @@ proc _tls_connect
     sta CUR+T_REC+3
     lda #1
     sta CUR+T_STATE
-    argk 0, ___tls_cr
-    argk 2, 32
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word ___tls_cr
+    .byte 2
+    .word 32
     jsr _crypto_random
-    argk 0, PRIV
-    argk 2, 32
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word PRIV
+    .byte 2
+    .word 32
     jsr _crypto_random
-    argk 0, PUB
-    argk 2, PRIV
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word PUB
+    .byte 2
+    .word PRIV
     jsr _x25519_base
     argk 0, TRANS
     jsr _sha256_init
@@ -2104,8 +2253,12 @@ proc __tl_alloc
     sta $14
     lda #0
     sta $15
-    argk 0, CUR+T_BUF
-    argk 2, REC_MAX
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word CUR+T_BUF
+    .byte 2
+    .word REC_MAX
     jsr _far_malloc
     lda CUR+T_BUF
     ora CUR+T_BUF+1
