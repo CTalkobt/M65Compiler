@@ -331,6 +331,26 @@ left only unused tokens, and reports on the text screen.
 
 ![bob_rrb](images/bob_rrb.png)
 
+### particles
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/particles) —
+`<particle.h>`'s emitters (#757) on the 320x200 full-colour TGI screen, at 50
+frames a second. A fire burns at the bottom (the `particle_fire` preset: three
+particles a frame, white to yellow, orange, red and grey over their lives) and
+two torches beside it (a copy of the fire's style with fewer particles, a
+narrower spread and shorter lives: a style is data). Fireworks go off at
+random: 10 to 70 frames apart, now and then two at once, each a burst of 16 to
+47 sparks (a copy of `particle_sparks` with the burst's own colours, speeds
+and lives; speeds from near 0, so the sparks fill the burst) that fall and
+bounce off the ground (the emitters' floor). Each burst takes an emitter of
+its own, so the bursts still falling keep their colours. Every particle is a
+pixel with the byte under it saved; each frame the emitters are erased in the
+reverse order they were drawn, updated and drawn again. A key quits. `make
+check` builds a test that runs 300 frames, clears the emitters and checks the
+picture came back as it was, and reports on the text screen.
+
+![particles](images/particles.png)
+
 ### map_decode
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
