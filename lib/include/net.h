@@ -152,19 +152,39 @@ __fastcall__ void net_poll(void);
 __fastcall__ void net_timeout(unsigned int frames);
 __fastcall__ const net_info_t *net_info(void);
 
-/* Smaller frame buffers, chosen when the program is linked: NET_FRAME_SIZE(n)
- * at file scope in one of the program's files (n a number from 590 to 1514,
- * the default) makes the two frame buffers n + 2 bytes each instead of
- * 1516: NET_FRAME_SIZE(590) saves 1.8 KB of bank 0. Frames longer than n
- * are then dropped, so UDP datagrams are at most n - 42 bytes each way
- * (sendto: EMSGSIZE), pings n - 42 (NET_PING_MAX does not change), and TCP
- * offers and sends segments of at most n - 54 bytes (536 at 590: slower
- * bulk transfers). 590 is the least: DHCP needs 576-byte IP datagrams. */
-#define NET_FRAME_SIZE(n)                                                                   \
-    asm(".global ___net_rx, ___net_tx, ___net_frame_max, ___net_ip_lim, ___net_udp_max, "  \
-        "___net_mss\n___net_frame_max = " #n "\n___net_ip_lim = " #n " - 33\n"           \
-        "___net_udp_max = " #n " - 42\n___net_mss = " #n " - 54\n.segment \"bss\"\n"      \
-        "___net_rx: .res " #n " + 2\n___net_tx: .res " #n " + 2\n")
+/* The frame buffers (#878). By default frames are full (1514 bytes): the
+ * frame in at $1600-$1BEB (in the area $1600-$1FFF that BASIC 65 leaves to
+ * programs: it uses $1800-$1EFF only in its graphics statements, CUT /
+ * GCOPY / PASTE and the like, and $1F00 for its graphics screens' table,
+ * which TGI's bitplane drivers write too), the frame out (1516 bytes) in
+ * the program's BSS. One of these, at file scope in one of the program's
+ * files, chooses instead (n, the frame size, from 590 to 1514):
+ *   NET_FRAME_SIZE(n)       both buffers at $1600 (n at most 1150, so that
+ *                           they end below $1F00): NET_FRAME_SIZE(590) takes
+ *                           nothing from the program's own memory
+ *   NET_FRAMES_AT(n, addr)  both at addr (2 n + 4 bytes; a hex number:
+ *                           0x8000), e.g. in a buffer the program has
+ *   NET_FRAMES_IN_BSS(n)    both in the program's BSS (a program using
+ *                           BASIC's graphics statements, through basic45)
+ * The same as #pragma cc45 net_frames(n), net_frames_at(n, addr),
+ * net_frames_bss(n). With n below 1514, frames longer than n are dropped:
+ * UDP datagrams are at most n - 42 bytes each way (sendto: EMSGSIZE), pings
+ * n - 42 (NET_PING_MAX does not change), and TCP offers and sends segments
+ * of at most n - 54 bytes (536 at 590: slower bulk transfers). 590 is the
+ * least: DHCP needs 576-byte IP datagrams. */
+#define __NET_FRAMES_LIMITS(n)                                                                    \
+    ".global ___net_rx, ___net_tx, ___net_frame_max, ___net_ip_lim, ___net_udp_max, ___net_mss\n" \
+    "___net_frame_max = " #n "\n___net_ip_lim = " #n " - 33\n___net_udp_max = " #n " - 42\n"    \
+    "___net_mss = " #n " - 54\n.assert " #n " >= 590 && " #n " <= 1514, \"the frame size is 590 to 1514\"\n"
+#define NET_FRAMES_AT(n, addr)                                                                    \
+    asm(__NET_FRAMES_LIMITS(n) "___net_rx = " #addr "\n___net_tx = " #addr " + " #n " + 2\n")
+#define NET_FRAME_SIZE(n)                                                                         \
+    asm(__NET_FRAMES_LIMITS(n) "___net_rx = 0x1600\n___net_tx = 0x1600 + " #n " + 2\n"           \
+        ".assert " #n " <= 1150, \"both frame buffers at $1600 end below $1F00 only up to 1150: "   \
+        "NET_FRAMES_IN_BSS for more\"\n")
+#define NET_FRAMES_IN_BSS(n)                                                                      \
+    asm(__NET_FRAMES_LIMITS(n) ".segment \"bss\"\n___net_rx: .res " #n " + 2\n___net_tx: .res " #n \
+        " + 2\n")
 
 /* The PHY's link: 1 up, 0 down, -1 no PHY answers (MII register 1 bit 2) */
 __fastcall__ signed int net_link(void);

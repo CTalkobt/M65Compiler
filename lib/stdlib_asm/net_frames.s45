@@ -1,7 +1,14 @@
 ; net_frames.s45 — <net.h>'s frame buffers and the sizes that follow from
-; them (#878): full Ethernet frames, 1514 bytes. All weak: a program that
-; puts NET_FRAME_SIZE(n) (<net.h>) in one of its files defines its own,
-; smaller ones (n from 590), and this member is not linked.
+; them (#878): full Ethernet frames, 1514 bytes. All weak: a program's
+; NET_FRAME_SIZE(n) / NET_FRAMES_AT(n, addr) / NET_FRAMES_IN_BSS(n) (or the
+; same #pragma cc45 net_frames(n) / net_frames_at(n, addr) /
+; net_frames_bss(n)) defines its own, and this member is not linked.
+;
+; The frame in is at $1600-$1BEB: $1600-$1FFF is free for programs' machine
+; code (BASIC 65 uses $1800-$1EFF only in its graphics statements: CUT,
+; GCOPY, PASTE, the clip variables, IFF; $1F00 holds its graphics screens'
+; table, which TGI's bitplane drivers write too). The frame out (1516 bytes)
+; does not fit as well: it is in BSS.
 ;
 ;   ___net_rx, ___net_tx    the frame in and the frame out (n + 2 bytes: an
 ;                           odd length is padded by a byte)
@@ -18,7 +25,7 @@ ___net_frame_max = 1514
 ___net_ip_lim = 1481
 ___net_udp_max = 1472
 ___net_mss = 1460
+___net_rx = $1600           ; (to $1BEB)
 
 .segment "bss"
-___net_rx:  .res 1516
 ___net_tx:  .res 1516

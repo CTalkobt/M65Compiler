@@ -14,8 +14,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `examples/c/https_get`: `RUN "HTTPSGET" : REM EXAMPLE.COM/` prints a page fetched over HTTPS.
 - Bank 0 room for it: `<crypto.h>` all in assembly (the C wrappers too; every function `__fastcall__`), X25519 compact
   (1.6 KB, was 6.1; 1.44 s a call, was 1.04), `clock_us` in assembly, `far_heap_ext.s45` (the rarer far heap calls
-  apart), `<net.h>`'s TCP and core 218 bytes smaller, and `NET_FRAME_SIZE(n)`: the frame buffers' size chosen at link
-  time (590: 1.8 KB less).
+  apart), `<net.h>`'s TCP and core 218 bytes smaller, and the frame buffers moved and sized at link time: the frame in
+  at `$1600` by default (the area BASIC 65 leaves to programs' machine code), `NET_FRAME_SIZE(n)` both at `$1600`
+  (590: nothing from the program's own memory), `NET_FRAMES_AT(n, addr)`, `NET_FRAMES_IN_BSS(n)`, and the same as
+  `#pragma cc45 net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)`.
 - errno: `EPROTO`, `EBADMSG`.
 
 ### Library: particle emitters, `<particle.h>` (#757, step 1)
