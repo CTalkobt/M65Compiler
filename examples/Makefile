@@ -34,6 +34,7 @@ SUBDIRS = \
 	c/tgi_images \
 	c/bob_demo \
 	c/bob_rrb \
+	c/particles \
 	c/map_decode \
 	c/tunes \
 	c/drums \

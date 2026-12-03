@@ -422,6 +422,15 @@ test_text "bob_rrb" "$EXAMPLES/c/bob_rrb/rrbcheck.prg" "BOB RRB CHECK OK, 150 FR
 
 }
 
+unit_36() {   # particles
+build_example "$EXAMPLES/c/particles"
+# the test build: 300 frames of the fire, the torches and the fireworks,
+# then the emitters cleared: the picture as it was
+make -C "$EXAMPLES/c/particles" check >/dev/null 2>&1
+test_text "particles" "$EXAMPLES/c/particles/pcheck.prg" "PARTICLES CHECK OK, 300 FRAMES" 20
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

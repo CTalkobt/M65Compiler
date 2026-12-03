@@ -58,6 +58,7 @@ EXAMPLES = {
     "tgi_images": "examples/c/tgi_images/tgi_images.prg",
     "bob_demo": "examples/c/bob_demo/bob_demo.prg",
     "bob_rrb": "examples/c/bob_rrb/bob_rrb.prg",
+    "particles": "examples/c/particles/particles.prg",
     "map_decode": "examples/c/map_decode/map_decode.prg",
     "tunes": "examples/c/tunes/tunes.prg",
     "drums": "examples/c/drums/drums.prg",
