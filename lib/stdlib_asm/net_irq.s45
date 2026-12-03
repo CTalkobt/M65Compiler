@@ -4,7 +4,7 @@
 ;   signed int net_irq(unsigned char on)     $10: 1 on, 0 off; 0, or -1
 ;       and errno ENOMEM (no far memory for the ring)
 ;
-; On: a ring of ___net_ring_size bytes (16 KB; NET_IRQ_RING(n)) from the far
+; On: a ring of ___net_ring_size bytes (net_ring.s45's 16 KB; NET_IRQ_RING(n)) from the far
 ; heap (bank 5, else 4), __ni_irq in the KERNAL's IRQ vector ($0314; the
 ; vector there before is chained), the controller's RX interrupt enabled
 ; ($D6E1 bit 7), the driver's ___net_drv_take hook set: net_poll's
@@ -43,12 +43,9 @@
 cc45.icallinfo = 1
 
 .global _net_irq, ___net_irq_off
-.weak ___net_ring_size
-.global ___net_ring_size
+.extern ___net_ring_size    ; net_ring.s45 (or the program's NET_IRQ_RING)
 .extern ___net_stats, ___net_drv_take, ___net_frame_max, ___dma_copy_far
 .extern _far_malloc, _far_free, _errno, ___net_irq_atexit
-
-___net_ring_size = 16384
 
 IIRQ = $0314
 ENOMEM = 2
@@ -59,8 +56,6 @@ S_CRC = 4
 S_LONG = 8
 S_SHORT = 12
 S_LOST = 24
-
-.assert ___net_ring_size >= 2048 && ___net_ring_size <= 32768 && (___net_ring_size & 1) == 0, "the ring is 2048 to 32768 bytes, an even number"
 
 .segment "init"
 __ni_on:    .byte 0         ; net_irq on
@@ -612,12 +607,10 @@ proc ___net_irq_off
     sta __ni_in
 @kept:
     plp
-    lda __ni_fp             ; the ring freed
-    sta $10
-    lda __ni_fp+1
+    lda #<__ni_fp           ; the ring freed (far_free: $10 the far
+    sta $10                 ; pointer's address)
+    lda #>__ni_fp
     sta $11
-    lda __ni_fp+2
-    sta $12
     jsr _far_free
 @out:
     rts

@@ -231,7 +231,8 @@ __fastcall__ const net_stats_t *net_stats(void);
  * raises no Ethernet interrupt. */
 __fastcall__ signed int net_irq(unsigned char on);
 #define NET_IRQ_RING(n)                                                                           \
-    asm(".global ___net_ring_size\n___net_ring_size = " #n "\n")
+    asm(".global ___net_ring_size\n___net_ring_size = " #n "\n.assert " #n " >= 2048 && " #n         \
+        " <= 32768 && (" #n " & 1) == 0, \"the ring is 2048 to 32768 bytes, an even number\"\n")
 
 /* Frame taps: define either in the program and it is called with every
  * frame the stack takes (rx: after the controller's checks, before the

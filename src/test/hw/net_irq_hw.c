@@ -8,6 +8,7 @@
  * datagrams: each number once, its bytes as sent.
  *   1. without net_irq: what the controller held (a few)
  *   2. with it: 5 bursts of 100 x 100 bytes (all; the ring wraps)
+ *   2B. 3 more polling all the while: what the network itself delivers
  *   3. a burst of 40 x 1000 bytes, more than the 16 KB ring holds: the
  *      rest counted lost (net_stats()->rx_lost), none wrong
  *
@@ -57,8 +58,24 @@ void net_tap_rx(const unsigned char *f, unsigned int len) {
 
 static clock_t now(void) { return clock(); }
 
-/* a burst asked for, 2 s of nothing, then polled until 1 s passes without a frame */
-static void burst(signed int s, struct sockaddr_in *pc, unsigned int count, unsigned int size) {
+static unsigned int miss_first, miss_last, miss_n;
+
+/* which of 0..count-1 did not come: the first, the last, how many */
+static void missing(unsigned int count) {
+    unsigned int n;
+    miss_first = miss_last = 0xFFFF;
+    miss_n = 0;
+    for (n = 0; n < count; n++)
+        if (!(seen[n >> 3] & (1 << (n & 7)))) {
+            if (miss_first == 0xFFFF) miss_first = n;
+            miss_last = n;
+            miss_n++;
+        }
+}
+
+/* a burst asked for, 2 s of nothing (busy) or of net_poll, then polled
+ * until 1 s passes without a frame */
+static void burst(signed int s, struct sockaddr_in *pc, unsigned int count, unsigned int size, unsigned char busy) {
     clock_t t;
     unsigned int last;
     memset(seen, 0, sizeof seen);
@@ -74,6 +91,7 @@ static void burst(signed int s, struct sockaddr_in *pc, unsigned int count, unsi
     sendto(s, buf, 8, 0, (struct sockaddr *)pc, sizeof *pc);
     t = now();
     while (now() - t < 2 * CLOCKS_PER_SEC) {
+        if (!busy) net_poll();
     }
     last = 0xFFFF;
     t = now();
@@ -130,7 +148,7 @@ int main(int argc, char **argv) {
         net_log("--END--");
         return 1;
     }
-    burst(s, &pc, 100, 100);
+    burst(s, &pc, 100, 100, 1);
     net_log("1. NO NET_IRQ: %u OF 100, %u DUPLICATES, %u WRONG", got, dup, bad);
     if (net_irq(1)) {
         net_log("NET_IRQ FAILED");
@@ -139,18 +157,26 @@ int main(int argc, char **argv) {
     }
     for (round = 1; round <= 5; round++) {
         hello(s, &pc);
-        burst(s, &pc, 100, 100);
-        net_log("2. NET_IRQ ROUND %u: %u OF 100, %u DUPLICATES, %u WRONG, LOST %lu", round, got, dup, bad,
-                net_stats()->rx_lost);
+        burst(s, &pc, 100, 100, 1);
+        missing(100);
+        net_log("2. NET_IRQ ROUND %u: %u OF 100, %u DUPLICATES, %u WRONG, LOST %lu; MISSING %u-%u (%u)", round, got,
+                dup, bad, net_stats()->rx_lost, miss_first, miss_last, miss_n);
+    }
+    for (round = 1; round <= 3; round++) {
+        hello(s, &pc);
+        burst(s, &pc, 100, 100, 0);
+        missing(100);
+        net_log("2B. NET_IRQ AND POLLING THROUGHOUT %u: %u OF 100; MISSING %u-%u (%u)", round, got, miss_first,
+                miss_last, miss_n);
     }
     lost0 = net_stats()->rx_lost;
     hello(s, &pc);
-    burst(s, &pc, 40, 1000);
+    burst(s, &pc, 40, 1000, 1);
     net_log("3. 40 X 1000: %u RECEIVED, %u DUPLICATES, %u WRONG, LOST %lu (%u IN ALL)", got, dup, bad,
             net_stats()->rx_lost - lost0, got + (unsigned int)(net_stats()->rx_lost - lost0));
     net_irq(0);
     hello(s, &pc);
-    burst(s, &pc, 100, 100);
+    burst(s, &pc, 100, 100, 1);
     net_log("4. NET_IRQ OFF AGAIN: %u OF 100", got);
     net_log("--END--");
     printf("DONE\n");
