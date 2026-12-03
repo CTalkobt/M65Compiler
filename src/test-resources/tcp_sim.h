@@ -13,7 +13,14 @@
  * http_sim_answer(path, port) sent back 60 bytes a segment as the stack
  * polls, then a FIN.
  */
+#ifdef TEST_NSK                         /* (#883: run again with other sizes) */
+#define NET_MAX_SOCKETS TEST_NSK
+#define NET_SOCK_BUF TEST_NBUF
+#endif
 #include <net.h>
+#ifdef TEST_NSK
+NET_SOCKETS(TEST_NSK, TEST_NBUF);
+#endif
 #include <string.h>
 #include <errno.h>
 

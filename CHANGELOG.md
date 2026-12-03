@@ -15,6 +15,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   file. `examples/c/weather`: the weather in a line from wttr.in.
 - `test_http_xemu.c`: `http_get` against a simulated HTTP server (`tcp_sim.h`'s `TCP_SIM_HTTP`).
 
+### Library: `<net.h>`: the socket count and ring size chosen at link time, `NET_SOCKETS(n, buf)` (#883)
+
+- `NET_SOCKETS(n, buf)` (or `#pragma cc45 net_sockets(n, buf)`) at file scope: *n* sockets (1 to 12), each with
+  a receive ring and a send ring of *buf* bytes (512 to 16384; *n* × 2 × *buf* at most 57344, in bank 4 ending at
+  `$4FFFF`). Without it: 4 sockets and 1536-byte rings, as before (`stdlib_asm/net_socks.s45`, weak).
+- More sockets for a server; one for a program that only pings or uses DNS, giving bank 4 back; larger rings for
+  faster TCP bulk transfers (the window is the receive ring's free room). Each socket takes 61 bytes of BSS.
+- The socket table is now laid out field by field, a row of *n* bytes per byte of a field (`___sk_<field><byte>`),
+  its size and the ring's link-time symbols (`___net_nsk`, `___net_sock_buf`).
+- Tests: `test_net_xemu.c` with 12 sockets of 1024 bytes (both conventions; check 10 echoes through the last
+  socket's ring), `test_tcp_xemu.c` with 6 of 4096, `test_tcp_listen_xemu.c` with 2 of 512.
 ### Library: `<net.h>`'s `net_irq`, frames received by interrupt (#882)
 
 - `net_irq(1)`: the controller's RX interrupt copies each frame by DMA into a ring in far memory (16 KB;

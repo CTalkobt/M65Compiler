@@ -76,6 +76,7 @@ private:
     void handlePragma(std::istream& ss, std::ostream& output, const std::string& currentFile);
     std::string sectionDirective(const std::string& args);   // #pragma section(...) -> .cc45_section
     std::string netFramesAsm(const std::string& kind, const std::string& args);  // #pragma cc45 net_frames...
+    std::string netSocketsAsm(const std::string& args);  // #pragma cc45 net_sockets(n, buf)
     int pragmaLine_ = 0;                                     // the #pragma's line (its messages)
     bool isConditionTrue();
     long evaluateExpression(const std::string& expr);
