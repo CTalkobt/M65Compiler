@@ -13,7 +13,7 @@ __fastcall__ void __cc_xor(unsigned char *out, const unsigned char *in, unsigned
 static const unsigned char sigma[16] = {0x65, 0x78, 0x70, 0x61, 0x6E, 0x64, 0x20, 0x33,
                                         0x32, 0x2D, 0x62, 0x79, 0x74, 0x65, 0x20, 0x6B};
 
-void chacha20(unsigned char *out, const unsigned char *in, unsigned int len, const unsigned char key[32],
+__fastcall__ void chacha20(unsigned char *out, const unsigned char *in, unsigned int len, const unsigned char key[32],
               const unsigned char nonce[12], unsigned long counter) {
     unsigned char n;
     memcpy(__cc_state, sigma, 16);

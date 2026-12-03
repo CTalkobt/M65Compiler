@@ -5,7 +5,7 @@
 #include <crypto.h>
 #include <string.h>
 
-void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int salt_len, const unsigned char *ikm,
+__fastcall__ void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int salt_len, const unsigned char *ikm,
                   unsigned int ikm_len) {
     static const unsigned char zeros[32];
     if (!salt || !salt_len) {
@@ -15,7 +15,7 @@ void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int
     hmac_sha256(prk, salt, salt_len, ikm, ikm_len);
 }
 
-signed int hkdf_expand(unsigned char *okm, unsigned int okm_len, const unsigned char prk[32],
+__fastcall__ signed int hkdf_expand(unsigned char *okm, unsigned int okm_len, const unsigned char prk[32],
                        const unsigned char *info, unsigned int info_len) {
     hmac_sha256_ctx c;
     unsigned char t[32], i = 0, n;

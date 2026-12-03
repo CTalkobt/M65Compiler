@@ -30,10 +30,10 @@
 #ifndef _CRYPTO_H
 #define _CRYPTO_H
 
-void crypto_random(unsigned char *buf, unsigned int n);
+__fastcall__ void crypto_random(unsigned char *buf, unsigned int n);
 
-void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32]);
-void x25519_base(unsigned char out[32], const unsigned char scalar[32]);
+__fastcall__ void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32]);
+__fastcall__ void x25519_base(unsigned char out[32], const unsigned char scalar[32]);
 
 typedef struct {
     unsigned long h[8];
@@ -41,37 +41,37 @@ typedef struct {
     unsigned char n;
     unsigned long len;
 } sha256_ctx;
-void sha256_init(sha256_ctx *c);
-void sha256_update(sha256_ctx *c, const void *data, unsigned int len);
-void sha256_final(sha256_ctx *c, unsigned char out[32]);
-void sha256(unsigned char out[32], const void *data, unsigned int len);
+__fastcall__ void sha256_init(sha256_ctx *c);
+__fastcall__ void sha256_update(sha256_ctx *c, const void *data, unsigned int len);
+__fastcall__ void sha256_final(sha256_ctx *c, unsigned char out[32]);
+__fastcall__ void sha256(unsigned char out[32], const void *data, unsigned int len);
 
 typedef struct {
     sha256_ctx inner, outer;
 } hmac_sha256_ctx;
-void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int key_len);
-void hmac_sha256_update(hmac_sha256_ctx *c, const void *data, unsigned int len);
-void hmac_sha256_final(hmac_sha256_ctx *c, unsigned char out[32]);
-void hmac_sha256(unsigned char out[32], const unsigned char *key, unsigned int key_len, const void *data,
+__fastcall__ void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int key_len);
+__fastcall__ void hmac_sha256_update(hmac_sha256_ctx *c, const void *data, unsigned int len);
+__fastcall__ void hmac_sha256_final(hmac_sha256_ctx *c, unsigned char out[32]);
+__fastcall__ void hmac_sha256(unsigned char out[32], const unsigned char *key, unsigned int key_len, const void *data,
                  unsigned int len);
 
-void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int salt_len, const unsigned char *ikm,
+__fastcall__ void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int salt_len, const unsigned char *ikm,
                   unsigned int ikm_len);
-signed int hkdf_expand(unsigned char *okm, unsigned int okm_len, const unsigned char prk[32],
+__fastcall__ signed int hkdf_expand(unsigned char *okm, unsigned int okm_len, const unsigned char prk[32],
                        const unsigned char *info, unsigned int info_len);
 
-void chacha20(unsigned char *out, const unsigned char *in, unsigned int len, const unsigned char key[32],
+__fastcall__ void chacha20(unsigned char *out, const unsigned char *in, unsigned int len, const unsigned char key[32],
               const unsigned char nonce[12], unsigned long counter);
 
-void poly1305_init(const unsigned char key[32]);
-void poly1305_update(const unsigned char *m, unsigned int len);
-void poly1305_finish(unsigned char tag[16]);
-void poly1305(unsigned char tag[16], const unsigned char *m, unsigned int len, const unsigned char key[32]);
+__fastcall__ void poly1305_init(const unsigned char key[32]);
+__fastcall__ void poly1305_update(const unsigned char *m, unsigned int len);
+__fastcall__ void poly1305_finish(unsigned char tag[16]);
+__fastcall__ void poly1305(unsigned char tag[16], const unsigned char *m, unsigned int len, const unsigned char key[32]);
 
-void chacha20_poly1305_encrypt(unsigned char *ct, unsigned char tag[16], const unsigned char *pt, unsigned int len,
+__fastcall__ void chacha20_poly1305_encrypt(unsigned char *ct, unsigned char tag[16], const unsigned char *pt, unsigned int len,
                                const unsigned char *aad, unsigned int aad_len, const unsigned char key[32],
                                const unsigned char nonce[12]);
-signed int chacha20_poly1305_decrypt(unsigned char *pt, const unsigned char *ct, unsigned int len,
+__fastcall__ signed int chacha20_poly1305_decrypt(unsigned char *pt, const unsigned char *ct, unsigned int len,
                                      const unsigned char tag[16], const unsigned char *aad, unsigned int aad_len,
                                      const unsigned char key[32], const unsigned char nonce[12]);
 

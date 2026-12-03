@@ -28,14 +28,14 @@ static void mac(unsigned char tag[16], const unsigned char *aad, unsigned int aa
     memset(otk, 0, 32);
 }
 
-void chacha20_poly1305_encrypt(unsigned char *ct, unsigned char tag[16], const unsigned char *pt, unsigned int len,
+__fastcall__ void chacha20_poly1305_encrypt(unsigned char *ct, unsigned char tag[16], const unsigned char *pt, unsigned int len,
                                const unsigned char *aad, unsigned int aad_len, const unsigned char key[32],
                                const unsigned char nonce[12]) {
     chacha20(ct, pt, len, key, nonce, 1);
     mac(tag, aad, aad_len, ct, len, key, nonce);
 }
 
-signed int chacha20_poly1305_decrypt(unsigned char *pt, const unsigned char *ct, unsigned int len,
+__fastcall__ signed int chacha20_poly1305_decrypt(unsigned char *pt, const unsigned char *ct, unsigned int len,
                                      const unsigned char tag[16], const unsigned char *aad, unsigned int aad_len,
                                      const unsigned char key[32], const unsigned char nonce[12]) {
     unsigned char t[16], i, d = 0;

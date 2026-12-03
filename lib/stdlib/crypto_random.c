@@ -27,7 +27,7 @@ static unsigned char hw_byte(void) {
     return HWRNG;
 }
 
-void crypto_random(unsigned char *buf, unsigned int n) {
+__fastcall__ void crypto_random(unsigned char *buf, unsigned int n) {
     sha256_ctx c;
     unsigned char hw[32], d[32], k, tag;
     unsigned long t;

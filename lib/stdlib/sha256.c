@@ -11,13 +11,13 @@ __fastcall__ void __sha_block(unsigned long *h, const unsigned char *block);
 static const unsigned long iv[8] = {0x6a09e667UL, 0xbb67ae85UL, 0x3c6ef372UL, 0xa54ff53aUL,
                                     0x510e527fUL, 0x9b05688cUL, 0x1f83d9abUL, 0x5be0cd19UL};
 
-void sha256_init(sha256_ctx *c) {
+__fastcall__ void sha256_init(sha256_ctx *c) {
     memcpy(c->h, iv, 32);
     c->n = 0;
     c->len = 0;
 }
 
-void sha256_update(sha256_ctx *c, const void *data, unsigned int len) {
+__fastcall__ void sha256_update(sha256_ctx *c, const void *data, unsigned int len) {
     const unsigned char *m = (const unsigned char *)data;
     unsigned char k;
     c->len += len;
@@ -43,7 +43,7 @@ void sha256_update(sha256_ctx *c, const void *data, unsigned int len) {
     }
 }
 
-void sha256_final(sha256_ctx *c, unsigned char out[32]) {
+__fastcall__ void sha256_final(sha256_ctx *c, unsigned char out[32]) {
     unsigned long bits = c->len << 3;
     unsigned char i, *p;
     c->buf[c->n++] = 0x80;
@@ -68,7 +68,7 @@ void sha256_final(sha256_ctx *c, unsigned char out[32]) {
     }
 }
 
-void sha256(unsigned char out[32], const void *data, unsigned int len) {
+__fastcall__ void sha256(unsigned char out[32], const void *data, unsigned int len) {
     sha256_ctx c;
     sha256_init(&c);
     sha256_update(&c, data, len);

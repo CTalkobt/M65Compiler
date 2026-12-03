@@ -25,7 +25,7 @@ static void freeze(unsigned char *out, const unsigned char *v) {
     }
 }
 
-void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32]) {
+__fastcall__ void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32]) {
     memcpy(__x_k, scalar, 32);
     __x_k[0] &= 248;
     __x_k[31] &= 127;
@@ -36,7 +36,7 @@ void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigne
     freeze(out, __x_out);
 }
 
-void x25519_base(unsigned char out[32], const unsigned char scalar[32]) {
+__fastcall__ void x25519_base(unsigned char out[32], const unsigned char scalar[32]) {
     static const unsigned char nine[32] = {9};
     x25519(out, scalar, nine);
 }

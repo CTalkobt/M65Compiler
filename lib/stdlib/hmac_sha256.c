@@ -5,7 +5,7 @@
 #include <crypto.h>
 #include <string.h>
 
-void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int key_len) {
+__fastcall__ void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int key_len) {
     unsigned char k[64], i;
     memset(k, 0, 64);
     if (key_len > 64) sha256(k, key, key_len);
@@ -19,18 +19,18 @@ void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int
     memset(k, 0, 64);
 }
 
-void hmac_sha256_update(hmac_sha256_ctx *c, const void *data, unsigned int len) {
+__fastcall__ void hmac_sha256_update(hmac_sha256_ctx *c, const void *data, unsigned int len) {
     sha256_update(&c->inner, data, len);
 }
 
-void hmac_sha256_final(hmac_sha256_ctx *c, unsigned char out[32]) {
+__fastcall__ void hmac_sha256_final(hmac_sha256_ctx *c, unsigned char out[32]) {
     unsigned char d[32];
     sha256_final(&c->inner, d);
     sha256_update(&c->outer, d, 32);
     sha256_final(&c->outer, out);
 }
 
-void hmac_sha256(unsigned char out[32], const unsigned char *key, unsigned int key_len, const void *data,
+__fastcall__ void hmac_sha256(unsigned char out[32], const unsigned char *key, unsigned int key_len, const void *data,
                  unsigned int len) {
     hmac_sha256_ctx c;
     hmac_sha256_init(&c, key, key_len);

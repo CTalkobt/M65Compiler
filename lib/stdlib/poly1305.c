@@ -11,7 +11,7 @@ __fastcall__ void __py_block(const unsigned char *m);
 
 static unsigned char pad[16], buf[16], have;
 
-void poly1305_init(const unsigned char key[32]) {
+__fastcall__ void poly1305_init(const unsigned char key[32]) {
     unsigned long w;
     unsigned char j;
     memcpy(__py_r, key, 16);
@@ -32,7 +32,7 @@ void poly1305_init(const unsigned char key[32]) {
     have = 0;
 }
 
-void poly1305_update(const unsigned char *m, unsigned int len) {
+__fastcall__ void poly1305_update(const unsigned char *m, unsigned int len) {
     unsigned char n;
     __py_hib[0] = 1;
     if (have) {
@@ -57,7 +57,7 @@ void poly1305_update(const unsigned char *m, unsigned int len) {
     }
 }
 
-void poly1305_finish(unsigned char tag[16]) {
+__fastcall__ void poly1305_finish(unsigned char tag[16]) {
     unsigned char g[17], i, c;
     unsigned int t;
     if (have) {                         /* the last block: a 1 after it, no 2^128 */
@@ -84,7 +84,7 @@ void poly1305_finish(unsigned char tag[16]) {
     }
 }
 
-void poly1305(unsigned char tag[16], const unsigned char *m, unsigned int len, const unsigned char key[32]) {
+__fastcall__ void poly1305(unsigned char tag[16], const unsigned char *m, unsigned int len, const unsigned char key[32]) {
     poly1305_init(key);
     poly1305_update(m, len);
     poly1305_finish(tag);
