@@ -4,6 +4,40 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: particle emitters, `<particle.h>` (#757, step 1)
+
+- `particle_init`, `particle_spawn`, `particle_burst`, `particle_update`, `particle_erase`, `particle_draw`,
+  `particle_clear`, `particle_seed` / `particle_rand`: a pool the program gives (16-byte particles,
+  `__fixed(12, 4)` positions and velocities), styles as `const` data (rate, life, direction and spread,
+  speed, acceleration, drag, a colour ramp, `PARTICLE_KILL_OFFSCREEN`, `PARTICLE_BOUNCE`,
+  `PARTICLE_NO_SAVE`). The frame's three calls are assembly (`stdlib_asm/particle_core.s45`; drag and the
+  ramp by the hardware multiplier and divider); spawning is C (`stdlib/particle.c`).
+- Drawing on the 320x200 full-colour TGI drivers: a pixel each, the byte under it saved and put back in
+  reverse order. Other drivers, `particle_draw_with` and the other presets are step 2.
+- Presets `particle_fire` and `particle_sparks`, each its own library member.
+- Test `test_particle_xemu.c` (both conventions); example `examples/c/particles` (a fire, two torches and
+  random fireworks; its check build runs 300 frames and finds the picture as it was).
+
+### Library: `<crypto.h>` — X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes (#877)
+
+- The cryptography TLS 1.3 needs (#878), in assembly where it is hot, on the Q register and the 32-bit multiplier:
+  X25519 (RFC 7748, constant time, 1.08 s a call on a MEGA65), ChaCha20 and Poly1305 and their AEAD (RFC 8439, about
+  50 KB/s), SHA-256 (FIPS 180-4, 25 KB/s), HMAC-SHA256 (RFC 2104), HKDF (RFC 5869), and `crypto_random` (the
+  hardware random number generator conditioned by SHA-256).
+- Each checked against its standard's test vectors in xemu (both conventions) and on a MEGA65.
+- `src/test/hw/report_hw.c`: a test program run on a MEGA65 with its printed lines sent to the PC by `net_log`.
+
+### cc45: `__builtin_memcpy` and the other `__builtin_` library functions need no header (#891)
+
+- `__builtin_memcpy`, `memcmp`, `strlen`, `strcpy`, `strcmp`, `strncpy`, `strcat`, `strchr`, `strstr`, `malloc`,
+  `calloc`, `realloc`, `free`, `puts`, `putstr`, `putchar`, `exit` and `abort` were errors without their header
+  (*"implicit declaration of function 'memcpy'"*) though `__has_builtin` reported them and `__builtin_memset` /
+  `__builtin_memmove` worked: as in GCC they now need no declaration (the library function declared as its header
+  does, on the first such call). A plain `memcpy(...)` still needs `<string.h>`.
+- An implicit-declaration error for a `__builtin_` call names the function as written, not the library function.
+- The constant folder kept no record of the name a call was written with (`FunctionCall::builtinName`).
+- Test `test_builtin_nodecl_xemu.c` (both conventions).
+
 ### Library: `<net.h>`'s ping (`net_ping_send`, `net_ping_recv`); `examples/c/ping`
 
 - ICMP echo requests from a program: `net_ping_send(ip, seq, size)` and `net_ping_recv(&reply)` (who answered, the

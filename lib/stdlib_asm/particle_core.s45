@@ -1,0 +1,645 @@
+; particle_core.s45 — <particle.h>'s frame (#757): particle_update's step (each
+; live particle moved, aged, coloured, killed: __particle_step, called by
+; stdlib/particle.c's particle_update after its spawning), particle_draw,
+; particle_erase
+;
+; A particle is 16 bytes (particle_t); positions and velocities are
+; __fixed(12, 4): 1/16 pixel. The style's numbers are copied to BSS once a
+; call. Drag (v -= v * drag / 256) is the hardware multiplier's, the colour
+; ramp's index the divider's (age / ramp_step, or age * ramp_len / (age +
+; life): by age over the life).
+;
+; Drawing: the 320x200 full-colour TGI drivers (___tgi_mode 0): pixel (x, y)
+; at __tgi_draw + (x >> 3) * 1600 + y * 8 + (x & 7) (tgi_pixel.s45); a page
+; never crosses a 64 KB bank, so a particle keeps the pixel's 16-bit offset
+; in its bank ("at") and the byte under it. particle_erase puts the bytes
+; back in reverse order, every entry of the pool with one saved (a particle
+; killed since it was drawn too). Other drivers: nothing drawn (#757 step 2).
+;
+; All __fastcall__ (the ZP convention in either library): the emitter at $10.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _particle_draw, _particle_erase, ___particle_step
+.extern ___tgi_draw, ___tgi_mode, _tgi_xmax, _tgi_ymax, ___tgi_coll, ___tgi_colh
+
+; particle_t
+P_X = 0
+P_Y = 2
+P_VX = 4
+P_VY = 6
+P_LIFE = 8
+P_AGE = 9
+P_COL = 10
+P_AT = 12
+P_UNDER = 14
+; particle_style_t
+S_AX = 9
+S_AY = 11
+S_DRAG = 13
+S_RLEN = 14
+S_RSTEP = 15
+S_RAMP = 16
+S_FLAGS = 18
+; particle_emitter_t
+E_POOL = 0
+E_SIZE = 2
+E_LIVE = 3
+E_STYLE = 7
+E_FLOOR = 13
+; flags
+F_KILL = 1
+F_BOUNCE = 2
+F_NOSAVE = 4
+
+MULTINA = $D770
+MULTINB = $D774
+MULTOUT = $D778
+DIVQUOT = $D76C
+MATHBUSY = $D70F
+
+EP = $10                    ; the emitter
+PP = $12                    ; a particle
+SP = $14                    ; the style
+RP = $16                    ; the ramp
+PIX = $08                   ; a pixel's address (32 bits)
+
+.segment "bss"
+__ps_ax:    .res 2          ; the style's: acceleration
+__ps_ay:    .res 2
+__ps_drag:  .res 1
+__ps_rlen:  .res 1          ; the ramp's length, step
+__ps_rstep: .res 1
+__ps_flags: .res 1
+__ps_floor: .res 2          ; the floor (1/16 pixel)
+__ps_xlim:  .res 2          ; (xmax + 1) * 16, (ymax + 1) * 16: off the screen from there
+__ps_ylim:  .res 2
+__ps_n:     .res 1          ; particles left to visit
+
+.segment "code"
+
+; PP := the pool, __ps_n := its size, SP := the style; Z: an empty pool
+proc __ps_begin
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    ldy #E_POOL
+    lda (EP),y
+    sta PP
+    iny
+    lda (EP),y
+    sta PP+1
+    ldy #E_STYLE
+    lda (EP),y
+    sta SP
+    iny
+    lda (EP),y
+    sta SP+1
+    ldy #E_SIZE
+    lda (EP),y
+    sta __ps_n
+    rts
+endproc
+
+; __ps_xlim, __ps_ylim from tgi_xmax, tgi_ymax
+proc __ps_limits
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    clc
+    lda _tgi_xmax
+    adc #1
+    sta __ps_xlim
+    lda _tgi_xmax+1
+    adc #0
+    sta __ps_xlim+1
+    clc
+    lda _tgi_ymax
+    adc #1
+    sta __ps_ylim
+    lda _tgi_ymax+1
+    adc #0
+    sta __ps_ylim+1
+    ldx #4                  ; * 16
+@sh:
+    asl __ps_xlim
+    rol __ps_xlim+1
+    asl __ps_ylim
+    rol __ps_ylim+1
+    dex
+    bne @sh
+    rts
+endproc
+
+; C := 1 when the 16-bit value at (PP),Y is off the screen (Y kept, though
+; changed meanwhile): below 0 or at
+; the limit at __ps_xlim + X or past it
+proc __ps_off
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    iny
+    lda (PP),y
+    bmi @out                ; negative
+    dey
+    lda (PP),y
+    cmp __ps_xlim,x
+    iny
+    lda (PP),y
+    sbc __ps_xlim+1,x
+    dey
+    rts                     ; C: >= the limit
+@out:
+    dey
+    sec
+    rts
+endproc
+
+; v at (PP),Y -= v * drag / 256 (the multiplier: |v| * drag)
+proc __ps_dragv
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    iny
+    lda (PP),y
+    bmi @neg
+    dey
+    lda (PP),y
+    sta MULTINA
+    iny
+    lda (PP),y
+    sta MULTINA+1
+    dey
+    sec
+    lda (PP),y
+    sbc MULTOUT+1
+    sta (PP),y
+    iny
+    lda (PP),y
+    sbc MULTOUT+2
+    sta (PP),y
+    rts
+@neg:
+    dey
+    sec                     ; |v|
+    lda #0
+    sbc (PP),y
+    sta MULTINA
+    iny
+    lda #0
+    sbc (PP),y
+    sta MULTINA+1
+    dey
+    clc
+    lda (PP),y
+    adc MULTOUT+1
+    sta (PP),y
+    iny
+    lda (PP),y
+    adc MULTOUT+2
+    sta (PP),y
+    rts
+endproc
+
+; v at (PP),Y += the 16 bits at __ps_ax + X
+proc __ps_addv
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    clc
+    lda (PP),y
+    adc __ps_ax,x
+    sta (PP),y
+    iny
+    lda (PP),y
+    adc __ps_ax+1,x
+    sta (PP),y
+    rts
+endproc
+
+; void __particle_step(particle_emitter_t *e)
+proc ___particle_step
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ps_begin
+    bne @go
+    rts
+@go:
+    ldy #S_AX               ; the style's numbers
+    ldx #0
+@cp:
+    lda (SP),y
+    sta __ps_ax,x
+    iny
+    inx
+    cpx #7                  ; ax, ay, drag, ramp_len, ramp_step
+    bne @cp
+    ldy #S_RAMP
+    lda (SP),y
+    sta RP
+    iny
+    lda (SP),y
+    sta RP+1
+    ldy #S_FLAGS
+    lda (SP),y
+    sta __ps_flags
+    ldy #E_FLOOR            ; the floor * 16
+    lda (EP),y
+    sta __ps_floor
+    iny
+    lda (EP),y
+    ldx #4
+@fl:
+    asl __ps_floor
+    rol a
+    dex
+    bne @fl
+    sta __ps_floor+1
+    jsr __ps_limits
+    lda #0                  ; the multiplier's and divider's high bytes
+    sta MULTINA+2
+    sta MULTINA+3
+    sta MULTINB+1
+    sta MULTINB+2
+    sta MULTINB+3
+    lda __ps_drag
+    sta MULTINB
+@each:
+    ldy #P_LIFE
+    lda (PP),y
+    beq @next
+    dec a
+    sta (PP),y
+    bne @alive
+@kill:
+    ldy #P_LIFE
+    lda #0
+    sta (PP),y
+    ldy #E_LIVE
+    lda (EP),y
+    dec a
+    sta (EP),y
+    bra @next
+@alive:
+    iny                     ; age + 1 (kept at 255)
+    lda (PP),y
+    inc a
+    beq @aged
+    sta (PP),y
+@aged:
+    ldy #P_VX               ; v += a
+    ldx #0
+    jsr __ps_addv
+    ldy #P_VY
+    ldx #2
+    jsr __ps_addv
+    lda __ps_drag
+    beq @nodrag
+    sta MULTINB
+    lda #0
+    sta MULTINB+1
+    ldy #P_VX
+    jsr __ps_dragv
+    ldy #P_VY
+    jsr __ps_dragv
+@nodrag:
+    ldy #P_X                ; position += v
+    clc
+    lda (PP),y
+    ldy #P_VX
+    adc (PP),y
+    ldy #P_X
+    sta (PP),y
+    iny
+    lda (PP),y
+    ldy #P_VX+1
+    adc (PP),y
+    ldy #P_X+1
+    sta (PP),y
+    ldy #P_Y
+    clc
+    lda (PP),y
+    ldy #P_VY
+    adc (PP),y
+    ldy #P_Y
+    sta (PP),y
+    iny
+    lda (PP),y
+    ldy #P_VY+1
+    adc (PP),y
+    ldy #P_Y+1
+    sta (PP),y
+    lda __ps_flags
+    and #F_BOUNCE
+    beq @nobounce
+    ldy #P_VY+1             ; falling (vy > 0) ...
+    lda (PP),y
+    bmi @nobounce
+    dey
+    ora (PP),y
+    beq @nobounce
+    ldy #P_Y                ; ... at the floor or below it (signed)
+    sec
+    lda (PP),y
+    sbc __ps_floor
+    iny
+    lda (PP),y
+    sbc __ps_floor+1
+    bvc @nv
+    eor #$80
+@nv:
+    bmi @nobounce
+    lda __ps_floor+1        ; y := the floor, vy := -vy / 2
+    sta (PP),y
+    dey
+    lda __ps_floor
+    sta (PP),y
+    ldy #P_VY+1
+    lda (PP),y
+    lsr a
+    tax
+    dey
+    lda (PP),y
+    ror a
+    sec
+    eor #$FF
+    adc #0
+    sta (PP),y
+    txa
+    eor #$FF
+    adc #0
+    iny
+    sta (PP),y
+@nobounce:
+    lda __ps_flags
+    and #F_KILL
+    beq @onscr
+    ldy #P_X
+    ldx #0
+    jsr __ps_off
+    bcs @kill
+    ldy #P_Y
+    ldx #2
+    jsr __ps_off
+    bcs @kill
+@onscr:
+    lda __ps_rlen           ; the colour ramp
+    beq @next
+    ldy #P_AGE
+    lda (PP),y
+    sta MULTINA
+    lda #0
+    sta MULTINA+1
+    lda __ps_rstep
+    beq @bylife
+    sta MULTINB             ; age / ramp_step
+    lda #0
+    sta MULTINB+1
+    bra @div
+@bylife:
+    lda __ps_rlen           ; age * ramp_len / (age + life)
+    sta MULTINB
+    lda #0
+    sta MULTINB+1
+    lda MULTOUT
+    ldx MULTOUT+1
+    sta MULTINA
+    stx MULTINA+1
+    ldy #P_LIFE
+    lda (PP),y
+    clc
+    iny
+    adc (PP),y
+    sta MULTINB
+    lda #0
+    adc #0
+    sta MULTINB+1
+@div:
+    bit MATHBUSY
+    bmi @div
+    lda DIVQUOT
+    ldx DIVQUOT+1
+    bne @last
+    cmp __ps_rlen
+    bcc @idx
+@last:
+    lda __ps_rlen
+    dec a
+@idx:
+    tay
+    lda (RP),y
+    ldy #P_COL
+    sta (PP),y
+@next:
+    clc
+    lda PP
+    adc #16
+    sta PP
+    bcc @nc
+    inc PP+1
+@nc:
+    dec __ps_n
+    beq @done
+    jmp @each
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; void particle_draw(particle_emitter_t *e): each live particle on the
+; screen a pixel of its colour on the draw page, the byte under it saved
+; (not with PARTICLE_NO_SAVE); off the screen: at $FFFF
+proc _particle_draw
+    .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15
+    .zp_clobbers $08, $09, $0A, $0B, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___tgi_mode         ; the 320x200 full-colour drivers only
+    bne @out
+    jsr __ps_begin
+    beq @out
+    ldy #18                 ; S_FLAGS
+    lda (SP),y
+    sta __ps_flags
+    jsr __ps_limits
+    lda ___tgi_draw+2
+    sta PIX+2
+    lda ___tgi_draw+3
+    sta PIX+3
+    ldz #0
+@each:
+    ldy #P_LIFE
+    lda (PP),y
+    beq @next
+    ldy #P_X
+    ldx #0
+    jsr __ps_off
+    bcs @hide
+    ldy #P_Y
+    ldx #2
+    jsr __ps_off
+    bcs @hide
+    ldy #P_X                ; column = x >> 7 (1/16 pixels: pixel x >> 3)
+    lda (PP),y
+    asl a
+    iny
+    lda (PP),y
+    rol a
+    tax
+    dey                     ; (pixel x) & 7 = (x >> 4) & 7
+    lda (PP),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    and #7
+    sta PIX
+    ldy #P_Y                ; pixel y = y >> 4 (0..199): * 8
+    lda (PP),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta PIX+1
+    iny
+    lda (PP),y
+    asl a
+    asl a
+    asl a
+    asl a
+    ora PIX+1               ; pixel y
+    sta PIX+1
+    asl a                   ; y * 8: low bits into PIX, high into PIX+1
+    asl a
+    asl a
+    ora PIX
+    sta PIX
+    lda PIX+1
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta PIX+1
+    clc
+    lda PIX
+    adc ___tgi_coll,x
+    sta PIX
+    lda PIX+1
+    adc ___tgi_colh,x
+    sta PIX+1
+    clc
+    lda PIX
+    adc ___tgi_draw
+    sta PIX
+    lda PIX+1
+    adc ___tgi_draw+1
+    sta PIX+1
+    lda __ps_flags
+    and #F_NOSAVE
+    bne @nosave
+    lda [PIX],z
+    ldy #P_UNDER
+    sta (PP),y
+    ldy #P_AT
+    lda PIX
+    sta (PP),y
+    iny
+    lda PIX+1
+    sta (PP),y
+    bra @put
+@nosave:
+    jsr @noat
+@put:
+    ldy #P_COL
+    lda (PP),y
+    sta [PIX],z
+    bra @next
+@hide:
+    jsr @noat
+@next:
+    clc
+    lda PP
+    adc #16
+    sta PP
+    bcc @nc
+    inc PP+1
+@nc:
+    dec __ps_n
+    bne @each
+@out:
+    rts
+@noat:
+    ldy #P_AT
+    lda #$FF
+    sta (PP),y
+    iny
+    sta (PP),y
+    rts
+    .func_flags zp_call
+endproc
+
+; void particle_erase(particle_emitter_t *e): every entry with a saved byte
+; (at != $FFFF), from the last to the first, the byte back; at := $FFFF
+proc _particle_erase
+    .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15
+    .zp_clobbers $08, $09, $0A, $0B, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ps_begin
+    beq @out
+    lda __ps_n              ; PP := the last entry: pool + (size - 1) * 16
+    dec a
+    sta PIX
+    lda #0
+    ldx #4
+@sh:
+    asl PIX
+    rol a
+    dex
+    bne @sh
+    tax
+    clc
+    lda PP
+    adc PIX
+    sta PP
+    txa
+    adc PP+1
+    sta PP+1
+    lda ___tgi_draw+2
+    sta PIX+2
+    lda ___tgi_draw+3
+    sta PIX+3
+    ldz #0
+@each:
+    ldy #P_AT+1
+    lda (PP),y
+    tax
+    dey
+    and (PP),y
+    cmp #$FF
+    beq @next
+    lda (PP),y
+    sta PIX
+    stx PIX+1
+    ldy #P_UNDER
+    lda (PP),y
+    sta [PIX],z
+    ldy #P_AT
+    lda #$FF
+    sta (PP),y
+    iny
+    sta (PP),y
+@next:
+    sec
+    lda PP
+    sbc #16
+    sta PP
+    bcs @nc
+    dec PP+1
+@nc:
+    dec __ps_n
+    bne @each
+@out:
+    rts
+    .func_flags zp_call
+endproc

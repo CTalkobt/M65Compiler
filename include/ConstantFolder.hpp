@@ -278,6 +278,7 @@ public:
 
     void visit(FunctionCall& node) override {
         auto call = copyPos(std::make_unique<FunctionCall>(node.name), node);
+        call->builtinName = node.builtinName;
         for (auto& arg : node.arguments) {
             call->arguments.push_back(fold(std::move(arg)));
         }

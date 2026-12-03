@@ -107,6 +107,10 @@ public:
     std::string name;
     std::vector<std::unique_ptr<Expression>> arguments;
     std::unique_ptr<Expression> callExpr; // non-null for indirect calls: (*fp)(args) or fp(args)
+    // __builtin_memcpy(...) etc.: the name written ("__builtin_memcpy") when the
+    // parser made the call one of the library function's (name "memcpy"): such
+    // a call needs no declaration, and diagnostics name the builtin (#891)
+    std::string builtinName;
     FunctionCall(const std::string& n) : name(n) {}
     void accept(ASTVisitor& visitor) override;
 };

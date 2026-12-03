@@ -6,8 +6,10 @@
  *          src/test/hw/report_hw.c -o x.prg
  *     etherload -5 -r x.prg
  *
- * -DPC_IP='"a.b.c.d"' sends to that PC alone (broadcasts to a PC on Wi-Fi
- * are now and then lost).
+ * Where the lines go: the program's first argument, an address
+ * (RUN "X" : REM 192.168.1.96), else -DPC_IP='"a.b.c.d"' (for etherload -r,
+ * which passes none), else a broadcast (which a PC on Wi-Fi now and then
+ * misses).
  *
  * The test's main is renamed and its printf goes to net_log; the network
  * is started (DHCP) first, the test run, then "--END--".
@@ -32,15 +34,18 @@ static int hw_printf(const char *fmt, ...) {
 #undef main
 #undef printf
 
-int main(void) {
+int main(int argc, char **argv) {
     signed int r;
+    in_addr_t to = INADDR_NONE;
     printf("\nRUNNING " TEST_FILE "; RESULTS GO TO THE PC (UDP 6666)\n");
     r = net_init();
     if (!r) r = net_dhcp();
     if (r) printf("NO NETWORK\n");
+    if (argc > 1) to = inet_addr(argv[1]);
 #ifdef PC_IP
-    net_log_to(inet_addr(PC_IP), 6666);   /* to one PC: broadcasts over Wi-Fi get lost */
+    if (to == INADDR_NONE) to = inet_addr(PC_IP);
 #endif
+    if (to != INADDR_NONE) net_log_to(to, 6666);   /* to one PC: broadcasts over Wi-Fi get lost */
     net_log("--- %s", TEST_FILE);
     test_main();
     net_log("--END--");
