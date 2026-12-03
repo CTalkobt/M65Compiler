@@ -31,7 +31,7 @@ expect() {
     else fail "$what: got '$(cat $T/args 2>/dev/null)' ($(head -c 200 $T/out)), wanted '$want'"; fi
 }
 expect "m65ether: a MEGA65 program, reset to MEGA65 mode, run" "etherload -5 -r $T/m65.prg" m65ether --tool $T/etherload $T/m65.prg
-expect "m65ether: a \$0801 program in C64 mode, -i" "etherload -i 192.168.1.65 -4 -r $T/c64.prg" m65ether --tool $T/etherload -i 192.168.1.65 $T/c64.prg
+expect "m65ether: a \$0801 program in C64 mode, -i" "etherload -i fe80::1%eth0 -4 -r $T/c64.prg" m65ether --tool $T/etherload -i fe80::1%eth0 $T/c64.prg
 expect "m65ether: --no-run, --c64 (forced)" "etherload -4 $T/m65.prg" m65ether --tool $T/etherload --no-run --c64 $T/m65.prg
 M65_HOST=fe80::1%eth0 expect "m65ether: \$M65_HOST" "etherload -i fe80::1%eth0 -5 -r $T/m65.prg" m65ether --tool $T/etherload $T/m65.prg
 ETHERLOAD=$T/etherload expect "m65ether: \$ETHERLOAD" "etherload -5 -r $T/m65.prg" m65ether $T/m65.prg
@@ -61,10 +61,23 @@ refuse "u64: no host" "no host" u64 $T/m65.prg
 refuse "m65ether: a tool that never finishes, --timeout" "did not finish in 1 s" m65ether --tool $T/slow --timeout 1 $T/m65.prg
 refuse "m65serial: a tool not there" "cannot run" m65serial --tool $T/no-such-m65 $T/m65.prg
 if "$D45" m65ether --tool $T/slow --timeout 1 $T/m65.prg > /dev/null 2>&1; [ $? -eq 124 ]; then pass "timeout: exit status 124"; else fail "timeout: exit status"; fi
+# #895: a timeout stops what the tool started too (its process group)
+printf '#!/bin/sh\nsleep 30 &\necho $! > %s/kid.pid\nwait\n' "$T" > $T/slowkid
+chmod +x $T/slowkid
+"$D45" m65ether --tool $T/slowkid --timeout 1 $T/m65.prg > /dev/null 2>&1
+sleep 1
+if [ -s $T/kid.pid ] && ! kill -0 "$(cat $T/kid.pid)" 2>/dev/null; then
+    pass "timeout: the tool's children stopped too (#895)"
+else
+    fail "timeout: the tool's child is still running"
+    kill "$(cat $T/kid.pid)" 2>/dev/null
+fi
+# #895: etherload's -i is IPv6 (and an interface); an IPv4 address refused
+refuse "m65ether: an IPv4 -i (#895)" "IPv6 address" m65ether --tool $T/etherload -i 192.168.1.65 $T/m65.prg
 
 # dry runs
-out=$("$D45" m65ether -n -i 1.2.3.4 --tool etherload $T/m65.prg)
-[ "$out" = "etherload -i 1.2.3.4 -5 -r $T/m65.prg" ] && pass "--dry-run prints the command" || fail "--dry-run: $out"
+out=$("$D45" m65ether -n -i fe80::2%eth0 --tool etherload $T/m65.prg)
+[ "$out" = "etherload -i fe80::2%eth0 -5 -r $T/m65.prg" ] && pass "--dry-run prints the command" || fail "--dry-run: $out"
 out=$("$D45" u64 -n -i u64.local --password pw $T/m65.prg)
 [ "$out" = "POST http://u64.local/v1/runners:run_prg (6 bytes) X-Password" ] && pass "u64 --dry-run prints the request" || fail "u64 --dry-run: $out"
 # #738: an http:// prefix and a trailing / are printed as the request uses the host, not doubled
@@ -150,8 +163,8 @@ kill $SRV_mute $SRV_late 2>/dev/null; wait $SRV_mute $SRV_late 2>/dev/null
 refuse "--timeout: not a number" "takes seconds" u64 -n -i x --timeout soon $T/m65.prg
 
 # #637: options anywhere (before the command too); -V anywhere
-out=$("$D45" --dry-run m65ether -i 1.2.3.4 --tool etherload $T/m65.prg 2>&1)
-[ "$out" = "etherload -i 1.2.3.4 -5 -r $T/m65.prg" ] && pass "options before the command (#637)" || fail "options before the command: $out"
+out=$("$D45" --dry-run m65ether -i fe80::2%eth0 --tool etherload $T/m65.prg 2>&1)
+[ "$out" = "etherload -i fe80::2%eth0 -5 -r $T/m65.prg" ] && pass "options before the command (#637)" || fail "options before the command: $out"
 out=$("$D45" -n -i u64.local u64 $T/m65.prg 2>&1)
 [ "$out" = "POST http://u64.local/v1/runners:run_prg (6 bytes)" ] && pass "u64: options before the command (#637)" || fail "u64 options before the command: $out"
 ok=1
