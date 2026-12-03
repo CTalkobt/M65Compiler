@@ -1295,6 +1295,22 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
             std::string rest = cc45Arg.substr(7), tail;
             while (std::getline(ss, tail)) rest += tail;
             output << sectionDirective(rest) << "\n";
+        } else if (cc45Arg.rfind("net_irq_ring", 0) == 0) {
+            // net_irq_ring(n): net_irq's ring, n bytes (<net.h>'s NET_IRQ_RING, #882)
+            std::string rest = cc45Arg.substr(12), tail, n;
+            while (ss >> tail) rest += tail;
+            for (char ch : rest) if (std::isdigit((unsigned char)ch)) n += ch;
+            else if (ch != '(' && ch != ')') n = "x";
+            if (n.empty() || n.find('x') != std::string::npos)
+                throw std::runtime_error(currentFile_ + ":" + std::to_string(pragmaLine_) +
+                                         ": error: #pragma cc45 net_irq_ring: the ring's size in bytes, a "
+                                         "decimal number: net_irq_ring(16384)");
+            long v = std::stol(n);
+            if (v < 2048 || v > 32768 || (v & 1))
+                throw std::runtime_error(currentFile_ + ":" + std::to_string(pragmaLine_) +
+                                         ": error: #pragma cc45 net_irq_ring: the ring is 2048 to 32768 bytes, an "
+                                         "even number");
+            output << "__asm__(\".global ___net_ring_size\\n___net_ring_size = " << n << "\\n\");\n";
         } else if (cc45Arg.rfind("net_frames", 0) == 0) {
             // net_frames(n), net_frames_at(n, addr), net_frames_bss(n): <net.h>'s
             // frame buffers, as its NET_FRAME_SIZE / NET_FRAMES_AT /

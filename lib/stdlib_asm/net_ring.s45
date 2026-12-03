@@ -1,0 +1,9 @@
+; net_ring.s45 — the size of net_irq's ring (#882): 16 KB. Weak: a program's
+; NET_IRQ_RING(n) (or #pragma cc45 net_irq_ring(n)) defines its own, and this
+; member is not linked (net_irq.s45 takes the size as an .extern: a weak
+; absolute cannot be overridden where it is used).
+
+.weak ___net_ring_size
+.global ___net_ring_size
+
+___net_ring_size = 16384

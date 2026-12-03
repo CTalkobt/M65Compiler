@@ -41,6 +41,8 @@
 ;   unsigned char __net_drv_init(unsigned char *mac)   hw_eth_init, the MAC,
 ;       the PHY's link and autonegotiation waited for (about 4 s at most): 0
 ;   unsigned int __net_drv_recv(unsigned char *buf)    hw_eth_recv_packet, 1514
+;       (or, with net_irq on, the next frame its interrupt put in the ring:
+;       net_irq.s45's, through ___net_drv_take)
 ;   unsigned char __net_drv_send(const unsigned char *buf, unsigned int len)
 ; The three __net_drv_* are weak: a test defines its own (frames from a
 ; simulated network); the core calls only them.
@@ -52,6 +54,7 @@ cc45.icallinfo = 1
 
 .global _hw_eth_reset, _hw_eth_init, _hw_eth_tx_ready, _hw_eth_rx_ready, _hw_eth_get_mac
 .global _hw_eth_recv_packet, _hw_eth_send_packet, _hw_eth_mii_read, _net_link, _net_stats
+.global ___net_stats, ___net_drv_take
 .weak ___net_drv_init, ___net_drv_recv, ___net_drv_send
 .global ___net_drv_init, ___net_drv_recv, ___net_drv_send
 .extern _clock, ___dma_copy_far, ___net_frame_max
@@ -65,12 +68,18 @@ S_LONG = 8                  ;   over 1518 bytes,
 S_SHORT = 12                ;   under 14
 S_TX = 16                   ; frames sent
 S_BUSY = 20                 ; not sent: the transmitter stayed busy
+S_LOST = 24                 ; taken by net_irq's interrupt, lost: its ring full
 
 .segment "data"
 __nd_phy:   .byte $FF       ; the PHY's address (8 or more: none found yet)
+___net_drv_take: .word 0    ; net_irq's ring: __net_drv_recv takes frames there
+
+; the counters: in "init", below $4000, as net_irq's interrupt handler counts
+; too (float_map.s45 maps the ROM over $4000-$7FFF while it may come)
+.segment "init"
+___net_stats: .res 28
 
 .segment "bss"
-__nd_stats: .res 24
 __nd_buf:   .res 2          ; the caller's buffer
 __nd_len:   .res 2
 __nd_max:   .res 2
@@ -92,13 +101,13 @@ __nd_mw:    .res 2          ;   and the one before
 proc __nd_count
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    inc __nd_stats,x
+    inc ___net_stats,x
     bne @out
-    inc __nd_stats+1,x
+    inc ___net_stats+1,x
     bne @out
-    inc __nd_stats+2,x
+    inc ___net_stats+2,x
     bne @out
-    inc __nd_stats+3,x
+    inc ___net_stats+3,x
 @out:
     rts
 endproc
@@ -593,8 +602,8 @@ endproc
 proc _net_stats
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda #<__nd_stats
-    ldx #>__nd_stats
+    lda #<___net_stats
+    ldx #>___net_stats
     rts
     .func_flags zp_call, leaf
 endproc
@@ -609,6 +618,11 @@ proc ___net_drv_init
     lda $11
     pha
     jsr _hw_eth_init
+    lda ___net_drv_take+1   ; net_irq's interrupt on: on again (hw_eth_init
+    beq @no_irq             ; turned it off)
+    lda #$80
+    sta $D6E1
+@no_irq:
     pla
     sta $11
     pla
@@ -651,6 +665,10 @@ proc ___net_drv_recv
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    lda ___net_drv_take+1   ; net_irq on: from its ring
+    beq @direct
+    jmp (___net_drv_take)
+@direct:
     lda #<___net_frame_max  ; (the program's frame buffer: net_frames.s45 or
     sta $12                 ; its NET_FRAME_SIZE)
     lda #>___net_frame_max

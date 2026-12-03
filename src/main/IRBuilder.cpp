@@ -8202,11 +8202,11 @@ void IRBuilder::visit(FunctionCall& node) {
         emitAsm("lda $07");   emitAsm("pha");    // length hi
         emitAsm("lda $06");   emitAsm("pha");    // length lo
         emitAsm("lda #$00");  emitAsm("pha");    // command: copy=0x00
-        // Trigger: point DMA controller at stack
-        // Write bank and MSB first, LSB last ($D700 write triggers DMA)
-        emitAsm("lda #0");
-        emitAsm("sta $D702");                    // DMA list bank = 0 (STZ would store Z)
-        // Job address = SP+1, 16 bits (the stack may be on any page)
+        // Job address = SP+1, 16 bits (the stack may be on any page), then
+        // the registers: bank and MSB first, LSB last ($D700 triggers), with
+        // interrupts held off (php / sei ... plp: an interrupt handler
+        // starting a DMA job of its own in between, as <net.h>'s net_irq
+        // does, would leave its list address; as ca45's DMA operations)
         emitAsm("tsx");
         emitAsm("tsy");
         emitAsm("txa");
@@ -8215,8 +8215,14 @@ void IRBuilder::visit(FunctionCall& node) {
         emitAsm("tax");
         emitAsm("tya");
         emitAsm("adc #0");
-        emitAsm("sta $D701");                    // DMA addr MSB
+        emitAsm("tay");
+        emitAsm("php");
+        emitAsm("sei");
+        emitAsm("lda #0");
+        emitAsm("sta $D702");                    // DMA list bank = 0 (STZ would store Z)
+        emitAsm("sty $D701");                    // DMA addr MSB
         emitAsm("stx $D700");                    // DMA addr LSB — triggers DMA
+        emitAsm("plp");
         // Drop the 12-byte job, then restore A
         for (int i = 0; i < 12; i++) emitAsm("pla");
         emitAsm("pla");                          // restore A
@@ -8256,10 +8262,11 @@ void IRBuilder::visit(FunctionCall& node) {
         emitAsm("lda $07");   emitAsm("pha");    // length hi
         emitAsm("lda $06");   emitAsm("pha");    // length lo
         emitAsm("lda #$03");  emitAsm("pha");    // command: fill=0x03
-        // Trigger DMA — write bank and MSB first, LSB last ($D700 triggers)
-        emitAsm("lda #0");
-        emitAsm("sta $D702");                    // DMA list bank = 0 (STZ would store Z)
-        // Job address = SP+1, 16 bits (the stack may be on any page)
+        // Job address = SP+1, 16 bits (the stack may be on any page), then
+        // the registers: bank and MSB first, LSB last ($D700 triggers), with
+        // interrupts held off (php / sei ... plp: an interrupt handler
+        // starting a DMA job of its own in between, as <net.h>'s net_irq
+        // does, would leave its list address; as ca45's DMA operations)
         emitAsm("tsx");
         emitAsm("tsy");
         emitAsm("txa");
@@ -8268,8 +8275,14 @@ void IRBuilder::visit(FunctionCall& node) {
         emitAsm("tax");
         emitAsm("tya");
         emitAsm("adc #0");
-        emitAsm("sta $D701");                    // DMA addr MSB
+        emitAsm("tay");
+        emitAsm("php");
+        emitAsm("sei");
+        emitAsm("lda #0");
+        emitAsm("sta $D702");                    // DMA list bank = 0 (STZ would store Z)
+        emitAsm("sty $D701");                    // DMA addr MSB
         emitAsm("stx $D700");                    // DMA addr LSB — triggers DMA
+        emitAsm("plp");
         // Drop the 12-byte job, then restore A
         for (int i = 0; i < 12; i++) emitAsm("pla");
         emitAsm("pla");                          // restore A

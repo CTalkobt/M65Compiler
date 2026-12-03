@@ -1,0 +1,618 @@
+; net_irq.s45 — <net.h>'s net_irq: frames received by interrupt into a ring
+; in far memory (#882)
+;
+;   signed int net_irq(unsigned char on)     $10: 1 on, 0 off; 0, or -1
+;       and errno ENOMEM (no far memory for the ring)
+;
+; On: a ring of ___net_ring_size bytes (net_ring.s45's 16 KB; NET_IRQ_RING(n)) from the far
+; heap (bank 5, else 4), __ni_irq in the KERNAL's IRQ vector ($0314; the
+; vector there before is chained), the controller's RX interrupt enabled
+; ($D6E1 bit 7), the driver's ___net_drv_take hook set: net_poll's
+; __net_drv_recv takes frames from the ring instead of the controller. At
+; exit (atexit, the first time) and with net_irq(0): the interrupt off, the
+; vector back (when it is still ours: a handler put in after this one keeps
+; calling it, and it passes the interrupt on), the ring freed and what it
+; held lost.
+;
+; The interrupt is the controller's level: asserted while a frame waits.
+; The handler takes each (up to 16 an entry): the CPU's buffer rotated to
+; it, its 2-byte length and flags copied by DMA, the frame checked as the
+; driver checks (bad CRC, over 1518 bytes, under 14: counted, dropped), and
+; the frame with its length copied by DMA into the ring, or counted lost
+; (rx_lost) when it does not fit. The KERNAL's handler is not run for it
+; (its pushes pulled, RTI: another source still asserted enters again).
+; Entered from the KERNAL's IRQ entry (A X Y Z B pushed, base page 0):
+; absolute addressing only, no calls to the library, and the handler, its
+; DMA job and what it reads and writes in "init", below $4000 (the ROM is
+; mapped over $4000-$7FFF in the float routines: float_map.s45). Its DMA
+; jobs are started between the program's (the library starts its jobs with
+; interrupts held off; DMA by hand must too).
+;
+; The ring: entries of the controller's 2 length bytes (bits 0-10 the
+; frame's length, with its CRC on a MEGA65) and the frame, each rounded up
+; to an even size; $FFFF: the rest of the ring unused, the next entry at
+; its start. __ni_head (where the handler writes next) and __ni_tail (where
+; the next entry is) are offsets; equal: empty (an entry never makes them
+; equal). The handler moves only the head, the program only the tail, each
+; read by the other with interrupts held off.
+
+    .cpu 45gs02
+
+; (the call through a pointer: atexit's, of __net_irq_off, no parameters)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _net_irq, ___net_irq_off
+.extern ___net_ring_size    ; net_ring.s45 (or the program's NET_IRQ_RING)
+.extern ___net_stats, ___net_drv_take, ___net_frame_max, ___dma_copy_far
+.extern _far_malloc, _far_free, _errno, ___net_irq_atexit
+
+IIRQ = $0314
+ENOMEM = 2
+FRAME_MAX = 1514
+
+S_RX = 0                    ; net_stats_t's counters (net_drv.s45)
+S_CRC = 4
+S_LONG = 8
+S_SHORT = 12
+S_LOST = 24
+
+.segment "init"
+__ni_on:    .byte 0         ; net_irq on
+__ni_in:    .byte 0         ; __ni_irq in the IRQ chain
+__ni_ax:    .byte 0         ; __net_irq_off given to atexit
+__ni_old:   .word 0         ; the vector before
+__ni_head:  .word 0
+__ni_tail:  .word 0
+__ni_base:  .res 3          ; the ring: bits 0-7, 8-15, its bank
+__ni_hdr:   .word 0         ; a frame's length and flags
+__ni_n:     .word 0         ; its entry's size
+__ni_at:    .word 0         ; where it goes
+__ni_t:     .word 0
+__ni_cnt:   .byte 0
+__ni_job:                   ; the handler's DMA job (enhanced F018B, as dma_job.s45's)
+    .byte $0B, $80, $FF, $81, 0, $00
+    .byte 0                 ; +6 command
+    .byte 0, 0              ; +7 length
+    .byte $00, $E8, $0D     ; +9 source: $FFDE800, the frame window
+    .byte 0, 0, 0           ; +12 destination
+    .byte 0, 0, 0           ; +15 sub-command, modulo
+
+; ---- the interrupt -------------------------------------------------------------
+
+__ni_irq:
+    lda $D6E1               ; the RX interrupt enabled and a frame waiting
+    and #$A0
+    cmp #$A0
+    beq @eth
+    jmp (__ni_old)
+@eth:
+    lda #16
+    sta __ni_cnt
+@next:
+    lda $D6E1               ; the CPU's buffer rotated to the frame (the
+    and #$C0                ; interrupt enables kept)
+    tax
+    ora #$01
+    sta $D6E1
+    txa
+    ora #$03
+    sta $D6E1
+    lda #<__ni_hdr          ; its length and flags
+    sta __ni_job+12
+    lda #>__ni_hdr
+    sta __ni_job+13
+    lda #0
+    sta __ni_job+14
+    sta __ni_job+4          ; (bank 0, megabyte 0)
+    lda #2
+    sta __ni_job+7
+    lda #0
+    sta __ni_job+8
+    jsr __ni_copy
+    ldx #S_RX
+    jsr __ni_count
+    lda __ni_hdr+1
+    bpl @crc_ok
+    ldx #S_CRC              ; a bad CRC
+    bra @drop
+@crc_ok:
+    and #$07
+    tax
+    lda __ni_hdr
+    cpx #>(FRAME_MAX+5)     ; over 1518: dropped
+    bcc @not_long
+    bne @long
+    cmp #<(FRAME_MAX+5)
+    bcc @not_long
+@long:
+    ldx #S_LONG
+    bra @drop
+@not_long:
+    cpx #0                  ; under 14: dropped
+    bne @size
+    cmp #14
+    bcs @size
+    ldx #S_SHORT
+    bra @drop
+@size:
+    clc                     ; the entry: the length and the frame, even
+    adc #3
+    sta __ni_n
+    txa
+    adc #0
+    sta __ni_n+1
+    lda __ni_n
+    and #$FE
+    sta __ni_n
+    jsr __ni_room
+    bcs @place
+    ldx #S_LOST
+@drop:
+    jsr __ni_count
+    bra @more
+@place:
+    jsr __ni_dest           ; the length and the frame into the ring
+    lda __ni_n
+    sta __ni_job+7
+    lda __ni_n+1
+    sta __ni_job+8
+    jsr __ni_copy
+    clc                     ; the head past it
+    lda __ni_at
+    adc __ni_n
+    sta __ni_head
+    lda __ni_at+1
+    adc __ni_n+1
+    sta __ni_head+1
+    cmp #>___net_ring_size
+    bne @more
+    lda __ni_head
+    cmp #<___net_ring_size
+    bne @more
+    lda #0
+    sta __ni_head
+    sta __ni_head+1
+@more:
+    dec __ni_cnt
+    beq @out
+    lda $D6E1
+    and #$20
+    bne @next
+@out:
+    pla                     ; the KERNAL's pushes
+    tab
+    plz
+    ply
+    plx
+    pla
+    rti
+
+; the job's destination: the ring at __ni_at (bank 4/5, megabyte 0)
+__ni_dest:
+    clc
+    lda __ni_base
+    adc __ni_at
+    sta __ni_job+12
+    lda __ni_base+1
+    adc __ni_at+1
+    sta __ni_job+13
+    lda __ni_base+2
+    sta __ni_job+14
+    lda #0
+    sta __ni_job+4
+    rts
+
+; the job run: a copy from the frame window
+__ni_copy:
+    lda #0
+    sta __ni_job+6
+    sta __ni_job+9
+    lda #$E8
+    sta __ni_job+10
+    lda #$0D
+    sta __ni_job+11
+    lda #$FF
+    sta __ni_job+2
+__ni_run:
+    lda #0
+    sta $D702
+    sta $D704
+    lda #>__ni_job
+    sta $D701
+    lda #<__ni_job
+    sta $D705
+    rts
+
+; the counter at X + 1
+__ni_count:
+    inc ___net_stats,x
+    bne @out
+    inc ___net_stats+1,x
+    bne @out
+    inc ___net_stats+2,x
+    bne @out
+    inc ___net_stats+3,x
+@out:
+    rts
+
+; room for an entry of __ni_n bytes: C set, __ni_at where it goes (the
+; rest of the ring marked unused when it goes to the start); C clear: none
+__ni_room:
+    lda __ni_head
+    cmp __ni_tail
+    lda __ni_head+1
+    sbc __ni_tail+1
+    bcc @below
+    sec                     ; head >= tail: the ring's end, then its start
+    lda #<___net_ring_size
+    sbc __ni_head
+    sta __ni_t
+    lda #>___net_ring_size
+    sbc __ni_head+1
+    sta __ni_t+1
+    lda __ni_n
+    cmp __ni_t
+    lda __ni_n+1
+    sbc __ni_t+1
+    bcc @at_head            ; it fits before the end
+    lda __ni_n
+    cmp __ni_t
+    bne @wrap
+    lda __ni_n+1
+    cmp __ni_t+1
+    bne @wrap
+    lda __ni_tail           ; exactly: the head then 0, not the tail
+    ora __ni_tail+1
+    bne @at_head
+    clc
+    rts
+@wrap:
+    lda __ni_n              ; at the start: the head then n, below the tail
+    cmp __ni_tail
+    lda __ni_n+1
+    sbc __ni_tail+1
+    bcs @none
+    lda __ni_head           ; $FFFF at the head: the rest unused
+    sta __ni_at
+    lda __ni_head+1
+    sta __ni_at+1
+    jsr __ni_dest
+    lda #3                  ; fill
+    sta __ni_job+6
+    lda #$FF
+    sta __ni_job+9
+    lda #2
+    sta __ni_job+7
+    lda #0
+    sta __ni_job+8
+    sta __ni_job+2
+    jsr __ni_run
+    lda #0
+    sta __ni_at
+    sta __ni_at+1
+    sec
+    rts
+@below:
+    sec                     ; head < tail: before the tail
+    lda __ni_tail
+    sbc __ni_head
+    sta __ni_t
+    lda __ni_tail+1
+    sbc __ni_head+1
+    sta __ni_t+1
+    lda __ni_n
+    cmp __ni_t
+    lda __ni_n+1
+    sbc __ni_t+1
+    bcs @none
+@at_head:
+    lda __ni_head
+    sta __ni_at
+    lda __ni_head+1
+    sta __ni_at+1
+    sec
+    rts
+@none:
+    clc
+    rts
+
+.segment "bss"
+__ni_buf:   .res 2          ; __ni_take's buffer
+__ni_rh:    .res 2          ; an entry's length bytes
+__ni_len:   .res 2          ; the frame's length given
+__ni_fp:    .res 3          ; far_malloc's answer
+
+.segment "code"
+
+; ---- the program's side --------------------------------------------------------
+
+; __net_drv_recv with net_irq on (through ___net_drv_take): $10/$11 the
+; frame buffer; the next frame from the ring, its length (at most 1514 and
+; the frame size), 0 when there is none
+proc __ni_take
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __ni_buf
+    lda $11
+    sta __ni_buf+1
+@again:
+    php                     ; the head, with the handler held off
+    sei
+    lda __ni_head
+    ldx __ni_head+1
+    plp
+    cmp __ni_tail
+    bne @entry
+    cpx __ni_tail+1
+    bne @entry
+    lda #0                  ; empty
+    tax
+    rts
+@entry:
+    lda #<__ni_rh           ; its length bytes
+    ldx #>__ni_rh
+    ldy #0
+    jsr __ni_from
+    lda #2
+    ldx #0
+    jsr __ni_dma
+    lda __ni_rh
+    and __ni_rh+1
+    cmp #$FF
+    bne @frame
+    php                     ; $FFFF: the next at the start
+    sei
+    lda #0
+    sta __ni_tail
+    sta __ni_tail+1
+    plp
+    bra @again
+@frame:
+    lda __ni_rh+1           ; the frame's length, cut to 1514 (on a MEGA65
+    and #$07                ; 1515-1518 counts the CRC) and the frame size
+    tax
+    lda __ni_rh
+    cpx #>FRAME_MAX
+    bcc @short
+    bne @cut
+    cmp #<(FRAME_MAX+1)
+    bcc @short
+@cut:
+    lda #<FRAME_MAX
+    ldx #>FRAME_MAX
+@short:
+    cmp #<___net_frame_max
+    pha
+    txa
+    sbc #>___net_frame_max
+    pla
+    bcc @len
+    lda #<___net_frame_max
+    ldx #>___net_frame_max
+@len:
+    sta __ni_len
+    stx __ni_len+1
+    lda __ni_buf            ; the frame (from the entry's third byte)
+    ldx __ni_buf+1
+    ldy #2
+    jsr __ni_from
+    lda __ni_len
+    ldx __ni_len+1
+    jsr __ni_dma
+    lda __ni_rh+1           ; the tail past the entry (as the handler sized it)
+    and #$07
+    tax
+    lda __ni_rh
+    clc
+    adc #3
+    and #$FE
+    sta __ni_rh
+    bcc @n
+    inx
+@n:
+    clc
+    lda __ni_tail
+    adc __ni_rh
+    sta __ni_rh
+    txa
+    adc __ni_tail+1
+    tax
+    cpx #>___net_ring_size
+    bne @set
+    lda __ni_rh
+    cmp #<___net_ring_size
+    bne @set_a
+    lda #0
+    tax
+    bra @set_a
+@set:
+    lda __ni_rh
+@set_a:
+    php
+    sei
+    sta __ni_tail
+    stx __ni_tail+1
+    plp
+    lda __ni_len
+    ldx __ni_len+1
+    rts
+endproc
+
+; ___dma_copy_far's destination (A/X, bank 0) and source (the ring at the
+; tail + Y)
+proc __ni_from
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $10
+    stx $11
+    lda #0
+    sta $12
+    sta $13
+    sta $17
+    tya
+    clc
+    adc __ni_tail
+    tay
+    lda __ni_tail+1
+    adc #0
+    tax
+    tya
+    clc
+    adc __ni_base
+    sta $14
+    txa
+    adc __ni_base+1
+    sta $15
+    lda __ni_base+2
+    sta $16
+    rts
+endproc
+
+; the copy of A/X bytes
+proc __ni_dma
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $18
+    stx $19
+    jmp ___dma_copy_far
+endproc
+
+; the ring from bank A: __ni_fp; Z clear when it was given
+proc __ni_alloc
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $14
+    lda #0
+    sta $15
+    lda #<__ni_fp
+    sta $10
+    lda #>__ni_fp
+    sta $11
+    lda #<___net_ring_size
+    sta $12
+    lda #>___net_ring_size
+    sta $13
+    jsr _far_malloc
+    lda __ni_fp
+    ora __ni_fp+1
+    ora __ni_fp+2
+    rts
+endproc
+
+proc _net_irq
+    .zp_uses $10
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    bne @on
+    jsr ___net_irq_off
+    bra @ok
+@on:
+    lda __ni_on
+    bne @ok
+    lda #5                  ; the ring: bank 5, else 4
+    jsr __ni_alloc
+    bne @have
+    lda #4
+    jsr __ni_alloc
+    bne @have
+    lda #ENOMEM
+    sta _errno
+    lda #0
+    sta _errno+1
+    lda #$FF
+    tax
+    rts
+@have:
+    lda __ni_fp+1           ; far_ptr_t: the bank, then the offset
+    sta __ni_base
+    lda __ni_fp+2
+    sta __ni_base+1
+    lda __ni_fp
+    sta __ni_base+2
+    php
+    sei
+    lda #0
+    sta __ni_head
+    sta __ni_head+1
+    sta __ni_tail
+    sta __ni_tail+1
+    lda __ni_in             ; still in the chain (a handler put in after
+    bne @chained            ; ours when it was turned off): not again
+    lda IIRQ
+    sta __ni_old
+    lda IIRQ+1
+    sta __ni_old+1
+    lda #<__ni_irq
+    sta IIRQ
+    lda #>__ni_irq
+    sta IIRQ+1
+    lda #1
+    sta __ni_in
+@chained:
+    lda #1
+    sta __ni_on
+    lda #<__ni_take         ; net_poll from the ring
+    sta ___net_drv_take
+    lda #>__ni_take
+    sta ___net_drv_take+1
+    lda #$80                ; the RX interrupt (the TX one off; the rotate
+    sta $D6E1               ; bits 0: no rotation)
+    plp
+    lda __ni_ax             ; off at exit
+    bne @ok
+    inc __ni_ax
+    jsr ___net_irq_atexit   ; (atexit(__net_irq_off), in C: either convention)
+@ok:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; net_irq(0), and at exit
+proc ___net_irq_off
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __ni_on
+    beq @out
+    php
+    sei
+    lda #0                  ; the RX interrupt off
+    sta $D6E1
+    sta __ni_on
+    sta ___net_drv_take
+    sta ___net_drv_take+1
+    lda IIRQ                ; the vector back while it is ours
+    cmp #<__ni_irq
+    bne @kept
+    lda IIRQ+1
+    cmp #>__ni_irq
+    bne @kept
+    lda __ni_old
+    sta IIRQ
+    lda __ni_old+1
+    sta IIRQ+1
+    lda #0
+    sta __ni_in
+@kept:
+    plp
+    lda #<__ni_fp           ; the ring freed (far_free: $10 the far
+    sta $10                 ; pointer's address)
+    lda #>__ni_fp
+    sta $11
+    jsr _far_free
+@out:
+    rts
+    .func_flags zp_call
+endproc

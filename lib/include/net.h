@@ -208,8 +208,31 @@ typedef struct {
     unsigned long rx_short;              /* dropped: under 14 bytes */
     unsigned long tx;                    /* frames sent */
     unsigned long tx_busy;               /* not sent: the transmitter stayed busy */
+    unsigned long rx_lost;               /* taken by net_irq's interrupt, lost: its ring was full */
 } net_stats_t;
 __fastcall__ const net_stats_t *net_stats(void);
+
+/* Receiving by interrupt (#882): net_irq(1) has the controller's RX
+ * interrupt copy each frame, as it arrives, by DMA into a ring in far
+ * memory (16 KB from the far heap, bank 5 else 4; NET_IRQ_RING(n) /
+ * #pragma cc45 net_irq_ring(n) at file scope: n bytes, 2048 to 32768, even),
+ * which net_poll (and every call that waits) then takes them from: a
+ * program busy elsewhere (drawing, disk I/O) no longer loses the frames that
+ * come meanwhile (the controller itself holds only a few). Frames lost to
+ * a full ring are counted in net_stats()->rx_lost. Call it after net_init
+ * (net_init keeps it on). net_irq(0), and the program's exit (atexit), turn
+ * it off: the KERNAL's IRQ vector ($0314) back and what the ring held lost.
+ * 0, or -1 and errno ENOMEM. The handler is chained in the KERNAL's IRQ
+ * vector, beside <hw_raster.h>'s and the program's; it runs only while
+ * interrupts are on (not under sei, nor in the KERNAL's disk routines). A
+ * program starting DMA jobs by hand starts them with interrupts held off, as
+ * the library does (the handler's own jobs come between). Not with
+ * hw_eth_recv_packet (the handler takes the frames). On a MEGA65: xemu
+ * raises no Ethernet interrupt. */
+__fastcall__ signed int net_irq(unsigned char on);
+#define NET_IRQ_RING(n)                                                                           \
+    asm(".global ___net_ring_size\n___net_ring_size = " #n "\n.assert " #n " >= 2048 && " #n         \
+        " <= 32768 && (" #n " & 1) == 0, \"the ring is 2048 to 32768 bytes, an even number\"\n")
 
 /* Frame taps: define either in the program and it is called with every
  * frame the stack takes (rx: after the controller's checks, before the
