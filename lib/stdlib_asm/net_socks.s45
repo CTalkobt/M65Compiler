@@ -1,0 +1,131 @@
+; net_socks.s45 — <net.h>'s socket table and the sockets' ring size (#883).
+; All weak: a program's NET_SOCKETS(n, buf) (or #pragma cc45
+; net_sockets(n, buf)) defines its own, and this member is not linked.
+; Generated with the same rows as the preprocessor's net_sockets (keep in
+; step: Preprocessor::netSocketsAsm).
+;
+;   ___net_nsk          n, the sockets (4 here; 1 to 12)
+;   ___net_nsk4         4 * n (the send ring's fields: the receive ring's
+;                       4 rows on)
+;   ___net_sock_buf     a ring's size (1536 here; 512 to 16384): every
+;                       socket has a receive ring and a send ring of it in
+;                       bank 4, n * 2 * buf bytes ending at $4FFFF
+;   ___net_sk           the table: a row of n bytes per byte of a field,
+;   ___sk_<f><b>        byte b of field f (lda ___sk_port1,x: X the socket);
+;                       the 4-byte fields first, so that their helpers can
+;                       index from the start: X = s + ___sko_<f> (the
+;                       field's first row times n) and ___net_skb0..3
+;   ___sko_<f>          (peer, una, nxt, rcv, buf, txbuf)
+;
+; The fields: peer (4: the peer's address, network order), una (SND.UNA),
+; nxt (SND.NXT), rcv (RCV.NXT), buf / txbuf (the receive / send ring's
+; linear address), timer (3: clock()), head / used and txhead / txused (the
+; rings' oldest byte and bytes in them), port / pport (2: ours and the
+; peer's, network order; 0 not bound), sndwnd, mss, advwnd, rto, then a
+; byte each: type (0 free, 1 UDP, 2 TCP), nonblock, connected, state (TCP),
+; err, rxfin, closed, parent ($FF none: a listener's connection not
+; accepted yet: its listener), backlog, accepted, retries, finq, finsent,
+; resend. 61 rows: 244 bytes for 4 sockets.
+
+.weak ___net_nsk, ___net_nsk4, ___net_sock_buf, ___net_sk, ___net_skb0, ___net_skb1
+.global ___net_nsk, ___net_nsk4, ___net_sock_buf, ___net_sk, ___net_skb0, ___net_skb1
+.weak ___net_skb2, ___net_skb3, ___sko_peer, ___sko_una, ___sko_nxt, ___sko_rcv
+.global ___net_skb2, ___net_skb3, ___sko_peer, ___sko_una, ___sko_nxt, ___sko_rcv
+.weak ___sko_buf, ___sko_txbuf, ___sk_peer, ___sk_peer1, ___sk_peer2, ___sk_peer3
+.global ___sko_buf, ___sko_txbuf, ___sk_peer, ___sk_peer1, ___sk_peer2, ___sk_peer3
+.weak ___sk_una, ___sk_una1, ___sk_una2, ___sk_una3, ___sk_nxt, ___sk_nxt1
+.global ___sk_una, ___sk_una1, ___sk_una2, ___sk_una3, ___sk_nxt, ___sk_nxt1
+.weak ___sk_nxt2, ___sk_nxt3, ___sk_rcv, ___sk_rcv1, ___sk_rcv2, ___sk_rcv3
+.global ___sk_nxt2, ___sk_nxt3, ___sk_rcv, ___sk_rcv1, ___sk_rcv2, ___sk_rcv3
+.weak ___sk_buf, ___sk_buf1, ___sk_buf2, ___sk_buf3, ___sk_txbuf, ___sk_txbuf1
+.global ___sk_buf, ___sk_buf1, ___sk_buf2, ___sk_buf3, ___sk_txbuf, ___sk_txbuf1
+.weak ___sk_txbuf2, ___sk_txbuf3, ___sk_timer, ___sk_timer1, ___sk_timer2, ___sk_head
+.global ___sk_txbuf2, ___sk_txbuf3, ___sk_timer, ___sk_timer1, ___sk_timer2, ___sk_head
+.weak ___sk_head1, ___sk_used, ___sk_used1, ___sk_txhead, ___sk_txhead1, ___sk_txused
+.global ___sk_head1, ___sk_used, ___sk_used1, ___sk_txhead, ___sk_txhead1, ___sk_txused
+.weak ___sk_txused1, ___sk_port, ___sk_port1, ___sk_pport, ___sk_pport1, ___sk_sndwnd
+.global ___sk_txused1, ___sk_port, ___sk_port1, ___sk_pport, ___sk_pport1, ___sk_sndwnd
+.weak ___sk_sndwnd1, ___sk_mss, ___sk_mss1, ___sk_advwnd, ___sk_advwnd1, ___sk_rto
+.global ___sk_sndwnd1, ___sk_mss, ___sk_mss1, ___sk_advwnd, ___sk_advwnd1, ___sk_rto
+.weak ___sk_rto1, ___sk_type, ___sk_nonblock, ___sk_connected, ___sk_state, ___sk_err
+.global ___sk_rto1, ___sk_type, ___sk_nonblock, ___sk_connected, ___sk_state, ___sk_err
+.weak ___sk_rxfin, ___sk_closed, ___sk_parent, ___sk_backlog, ___sk_accepted, ___sk_retries
+.global ___sk_rxfin, ___sk_closed, ___sk_parent, ___sk_backlog, ___sk_accepted, ___sk_retries
+.weak ___sk_finq, ___sk_finsent, ___sk_resend
+.global ___sk_finq, ___sk_finsent, ___sk_resend
+___net_nsk = 4
+___net_nsk4 = 4 * 4
+___net_sock_buf = 1536
+___net_skb0 = ___net_sk + 0 * 4
+___net_skb1 = ___net_sk + 1 * 4
+___net_skb2 = ___net_sk + 2 * 4
+___net_skb3 = ___net_sk + 3 * 4
+___sko_peer = 0 * 4
+___sko_una = 4 * 4
+___sko_nxt = 8 * 4
+___sko_rcv = 12 * 4
+___sko_buf = 16 * 4
+___sko_txbuf = 20 * 4
+.segment "bss"
+___net_sk:
+___sk_peer: .res 4
+___sk_peer1: .res 4
+___sk_peer2: .res 4
+___sk_peer3: .res 4
+___sk_una: .res 4
+___sk_una1: .res 4
+___sk_una2: .res 4
+___sk_una3: .res 4
+___sk_nxt: .res 4
+___sk_nxt1: .res 4
+___sk_nxt2: .res 4
+___sk_nxt3: .res 4
+___sk_rcv: .res 4
+___sk_rcv1: .res 4
+___sk_rcv2: .res 4
+___sk_rcv3: .res 4
+___sk_buf: .res 4
+___sk_buf1: .res 4
+___sk_buf2: .res 4
+___sk_buf3: .res 4
+___sk_txbuf: .res 4
+___sk_txbuf1: .res 4
+___sk_txbuf2: .res 4
+___sk_txbuf3: .res 4
+___sk_timer: .res 4
+___sk_timer1: .res 4
+___sk_timer2: .res 4
+___sk_head: .res 4
+___sk_head1: .res 4
+___sk_used: .res 4
+___sk_used1: .res 4
+___sk_txhead: .res 4
+___sk_txhead1: .res 4
+___sk_txused: .res 4
+___sk_txused1: .res 4
+___sk_port: .res 4
+___sk_port1: .res 4
+___sk_pport: .res 4
+___sk_pport1: .res 4
+___sk_sndwnd: .res 4
+___sk_sndwnd1: .res 4
+___sk_mss: .res 4
+___sk_mss1: .res 4
+___sk_advwnd: .res 4
+___sk_advwnd1: .res 4
+___sk_rto: .res 4
+___sk_rto1: .res 4
+___sk_type: .res 4
+___sk_nonblock: .res 4
+___sk_connected: .res 4
+___sk_state: .res 4
+___sk_err: .res 4
+___sk_rxfin: .res 4
+___sk_closed: .res 4
+___sk_parent: .res 4
+___sk_backlog: .res 4
+___sk_accepted: .res 4
+___sk_retries: .res 4
+___sk_finq: .res 4
+___sk_finsent: .res 4
+___sk_resend: .res 4

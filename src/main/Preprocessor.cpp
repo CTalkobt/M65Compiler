@@ -1295,6 +1295,12 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
             std::string rest = cc45Arg.substr(7), tail;
             while (std::getline(ss, tail)) rest += tail;
             output << sectionDirective(rest) << "\n";
+        } else if (cc45Arg.rfind("net_sockets", 0) == 0) {
+            // net_sockets(n, buf): <net.h>'s socket table and ring size, as
+            // its NET_SOCKETS macro (#883)
+            std::string rest = cc45Arg.substr(11), tail;
+            while (std::getline(ss, tail)) rest += tail;
+            output << netSocketsAsm(rest) << "\n";
         } else if (cc45Arg.rfind("net_frames", 0) == 0) {
             // net_frames(n), net_frames_at(n, addr), net_frames_bss(n): <net.h>'s
             // frame buffers, as its NET_FRAME_SIZE / NET_FRAMES_AT /
@@ -1418,8 +1424,8 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
 // program's BSS. n from 590 to 1514.
 std::string Preprocessor::netFramesAsm(const std::string& kind, const std::string& args) {
     auto fail = [&](const std::string& why) -> std::string {
-        throw std::runtime_error(currentFile_ + ":" + std::to_string(pragmaLine_) + ": error: #pragma cc45 " + kind +
-                                 ": " + why);
+        // (the file and line: added by the preprocessor's error)
+        throw std::runtime_error("#pragma cc45 " + kind + ": " + why);
     };
     std::vector<std::string> parts;
     std::string cur;
@@ -1461,6 +1467,75 @@ std::string Preprocessor::netFramesAsm(const std::string& kind, const std::strin
         a += "___net_rx = " + addr + "\\n___net_tx = " + addr + " + " + ns + " + 2\\n";
         if (!at && n > 1150) return fail("both buffers at $1600 end below $1F00 only up to 1150: net_frames_bss for more");
     }
+    return "__asm__(\"" + a + "\");";
+}
+
+// #pragma cc45 net_sockets(n, buf): <net.h>'s socket table for n sockets
+// (1 to 12) and their rings of buf bytes (512 to 16384; n * 2 * buf at most
+// 57344, the top of bank 4 from $42000), as module-level assembly: the same
+// symbols as lib/stdlib_asm/net_socks.s45's weak defaults (4, 1536), which
+// it replaces (#883). The table is a row of n bytes per byte of a field, the
+// 4-byte fields first (their helpers index X = s + row * n: n at most 12).
+std::string Preprocessor::netSocketsAsm(const std::string& args) {
+    auto fail = [&](const std::string& why) -> std::string {
+        throw std::runtime_error("#pragma cc45 net_sockets: " + why);
+    };
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char ch : args) {
+        if (ch == '(' || ch == ')' || std::isspace((unsigned char)ch)) continue;
+        if (ch == ',') {
+            parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur += ch;
+        }
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    if (parts.size() != 2) return fail("takes the sockets and the rings' size: net_sockets(n, buf)");
+    for (const auto& part : parts) {
+        if (part.empty() || part.size() > 6) return fail("n and buf are decimal numbers");
+        for (char ch : part)
+            if (!std::isdigit((unsigned char)ch)) return fail("n and buf are decimal numbers");
+    }
+    long n = std::stol(parts[0]), buf = std::stol(parts[1]);
+    if (n < 1 || n > 12) return fail("the sockets are 1 to 12");
+    if (buf < 512 || buf > 16384) return fail("a ring's size is 512 to 16384 bytes");
+    if (n * 2 * buf > 57344)
+        return fail("n * 2 * buf is " + std::to_string(n * 2 * buf) +
+                    " bytes: at most 57344 (the rings are in bank 4, $42000-$4FFFF)");
+    // the fields and their sizes, in the table's order (net_socks.s45's)
+    static const std::pair<const char*, int> fields[] = {
+        {"peer", 4},    {"una", 4},    {"nxt", 4},       {"rcv", 4},    {"buf", 4},   {"txbuf", 4},
+        {"timer", 3},   {"head", 2},   {"used", 2},      {"txhead", 2}, {"txused", 2}, {"port", 2},
+        {"pport", 2},   {"sndwnd", 2}, {"mss", 2},       {"advwnd", 2}, {"rto", 2},   {"type", 1},
+        {"nonblock", 1}, {"connected", 1}, {"state", 1}, {"err", 1},    {"rxfin", 1}, {"closed", 1},
+        {"parent", 1},  {"backlog", 1}, {"accepted", 1}, {"retries", 1}, {"finq", 1}, {"finsent", 1},
+        {"resend", 1}};
+    std::string ns = std::to_string(n);
+    std::vector<std::string> syms = {"___net_nsk", "___net_nsk4", "___net_sock_buf", "___net_sk",
+                                     "___net_skb0", "___net_skb1", "___net_skb2", "___net_skb3"};
+    std::string a, offsets, rows;
+    int row = 0;
+    for (const auto& f : fields) {
+        if (f.second == 4) {
+            syms.push_back(std::string("___sko_") + f.first);
+            offsets += std::string("___sko_") + f.first + " = " + std::to_string(row) + " * " + ns + "\\n";
+        }
+        for (int k = 0; k < f.second; k++, row++) {
+            std::string r = std::string("___sk_") + f.first + (k ? std::to_string(k) : "");
+            syms.push_back(r);
+            rows += r + ": .res " + ns + "\\n";
+        }
+    }
+    for (size_t i = 0; i < syms.size(); i += 6) {
+        a += ".global ";
+        for (size_t j = i; j < syms.size() && j < i + 6; j++) a += (j > i ? ", " : "") + syms[j];
+        a += "\\n";
+    }
+    a += "___net_nsk = " + ns + "\\n___net_nsk4 = 4 * " + ns + "\\n___net_sock_buf = " + std::to_string(buf) + "\\n";
+    for (int k = 0; k < 4; k++) a += "___net_skb" + std::to_string(k) + " = ___net_sk + " + std::to_string(k) + " * " + ns + "\\n";
+    a += offsets + ".segment \\\"bss\\\"\\n___net_sk:\\n" + rows;
     return "__asm__(\"" + a + "\");";
 }
 

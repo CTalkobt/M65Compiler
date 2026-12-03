@@ -23,9 +23,10 @@
  * A socket keeps what it receives in a ring of NET_SOCK_BUF bytes (a TCP
  * socket as much again for what it sends): a datagram that does not fit is
  * dropped; TCP advertises the free room as its window. The rings are one
- * block net_init keeps from the far heap (far_reserve): $4D000-$4FFFF, the
- * top of bank 4 (clear of the KERNAL's 80 x 50 screen at $40000 and of the
- * code overlays' store in bank 5); socket s's at $4D000 + s * $C00.
+ * block net_init keeps from the far heap (far_reserve) at the top of bank 4,
+ * ending at $4FFFF (clear of the KERNAL's 80 x 50 screen at $40000 and of
+ * the code overlays' store in bank 5): NET_MAX_SOCKETS * 2 * NET_SOCK_BUF
+ * bytes, $4D000-$4FFFF by default. NET_SOCKETS(n, buf) chooses (below).
  * Blocking at first; net_nonblock(s, 1): calls return -1 with errno EAGAIN
  * (a TCP connect EINPROGRESS) instead of waiting.
  *
@@ -40,8 +41,30 @@
 #ifndef _NET_H
 #define _NET_H
 
+/* The sockets and their rings' size (#883): 4 and 1536 bytes unless the
+ * program chooses others, at file scope in one of its files:
+ *   NET_SOCKETS(n, buf)     n sockets (1 to 12), each with a receive ring
+ *                           and a send ring of buf bytes (512 to 16384;
+ *                           n * 2 * buf at most 57344, bank 4 from $42000)
+ * (the same as #pragma cc45 net_sockets(n, buf)). Each socket takes 61
+ * bytes of the program's BSS for its fields and 2 * buf of bank 4: a
+ * program that pings or uses one socket can give bank 4 back; a server
+ * wants more sockets; TCP's window is the receive ring's free room, so a
+ * larger ring is a faster bulk transfer. NET_MAX_SOCKETS and NET_SOCK_BUF
+ * are the defaults' values: a program that chooses others defines them
+ * itself before including <net.h> to use them in its own code:
+ *   #define NET_MAX_SOCKETS 8
+ *   #define NET_SOCK_BUF 2048
+ *   #include <net.h>
+ *   NET_SOCKETS(NET_MAX_SOCKETS, NET_SOCK_BUF);  */
+#ifndef NET_MAX_SOCKETS
 #define NET_MAX_SOCKETS 4
+#endif
+#ifndef NET_SOCK_BUF
 #define NET_SOCK_BUF    1536
+#endif
+#define __NET_PRAGMA(x) _Pragma(#x)
+#define NET_SOCKETS(n, buf) __NET_PRAGMA(cc45 net_sockets(n, buf))
 
 #define AF_INET      2
 #define PF_INET      AF_INET

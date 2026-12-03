@@ -18,7 +18,7 @@
 ; segment for no connection answered with a RST. Initial sequence numbers
 ; are random (the hardware's random register, the clock). Our MSS is 1460;
 ; the peer's from its SYN (536 without). What is sent stays in the socket's
-; send ring (NET_SOCK_BUF bytes of the far heap) until ACKed: up to two
+; send ring (___net_sock_buf bytes of the far heap) until ACKed: up to two
 ; segments, and the peer's window, in flight; when RTO passes without an
 ; ACK, sent again from SND.UNA (1 s, doubled each time to 8 s; after 6 the
 ; connection is dropped: ETIMEDOUT); a segment that waited for ARP goes as
@@ -38,13 +38,24 @@ cc45.icallinfo = 1
 .extern ___net_mss          ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .global ___net_tcp_in, ___net_tcp_tick, ___net_tcp_icmp
-.extern ___net_sk, ___net_fail, ___net_valid, ___net_ring, ___net_sock_alloc, ___net_sock_free
+.extern ___net_sk_clear, ___net_fail, ___net_valid, ___net_ring, ___net_sock_alloc, ___net_sock_free
 .extern ___net_ephemeral, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting
 .extern ___net_random, _net_poll, _clock
 
-NET_MAX_SOCKETS = 4
-NET_SOCK_BUF = 1536
+.extern ___net_nsk, ___net_nsk4, ___net_sock_buf, ___net_sk, ___net_skb0, ___net_skb1
+.extern ___net_skb2, ___net_skb3, ___sko_peer, ___sko_una, ___sko_nxt, ___sko_rcv
+.extern ___sko_buf, ___sko_txbuf, ___sk_peer, ___sk_peer1, ___sk_peer2, ___sk_peer3
+.extern ___sk_una, ___sk_una1, ___sk_una2, ___sk_una3, ___sk_nxt, ___sk_nxt1
+.extern ___sk_nxt2, ___sk_nxt3, ___sk_rcv, ___sk_rcv1, ___sk_rcv2, ___sk_rcv3
+.extern ___sk_buf, ___sk_buf1, ___sk_buf2, ___sk_buf3, ___sk_txbuf, ___sk_txbuf1
+.extern ___sk_txbuf2, ___sk_txbuf3, ___sk_timer, ___sk_timer1, ___sk_timer2, ___sk_head
+.extern ___sk_head1, ___sk_used, ___sk_used1, ___sk_txhead, ___sk_txhead1, ___sk_txused
+.extern ___sk_txused1, ___sk_port, ___sk_port1, ___sk_pport, ___sk_pport1, ___sk_sndwnd
+.extern ___sk_sndwnd1, ___sk_mss, ___sk_mss1, ___sk_advwnd, ___sk_advwnd1, ___sk_rto
+.extern ___sk_rto1, ___sk_type, ___sk_nonblock, ___sk_connected, ___sk_state, ___sk_err
+.extern ___sk_rxfin, ___sk_closed, ___sk_parent, ___sk_backlog, ___sk_accepted, ___sk_retries
+.extern ___sk_finq, ___sk_finsent, ___sk_resend
 MAX_RETRIES = 6
 
 EINVAL = 3
@@ -78,39 +89,6 @@ T_TIME_WAIT = 8
 T_CLOSE_WAIT = 9
 T_LAST_ACK = 10
 
-; the table's fields (keep in step with net_sock.s45)
-F_TYPE = 0
-F_NONBLOCK = 4
-F_CONNECTED = 8
-F_STATE = 12
-F_ERR = 16
-F_RXFIN = 20
-F_CLOSED = 24
-F_PARENT = 28
-F_BACKLOG = 32
-F_ACCEPTED = 36
-F_RETRIES = 40
-F_FINQ = 44
-F_FINSENT = 48
-F_RESEND = 52
-F_PORT = 56
-F_PPORT = 64
-F_HEAD = 72
-F_USED = 80
-F_TXHEAD = 88
-F_TXUSED = 96
-F_SNDWND = 104
-F_MSS = 112
-F_ADVWND = 120
-F_RTO = 128
-F_TIMER = 136
-F_PEER = 148
-F_BUF = 164
-F_TXBUF = 180
-F_UNA = 196
-F_NXT = 212
-F_RCV = 228
-SK_SIZE = 244
 
 ; the waits' conditions (__nt_done)
 W_ESTAB = 0
@@ -138,7 +116,7 @@ __nt_b:     .res 4
 __nt_w:     .res 2          ; a window
 __nt_n:     .res 2          ; a count
 __nt_c:     .res 2          ; __nt_consume's count
-__nt_rf:    .res 1          ; 0: the receive ring's fields, 16: the send ring's
+__nt_rf:    .res 1          ; 0: the receive ring's fields, ___net_nsk4: the send ring's
 __nt_off:   .res 2          ; segment: the data's offset in the send ring
 __nt_t:     .res 4          ; a wait's start
 __nt_k:     .res 1
@@ -167,13 +145,13 @@ proc __nt_ld
     clc
     adc __nt_s
     tax
-    lda ___net_sk,x
+    lda ___net_skb0,x
     sta __nt_a
-    lda ___net_sk+4,x
+    lda ___net_skb1,x
     sta __nt_a+1
-    lda ___net_sk+8,x
+    lda ___net_skb2,x
     sta __nt_a+2
-    lda ___net_sk+12,x
+    lda ___net_skb3,x
     sta __nt_a+3
     rts
 endproc
@@ -186,18 +164,18 @@ proc __nt_st
     adc __nt_s
     tax
     lda __nt_a
-    sta ___net_sk,x
+    sta ___net_skb0,x
     lda __nt_a+1
-    sta ___net_sk+4,x
+    sta ___net_skb1,x
     lda __nt_a+2
-    sta ___net_sk+8,x
+    sta ___net_skb2,x
     lda __nt_a+3
-    sta ___net_sk+12,x
+    sta ___net_skb3,x
     rts
 endproc
 
 ; X = __nt_s + __nt_rf: the receive ring's fields (0) or the send ring's
-; (16: F_TXBUF, F_TXHEAD, F_TXUSED are F_BUF, F_HEAD, F_USED + 16)
+; (4 rows on, ___net_nsk4: TXBUF, TXHEAD, TXUSED are BUF, HEAD, USED's)
 proc __nt_ring_x
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -208,24 +186,24 @@ proc __nt_ring_x
     rts
 endproc
 
-; __nt_n bytes from ___nr_ptr into a ring (A: 0 the receive ring, 16 the
-; send ring) at head + used; used += n
+; __nt_n bytes from ___nr_ptr into a ring (A: 0 the receive ring,
+; ___net_nsk4 the send ring) at head + used; used += n
 proc __nt_ring_put
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     sta __nt_rf
     clc
-    adc #F_BUF
+    adc #<___sko_buf
     jsr __nt_ld
     ldq __nt_a
     stq ___nr_base
     jsr __nt_ring_x
-    lda ___net_sk+F_HEAD,x
+    lda ___sk_head,x
     clc
-    adc ___net_sk+F_USED,x
+    adc ___sk_used,x
     sta ___nr_at
-    lda ___net_sk+F_HEAD+4,x
-    adc ___net_sk+F_USED+4,x
+    lda ___sk_head1,x
+    adc ___sk_used1,x
     sta ___nr_at+1
     lda __nt_n
     sta ___nr_n
@@ -234,47 +212,47 @@ proc __nt_ring_put
     clc
     jsr ___net_ring
     jsr __nt_ring_x
-    lda ___net_sk+F_USED,x
+    lda ___sk_used,x
     clc
     adc __nt_n
-    sta ___net_sk+F_USED,x
-    lda ___net_sk+F_USED+4,x
+    sta ___sk_used,x
+    lda ___sk_used1,x
     adc __nt_n+1
-    sta ___net_sk+F_USED+4,x
+    sta ___sk_used1,x
     rts
 endproc
 
-; A/Y bytes taken from the front of a ring (__nt_rf: 0 receive, 16 send):
-; used -= them, head += them (% NET_SOCK_BUF); X = __nt_s + __nt_rf after
+; A/Y bytes taken from the front of a ring (__nt_rf: 0 receive, ___net_nsk4 send):
+; used -= them, head += them (% the ring's size); X = __nt_s + __nt_rf after
 proc __nt_consume
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     sta __nt_c
     sty __nt_c+1
     jsr __nt_ring_x
-    lda ___net_sk+F_USED,x
+    lda ___sk_used,x
     sec
     sbc __nt_c
-    sta ___net_sk+F_USED,x
-    lda ___net_sk+F_USED+4,x
+    sta ___sk_used,x
+    lda ___sk_used1,x
     sbc __nt_c+1
-    sta ___net_sk+F_USED+4,x
-    lda ___net_sk+F_HEAD,x
+    sta ___sk_used1,x
+    lda ___sk_head,x
     clc
     adc __nt_c
-    sta ___net_sk+F_HEAD,x
-    lda ___net_sk+F_HEAD+4,x
+    sta ___sk_head,x
+    lda ___sk_head1,x
     adc __nt_c+1
-    sta ___net_sk+F_HEAD+4,x
-    lda ___net_sk+F_HEAD,x  ; (% NET_SOCK_BUF)
-    cmp #<NET_SOCK_BUF
-    lda ___net_sk+F_HEAD+4,x
-    sbc #>NET_SOCK_BUF
+    sta ___sk_head1,x
+    lda ___sk_head,x        ; (% the ring's size)
+    cmp #<___net_sock_buf
+    lda ___sk_head1,x
+    sbc #>___net_sock_buf
     bcc @wrapped
-    sta ___net_sk+F_HEAD+4,x
-    lda ___net_sk+F_HEAD,x
-    sbc #<NET_SOCK_BUF
-    sta ___net_sk+F_HEAD,x
+    sta ___sk_head1,x
+    lda ___sk_head,x
+    sbc #<___net_sock_buf
+    sta ___sk_head,x
 @wrapped:
     rts
 endproc
@@ -283,9 +261,9 @@ endproc
 proc __nt_nxt_una
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ldb
-    lda #F_UNA
+    lda #<___sko_una
     jmp __nt_ld
 endproc
 
@@ -311,17 +289,17 @@ proc __nt_ldb
     rts
 endproc
 
-; the receive window, NET_SOCK_BUF - used, in __nt_w; X = __nt_s
+; the receive window, the ring's size - used, in __nt_w; X = __nt_s
 proc __nt_rcv_wnd
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldx __nt_s
-    lda #<NET_SOCK_BUF
+    lda #<___net_sock_buf
     sec
-    sbc ___net_sk+F_USED,x
+    sbc ___sk_used,x
     sta __nt_w
-    lda #>NET_SOCK_BUF
-    sbc ___net_sk+F_USED+4,x
+    lda #>___net_sock_buf
+    sbc ___sk_used1,x
     sta __nt_w+1
     rts
 endproc
@@ -333,11 +311,11 @@ proc __nt_timer
     jsr _clock
     phx
     ldx __nt_s
-    sta ___net_sk+F_TIMER,x
+    sta ___sk_timer,x
     pla
-    sta ___net_sk+F_TIMER+4,x
+    sta ___sk_timer1,x
     tya
-    sta ___net_sk+F_TIMER+8,x
+    sta ___sk_timer2,x
     rts
 endproc
 
@@ -354,13 +332,13 @@ proc __nt_since
     ldx __nt_s
     lda __nt_a
     sec
-    sbc ___net_sk+F_TIMER,x
+    sbc ___sk_timer,x
     sta __nt_a
     lda __nt_a+1
-    sbc ___net_sk+F_TIMER+4,x
+    sbc ___sk_timer1,x
     sta __nt_a+1
     lda __nt_a+2
-    sbc ___net_sk+F_TIMER+8,x
+    sbc ___sk_timer2,x
     sta __nt_a+2
     rts
 endproc
@@ -383,9 +361,9 @@ proc __nt_rto1
     .flag_clobbers C, N, Z, V
     jsr __nt_hz
     ldx __nt_s
-    sta ___net_sk+F_RTO,x
+    sta ___sk_rto,x
     ldz #0
-    stz ___net_sk+F_RTO+4,x
+    stz ___sk_rto1,x
     rts
 endproc
 
@@ -408,12 +386,12 @@ proc __nt_isn
     tya
     eor __nt_a+2
     sta __nt_a+2
-    lda #F_UNA
+    lda #<___sko_una
     jsr __nt_st
     ldq __nt_a
     inq
     stq __nt_a
-    lda #F_NXT
+    lda #<___sko_nxt
     jmp __nt_st
 endproc
 
@@ -541,16 +519,16 @@ proc __nt_segment
     lda __ne_len
     ora __ne_len+1
     beq @no_data
-    lda #F_TXBUF            ; the data from the send ring
+    lda #<___sko_txbuf      ; the data from the send ring
     jsr __nt_ld
     ldq __nt_a
     stq ___nr_base
     ldx __nt_s
-    lda ___net_sk+F_TXHEAD,x
+    lda ___sk_txhead,x
     clc
     adc __nt_off
     sta ___nr_at
-    lda ___net_sk+F_TXHEAD+4,x
+    lda ___sk_txhead1,x
     adc __nt_off+1
     sta ___nr_at+1
     lda __ne_hl
@@ -569,26 +547,26 @@ proc __nt_segment
 @no_data:
     jsr __nt_rcv_wnd        ; the window: the receive ring's room
     lda __nt_w
-    sta ___net_sk+F_ADVWND,x
+    sta ___sk_advwnd,x
     sta __ne_win
     lda __nt_w+1
-    sta ___net_sk+F_ADVWND+4,x
+    sta ___sk_advwnd1,x
     sta __ne_win+1
-    lda ___net_sk+F_PORT,x
+    lda ___sk_port,x
     sta __ne_ports
-    lda ___net_sk+F_PORT+4,x
+    lda ___sk_port1,x
     sta __ne_ports+1
-    lda ___net_sk+F_PPORT,x
+    lda ___sk_pport,x
     sta __ne_ports+2
-    lda ___net_sk+F_PPORT+4,x
+    lda ___sk_pport1,x
     sta __ne_ports+3
-    lda ___net_sk+F_PEER,x
+    lda ___sk_peer,x
     sta __nt_peer
-    lda ___net_sk+F_PEER+4,x
+    lda ___sk_peer1,x
     sta __nt_peer+1
-    lda ___net_sk+F_PEER+8,x
+    lda ___sk_peer2,x
     sta __nt_peer+2
-    lda ___net_sk+F_PEER+12,x
+    lda ___sk_peer3,x
     sta __nt_peer+3
     lda #<__nt_peer
     sta __ne_dst
@@ -597,7 +575,7 @@ proc __nt_segment
     lda __ne_fl             ; SEG.ACK: RCV.NXT with an ACK
     and #F_ACK
     beq @no_ack
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_ld
     ldq __nt_a
     bra @ack
@@ -613,7 +591,7 @@ proc __nt_segment
     bne @out
     ldx __nt_s              ; waiting for ARP: again when it answers
     lda #1
-    sta ___net_sk+F_RESEND,x
+    sta ___sk_resend,x
     lda #0
 @out:
     rts
@@ -624,7 +602,7 @@ proc __nt_bare
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     pha
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ld
     ldq __nt_a
     stq __ne_seq
@@ -648,7 +626,7 @@ proc __nt_syn
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     pha
-    lda #F_UNA
+    lda #<___sko_una
     jsr __nt_ld
     ldq __nt_a
     stq __ne_seq
@@ -758,35 +736,35 @@ proc __nt_output
     .flag_clobbers C, N, Z, V
 @data:
     ldx __nt_s
-    lda ___net_sk+F_FINSENT,x   ; (no data after the FIN)
+    lda ___sk_finsent,x     ; (no data after the FIN)
     beq @flight
     rts
 @flight:
     jsr __nt_flight         ; in flight: SND.NXT - SND.UNA (__nt_b)
     ldx __nt_s              ; unsent: txused - in flight (__nt_n)
-    lda ___net_sk+F_TXUSED,x
+    lda ___sk_txused,x
     sec
     sbc __nt_b
     sta __nt_n
-    lda ___net_sk+F_TXUSED+4,x
+    lda ___sk_txused1,x
     sbc __nt_b+1
     sta __nt_n+1
     ora __nt_n
     beq @fin
-    lda ___net_sk+F_MSS,x   ; the window: min(the peer's, 2 * MSS) (__nt_w)
+    lda ___sk_mss,x         ; the window: min(the peer's, 2 * MSS) (__nt_w)
     asl a
     sta __nt_w
-    lda ___net_sk+F_MSS+4,x
+    lda ___sk_mss1,x
     rol a
     sta __nt_w+1
-    lda ___net_sk+F_SNDWND,x
+    lda ___sk_sndwnd,x
     cmp __nt_w
-    lda ___net_sk+F_SNDWND+4,x
+    lda ___sk_sndwnd1,x
     sbc __nt_w+1
     bcs @capped
-    lda ___net_sk+F_SNDWND,x
+    lda ___sk_sndwnd,x
     sta __nt_w
-    lda ___net_sk+F_SNDWND+4,x
+    lda ___sk_sndwnd1,x
     sta __nt_w+1
 @capped:
     lda __nt_b+2            ; in flight >= the window: wait
@@ -804,14 +782,14 @@ proc __nt_output
     lda __nt_w+1
     sbc __nt_b+1
     sta __nt_w+1
-    lda ___net_sk+F_MSS,x   ; n: min(unsent, MSS, room)
+    lda ___sk_mss,x         ; n: min(unsent, MSS, room)
     cmp __nt_n
-    lda ___net_sk+F_MSS+4,x
+    lda ___sk_mss1,x
     sbc __nt_n+1
     bcs @not_mss
-    lda ___net_sk+F_MSS,x
+    lda ___sk_mss,x
     sta __nt_n
-    lda ___net_sk+F_MSS+4,x
+    lda ___sk_mss1,x
     sta __nt_n+1
 @not_mss:
     lda __nt_w
@@ -828,7 +806,7 @@ proc __nt_output
     sta __nt_off
     lda __nt_b+1
     sta __nt_off+1
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ld
     ldq __nt_a
     stq __ne_seq
@@ -841,7 +819,7 @@ proc __nt_output
     tax
     bmi @out
     jsr __nt_first_out      ; (the timer from the first in flight)
-    lda #F_NXT              ; SND.NXT += n
+    lda #<___sko_nxt        ; SND.NXT += n
     jsr __nt_ld
     lda __nt_a
     clc
@@ -855,14 +833,14 @@ proc __nt_output
     bne @add
     inc __nt_a+3
 @add:
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_st
     jmp @data
 @fin:
     ldx __nt_s              ; the FIN: queued, all the data gone
-    lda ___net_sk+F_FINQ,x
+    lda ___sk_finq,x
     beq @out
-    lda ___net_sk+F_FINSENT,x
+    lda ___sk_finsent,x
     bne @out
     jsr __nt_flight
     ldx __nt_s
@@ -870,37 +848,37 @@ proc __nt_output
     ora __nt_b+3
     bne @out
     lda __nt_b
-    cmp ___net_sk+F_TXUSED,x
+    cmp ___sk_txused,x
     bne @out
     lda __nt_b+1
-    cmp ___net_sk+F_TXUSED+4,x
+    cmp ___sk_txused1,x
     bne @out
     lda #F_FIN|F_ACK
     jsr __nt_bare
     tax
     bmi @out
     jsr __nt_first_out
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ld
     ldq __nt_a
     inq
     stq __nt_a
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_st
     ldx __nt_s
     lda #1
-    sta ___net_sk+F_FINSENT,x
-    lda ___net_sk+F_STATE,x
+    sta ___sk_finsent,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     bne @close_wait
     lda #T_FIN_WAIT1
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     rts
 @close_wait:
     cmp #T_CLOSE_WAIT
     bne @out
     lda #T_LAST_ACK
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
 @out:
     rts
 endproc
@@ -925,14 +903,14 @@ proc __nt_finish
     .flag_clobbers C, N, Z, V
     ldx __nt_s
     ldz #0
-    stz ___net_sk+F_STATE,x
+    stz ___sk_state,x
     cmp #0
     beq @no_err
-    sta ___net_sk+F_ERR,x
+    sta ___sk_err,x
 @no_err:
-    lda ___net_sk+F_CLOSED,x
+    lda ___sk_closed,x
     bne @free
-    lda ___net_sk+F_PARENT,x
+    lda ___sk_parent,x
     cmp #$FF
     beq @out
 @free:
@@ -953,38 +931,38 @@ proc ___net_tcp_icmp
     .flag_clobbers C, N, Z, V
     ldx #0
 @sock:
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     bne @next
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_SYN_SENT
     bne @next
     ldy #0                  ; our port: the segment's source
     lda ($10),y
-    cmp ___net_sk+F_PORT,x
+    cmp ___sk_port,x
     bne @next
     iny
     lda ($10),y
-    cmp ___net_sk+F_PORT+4,x
+    cmp ___sk_port1,x
     bne @next
     iny                     ; the peer's: its destination
     lda ($10),y
-    cmp ___net_sk+F_PPORT,x
+    cmp ___sk_pport,x
     bne @next
     iny
     lda ($10),y
-    cmp ___net_sk+F_PPORT+4,x
+    cmp ___sk_pport1,x
     bne @next
     stx __nt_s
     ldy #16                 ; and the peer's address
 @peer:
     lda ($12),y
-    cmp ___net_sk+F_PEER,x
+    cmp ___sk_peer,x
     bne @not
-    inx
-    inx
-    inx
-    inx
+    txa                     ; the next byte of the field: n rows on
+    clc
+    adc #<___net_nsk
+    tax
     iny
     cpy #20
     bne @peer
@@ -994,7 +972,7 @@ proc ___net_tcp_icmp
     ldx __nt_s
 @next:
     inx
-    cpx #NET_MAX_SOCKETS
+    cpx #<___net_nsk
     bcc @sock
     rts
     .func_flags zp_call
@@ -1019,18 +997,18 @@ proc __nt_find
     sta __nt_k              ; the listener
     ldx #0
 @sock:
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     bne @next
     ldy #2                  ; its port
     lda ($08),y
-    cmp ___net_sk+F_PORT,x
+    cmp ___sk_port,x
     bne @next
     iny
     lda ($08),y
-    cmp ___net_sk+F_PORT+4,x
+    cmp ___sk_port1,x
     bne @next
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     beq @next
     cmp #T_LISTEN
     bne @conn
@@ -1039,34 +1017,34 @@ proc __nt_find
 @conn:
     ldy #0                  ; its peer's port
     lda ($08),y
-    cmp ___net_sk+F_PPORT,x
+    cmp ___sk_pport,x
     bne @next
     iny
     lda ($08),y
-    cmp ___net_sk+F_PPORT+4,x
+    cmp ___sk_pport1,x
     bne @next
     ldy #12                 ; and address
     lda ($0A),y
-    cmp ___net_sk+F_PEER,x
+    cmp ___sk_peer,x
     bne @next
     iny
     lda ($0A),y
-    cmp ___net_sk+F_PEER+4,x
+    cmp ___sk_peer1,x
     bne @next
     iny
     lda ($0A),y
-    cmp ___net_sk+F_PEER+8,x
+    cmp ___sk_peer2,x
     bne @next
     iny
     lda ($0A),y
-    cmp ___net_sk+F_PEER+12,x
+    cmp ___sk_peer3,x
     bne @next
     stx __nt_s
     clc
     rts
 @next:
     inx
-    cpx #NET_MAX_SOCKETS
+    cpx #<___net_nsk
     bcc @sock
     ldx __nt_k
     stx __nt_s
@@ -1085,9 +1063,9 @@ proc __nt_take_mss
     .flag_clobbers C, N, Z, V
     ldx __nt_s
     lda #<536
-    sta ___net_sk+F_MSS,x
+    sta ___sk_mss,x
     lda #>536
-    sta ___net_sk+F_MSS+4,x
+    sta ___sk_mss1,x
     lda __nt_tcp
     sta $08
     lda __nt_tcp+1
@@ -1135,9 +1113,9 @@ proc __nt_take_mss
     sta __nt_w+1
 @mss:
     lda __nt_w
-    sta ___net_sk+F_MSS,x
+    sta ___sk_mss,x
     lda __nt_w+1
-    sta ___net_sk+F_MSS+4,x
+    sta ___sk_mss1,x
 @skip:
     dey                     ; past it: kind + length
     tya
@@ -1146,13 +1124,13 @@ proc __nt_take_mss
     tay
     bcc @option
 @done:
-    lda ___net_sk+F_MSS+4,x  ; at least 64
+    lda ___sk_mss1,x        ; at least 64
     bne @out
-    lda ___net_sk+F_MSS,x
+    lda ___sk_mss,x
     cmp #64
     bcs @out
     lda #64
-    sta ___net_sk+F_MSS,x
+    sta ___sk_mss,x
 @out:
     rts
 endproc
@@ -1164,12 +1142,12 @@ proc __nt_passive
     lda __nt_s              ; its connections not yet accepted
     sta __nt_k
     ldy #0
-    ldx #NET_MAX_SOCKETS-1
+    ldx #<(___net_nsk-1)
 @count:
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     bne @not_child
-    lda ___net_sk+F_PARENT,x
+    lda ___sk_parent,x
     cmp __nt_k
     bne @not_child
     iny
@@ -1178,14 +1156,14 @@ proc __nt_passive
     bpl @count
     ldx __nt_k
     tya
-    cmp ___net_sk+F_BACKLOG,x
+    cmp ___sk_backlog,x
     bcs @refuse
     ldx #0                  ; a free slot
 @free:
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     beq @slot
     inx
-    cpx #NET_MAX_SOCKETS
+    cpx #<___net_nsk
     bcc @free
 @refuse:
     jmp __nt_reset_for
@@ -1199,50 +1177,41 @@ proc __nt_passive
     sec
     jsr ___net_sock_alloc
     ldx __nt_i              ; the slot cleared
-    ldy #SK_SIZE/4
-@clear:
-    ldz #0
-    stz ___net_sk,x
-    inx
-    inx
-    inx
-    inx
-    dey
-    bne @clear
+    jsr ___net_sk_clear
     lda __nt_i
     sta __nt_s
     ldq __nt_b
     stq __nt_a
-    lda #F_BUF
+    lda #<___sko_buf
     jsr __nt_st
     ldq ___nr_base
     stq __nt_a
-    lda #F_TXBUF
+    lda #<___sko_txbuf
     jsr __nt_st
     ldx __nt_s
     lda #S_TCP
-    sta ___net_sk+F_TYPE,x
+    sta ___sk_type,x
     lda __nt_k
-    sta ___net_sk+F_PARENT,x
+    sta ___sk_parent,x
     tay
-    lda ___net_sk+F_PORT,y
-    sta ___net_sk+F_PORT,x
-    lda ___net_sk+F_PORT+4,y
-    sta ___net_sk+F_PORT+4,x
+    lda ___sk_port,y
+    sta ___sk_port,x
+    lda ___sk_port1,y
+    sta ___sk_port1,x
     lda #1
-    sta ___net_sk+F_CONNECTED,x
+    sta ___sk_connected,x
     jsr __nt_from_segment
     ldq __nt_seq            ; RCV.NXT = SEG.SEQ + 1
     inq
     stq __nt_a
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_st
     jsr __nt_take_wnd
     jsr __nt_take_mss
     jsr __nt_isn
     ldx __nt_s
     lda #T_SYN_RCVD
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     jsr __nt_rto1
     jsr __nt_timer
     lda #F_ACK
@@ -1259,16 +1228,16 @@ proc __nt_from_segment
     sta $09
     lda __nt_s
     clc
-    adc #F_PEER
+    adc #<___sko_peer
     tax
     ldy #12
 @ip:
     lda ($08),y
-    sta ___net_sk,x
-    inx
-    inx
-    inx
-    inx
+    sta ___net_skb0,x
+    txa                     ; the next byte of the field: n rows on
+    clc
+    adc #<___net_nsk
+    tax
     iny
     cpy #16
     bne @ip
@@ -1279,10 +1248,10 @@ proc __nt_from_segment
     ldx __nt_s
     ldy #0
     lda ($08),y
-    sta ___net_sk+F_PPORT,x
+    sta ___sk_pport,x
     iny
     lda ($08),y
-    sta ___net_sk+F_PPORT+4,x
+    sta ___sk_pport1,x
     rts
 endproc
 
@@ -1297,10 +1266,10 @@ proc __nt_take_wnd
     ldx __nt_s
     ldy #14
     lda ($08),y
-    sta ___net_sk+F_SNDWND+4,x
+    sta ___sk_sndwnd1,x
     iny
     lda ($08),y
-    sta ___net_sk+F_SNDWND,x
+    sta ___sk_sndwnd,x
     rts
 endproc
 
@@ -1309,7 +1278,7 @@ proc __nt_state
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldx __nt_s
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     rts
 endproc
 
@@ -1397,7 +1366,7 @@ proc ___net_tcp_in
     lda __nt_fl
     and #F_ACK
     beq @sent_rst
-    lda #F_UNA              ; an ACK of anything but our SYN: a RST
+    lda #<___sko_una        ; an ACK of anything but our SYN: a RST
     jsr __nt_ld
     ldq __nt_a
     inq
@@ -1419,19 +1388,19 @@ proc ___net_tcp_in
     ldq __nt_seq            ; established: RCV.NXT = SEG.SEQ + 1, SND.UNA = SEG.ACK
     inq
     stq __nt_a
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_st
     ldq __nt_ack
     stq __nt_a
-    lda #F_UNA
+    lda #<___sko_una
     jsr __nt_st
     jsr __nt_take_wnd
     jsr __nt_take_mss
     ldx __nt_s
     lda #T_ESTAB
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     ldz #0
-    stz ___net_sk+F_RETRIES,x
+    stz ___sk_retries,x
     jsr __nt_send_ack
     jmp __nt_output
     .func_flags zp_call
@@ -1443,14 +1412,14 @@ proc __nt_synchronized
     .flag_clobbers C, N, Z, V
     ; RFC 793's acceptability: the segment's sequence within our window
     jsr __nt_rcv_wnd        ; w = max(advertised, the room now)
-    lda ___net_sk+F_ADVWND,x
+    lda ___sk_advwnd,x
     cmp __nt_w
-    lda ___net_sk+F_ADVWND+4,x
+    lda ___sk_advwnd1,x
     sbc __nt_w+1
     bcc @w
-    lda ___net_sk+F_ADVWND,x
+    lda ___sk_advwnd,x
     sta __nt_w
-    lda ___net_sk+F_ADVWND+4,x
+    lda ___sk_advwnd1,x
     sta __nt_w+1
 @w:
     lda __nt_dl             ; its length in sequence: data, SYN, FIN (__nt_n)
@@ -1467,7 +1436,7 @@ proc __nt_synchronized
     beq @d
     jsr __nt_n_inc
 @d:
-    lda #F_RCV              ; d = SEG.SEQ - RCV.NXT (__nt_b)
+    lda #<___sko_rcv        ; d = SEG.SEQ - RCV.NXT (__nt_b)
     jsr __nt_ld
     ldq __nt_seq
     sec
@@ -1516,7 +1485,7 @@ proc __nt_synchronized
     lda __nt_fl
     bit #F_RST              ; RFC 5961: exactly RCV.NXT, else a challenge
     beq @not_rst
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_ld
     ldq __nt_seq
     cmpq __nt_a
@@ -1575,7 +1544,7 @@ proc __nt_acked
     jsr __nt_state
     cmp #T_SYN_RCVD
     bne @synced
-    lda #F_NXT              ; our SYN-ACK ACKed: established
+    lda #<___sko_nxt        ; our SYN-ACK ACKed: established
     jsr __nt_ld
     ldq __nt_a
     cmpq __nt_ack
@@ -1583,16 +1552,16 @@ proc __nt_acked
     jmp __nt_reset_for
 @established:
     stq __nt_a
-    lda #F_UNA
+    lda #<___sko_una
     jsr __nt_st
     ldx __nt_s
     lda #T_ESTAB
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     ldz #0
-    stz ___net_sk+F_RETRIES,x
+    stz ___sk_retries,x
     jmp __nt_window
 @synced:
-    lda #F_UNA              ; SND.UNA < SEG.ACK <= SND.NXT: new data ACKed
+    lda #<___sko_una        ; SND.UNA < SEG.ACK <= SND.NXT: new data ACKed
     jsr __nt_ld
     ldq __nt_ack
     sec
@@ -1602,7 +1571,7 @@ proc __nt_acked
     plp
     bmi @old
     beq @old
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ld
     ldq __nt_ack
     sec
@@ -1615,34 +1584,34 @@ proc __nt_acked
     ora __nt_b+3
     bne @all
     lda __nt_b
-    cmp ___net_sk+F_TXUSED,x
+    cmp ___sk_txused,x
     lda __nt_b+1
-    sbc ___net_sk+F_TXUSED+4,x
+    sbc ___sk_txused1,x
     bcc @some
 @all:
-    lda ___net_sk+F_TXUSED,x
+    lda ___sk_txused,x
     sta __nt_b
-    lda ___net_sk+F_TXUSED+4,x
+    lda ___sk_txused1,x
     sta __nt_b+1
 @some:
-    lda #16                 ; out of the send ring
+    lda #<___net_nsk4       ; out of the send ring
     sta __nt_rf
     lda __nt_b
     ldy __nt_b+1
     jsr __nt_consume
     ldq __nt_ack
     stq __nt_a
-    lda #F_UNA
+    lda #<___sko_una
     jsr __nt_st
     ldx __nt_s
     ldz #0
-    stz ___net_sk+F_RETRIES,x
+    stz ___sk_retries,x
     jsr __nt_rto1
     jsr __nt_timer
     ldx __nt_s              ; our FIN ACKed?
-    lda ___net_sk+F_FINSENT,x
+    lda ___sk_finsent,x
     beq @window
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ld
     ldq __nt_a
     cmpq __nt_ack
@@ -1651,13 +1620,13 @@ proc __nt_acked
     cmp #T_FIN_WAIT1
     bne @closing
     lda #T_FIN_WAIT2
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     bra @window
 @closing:
     cmp #T_CLOSING
     bne @last_ack
     lda #T_TIME_WAIT
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     jsr __nt_timer
     bra @window
 @last_ack:
@@ -1688,7 +1657,7 @@ proc __nt_window
     cmp #T_FIN_WAIT2
     bne @fin
 @data:
-    lda #F_RCV              ; d = RCV.NXT - SEG.SEQ: bytes we have already
+    lda #<___sko_rcv        ; d = RCV.NXT - SEG.SEQ: bytes we have already
     jsr __nt_ld
     ldq __nt_a
     sec
@@ -1747,7 +1716,7 @@ proc __nt_window
     sta ___nr_ptr+1
     lda #0                  ; into the receive ring
     jsr __nt_ring_put
-    lda #F_RCV              ; RCV.NXT += n
+    lda #<___sko_rcv        ; RCV.NXT += n
     jsr __nt_ld
     lda __nt_a
     clc
@@ -1761,7 +1730,7 @@ proc __nt_window
     bne @rcv
     inc __nt_a+3
 @rcv:
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_st
 @ack:
     jsr __nt_send_ack
@@ -1780,19 +1749,19 @@ proc __nt_window
     clc
     adcq __nt_b
     stq __nt_b
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_ld
     ldq __nt_a
     cmpq __nt_b
     bne @output
     inq
     stq __nt_a
-    lda #F_RCV
+    lda #<___sko_rcv
     jsr __nt_st
     jsr __nt_state
     lda #1
-    sta ___net_sk+F_RXFIN,x
-    lda ___net_sk+F_STATE,x
+    sta ___sk_rxfin,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     bne @fw1
     lda #T_CLOSE_WAIT
@@ -1800,9 +1769,9 @@ proc __nt_window
 @fw1:
     cmp #T_FIN_WAIT1
     bne @fw2
-    lda ___net_sk+F_FINSENT,x   ; our FIN ACKed too: TIME_WAIT, else CLOSING
+    lda ___sk_finsent,x     ; our FIN ACKed too: TIME_WAIT, else CLOSING
     beq @closing
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_ld
     ldq __nt_a
     cmpq __nt_ack
@@ -1818,7 +1787,7 @@ proc __nt_window
     lda #T_TIME_WAIT
 @set:
     ldx __nt_s
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     cmp #T_TIME_WAIT
     bne @fin_ack
     jsr __nt_timer
@@ -1842,7 +1811,7 @@ proc ___net_tcp_tick
     jsr __nt_tick1
     inc __nt_i
     lda __nt_i
-    cmp #NET_MAX_SOCKETS
+    cmp #<___net_nsk
     bcc @sock
     rts
     .func_flags zp_call
@@ -1852,10 +1821,10 @@ proc __nt_tick1
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldx __nt_s
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     bne @out
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_TIME_WAIT
     bne @not_tw
     jsr __nt_since          ; TIME_WAIT: 2 s
@@ -1881,27 +1850,27 @@ proc __nt_tick1
 @nothing:
     ldx __nt_s              ; (an ACK that waited: the peer sends again)
     ldz #0
-    stz ___net_sk+F_RESEND,x
+    stz ___sk_resend,x
     rts
 @in_flight:
     ldx __nt_s
-    lda ___net_sk+F_RESEND,x
+    lda ___sk_resend,x
     beq @timeout
     ldz #0
-    stz ___net_sk+F_RESEND,x    ; waited for ARP: again now, not counted
+    stz ___sk_resend,x      ; waited for ARP: again now, not counted
     bra @again
 @timeout:
     jsr __nt_since          ; RTO passed?
     ldx __nt_s
-    lda ___net_sk+F_RTO,x
+    lda ___sk_rto,x
     cmp __nt_a
-    lda ___net_sk+F_RTO+4,x
+    lda ___sk_rto1,x
     sbc __nt_a+1
     lda #0
     sbc __nt_a+2
     bcs @out
-    inc ___net_sk+F_RETRIES,x
-    lda ___net_sk+F_RETRIES,x
+    inc ___sk_retries,x
+    lda ___sk_retries,x
     cmp #MAX_RETRIES+1
     bcc @double
     lda #F_RST|F_ACK        ; given up
@@ -1918,13 +1887,13 @@ proc __nt_tick1
     rol a
     sta __nt_w+1
     ldx __nt_s
-    lda ___net_sk+F_RTO,x
+    lda ___sk_rto,x
     cmp __nt_w
-    lda ___net_sk+F_RTO+4,x
+    lda ___sk_rto1,x
     sbc __nt_w+1
     bcs @again
-    asl ___net_sk+F_RTO,x
-    rol ___net_sk+F_RTO+4,x
+    asl ___sk_rto,x
+    rol ___sk_rto1,x
 @again:
     jsr __nt_timer
     jsr __nt_state
@@ -1938,16 +1907,16 @@ proc __nt_tick1
     lda #F_ACK
     jmp __nt_syn
 @back:
-    lda #F_UNA              ; go back to SND.UNA
+    lda #<___sko_una        ; go back to SND.UNA
     jsr __nt_ld
-    lda #F_NXT
+    lda #<___sko_nxt
     jsr __nt_st
     ldx __nt_s
-    lda ___net_sk+F_FINSENT,x
+    lda ___sk_finsent,x
     beq @output
     ldz #0
-    stz ___net_sk+F_FINSENT,x   ; (the FIN again after the data)
-    lda ___net_sk+F_STATE,x
+    stz ___sk_finsent,x     ; (the FIN again after the data)
+    lda ___sk_state,x
     cmp #T_FIN_WAIT1
     bne @theirs
     lda #T_ESTAB
@@ -1955,7 +1924,7 @@ proc __nt_tick1
 @theirs:
     lda #T_CLOSE_WAIT       ; CLOSING, LAST_ACK: theirs came
 @state:
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
 @output:
     jmp __nt_output
 endproc
@@ -1994,29 +1963,29 @@ proc __nt_cond
     beq @readable
     cmp #W_CHILD
     beq @child
-    lda ___net_sk+F_STATE,x  ; established (or later)
+    lda ___sk_state,x       ; established (or later)
     cmp #T_ESTAB
     rts
 @txroom:
-    lda ___net_sk+F_TXUSED,x
-    cmp #<NET_SOCK_BUF
-    lda ___net_sk+F_TXUSED+4,x
-    sbc #>NET_SOCK_BUF
+    lda ___sk_txused,x
+    cmp #<___net_sock_buf
+    lda ___sk_txused1,x
+    sbc #>___net_sock_buf
     bcc @yes
-    lda ___net_sk+F_ERR,x
+    lda ___sk_err,x
     bne @yes
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     bne @yes
     clc
     rts
 @readable:
-    lda ___net_sk+F_USED,x
-    ora ___net_sk+F_USED+4,x
-    ora ___net_sk+F_RXFIN,x
-    ora ___net_sk+F_ERR,x
+    lda ___sk_used,x
+    ora ___sk_used1,x
+    ora ___sk_rxfin,x
+    ora ___sk_err,x
     bne @yes
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     beq @yes
     clc
     rts
@@ -2050,9 +2019,9 @@ proc __nt_wait
     clc
     rts
 @not_yet:
-    lda ___net_sk+F_ERR,x
+    lda ___sk_err,x
     bne @fail
-    lda ___net_sk+F_NONBLOCK,x
+    lda ___sk_nonblock,x
     beq @blocking
     lda #EAGAIN
     bra @fail
@@ -2076,14 +2045,14 @@ proc ___net_tcp_open
     .flag_clobbers C, N, Z, V
     jsr __nt_arg
     lda #<536
-    sta ___net_sk+F_MSS,x
+    sta ___sk_mss,x
     lda #>536
-    sta ___net_sk+F_MSS+4,x
+    sta ___sk_mss1,x
     sec                     ; the send ring
     jsr ___net_sock_alloc
     ldq ___nr_base
     stq __nt_a
-    lda #F_TXBUF
+    lda #<___sko_txbuf
     jsr __nt_st
     lda #1
     rts
@@ -2099,9 +2068,9 @@ proc ___net_tcp_connect
     jsr __nt_isn
     jsr __nt_me
     ldz #0
-    stz ___net_sk+F_ERR,x
+    stz ___sk_err,x
     lda #T_SYN_SENT
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     jsr __nt_rto1
     jsr __nt_timer
     lda #0
@@ -2110,13 +2079,13 @@ proc ___net_tcp_connect
     bpl @sent
     jsr __nt_me             ; no route: errno says why
     ldz #0
-    stz ___net_sk+F_STATE,x
+    stz ___sk_state,x
     lda #$FF
     tax
     rts
 @sent:
     jsr __nt_me
-    lda ___net_sk+F_NONBLOCK,x
+    lda ___sk_nonblock,x
     beq @wait
     lda #EINPROGRESS
     jmp ___net_fail
@@ -2128,11 +2097,11 @@ proc ___net_tcp_connect
     pha
     phx
     jsr __nt_me
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_SYN_SENT
     bne @failed
     ldz #0
-    stz ___net_sk+F_STATE,x
+    stz ___sk_state,x
 @failed:
     plx
     pla
@@ -2155,10 +2124,10 @@ proc ___net_tcp_send
     ldz #0
     stz __nt_done
     stz __nt_done+1
-    lda ___net_sk+F_STATE,x  ; still connecting: wait (blocking)
+    lda ___sk_state,x       ; still connecting: wait (blocking)
     cmp #T_SYN_SENT
     bne @more
-    lda ___net_sk+F_NONBLOCK,x
+    lda ___sk_nonblock,x
     bne @more
     lda #W_ESTAB
     sta __nt_kind
@@ -2174,11 +2143,11 @@ proc ___net_tcp_send
     bcc @go
     jmp @result
 @go:
-    lda ___net_sk+F_ERR,x
+    lda ___sk_err,x
     beq @no_err
     jmp @partial
 @no_err:
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     beq @open
     cmp #T_CLOSE_WAIT
@@ -2187,20 +2156,20 @@ proc ___net_tcp_send
     lda #ENOTCONN
     jmp @partial
 @open:
-    lda ___net_sk+F_FINQ,x
+    lda ___sk_finq,x
     bne @notconn
-    lda #<NET_SOCK_BUF      ; room = size - txused
+    lda #<___net_sock_buf   ; room = size - txused
     sec
-    sbc ___net_sk+F_TXUSED,x
+    sbc ___sk_txused,x
     sta __nt_n
-    lda #>NET_SOCK_BUF
-    sbc ___net_sk+F_TXUSED+4,x
+    lda #>___net_sock_buf
+    sbc ___sk_txused1,x
     sta __nt_n+1
     ora __nt_n
     bne @room
     jsr __nt_output         ; full: send, then wait for room
     jsr __nt_me
-    lda ___net_sk+F_NONBLOCK,x
+    lda ___sk_nonblock,x
     beq @block
     lda #EAGAIN
     jmp @partial
@@ -2242,7 +2211,7 @@ proc ___net_tcp_send
     lda __nt_buf+1
     adc __nt_done+1
     sta ___nr_ptr+1
-    lda #16                 ; into the send ring
+    lda #<___net_nsk4       ; into the send ring
     jsr __nt_ring_put
     lda __nt_done
     clc
@@ -2274,7 +2243,7 @@ proc ___net_tcp_recv
     ldq $12                 ; the buffer and its length (before __nt_arg sets X)
     stq __nt_buf
     jsr __nt_arg
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_LISTEN
     beq @notconn
     lda #W_READABLE
@@ -2284,10 +2253,10 @@ proc ___net_tcp_recv
     jsr _net_poll
     jsr __nt_cond
     bcs @readable
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_SYN_SENT
     bcc @notconn
-    lda ___net_sk+F_NONBLOCK,x
+    lda ___sk_nonblock,x
     beq @wait
     lda #EAGAIN
     jmp ___net_fail
@@ -2300,26 +2269,26 @@ proc ___net_tcp_recv
     jmp ___net_fail
 @readable:
     jsr __nt_me
-    lda ___net_sk+F_USED,x
-    ora ___net_sk+F_USED+4,x
+    lda ___sk_used,x
+    ora ___sk_used1,x
     bne @data
-    lda ___net_sk+F_RXFIN,x  ; the end of the stream: 0
+    lda ___sk_rxfin,x       ; the end of the stream: 0
     beq @no_fin
     lda #0
     tax
     rts
 @no_fin:
-    lda ___net_sk+F_ERR,x
+    lda ___sk_err,x
     beq @notconn
     jmp ___net_fail
 @data:
-    lda ___net_sk+F_ADVWND,x    ; (the window before: opening it again is said)
+    lda ___sk_advwnd,x      ; (the window before: opening it again is said)
     sta __nt_w
-    lda ___net_sk+F_ADVWND+4,x
+    lda ___sk_advwnd1,x
     sta __nt_w+1
-    lda ___net_sk+F_USED,x  ; n = min(len, used)
+    lda ___sk_used,x        ; n = min(len, used)
     sta __nt_n
-    lda ___net_sk+F_USED+4,x
+    lda ___sk_used1,x
     sta __nt_n+1
     lda __nt_blen
     cmp __nt_n
@@ -2331,14 +2300,14 @@ proc ___net_tcp_recv
     lda __nt_blen+1
     sta __nt_n+1
 @n:
-    lda #F_BUF              ; out of the receive ring at head
+    lda #<___sko_buf        ; out of the receive ring at head
     jsr __nt_ld
     ldq __nt_a
     stq ___nr_base
     ldx __nt_s
-    lda ___net_sk+F_HEAD,x
+    lda ___sk_head,x
     sta ___nr_at
-    lda ___net_sk+F_HEAD+4,x
+    lda ___sk_head1,x
     sta ___nr_at+1
     lda __nt_buf
     sta ___nr_ptr
@@ -2357,17 +2326,17 @@ proc ___net_tcp_recv
     jsr __nt_consume
     ; the window opened again (from under a segment's worth): say so
     lda __nt_w
-    cmp ___net_sk+F_MSS,x
+    cmp ___sk_mss,x
     lda __nt_w+1
-    sbc ___net_sk+F_MSS+4,x
+    sbc ___sk_mss1,x
     bcs @result
     jsr __nt_rcv_wnd
     lda __nt_w
-    cmp ___net_sk+F_MSS,x
+    cmp ___sk_mss,x
     lda __nt_w+1
-    sbc ___net_sk+F_MSS+4,x
+    sbc ___sk_mss1,x
     bcc @result
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     beq @open
     cmp #T_FIN_WAIT1
@@ -2390,15 +2359,15 @@ proc ___net_tcp_close
     .flag_clobbers C, N, Z, V
     jsr __nt_arg
     lda #1
-    sta ___net_sk+F_CLOSED,x
-    lda ___net_sk+F_STATE,x
+    sta ___sk_closed,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     beq @fin
     cmp #T_CLOSE_WAIT
     bne @not_open
 @fin:
     lda #1                  ; a FIN after what is still to send
-    sta ___net_sk+F_FINQ,x
+    sta ___sk_finq,x
     jsr __nt_output
     bra @ok
 @not_open:
@@ -2408,13 +2377,13 @@ proc ___net_tcp_close
     stz __nt_i              ; its connections not accepted yet: reset
 @child:
     ldx __nt_i
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     bne @next
-    lda ___net_sk+F_PARENT,x
+    lda ___sk_parent,x
     cmp __nt_us
     bne @next
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     beq @next
     stx __nt_s
     lda #F_RST|F_ACK
@@ -2424,7 +2393,7 @@ proc ___net_tcp_close
 @next:
     inc __nt_i
     lda __nt_i
-    cmp #NET_MAX_SOCKETS
+    cmp #<___net_nsk
     bcc @child
     jsr __nt_me
     bra @finish
@@ -2460,7 +2429,7 @@ proc __nt_tcp_arg
     .flag_clobbers C, N, Z, V
     jsr ___net_valid
     bcs @out
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     beq @tcp
     lda #EOPNOTSUPP
@@ -2480,19 +2449,19 @@ proc _listen
     .flag_clobbers C, N, Z, V
     jsr __nt_tcp_arg
     bcs @out
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     beq @closed
     lda #EISCONN
     jmp ___net_fail
 @closed:
-    lda ___net_sk+F_PORT,x
-    ora ___net_sk+F_PORT+4,x
+    lda ___sk_port,x
+    ora ___sk_port1,x
     bne @port
     jsr ___net_ephemeral
     ldy __nt_us
-    sta ___net_sk+F_PORT,y
+    sta ___sk_port,y
     txa
-    sta ___net_sk+F_PORT+4,y
+    sta ___sk_port1,y
     ldx __nt_us
 @port:
     lda $13                 ; the backlog: 1 to 3
@@ -2508,9 +2477,9 @@ proc _listen
 @one:
     lda #1
 @set:
-    sta ___net_sk+F_BACKLOG,x
+    sta ___sk_backlog,x
     lda #T_LISTEN
-    sta ___net_sk+F_STATE,x
+    sta ___sk_state,x
     lda #0
     tax
 @out:
@@ -2525,20 +2494,20 @@ proc __nt_child
     .flag_clobbers C, N, Z, V
     ldx #0
 @sock:
-    lda ___net_sk+F_TYPE,x
+    lda ___sk_type,x
     cmp #S_TCP
     bne @next
-    lda ___net_sk+F_PARENT,x
+    lda ___sk_parent,x
     cmp __nt_us
     bne @next
-    lda ___net_sk+F_ACCEPTED,x
+    lda ___sk_accepted,x
     bne @next
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     bcs @out
 @next:
     inx
-    cpx #NET_MAX_SOCKETS
+    cpx #<___net_nsk
     bcc @sock
     clc
 @out:
@@ -2560,7 +2529,7 @@ proc _accept
     sta __nt_blen
     lda $15
     sta __nt_blen+1
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_LISTEN
     beq @listening
     lda #EINVAL
@@ -2570,7 +2539,7 @@ proc _accept
     jsr __nt_child
     bcs @take
     jsr __nt_me
-    lda ___net_sk+F_NONBLOCK,x
+    lda ___sk_nonblock,x
     beq @wait
     lda #EAGAIN
     jmp ___net_fail
@@ -2583,23 +2552,23 @@ proc _accept
 @take:
     stx __nt_s
     lda #1
-    sta ___net_sk+F_ACCEPTED,x
+    sta ___sk_accepted,x
     lda #$FF
-    sta ___net_sk+F_PARENT,x
+    sta ___sk_parent,x
     ldy __nt_us
-    lda ___net_sk+F_NONBLOCK,y
-    sta ___net_sk+F_NONBLOCK,x
-    lda ___net_sk+F_PPORT,x  ; its address
+    lda ___sk_nonblock,y
+    sta ___sk_nonblock,x
+    lda ___sk_pport,x       ; its address
     sta ___net_pa
-    lda ___net_sk+F_PPORT+4,x
+    lda ___sk_pport1,x
     sta ___net_pa+1
-    lda ___net_sk+F_PEER,x
+    lda ___sk_peer,x
     sta ___net_pa+2
-    lda ___net_sk+F_PEER+4,x
+    lda ___sk_peer1,x
     sta ___net_pa+3
-    lda ___net_sk+F_PEER+8,x
+    lda ___sk_peer2,x
     sta ___net_pa+4
-    lda ___net_sk+F_PEER+12,x
+    lda ___sk_peer3,x
     sta ___net_pa+5
     lda __nt_buf
     sta $08
@@ -2632,7 +2601,7 @@ proc _shutdown
     cmp #2
     bne @done
 @write:
-    lda ___net_sk+F_STATE,x
+    lda ___sk_state,x
     cmp #T_ESTAB
     beq @fin
     cmp #T_CLOSE_WAIT
@@ -2641,7 +2610,7 @@ proc _shutdown
     jmp ___net_fail
 @fin:
     lda #1
-    sta ___net_sk+F_FINQ,x
+    sta ___sk_finq,x
     jsr __nt_output
 @done:
     lda #0
