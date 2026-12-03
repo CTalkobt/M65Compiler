@@ -18,8 +18,6 @@
 ;   void net_timeout(unsigned int frames)        $10
 ;   const net_info_t *net_info(void)
 ;   void net_poll(void)
-;   unsigned int __net_get16(const unsigned char *p)          p $10
-;   void __net_put16(unsigned char *p, unsigned int v)        p $10, v $12
 ;   unsigned long __net_csum_add(const unsigned char *p, unsigned int len,
 ;       unsigned long sum)     p $10, len $12, sum $14: the big-endian words
 ;       of p (an odd last byte padded) added to sum
@@ -42,7 +40,7 @@ cc45.icallinfo = 1
 
 .global ___net_cfg, ___net_wait, ___net_bcast_ok
 .global _net_init, _net_config, _net_timeout, _net_info, _net_poll
-.global ___net_get16, ___net_put16, ___net_csum_add, ___net_csum, ___net_random
+.global ___net_csum_add, ___net_csum, ___net_random
 .global ___net_waiting, ___net_ip_send
 .extern _clock, _errno, _memcpy
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
@@ -88,33 +86,6 @@ __nc_sq:        .res 4      ; __nc_send's arguments
 .segment "code"
 
 ; ---- helpers ---------------------------------------------------------------
-
-proc ___net_get16
-    .flag_clobbers C, N, Z, V
-    .zp_uses $10, $11
-    .reg_clobbers A, X, Y, Z
-    ldy #0
-    lda ($10),y
-    tax
-    iny
-    lda ($10),y
-    rts
-    .func_flags zp_call, leaf
-endproc
-
-proc ___net_put16
-    .flag_clobbers C, N, Z, V
-    .zp_uses $10, $11, $12, $13
-    .reg_clobbers A, X, Y, Z
-    ldy #0
-    lda $13
-    sta ($10),y
-    iny
-    lda $12
-    sta ($10),y
-    rts
-    .func_flags zp_call, leaf
-endproc
 
 proc ___net_csum_add
     .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
@@ -510,10 +481,8 @@ proc __nc_arp_in
     bne @out
     dex
     bpl @hdr
-    lda ___net_cfg          ; for us?
-    ora ___net_cfg+1
-    ora ___net_cfg+2
-    ora ___net_cfg+3
+    ldx #0                  ; for us?
+    jsr __nc_zero4
     beq @not_us
     ldx #3
 @us:
@@ -667,7 +636,7 @@ proc ___net_ip_send
     sta __nc_len
     ldx $15
     stx __nc_len+1
-    cpx #>___net_ip_lim              ; 1480 at most
+    cpx #>___net_ip_lim     ; 1480 at most
     bcc @size_ok
     bne @too_long
     cmp #<___net_ip_lim
@@ -682,37 +651,15 @@ proc ___net_ip_send
     sta __nc_d,y
     dey
     bpl @dst
-    ; broadcast: all ones, or our subnet's (with an address and a mask)
-    lda __nc_d
-    and __nc_d+1
-    and __nc_d+2
-    and __nc_d+3
-    cmp #$FF
-    beq @broadcast
-    jsr __nc_have_net
-    bcc @unicast
-    ldx #3
-@subnet_bcast:
-    lda __nc_d,x
-    ora ___net_cfg+4,x
-    cmp #$FF
-    bne @unicast
-    dex
-    bpl @subnet_bcast
-    jsr __nc_on_net
+    jsr __nc_is_bcast       ; broadcast: all ones, or our subnet's
     bcs @broadcast
-@unicast:
-    lda ___net_cfg
-    ora ___net_cfg+1
-    ora ___net_cfg+2
-    ora ___net_cfg+3
+    ldx #0
+    jsr __nc_zero4
     beq @unreachable
     jsr __nc_on_net
     bcs @resolve
-    lda ___net_cfg+8        ; not on our network: the gateway
-    ora ___net_cfg+8+1
-    ora ___net_cfg+8+2
-    ora ___net_cfg+8+3
+    ldx #8                  ; not on our network: the gateway
+    jsr __nc_zero4
     beq @unreachable
     lda #<(___net_cfg+8)
     sta __nc_hop
@@ -821,19 +768,56 @@ proc ___net_ip_send
     .func_flags zp_call
 endproc
 
+; Z set when the 4 bytes at ___net_cfg + X are all 0 (an address not set)
+proc __nc_zero4
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___net_cfg,x
+    ora ___net_cfg+1,x
+    ora ___net_cfg+2,x
+    ora ___net_cfg+3,x
+    rts
+endproc
+
+; C set when __nc_d is a broadcast address: all ones, or our subnet's (with
+; an address and a mask)
+proc __nc_is_bcast
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nc_d
+    and __nc_d+1
+    and __nc_d+2
+    and __nc_d+3
+    cmp #$FF
+    beq @yes
+    jsr __nc_have_net
+    bcc @no
+    ldx #3
+@subnet:
+    lda __nc_d,x
+    ora ___net_cfg+4,x
+    cmp #$FF
+    bne @no
+    dex
+    bpl @subnet
+    jmp __nc_on_net         ; (C from it)
+@yes:
+    sec
+    rts
+@no:
+    clc
+    rts
+endproc
+
 ; C set when we have an address and a mask
 proc __nc_have_net
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda ___net_cfg
-    ora ___net_cfg+1
-    ora ___net_cfg+2
-    ora ___net_cfg+3
+    ldx #0
+    jsr __nc_zero4
     beq @no
-    lda ___net_cfg+4
-    ora ___net_cfg+4+1
-    ora ___net_cfg+4+2
-    ora ___net_cfg+4+3
+    ldx #4
+    jsr __nc_zero4
     beq @no
     sec
     rts
@@ -1114,28 +1098,8 @@ proc __nc_ip_in
 @out:
     rts
 @not_ours:
-    lda __nc_d
-    and __nc_d+1
-    and __nc_d+2
-    and __nc_d+3
-    cmp #$FF
-    beq @take
-    lda ___net_cfg+4        ; our subnet's broadcast
-    ora ___net_cfg+4+1
-    ora ___net_cfg+4+2
-    ora ___net_cfg+4+3
-    beq @any
-    ldx #3
-@sub:
-    lda __nc_d,x
-    ora ___net_cfg+4,x
-    cmp #$FF
-    bne @any
-    dex
-    bpl @sub
-    jsr __nc_on_net
+    jsr __nc_is_bcast       ; a broadcast: all ones, or our subnet's
     bcs @take
-@any:
     lda ___net_bcast_ok
     beq @out
 @take:
