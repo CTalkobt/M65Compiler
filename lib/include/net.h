@@ -125,7 +125,9 @@ __fastcall__ signed int shutdown(signed int s, signed int how);
 __fastcall__ signed int net_nonblock(signed int s, signed int on);
 
 /* A name's address by DNS (or "a.b.c.d" as it is); NULL on an error
- * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know) */
+ * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know).
+ * The last answer is kept for its TTL (at most 65535 s): the same name again
+ * (any case) within it is answered without the network. */
 __fastcall__ struct hostent *gethostbyname(const char *name);
 
 /* The stack */
@@ -147,6 +149,13 @@ __fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in
 /* An address by DHCP (renewed by net_poll before the lease ends): 0, -1
  * (ETIMEDOUT) when no server answered */
 __fastcall__ signed int net_dhcp(void);
+/* The host name net_dhcp sends (option 12; routers list the machine by it):
+ * up to 32 characters, copied, sent as ASCII lower case; NULL or "" none */
+__fastcall__ void net_hostname(const char *name);
+/* DHCPRELEASE to the server, and the address dropped (net_info()->ip 0):
+ * 0; -1 EINVAL when net_dhcp gave no address, ETIMEDOUT when the server's
+ * MAC was not found by ARP in 2 s (the address dropped all the same) */
+__fastcall__ signed int net_release(void);
 /* The frames waiting taken and answered, the timers run */
 __fastcall__ void net_poll(void);
 /* How long blocking calls wait, in frames (clock()); 0: forever */
