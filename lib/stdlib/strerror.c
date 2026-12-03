@@ -30,6 +30,8 @@ char *strerror(int errnum) {
         case EINPROGRESS: return "Operation in progress";
         case EISCONN: return "Socket is already connected";
         case EOPNOTSUPP: return "Operation not supported";
+        case EPROTO: return "Protocol error";
+        case EBADMSG: return "Bad message";
         default:     return "Unknown error";
     }
 }
