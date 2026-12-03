@@ -7,9 +7,15 @@
 ; yet is asked for (again after a second) and the caller retries. IPv4:
 ; version 4, the header's length and checksum, the total length within the
 ; frame, for us (or broadcast) and not a fragment, else dropped; sent with
-; TTL 64 and no options, through the gateway when the address is not on our
-; network. ICMP: echo requests answered; echo replies to __net_icmp_reply
-; (net_ping.c's, for net_ping_send / net_ping_recv; net_weak.s45's: none). UDP, TCP and DHCP are reached
+; TTL 64 (__net_ttl: net_ping_ttl's for echo requests) and no options, through
+; the gateway when the address is not on our network. ICMP: echo requests
+; answered; echo replies to __net_icmp_reply (net_ping.c's, for net_ping_send
+; / net_ping_recv; net_weak.s45's: none); destination unreachable (3) and
+; time exceeded (11), with the original's header and 8 bytes of its data
+; (#881), to the program's net_icmp_error (net_weak.s45's does nothing),
+; then by the original's protocol to __net_icmp_reply (ICMP: our echo
+; requests) or __net_icmp_sock (UDP, TCP: net_sock.s45's, the sockets'
+; errors; net_weak.s45's: none). UDP, TCP and DHCP are reached
 ; through weak defaults (net_weak.s45), so a program links only what it
 ; uses.
 ;
@@ -41,11 +47,11 @@ cc45.icallinfo = 1
 .global ___net_cfg, ___net_wait, ___net_bcast_ok
 .global _net_init, _net_config, _net_timeout, _net_info, _net_poll
 .global ___net_csum_add, ___net_csum, ___net_random
-.global ___net_waiting, ___net_ip_send
+.global ___net_waiting, ___net_ip_send, ___net_ttl
 .extern _clock, _errno, _memcpy
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
-.extern ___net_icmp_reply
+.extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
@@ -57,6 +63,7 @@ EMSGSIZE = 16
 .segment "data"
 ___net_wait:    .word 250   ; net_timeout's frames (5 s at 50 Hz; 0 forever)
 __nc_x:         .word $2A5B  ; __net_random's state
+___net_ttl:     .byte 64    ; the TTL of what is sent
 
 .segment "bss"
 ___net_cfg:     .res 30
@@ -708,7 +715,8 @@ proc ___net_ip_send
     sta ___net_tx+25
     lda #$40                ; don't fragment
     sta ___net_tx+20
-    sta ___net_tx+22        ; TTL 64
+    lda ___net_ttl          ; TTL 64 (net_ping_ttl's)
+    sta ___net_tx+22
     lda __nc_proto
     sta ___net_tx+23
     lda __nc_len            ; the total length: 20 + len
@@ -907,6 +915,92 @@ proc __nc_payload
     rts
 endproc
 
+; an ICMP error for us (destination unreachable, time exceeded; its
+; checksum right) at __nc_payload, __nc_pl bytes: the original datagram's
+; header (its own length) and 8 bytes of its data at least, sent from our
+; address, else dropped. To the program's net_icmp_error(from, type, code,
+; orig, len) (net_weak.s45's does nothing), then by the original's protocol:
+; ICMP to __net_icmp_reply (our echo requests: net_ping.c), the others to
+; __net_icmp_sock (net_sock.s45: UDP and TCP sockets), the ICMP message $10,
+; its length $12
+proc __nc_icmp_error
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __nc_payload
+    ldy #8                  ; the original's header length
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    tax
+    and #$F0
+    cmp #$40
+    bne @out
+    txa
+    and #$0F
+    cmp #5
+    bcc @out
+    asl
+    asl
+    clc
+    adc #16                 ; 8 (the ICMP header) + its header + 8
+    sta __nc_t
+    lda __nc_pl+1           ; within the message
+    bne @long
+    lda __nc_pl
+    cmp __nc_t
+    bcc @out
+@long:
+    ldy #8+12               ; sent from our address
+    ldx #0
+@ours:
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    cmp ___net_cfg,x
+    bne @out
+    iny
+    inx
+    cpx #4
+    bne @ours
+    ; net_icmp_error(from $10, type $14, code $16, orig $18, len $1A)
+    ldy #0
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    sta $14
+    iny
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    sta $16
+    lda $10                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    clc
+    adc #8
+    sta $18
+    lda $11                 ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    adc #0
+    sta $19
+    sec
+    lda __nc_pl
+    sbc #8
+    sta $1A
+    lda __nc_pl+1
+    sbc #0
+    sta $1B
+    ldz #0
+    stz $15
+    stz $17
+    ldq ___net_rx+26        ; from: the IP source (network order, as in memory)
+    stq $10
+    jsr _net_icmp_error
+    jsr __nc_payload
+    lda __nc_pl
+    sta $12
+    lda __nc_pl+1
+    sta $13
+    ldy #8+9                ; the original's protocol
+    lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
+    cmp #1
+    bne @sock
+    jmp ___net_icmp_reply
+@sock:
+    jmp ___net_icmp_sock
+@out:
+    rts
+endproc
+
 proc __nc_icmp_in
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -927,8 +1021,12 @@ proc __nc_icmp_in
     jsr __nc_payload
     ldy #0
     lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
-    beq @type_ok            ; echo replies (0) and requests (8) only
-    cmp #8
+    beq @type_ok            ; echo replies (0) and requests (8), destination
+    cmp #8                  ; unreachable (3), time exceeded (11)
+    beq @type_ok
+    cmp #3
+    beq @type_ok
+    cmp #11
     bne @out
 @type_ok:
     ldz #0
@@ -941,7 +1039,11 @@ proc __nc_icmp_in
     jsr __nc_payload
     ldy #0
     lda ($10),y             ; NOLINT(mega65-zp-param-block): __nc_payload sets $10
-    bne @request
+    beq @reply
+    cmp #8
+    beq @request
+    jmp __nc_icmp_error
+@reply:
     lda __nc_pl             ; an echo reply: to the hook (net_ping.c's; net_weak's
     sta $12                 ; does nothing), the ICMP message $10, its length $12
     lda __nc_pl+1

@@ -448,7 +448,15 @@ test_text "ntptime" "$EXAMPLES/c/ntptime/ntpcheck.prg" "NTPTIME CHECK OK" 15
 
 }
 
-unit_39() {   # https_get
+unit_39() {   # traceroute
+build_example "$EXAMPLES/c/traceroute"
+# run without a host: the usage, no network used (as ping's; traceroute
+# itself is tested on a MEGA65)
+test_text "traceroute" "$EXAMPLES/c/traceroute/traceroute.prg" "USAGE:" 10
+
+}
+
+unit_40() {   # https_get
 build_example "$EXAMPLES/c/https_get"
 # without a host: the usage only (TLS and the network are tested on a MEGA65)
 test_text "https_get" "$EXAMPLES/c/https_get/https_get.prg" "USAGE:" 10

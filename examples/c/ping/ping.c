@@ -10,7 +10,9 @@
  * (DNS), then pings it once a second with net_ping (which waits for the
  * reply and times it with clock_us: frames and the raster line, to tens of
  * microseconds), printing each reply and at the end the statistics, as
- * Linux's ping does. A key stops it early.
+ * Linux's ping does. A request a router answers with an ICMP error (#881:
+ * destination unreachable, time to live exceeded) is printed as ping
+ * prints it, and not counted as received. A key stops it early.
  */
 #include <net.h>
 #include <stdio.h>
@@ -77,6 +79,12 @@ int main(int argc, char **argv) {
         rtt = net_ping(ip, DATA, &rep);
         if (rtt < 0) {
             printf("request timeout for icmp_seq %u\n", seq);
+        } else if (rep.type != NET_ICMP_ECHO_REPLY) {
+            printf("From %s icmp_seq=%u %s\n", addr_text(rep.from), seq,
+                   rep.type == NET_ICMP_TIME_EXCEEDED ? "Time to live exceeded"
+                   : rep.code == NET_UNREACH_NET      ? "Destination Net Unreachable"
+                   : rep.code == NET_UNREACH_PORT     ? "Destination Port Unreachable"
+                                                      : "Destination Host Unreachable");
         } else {
             got++;
             rsum += (unsigned long)rtt;

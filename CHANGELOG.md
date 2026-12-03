@@ -20,6 +20,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `#pragma cc45 net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)`.
 - errno: `EPROTO`, `EBADMSG`.
 
+### Library: `<net.h>`: ICMP destination unreachable and time exceeded; `net_ping_ttl`; `examples/c/traceroute` (#881)
+
+- The stack takes ICMP errors for what it sent instead of dropping them. A connected UDP socket's next call fails with
+  `ECONNREFUSED` (port or protocol unreachable) or `EHOSTUNREACH`; a TCP `connect` fails at once instead of after
+  its retries.
+- `net_ping_ttl(ttl)`: the TTL of the echo requests. `net_ping_reply_t` has `type` and `code`: a request a router
+  answers with time exceeded or destination unreachable gives a reply from that router (`net_ping`: the round trip
+  to it).
+- `net_icmp_error(from, type, code, orig, len)`: defined in a program, it sees every ICMP error with the original
+  datagram's header (the library's does nothing).
+- `examples/c/traceroute`: `RUN "TRACEROUTE" : REM WWW.CNN.COM`. `examples/c/ping` prints ICMP errors as ping does.
+- Fragmentation needed (path MTU discovery) is not acted on.
+- Tests: `test_net_xemu.c` check 12, `test_tcp_xemu.c` check 9.
+
 ### Library: `<net.h>`'s `net_sntp`, network time; `examples/c/ntptime` (#879)
 
 - `net_sntp(server, &ts)`: the time from an NTP server (SNTP, RFC 4330) as `<time.h>`'s `time_t` (seconds since

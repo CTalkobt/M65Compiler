@@ -35,12 +35,13 @@
 cc45.icallinfo = 1
 
 .global _socket, _bind, _connect, _send, _recv, _sendto, _recvfrom, _closesocket, _net_nonblock
-.global ___net_udp_in, ___net_udp_send
+.global ___net_udp_in, ___net_udp_send, ___net_icmp_sock
 .global ___net_sk, ___net_fail, ___net_ring, ___net_sock_alloc, ___net_sock_free, ___net_ephemeral
 .global ___net_rings, ___net_valid, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
 .extern _errno, _net_poll, _far_reserve, _memcpy, ___dma_copy_far, ___net_udp_max
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting, _clock
 .extern ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
+.extern ___net_tcp_icmp
 
 NET_MAX_SOCKETS = 4
 NET_SOCK_BUF = 1536
@@ -57,6 +58,8 @@ EPROTONOSUPPORT = 18
 EAFNOSUPPORT = 19
 EDESTADDRREQ = 20
 EISCONN = 24
+EHOSTUNREACH = 12
+ECONNREFUSED = 21
 ENOMEM = 2
 
 S_FREE = 0
@@ -1039,6 +1042,8 @@ proc _connect
     stz $11
     jmp ___net_tcp_connect
 @udp:
+    ldz #0                  ; (an ICMP error for the last peer forgotten)
+    stz ___net_sk+F_ERR,x
     lda #0
     tax
 @out:
@@ -1216,6 +1221,132 @@ proc __ns_args
     rts
 endproc
 
+; UDP socket X: an ICMP error waiting (a connected socket's, __net_icmp_sock)
+; taken: C set, errno, A/X -1; else C clear (X kept)
+proc __ns_udp_err
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___net_sk+F_ERR,x
+    bne @err
+    clc
+    rts
+@err:
+    ldz #0
+    stz ___net_sk+F_ERR,x
+    jsr ___net_fail
+    sec
+    rts
+endproc
+
+; an ICMP error (destination unreachable, time exceeded; net_core.s45 has
+; checked it: the original's header, sent from our address, and 8 bytes of
+; its data) for a socket (#881): $10 the ICMP message, $12 its length.
+; Unreachable: the port or protocol (codes 3, 2) ECONNREFUSED, the others
+; EHOSTUNREACH (fragmentation needed, 4, passed over); time exceeded is not
+; the sockets' (as Linux's: a router's soft error). TCP: __net_tcp_icmp
+; (net_tcp.s45: a connection being opened fails). UDP: a connected socket
+; whose port, peer's port and address the original's are keeps the error for
+; its next call (send, recv; connect forgets it)
+proc ___net_icmp_sock
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+    lda ($10),y
+    cmp #3
+    bne @out
+    iny
+    lda ($10),y             ; the code
+    cmp #4
+    beq @out
+    ldx #ECONNREFUSED
+    cmp #2
+    beq @err
+    cmp #3
+    beq @err
+    ldx #EHOSTUNREACH
+@err:
+    stx $14
+    ldz #0
+    stz $15
+    lda $10                 ; $12 the original's header, $10 its data
+    clc
+    adc #8
+    sta $12
+    lda $11
+    adc #0
+    sta $13
+    ldy #0
+    lda ($12),y
+    and #$0F
+    asl a
+    asl a
+    clc
+    adc $12
+    sta $10
+    lda $13
+    adc #0
+    sta $11
+    ldy #9
+    lda ($12),y
+    cmp #6
+    bne @not_tcp
+    jmp ___net_tcp_icmp     ; tcp $10, ip $12, errno $14
+@not_tcp:
+    cmp #17
+    bne @out
+    ldx #0
+@sock:
+    lda ___net_sk+F_TYPE,x
+    cmp #S_UDP
+    bne @next
+    lda ___net_sk+F_CONNECTED,x
+    beq @next
+    ldy #0                  ; our port: the original's source
+    lda ($10),y
+    cmp ___net_sk+F_PORT,x
+    bne @next
+    iny
+    lda ($10),y
+    cmp ___net_sk+F_PORT+4,x
+    bne @next
+    iny                     ; the peer's: its destination
+    lda ($10),y
+    cmp ___net_sk+F_PPORT,x
+    bne @next
+    iny
+    lda ($10),y
+    cmp ___net_sk+F_PPORT+4,x
+    bne @next
+    ldy #16                 ; and address
+    phx
+@peer:
+    lda ($12),y
+    cmp ___net_sk+F_PEER,x
+    bne @not
+    inx
+    inx
+    inx
+    inx
+    iny
+    cpy #20
+    bne @peer
+    plx
+    lda $14
+    sta ___net_sk+F_ERR,x
+    bra @next
+@not:
+    plx
+@next:
+    inx
+    cpx #NET_MAX_SOCKETS
+    bcc @sock
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
 ; $10 = s, $12 = buf, $14 = len for a TCP call
 proc __ns_tcp_args
     .flag_clobbers C, N, Z, V
@@ -1248,6 +1379,8 @@ proc _sendto
     jsr __ns_tcp_args       ; (the address ignored, as POSIX's)
     jmp ___net_tcp_send
 @udp:
+    jsr __ns_udp_err
+    bcs @out
     lda $18
     ora $19
     bne @to
@@ -1288,6 +1421,8 @@ proc _send
     jsr __ns_tcp_args
     jmp ___net_tcp_send
 @udp:
+    jsr __ns_udp_err
+    bcs @out
     lda ___net_sk+F_CONNECTED,x
     bne @peer
     lda #ENOTCONN
@@ -1355,10 +1490,14 @@ proc _recvfrom
     lda ___net_sk+F_USED,x
     ora ___net_sk+F_USED+4,x
     bne @have
+    jsr __ns_udp_err        ; nothing come: an ICMP error that did
+    bcs @err
     lda ___net_sk+F_NONBLOCK,x
     beq @blocking
     lda #EAGAIN
     jmp ___net_fail
+@err:
+    rts
 @blocking:
     jsr __ns_waiting
     bne @wait

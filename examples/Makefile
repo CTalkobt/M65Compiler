@@ -37,6 +37,7 @@ SUBDIRS = \
 	c/particles \
 	c/ping \
 	c/ntptime \
+	c/traceroute \
 	c/https_get \
 	c/map_decode \
 	c/tunes \

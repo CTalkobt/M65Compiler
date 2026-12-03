@@ -28,6 +28,7 @@ is not a failure.
 | `tls_hw.c` | `<tls.h>`: a handshake with `openssl s_server` on the PC (port 4568, `-www -tls1_3 -keylogfile`), each traffic secret sent to the PC (key log lines: compare with the server's), `GET /` and its first lines; then example.com. Logged with `net_log`. Too large for bank 0 as it is: linked with its TLS and crypto in copied overlays (by hand; the overlay file loaded with `etherload -b 50100`, `--overlay-store=$50100 --overlay-no-load`: a reset overwrites `$50000`'s first page). `-DSMALL_FRAMES`: `NET_FRAME_SIZE(590)`. |
 | `report_hw.c` | Any test program run on a MEGA65 with its printed lines sent to the PC (`net_log`, UDP 6666; to one PC: the program's first argument, `RUN "X" : REM 192.168.1.96`, or `-DPC_IP='"a.b.c.d"'` for etherload `-r`, which passes none), so no one has to read the screen: `cc45 -O2 '-DTEST_FILE="../../test-resources/test_x25519_xemu.c"' src/test/hw/report_hw.c -o x.prg`. The `<crypto.h>` tests were run on the MEGA65 this way. |
 | `sntp_hw.c` | `net_sntp` (#879): the default server (DHCP's, else pool.ntp.org), time.google.com, pool.ntp.org and an address that does not answer, each call's time; the RTC; logged with `net_log` (`-DPC_IP='"a.b.c.d"'`), the PC's clock to compare. |
+| `icmp_hw.c` | ICMP errors (#881): a traceroute to 8.8.8.8 (`net_ping_ttl`), a connected UDP socket to port 9 of the router and of the PC, a TCP connect to 10.255.255.1; the program's `net_icmp_error` calls; logged with `net_log`. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |
@@ -53,3 +54,7 @@ helper on a PC over Wi-Fi):
 - **`net_sntp`** (`sntp_hw.c`, 2026-12-03): three servers within 0.1 s of each other, the PC's clock agreeing to the second (calls of
   31-69 ms, DNS included), the address that does not answer `ETIMEDOUT` after 3.0 s (`net_timeout`); the router gives
   no NTP server (option 42 tested on the simulated network only); the RTC was local time (UTC-5), 62 s fast.
+- **ICMP errors** (`icmp_hw.c`, 2026-12-03): the traceroute to 8.8.8.8 complete in 9 hops (time exceeded from each
+  router, 1-17 ms; hops 3 and 4 answer nothing), the echo reply at the end; UDP to a closed port of the router and of
+  the PC: `ECONNREFUSED` on the next `recv` (both sent port unreachable, `net_icmp_error` saw them); the TCP connect to
+  10.255.255.1 `ETIMEDOUT` (the router drops it without an ICMP error: the TCP case is tested on the simulated network).
