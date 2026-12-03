@@ -50,3 +50,5 @@ extern unsigned char _oserror;
 #define EINPROGRESS  23  /* A non-blocking connect is under way */
 #define EISCONN      24  /* Socket already connected */
 #define EOPNOTSUPP   25  /* Operation not supported (listen / accept on UDP) */
+#define EPROTO       26  /* Protocol error: a TLS alert, or a message not as the protocol says */
+#define EBADMSG      27  /* Bad message: a TLS record that fails its authentication */

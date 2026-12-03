@@ -1,6 +1,11 @@
 ; sha_core.s45 — SHA-256's compression function (FIPS 180-4) for <crypto.h> (#877)
 ;
 ;   void __sha_block(unsigned long h[8], const unsigned char block[64])
+;   sha256_init / sha256_update / sha256_final / sha256 (<crypto.h>): the
+;       context (sha256_ctx: h 0, buf 32, n 96, len 97) whole blocks through
+;       __sha_block, the rest kept in buf; at the end the padding (0x80,
+;       zeros, the length in bits, big-endian) and the digest's words
+;       byte-swapped
 ;       h $10 (the 8 words, little-endian in memory: the Q register's
 ;       order), block $12 (64 bytes)
 ;
@@ -15,7 +20,8 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global ___sha_block
+.global ___sha_block, _sha256_init, _sha256_update, _sha256_final, _sha256
+.extern _memcpy
 
 .segment "data"
 KT:
@@ -36,7 +42,17 @@ KT:
     .dword $748F82EE, $78A5636F, $84C87814, $8CC70208
     .dword $90BEFFFA, $A4506CEB, $BEF9A3F7, $C67178F2
 
+IV:
+    .dword $6A09E667, $BB67AE85, $3C6EF372, $A54FF53A
+    .dword $510E527F, $9B05688C, $1F83D9AB, $5BE0CD19
+
 .segment "bss"
+SC:         .res 2          ; the API's context,
+SD:         .res 2          ;   data,
+SL:         .res 2          ;   length left,
+SK:         .res 1          ;   a piece
+SO:         .res 2          ; sha256_final's out
+CTX1:       .res 101        ; sha256's own context
 HA:         .res 4          ; the working variables a..h
 HB:         .res 4
 HC:         .res 4
@@ -327,5 +343,401 @@ proc ___sha_block
     cpy #32
     bne @h_out
     rts
+    .func_flags zp_call
+endproc
+
+; ---- the API -------------------------------------------------------------------
+
+; $08/$09 = the context
+proc __sh_ctx
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda SC
+    sta $08
+    lda SC+1
+    sta $09
+    rts
+endproc
+
+; __sha_block(the context's h, A/X)
+proc __sh_block
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $12
+    stx $13
+    lda SC
+    sta $10
+    lda SC+1
+    sta $11
+    jmp ___sha_block
+endproc
+
+; void sha256_init(sha256_ctx *c) $10
+proc _sha256_init
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta $08
+    lda $11
+    sta $09
+    ldy #31
+@iv:
+    lda IV,y
+    sta ($08),y
+    dey
+    bpl @iv
+    lda #0                  ; n, len
+    ldy #96
+@zero:
+    sta ($08),y
+    iny
+    cpy #101
+    bne @zero
+    rts
+    .func_flags zp_call
+endproc
+
+; void sha256_update(sha256_ctx *c, const void *data, unsigned int len) $10, $12, $14
+proc _sha256_update
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta SC
+    lda $11
+    sta SC+1
+    lda $12
+    sta SD
+    lda $13
+    sta SD+1
+    lda $14
+    sta SL
+    lda $15
+    sta SL+1
+    jsr __sh_ctx            ; len += len (32 bits)
+    ldy #97
+    clc
+    lda ($08),y
+    adc SL
+    sta ($08),y
+    iny
+    lda ($08),y
+    adc SL+1
+    sta ($08),y
+    ldx #2
+@len:
+    iny
+    lda ($08),y
+    adc #0
+    sta ($08),y
+    dex
+    bne @len
+    ldy #96                 ; a piece kept: filled first
+    lda ($08),y
+    beq @blocks
+    sta SK                  ; (n)
+    lda #64                 ; k = min(64 - n, len)
+    sec
+    sbc SK
+    ldx SL+1
+    bne @k
+    cmp SL
+    bcc @k
+    lda SL
+@k:
+    sta SK+0
+    clc                     ; memcpy(buf + n, data, k)
+    lda SC
+    adc #32
+    sta $10
+    lda SC+1
+    adc #0
+    sta $11
+    jsr __sh_ctx
+    ldy #96
+    clc
+    lda ($08),y
+    adc $10
+    sta $10
+    bcc @dst
+    inc $11
+@dst:
+    lda SD
+    sta $12
+    lda SD+1
+    sta $13
+    lda SK
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    jsr __sh_ctx            ; n += k
+    ldy #96
+    clc
+    lda ($08),y
+    adc SK
+    sta ($08),y
+    jsr __sh_take
+    jsr __sh_ctx
+    ldy #96
+    lda ($08),y
+    cmp #64
+    bcc @done
+    lda #0
+    sta ($08),y
+    clc
+    lda SC
+    adc #32
+    pha
+    lda SC+1
+    adc #0
+    tax
+    pla
+    jsr __sh_block
+@blocks:
+    lda SL+1                ; whole blocks from the data
+    bne @block
+    lda SL
+    cmp #64
+    bcc @rest
+@block:
+    lda SD
+    ldx SD+1
+    jsr __sh_block
+    lda #64
+    sta SK
+    jsr __sh_take
+    bra @blocks
+@rest:
+    lda SL                  ; the rest kept: memcpy(buf, data, len); n = len
+    beq @done
+    clc
+    lda SC
+    adc #32
+    sta $10
+    lda SC+1
+    adc #0
+    sta $11
+    lda SD
+    sta $12
+    lda SD+1
+    sta $13
+    lda SL
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    jsr __sh_ctx
+    ldy #96
+    lda SL
+    sta ($08),y
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; SD += SK; SL -= SK
+proc __sh_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    lda SD
+    adc SK
+    sta SD
+    bcc @len
+    inc SD+1
+@len:
+    sec
+    lda SL
+    sbc SK
+    sta SL
+    bcs @out
+    dec SL+1
+@out:
+    rts
+endproc
+
+; void sha256_final(sha256_ctx *c, unsigned char out[32]) $10, $12
+proc _sha256_final
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta SC
+    lda $11
+    sta SC+1
+    lda $12
+    sta SO
+    lda $13
+    sta SO+1
+    jsr __sh_ctx
+    ldy #96                 ; buf[n++] = $80
+    lda ($08),y
+    tax
+    inc a
+    sta ($08),y
+    txa
+    clc
+    adc #32
+    tay
+    lda #$80
+    sta ($08),y
+    ldy #96                 ; over 56: zeros to the end, a block
+    lda ($08),y
+    cmp #57
+    bcc @pad
+    clc
+    adc #32
+    tay
+    lda #0
+@zero1:
+    cpy #96
+    beq @full
+    sta ($08),y
+    iny
+    bra @zero1
+@full:
+    ldy #96
+    sta ($08),y             ; (n = 0)
+    clc
+    lda SC
+    adc #32
+    pha
+    lda SC+1
+    adc #0
+    tax
+    pla
+    jsr __sh_block
+    jsr __sh_ctx
+@pad:
+    ldy #96                 ; zeros up to the length's last 5 bytes
+    lda ($08),y
+    clc
+    adc #32
+    tay
+    lda #0
+@zero2:
+    cpy #32+59
+    beq @length
+    sta ($08),y
+    iny
+    bra @zero2
+@length:                    ; the length in bits, big-endian: len << 3
+    ldy #97+3               ; buf[59] = len >> 29
+    lda ($08),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    ldy #32+59
+    sta ($08),y
+    ldx #0                  ; buf[63 - i] = byte i of (len << 3), i = 0..3
+@bits:
+    stx SK
+    txa                     ; (byte i of len << 3: len[i] << 3 | len[i-1] >> 5)
+    clc
+    adc #97
+    tay
+    lda ($08),y
+    asl a
+    asl a
+    asl a
+    sta SL
+    lda #0
+    cpx #0
+    beq @low
+    dey
+    lda ($08),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+@low:
+    ora SL
+    pha
+    lda #32+63
+    sec
+    sbc SK
+    tay
+    pla
+    sta ($08),y
+    ldx SK
+    inx
+    cpx #4
+    bne @bits
+    clc
+    lda SC
+    adc #32
+    pha
+    lda SC+1
+    adc #0
+    tax
+    pla
+    jsr __sh_block
+    jsr __sh_ctx            ; the digest: each word byte-swapped
+    lda SO
+    sta $0A
+    lda SO+1
+    sta $0B
+    ldx #0
+@out:
+    txa                     ; out[i] = h's byte i ^ 3
+    eor #3
+    tay
+    lda ($08),y
+    pha
+    txa
+    tay
+    pla
+    sta ($0A),y
+    inx
+    cpx #32
+    bne @out
+    rts
+    .func_flags zp_call
+endproc
+
+; void sha256(unsigned char out[32], const void *data, unsigned int len) $10, $12, $14
+proc _sha256
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    pha
+    lda $11
+    pha
+    lda #<CTX1
+    sta $10
+    lda #>CTX1
+    sta $11
+    lda $12
+    pha
+    lda $13
+    pha
+    jsr _sha256_init
+    pla
+    sta $13
+    pla
+    sta $12
+    lda #<CTX1
+    sta $10
+    lda #>CTX1
+    sta $11
+    jsr _sha256_update
+    pla
+    sta $13
+    pla
+    sta $12
+    lda #<CTX1
+    sta $10
+    lda #>CTX1
+    sta $11
+    jmp _sha256_final
     .func_flags zp_call
 endproc

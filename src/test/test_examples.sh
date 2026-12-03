@@ -466,6 +466,13 @@ test_text "traceroute" "$EXAMPLES/c/traceroute/traceroute.prg" "USAGE:" 10
 
 }
 
+unit_41() {   # https_get
+build_example "$EXAMPLES/c/https_get"
+# without a host: the usage only (TLS and the network are tested on a MEGA65)
+test_text "https_get" "$EXAMPLES/c/https_get/https_get.prg" "USAGE:" 10
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

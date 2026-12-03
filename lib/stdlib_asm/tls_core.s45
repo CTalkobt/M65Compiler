@@ -1,0 +1,2561 @@
+; tls_core.s45 — <tls.h>'s TLS 1.3 client (RFC 8446, #878), in assembly
+;
+; One cipher suite (TLS_CHACHA20_POLY1305_SHA256), X25519, no certificate
+; check. A record is read into the far buffer through CHUNK (256 bytes in
+; bank 0), its Poly1305 tag checked over the ciphertext as it comes and only
+; then decrypted there; its content type is the last byte before the zero
+; padding. Handshake messages are parsed from the records as a byte stream
+; into the transcript hash (the certificate is hashed, not kept): only
+; ServerHello's body and Finished's are kept.
+;
+; A call works on CUR, a copy of the caller's tls_t (copied in at the start,
+; back at the end): its fields at fixed addresses. Inside, a routine fails
+; with C set and errno set. The cryptography and the sockets are the
+; library's (<crypto.h>, <net.h>: __fastcall__); the key log goes through
+; tls_keylog.c's __tls_keylog, which calls the program's tls_keylog.
+;
+;   signed int tls_connect(tls_t *t, signed int s, const char *host)
+;   signed int tls_send(tls_t *t, const void *data, unsigned int len)
+;   signed int tls_recv(tls_t *t, void *buf, unsigned int len)
+;   signed int tls_close(tls_t *t)
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _tls_connect, _tls_send, _tls_recv, _tls_close, ___tls_cr
+.extern _recv, _send, ___dma_copy_far, _far_malloc, _far_free, _errno, _memcpy
+.extern _chacha20, _poly1305_init, _poly1305_update, _poly1305_finish, _chacha20_poly1305_encrypt
+.extern _sha256_init, _sha256_update, _sha256_final, _sha256, _hmac_sha256, _hkdf_extract, _hkdf_expand
+.extern _x25519, _x25519_base, _crypto_random, ___tls_keylog
+
+ENOMEM = 2
+ECONNRESET = 22
+ENOTCONN = 17
+EPROTO = 26
+EBADMSG = 27
+
+CT_CCS = 20
+CT_ALERT = 21
+CT_HS = 22
+CT_APP = 23
+HS_SH = 2
+HS_EE = 8
+HS_CERT = 11
+HS_CV = 15
+HS_FIN = 20
+
+REC_MAX = 16384 + 256
+SEND_MAX = 256
+CTX = 101                   ; sizeof (sha256_ctx)
+
+; tls_t's fields (tls.h), in CUR
+T_S = 0
+T_STATE = 2
+T_ALERT = 3
+T_RENC = 4
+T_RKEY = 5
+T_RIV = 37
+T_WKEY = 49
+T_WIV = 81
+T_RSEQ = 93
+T_WSEQ = 97
+T_BUF = 101
+T_REC = 104
+T_RLEN = 108
+T_RPOS = 110
+T_SIZE = 112
+
+.segment "data"
+ZEROS:      .res 32
+HRR:        .byte $CF, $21, $AD, $74, $E5, $9A, $61, $11, $BE, $1D, $8C, $02, $1E, $65, $B8, $91
+            .byte $C2, $A2, $11, $16, $7A, $BB, $8C, $5E, $07, $9E, $09, $E2, $C8, $A8, $33, $9C
+CCS:        .byte CT_CCS, 3, 3, 0, 1, 1
+CLOSE:      .byte 1, 0
+TLS13:      .ascii "tls13 "
+L_DERIVED:   .byte 7
+    .ascii "derived"
+L_CHS:   .byte 12
+    .ascii "c hs traffic"
+L_SHS:   .byte 12
+    .ascii "s hs traffic"
+L_CAP:   .byte 12
+    .ascii "c ap traffic"
+L_SAP:   .byte 12
+    .ascii "s ap traffic"
+L_KEY:   .byte 3
+    .ascii "key"
+L_IV:   .byte 2
+    .ascii "iv"
+L_FIN:   .byte 8
+    .ascii "finished"
+K_CHS:   .ascii "CLIENT_HANDSHAKE_TRAFFIC_SECRET"
+    .byte 0
+K_SHS:   .ascii "SERVER_HANDSHAKE_TRAFFIC_SECRET"
+    .byte 0
+K_CAP:   .ascii "CLIENT_TRAFFIC_SECRET_0"
+    .byte 0
+K_SAP:   .ascii "SERVER_TRAFFIC_SECRET_0"
+    .byte 0
+; ClientHello's extensions after server_name (the key follows)
+EXT:
+    .byte $00, $2B, $00, $03, $02, $03, $04                    ; supported_versions: TLS 1.3
+    .byte $00, $0A, $00, $04, $00, $02, $00, $1D              ; supported_groups: x25519
+    .byte $00, $0D, $00, $14, $00, $12                        ; signature_algorithms (not checked)
+    .byte $04, $03, $08, $04, $04, $01, $05, $03, $08, $05, $05, $01, $08, $06, $06, $01, $08, $07
+    .byte $00, $33, $00, $26, $00, $24, $00, $1D, $00, $20    ; key_share: x25519, then the key
+EXT_END:
+
+.segment "bss"
+CUR:        .res T_SIZE     ; the caller's tls_t, while a call runs
+TPTR:       .res 2          ; the caller's pointer to it
+CHUNK:      .res 256
+SENDBUF:    .res 5 + SEND_MAX + 1 + 16
+H:          .res 5          ; a record's header
+N12:        .res 12         ; a record's nonce
+OTK:        .res 32         ; Poly1305's key; the lengths' block
+TAG:        .res 16
+TAG2:       .res 16
+B1:         .res 2          ; a byte fetched from the record (and the alert's second)
+LEN:        .res 2
+CT:         .res 2
+OFF:        .res 2
+NN:         .res 2
+TYPE:       .res 1
+RA_P:       .res 2          ; recv_all / send_all
+RA_N:       .res 2
+EL_INFO:    .res 3 + 6 + 12 + 1 + 32
+EL_OUT:     .res 2          ; expand_label's arguments
+EL_LEN:     .res 1
+EL_SEC:     .res 2
+EL_LAB:     .res 2
+EL_CTX:     .res 2
+EL_CL:      .res 1
+TK_KEY:     .res 2          ; traffic_keys'
+TK_IV:      .res 2
+TK_SEC:     .res 2
+TRANS:      .res CTX        ; the transcript's hash, running
+FINCTX:     .res CTX        ; it before the server's Finished
+TMPCTX:     .res CTX
+___tls_cr:  .res 32         ; the ClientHello's random
+PRIV:       .res 32
+PUB:        .res 32
+HSSEC:      .res 32         ; the handshake secret
+CHS:        .res 32         ; the handshake traffic secrets
+SHS:        .res 32
+TH:         .res 32         ; a transcript hash
+S1:         .res 32         ; temporaries: early / derived / master,
+S2:         .res 32         ;   shared, the application secrets
+S3:         .res 32
+FK:         .res 32         ; a finished key
+FMSG:       .res 36         ; the client's Finished message
+HDR:        .res 4          ; the handshake parser: a message's header,
+HPOS:       .res 1          ;   how much of it,
+HTYPE:      .res 1
+HLEFT:      .res 3          ;   the body still to come,
+KEEP:       .res 160        ;   ServerHello's or Finished's body,
+KEPT:       .res 2
+HSDONE:     .res 1
+II:         .res 2          ; a position in CHUNK
+KK:         .res 2
+HOSTP:      .res 2
+SPUB:       .res 2
+VERS:       .res 1
+P:          .res 2          ; a pointer through KEEP / SENDBUF
+PEND:       .res 2
+EXTP:       .res 2
+SAVE_ERR:   .res 1
+RET:        .res 2
+
+.segment "code"
+
+; ---- helpers -------------------------------------------------------------------
+
+; store the 16-bit constant c at $10 + off (an argument)
+.macro argk off, c
+    lda #<(c)
+    sta $10+(off)
+    lda #>(c)
+    sta $11+(off)
+.endmacro
+
+; store the 16-bit variable v at $10 + off
+.macro argv off, v
+    lda v
+    sta $10+(off)
+    lda v+1
+    sta $11+(off)
+.endmacro
+
+; fail with errno e (C set)
+.macro failwith e
+    lda #(e)
+    jmp __tl_fail
+.endmacro
+
+; jsr __tl_args, then .byte n and n times (.byte off, .word value): the
+; argument block's $10 + off = value (base-page stores: the relocated page),
+; and back after the data
+proc __tl_args
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pla                     ; (the return address - 1: the data's start - 1)
+    sta $0C
+    pla
+    sta $0D
+    ldy #1
+    lda ($0C),y
+    sta $0E
+@entry:
+    lda $0E
+    beq @back
+    iny
+    lda ($0C),y
+    tax
+    iny
+    lda ($0C),y
+    sta $10,x
+    iny
+    lda ($0C),y
+    sta $11,x
+    dec $0E
+    bra @entry
+@back:
+    tya                     ; the return address past the data
+    clc
+    adc $0C
+    tax
+    lda $0D
+    adc #0
+    pha
+    phx
+    rts
+endproc
+
+; jsr __tl_set, then .byte n and n times (.word variable, .word value): 16-bit
+; variables in memory set, and back after the data
+proc __tl_set
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pla
+    sta $0C
+    pla
+    sta $0D
+    ldy #1
+    lda ($0C),y
+    sta $0E
+@entry:
+    lda $0E
+    beq @back
+    iny
+    lda ($0C),y
+    sta $08
+    iny
+    lda ($0C),y
+    sta $09
+    iny
+    lda ($0C),y
+    sta $0A
+    iny
+    lda ($0C),y
+    phy
+    ldy #1
+    sta ($08),y
+    dey
+    lda $0A
+    sta ($08),y
+    ply
+    dec $0E
+    bra @entry
+@back:
+    tya
+    clc
+    adc $0C
+    tax
+    lda $0D
+    adc #0
+    pha
+    phx
+    rts
+endproc
+
+; errno = A; C set
+proc __tl_fail
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta _errno
+    lda #0
+    sta _errno+1
+    sec
+    rts
+endproc
+
+; CUR = *TPTR, and back
+proc __tl_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda TPTR
+    sta $08
+    lda TPTR+1
+    sta $09
+    ldy #T_SIZE-1
+@copy:
+    lda ($08),y
+    sta CUR,y
+    dey
+    bpl @copy
+    rts
+endproc
+
+proc __tl_out
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda TPTR
+    sta $08
+    lda TPTR+1
+    sta $09
+    ldy #T_SIZE-1
+@copy:
+    lda CUR,y
+    sta ($08),y
+    dey
+    bpl @copy
+    rts
+endproc
+
+; A/X = -1 (a public call's failure), after CUR is copied back
+proc __tl_ret_fail
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __tl_out
+    lda #$FF
+    tax
+    rts
+endproc
+
+; RA_N bytes from the socket to RA_P, all of them
+proc __tl_recv_all
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@more:
+    lda RA_N
+    ora RA_N+1
+    bne @recv
+    clc
+    rts
+@recv:
+    argv 0, CUR+T_S
+    argv 2, RA_P
+    argv 4, RA_N
+    argk 6, 0
+    jsr _recv
+    cpx #$80
+    bcc @got
+    sec                     ; (errno set by recv)
+    rts
+@got:
+    sta $08
+    stx $09
+    ora $09
+    bne @add
+    failwith ECONNRESET
+@add:
+    clc
+    lda RA_P
+    adc $08
+    sta RA_P
+    lda RA_P+1
+    adc $09
+    sta RA_P+1
+    sec
+    lda RA_N
+    sbc $08
+    sta RA_N
+    lda RA_N+1
+    sbc $09
+    sta RA_N+1
+    bra @more
+endproc
+
+; RA_N bytes at RA_P to the socket
+proc __tl_send_all
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@more:
+    lda RA_N
+    ora RA_N+1
+    bne @send
+    clc
+    rts
+@send:
+    argv 0, CUR+T_S
+    argv 2, RA_P
+    argv 4, RA_N
+    argk 6, 0
+    jsr _send
+    cpx #$80
+    bcs @error
+    sta $08
+    stx $09
+    ora $09
+    bne @add
+@error:
+    sec                     ; (errno set by send)
+    rts
+@add:
+    clc
+    lda RA_P
+    adc $08
+    sta RA_P
+    lda RA_P+1
+    adc $09
+    sta RA_P+1
+    sec
+    lda RA_N
+    sbc $08
+    sta RA_N
+    lda RA_N+1
+    sbc $09
+    sta RA_N+1
+    bra @more
+endproc
+
+; DMA: NN bytes from the record buffer at OFF to CHUNK (C clear), or from
+; CHUNK to it (C set)
+proc __tl_dma
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    php
+    clc                     ; the far address: rec + OFF
+    lda CUR+T_REC
+    adc OFF
+    sta $08
+    lda CUR+T_REC+1
+    adc OFF+1
+    sta $09
+    lda CUR+T_REC+2
+    adc #0
+    sta $0A
+    lda #0
+    sta $0B
+    plp
+    bcs @out
+    argk 0, CHUNK           ; in: dst CHUNK, src far
+    lda #0
+    sta $12
+    sta $13
+    lda $08
+    sta $14
+    lda $09
+    sta $15
+    lda $0A
+    sta $16
+    lda $0B
+    sta $17
+    bra @len
+@out:
+    lda $08                 ; out: dst far, src CHUNK
+    sta $10
+    lda $09
+    sta $11
+    lda $0A
+    sta $12
+    lda $0B
+    sta $13
+    argk 4, CHUNK
+    lda #0
+    sta $16
+    sta $17
+@len:
+    argv 8, NN
+    jmp ___dma_copy_far
+endproc
+
+; HKDF-Expand-Label (RFC 8446 7.1): EL_OUT (EL_LEN bytes) from the secret
+; EL_SEC, the label EL_LAB (a length byte, then ASCII) and the context
+; EL_CTX (EL_CL bytes)
+proc __tl_expand
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta EL_INFO
+    lda EL_LEN
+    sta EL_INFO+1
+    lda EL_LAB
+    sta $08
+    lda EL_LAB+1
+    sta $09
+    ldy #0
+    lda ($08),y
+    pha
+    clc
+    adc #6
+    sta EL_INFO+2
+    ldx #0
+@tls13:
+    lda TLS13,x
+    sta EL_INFO+3,x
+    inx
+    cpx #6
+    bne @tls13
+    pla                     ; the label
+    tax
+    ldy #1
+@label:
+    cpx #0
+    beq @label_done
+    lda ($08),y
+    sta EL_INFO+8,y
+    iny
+    dex
+    bra @label
+@label_done:
+    tya                     ; k = 9 + n: the context's length, then the context
+    clc
+    adc #8
+    tax
+    lda EL_CL
+    sta EL_INFO,x
+    inx
+    lda EL_CTX
+    sta $08
+    lda EL_CTX+1
+    sta $09
+    ldy #0
+@ctx:
+    cpy EL_CL
+    beq @ctx_done
+    lda ($08),y
+    sta EL_INFO,x
+    inx
+    iny
+    bra @ctx
+@ctx_done:
+    stx $18                 ; hkdf_expand(out, len, secret, info, k)
+    lda #0
+    sta $19
+    argv 0, EL_OUT
+    lda EL_LEN
+    sta $12
+    lda #0
+    sta $13
+    argv 4, EL_SEC
+    argk 6, EL_INFO
+    jsr _hkdf_expand
+    clc
+    rts
+endproc
+
+; expand_label with no context: EL_CTX = ZEROS, EL_CL = 0
+proc __tl_expand0
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<ZEROS
+    sta EL_CTX
+    lda #>ZEROS
+    sta EL_CTX+1
+    lda #0
+    sta EL_CL
+    jmp __tl_expand
+endproc
+
+; a direction's key (TK_KEY, 32 bytes) and IV (TK_IV, 12) from the secret TK_SEC
+proc __tl_traffic
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda TK_KEY
+    sta EL_OUT
+    lda TK_KEY+1
+    sta EL_OUT+1
+    lda #32
+    sta EL_LEN
+    lda TK_SEC
+    sta EL_SEC
+    lda TK_SEC+1
+    sta EL_SEC+1
+    lda #<L_KEY
+    sta EL_LAB
+    lda #>L_KEY
+    sta EL_LAB+1
+    jsr __tl_expand0
+    lda TK_IV
+    sta EL_OUT
+    lda TK_IV+1
+    sta EL_OUT+1
+    lda #12
+    sta EL_LEN
+    lda #<L_IV
+    sta EL_LAB
+    lda #>L_IV
+    sta EL_LAB+1
+    jmp __tl_expand0
+endproc
+
+; the key log: A/X the label, Y... no: $0C/$0D the label, $0E/$0F the secret
+proc __tl_keylog
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $0C
+    sta $10
+    lda $0D
+    sta $11
+    lda $0E
+    sta $12
+    lda $0F
+    sta $13
+    jmp ___tls_keylog
+endproc
+
+; N12 = the IV at X/Y... no: (fixed) from the read side (C clear) or the write side
+; (C set): the IV xored with the sequence number (big-endian, at the right)
+proc __tl_nonce
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    bcs @write
+    ldx #11
+@riv:
+    lda CUR+T_RIV,x
+    sta N12,x
+    dex
+    bpl @riv
+    ldx #T_RSEQ
+    bra @seq
+@write:
+    ldx #11
+@wiv:
+    lda CUR+T_WIV,x
+    sta N12,x
+    dex
+    bpl @wiv
+    ldx #T_WSEQ
+@seq:
+    lda CUR+3,x
+    eor N12+8
+    sta N12+8
+    lda CUR+2,x
+    eor N12+9
+    sta N12+9
+    lda CUR+1,x
+    eor N12+10
+    sta N12+10
+    lda CUR,x
+    eor N12+11
+    sta N12+11
+    rts
+endproc
+
+; ---- records -------------------------------------------------------------------
+
+; NN = min(256, LEN - OFF), Z set when it is 0 (OFF reached LEN)
+proc __tl_piece
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sec
+    lda LEN
+    sbc OFF
+    sta NN
+    lda LEN+1
+    sbc OFF+1
+    sta NN+1
+    beq @low                ; under 256: as it is
+    lda #0                  ; else 256
+    sta NN
+    lda #1
+    sta NN+1
+    rts
+@low:
+    lda NN
+    rts
+endproc
+
+; OFF += NN
+proc __tl_advance
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    lda OFF
+    adc NN
+    sta OFF
+    lda OFF+1
+    adc NN+1
+    sta OFF+1
+    rts
+endproc
+
+; poly1305_update(A/X, NN)
+proc __tl_poly
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $10
+    stx $11
+    argv 2, NN
+    jmp _poly1305_update
+endproc
+
+; chacha20(CHUNK, CHUNK, NN, key A/X, N12, counter $1A..$1D)
+proc __tl_chacha
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $16
+    stx $17
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word CHUNK
+    .byte 2
+    .word CHUNK
+    argv 4, NN
+    argk 8, N12
+    jmp _chacha20
+endproc
+
+; the next record into the far buffer: A its content type (the inner one
+; when encrypted), CUR's rlen its plaintext's length; C set: failed
+proc __tl_read
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<H
+    sta RA_P
+    lda #>H
+    sta RA_P+1
+    lda #5
+    sta RA_N
+    lda #0
+    sta RA_N+1
+    jsr __tl_recv_all
+    bcc @header
+    rts
+@header:
+    lda H+4
+    sta LEN
+    lda H+3
+    sta LEN+1
+    cmp #>(REC_MAX+1)       ; over REC_MAX: refused
+    bcc @size_ok
+    bne @bad
+    lda LEN
+    cmp #<(REC_MAX+1)
+    bcc @size_ok
+@bad:
+    failwith EPROTO
+@size_ok:
+    lda #0
+    sta OFF
+    sta OFF+1
+    lda CUR+T_RENC
+    beq @plain
+    lda H
+    cmp #CT_APP
+    beq @encrypted
+@plain:                     ; ServerHello, change_cipher_spec, an early alert
+    jsr __tl_piece
+    beq @plain_done
+    jsr __tl_recv_chunk
+    bcs @ret
+    sec
+    jsr __tl_dma
+    jsr __tl_advance
+    bra @plain
+@plain_done:
+    lda LEN
+    sta CUR+T_RLEN
+    lda LEN+1
+    sta CUR+T_RLEN+1
+    lda H
+    clc
+@ret:
+    rts
+@encrypted:
+    lda LEN+1               ; 17 at least
+    bne @long_enough
+    lda LEN
+    cmp #17
+    bcs @long_enough
+    jmp @bad
+@long_enough:
+    sec
+    lda LEN
+    sbc #16
+    sta CT
+    lda LEN+1
+    sbc #0
+    sta CT+1
+    clc
+    jsr __tl_nonce
+    ldx #31                 ; Poly1305's key: block 0's keystream
+    lda #0
+@otk:
+    sta OTK,x
+    dex
+    bpl @otk
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word OTK
+    .byte 2
+    .word OTK
+    .byte 4
+    .word 32
+    .byte 6
+    .word CUR+T_RKEY
+    .byte 8
+    .word N12
+    lda #0
+    sta $1A
+    sta $1B
+    sta $1C
+    sta $1D
+    jsr _chacha20
+    argk 0, OTK
+    jsr _poly1305_init
+    lda #5                  ; the additional data: the record's header, padded
+    sta NN
+    lda #0
+    sta NN+1
+    lda #<H
+    ldx #>H
+    jsr __tl_poly
+    lda #11
+    sta NN
+    lda #<ZEROS
+    ldx #>ZEROS
+    jsr __tl_poly
+    lda CT                  ; the ciphertext: in, into the MAC, to the far buffer
+    sta LEN
+    lda CT+1
+    sta LEN+1
+@cipher:
+    jsr __tl_piece
+    beq @cipher_done
+    jsr __tl_recv_chunk
+    bcs @ret
+    lda #<CHUNK
+    ldx #>CHUNK
+    jsr __tl_poly
+    sec
+    jsr __tl_dma
+    jsr __tl_advance
+    bra @cipher
+@cipher_done:
+    lda CT                  ; its padding
+    and #15
+    beq @lengths
+    eor #15
+    clc
+    adc #1
+    sta NN
+    lda #0
+    sta NN+1
+    lda #<ZEROS
+    ldx #>ZEROS
+    jsr __tl_poly
+@lengths:
+    ldx #15
+    lda #0
+@zero:
+    sta OTK,x
+    dex
+    bpl @zero
+    lda #5
+    sta OTK
+    lda CT
+    sta OTK+8
+    lda CT+1
+    sta OTK+9
+    lda #16
+    sta NN
+    lda #<OTK
+    ldx #>OTK
+    jsr __tl_poly
+    argk 0, TAG
+    jsr _poly1305_finish
+    lda #<TAG2
+    sta RA_P
+    lda #>TAG2
+    sta RA_P+1
+    lda #16
+    sta RA_N
+    lda #0
+    sta RA_N+1
+    jsr __tl_recv_all
+    bcs @ret2
+    ldx #15                 ; the tags compared (all of them)
+    lda #0
+@cmp:
+    pha
+    lda TAG,x
+    eor TAG2,x
+    sta B1
+    pla
+    ora B1
+    dex
+    bpl @cmp
+    cmp #0
+    beq @authentic
+    failwith EBADMSG
+@ret2:
+    rts
+@authentic:
+    lda #0                  ; decrypted in place: from block 1
+    sta OFF
+    sta OFF+1
+@plain_text:
+    jsr __tl_piece
+    beq @decrypted
+    clc
+    jsr __tl_dma
+    lda OFF                 ; the counter: 1 + OFF / 64 (up to 261)
+    sta $1A
+    lda OFF+1
+    sta $1B
+    ldx #6
+@shift:
+    lsr $1B
+    ror $1A
+    dex
+    bne @shift
+    inc $1A
+    bne @counter
+    inc $1B
+@counter:
+    lda #0
+    sta $1C
+    sta $1D
+    lda #<(CUR+T_RKEY)
+    ldx #>(CUR+T_RKEY)
+    jsr __tl_chacha
+    sec
+    jsr __tl_dma
+    jsr __tl_advance
+    bra @plain_text
+@decrypted:
+    inc CUR+T_RSEQ          ; the sequence number
+    bne @scan
+    inc CUR+T_RSEQ+1
+    bne @scan
+    inc CUR+T_RSEQ+2
+    bne @scan
+    inc CUR+T_RSEQ+3
+@scan:                      ; the content type: the last byte not 0
+    lda CT
+    ora CT+1
+    beq @no_type
+    lda CT
+    bne @dec
+    dec CT+1
+@dec:
+    dec CT
+    lda CT
+    sta OFF
+    lda CT+1
+    sta OFF+1
+    lda #1
+    sta NN
+    lda #0
+    sta NN+1
+    clc
+    jsr __tl_dma            ; (into CHUNK's first byte)
+    lda CHUNK
+    beq @scan
+    lda CT
+    sta CUR+T_RLEN
+    lda CT+1
+    sta CUR+T_RLEN+1
+    lda CHUNK
+    clc
+    rts
+@no_type:
+    failwith EPROTO
+endproc
+
+; NN bytes from the socket into CHUNK
+proc __tl_recv_chunk
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<CHUNK
+    sta RA_P
+    lda #>CHUNK
+    sta RA_P+1
+    lda NN
+    sta RA_N
+    lda NN+1
+    sta RA_N+1
+    jmp __tl_recv_all
+endproc
+
+; a record of type TYPE with NN bytes from RA_P (at most SEND_MAX), encrypted and sent
+proc __tl_write
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    argk 0, SENDBUF+5       ; the data after the header
+    argv 2, RA_P
+    argv 4, NN
+    jsr _memcpy
+    lda #<(SENDBUF+5)       ; the type after it
+    clc
+    adc NN
+    sta $08
+    lda #>(SENDBUF+5)
+    adc NN+1
+    sta $09
+    ldy #0
+    lda TYPE
+    sta ($08),y
+    inc NN                  ; n = len + 1 (at most SEND_MAX + 1)
+    bne @n
+    inc NN+1
+@n:
+    lda #CT_APP
+    sta SENDBUF
+    lda #3
+    sta SENDBUF+1
+    sta SENDBUF+2
+    clc
+    lda NN
+    adc #16
+    sta SENDBUF+4
+    lda NN+1
+    adc #0
+    sta SENDBUF+3
+    sec
+    jsr __tl_nonce
+    ; chacha20_poly1305_encrypt(ct, tag, pt, n, aad, 5, key, nonce)
+    argk 0, SENDBUF+5
+    clc                     ; the tag after the ciphertext
+    lda #<(SENDBUF+5)
+    adc NN
+    sta $12
+    lda #>(SENDBUF+5)
+    adc NN+1
+    sta $13
+    argk 4, SENDBUF+5
+    argv 6, NN
+    jsr __tl_args
+    .byte 4
+    .byte 8
+    .word SENDBUF
+    .byte 10
+    .word 5
+    .byte 12
+    .word CUR+T_WKEY
+    .byte 14
+    .word N12
+    jsr _chacha20_poly1305_encrypt
+    inc CUR+T_WSEQ
+    bne @seq
+    inc CUR+T_WSEQ+1
+    bne @seq
+    inc CUR+T_WSEQ+2
+    bne @seq
+    inc CUR+T_WSEQ+3
+@seq:
+    lda #<SENDBUF
+    sta RA_P
+    lda #>SENDBUF
+    sta RA_P+1
+    clc                     ; 5 + n + 16
+    lda NN
+    adc #21
+    sta RA_N
+    lda NN+1
+    adc #0
+    sta RA_N+1
+    jmp __tl_send_all
+endproc
+
+; ---- the handshake -------------------------------------------------------------
+
+; *P++ = A
+proc __tl_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy P
+    sty $08
+    ldy P+1
+    sty $09
+    ldy #0
+    sta ($08),y
+    inc P
+    bne @out
+    inc P+1
+@out:
+    rts
+endproc
+
+; NN bytes from RA_P to P; P += NN
+proc __tl_putn
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    argv 0, P
+    argv 2, RA_P
+    argv 4, NN
+    jsr _memcpy
+    clc
+    lda P
+    adc NN
+    sta P
+    lda P+1
+    adc NN+1
+    sta P+1
+    rts
+endproc
+
+; the transcript hash so far into TH (TRANS left running)
+proc __tl_th
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word TRANS
+    .byte 4
+    .word CTX
+    jsr _memcpy
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word TH
+    jmp _sha256_final
+endproc
+
+; the ClientHello (host HOSTP), into the transcript and sent
+proc __tl_hello
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<(SENDBUF+9)
+    sta P
+    lda #>(SENDBUF+9)
+    sta P+1
+    lda #3                  ; legacy_version
+    jsr __tl_put
+    lda #3
+    jsr __tl_put
+    lda #<___tls_cr         ; random
+    sta RA_P
+    lda #>___tls_cr
+    sta RA_P+1
+    lda #32
+    sta NN
+    lda #0
+    sta NN+1
+    jsr __tl_putn
+    lda #32                 ; a session id (middlebox compatibility mode)
+    jsr __tl_put
+    argv 0, P
+    argk 2, 32
+    jsr _crypto_random
+    clc
+    lda P
+    adc #32
+    sta P
+    bcc @suite
+    inc P+1
+@suite:
+    lda #0
+    jsr __tl_put
+    lda #2
+    jsr __tl_put
+    lda #$13                ; TLS_CHACHA20_POLY1305_SHA256
+    jsr __tl_put
+    lda #$03
+    jsr __tl_put
+    lda #1                  ; no compression
+    jsr __tl_put
+    lda #0
+    jsr __tl_put
+    lda P                   ; the extensions' length (below)
+    sta EXTP
+    lda P+1
+    sta EXTP+1
+    jsr __tl_put
+    jsr __tl_put
+    lda HOSTP               ; the host's length (200 at most)
+    sta $08
+    lda HOSTP+1
+    sta $09
+    ldy #0
+@len:
+    lda ($08),y
+    beq @len_done
+    iny
+    cpy #200
+    bne @len
+@len_done:
+    sty KK                  ; hl
+    lda #0                  ; server_name
+    jsr __tl_put
+    lda #0
+    jsr __tl_put
+    lda #0
+    jsr __tl_put
+    lda KK
+    clc
+    adc #5
+    jsr __tl_put
+    lda #0
+    jsr __tl_put
+    lda KK
+    clc
+    adc #3
+    jsr __tl_put
+    lda #0                  ; host_name
+    jsr __tl_put
+    lda #0
+    jsr __tl_put
+    lda KK
+    jsr __tl_put
+    lda #0
+    sta KK+1
+@host:                      ; the host in ASCII lower case
+    lda KK+1
+    cmp KK
+    beq @host_done
+    lda HOSTP
+    sta $08
+    lda HOSTP+1
+    sta $09
+    ldy KK+1
+    lda ($08),y
+    cmp #$C1                ; PETSCII capitals
+    bcc @not_shifted
+    cmp #$DB
+    bcs @put_host
+    sec
+    sbc #$60
+    bra @put_host
+@not_shifted:
+    cmp #$41                ; PETSCII lower case (ASCII capitals)
+    bcc @put_host
+    cmp #$5B
+    bcs @put_host
+    clc
+    adc #$20
+@put_host:
+    jsr __tl_put
+    inc KK+1
+    bra @host
+@host_done:
+    lda #<EXT               ; the other extensions, then the key
+    sta RA_P
+    lda #>EXT
+    sta RA_P+1
+    lda #EXT_END - EXT
+    sta NN
+    lda #0
+    sta NN+1
+    jsr __tl_putn
+    lda #<PUB
+    sta RA_P
+    lda #>PUB
+    sta RA_P+1
+    lda #32
+    sta NN
+    jsr __tl_putn
+    lda EXTP                ; the extensions' length: P - EXTP - 2
+    sta $08
+    lda EXTP+1
+    sta $09
+    sec
+    lda P
+    sbc EXTP
+    tax
+    lda P+1
+    sbc EXTP+1
+    pha
+    txa
+    sec
+    sbc #2
+    tax
+    pla
+    sbc #0
+    ldy #0
+    sta ($08),y
+    txa
+    iny
+    sta ($08),y
+    sec                     ; n = P - (SENDBUF + 9)
+    lda P
+    sbc #<(SENDBUF+9)
+    sta NN
+    lda P+1
+    sbc #>(SENDBUF+9)
+    sta NN+1
+    lda #1                  ; client_hello
+    sta SENDBUF+5
+    lda #0
+    sta SENDBUF+6
+    lda NN+1
+    sta SENDBUF+7
+    lda NN
+    sta SENDBUF+8
+    clc                     ; n + 4: the message, into the transcript
+    lda NN
+    adc #4
+    sta NN
+    bcc @n4
+    inc NN+1
+@n4:
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word TRANS
+    .byte 2
+    .word SENDBUF+5
+    argv 4, NN
+    jsr _sha256_update
+    lda #CT_HS              ; the record
+    sta SENDBUF
+    lda #3
+    sta SENDBUF+1
+    lda #1
+    sta SENDBUF+2
+    lda NN+1
+    sta SENDBUF+3
+    lda NN
+    sta SENDBUF+4
+    lda #<SENDBUF
+    sta RA_P
+    lda #>SENDBUF
+    sta RA_P+1
+    clc
+    lda NN
+    adc #5
+    sta RA_N
+    lda NN+1
+    adc #0
+    sta RA_N+1
+    jmp __tl_send_all
+endproc
+
+; EL_OUT, 32 bytes, from EL_SEC with the label A/X and TH as the context
+proc __tl_derive
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta EL_LAB
+    stx EL_LAB+1
+    lda #32
+    sta EL_LEN
+    lda #<TH
+    sta EL_CTX
+    lda #>TH
+    sta EL_CTX+1
+    lda #32
+    sta EL_CL
+    jmp __tl_expand
+endproc
+
+; S1 = Derive-Secret(EL_SEC, "derived", "") (its context SHA-256 of "")
+proc __tl_derived
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word S1
+    .byte 2
+    .word ZEROS
+    .byte 4
+    .word 0
+    jsr _sha256
+    lda #<S1
+    sta EL_OUT
+    lda #>S1
+    sta EL_OUT+1
+    lda #32
+    sta EL_LEN
+    lda #<S1
+    sta EL_CTX
+    lda #>S1
+    sta EL_CTX+1
+    lda #32
+    sta EL_CL
+    lda #<L_DERIVED
+    sta EL_LAB
+    lda #>L_DERIVED
+    sta EL_LAB+1
+    jmp __tl_expand
+endproc
+
+; ServerHello's body (KEEP, KEPT bytes): TLS 1.3, our suite, the server's
+; key; the handshake keys
+proc __tl_server_hello
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda KEPT+1
+    bne @bad
+    lda KEPT
+    cmp #38
+    bcc @bad
+    cmp #160
+    bcs @bad
+    ldx #31                 ; a HelloRetryRequest: not handled
+    lda #0
+@hrr:
+    pha
+    lda KEEP+2,x
+    eor HRR,x
+    sta B1
+    pla
+    ora B1
+    dex
+    bpl @hrr
+    cmp #0
+    beq @bad
+    ldx #34                 ; the session id echoed
+    lda KEEP,x
+    clc
+    adc #35
+    tax                     ; X: the suite
+    clc
+    adc #5
+    bcs @bad
+    cmp KEPT
+    beq @suite_ok
+    bcs @bad
+@suite_ok:
+    lda KEEP,x
+    cmp #$13
+    bne @bad
+    lda KEEP+1,x
+    cmp #$03
+    bne @bad
+    lda KEEP+3,x            ; the extensions: their length's high byte 0
+    bne @bad
+    lda KEEP+4,x
+    sta B1
+    txa
+    clc
+    adc #5
+    sta P                   ; P: the first extension
+    clc
+    adc B1
+    bcs @bad
+    sta PEND
+    cmp KEPT
+    beq @exts
+    bcs @bad
+@exts:
+    lda #0
+    sta VERS
+    sta SPUB+1
+@ext:
+    lda P                   ; P + 4 <= PEND
+    clc
+    adc #4
+    bcs @bad
+    cmp PEND
+    beq @ext_in
+    bcs @exts_done
+@ext_in:
+    ldx P
+    lda KEEP+2,x            ; its length's high byte 0
+    bne @bad
+    lda KEEP+3,x
+    sta B1
+    txa
+    clc
+    adc #4
+    sta P                   ; P: its data
+    clc
+    adc B1
+    bcs @bad
+    cmp PEND
+    beq @len_ok
+    bcs @bad
+@len_ok:
+    sta B1+1                ; (the next extension)
+    lda KEEP,x
+    bne @next
+    lda KEEP+1,x
+    cmp #$2B                ; supported_versions: 03 04
+    bne @key_share
+    lda KEEP+3,x
+    cmp #2
+    bne @next
+    ldy P
+    lda KEEP,y
+    cmp #3
+    bne @next
+    lda KEEP+1,y
+    cmp #4
+    bne @next
+    lda #1
+    sta VERS
+    bra @next
+@bad:
+    failwith EPROTO
+@key_share:
+    cmp #$33                ; key_share: x25519, 32 bytes
+    bne @next
+    lda KEEP+3,x
+    cmp #36
+    bne @next
+    ldy P
+    lda KEEP,y
+    bne @next
+    lda KEEP+1,y
+    cmp #$1D
+    bne @next
+    lda KEEP+2,y
+    bne @next
+    lda KEEP+3,y
+    cmp #32
+    bne @next
+    tya
+    clc
+    adc #<(KEEP+4)
+    sta SPUB
+    lda #>(KEEP+4)
+    adc #0
+    sta SPUB+1
+@next:
+    lda B1+1
+    sta P
+    jmp @ext
+@exts_done:
+    lda VERS
+    beq @bad
+    lda SPUB+1
+    beq @bad
+    ; the shared secret (S2), the handshake secret, its traffic secrets
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word S2
+    .byte 2
+    .word PRIV
+    argv 4, SPUB
+    jsr _x25519
+    ldx #31
+    lda #0
+@priv:
+    sta PRIV,x
+    dex
+    bpl @priv
+    jsr __tl_th
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word S3
+    .byte 2
+    .word ZEROS
+    .byte 4
+    .word 32
+    .byte 6
+    .word ZEROS
+    .byte 8
+    .word 32
+    jsr _hkdf_extract
+    lda #<S3
+    sta EL_SEC
+    lda #>S3
+    sta EL_SEC+1
+    jsr __tl_derived
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word HSSEC
+    .byte 2
+    .word S1
+    .byte 4
+    .word 32
+    .byte 6
+    .word S2
+    .byte 8
+    .word 32
+    jsr _hkdf_extract
+    jsr __tl_set
+    .byte 2
+    .word EL_SEC, HSSEC
+    .word EL_OUT, CHS
+    lda #<L_CHS
+    ldx #>L_CHS
+    jsr __tl_derive
+    lda #<SHS
+    sta EL_OUT
+    lda #>SHS
+    sta EL_OUT+1
+    lda #<L_SHS
+    ldx #>L_SHS
+    jsr __tl_derive
+    lda #<K_CHS
+    sta $0C
+    lda #>K_CHS
+    sta $0D
+    lda #<CHS
+    sta $0E
+    lda #>CHS
+    sta $0F
+    jsr __tl_keylog
+    lda #<K_SHS
+    sta $0C
+    lda #>K_SHS
+    sta $0D
+    lda #<SHS
+    sta $0E
+    lda #>SHS
+    sta $0F
+    jsr __tl_keylog
+    jsr __tl_set
+    .byte 3
+    .word TK_KEY, (CUR+T_RKEY)
+    .word TK_IV, (CUR+T_RIV)
+    .word TK_SEC, SHS
+    jsr __tl_traffic
+    jsr __tl_zero_rseq
+    lda #1
+    sta CUR+T_RENC
+    clc
+    rts
+endproc
+
+proc __tl_zero_rseq
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta CUR+T_RSEQ
+    sta CUR+T_RSEQ+1
+    sta CUR+T_RSEQ+2
+    sta CUR+T_RSEQ+3
+    rts
+endproc
+
+proc __tl_zero_wseq
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta CUR+T_WSEQ
+    sta CUR+T_WSEQ+1
+    sta CUR+T_WSEQ+2
+    sta CUR+T_WSEQ+3
+    rts
+endproc
+
+; FK = HKDF-Expand-Label(A/X, "finished", "", 32)
+proc __tl_fkey
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta EL_SEC
+    stx EL_SEC+1
+    lda #<FK
+    sta EL_OUT
+    lda #>FK
+    sta EL_OUT+1
+    lda #32
+    sta EL_LEN
+    lda #<L_FIN
+    sta EL_LAB
+    lda #>L_FIN
+    sta EL_LAB+1
+    jmp __tl_expand0
+endproc
+
+; hmac_sha256(A/X, FK, 32, TH, 32)
+proc __tl_hmac
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $10
+    stx $11
+    jsr __tl_args
+    .byte 4
+    .byte 2
+    .word FK
+    .byte 4
+    .word 32
+    .byte 6
+    .word TH
+    .byte 8
+    .word 32
+    jmp _hmac_sha256
+endproc
+
+; the server's Finished (KEEP) checked; the client's sent; the application keys
+proc __tl_finished
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda KEPT+1
+    bne @bad
+    lda KEPT
+    cmp #32
+    bne @bad
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word FINCTX
+    .byte 4
+    .word CTX
+    jsr _memcpy
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word TMPCTX
+    .byte 2
+    .word TH
+    jsr _sha256_final
+    lda #<SHS
+    ldx #>SHS
+    jsr __tl_fkey
+    lda #<S3
+    ldx #>S3
+    jsr __tl_hmac
+    ldx #31                 ; compared (all of it)
+    lda #0
+@cmp:
+    pha
+    lda S3,x
+    eor KEEP,x
+    sta B1
+    pla
+    ora B1
+    dex
+    bpl @cmp
+    cmp #0
+    beq @verified
+@bad:
+    failwith EPROTO
+@verified:
+    jsr __tl_th             ; the transcript up to the server's Finished
+    lda #<HSSEC             ; master secret: HKDF-Extract(derived, 0)
+    sta EL_SEC
+    lda #>HSSEC
+    sta EL_SEC+1
+    jsr __tl_derived
+    jsr __tl_args
+    .byte 5
+    .byte 0
+    .word S2
+    .byte 2
+    .word S1
+    .byte 4
+    .word 32
+    .byte 6
+    .word ZEROS
+    .byte 8
+    .word 32
+    jsr _hkdf_extract
+    jsr __tl_set
+    .byte 2
+    .word EL_SEC, S2
+    .word EL_OUT, S1
+    lda #<L_CAP
+    ldx #>L_CAP
+    jsr __tl_derive
+    lda #<S3                ; S3: the server's
+    sta EL_OUT
+    lda #>S3
+    sta EL_OUT+1
+    lda #<L_SAP
+    ldx #>L_SAP
+    jsr __tl_derive
+    lda #<K_CAP
+    sta $0C
+    lda #>K_CAP
+    sta $0D
+    lda #<S1
+    sta $0E
+    lda #>S1
+    sta $0F
+    jsr __tl_keylog
+    lda #<K_SAP
+    sta $0C
+    lda #>K_SAP
+    sta $0D
+    lda #<S3
+    sta $0E
+    lda #>S3
+    sta $0F
+    jsr __tl_keylog
+    lda #<CHS               ; the client's Finished: HMAC(its finished key, TH)
+    ldx #>CHS
+    jsr __tl_fkey
+    lda #HS_FIN
+    sta FMSG
+    lda #0
+    sta FMSG+1
+    sta FMSG+2
+    lda #32
+    sta FMSG+3
+    lda #<(FMSG+4)
+    ldx #>(FMSG+4)
+    jsr __tl_hmac
+    lda #<CCS               ; (compatibility mode)
+    sta RA_P
+    lda #>CCS
+    sta RA_P+1
+    lda #6
+    sta RA_N
+    lda #0
+    sta RA_N+1
+    jsr __tl_send_all
+    bcs @ret
+    jsr __tl_set
+    .byte 3
+    .word TK_KEY, (CUR+T_WKEY)
+    .word TK_IV, (CUR+T_WIV)
+    .word TK_SEC, CHS
+    jsr __tl_traffic
+    jsr __tl_zero_wseq
+    lda #CT_HS
+    sta TYPE
+    lda #<FMSG
+    sta RA_P
+    lda #>FMSG
+    sta RA_P+1
+    lda #36
+    sta NN
+    lda #0
+    sta NN+1
+    jsr __tl_write
+    bcs @ret
+    lda #<S1                ; then the application keys
+    sta TK_SEC
+    lda #>S1
+    sta TK_SEC+1
+    jsr __tl_traffic        ; (TK_KEY / TK_IV: the write side still)
+    jsr __tl_zero_wseq
+    jsr __tl_set
+    .byte 3
+    .word TK_KEY, (CUR+T_RKEY)
+    .word TK_IV, (CUR+T_RIV)
+    .word TK_SEC, S3
+    jsr __tl_traffic
+    jsr __tl_zero_rseq
+    ldx #31                 ; the secrets cleared
+    lda #0
+@clear:
+    sta HSSEC,x
+    sta CHS,x
+    sta SHS,x
+    sta S1,x
+    sta S2,x
+    sta S3,x
+    dex
+    bpl @clear
+    lda #1
+    sta HSDONE
+    clc
+@ret:
+    rts
+endproc
+
+; a handshake message complete (HTYPE, KEEP)
+proc __tl_message
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda HTYPE
+    cmp #HS_SH
+    bne @not_sh
+    lda CUR+T_RENC
+    bne @bad
+    jmp __tl_server_hello
+@not_sh:
+    cmp #HS_FIN
+    bne @not_fin
+    jmp __tl_finished
+@not_fin:
+    cmp #HS_EE              ; EncryptedExtensions, Certificate, CertificateVerify:
+    beq @skip               ; (not checked)
+    cmp #HS_CERT
+    beq @skip
+    cmp #HS_CV
+    bne @bad
+@skip:
+    lda CUR+T_RENC
+    beq @bad
+    clc
+    rts
+@bad:
+    failwith EPROTO
+endproc
+
+; __tl_message with NN kept (the client's Finished goes out through __tl_write)
+proc __tl_msg_saved
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda NN
+    pha
+    lda NN+1
+    pha
+    jsr __tl_message
+    pla                     ; (PLA keeps C)
+    sta NN+1
+    pla
+    sta NN
+    rts
+endproc
+
+; the handshake bytes of the record in the far buffer, through the parser
+proc __tl_feed
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CUR+T_RLEN
+    sta LEN
+    lda CUR+T_RLEN+1
+    sta LEN+1
+    lda #0
+    sta OFF
+    sta OFF+1
+@chunk:
+    lda HSDONE
+    bne @done
+    jsr __tl_piece
+    bne @have
+@done:
+    clc
+    rts
+@have:
+    clc
+    jsr __tl_dma            ; CHUNK = the record's next piece
+    lda #0
+    sta II
+    sta II+1
+@byte:
+    lda II+1                ; II < NN
+    cmp NN+1
+    bcc @in
+    bne @next_chunk
+    lda II
+    cmp NN
+    bcc @in
+@next_chunk:
+    jsr __tl_advance
+    jmp @chunk
+@in:
+    lda HPOS
+    cmp #4
+    bcc @header
+    jmp @body
+@header:                    ; a message's header
+    ldx II
+    lda CHUNK,x
+    sta B1
+    lda HPOS
+    bne @not_first
+    lda B1
+    cmp #HS_FIN
+    bne @not_first
+    jsr __tl_args
+    .byte 3
+    .byte 0
+    .word FINCTX
+    .byte 2
+    .word TRANS
+    .byte 4
+    .word CTX
+    jsr _memcpy
+@not_first:
+    ldx HPOS
+    lda B1
+    sta HDR,x
+    inc HPOS
+    lda #1
+    sta KK
+    lda #0
+    sta KK+1
+    jsr __tl_hash
+    inc II
+    bne @ii
+    inc II+1
+@ii:
+    lda HPOS
+    cmp #4
+    bne @byte
+    lda HDR                 ; the header complete: its type and length
+    sta HTYPE
+    lda HDR+3
+    sta HLEFT
+    lda HDR+2
+    sta HLEFT+1
+    lda HDR+1
+    sta HLEFT+2
+    lda #0
+    sta KEPT
+    sta KEPT+1
+    lda HLEFT
+    ora HLEFT+1
+    ora HLEFT+2
+    bne @byte
+    sta HPOS                ; (an empty message)
+    jsr __tl_msg_saved
+    bcs @ret
+    jmp @byte
+@ret:
+    rts
+@body:
+    sec                     ; KK = min(NN - II, HLEFT)
+    lda NN
+    sbc II
+    sta KK
+    lda NN+1
+    sbc II+1
+    sta KK+1
+    lda HLEFT+2
+    bne @k_ok
+    lda HLEFT+1
+    cmp KK+1
+    bcc @k_left
+    bne @k_ok
+    lda HLEFT
+    cmp KK
+    bcs @k_ok
+@k_left:
+    lda HLEFT
+    sta KK
+    lda HLEFT+1
+    sta KK+1
+@k_ok:
+    jsr __tl_hash
+    lda HTYPE               ; ServerHello's and Finished's bodies kept
+    cmp #HS_SH
+    beq @keep
+    cmp #HS_FIN
+    bne @kept
+@keep:
+    clc
+    lda KEPT
+    adc KK
+    sta B1
+    lda KEPT+1
+    adc KK+1
+    bne @too_long
+    lda B1
+    cmp #161
+    bcs @too_long
+    clc                     ; memcpy(KEEP + KEPT, CHUNK + II, KK)
+    lda #<KEEP
+    adc KEPT
+    sta $10
+    lda #>KEEP
+    adc #0
+    sta $11
+    clc
+    lda #<CHUNK
+    adc II
+    sta $12
+    lda #>CHUNK
+    adc II+1
+    sta $13
+    argv 4, KK
+    jsr _memcpy
+    lda B1
+    sta KEPT
+    bra @kept
+@too_long:
+    lda #160                ; (refused when complete)
+    sta KEPT
+    lda #0
+    sta KEPT+1
+@kept:
+    clc                     ; II += KK; HLEFT -= KK
+    lda II
+    adc KK
+    sta II
+    lda II+1
+    adc KK+1
+    sta II+1
+    sec
+    lda HLEFT
+    sbc KK
+    sta HLEFT
+    lda HLEFT+1
+    sbc KK+1
+    sta HLEFT+1
+    lda HLEFT+2
+    sbc #0
+    sta HLEFT+2
+    ora HLEFT
+    ora HLEFT+1
+    beq @complete
+    jmp @byte
+@complete:
+    lda #0
+    sta HPOS
+    jsr __tl_msg_saved
+    bcs @ret
+    lda HSDONE
+    bne @after_fin
+    jmp @byte
+@after_fin:                 ; nothing may follow the server's Finished
+    lda II
+    cmp NN
+    bne @extra
+    lda II+1
+    cmp NN+1
+    bne @extra
+    clc
+    lda OFF
+    adc NN
+    tax
+    lda OFF+1
+    adc NN+1
+    cmp LEN+1
+    bne @extra
+    cpx LEN
+    bne @extra
+    clc
+    rts
+@extra:
+    failwith EPROTO
+endproc
+
+; sha256_update(TRANS, CHUNK + II, KK)
+proc __tl_hash
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    argk 0, TRANS
+    clc
+    lda #<CHUNK
+    adc II
+    sta $12
+    lda #>CHUNK
+    adc II+1
+    sta $13
+    argv 4, KK
+    jmp _sha256_update
+endproc
+
+; ---- the API -------------------------------------------------------------------
+
+; tls_t *t $10, signed int s $12, const char *host $14
+proc _tls_connect
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta TPTR
+    lda $11
+    sta TPTR+1
+    lda $14
+    sta HOSTP
+    lda $15
+    sta HOSTP+1
+    ldx #T_SIZE-1
+    lda #0
+@clear:
+    sta CUR,x
+    dex
+    bpl @clear
+    lda $12
+    sta CUR+T_S
+    lda $13
+    sta CUR+T_S+1
+    lda #5                  ; the record buffer: bank 5, else 4
+    jsr __tl_alloc
+    bne @have_buf
+    lda #4
+    jsr __tl_alloc
+    bne @have_buf
+    lda #ENOMEM
+    jsr __tl_fail
+    jmp __tl_ret_fail
+@have_buf:
+    lda CUR+T_BUF+1         ; its linear address
+    sta CUR+T_REC
+    lda CUR+T_BUF+2
+    sta CUR+T_REC+1
+    lda CUR+T_BUF
+    sta CUR+T_REC+2
+    lda #0
+    sta CUR+T_REC+3
+    lda #1
+    sta CUR+T_STATE
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word ___tls_cr
+    .byte 2
+    .word 32
+    jsr _crypto_random
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word PRIV
+    .byte 2
+    .word 32
+    jsr _crypto_random
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word PUB
+    .byte 2
+    .word PRIV
+    jsr _x25519_base
+    argk 0, TRANS
+    jsr _sha256_init
+    lda #0
+    sta HPOS
+    sta HSDONE
+    jsr __tl_hello
+    bcs @failed
+@record:
+    lda HSDONE
+    bne @connected
+    jsr __tl_read
+    bcs @failed
+    cmp #CT_CCS
+    beq @record
+    cmp #CT_ALERT
+    bne @not_alert
+    jsr __tl_alert
+    lda #EPROTO
+    jsr __tl_fail
+    bra @failed
+@not_alert:
+    cmp #CT_HS
+    beq @handshake
+    lda #EPROTO
+    jsr __tl_fail
+    bra @failed
+@handshake:
+    jsr __tl_feed
+    bcs @failed
+    bra @record
+@connected:
+    lda #2
+    sta CUR+T_STATE
+    lda #0
+    sta CUR+T_RLEN
+    sta CUR+T_RLEN+1
+    sta CUR+T_RPOS
+    sta CUR+T_RPOS+1
+    jsr __tl_out
+    lda #0
+    tax
+    rts
+@failed:
+    lda _errno
+    sta SAVE_ERR
+    jsr __tl_free
+    ldx #31
+    lda #0
+@priv:
+    sta PRIV,x
+    dex
+    bpl @priv
+    lda #0
+    sta CUR+T_STATE
+    lda SAVE_ERR
+    jsr __tl_fail
+    jmp __tl_ret_fail
+    .func_flags zp_call
+endproc
+
+; the record buffer from bank A: CUR's buf; Z clear when it was given
+proc __tl_alloc
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $14
+    lda #0
+    sta $15
+    jsr __tl_args
+    .byte 2
+    .byte 0
+    .word CUR+T_BUF
+    .byte 2
+    .word REC_MAX
+    jsr _far_malloc
+    lda CUR+T_BUF
+    ora CUR+T_BUF+1
+    ora CUR+T_BUF+2
+    rts
+endproc
+
+; far_free(CUR's buf)
+proc __tl_free
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CUR+T_BUF
+    sta $10
+    lda CUR+T_BUF+1
+    sta $11
+    lda CUR+T_BUF+2
+    sta $12
+    jmp _far_free
+endproc
+
+; an alert record: CUR's alert = its description (the second byte)
+proc __tl_alert
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CUR+T_RLEN+1
+    bne @read
+    lda CUR+T_RLEN
+    cmp #2
+    bcc @out
+@read:
+    lda #0
+    sta OFF
+    sta OFF+1
+    sta NN+1
+    lda #2
+    sta NN
+    clc
+    jsr __tl_dma
+    lda CHUNK+1
+    sta CUR+T_ALERT
+@out:
+    rts
+endproc
+
+; tls_t *t $10, const void *data $12, unsigned int len $14
+proc _tls_send
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta TPTR
+    lda $11
+    sta TPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    lda $14
+    sta RET
+    sta EXTP
+    lda $15
+    sta RET+1
+    sta EXTP+1              ; (EXTP: what is left)
+    jsr __tl_in
+    lda CUR+T_STATE
+    cmp #2
+    beq @loop
+    lda #ENOTCONN
+    jsr __tl_fail
+    jmp __tl_ret_fail
+@loop:
+    lda EXTP
+    ora EXTP+1
+    beq @done
+    lda EXTP+1              ; a record of at most SEND_MAX
+    cmp #>SEND_MAX
+    bcc @all
+    lda #<SEND_MAX
+    sta KK
+    lda #>SEND_MAX
+    sta KK+1
+    bra @piece
+@all:
+    lda EXTP
+    sta KK
+    lda EXTP+1
+    sta KK+1
+@piece:
+    lda KK
+    sta NN
+    lda KK+1
+    sta NN+1
+    lda P
+    sta RA_P
+    lda P+1
+    sta RA_P+1
+    lda #CT_APP
+    sta TYPE
+    jsr __tl_write
+    bcc @sent
+    jmp __tl_ret_fail
+@sent:
+    clc
+    lda P
+    adc KK
+    sta P
+    lda P+1
+    adc KK+1
+    sta P+1
+    sec
+    lda EXTP
+    sbc KK
+    sta EXTP
+    lda EXTP+1
+    sbc KK+1
+    sta EXTP+1
+    bra @loop
+@done:
+    jsr __tl_out
+    lda RET
+    ldx RET+1
+    rts
+    .func_flags zp_call
+endproc
+
+; tls_t *t $10, void *buf $12, unsigned int len $14
+proc _tls_recv
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta TPTR
+    lda $11
+    sta TPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    lda $14
+    sta RET
+    lda $15
+    sta RET+1
+    jsr __tl_in
+    lda CUR+T_STATE
+    cmp #3
+    beq @eof
+    cmp #2
+    beq @want
+    lda #ENOTCONN
+    jsr __tl_fail
+    jmp __tl_ret_fail
+@want:
+    lda CUR+T_RPOS+1        ; rpos < rlen: something to give
+    cmp CUR+T_RLEN+1
+    bcc @give
+    bne @read
+    lda CUR+T_RPOS
+    cmp CUR+T_RLEN
+    bcc @give
+@read:
+    jsr __tl_read
+    bcc @got
+    jmp __tl_ret_fail
+@got:
+    sta TYPE
+    lda #0
+    sta CUR+T_RPOS
+    sta CUR+T_RPOS+1
+    lda TYPE
+    cmp #CT_APP
+    beq @want
+    lda CUR+T_RLEN          ; (anything else is used up here)
+    sta CUR+T_RPOS
+    lda CUR+T_RLEN+1
+    sta CUR+T_RPOS+1
+    lda TYPE
+    cmp #CT_HS              ; NewSessionTicket and the like: not used
+    beq @want
+    cmp #CT_ALERT
+    bne @proto
+    jsr __tl_alert
+    lda CUR+T_ALERT
+    bne @proto
+    lda #3                  ; close_notify
+    sta CUR+T_STATE
+@eof:
+    jsr __tl_out
+    lda #0
+    tax
+    rts
+@proto:
+    lda #EPROTO
+    jsr __tl_fail
+    jmp __tl_ret_fail
+@give:
+    sec                     ; n = min(rlen - rpos, len)
+    lda CUR+T_RLEN
+    sbc CUR+T_RPOS
+    sta KK
+    lda CUR+T_RLEN+1
+    sbc CUR+T_RPOS+1
+    sta KK+1
+    lda RET+1
+    cmp KK+1
+    bcc @len
+    bne @copy
+    lda RET
+    cmp KK
+    bcs @copy
+@len:
+    lda RET
+    sta KK
+    lda RET+1
+    sta KK+1
+@copy:
+    lda P                   ; dma: to buf, from rec + rpos
+    sta $10
+    lda P+1
+    sta $11
+    lda #0
+    sta $12
+    sta $13
+    clc
+    lda CUR+T_REC
+    adc CUR+T_RPOS
+    sta $14
+    lda CUR+T_REC+1
+    adc CUR+T_RPOS+1
+    sta $15
+    lda CUR+T_REC+2
+    adc #0
+    sta $16
+    lda #0
+    sta $17
+    argv 8, KK
+    jsr ___dma_copy_far
+    clc
+    lda CUR+T_RPOS
+    adc KK
+    sta CUR+T_RPOS
+    lda CUR+T_RPOS+1
+    adc KK+1
+    sta CUR+T_RPOS+1
+    jsr __tl_out
+    lda KK
+    ldx KK+1
+    rts
+    .func_flags zp_call
+endproc
+
+; tls_t *t $10
+proc _tls_close
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta TPTR
+    lda $11
+    sta TPTR+1
+    jsr __tl_in
+    lda #0
+    sta RET
+    sta RET+1
+    lda CUR+T_STATE
+    cmp #2
+    bcc @free
+    lda #<CLOSE             ; close_notify (open, or closed by the server)
+    sta RA_P
+    lda #>CLOSE
+    sta RA_P+1
+    lda #2
+    sta NN
+    lda #0
+    sta NN+1
+    lda #CT_ALERT
+    sta TYPE
+    jsr __tl_write
+    bcc @free
+    lda #$FF
+    sta RET
+    sta RET+1
+@free:
+    lda CUR+T_STATE
+    beq @cleared
+    jsr __tl_free
+@cleared:
+    ldx #31
+    lda #0
+@keys:
+    sta CUR+T_RKEY,x
+    sta CUR+T_WKEY,x
+    dex
+    bpl @keys
+    sta CUR+T_STATE
+    jsr __tl_out
+    lda RET
+    ldx RET+1
+    rts
+    .func_flags zp_call
+endproc

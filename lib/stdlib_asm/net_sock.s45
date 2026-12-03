@@ -38,14 +38,13 @@ cc45.icallinfo = 1
 .global ___net_udp_in, ___net_udp_send, ___net_icmp_sock
 .global ___net_sk, ___net_fail, ___net_ring, ___net_sock_alloc, ___net_sock_free, ___net_ephemeral
 .global ___net_rings, ___net_valid, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
-.extern _errno, _net_poll, _far_reserve, _memcpy, ___dma_copy_far
+.extern _errno, _net_poll, _far_reserve, _memcpy, ___dma_copy_far, ___net_udp_max
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting, _clock
 .extern ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .extern ___net_tcp_icmp
 
 NET_MAX_SOCKETS = 4
 NET_SOCK_BUF = 1536
-UDP_MAX = 1472
 
 EINVAL = 3
 EAGAIN = 10
@@ -1106,10 +1105,10 @@ proc __ns_send_to
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda __ns_len            ; UDP_MAX at most
-    cmp #<(UDP_MAX+1)
+    lda __ns_len            ; ___net_udp_max at most (net_frames.s45)
+    cmp #<(___net_udp_max+1)
     lda __ns_len+1
-    sbc #>(UDP_MAX+1)
+    sbc #>(___net_udp_max+1)
     bcc @size_ok
     lda #EMSGSIZE
     jmp ___net_fail

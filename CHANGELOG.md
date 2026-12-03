@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<tls.h>`, a TLS 1.3 client; `examples/c/https_get`; a smaller network and crypto library (#878)
+
+- `tls_connect` / `tls_send` / `tls_recv` / `tls_close` over a connected TCP socket: TLS 1.3 with
+  TLS_CHACHA20_POLY1305_SHA256 and X25519, SNI, no certificate check (private from someone listening, not from someone
+  answering in the server's place). In assembly (4.8 KB); records into a far buffer, each authenticated before it is
+  decrypted; `tls_keylog` for NSS key log lines. Checked on a MEGA65 against `openssl s_server` (its key log's secrets
+  equal) and example.com.
+- `examples/c/https_get`: `RUN "HTTPSGET" : REM EXAMPLE.COM/` prints a page fetched over HTTPS.
+- Bank 0 room for it: `<crypto.h>` all in assembly (the C wrappers too; every function `__fastcall__`), X25519 compact
+  (1.6 KB, was 6.1; 1.44 s a call, was 1.04), `clock_us` in assembly, `far_heap_ext.s45` (the rarer far heap calls
+  apart), `<net.h>`'s TCP and core 218 bytes smaller, and the frame buffers moved and sized at link time: the frame in
+  at `$1600` by default (the area BASIC 65 leaves to programs' machine code), `NET_FRAME_SIZE(n)` both at `$1600`
+  (590: nothing from the program's own memory), `NET_FRAMES_AT(n, addr)`, `NET_FRAMES_IN_BSS(n)`, and the same as
+  `#pragma cc45 net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)`.
+- errno: `EPROTO`, `EBADMSG`.
+
 ### Examples: `comets`, particles with bobs (#757, step 3)
 
 - `examples/c/comets`: five balls (`<bob.h>` bobs on `bob_blit`, save-under) bounce, each dragging a fiery tail (an

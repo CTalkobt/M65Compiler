@@ -35,6 +35,7 @@
 cc45.icallinfo = 1
 
 .global _listen, _accept, _shutdown, ___net_sock_stream
+.extern ___net_mss          ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .global ___net_tcp_in, ___net_tcp_tick, ___net_tcp_icmp
 .extern ___net_sk, ___net_fail, ___net_valid, ___net_ring, ___net_sock_alloc, ___net_sock_free
@@ -44,7 +45,6 @@ cc45.icallinfo = 1
 
 NET_MAX_SOCKETS = 4
 NET_SOCK_BUF = 1536
-OUR_MSS = 1460
 MAX_RETRIES = 6
 
 EINVAL = 3
@@ -137,6 +137,8 @@ __nt_a:     .res 4          ; 32-bit temporaries
 __nt_b:     .res 4
 __nt_w:     .res 2          ; a window
 __nt_n:     .res 2          ; a count
+__nt_c:     .res 2          ; __nt_consume's count
+__nt_rf:    .res 1          ; 0: the receive ring's fields, 16: the send ring's
 __nt_off:   .res 2          ; segment: the data's offset in the send ring
 __nt_t:     .res 4          ; a wait's start
 __nt_k:     .res 1
@@ -194,6 +196,111 @@ proc __nt_st
     rts
 endproc
 
+; X = __nt_s + __nt_rf: the receive ring's fields (0) or the send ring's
+; (16: F_TXBUF, F_TXHEAD, F_TXUSED are F_BUF, F_HEAD, F_USED + 16)
+proc __nt_ring_x
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nt_s
+    clc
+    adc __nt_rf
+    tax
+    rts
+endproc
+
+; __nt_n bytes from ___nr_ptr into a ring (A: 0 the receive ring, 16 the
+; send ring) at head + used; used += n
+proc __nt_ring_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __nt_rf
+    clc
+    adc #F_BUF
+    jsr __nt_ld
+    ldq __nt_a
+    stq ___nr_base
+    jsr __nt_ring_x
+    lda ___net_sk+F_HEAD,x
+    clc
+    adc ___net_sk+F_USED,x
+    sta ___nr_at
+    lda ___net_sk+F_HEAD+4,x
+    adc ___net_sk+F_USED+4,x
+    sta ___nr_at+1
+    lda __nt_n
+    sta ___nr_n
+    lda __nt_n+1
+    sta ___nr_n+1
+    clc
+    jsr ___net_ring
+    jsr __nt_ring_x
+    lda ___net_sk+F_USED,x
+    clc
+    adc __nt_n
+    sta ___net_sk+F_USED,x
+    lda ___net_sk+F_USED+4,x
+    adc __nt_n+1
+    sta ___net_sk+F_USED+4,x
+    rts
+endproc
+
+; A/Y bytes taken from the front of a ring (__nt_rf: 0 receive, 16 send):
+; used -= them, head += them (% NET_SOCK_BUF); X = __nt_s + __nt_rf after
+proc __nt_consume
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __nt_c
+    sty __nt_c+1
+    jsr __nt_ring_x
+    lda ___net_sk+F_USED,x
+    sec
+    sbc __nt_c
+    sta ___net_sk+F_USED,x
+    lda ___net_sk+F_USED+4,x
+    sbc __nt_c+1
+    sta ___net_sk+F_USED+4,x
+    lda ___net_sk+F_HEAD,x
+    clc
+    adc __nt_c
+    sta ___net_sk+F_HEAD,x
+    lda ___net_sk+F_HEAD+4,x
+    adc __nt_c+1
+    sta ___net_sk+F_HEAD+4,x
+    lda ___net_sk+F_HEAD,x  ; (% NET_SOCK_BUF)
+    cmp #<NET_SOCK_BUF
+    lda ___net_sk+F_HEAD+4,x
+    sbc #>NET_SOCK_BUF
+    bcc @wrapped
+    sta ___net_sk+F_HEAD+4,x
+    lda ___net_sk+F_HEAD,x
+    sbc #<NET_SOCK_BUF
+    sta ___net_sk+F_HEAD,x
+@wrapped:
+    rts
+endproc
+
+; __nt_b = SND.NXT, __nt_a = SND.UNA
+proc __nt_nxt_una
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #F_NXT
+    jsr __nt_ldb
+    lda #F_UNA
+    jmp __nt_ld
+endproc
+
+; __nt_b = SND.NXT - SND.UNA: what is in flight
+proc __nt_flight
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __nt_nxt_una
+    ldq __nt_b
+    sec
+    sbcq __nt_a
+    stq __nt_b
+    rts
+endproc
+
 ; __nt_b = the 32-bit field A of socket __nt_s
 proc __nt_ldb
     .reg_clobbers A, X, Y, Z
@@ -201,14 +308,6 @@ proc __nt_ldb
     jsr __nt_ld
     ldq __nt_a
     stq __nt_b
-    rts
-endproc
-
-; X = __nt_s
-proc __nt_x
-    .reg_clobbers A, X, Y, Z
-    .flag_clobbers C, N, Z, V
-    ldx __nt_s
     rts
 endproc
 
@@ -428,13 +527,13 @@ proc __nt_segment
     ldy #20
     and #F_SYN
     beq @hl
-    lda #2                  ; MSS 1460
+    lda #2                  ; our MSS (1460 with full frames)
     sta ___net_tx+54
     lda #4
     sta ___net_tx+55
-    lda #>OUR_MSS
+    lda #>___net_mss
     sta ___net_tx+56
-    lda #<OUR_MSS
+    lda #<___net_mss
     sta ___net_tx+57
     ldy #24
 @hl:
@@ -663,14 +762,7 @@ proc __nt_output
     beq @flight
     rts
 @flight:
-    lda #F_NXT              ; in flight: SND.NXT - SND.UNA (__nt_b)
-    jsr __nt_ldb
-    lda #F_UNA
-    jsr __nt_ld
-    ldq __nt_b
-    sec
-    sbcq __nt_a
-    stq __nt_b
+    jsr __nt_flight         ; in flight: SND.NXT - SND.UNA (__nt_b)
     ldx __nt_s              ; unsent: txused - in flight (__nt_n)
     lda ___net_sk+F_TXUSED,x
     sec
@@ -772,14 +864,7 @@ proc __nt_output
     beq @out
     lda ___net_sk+F_FINSENT,x
     bne @out
-    lda #F_NXT
-    jsr __nt_ldb
-    lda #F_UNA
-    jsr __nt_ld
-    ldq __nt_b
-    sec
-    sbcq __nt_a
-    stq __nt_b
+    jsr __nt_flight
     ldx __nt_s
     lda __nt_b+2
     ora __nt_b+3
@@ -824,10 +909,7 @@ endproc
 proc __nt_first_out
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda #F_NXT
-    jsr __nt_ldb
-    lda #F_UNA
-    jsr __nt_ld
+    jsr __nt_nxt_una
     ldq __nt_a
     cmpq __nt_b
     bne @out
@@ -1029,7 +1111,7 @@ proc __nt_take_mss
     cmp #2
     bcc @done
     sta __nt_n
-    lda __nt_k              ; the MSS (kind 2, length 4): min(it, 1460)
+    lda __nt_k              ; the MSS (kind 2, length 4): min(it, our MSS)
     cmp #2
     bne @skip
     lda __nt_n
@@ -1043,13 +1125,13 @@ proc __nt_take_mss
     sta __nt_w
     dey
     dey
-    cmp #<(OUR_MSS+1)
+    cmp #<(___net_mss+1)
     lda __nt_w+1
-    sbc #>(OUR_MSS+1)
+    sbc #>(___net_mss+1)
     bcc @mss
-    lda #<OUR_MSS
+    lda #<___net_mss
     sta __nt_w
-    lda #>OUR_MSS
+    lda #>___net_mss
     sta __nt_w+1
 @mss:
     lda __nt_w
@@ -1543,30 +1625,11 @@ proc __nt_acked
     lda ___net_sk+F_TXUSED+4,x
     sta __nt_b+1
 @some:
-    lda ___net_sk+F_TXUSED,x
-    sec
-    sbc __nt_b
-    sta ___net_sk+F_TXUSED,x
-    lda ___net_sk+F_TXUSED+4,x
-    sbc __nt_b+1
-    sta ___net_sk+F_TXUSED+4,x
-    lda ___net_sk+F_TXHEAD,x
-    clc
-    adc __nt_b
-    sta ___net_sk+F_TXHEAD,x
-    lda ___net_sk+F_TXHEAD+4,x
-    adc __nt_b+1
-    sta ___net_sk+F_TXHEAD+4,x
-    lda ___net_sk+F_TXHEAD,x    ; (% NET_SOCK_BUF)
-    cmp #<NET_SOCK_BUF
-    lda ___net_sk+F_TXHEAD+4,x
-    sbc #>NET_SOCK_BUF
-    bcc @wrapped
-    sta ___net_sk+F_TXHEAD+4,x
-    lda ___net_sk+F_TXHEAD,x
-    sbc #<NET_SOCK_BUF
-    sta ___net_sk+F_TXHEAD,x
-@wrapped:
+    lda #16                 ; out of the send ring
+    sta __nt_rf
+    lda __nt_b
+    ldy __nt_b+1
+    jsr __nt_consume
     ldq __nt_ack
     stq __nt_a
     lda #F_UNA
@@ -1668,18 +1731,6 @@ proc __nt_window
     and #$FE
     sta __nt_fl
 @fits:
-    lda #F_BUF              ; into the receive ring at head + used
-    jsr __nt_ld
-    ldq __nt_a
-    stq ___nr_base
-    ldx __nt_s
-    lda ___net_sk+F_HEAD,x
-    clc
-    adc ___net_sk+F_USED,x
-    sta ___nr_at
-    lda ___net_sk+F_HEAD+4,x
-    adc ___net_sk+F_USED+4,x
-    sta ___nr_at+1
     lda __nt_tcp            ; from the data + d
     clc
     adc __nt_hl
@@ -1694,20 +1745,8 @@ proc __nt_window
     lda ___nr_ptr+1
     adc __nt_b+1
     sta ___nr_ptr+1
-    lda __nt_n
-    sta ___nr_n
-    lda __nt_n+1
-    sta ___nr_n+1
-    clc
-    jsr ___net_ring
-    ldx __nt_s
-    lda ___net_sk+F_USED,x
-    clc
-    adc __nt_n
-    sta ___net_sk+F_USED,x
-    lda ___net_sk+F_USED+4,x
-    adc __nt_n+1
-    sta ___net_sk+F_USED+4,x
+    lda #0                  ; into the receive ring
+    jsr __nt_ring_put
     lda #F_RCV              ; RCV.NXT += n
     jsr __nt_ld
     lda __nt_a
@@ -1835,10 +1874,7 @@ proc __nt_tick1
 @not_tw:
     cmp #T_SYN_SENT
     bcc @nothing
-    lda #F_NXT              ; nothing in flight?
-    jsr __nt_ldb
-    lda #F_UNA
-    jsr __nt_ld
+    jsr __nt_nxt_una        ; nothing in flight?
     ldq __nt_a
     cmpq __nt_b
     bne @in_flight
@@ -2051,9 +2087,6 @@ proc ___net_tcp_open
     jsr __nt_st
     lda #1
     rts
-@none:
-    lda #0
-    rts
     .func_flags zp_call
 endproc
 
@@ -2116,15 +2149,9 @@ proc ___net_tcp_send
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    ldq $12                 ; the buffer and its length (before __nt_arg sets X)
+    stq __nt_buf
     jsr __nt_arg
-    lda $12
-    sta __nt_buf
-    lda $13
-    sta __nt_buf+1
-    lda $14
-    sta __nt_blen
-    lda $15
-    sta __nt_blen+1
     ldz #0
     stz __nt_done
     stz __nt_done+1
@@ -2208,18 +2235,6 @@ proc ___net_tcp_send
     lda __nt_w+1
     sta __nt_n+1
 @copy:
-    lda #F_TXBUF            ; into the send ring at txhead + txused
-    jsr __nt_ld
-    ldq __nt_a
-    stq ___nr_base
-    ldx __nt_s
-    lda ___net_sk+F_TXHEAD,x
-    clc
-    adc ___net_sk+F_TXUSED,x
-    sta ___nr_at
-    lda ___net_sk+F_TXHEAD+4,x
-    adc ___net_sk+F_TXUSED+4,x
-    sta ___nr_at+1
     lda __nt_buf
     clc
     adc __nt_done
@@ -2227,20 +2242,8 @@ proc ___net_tcp_send
     lda __nt_buf+1
     adc __nt_done+1
     sta ___nr_ptr+1
-    lda __nt_n
-    sta ___nr_n
-    lda __nt_n+1
-    sta ___nr_n+1
-    clc
-    jsr ___net_ring
-    jsr __nt_me
-    lda ___net_sk+F_TXUSED,x
-    clc
-    adc __nt_n
-    sta ___net_sk+F_TXUSED,x
-    lda ___net_sk+F_TXUSED+4,x
-    adc __nt_n+1
-    sta ___net_sk+F_TXUSED+4,x
+    lda #16                 ; into the send ring
+    jsr __nt_ring_put
     lda __nt_done
     clc
     adc __nt_n
@@ -2268,15 +2271,9 @@ proc ___net_tcp_recv
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    ldq $12                 ; the buffer and its length (before __nt_arg sets X)
+    stq __nt_buf
     jsr __nt_arg
-    lda $12
-    sta __nt_buf
-    lda $13
-    sta __nt_buf+1
-    lda $14
-    sta __nt_blen
-    lda $15
-    sta __nt_blen+1
     lda ___net_sk+F_STATE,x
     cmp #T_LISTEN
     beq @notconn
@@ -2353,31 +2350,11 @@ proc ___net_tcp_recv
     sta ___nr_n+1
     sec
     jsr ___net_ring
-    jsr __nt_me
-    lda ___net_sk+F_USED,x
-    sec
-    sbc __nt_n
-    sta ___net_sk+F_USED,x
-    lda ___net_sk+F_USED+4,x
-    sbc __nt_n+1
-    sta ___net_sk+F_USED+4,x
-    lda ___net_sk+F_HEAD,x
-    clc
-    adc __nt_n
-    sta ___net_sk+F_HEAD,x
-    lda ___net_sk+F_HEAD+4,x
-    adc __nt_n+1
-    sta ___net_sk+F_HEAD+4,x
-    lda ___net_sk+F_HEAD,x  ; (% NET_SOCK_BUF)
-    cmp #<NET_SOCK_BUF
-    lda ___net_sk+F_HEAD+4,x
-    sbc #>NET_SOCK_BUF
-    bcc @wrapped
-    sta ___net_sk+F_HEAD+4,x
-    lda ___net_sk+F_HEAD,x
-    sbc #<NET_SOCK_BUF
-    sta ___net_sk+F_HEAD,x
-@wrapped:
+    lda #0                  ; out of the receive ring (X = __nt_s after)
+    sta __nt_rf
+    lda __nt_n
+    ldy __nt_n+1
+    jsr __nt_consume
     ; the window opened again (from under a segment's worth): say so
     lda __nt_w
     cmp ___net_sk+F_MSS,x

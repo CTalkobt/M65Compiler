@@ -1295,6 +1295,16 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
             std::string rest = cc45Arg.substr(7), tail;
             while (std::getline(ss, tail)) rest += tail;
             output << sectionDirective(rest) << "\n";
+        } else if (cc45Arg.rfind("net_frames", 0) == 0) {
+            // net_frames(n), net_frames_at(n, addr), net_frames_bss(n): <net.h>'s
+            // frame buffers, as its NET_FRAME_SIZE / NET_FRAMES_AT /
+            // NET_FRAMES_IN_BSS macros (#878)
+            std::string rest = cc45Arg, tail;
+            while (std::getline(ss, tail)) rest += tail;
+            size_t p = rest.find('(');
+            std::string kind = rest.substr(0, p == std::string::npos ? rest.size() : p);
+            while (!kind.empty() && std::isspace((unsigned char)kind.back())) kind.pop_back();
+            output << netFramesAsm(kind, p == std::string::npos ? std::string() : rest.substr(p)) << "\n";
         } else if (cc45Arg.rfind("overlay", 0) == 0) {
             // "overlay(name)" / "overlay name": this file's code is in
             // the code overlay name (ln45 loads it on demand)
@@ -1398,6 +1408,60 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
     } else {
         output << "\n";
     }
+}
+
+// #pragma cc45 net_frames(n) / net_frames_at(n, addr) / net_frames_bss(n):
+// <net.h>'s frame buffers and the limits that follow from n, as module-level
+// assembly: the same as the header's NET_FRAME_SIZE / NET_FRAMES_AT /
+// NET_FRAMES_IN_BSS (#878). net_frames: both buffers at $1600 (n at most
+// 1150: they end below $1F00); net_frames_at: at addr; net_frames_bss: in the
+// program's BSS. n from 590 to 1514.
+std::string Preprocessor::netFramesAsm(const std::string& kind, const std::string& args) {
+    auto fail = [&](const std::string& why) -> std::string {
+        throw std::runtime_error(currentFile_ + ":" + std::to_string(pragmaLine_) + ": error: #pragma cc45 " + kind +
+                                 ": " + why);
+    };
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char ch : args) {
+        if (ch == '(' || ch == ')' || std::isspace((unsigned char)ch)) continue;
+        if (ch == ',') {
+            parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur += ch;
+        }
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    bool at = kind == "net_frames_at", bss = kind == "net_frames_bss";
+    if (!at && !bss && kind != "net_frames") return fail("unknown (net_frames, net_frames_at or net_frames_bss)");
+    if (parts.size() != (at ? 2u : 1u))
+        return fail(at ? "takes the frame size and an address: net_frames_at(n, addr)" : "takes the frame size: (n)");
+    for (char ch : parts[0])
+        if (!std::isdigit((unsigned char)ch)) return fail("the frame size is a decimal number, 590 to 1514");
+    long n = std::stol(parts[0]);
+    if (n < 590 || n > 1514) return fail("the frame size is 590 to 1514");
+    std::string addr = at ? parts[1] : "0x1600";
+    if (at) {
+        std::string digits = addr;
+        if (digits.rfind("0x", 0) == 0 || digits.rfind("0X", 0) == 0) digits = digits.substr(2);
+        else if (!digits.empty() && digits[0] == '$') digits = digits.substr(1);
+        if (digits.empty()) return fail("an address is hex: $1600 or 0x1600");
+        for (char ch : digits)
+            if (!std::isxdigit((unsigned char)ch)) return fail("an address is hex: $1600 or 0x1600");
+        addr = "0x" + digits;
+    }
+    std::string ns = std::to_string(n);
+    std::string a = ".global ___net_rx, ___net_tx, ___net_frame_max, ___net_ip_lim, ___net_udp_max, ___net_mss\\n"
+                    "___net_frame_max = " + ns + "\\n___net_ip_lim = " + ns + " - 33\\n___net_udp_max = " + ns +
+                    " - 42\\n___net_mss = " + ns + " - 54\\n";
+    if (bss) {
+        a += ".segment \\\"bss\\\"\\n___net_rx: .res " + ns + " + 2\\n___net_tx: .res " + ns + " + 2\\n";
+    } else {
+        a += "___net_rx = " + addr + "\\n___net_tx = " + addr + " + " + ns + " + 2\\n";
+        if (!at && n > 1150) return fail("both buffers at $1600 end below $1F00 only up to 1150: net_frames_bss for more");
+    }
+    return "__asm__(\"" + a + "\");";
 }
 
 // #pragma section("NAME"[, address]) (also #pragma cc45 section): declares

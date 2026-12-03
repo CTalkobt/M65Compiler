@@ -1,0 +1,269 @@
+; clock_us.s45 — <time.h>'s clock_us: microseconds since power-on, from the
+; frame counter (clock()) and the raster line within the frame (#875; in
+; assembly, #878)
+;
+; clock() counts frames in the KERNAL's interrupt, which comes at a fixed
+; raster line; between two of them the VIC-IV's physical raster line
+; ($D052, $D053 bits 0-3) says how far into the frame it is. The first
+; call measures the lines a frame and the line where clock() goes up
+; (about 3 frames; with interrupts off, clock() still, it gives up after a
+; few frames and counts from line 0), and the microseconds a line as a
+; 16.16 number. Then a time is clock() * frame_us + (line - irq_line) *
+; line_us, the products on the MEGA65's multiplier: good to about a raster
+; line (tens of microseconds). It wraps after 2^32 us, about 71 minutes.
+;
+;   unsigned long clock_us(void)    the result in A/X/Y/Z
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _clock_us
+.extern _clock
+
+MULA = $D770
+MULB = $D774
+MULO = $D778
+
+.segment "bss"
+FRAME_US:   .res 4          ; a frame's microseconds (0: not measured)
+LINE_US:    .res 4          ; a line's, 16.16
+LINES:      .res 2          ; physical raster lines a frame
+IRQ_LINE:   .res 2          ; where clock() goes up
+C1:         .res 4
+R:          .res 2
+LAST:       .res 2
+WRAPS:      .res 1
+REM:        .res 2          ; the division's remainder
+R2:         .res 4          ; r * line_us >> 16
+
+.segment "code"
+
+; R = the physical raster line (read until its high bits hold still)
+proc __cu_raster
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@read:
+    lda $D053
+    and #$0F
+    tax
+    lda $D052
+    sta R
+    lda $D053
+    and #$0F
+    stx R+1
+    cmp R+1
+    bne @read
+    rts
+endproc
+
+; Z clear when clock() is not C1 (the low bytes: it moves by 1)
+proc __cu_moved
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    cmp C1
+    bne @out
+    cpx C1+1
+    bne @out
+    cpy C1+2
+@out:
+    rts
+endproc
+
+; R < LAST (a wrap of the raster): C clear
+proc __cu_less
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda R+1
+    cmp LAST+1
+    bne @out
+    lda R
+    cmp LAST
+@out:
+    rts
+endproc
+
+; LINES = the highest line seen + 1 (also through the first wait)
+proc __cu_top
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda R+1
+    cmp LINES+1
+    bcc @out
+    bne @set
+    lda R
+    cmp LINES
+    bcc @out
+@set:
+    lda R
+    clc
+    adc #1
+    sta LINES
+    lda R+1
+    adc #0
+    sta LINES+1
+@out:
+    rts
+endproc
+
+proc __cu_measure
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta LINES
+    sta LINES+1
+    sta WRAPS
+    jsr _clock
+    stq C1
+    jsr __cu_raster
+    lda R
+    sta LAST
+    lda R+1
+    sta LAST+1
+@wait:                      ; the line where clock() goes up
+    jsr __cu_moved
+    bne @moved
+    jsr __cu_raster
+    jsr __cu_top
+    jsr __cu_less
+    bcs @same
+    inc WRAPS
+    lda WRAPS
+    cmp #4
+    bcs @still              ; (interrupts off: line 0)
+@same:
+    lda R
+    sta LAST
+    lda R+1
+    sta LAST+1
+    bra @wait
+@still:
+    lda #0
+    sta IRQ_LINE
+    sta IRQ_LINE+1
+    bra @lines
+@moved:
+    jsr __cu_raster
+    lda R
+    sta IRQ_LINE
+    lda R+1
+    sta IRQ_LINE+1
+@lines:                     ; the lines a frame: the highest over two wraps
+    lda #0
+    sta WRAPS
+    jsr __cu_raster
+    lda R
+    sta LAST
+    lda R+1
+    sta LAST+1
+@scan:
+    jsr __cu_raster
+    jsr __cu_top
+    jsr __cu_less
+    bcs @no_wrap
+    inc WRAPS
+@no_wrap:
+    lda R
+    sta LAST
+    lda R+1
+    sta LAST+1
+    lda WRAPS
+    cmp #2
+    bcc @scan
+    lda #<20000             ; a frame: 20000 us (50 Hz), 16667 (60 Hz)
+    ldx #>20000
+    bit $D06F
+    bpl @rate
+    lda #<16667
+    ldx #>16667
+@rate:
+    sta FRAME_US
+    stx FRAME_US+1
+    lda #0
+    sta FRAME_US+2
+    sta FRAME_US+3
+    ; LINE_US = (FRAME_US << 16) / LINES, shift and subtract
+    sta LINE_US
+    sta LINE_US+1
+    lda FRAME_US
+    sta LINE_US+2
+    lda FRAME_US+1
+    sta LINE_US+3
+    lda #0
+    sta REM
+    sta REM+1
+    ldx #32
+@div:
+    asl LINE_US
+    rol LINE_US+1
+    rol LINE_US+2
+    rol LINE_US+3
+    rol REM
+    rol REM+1
+    lda REM
+    sec
+    sbc LINES
+    tay
+    lda REM+1
+    sbc LINES+1
+    bcc @next
+    sta REM+1
+    sty REM
+    inc LINE_US
+@next:
+    dex
+    bne @div
+    rts
+endproc
+
+proc _clock_us
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda FRAME_US
+    ora FRAME_US+1
+    bne @read
+    jsr __cu_measure
+@read:
+    jsr _clock              ; clock(), the line, clock() again: the same frame
+    stq C1
+    jsr __cu_raster
+    jsr __cu_moved
+    bne @read
+    sec                     ; r = line - irq_line (+ lines when it wrapped)
+    lda R
+    sbc IRQ_LINE
+    sta R
+    lda R+1
+    sbc IRQ_LINE+1
+    sta R+1
+    bcs @r_ok
+    clc
+    lda R
+    adc LINES
+    sta R
+    lda R+1
+    adc LINES+1
+    sta R+1
+@r_ok:
+    lda R                   ; r * line_us >> 16
+    sta MULA
+    lda R+1
+    sta MULA+1
+    lda #0
+    sta MULA+2
+    sta MULA+3
+    ldq LINE_US
+    stq MULB
+    ldq MULO+2
+    stq R2
+    ldq C1                  ; clock() * frame_us
+    stq MULA
+    ldq FRAME_US
+    stq MULB
+    clc
+    ldq MULO
+    adcq R2
+    rts
+    .func_flags zp_call
+endproc

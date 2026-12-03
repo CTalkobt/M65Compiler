@@ -1,0 +1,271 @@
+; aead.s45 — <crypto.h>'s AEAD_CHACHA20_POLY1305 (RFC 8439 2.8, #877; in
+; assembly, #878): the one-time Poly1305 key from block 0, the data from
+; block 1; the tag over aad, its padding, the ciphertext, its padding and
+; the two lengths (64 bits each, little-endian)
+;
+;   void chacha20_poly1305_encrypt(ct, tag, pt, len, aad, aad_len, key, nonce)
+;   signed int chacha20_poly1305_decrypt(pt, ct, len, tag, aad, aad_len, key, nonce)
+;       0, or -1 when the tag is wrong (the tag checked first: pt untouched)
+;   $10, $12, $14, $16, $18, $1A, $1C, $1E
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _chacha20_poly1305_encrypt, _chacha20_poly1305_decrypt
+.extern _chacha20, _poly1305_init, _poly1305_update, _poly1305_finish
+
+.segment "data"
+ZEROS:      .res 16
+
+.segment "bss"
+A_OUT:      .res 2          ; ciphertext or plaintext out,
+A_TAG:      .res 2          ;   the tag,
+A_IN:       .res 2          ;   what is encrypted (or the ciphertext),
+A_LEN:      .res 2
+A_AAD:      .res 2
+A_AL:       .res 2
+A_KEY:      .res 2
+A_NONCE:    .res 2
+OTK:        .res 32         ; the one-time key; the lengths' block
+TAG:        .res 16
+
+.segment "code"
+
+; the arguments ($10 ..) saved
+proc __ae_save
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #15
+@arg:
+    lda $10,x
+    sta A_OUT,x
+    dex
+    bpl @arg
+    rts
+endproc
+
+; poly1305_update(A/X, len $12 as given), and the padding to 16 of that length
+proc __ae_mac
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $10
+    stx $11
+    lda $12
+    pha
+    jsr _poly1305_update
+    pla
+    and #15
+    beq @out
+    eor #15
+    clc
+    adc #1
+    sta $12
+    lda #0
+    sta $13
+    lda #<ZEROS
+    sta $10
+    lda #>ZEROS
+    sta $11
+    jsr _poly1305_update
+@out:
+    rts
+endproc
+
+; TAG = the tag over A_AAD and the ciphertext at A/X (A_LEN bytes)
+proc __ae_tag
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    phx
+    ldx #31                 ; the one-time key: block 0's keystream
+    lda #0
+@otk:
+    sta OTK,x
+    dex
+    bpl @otk
+    lda #<OTK
+    sta $10
+    sta $12
+    lda #>OTK
+    sta $11
+    sta $13
+    lda #32
+    sta $14
+    lda #0
+    sta $15
+    sta $1A
+    sta $1B
+    sta $1C
+    sta $1D
+    lda A_KEY
+    sta $16
+    lda A_KEY+1
+    sta $17
+    lda A_NONCE
+    sta $18
+    lda A_NONCE+1
+    sta $19
+    jsr _chacha20
+    lda #<OTK
+    sta $10
+    lda #>OTK
+    sta $11
+    jsr _poly1305_init
+    lda A_AL
+    sta $12
+    lda A_AL+1
+    sta $13
+    lda A_AAD
+    ldx A_AAD+1
+    jsr __ae_mac
+    lda A_LEN
+    sta $12
+    lda A_LEN+1
+    sta $13
+    plx
+    pla
+    jsr __ae_mac
+    ldx #15                 ; the lengths
+    lda #0
+@zero:
+    sta OTK,x
+    dex
+    bpl @zero
+    lda A_AL
+    sta OTK
+    lda A_AL+1
+    sta OTK+1
+    lda A_LEN
+    sta OTK+8
+    lda A_LEN+1
+    sta OTK+9
+    lda #<OTK
+    sta $10
+    lda #>OTK
+    sta $11
+    lda #16
+    sta $12
+    lda #0
+    sta $13
+    jsr _poly1305_update
+    lda #<TAG
+    sta $10
+    lda #>TAG
+    sta $11
+    jmp _poly1305_finish
+endproc
+
+; chacha20(A_OUT, A_IN, A_LEN, A_KEY, A_NONCE, 1)
+proc __ae_crypt
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda A_OUT
+    sta $10
+    lda A_OUT+1
+    sta $11
+    lda A_IN
+    sta $12
+    lda A_IN+1
+    sta $13
+    lda A_LEN
+    sta $14
+    lda A_LEN+1
+    sta $15
+    lda A_KEY
+    sta $16
+    lda A_KEY+1
+    sta $17
+    lda A_NONCE
+    sta $18
+    lda A_NONCE+1
+    sta $19
+    lda #1
+    sta $1A
+    lda #0
+    sta $1B
+    sta $1C
+    sta $1D
+    jmp _chacha20
+endproc
+
+proc _chacha20_poly1305_encrypt
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ae_save           ; (ct, tag, pt, len, aad, aad_len, key, nonce)
+    jsr __ae_crypt          ; ct = pt ^ keystream
+    lda A_OUT
+    ldx A_OUT+1
+    jsr __ae_tag
+    lda A_TAG
+    sta $10
+    lda A_TAG+1
+    sta $11
+    ldy #15
+@tag:
+    lda TAG,y
+    sta ($10),y
+    dey
+    bpl @tag
+    rts
+    .func_flags zp_call
+endproc
+
+proc _chacha20_poly1305_decrypt
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ae_save           ; (pt, ct, len, tag, ...): saved in encrypt's
+    lda A_TAG               ; places, so A_TAG holds ct, A_IN len, A_LEN tag:
+    sta $08                 ; put in order (A_IN ct, A_LEN len, A_TAG tag)
+    lda A_TAG+1
+    sta $09
+    lda A_LEN
+    sta $0A
+    lda A_LEN+1
+    sta $0B
+    lda A_IN
+    sta A_LEN
+    lda A_IN+1
+    sta A_LEN+1
+    lda $08
+    sta A_IN
+    lda $09
+    sta A_IN+1
+    lda $0A
+    sta A_TAG
+    lda $0B
+    sta A_TAG+1
+    lda A_IN
+    ldx A_IN+1
+    jsr __ae_tag
+    lda A_TAG               ; compared (all of it)
+    sta $10
+    lda A_TAG+1
+    sta $11
+    ldy #15
+    ldx #0
+@cmp:
+    lda TAG,y
+    eor ($10),y
+    sta OTK
+    txa
+    ora OTK
+    tax
+    dey
+    bpl @cmp
+    cpx #0
+    beq @good
+    lda #$FF
+    tax
+    rts
+@good:
+    jsr __ae_crypt
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
