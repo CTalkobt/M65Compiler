@@ -192,7 +192,7 @@ The functions marked *asm* are hand-written assembly in `lib/stdlib_asm/`; the r
 
 On string literals cc45 does without some of these calls (`strlen("hello")` is 5, `strcmp(s, "GO") == 0` byte compares, `strcpy(d, "lit")` a `memcpy`; `-fno-builtin` keeps them; [optimizations.md](optimizations.md)).
 
-`string.h` also declares `__builtin_memcpy`, `__builtin_memset`, `__builtin_memmove`, `__builtin_memcmp`, `__builtin_strlen`, `__builtin_strcpy` and `__builtin_strcmp`, which the library provides. The library also exports `memcpy_optimized` (`stdlib/memcpy_fast.c`), which is not declared in any header.
+`string.h` also declares `__builtin_memcpy`, `__builtin_memset`, `__builtin_memmove`, `__builtin_memcmp`, `__builtin_strlen`, `__builtin_strcpy` and `__builtin_strcmp`, which the library provides; cc45 knows these (and `__builtin_strncpy`, `strcat`, `strchr`, `strstr`, `malloc`, `calloc`, `realloc`, `free`, `puts`, `putstr`, `putchar`, `exit`, `abort`) without the header (#891). The library also exports `memcpy_optimized` (`stdlib/memcpy_fast.c`), which is not declared in any header.
 
 ### fixed.h
 

@@ -4781,6 +4781,13 @@ for bimode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_builtins_xemu.c $biname (compilation/linking failed)" "src/test-resources/test_builtins_xemu.c" "build/test/test_builtins_${biname}_xemu.prg" "$biflags" -- "test_builtins_$biname" "build/test/test_builtins_${biname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: the __builtin_ library functions with no #include (#891)
+for bnmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r bnname bnflags <<< "$bnmode"
+    echo "Testing test_builtin_nodecl_xemu.c ($bnname)..."
+    xemu_case "FAIL: test_builtin_nodecl_xemu.c $bnname (compilation/linking failed)" "src/test-resources/test_builtin_nodecl_xemu.c" "build/test/test_builtin_nodecl_${bnname}_xemu.prg" "$bnflags" -- "test_builtin_nodecl_$bnname" "build/test/test_builtin_nodecl_${bnname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: nested struct definitions, zero-length arrays, extended asm
 # operands, written constant SAC parameters
 for samode in "zp|" "stack|-fno-zpcall"; do

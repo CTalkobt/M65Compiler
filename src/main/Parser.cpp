@@ -4316,6 +4316,7 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
             expr = std::move(call);
         } else if (match(TokenType::OPEN_PAREN)) {
             auto call = setPos(std::make_unique<FunctionCall>(actualName), nameToken);
+            if (actualName != name && name.rfind("__builtin_", 0) == 0) call->builtinName = name;
             if (peek().type != TokenType::CLOSE_PAREN) {
                 do {
                     call->arguments.push_back(parseExpression());
