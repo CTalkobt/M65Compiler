@@ -1295,6 +1295,20 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
             std::string rest = cc45Arg.substr(7), tail;
             while (std::getline(ss, tail)) rest += tail;
             output << sectionDirective(rest) << "\n";
+        } else if (cc45Arg.rfind("http_buffers_at", 0) == 0) {
+            // http_buffers_at(addr): <http.h>'s buffers at addr (its HTTP_BUFFERS_AT, #880)
+            std::string rest = cc45Arg.substr(15), tail, d;
+            while (ss >> tail) rest += tail;
+            for (char ch : rest)
+                if (ch != '(' && ch != ')') d += ch;
+            if (d.rfind("0x", 0) == 0 || d.rfind("0X", 0) == 0) d = d.substr(2);
+            else if (!d.empty() && d[0] == '$') d = d.substr(1);
+            bool ok = !d.empty() && d.size() <= 4;
+            for (char ch : d) ok = ok && std::isxdigit((unsigned char)ch);
+            if (!ok)
+                throw std::runtime_error(currentFile_ + ":" + std::to_string(pragmaLine_) +
+                                         ": error: #pragma cc45 http_buffers_at: an address in hex, $1AA0 or 0x1AA0");
+            output << "__asm__(\".global ___http_bufs\\n___http_bufs = 0x" << d << "\\n\");\n";
         } else if (cc45Arg.rfind("net_sockets", 0) == 0) {
             // net_sockets(n, buf): <net.h>'s socket table and ring size, as
             // its NET_SOCKETS macro (#883)

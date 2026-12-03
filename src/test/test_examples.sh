@@ -473,6 +473,18 @@ test_text "https_get" "$EXAMPLES/c/https_get/https_get.prg" "USAGE:" 10
 
 }
 
+unit_42() {   # wget
+build_example "$EXAMPLES/c/wget"
+# without a URL: the usage only (HTTP and HTTPS are tested on a MEGA65; the
+# client itself on a simulated server: test_http_xemu.c)
+test_text "wget" "$EXAMPLES/c/wget/wget.prg" "USAGE:" 10
+}
+
+unit_43() {   # weather
+build_example "$EXAMPLES/c/weather"
+test_text "weather" "$EXAMPLES/c/weather/weather.prg" "USAGE:" 10
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

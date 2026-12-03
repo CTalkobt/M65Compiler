@@ -291,7 +291,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1296 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1298 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -386,7 +386,7 @@ totals code bytes by IR operation).
   as constant/fixed only with exactly one definition. Validation:
   `test_iropt_xemu.c` (xemu) and `src/test/test_optimizations.sh` (`make test`).
   The `CC45_IPO`/`CC45_LTCO`/`CC45_BANK_ANALYSIS` variables do not exist.
-- **Working pragmas**: `once`, `push_macro`/`pop_macro`, `weak`, `cc45 recurse`, `net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)` (`<net.h>`'s frame buffers), `net_irq_ring(n)` (`net_irq`'s ring), `net_sockets(n, buf)` (`<net.h>`'s sockets and ring size, #883),
+- **Working pragmas**: `once`, `push_macro`/`pop_macro`, `weak`, `cc45 recurse`, `net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)` (`<net.h>`'s frame buffers), `net_irq_ring(n)` (`net_irq`'s ring), `http_buffers_at(addr)`, `net_sockets(n, buf)` (`<net.h>`'s sockets and ring size, #883),
   `signed_default`/`unsigned_default`, `no_stack16`, `stack_top`, `stack_size`,
   `max_inline_ir_size`, `max_unroll_bytes`, `optimize(...)` (`optimize(off)` / `optimize(on)`: functions compiled as written, ca45 `.noopt_start`/`.noopt_end`), `encoding`, `overlay(name)`, `section("NAME", addr)`; `no_zp_save`/`set_bp`
   (only `-S`). Accepted without effect: `exit_rts`/`exit_halt`/`exit_brk`,
@@ -455,7 +455,7 @@ cells after the TGI screen's rows, `TGI_IOCTL_RRB`; the Y offset places them) or
 animation, collisions (`stdlib/bob*.c`, `stdlib_asm/bob_core.s45`, `bob_blit.s45`). `particle.h` is particle emitters (#757): a pool the program gives, styles as data (presets `particle_fire`, `particle_smoke`, `particle_sparks`, `particle_rain`, `particle_explosion`), a pixel each on the TGI draw page with what is under it saved, on every driver (the full-colour and 640x200 ones in `stdlib_asm/particle_core.s45`, the generic ones through `tgi_setpixel`, `stdlib/particle_draw.c`), or the program's drawing (`particle_draw_with`). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
 callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.h` (fine and coarse scrolling of the
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`
-(the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP (errors to sockets and `net_ping`, `net_ping_ttl`: traceroute #881), SNTP `net_sntp` #879; receiving by interrupt into a far ring, `net_irq` #882; DHCP host name and release, the last DNS answer kept #884; #855), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes from the hardware generator; #877), `tls.h` (a TLS 1.3 client over a TCP socket, no certificate check; #878), `hw_peripherals.h`
+(the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP (errors to sockets and `net_ping`, `net_ping_ttl`: traceroute #881), SNTP `net_sntp` #879; receiving by interrupt into a far ring, `net_irq` #882; DHCP host name and release, the last DNS answer kept #884; #855), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes from the hardware generator; #877), `tls.h` (a TLS 1.3 client over a TCP socket, no certificate check; #878), `http.h` (an HTTP/1.1 client: redirects, chunked; https with `HTTP_HTTPS`; #880), `hw_peripherals.h`
 (CPU speed, debug output; the joystick ports' detection is `input.h`'s), `rrb.h` (16-bit character rows, GOTOX tokens)
 (#645). The headers once kept for the future (`#ifdef CC45_FUTURE`, no library behind them) are gone (#850).
 
