@@ -21,7 +21,7 @@
 cc45.icallinfo = 1
 
 .global _http_get, _http_info
-.extern _gethostbyname, _socket, _connect, _send, _recv, _closesocket, _errno
+.extern _gethostbyname, _socket, _connect, _send, _recv, _closesocket, _errno, _net_poll, _clock
 .extern ___net_sock_stream
 .extern ___http_tls_connect, ___http_tls_send, ___http_tls_recv, ___http_tls_close, ___http_weak
 .extern ___http_call_header, ___http_call_body, ___http_body, ___http_ctx
@@ -40,6 +40,7 @@ Q = $0A                     ; another
 HOPS = 5                    ; redirects followed
 EINVAL = 3
 EPROTO = 26
+EMFILE = 14
 RECV = 255                  ; bytes asked for a time (an index fits a byte)
 
 S_HEAD = 0                  ; the status line and headers
@@ -615,22 +616,8 @@ proc __hp_request
     sta ADDR+2
     lda PORT
     sta ADDR+3
-    lda #2                  ; socket(AF_INET, SOCK_STREAM, 0)
-    sta $10
-    lda #0
-    sta $11
-    sta $14
-    sta $15
-    lda ___net_sock_stream
-    sta $12
-    lda ___net_sock_stream+1
-    sta $13
-    jsr _socket
-    sta SOCK
-    stx SOCK+1
-    txa
-    bpl @sock
-    sec
+    jsr __hp_socket
+    bcc @sock
     rts
 @sock:
     lda SOCK
@@ -693,6 +680,56 @@ proc __hp_request
 @fail:
     jsr __hp_close          ; (errno kept)
     sec
+    rts
+endproc
+
+; socket(AF_INET, SOCK_STREAM, 0) into SOCK: C clear; C set errno. While
+; none is free (EMFILE: a connection this end closed holds its socket 2 s in
+; TIME_WAIT, as a redirect's does) net_poll and try again, 3 s at most
+proc __hp_socket
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    sta T4
+    stx T4+1
+@try:
+    lda #2                  ; AF_INET
+    sta $10
+    lda #0
+    sta $11
+    sta $14
+    sta $15
+    lda ___net_sock_stream
+    sta $12
+    lda ___net_sock_stream+1
+    sta $13
+    jsr _socket
+    sta SOCK
+    stx SOCK+1
+    txa
+    bpl @ok
+    lda _errno+1
+    bne @fail
+    lda _errno
+    cmp #EMFILE
+    bne @fail
+    jsr _net_poll
+    jsr _clock              ; (frames since the first try)
+    sec
+    sbc T4
+    sta T4+2
+    txa
+    sbc T4+1
+    bne @fail
+    lda T4+2
+    cmp #180
+    bcc @try
+@fail:
+    sec
+    rts
+@ok:
+    clc
     rts
 endproc
 

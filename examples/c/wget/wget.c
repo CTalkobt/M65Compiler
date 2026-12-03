@@ -28,6 +28,14 @@
 #include <errno.h>
 
 NET_FRAME_SIZE(590);                    /* both frame buffers at $1600-$1A9F */
+#ifndef WGET_SOCKETS                    /* (2: DNS's and the connection; http_get waits */
+#ifdef WGET_LOG                         /* for one a redirect left in TIME_WAIT; and the */
+#define WGET_SOCKETS 3                  /* log's) */
+#else
+#define WGET_SOCKETS 2
+#endif
+#endif
+NET_SOCKETS(WGET_SOCKETS, 1536);        /* (61 bytes of BSS a socket) */
 HTTP_BUFFERS_AT(0x1AA0);                /* and http's after them, to $1D27 */
 HTTP_HTTPS;
 #pragma section("low", 0x1D28)          /* and the program's own buffers after http's */
