@@ -40,7 +40,7 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global ___net_rx, ___net_tx, ___net_cfg, ___net_wait, ___net_bcast_ok
+.global ___net_cfg, ___net_wait, ___net_bcast_ok
 .global _net_init, _net_config, _net_timeout, _net_info, _net_poll
 .global ___net_get16, ___net_put16, ___net_csum_add, ___net_csum, ___net_random
 .global ___net_waiting, ___net_ip_send
@@ -48,6 +48,7 @@ cc45.icallinfo = 1
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .extern ___net_icmp_reply
+.extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
 ENOMEM = 2
@@ -60,8 +61,6 @@ ___net_wait:    .word 250   ; net_timeout's frames (5 s at 50 Hz; 0 forever)
 __nc_x:         .word $2A5B  ; __net_random's state
 
 .segment "bss"
-___net_rx:      .res 1516   ; 1514 and a byte of padding (odd lengths), rounded
-___net_tx:      .res 1516
 ___net_cfg:     .res 26
 ___net_bcast_ok: .res 1     ; DHCP running: IP frames for any address taken
 __arp_ip:       .res 16     ; the cache: byte b of entry e at b * 4 + e
@@ -668,10 +667,10 @@ proc ___net_ip_send
     sta __nc_len
     ldx $15
     stx __nc_len+1
-    cpx #>1481              ; 1480 at most
+    cpx #>___net_ip_lim              ; 1480 at most
     bcc @size_ok
     bne @too_long
-    cmp #<1481
+    cmp #<___net_ip_lim
     bcc @size_ok
 @too_long:
     lda #EMSGSIZE
@@ -933,11 +932,11 @@ proc __nc_icmp_in
     bcc @out
     bra @size_ok
 @long:
-    cmp #>1481
+    cmp #>___net_ip_lim
     bcc @size_ok
     bne @out
     lda __nc_pl
-    cmp #<1481
+    cmp #<___net_ip_lim
     bcs @out
 @size_ok:
     jsr __nc_payload

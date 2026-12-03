@@ -33,6 +33,7 @@
 cc45.icallinfo = 1
 
 .global _listen, _accept, _shutdown, ___net_sock_stream
+.extern ___net_mss              ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .global ___net_tcp_in, ___net_tcp_tick
 .extern ___net_sk, ___net_fail, ___net_valid, ___net_ring, ___net_sock_alloc, ___net_sock_free
@@ -42,7 +43,6 @@ cc45.icallinfo = 1
 
 NET_MAX_SOCKETS = 4
 NET_SOCK_BUF = 1536
-OUR_MSS = 1460
 MAX_RETRIES = 6
 
 EINVAL = 3
@@ -426,13 +426,13 @@ proc __nt_segment
     ldy #20
     and #F_SYN
     beq @hl
-    lda #2                  ; MSS 1460
+    lda #2                  ; our MSS (1460 with full frames)
     sta ___net_tx+54
     lda #4
     sta ___net_tx+55
-    lda #>OUR_MSS
+    lda #>___net_mss
     sta ___net_tx+56
-    lda #<OUR_MSS
+    lda #<___net_mss
     sta ___net_tx+57
     ldy #24
 @hl:
@@ -968,7 +968,7 @@ proc __nt_take_mss
     cmp #2
     bcc @done
     sta __nt_n
-    lda __nt_k              ; the MSS (kind 2, length 4): min(it, 1460)
+    lda __nt_k              ; the MSS (kind 2, length 4): min(it, our MSS)
     cmp #2
     bne @skip
     lda __nt_n
@@ -982,13 +982,13 @@ proc __nt_take_mss
     sta __nt_w
     dey
     dey
-    cmp #<(OUR_MSS+1)
+    cmp #<(___net_mss+1)
     lda __nt_w+1
-    sbc #>(OUR_MSS+1)
+    sbc #>(___net_mss+1)
     bcc @mss
-    lda #<OUR_MSS
+    lda #<___net_mss
     sta __nt_w
-    lda #>OUR_MSS
+    lda #>___net_mss
     sta __nt_w+1
 @mss:
     lda __nt_w

@@ -54,7 +54,7 @@ cc45.icallinfo = 1
 .global _hw_eth_recv_packet, _hw_eth_send_packet, _hw_eth_mii_read, _net_link, _net_stats
 .weak ___net_drv_init, ___net_drv_recv, ___net_drv_send
 .global ___net_drv_init, ___net_drv_recv, ___net_drv_send
-.extern _clock, ___dma_copy_far
+.extern _clock, ___dma_copy_far, ___net_frame_max
 
 FRAME_MAX = 1514
 
@@ -651,9 +651,9 @@ proc ___net_drv_recv
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda #<FRAME_MAX
-    sta $12
-    lda #>FRAME_MAX
+    lda #<___net_frame_max  ; (the program's frame buffer: net_frames.s45 or
+    sta $12                 ; its NET_FRAME_SIZE)
+    lda #>___net_frame_max
     sta $13
     jmp _hw_eth_recv_packet
     .func_flags zp_call

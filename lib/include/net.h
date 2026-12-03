@@ -152,6 +152,20 @@ __fastcall__ void net_poll(void);
 __fastcall__ void net_timeout(unsigned int frames);
 __fastcall__ const net_info_t *net_info(void);
 
+/* Smaller frame buffers, chosen when the program is linked: NET_FRAME_SIZE(n)
+ * at file scope in one of the program's files (n a number from 590 to 1514,
+ * the default) makes the two frame buffers n + 2 bytes each instead of
+ * 1516: NET_FRAME_SIZE(590) saves 1.8 KB of bank 0. Frames longer than n
+ * are then dropped, so UDP datagrams are at most n - 42 bytes each way
+ * (sendto: EMSGSIZE), pings n - 42 (NET_PING_MAX does not change), and TCP
+ * offers and sends segments of at most n - 54 bytes (536 at 590: slower
+ * bulk transfers). 590 is the least: DHCP needs 576-byte IP datagrams. */
+#define NET_FRAME_SIZE(n)                                                                   \
+    asm(".global ___net_rx, ___net_tx, ___net_frame_max, ___net_ip_lim, ___net_udp_max, "  \
+        "___net_mss\n___net_frame_max = " #n "\n___net_ip_lim = " #n " - 33\n"           \
+        "___net_udp_max = " #n " - 42\n___net_mss = " #n " - 54\n.segment \"bss\"\n"      \
+        "___net_rx: .res " #n " + 2\n___net_tx: .res " #n " + 2\n")
+
 /* The PHY's link: 1 up, 0 down, -1 no PHY answers (MII register 1 bit 2) */
 __fastcall__ signed int net_link(void);
 
@@ -183,7 +197,7 @@ __fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len);
  * for this program's requests (its identifier): 1 with *r filled, else 0.
  * One reply is kept until taken (a second before then is dropped), so ping
  * one at a time. Timing is the program's (clock(): frames). */
-#define NET_PING_MAX 1472
+#define NET_PING_MAX 1472                /* (with full frames: see NET_FRAME_SIZE) */
 typedef struct {
     in_addr_t from;                      /* who answered (network order) */
     unsigned int seq;                    /* the request's sequence number */

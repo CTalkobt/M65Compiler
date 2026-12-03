@@ -20,6 +20,10 @@
 #include <errno.h>
 #include <time.h>
 
+#ifdef SMALL_FRAMES
+NET_FRAME_SIZE(590);                    /* 590-byte frames: 1.8 KB less */
+#endif
+
 #ifndef PC_IP
 #define PC_IP "192.168.1.96"
 #endif
