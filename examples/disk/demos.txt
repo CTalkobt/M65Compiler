@@ -10,6 +10,7 @@ c/tgi_images/tgi_images.prg          | tgi images   | tgi images - stamped, scal
 c/bob_demo/bob_demo.prg              | bob demo     | bob demo - software sprites
 c/bob_rrb/bob_rrb.prg                | bob rrb      | bob rrb - sprites on the rrb
 c/particles/particles.prg            | particles    | particles - fire and fireworks
+c/comets/comets.prg                  | comets       | comets - particles and bobs
 c/map_decode/map_decode.prg          | map decode   | map decode - what the cpu sees
 c/calc_graph/calc_graph.prg          | calc graph   | calc graph - a calculator that plots
 c/forth/forth.prg                    | forth        | forth - a tiny forth
