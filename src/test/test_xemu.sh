@@ -3694,6 +3694,8 @@ for nimode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_net_irq_xemu.c $niname (compilation/linking failed)" "src/test-resources/test_net_irq_xemu.c" "build/test/test_net_irq_${niname}_xemu.prg" "$niflags" -- "test_net_irq_$niname" "build/test/test_net_irq_${niname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
     echo "Testing test_dma_builtin_xemu.c ($niname)..."
     xemu_case "FAIL: test_dma_builtin_xemu.c $niname (compilation/linking failed)" "src/test-resources/test_dma_builtin_xemu.c" "build/test/test_dma_builtin_${niname}_xemu.prg" "$niflags" -- "test_dma_builtin_$niname" "build/test/test_dma_builtin_${niname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: <tls.h>'s tls_close gives its record buffer back to the far heap
 # (TLS itself is tested on a MEGA65)
 for tlmode in "zp|" "stack|-fno-zpcall"; do
