@@ -1,0 +1,820 @@
+; fe25519.s45 — X25519 (RFC 7748) for <crypto.h> (#877): the field of
+; p = 2^255 - 19 and the Montgomery ladder
+;
+; A field element is 8 limbs of 32 bits, little-endian, any value below
+; 2^256 (not reduced below p until the end: x25519.c's freeze). Products use
+; the MEGA65's 32 x 32 -> 64-bit multiplier ($D770: MULTINA, $D774:
+; MULTINB, $D778: the product), column by column (Comba: a 96-bit
+; accumulator R0 R1 R2), then 2^256 = 38 (mod p) folds the upper half:
+; FR = FT_lo + 38 FT_hi, and the last carry c as 38 c. The Q instructions
+; have no indexed modes (and (bp),z would take Z from the Q just loaded),
+; so the routines work on fixed buffers: FA, FB in, FR out; the ladder
+; copies its variables in and out (__fe_lda / __fe_ldb / __fe_st).
+;
+;   void __x25519_ladder(void)   __x_k (the clamped scalar), __x_u (u) ->
+;                                __x_out = x2 / z2, below 2^256
+;
+; Constant time: no branch or table index depends on the scalar or the
+; values (the swaps by masks, carries multiplied in); the loops' counts and
+; the bit position are public.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___x25519_ladder, ___x_k, ___x_u, ___x_out
+.global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665
+
+MULA = $D770
+MULB = $D774
+MULO = $D778
+
+.segment "data"
+K38:        .dword 38
+ZERO:       .dword 0
+ZERO32:     .res 32         ; 0 (a copy is an add of it)
+
+.segment "bss"
+FA:         .res 32         ; the routines' operands,
+FB:         .res 32
+FR:         .res 32         ; result,
+FT:         .res 64         ; and the product before reduction
+R0:         .res 4          ; the column accumulator
+R1:         .res 4
+R2:         .res 4
+___x_k:     .res 32         ; the scalar (clamped)
+___x_u:     .res 32         ; u
+___x_out:   .res 32         ; x2 / z2
+X1:         .res 32         ; the ladder's variables
+X2:         .res 32
+Z2:         .res 32
+X3:         .res 32
+Z3:         .res 32
+TA:         .res 32
+TB:         .res 32
+TC:         .res 32
+TD:         .res 32
+AA:         .res 32
+BB:         .res 32
+EE:         .res 32
+DA:         .res 32
+CB:         .res 32
+T0:         .res 32         ; (temporaries, also the inversion's)
+T1:         .res 32
+T2:         .res 32
+T3:         .res 32
+TMP:        .res 4
+MASK:       .res 4          ; __fe_cswap's
+CNT:        .res 1          ; a loop's count
+BIT:        .res 1          ; the scalar's bit now: 254 .. 0
+SWAP:       .res 1
+KT:         .res 1
+
+.segment "code"
+
+; ---- macros ------------------------------------------------------------------
+
+; R0 += a_i * b_j (into R1, R2 the carries)
+.macro prod i, j
+    ldq FA+4*(i)
+    stq MULA
+    ldq FB+4*(j)
+    stq MULB
+    clc
+    ldq MULO
+    adcq R0
+    stq R0
+    ldq MULO+4
+    adcq R1
+    stq R1
+    lda R2                  ; (the carry added: no branch)
+    adc #0
+    sta R2
+.endmacro
+
+; column k done: FT_k = R0; R0 R1 R2 shifted down a limb
+.macro col k
+    ldq R0
+    stq FT+4*(k)
+    ldq R1
+    stq R0
+    ldq R2
+    stq R1
+    lda #0
+    sta R2
+.endmacro
+
+; limb i of the reduction: FR_i = FT_i + 38 FT_(8+i) + the carry (R0 R1)
+.macro red i
+    clc
+    ldq FT+4*(i)
+    adcq R0
+    stq R0
+    lda R1
+    adc #0
+    sta R1
+    ldq FT+32+4*(i)
+    stq MULB
+    clc
+    ldq MULO
+    adcq R0
+    stq R0
+    ldq MULO+4
+    adcq R1
+    stq R1
+    ldq R0
+    stq FR+4*(i)
+    ldq R1
+    stq R0
+    lda #0
+    tax
+    tay
+    taz
+    stq R1
+.endmacro
+
+; limb i of a multiply by a small constant (MULA): FR_i = FA_i c + the carry
+.macro small i
+    ldq FA+4*(i)
+    stq MULB
+    clc
+    ldq MULO
+    adcq R0
+    stq R0
+    ldq MULO+4
+    adcq R1
+    stq R1
+    ldq R0
+    stq FR+4*(i)
+    ldq R1
+    stq R0
+    lda #0
+    tax
+    tay
+    taz
+    stq R1
+.endmacro
+
+; dst = op(a, b): the operands copied in, the result out
+.macro fop op, dst, a, b
+    lda #<(a)
+    ldx #>(a)
+    jsr __fe_lda
+    lda #<(b)
+    ldx #>(b)
+    jsr __fe_ldb
+    jsr op
+    lda #<(dst)
+    ldx #>(dst)
+    jsr __fe_st
+.endmacro
+
+; dst = dst^(2^n)
+.macro fsqn dst, n
+    lda #(n)
+    sta CNT
+@l\@:
+    fop ___fe_mul, dst, dst, dst
+    dec CNT
+    bne @l\@
+.endmacro
+
+; ---- copies ------------------------------------------------------------------
+
+; FA = the 32 bytes at A/X
+proc __fe_lda
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $08
+    stx $09
+    ldy #31
+@copy:
+    lda ($08),y
+    sta FA,y
+    dey
+    bpl @copy
+    rts
+endproc
+
+; FB = the 32 bytes at A/X
+proc __fe_ldb
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $08
+    stx $09
+    ldy #31
+@copy:
+    lda ($08),y
+    sta FB,y
+    dey
+    bpl @copy
+    rts
+endproc
+
+; the 32 bytes at A/X = FR
+proc __fe_st
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $08
+    stx $09
+    ldy #31
+@copy:
+    lda FR,y
+    sta ($08),y
+    dey
+    bpl @copy
+    rts
+endproc
+
+; ---- the field -----------------------------------------------------------------
+
+; FR += 38 R0 (R0 below 2^26), and 38 more when that carries out of 2^256
+; (no branches: the carries are multiplied in)
+proc __fe_fold
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #38
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULA
+    ldq R0
+    stq MULB
+    clc
+    ldq MULO
+    adcq FR
+    stq FR
+    ldq FR+4
+    adcq ZERO
+    stq FR+4
+    ldq FR+8
+    adcq ZERO
+    stq FR+8
+    ldq FR+12
+    adcq ZERO
+    stq FR+12
+    ldq FR+16
+    adcq ZERO
+    stq FR+16
+    ldq FR+20
+    adcq ZERO
+    stq FR+20
+    ldq FR+24
+    adcq ZERO
+    stq FR+24
+    ldq FR+28
+    adcq ZERO
+    stq FR+28
+    lda #0                  ; 38 more when that carried out (38 c: no branch)
+    rol a
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULB
+    clc
+    ldq MULO
+    adcq FR
+    stq FR
+    rts
+endproc
+
+; FR = FA * FB
+proc ___fe_mul
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    tax
+    tay
+    taz
+    stq R0
+    stq R1
+    stq R2
+    prod 0, 0
+    col 0
+    prod 0, 1
+    prod 1, 0
+    col 1
+    prod 0, 2
+    prod 1, 1
+    prod 2, 0
+    col 2
+    prod 0, 3
+    prod 1, 2
+    prod 2, 1
+    prod 3, 0
+    col 3
+    prod 0, 4
+    prod 1, 3
+    prod 2, 2
+    prod 3, 1
+    prod 4, 0
+    col 4
+    prod 0, 5
+    prod 1, 4
+    prod 2, 3
+    prod 3, 2
+    prod 4, 1
+    prod 5, 0
+    col 5
+    prod 0, 6
+    prod 1, 5
+    prod 2, 4
+    prod 3, 3
+    prod 4, 2
+    prod 5, 1
+    prod 6, 0
+    col 6
+    prod 0, 7
+    prod 1, 6
+    prod 2, 5
+    prod 3, 4
+    prod 4, 3
+    prod 5, 2
+    prod 6, 1
+    prod 7, 0
+    col 7
+    prod 1, 7
+    prod 2, 6
+    prod 3, 5
+    prod 4, 4
+    prod 5, 3
+    prod 6, 2
+    prod 7, 1
+    col 8
+    prod 2, 7
+    prod 3, 6
+    prod 4, 5
+    prod 5, 4
+    prod 6, 3
+    prod 7, 2
+    col 9
+    prod 3, 7
+    prod 4, 6
+    prod 5, 5
+    prod 6, 4
+    prod 7, 3
+    col 10
+    prod 4, 7
+    prod 5, 6
+    prod 6, 5
+    prod 7, 4
+    col 11
+    prod 5, 7
+    prod 6, 6
+    prod 7, 5
+    col 12
+    prod 6, 7
+    prod 7, 6
+    col 13
+    prod 7, 7
+    col 14
+    ldq R0
+    stq FT+60
+    lda #38                 ; the upper half folded: FR = FT_lo + 38 FT_hi
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULA
+    lda #0
+    tax
+    tay
+    taz
+    stq R0
+    stq R1
+    red 0
+    red 1
+    red 2
+    red 3
+    red 4
+    red 5
+    red 6
+    red 7
+    jmp __fe_fold
+    .func_flags zp_call
+endproc
+
+; FR = FA + FB
+proc ___fe_add
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    ldq FA+0
+    adcq FB+0
+    stq FR+0
+    ldq FA+4
+    adcq FB+4
+    stq FR+4
+    ldq FA+8
+    adcq FB+8
+    stq FR+8
+    ldq FA+12
+    adcq FB+12
+    stq FR+12
+    ldq FA+16
+    adcq FB+16
+    stq FR+16
+    ldq FA+20
+    adcq FB+20
+    stq FR+20
+    ldq FA+24
+    adcq FB+24
+    stq FR+24
+    ldq FA+28
+    adcq FB+28
+    stq FR+28
+    lda #0                  ; the carry (2^256 = 38) folded, 0 or 1
+    rol a
+    ldx #0
+    ldy #0
+    ldz #0
+    stq R0
+    jmp __fe_fold
+    .func_flags zp_call
+endproc
+
+; FR = FA - FB
+proc ___fe_sub
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sec
+    ldq FA+0
+    sbcq FB+0
+    stq FR+0
+    ldq FA+4
+    sbcq FB+4
+    stq FR+4
+    ldq FA+8
+    sbcq FB+8
+    stq FR+8
+    ldq FA+12
+    sbcq FB+12
+    stq FR+12
+    ldq FA+16
+    sbcq FB+16
+    stq FR+16
+    ldq FA+20
+    sbcq FB+20
+    stq FR+20
+    ldq FA+24
+    sbcq FB+24
+    stq FR+24
+    ldq FA+28
+    sbcq FB+28
+    stq FR+28
+    lda #38                 ; a borrow (C clear) added 2^256: 38 b taken off
+    ldx #0                  ; (no branches: b = 1 - C multiplied in)
+    ldy #0
+    ldz #0
+    stq MULA
+    lda #0
+    rol a
+    eor #1
+    stq MULB
+    sec
+    ldq FR
+    sbcq MULO
+    stq FR
+    ldq FR+4
+    sbcq ZERO
+    stq FR+4
+    ldq FR+8
+    sbcq ZERO
+    stq FR+8
+    ldq FR+12
+    sbcq ZERO
+    stq FR+12
+    ldq FR+16
+    sbcq ZERO
+    stq FR+16
+    ldq FR+20
+    sbcq ZERO
+    stq FR+20
+    ldq FR+24
+    sbcq ZERO
+    stq FR+24
+    ldq FR+28
+    sbcq ZERO
+    stq FR+28
+    lda #0                  ; (again: it was below 38; FR's low word is then
+    rol a                   ; near 2^32, so no further borrow)
+    eor #1
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULB
+    sec
+    ldq FR
+    sbcq MULO
+    stq FR
+    rts
+    .func_flags zp_call
+endproc
+
+; FR = FA * 121665 ((486662 - 2) / 4: the curve's a24)
+proc ___fe_mul121665
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #$41                ; 121665 = $1DB41
+    ldx #$DB
+    ldy #$01
+    ldz #0
+    stq MULA
+    lda #0
+    tax
+    tay
+    taz
+    stq R0
+    stq R1
+    small 0
+    small 1
+    small 2
+    small 3
+    small 4
+    small 5
+    small 6
+    small 7
+    jmp __fe_fold
+    .func_flags zp_call
+endproc
+
+; X2 <-> X3 and Z2 <-> Z3 when A is 1 (A 0 or 1): t = mask & (x ^ y), x ^= t,
+; y ^= t, the same work either way (no branch on the scalar's bits)
+proc __fe_cswap
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    eor #$FF                ; the mask: 0 - A ($FFFFFFFF or 0)
+    clc
+    adc #1
+    sta MASK
+    sta MASK+1
+    sta MASK+2
+    sta MASK+3
+    ldq X2+0
+    eorq X3+0
+    andq MASK
+    stq TMP
+    ldq X2+0
+    eorq TMP
+    stq X2+0
+    ldq X3+0
+    eorq TMP
+    stq X3+0
+    ldq X2+4
+    eorq X3+4
+    andq MASK
+    stq TMP
+    ldq X2+4
+    eorq TMP
+    stq X2+4
+    ldq X3+4
+    eorq TMP
+    stq X3+4
+    ldq X2+8
+    eorq X3+8
+    andq MASK
+    stq TMP
+    ldq X2+8
+    eorq TMP
+    stq X2+8
+    ldq X3+8
+    eorq TMP
+    stq X3+8
+    ldq X2+12
+    eorq X3+12
+    andq MASK
+    stq TMP
+    ldq X2+12
+    eorq TMP
+    stq X2+12
+    ldq X3+12
+    eorq TMP
+    stq X3+12
+    ldq X2+16
+    eorq X3+16
+    andq MASK
+    stq TMP
+    ldq X2+16
+    eorq TMP
+    stq X2+16
+    ldq X3+16
+    eorq TMP
+    stq X3+16
+    ldq X2+20
+    eorq X3+20
+    andq MASK
+    stq TMP
+    ldq X2+20
+    eorq TMP
+    stq X2+20
+    ldq X3+20
+    eorq TMP
+    stq X3+20
+    ldq X2+24
+    eorq X3+24
+    andq MASK
+    stq TMP
+    ldq X2+24
+    eorq TMP
+    stq X2+24
+    ldq X3+24
+    eorq TMP
+    stq X3+24
+    ldq X2+28
+    eorq X3+28
+    andq MASK
+    stq TMP
+    ldq X2+28
+    eorq TMP
+    stq X2+28
+    ldq X3+28
+    eorq TMP
+    stq X3+28
+    ldq Z2+0
+    eorq Z3+0
+    andq MASK
+    stq TMP
+    ldq Z2+0
+    eorq TMP
+    stq Z2+0
+    ldq Z3+0
+    eorq TMP
+    stq Z3+0
+    ldq Z2+4
+    eorq Z3+4
+    andq MASK
+    stq TMP
+    ldq Z2+4
+    eorq TMP
+    stq Z2+4
+    ldq Z3+4
+    eorq TMP
+    stq Z3+4
+    ldq Z2+8
+    eorq Z3+8
+    andq MASK
+    stq TMP
+    ldq Z2+8
+    eorq TMP
+    stq Z2+8
+    ldq Z3+8
+    eorq TMP
+    stq Z3+8
+    ldq Z2+12
+    eorq Z3+12
+    andq MASK
+    stq TMP
+    ldq Z2+12
+    eorq TMP
+    stq Z2+12
+    ldq Z3+12
+    eorq TMP
+    stq Z3+12
+    ldq Z2+16
+    eorq Z3+16
+    andq MASK
+    stq TMP
+    ldq Z2+16
+    eorq TMP
+    stq Z2+16
+    ldq Z3+16
+    eorq TMP
+    stq Z3+16
+    ldq Z2+20
+    eorq Z3+20
+    andq MASK
+    stq TMP
+    ldq Z2+20
+    eorq TMP
+    stq Z2+20
+    ldq Z3+20
+    eorq TMP
+    stq Z3+20
+    ldq Z2+24
+    eorq Z3+24
+    andq MASK
+    stq TMP
+    ldq Z2+24
+    eorq TMP
+    stq Z2+24
+    ldq Z3+24
+    eorq TMP
+    stq Z3+24
+    ldq Z2+28
+    eorq Z3+28
+    andq MASK
+    stq TMP
+    ldq Z2+28
+    eorq TMP
+    stq Z2+28
+    ldq Z3+28
+    eorq TMP
+    stq Z3+28
+    rts
+endproc
+
+; ---- the ladder ----------------------------------------------------------------
+
+proc ___x25519_ladder
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #31                 ; x1 = x3 = u; x2 = 1, z2 = 0; z3 = 1
+@init:
+    lda ___x_u,y
+    sta X1,y
+    sta X3,y
+    lda #0
+    sta X2,y
+    sta Z2,y
+    sta Z3,y
+    dey
+    bpl @init
+    lda #1
+    sta X2
+    sta Z3
+    lda #0
+    sta SWAP
+    lda #254
+    sta BIT
+@step:
+    lda BIT                 ; k_t: bit t of the scalar
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda ___x_k,x
+    sta KT
+    lda BIT
+    and #7
+    tax
+    beq @got
+@shift:
+    lsr KT
+    dex
+    bne @shift
+@got:
+    lda KT
+    and #1
+    sta KT
+    eor SWAP
+    jsr __fe_cswap
+    lda KT
+    sta SWAP
+    fop ___fe_add, TA, X2, Z2       ; A = x2 + z2
+    fop ___fe_sub, TB, X2, Z2       ; B = x2 - z2
+    fop ___fe_add, TC, X3, Z3       ; C = x3 + z3
+    fop ___fe_sub, TD, X3, Z3       ; D = x3 - z3
+    fop ___fe_mul, AA, TA, TA       ; AA = A^2
+    fop ___fe_mul, BB, TB, TB       ; BB = B^2
+    fop ___fe_sub, EE, AA, BB       ; E = AA - BB
+    fop ___fe_mul, DA, TD, TA       ; DA = D A
+    fop ___fe_mul, CB, TC, TB       ; CB = C B
+    fop ___fe_add, T0, DA, CB       ; x3 = (DA + CB)^2
+    fop ___fe_mul, X3, T0, T0
+    fop ___fe_sub, T0, DA, CB       ; z3 = x1 (DA - CB)^2
+    fop ___fe_mul, T0, T0, T0
+    fop ___fe_mul, Z3, X1, T0
+    fop ___fe_mul, X2, AA, BB       ; x2 = AA BB
+    fop ___fe_mul121665, T0, EE, EE  ; z2 = E (AA + a24 E)
+    fop ___fe_add, T0, AA, T0
+    fop ___fe_mul, Z2, EE, T0
+    dec BIT
+    lda BIT
+    cmp #$FF
+    beq @ladder_done
+    jmp @step
+@ladder_done:
+    lda SWAP
+    jsr __fe_cswap
+    ; x2 / z2: z2^(p - 2) (ref10's chain: 254 squares, 11 products)
+    fop ___fe_mul, T0, Z2, Z2       ; z^2
+    fop ___fe_mul, T1, T0, T0       ; z^4
+    fop ___fe_mul, T1, T1, T1       ; z^8
+    fop ___fe_mul, T1, T1, Z2       ; z^9
+    fop ___fe_mul, T0, T1, T0       ; z^11
+    fop ___fe_mul, T2, T0, T0       ; z^22
+    fop ___fe_mul, T1, T2, T1       ; z^(2^5 - 1)
+    fop ___fe_add, T2, T1, ZERO32   ; (a copy)
+    fsqn T2, 5
+    fop ___fe_mul, T1, T2, T1       ; z^(2^10 - 1)
+    fop ___fe_add, T2, T1, ZERO32
+    fsqn T2, 10
+    fop ___fe_mul, T2, T2, T1       ; z^(2^20 - 1)
+    fop ___fe_add, T3, T2, ZERO32
+    fsqn T3, 20
+    fop ___fe_mul, T2, T3, T2       ; z^(2^40 - 1)
+    fsqn T2, 10
+    fop ___fe_mul, T1, T2, T1       ; z^(2^50 - 1)
+    fop ___fe_add, T2, T1, ZERO32
+    fsqn T2, 50
+    fop ___fe_mul, T2, T2, T1       ; z^(2^100 - 1)
+    fop ___fe_add, T3, T2, ZERO32
+    fsqn T3, 100
+    fop ___fe_mul, T2, T3, T2       ; z^(2^200 - 1)
+    fsqn T2, 50
+    fop ___fe_mul, T2, T2, T1       ; z^(2^250 - 1)
+    fsqn T2, 5
+    fop ___fe_mul, T2, T2, T0       ; z^(2^255 - 21) = z^(p - 2)
+    fop ___fe_mul, ___x_out, X2, T2
+    rts
+    .func_flags zp_call
+endproc

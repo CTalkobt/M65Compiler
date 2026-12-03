@@ -3278,6 +3278,34 @@ for comode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_conio_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_conio_xemu.c" "build/test/test_conio_${coname}_xemu.prg" "$coflags" -- "test_conio_$coname" "build/test/test_conio_${coname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s X25519 against RFC 7748's vectors (#877)
+for xmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r xname xflags <<< "$xmode"
+    echo "Testing test_x25519_xemu.c ($xname)..."
+    xemu_case "FAIL: test_x25519_xemu.c $xname (compilation/linking failed)" "src/test-resources/test_x25519_xemu.c" "build/test/test_x25519_${xname}_xemu.prg" "$xflags" -- "test_x25519_$xname" "build/test/test_x25519_${xname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
+# Test: <crypto.h>'s ChaCha20, Poly1305 and their AEAD against RFC 8439 (#877)
+for cpmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r cpname cpflags <<< "$cpmode"
+    echo "Testing test_chacha20_poly1305_xemu.c ($cpname)..."
+    xemu_case "FAIL: test_chacha20_poly1305_xemu.c $cpname (compilation/linking failed)" "src/test-resources/test_chacha20_poly1305_xemu.c" "build/test/test_chacha20_poly1305_${cpname}_xemu.prg" "$cpflags" -- "test_chacha20_poly1305_$cpname" "build/test/test_chacha20_poly1305_${cpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
+# Test: <crypto.h>'s SHA-256, HMAC-SHA256 and HKDF (#877)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r shname shflags <<< "$shmode"
+    echo "Testing test_sha256_xemu.c ($shname)..."
+    xemu_case "FAIL: test_sha256_xemu.c $shname (compilation/linking failed)" "src/test-resources/test_sha256_xemu.c" "build/test/test_sha256_${shname}_xemu.prg" "$shflags" -- "test_sha256_$shname" "build/test/test_sha256_${shname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+# Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
+for crmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r crname crflags <<< "$crmode"
+    echo "Testing test_crypto_random_xemu.c ($crname)..."
+    xemu_case "FAIL: test_crypto_random_xemu.c $crname (compilation/linking failed)" "src/test-resources/test_crypto_random_xemu.c" "build/test/test_crypto_random_${crname}_xemu.prg" "$crflags" -- "test_crypto_random_$crname" "build/test/test_crypto_random_${crname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: <time.h>'s clock_us (frames and the raster line)
 for cumode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r cuname cuflags <<< "$cumode"
