@@ -1939,6 +1939,65 @@ void IRBuilder::addUplevelChain(ir::Inst& inst, int levels) {
     }
 }
 
+bool IRBuilder::declareBuiltinLibFunction(const std::string& name) {
+    // As <string.h>, <stdio.h>, <stdlib.h> and <alloca.h> declare them (size_t
+    // is unsigned int): a later declaration from the header then agrees
+    struct P { const char* type; int ptr; bool isConst; };
+    struct L {
+        const char* name; const char* ret; int retPtr; bool retSigned;
+        bool fastcall; int purity; bool noreturn; std::vector<P> params;
+    };
+    static const P vp{"void", 1, false}, cvp{"void", 1, true}, cp{"char", 1, false}, ccp{"char", 1, true},
+                   u{"int", 0, false};
+    static const std::vector<L> libs = {
+        {"memcpy", "void", 1, false, true, 0, false, {vp, cvp, u}},
+        {"memcmp", "int", 0, true, true, 1, false, {cvp, cvp, u}},
+        {"strlen", "int", 0, false, true, 1, false, {ccp}},
+        {"strcpy", "char", 1, false, true, 0, false, {cp, ccp}},
+        {"strncpy", "char", 1, false, true, 0, false, {cp, ccp, u}},
+        {"strcmp", "int", 0, true, true, 1, false, {ccp, ccp}},
+        {"strcat", "char", 1, false, true, 0, false, {cp, ccp}},
+        {"strchr", "char", 1, false, true, 1, false, {ccp, u}},
+        {"strstr", "char", 1, false, false, 1, false, {ccp, ccp}},
+        {"puts", "int", 0, false, true, 0, false, {cp}},
+        {"putstr", "int", 0, false, true, 0, false, {ccp}},
+        {"putchar", "int", 0, false, true, 0, false, {u}},
+        {"malloc", "void", 1, false, true, 0, false, {u}},
+        {"free", "void", 0, false, true, 0, false, {vp}},
+        {"calloc", "void", 1, false, true, 0, false, {u, u}},
+        {"realloc", "void", 1, false, true, 0, false, {vp, u}},
+        {"exit", "void", 0, false, true, 0, true, {u}},
+        {"abort", "void", 0, false, true, 0, true, {}},
+        {"alloca", "void", 1, false, true, 0, false, {u}},
+    };
+    for (const auto& l : libs) {
+        if (name != l.name) continue;
+        auto fd = std::make_unique<FunctionDeclaration>(l.name, l.ret);
+        fd->returnPointerLevel = l.retPtr;
+        fd->isSigned = l.retSigned;
+        fd->isPrototype = true;
+        fd->hasParamTypes = true;
+        fd->isFastcall = l.fastcall;
+        fd->purity = l.purity;
+        fd->isNoreturn = l.noreturn;
+        int i = 0;
+        for (const auto& p : l.params) {
+            Parameter prm;
+            prm.type = p.type;
+            prm.pointerLevel = p.ptr;
+            prm.isConst = p.isConst;
+            prm.name = "a" + std::to_string(i++);
+            fd->parameters.push_back(prm);
+        }
+        builtinProtos_.push_back(std::move(fd));
+        builtinProtoNames_.insert(name);
+        lazyBuiltinDecls_.insert(name);
+        visit(*builtinProtos_.back());
+        return true;
+    }
+    return false;
+}
+
 void IRBuilder::visit(FunctionDeclaration& node) {
     // break N counts only this function's loops (a nested function's body)
     struct LoopBase { size_t& b; size_t saved; LoopBase(size_t& r, size_t v) : b(r), saved(r) { r = v; } ~LoopBase() { b = saved; } }
@@ -7664,6 +7723,17 @@ void IRBuilder::visit(FunctionCall& node) {
         auto rn = staticRenames_.find(node.name);
         if (rn != staticRenames_.end()) node.name = rn->second;
     }
+    // __builtin_memcpy(...) needs no declaration (#891); a plain memcpy(...)
+    // still does, though a __builtin_ call declared it
+    bool undeclaredBuiltinLib = false;
+    if (!node.callExpr && !locals_.count(node.name)) {
+        if (!node.builtinName.empty()) {
+            if (!functionReturnTypes_.count(node.name) && !globalTypes_.count(node.name))
+                declareBuiltinLibFunction(node.name);
+        } else if (lazyBuiltinDecls_.count(node.name) && builtinProtoNames_.count(node.name)) {
+            undeclaredBuiltinLib = true;
+        }
+    }
     // An integer argument for a wide integer parameter (__int(N)): converted
     // (a static function's too, and after a struct result's hidden pointer:
     // foo(0) for a u128 parameter copied 16 bytes from address 0)
@@ -8759,7 +8829,9 @@ normal_call:
                 inst.src1 = ir::Operand::global(mangledName);
 
                 ir::Type retType = ir::Type::I16;
-                auto it = functionReturnTypes_.find(node.name);
+                auto it = undeclaredBuiltinLib ? functionReturnTypes_.end() : functionReturnTypes_.find(node.name);
+                // (a call of __builtin_X that is not one of X's is named as written)
+                const std::string& calledName = node.builtinName.empty() ? node.name : node.builtinName;
                 if (it != functionReturnTypes_.end()) {
                     retType = it->second;
                 } else if (node.name == "__builtin_trap") {
@@ -8769,10 +8841,10 @@ normal_call:
                 } else {
                     if (allowImplicitFunctionDecl) {
                         warnings_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column,
-                            Severity::Warning, "implicit declaration of function '" + node.name + "' [-fimplicit-function-declaration]"));
+                            Severity::Warning, "implicit declaration of function '" + calledName + "' [-fimplicit-function-declaration]"));
                     } else {
                         errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column,
-                            Severity::Error, "implicit declaration of function '" + node.name + "' (use -fimplicit-function-declaration to allow)"));
+                            Severity::Error, "implicit declaration of function '" + calledName + "' (use -fimplicit-function-declaration to allow)"));
                     }
                 }
 
