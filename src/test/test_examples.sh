@@ -448,6 +448,16 @@ test_text "ntptime" "$EXAMPLES/c/ntptime/ntpcheck.prg" "NTPTIME CHECK OK" 15
 
 }
 
+unit_40() {   # comets
+build_example "$EXAMPLES/c/comets"
+# the test build: 300 frames of balls (bobs, save-under) with tails and
+# explosions (particles) sharing the frame, then all taken away: the
+# picture as it was, and balls blew up
+make -C "$EXAMPLES/c/comets" check >/dev/null 2>&1
+test_text "comets" "$EXAMPLES/c/comets/ccheck.prg" "COMETS CHECK OK, 300 FRAMES" 20
+
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10

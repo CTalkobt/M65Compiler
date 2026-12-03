@@ -35,6 +35,7 @@ SUBDIRS = \
 	c/bob_demo \
 	c/bob_rrb \
 	c/particles \
+	c/comets \
 	c/ping \
 	c/ntptime \
 	c/map_decode \

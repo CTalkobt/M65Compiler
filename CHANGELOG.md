@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Examples: `comets`, particles with bobs (#757, step 3)
+
+- `examples/c/comets`: five balls (`<bob.h>` bobs on `bob_blit`, save-under) bounce, each dragging a fiery tail (an
+  emitter following it, a copy of `particle_fire` pointed away from its way); two that touch (`bob_hit`) blow up in
+  `particle_explosion` bursts. Tails, balls and explosions are drawn in that order and erased in the reverse. Its
+  check build (300 frames, then everything taken away: the picture as it was) is example test `unit_40`; on the
+  demos disk and in `doc/examples`.
+
 ### Library: `<net.h>`'s `net_sntp`, network time; `examples/c/ntptime` (#879)
 
 - `net_sntp(server, &ts)`: the time from an NTP server (SNTP, RFC 4330) as `<time.h>`'s `time_t` (seconds since
