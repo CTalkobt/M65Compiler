@@ -28,9 +28,13 @@
  *       (ECONNREFUSED once, then EAGAIN; an unconnected one passes it over),
  *       net_icmp_error's arguments; net_ping_ttl(1): time exceeded from the
  *       router; TTL 64 again: the echo reply; host unreachable for a ping
+ *  [13] (#884) net_hostname's option 12 in DISCOVER and REQUEST ([1] set it);
+ *       DNS: the last answer kept (the same name in another case, no query),
+ *       for its TTL (1 s: asked again after it); net_release: DHCPRELEASE
+ *       to the server (ciaddr ours, the server id), the address dropped, EINVAL
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA
  */
 #include <net.h>
 #include <string.h>
@@ -51,13 +55,17 @@ static const unsigned char bmac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static unsigned int g16(const unsigned char *p);
 
 #define QN 6
-#define FMAX 600
+#define FMAX 400
 static unsigned char q[QN][FMAX];
 static unsigned int qlen[QN];
 static unsigned char qhead, qcount;
 static unsigned char last[FMAX];        /* the last frame the stack sent */
 static unsigned int lastlen, sent;
 static unsigned char dhcp_seen[4];      /* DISCOVER, REQUEST counts; the request's option 50 ok, 54 ok */
+static unsigned char host_seen;         /* DISCOVER and REQUEST with option 12 "mega65" (bits 0, 1) */
+static unsigned char release_seen;      /* DHCPRELEASEs, ciaddr ours and the server id */
+static unsigned char dns_reqs;          /* DNS queries */
+static unsigned char dns_ttl = 1;       /* one.test's TTL (s) */
 static unsigned char quiet;             /* the router answers nothing */
 static unsigned long ntp_sec;
 static const unsigned char far_ip[4] = {8, 8, 8, 8};     /* off our network: through the router */
@@ -215,18 +223,25 @@ static void dns_answer(const unsigned char *d, unsigned int n, const unsigned ch
     static unsigned char r[200];
     /* "example.com" as DNS puts it: ASCII (cc45's string literals are PETSCII) */
     static const unsigned char want[] = {7, 0x65, 0x78, 0x61, 0x6D, 0x70, 0x6C, 0x65, 3, 0x63, 0x6F, 0x6D, 0};
+    /* "one.test" (#884: TTL dns_ttl, 10.0.0.1) */
+    static const unsigned char one[] = {3, 0x6F, 0x6E, 0x65, 4, 0x74, 0x65, 0x73, 0x74, 0};
+    unsigned char is_one;
     if (n > 150) return;
+    dns_reqs++;
     memcpy(r, d, n);
     r[2] = 0x81;                        /* a response, RD */
-    if (n >= 12 + sizeof want && !memcmp(d + 12, want, sizeof want)) {
+    is_one = n >= 12 + sizeof one && !memcmp(d + 12, one, sizeof one);
+    if (is_one || (n >= 12 + sizeof want && !memcmp(d + 12, want, sizeof want))) {
         unsigned char *a = r + n;
         r[3] = 0x80;                    /* RA, no error */
         p16(r + 6, 1);
         a[0] = 0xC0; a[1] = 12;         /* the question's name */
         p16(a + 2, 1); p16(a + 4, 1);
         a[6] = 0; a[7] = 0; a[8] = 0x0E; a[9] = 0x10;
+        if (is_one) { a[8] = 0; a[9] = dns_ttl; }
         p16(a + 10, 4);
         a[12] = 93; a[13] = 184; a[14] = 216; a[15] = 34;
+        if (is_one) { a[12] = 10; a[13] = 0; a[14] = 0; a[15] = 1; }
         put_udp(gw_mac, my_mac, gw_ip, 53, sip, sport, r, n + 16);
     } else {
         r[3] = 0x83;                    /* NXDOMAIN */
@@ -291,7 +306,18 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
         const unsigned char *d = u + 8, *t;
         unsigned int n = g16(u + 4) - 8;
         t = dhcp_opt(d, n, 53);
-        if (t && *t == 1) {
+        {
+            /* "mega65" as ASCII (cc45's literals are PETSCII) */
+            static const unsigned char name[] = {6, 0x6D, 0x65, 0x67, 0x61, 0x36, 0x35};
+            const unsigned char *h = dhcp_opt(d, n, 12);
+            if (t && h && !memcmp(h - 1, name, 7)) host_seen |= *t == 1 ? 1 : *t == 3 ? 2 : 4;
+        }
+        if (t && *t == 7) {
+            const unsigned char *o54 = dhcp_opt(d, n, 54);
+            if (!memcmp(d + 12, me_ip, 4) && o54 && !memcmp(o54, gw_ip, 4) && !dhcp_opt(d, n, 50) &&
+                !memcmp(ip + 16, gw_ip, 4))
+                release_seen++;
+        } else if (t && *t == 1) {
             dhcp_seen[0]++;
             dhcp_answer(d, 2);
         } else if (t && *t == 3) {
@@ -354,7 +380,7 @@ int main(void) {
     socklen_t fl;
     struct hostent *h;
     const net_info_t *ni;
-    for (i = 0; i < 14; i++) RESULT(i) = 0;
+    for (i = 0; i < 15; i++) RESULT(i) = 0;
 
     /* [0] */
     ok = net_init() == 0;
@@ -370,6 +396,7 @@ int main(void) {
     RESULT(0) = ok ? 1 : 0;
 
     /* [1] */
+    net_hostname("MEGA65");             /* (checked in [13]) */
     ok = net_dhcp() == 0;
     ok = ok && !memcmp(&ni->ip, me_ip, 4) && !memcmp(&ni->gateway, gw_ip, 4) && !memcmp(&ni->dns, gw_ip, 4) &&
          ni->mask == inet_addr("255.255.255.0") && dhcp_seen[0] == 1 && dhcp_seen[1] == 1 && dhcp_seen[2] && dhcp_seen[3];
@@ -573,6 +600,37 @@ int main(void) {
     }
     RESULT(12) = ok ? 13 : 0;
 
-    RESULT(13) = 0xAA;
+    /* [13] */
+    ok = (host_seen & 3) == 3;
+    dns_reqs = 0;
+    h = gethostbyname("example.com");   /* kept from [7] (3600 s): no query */
+    ok = ok && h && (unsigned char)h->h_addr[0] == 93 && dns_reqs == 0;
+    h = gethostbyname("EXAMPLE.COM");
+    ok = ok && h && (unsigned char)h->h_addr[3] == 34 && dns_reqs == 0;
+    RESULT(13) = ok ? 1 : 0;
+    h = gethostbyname("one.test");      /* TTL 1 s */
+    ok = ok && h && (unsigned char)h->h_addr[0] == 10 && (unsigned char)h->h_addr[3] == 1 && dns_reqs == 1;
+    h = gethostbyname("one.test");
+    ok = ok && h && (unsigned char)h->h_addr[3] == 1 && dns_reqs == 1;
+    h = gethostbyname("nosuch.test");   /* (not kept: the last answer stays) */
+    ok = ok && !h && dns_reqs == 2;
+    h = gethostbyname("one.test");
+    ok = ok && h && dns_reqs == 2;
+    RESULT(13) = ok ? 2 : 0;
+    {
+        clock_t t0 = clock();
+        while (clock() - t0 < CLOCKS_PER_SEC + 10) {
+        }
+    }
+    h = gethostbyname("one.test");      /* past its TTL: asked again */
+    ok = ok && h && (unsigned char)h->h_addr[3] == 1 && dns_reqs == 3;
+    h = gethostbyname("example.com");   /* (one.test's replaced it) */
+    ok = ok && h && (unsigned char)h->h_addr[0] == 93 && dns_reqs == 4;
+    RESULT(13) = ok ? 3 : 0;
+    ok = ok && net_release() == 0 && release_seen == 1 && ni->ip == 0 && ni->lease == 0;
+    ok = ok && net_release() < 0 && errno == EINVAL && release_seen == 1;
+    RESULT(13) = ok ? 14 : 0;
+
+    RESULT(14) = 0xAA;
     return 0;
 }
