@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<net.h>`'s `net_sntp`, network time; `examples/c/ntptime` (#879)
+
+- `net_sntp(server, &ts)`: the time from an NTP server (SNTP, RFC 4330) as `<time.h>`'s `time_t` (seconds since
+  2000) and nanoseconds, half the round trip added, ready for `clock_settime(CLOCK_REALTIME, …)`. A name or
+  "a.b.c.d"; NULL asks the server DHCP gave, else `pool.ntp.org`. Answers for another request, from another address
+  or unsynchronized (a kiss-o'-death) are passed over; the request is sent again every second until `net_timeout`
+  (`ETIMEDOUT`). NTP's era 1 (after 2036) comes out right.
+- `net_dhcp` asks for and keeps the network's NTP server (option 42): `net_info()->ntp`, a new last field of
+  `net_info_t`.
+- `examples/c/ntptime`: `RUN "NTPTIME" : REM POOL.NTP.ORG, -5`: the network's time beside the RTC's in the RTC's time
+  zone, how far apart, and the RTC set at the start of the next second when asked.
+- `test_net_xemu.c`'s simulated router is also an NTP server (check 11).
+
 ### Library: `<crypto.h>` — X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes (#877)
 
 - The cryptography TLS 1.3 needs (#878), in assembly where it is hot, on the Q register and the 32-bit multiplier:

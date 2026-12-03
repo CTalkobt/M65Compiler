@@ -33,7 +33,7 @@
 ;       for ARP (a request sent), -1 (errno EMSGSIZE, EHOSTUNREACH) or the
 ;       controller busy
 ;
-; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22 (26 bytes).
+; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22, ntp 26 (30 bytes).
 ; The ZP convention in either library (__fastcall__ in the headers).
 
 ; no calls through pointers here (ln45's call graph)
@@ -62,7 +62,7 @@ __nc_x:         .word $2A5B  ; __net_random's state
 .segment "bss"
 ___net_rx:      .res 1516   ; 1514 and a byte of padding (odd lengths), rounded
 ___net_tx:      .res 1516
-___net_cfg:     .res 26
+___net_cfg:     .res 30
 ___net_bcast_ok: .res 1     ; DHCP running: IP frames for any address taken
 __arp_ip:       .res 16     ; the cache: byte b of entry e at b * 4 + e
 __arp_mac:      .res 24
@@ -304,7 +304,7 @@ proc _net_init
     lda #ENOMEM
     bra @error
 @kept:
-    ldx #25
+    ldx #29
 @zero:
     ldz #0
     stz ___net_cfg,x
@@ -345,6 +345,7 @@ proc _net_config
 @lease:
     ldz #0
     stz ___net_cfg+22,x
+    stz ___net_cfg+26,x     ; (no NTP server)
     dex
     bpl @lease
     rts
