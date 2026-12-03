@@ -12,6 +12,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `test_cbm_xemu.c`: CIA 1's clock set to 12:30 PM, 12:30 AM and 1:30 PM and read back (its check of the time of day no
   longer fails from 12:00 to 12:59). Checked on a MEGA65: the KERNAL's `$24` / `$12` without the fix, `$12` / `$00` with it.
 
+### cc45: a struct, union or enum tag as a type name (#807)
+
+- `struct P { int x; P *next; }; P p;`, as in C++: the tag names the type without `struct` / `union` / `enum`, in
+  declarations, casts, `sizeof`, `typeof`, a base (`struct Dog : Base`), parameters and results, while no ordinary
+  identifier (variable, function, parameter, enumerator) of the name is visible. C's `struct stat stat;` and
+  `struct tm *tm` keep their meaning: such a declaration hides the tag (at file scope for the rest of the file, in a
+  block until its end), with a warning when the tag had been used as a type.
+- `test_tag_types_xemu.c` (both conventions), `src/test/test_tag_types.sh` (the warning, C's uses of tag names).
+
 ### Library: `<http.h>`, an HTTP/1.1 client; `examples/c/wget`, `examples/c/weather` (#880)
 
 - `http_get(url, body, ctx)`: GET over TCP, or over TLS for `https://` when the program links it with `HTTP_HTTPS;`

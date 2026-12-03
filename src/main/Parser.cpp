@@ -175,6 +175,9 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
     auto unit = setPos(std::make_unique<TranslationUnit>(), tokens[0]);
     while (peek().type != TokenType::END_OF_FILE) {
         pendingAlwaysInline_ = pendingNoInline_ = false;
+        // the variables and functions declared so far hide tags of their names
+        for (; ordinarySeen_ < unit->topLevelDecls.size(); ordinarySeen_++)
+            noteFileOrdinary(unit->topLevelDecls[ordinarySeen_].get());
         // Skip __extension__ and __attribute__ at top level (GCC compatibility)
         while (match(TokenType::EXTENSION) || tryParseAttribute()) {}
         // Skip stray semicolons at top level (e.g., }; after function)
@@ -3050,6 +3053,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
     std::string name;
     if (peek().type == TokenType::IDENTIFIER) {
         name = advance().value;
+        declareTag(name, (isUnion ? "union " : "struct ") + name);   // (its own members may name it)
     } else {
         name = (isUnion ? "<anon_union_" : "<anon_struct_") + std::to_string(anonymousAggregateCount++) + ">";
     }
@@ -4100,7 +4104,7 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
             bool isU = tokens[pos-1].type == TokenType::UNION;
             ofType = (isU ? "union " : "struct ") + expect(TokenType::IDENTIFIER, "Expected struct name").value;
         } else if (peek().type == TokenType::IDENTIFIER && isTypedef(peek().value)) {
-            ofType = typedefs[advance().value].baseType;
+            ofType = typedefOf(advance().value).baseType;
         } else {
             ofType = expect(TokenType::IDENTIFIER, "Expected type name").value;
         }
@@ -4668,7 +4672,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         else if (match(TokenType::INT)) ts.name = "int";
         else if (match(TokenType::CHAR)) ts.name = "char";
         else if (peek().type == TokenType::IDENTIFIER && isTypedef(peek().value)) {
-            ts.name = typedefs[advance().value].baseType;
+            ts.name = typedefOf(advance().value).baseType;
             ts.fromTypedef = true;
         }
         else ts.name = "int"; // bare 'unsigned'
@@ -4706,6 +4710,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
             pendingDefinitions.push_back(std::move(def));
         } else if (peek().type == TokenType::IDENTIFIER && (pos+1>=tokens.size() || tokens[pos+1].type != TokenType::OPEN_BRACE)) {
             ts.name = (isU ? "union " : "struct ") + advance().value;
+            declareTag(tokens[pos-1].value, ts.name);
         } else {
             auto def = parseStructDefinition(isU);
             ts.name = (isU ? "union " : "struct ") + def->name;
@@ -4715,6 +4720,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
     else if (match(TokenType::ENUM)) {
         if (peek().type == TokenType::IDENTIFIER && (pos+1>=tokens.size() || tokens[pos+1].type != TokenType::OPEN_BRACE)) {
             ts.name = "enum " + advance().value;
+            declareTag(tokens[pos-1].value, ts.name);
         } else {
             auto def = parseEnumDefinition();
             ts.name = "enum " + def->name;
@@ -4746,7 +4752,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
     }
     else if (peek().type == TokenType::IDENTIFIER && isTypedef(peek().value)) {
         std::string alias = advance().value;
-        auto& ta = typedefs[alias];
+        TypeAlias ta = typedefOf(alias);
         ts.name = ta.baseType;
         ts.isSigned = ta.isSigned;
         ts.fromTypedef = true;
@@ -5309,7 +5315,50 @@ Parser::DeclType Parser::typeofExpr(Expression* e) {
 }
 
 bool Parser::isTypedef(const std::string& name) const {
-    return typedefs.find(name) != typedefs.end();
+    return typedefs.find(name) != typedefs.end() || tagTypes_.count(name);
+}
+
+// #807: a struct, union or enum tag is a type name too (P p;), unless an
+// ordinary identifier of the name is visible (C's struct stat stat;)
+void Parser::declareTag(const std::string& name, const std::string& type) {
+    if (name.empty() || name[0] == '<' || fileOrdinary_.count(name)) return;
+    for (const auto& sc : localScopes_)
+        if (sc.names.count(name)) return;
+    if (enumConstants.count(name)) return;
+    // hidden in an enclosing block: the tag comes back with the block's end
+    for (auto& sc : tagScopes_)
+        for (auto& h : sc)
+            if (h.first == name) { h.second = type; return; }
+    tagTypes_[name] = type;
+}
+
+void Parser::hideTag(const std::string& name, bool fileScope, const ASTNode* at) {
+    auto it = tagTypes_.find(name);
+    if (fileScope) fileOrdinary_.insert(name);
+    if (it == tagTypes_.end()) return;
+    if (tagUsedAsType_.count(name)) {
+        const Token& t = tokens[pos > 0 ? pos - 1 : 0];
+        std::cerr << formatDiagnostic(at ? at->sourceFile : t.sourceFile, at ? at->line : t.line,
+                                      at ? at->column : t.column, Severity::Warning,
+            "declaration of '" + name + "' hides the type name '" + name + "' ('" + it->second +
+            "'); write '" + it->second + "' where it is meant") << std::endl;
+    }
+    if (!fileScope && !tagScopes_.empty()) tagScopes_.back().push_back({name, it->second});
+    tagTypes_.erase(it);
+}
+
+void Parser::noteFileOrdinary(Statement* st) {
+    if (auto* vd = dynamic_cast<VariableDeclaration*>(st)) hideTag(vd->name, true, vd);
+    else if (auto* fd = dynamic_cast<FunctionDeclaration*>(st)) hideTag(fd->name, true, fd);
+    else if (auto* cs = dynamic_cast<CompoundStatement*>(st); cs && cs->isDeclGroup)
+        for (auto& x : cs->statements) noteFileOrdinary(x.get());
+}
+
+Parser::TypeAlias Parser::typedefOf(const std::string& name) {
+    auto td = typedefs.find(name);
+    if (td != typedefs.end()) return td->second;
+    tagUsedAsType_.insert(name);
+    return TypeAlias{tagTypes_.at(name), 0, false};
 }
 
 std::shared_ptr<FuncPtrSignature> Parser::parseFuncPtrParams(const std::string& returnType, int returnPtrLevel, bool returnIsSigned) {
@@ -5611,6 +5660,7 @@ void Parser::recordVarSize(const std::string& name, const std::string& type, int
 }
 
 void Parser::hideEnumConstant(const std::string& name) {
+    hideTag(name, enumScopes_.empty());
     if (enumScopes_.empty()) return;   // file scope: a redeclaration
     if (auto c = constexprVals_.find(name); c != constexprVals_.end()) {
         constexprScopes_.back().push_back({name, c->second});
@@ -5627,6 +5677,7 @@ void Parser::hideEnumConstant(const std::string& name) {
 }
 
 void Parser::setEnumConstant(const std::string& name, int value) {
+    hideTag(name, enumScopes_.empty());
     if (!enumScopes_.empty()) {
         auto it = enumConstants.find(name);
         enumScopes_.back().push_back({name, it == enumConstants.end() ? std::nullopt : std::optional<int>(it->second)});
@@ -5819,6 +5870,9 @@ void Parser::registerConstexpr(VariableDeclaration& d, int signSpec) {
 
 Parser::EnumScope::~EnumScope() {
     p.localScopes_.pop_back();
+    auto& tsaved = p.tagScopes_.back();
+    for (auto it = tsaved.rbegin(); it != tsaved.rend(); ++it) p.tagTypes_[it->first] = it->second;
+    p.tagScopes_.pop_back();
     auto& dsaved = p.deprecatedScopes_.back();
     for (auto it = dsaved.rbegin(); it != dsaved.rend(); ++it) {
         if (it->second) p.deprecated_[it->first] = *it->second;
@@ -5936,6 +5990,7 @@ std::unique_ptr<EnumDefinition> Parser::parseEnumDefinition() {
     if (peek().type == TokenType::IDENTIFIER) {
         name = advance().value;
         enumNames.insert(name);
+        declareTag(name, "enum " + name);
     }
 
     if (match(TokenType::OPEN_BRACE)) {
