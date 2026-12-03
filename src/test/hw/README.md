@@ -29,6 +29,7 @@ is not a failure.
 | `report_hw.c` | Any test program run on a MEGA65 with its printed lines sent to the PC (`net_log`, UDP 6666; to one PC: the program's first argument, `RUN "X" : REM 192.168.1.96`, or `-DPC_IP='"a.b.c.d"'` for etherload `-r`, which passes none), so no one has to read the screen: `cc45 -O2 '-DTEST_FILE="../../test-resources/test_x25519_xemu.c"' src/test/hw/report_hw.c -o x.prg`. The `<crypto.h>` tests were run on the MEGA65 this way. |
 | `sntp_hw.c` | `net_sntp` (#879): the default server (DHCP's, else pool.ntp.org), time.google.com, pool.ntp.org and an address that does not answer, each call's time; the RTC; logged with `net_log` (`-DPC_IP='"a.b.c.d"'`), the PC's clock to compare. |
 | `icmp_hw.c` | ICMP errors (#881): a traceroute to 8.8.8.8 (`net_ping_ttl`), a connected UDP socket to port 9 of the router and of the PC, a TCP connect to 10.255.255.1; the program's `net_icmp_error` calls; logged with `net_log`. |
+| `net_irq_hw.c` | `net_irq` (#882): bursts of numbered datagrams from the helper (`D5 05`) while the program is busy for 2 s, counted by a frame tap (each number once, its bytes as sent): without `net_irq`, with it (5 rounds: the ring wraps), with it and polling all the while (what the network delivers), a burst larger than the ring (`rx_lost`), off again; logged with `net_log` (the PC's address the first argument). `net_hw.c` and `tls_hw.c` take `-DUSE_IRQ` too. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |
@@ -58,3 +59,8 @@ helper on a PC over Wi-Fi):
   router, 1-17 ms; hops 3 and 4 answer nothing), the echo reply at the end; UDP to a closed port of the router and of
   the PC: `ECONNREFUSED` on the next `recv` (both sent port unreachable, `net_icmp_error` saw them); the TCP connect to
   10.255.255.1 `ETIMEDOUT` (the router drops it without an ICMP error: the TCP case is tested on the simulated network).
+- **`net_irq`** (`net_irq_hw.c`, 2026-12-03): without it 1 datagram of a 100-datagram burst arrives (the controller's
+  buffers); with it every one the network delivered, none twice or wrong, over 5 bursts (the ring wrapping); the
+  network itself (the PC on Wi-Fi) now and then drops a run of 33 of a burst, also when the program polls all the
+  while; 40 x 1000 bytes into the 16 KB ring: 15 kept, the rest counted in `rx_lost`. `net_hw.c` parts 1 and 2 with
+  `-DUSE_IRQ`: all steps.

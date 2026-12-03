@@ -15,6 +15,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   file. `examples/c/weather`: the weather in a line from wttr.in.
 - `test_http_xemu.c`: `http_get` against a simulated HTTP server (`tcp_sim.h`'s `TCP_SIM_HTTP`).
 
+### Library: `<net.h>`'s `net_irq`, frames received by interrupt (#882)
+
+- `net_irq(1)`: the controller's RX interrupt copies each frame by DMA into a ring in far memory (16 KB;
+  `NET_IRQ_RING(n)` / `#pragma cc45 net_irq_ring(n)`) as it comes, and `net_poll` takes them from there: a program
+  busy elsewhere no longer loses the frames that come meanwhile (the controller holds 4). Its handler is chained in
+  the KERNAL's IRQ vector, beside `<hw_raster.h>`'s; `net_irq(0)` and the program's exit take it out. Frames lost to
+  a full ring are counted in `net_stats()`'s new `rx_lost`. On a MEGA65, 100 datagrams sent while the program was
+  busy for 2 s: 1 received without it, all that the network delivered with it.
+- The `__dma_copy` / `__dma_fill` builtins start their job with interrupts held off, as ca45's DMA operations and
+  the library do: an interrupt handler starting a DMA job of its own between their register writes would have moved
+  the job (`test_dma_builtin_xemu.c`).
+
+### Fix: `tls_close` frees its record buffer
+
+- `tls_close` (and a failed `tls_connect`) passed `far_free` the far pointer's bytes instead of its address, so the
+  16 KB record buffer was never given back: a program making connections one after another ran out of far memory
+  after about seven. `test_tls_xemu.c` (#878 follow-up).
+
 ### Library: `<tls.h>`, a TLS 1.3 client; `examples/c/https_get`; a smaller network and crypto library (#878)
 
 - `tls_connect` / `tls_send` / `tls_recv` / `tls_close` over a connected TCP socket: TLS 1.3 with

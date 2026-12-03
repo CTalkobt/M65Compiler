@@ -21,6 +21,8 @@
  *               gets them back and says whether they matched
  * Then it answers pings (its address shown) until a key is pressed.
  *
+ * -DUSE_IRQ: every step with net_irq on (the frames through its ring).
+ *
  * Two programs, so that each fits bank 0 with the C stack: -DPART=1 steps
  * 1-5 (no TCP linked), -DPART=2 steps 1, 2, 4, 6 and 7 (no DNS linked).
  */
@@ -210,6 +212,9 @@ int main(void) {
 
     printf("1 INIT     ");
     i = net_init() == 0;
+#ifdef USE_IRQ
+    if (i) i = net_irq(1) == 0;         /* (-DUSE_IRQ: frames received by interrupt, #882) */
+#endif
     printf("MAC %02X:%02X:%02X:%02X:%02X:%02X ", ni->mac[0], ni->mac[1], ni->mac[2], ni->mac[3], ni->mac[4], ni->mac[5]);
     result(i);
 

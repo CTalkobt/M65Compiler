@@ -3693,6 +3693,27 @@ for htmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_http_xemu.c $htname (compilation/linking failed)" "src/test-resources/test_http_xemu.c" "build/test/test_http_${htname}_xemu.prg" "$htflags" -- "test_http_$htname" "build/test/test_http_${htname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: <net.h>'s net_irq (#882): the handler into the KERNAL's IRQ vector
+# and out, chained with hw_raster's, the ring's far memory (xemu raises no
+# Ethernet interrupt: the frames are a MEGA65's, src/test/hw/net_irq_hw.c);
+# and the __dma_copy / __dma_fill builtins: interrupts held off while they
+# start their job, the flag as it was after
+for nimode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r niname niflags <<< "$nimode"
+    echo "Testing test_net_irq_xemu.c ($niname)..."
+    xemu_case "FAIL: test_net_irq_xemu.c $niname (compilation/linking failed)" "src/test-resources/test_net_irq_xemu.c" "build/test/test_net_irq_${niname}_xemu.prg" "$niflags" -- "test_net_irq_$niname" "build/test/test_net_irq_${niname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+    echo "Testing test_dma_builtin_xemu.c ($niname)..."
+    xemu_case "FAIL: test_dma_builtin_xemu.c $niname (compilation/linking failed)" "src/test-resources/test_dma_builtin_xemu.c" "build/test/test_dma_builtin_${niname}_xemu.prg" "$niflags" -- "test_dma_builtin_$niname" "build/test/test_dma_builtin_${niname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+# Test: <tls.h>'s tls_close gives its record buffer back to the far heap
+# (TLS itself is tested on a MEGA65)
+for tlmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r tlname tlflags <<< "$tlmode"
+    echo "Testing test_tls_xemu.c ($tlname)..."
+    xemu_case "FAIL: test_tls_xemu.c $tlname (compilation/linking failed)" "src/test-resources/test_tls_xemu.c" "build/test/test_tls_${tlname}_xemu.prg" "$tlflags" -- "test_tls_$tlname" "build/test/test_tls_${tlname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+done
+
 echo "Testing test_particle_drv_xemu.c (<particle.h>'s drivers; #757)..."
 xemu_case "FAIL: test_particle_drv_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_xemu.prg" -- "test_particle_drv" "build/test/test_particle_drv_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 xemu_case "FAIL: test_particle_drv_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_stack_xemu.prg" "-fno-zpcall" -- "test_particle_drv_stack" "build/test/test_particle_drv_stack_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
