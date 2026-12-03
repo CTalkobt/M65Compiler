@@ -988,7 +988,7 @@ proc _net_release
     sta __dh_dst
     lda #7
     jsr __dh_send
-    sta __dh_rc              ; 1 sent, 0 waiting for ARP, $FF failed
+    sta __dh_rc             ; 1 sent, 0 waiting for ARP, $FF failed
     cmp #0
     bne @drop
     ldx #V_START
@@ -1015,7 +1015,7 @@ proc _net_release
     stz ___net_cfg+22,x
     dex
     bpl @no_ip
-    lda __dh_rc              ; 0, or -1 (errno: the send's)
+    lda __dh_rc             ; 0, or -1 (errno: the send's)
     cmp #1
     bne @failed
     lda #0
