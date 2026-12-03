@@ -14,9 +14,16 @@
  * __fixed(12, 4): 1/16 pixel, -2048 .. 2047.94 (the 640-pixel screen).
  * PARTICLE_PX(n) is n pixels (a constant is scaled when compiled).
  *
- * Drawing: the 320x200 full-colour TGI drivers (mega65-fcm.tgi,
- * mega65-fcm2.tgi): a store, the byte under it saved. Other drivers: nothing
- * drawn yet (#757 step 2).
+ * Drawing, on every TGI driver:
+ *   - the 320x200 full-colour drivers (mega65-fcm.tgi, mega65-fcm2.tgi): a
+ *     store, the byte under it saved;
+ *   - the 640x200 drivers (mega65-ncm640.tgi, mega65-ncm2.tgi): the pixel's
+ *     nibble, the byte under it saved;
+ *   - the generic drivers (bitplanes, VIC-II bitmaps, text screens):
+ *     tgi_getpixel / tgi_setpixel, the colour under it saved and put back at
+ *     the particle's pixel (so erase before the update, the frame's order).
+ * particle_draw_with gives each live particle to the program's function
+ * instead (characters, sprites, bobs, bigger dots: the program erases them).
  *
  * The per-frame work is assembly (stdlib_asm/particle_core.s45); spawning is C
  * (stdlib/particle.c), with the library's own generator (xorshift,
@@ -78,11 +85,12 @@ __fastcall__ particle_t   *particle_spawn(particle_emitter_t *e);               
 __fastcall__ void particle_update(particle_emitter_t *e);   /* spawn by rate, move, age, colour, kill */
 __fastcall__ void particle_erase(particle_emitter_t *e);    /* the saved bytes back (reverse order) */
 __fastcall__ void particle_draw(particle_emitter_t *e);     /* a pixel each on the TGI draw page */
+void particle_draw_with(particle_emitter_t *e, void (*f)(particle_t *p));   /* each live particle to f instead */
 
 __fastcall__ void particle_seed(unsigned int seed);         /* the library's own fast generator (xorshift) */
 __fastcall__ unsigned int particle_rand(void);              /* its next number (never 0) */
 
 /* presets, each its own library member: a program links the ones it names */
-extern const particle_style_t particle_fire, particle_sparks;
+extern const particle_style_t particle_fire, particle_smoke, particle_sparks, particle_rain, particle_explosion;
 
 #endif

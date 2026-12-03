@@ -9,12 +9,18 @@
 ; ramp's index the divider's (age / ramp_step, or age * ramp_len / (age +
 ; life): by age over the life).
 ;
-; Drawing: the 320x200 full-colour TGI drivers (___tgi_mode 0): pixel (x, y)
-; at __tgi_draw + (x >> 3) * 1600 + y * 8 + (x & 7) (tgi_pixel.s45); a page
-; never crosses a 64 KB bank, so a particle keeps the pixel's 16-bit offset
-; in its bank ("at") and the byte under it. particle_erase puts the bytes
-; back in reverse order, every entry of the pool with one saved (a particle
-; killed since it was drawn too). Other drivers: nothing drawn (#757 step 2).
+; Drawing (___particle_draw / ___particle_erase, called by
+; stdlib/particle_draw.c's particle_draw / particle_erase for the drivers
+; drawn here): the 320x200 full-colour TGI drivers (___tgi_mode 0): pixel
+; (x, y) at __tgi_draw + (x >> 3) * 1600 + y * 8 + (x & 7) (tgi_pixel.s45),
+; a store; the 640x200 ones ($80): nibble x & 1 of __tgi_draw + (x >> 4) *
+; 1600 + y * 8 + ((x >> 1) & 7) (tgi_ncm.s45), the byte read, changed and
+; written. A page never crosses a 64 KB bank, so a particle keeps the
+; pixel's 16-bit offset in its bank ("at") and the byte under it (the whole
+; byte: two particles in one byte are put back right in reverse order).
+; ___particle_erase puts the bytes back in reverse order, every entry of the
+; pool with one saved (a particle killed since it was drawn too). The
+; generic drivers (bit 6) are particle_draw.c's.
 ;
 ; All __fastcall__ (the ZP convention in either library): the emitter at $10.
 
@@ -22,7 +28,7 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global _particle_draw, _particle_erase, ___particle_step
+.global ___particle_draw, ___particle_erase, ___particle_step
 .extern ___tgi_draw, ___tgi_mode, _tgi_xmax, _tgi_ymax, ___tgi_coll, ___tgi_colh
 
 ; particle_t
@@ -77,6 +83,8 @@ __ps_floor: .res 2          ; the floor (1/16 pixel)
 __ps_xlim:  .res 2          ; (xmax + 1) * 16, (ymax + 1) * 16: off the screen from there
 __ps_ylim:  .res 2
 __ps_n:     .res 1          ; particles left to visit
+__ps_mode:  .res 1          ; ___tgi_mode: bit 7 the 640x200 drivers
+__ps_c:     .res 1          ; a nibble's colour
 
 .segment "code"
 
@@ -445,18 +453,21 @@ proc ___particle_step
     .func_flags zp_call
 endproc
 
-; void particle_draw(particle_emitter_t *e): each live particle on the
+; void __particle_draw(particle_emitter_t *e): each live particle on the
 ; screen a pixel of its colour on the draw page, the byte under it saved
-; (not with PARTICLE_NO_SAVE); off the screen: at $FFFF
-proc _particle_draw
+; (not with PARTICLE_NO_SAVE); off the screen: at $FFFF (the full-colour and
+; the 640x200 drivers)
+proc ___particle_draw
     .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15
     .zp_clobbers $08, $09, $0A, $0B, $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda ___tgi_mode         ; the 320x200 full-colour drivers only
-    bne @out
+    lda ___tgi_mode         ; bit 7: 640x200, 16 pixels a column
+    sta __ps_mode
     jsr __ps_begin
-    beq @out
+    bne @go
+    rts
+@go:
     ldy #18                 ; S_FLAGS
     lda (SP),y
     sta __ps_flags
@@ -478,8 +489,10 @@ proc _particle_draw
     ldx #2
     jsr __ps_off
     bcs @hide
-    ldy #P_X                ; column = x >> 7 (1/16 pixels: pixel x >> 3)
-    lda (PP),y
+    ldy #P_X
+    bit __ps_mode
+    bmi @ncol
+    lda (PP),y              ; column = x >> 7 (1/16 pixels: pixel x >> 3)
     asl a
     iny
     lda (PP),y
@@ -493,6 +506,20 @@ proc _particle_draw
     lsr a
     and #7
     sta PIX
+    bra @row
+@ncol:
+    iny                     ; 640x200: column = x >> 8 (pixel x >> 4)
+    lda (PP),y
+    tax
+    dey                     ; ((pixel x) >> 1) & 7 = (x >> 5) & 7
+    lda (PP),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta PIX
+@row:
     ldy #P_Y                ; pixel y = y >> 4 (0..199): * 8
     lda (PP),y
     lsr a
@@ -552,6 +579,32 @@ proc _particle_draw
 @put:
     ldy #P_COL
     lda (PP),y
+    bit __ps_mode
+    bmi @nib
+    sta [PIX],z
+    bra @next
+@nib:
+    and #$0F                ; 640x200: the nibble (pixel x & 1: x's bit 4)
+    sta __ps_c
+    ldy #P_X
+    lda (PP),y
+    and #$10
+    bne @odd
+    lda [PIX],z
+    and #$F0
+    ora __ps_c
+    sta [PIX],z
+    bra @next
+@odd:
+    lda __ps_c
+    asl a
+    asl a
+    asl a
+    asl a
+    sta __ps_c
+    lda [PIX],z
+    and #$0F
+    ora __ps_c
     sta [PIX],z
     bra @next
 @hide:
@@ -565,7 +618,8 @@ proc _particle_draw
     inc PP+1
 @nc:
     dec __ps_n
-    bne @each
+    beq @out
+    jmp @each
 @out:
     rts
 @noat:
@@ -578,9 +632,10 @@ proc _particle_draw
     .func_flags zp_call
 endproc
 
-; void particle_erase(particle_emitter_t *e): every entry with a saved byte
-; (at != $FFFF), from the last to the first, the byte back; at := $FFFF
-proc _particle_erase
+; void __particle_erase(particle_emitter_t *e): every entry with a saved
+; byte (at != $FFFF), from the last to the first, the byte back; at := $FFFF
+; (the full-colour and the 640x200 drivers: a byte either way)
+proc ___particle_erase
     .zp_uses $08, $09, $0A, $0B, $10, $11, $12, $13, $14, $15
     .zp_clobbers $08, $09, $0A, $0B, $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z

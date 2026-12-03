@@ -3681,6 +3681,11 @@ done
 echo "Testing test_particle_xemu.c (<particle.h>; #757)..."
 xemu_case "FAIL: test_particle_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_xemu.c" "build/test/test_particle_xemu.prg" -- "test_particle" "build/test/test_particle_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 xemu_case "FAIL: test_particle_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_xemu.c" "build/test/test_particle_stack_xemu.prg" "-fno-zpcall" -- "test_particle_stack" "build/test/test_particle_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+# Test: <particle.h> on the 640x200 and generic drivers, particle_draw_with,
+# the presets particle_smoke, particle_rain, particle_explosion (#757 step 2)
+echo "Testing test_particle_drv_xemu.c (<particle.h>'s drivers; #757)..."
+xemu_case "FAIL: test_particle_drv_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_xemu.prg" -- "test_particle_drv" "build/test/test_particle_drv_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+xemu_case "FAIL: test_particle_drv_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_stack_xemu.prg" "-fno-zpcall" -- "test_particle_drv_stack" "build/test/test_particle_drv_stack_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 
 # Test: the tune player's digi voices against tune45's model: SID 1 and
 # the audio DMA's registers (channels 2-3: tune_digi_channels(2), the third

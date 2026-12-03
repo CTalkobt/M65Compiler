@@ -291,7 +291,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1284 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1286 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -452,7 +452,7 @@ KERNAL's 40x25 / 80x50 text screens with block characters (`mega65-text-*`: the 
 (`stdlib_asm/sprites.s45`). `bob.h` is software sprites (bobs, #756): drawn into the TGI page (`bob_blit`: DMA,
 save-under or a clean copy, depth order), on the raster rewrite buffer (`bob_rrb`: GOTOX tokens and characters in
 cells after the TGI screen's rows, `TGI_IOCTL_RRB`; the Y offset places them) or on the hardware sprites (`bob_hw`),
-animation, collisions (`stdlib/bob*.c`, `stdlib_asm/bob_core.s45`, `bob_blit.s45`). `particle.h` is particle emitters (#757): a pool the program gives, styles as data (presets `particle_fire`, `particle_sparks`), a pixel each on the TGI draw page with the byte under it saved (`stdlib/particle*.c`, `stdlib_asm/particle_core.s45`; the 320x200 full-colour drivers so far). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
+animation, collisions (`stdlib/bob*.c`, `stdlib_asm/bob_core.s45`, `bob_blit.s45`). `particle.h` is particle emitters (#757): a pool the program gives, styles as data (presets `particle_fire`, `particle_smoke`, `particle_sparks`, `particle_rain`, `particle_explosion`), a pixel each on the TGI draw page with what is under it saved, on every driver (the full-colour and 640x200 ones in `stdlib_asm/particle_core.s45`, the generic ones through `tgi_setpixel`, `stdlib/particle_draw.c`), or the program's drawing (`particle_draw_with`). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
 callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.h` (fine and coarse scrolling of the
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`
 (the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP, SNTP `net_sntp` #879; #855), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes from the hardware generator; #877), `hw_peripherals.h`

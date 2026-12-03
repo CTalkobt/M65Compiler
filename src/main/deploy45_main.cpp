@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
@@ -124,8 +125,21 @@ std::string commandLine(const std::vector<std::string>& argv) {
     return s;
 }
 
+// The tool's process group while run() waits with a time limit: SIGINT and
+// SIGTERM to deploy45 are passed on to it (the terminal's Ctrl-C reaches only
+// deploy45's own group).
+volatile pid_t g_toolGroup = 0;
+
+void forwardSignal(int sig) {
+    if (g_toolGroup > 0) kill(-g_toolGroup, sig);
+}
+
 // Runs argv (its output to ours); timeoutSec 0: no limit. The exit status, or
-// 124 when it timed out, 127 when it could not be started.
+// 124 when it timed out, 127 when it could not be started. With a time limit
+// the tool runs in a process group of its own, so a timeout stops it and
+// everything it started (a wrapper script's children too, #895); Ctrl-C is
+// passed on. Without one (m65mount --virtual, which runs until Ctrl-C) it
+// stays in deploy45's group, as the terminal expects.
 int run(const std::vector<std::string>& argv, int timeoutSec, bool dryRun) {
     if (dryRun) {
         std::cout << commandLine(argv) << std::endl;
@@ -135,6 +149,7 @@ int run(const std::vector<std::string>& argv, int timeoutSec, bool dryRun) {
     pid_t pid = fork();
     if (pid < 0) return fail(std::string("fork: ") + std::strerror(errno), 127);
     if (pid == 0) {
+        if (timeoutSec > 0) setpgid(0, 0);
         std::vector<char*> av;
         for (auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
         av.push_back(nullptr);
@@ -143,20 +158,42 @@ int run(const std::vector<std::string>& argv, int timeoutSec, bool dryRun) {
                   << " (install mega65-tools, or name it with --tool)" << std::endl;
         _exit(127);
     }
+    struct sigaction oldInt {}, oldTerm {};
+    if (timeoutSec > 0) {
+        setpgid(pid, pid);              // (also here: whichever runs first)
+        g_toolGroup = pid;
+        struct sigaction sa {};
+        sa.sa_handler = forwardSignal;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGINT, &sa, &oldInt);
+        sigaction(SIGTERM, &sa, &oldTerm);
+    }
+    auto restore = [&] {
+        if (timeoutSec > 0) {
+            g_toolGroup = 0;
+            sigaction(SIGINT, &oldInt, nullptr);
+            sigaction(SIGTERM, &oldTerm, nullptr);
+        }
+    };
     auto start = std::chrono::steady_clock::now();
     for (;;) {
         int status = 0;
         pid_t r = waitpid(pid, &status, timeoutSec > 0 ? WNOHANG : 0);
         if (r == pid) {
+            restore();
             if (WIFEXITED(status)) return WEXITSTATUS(status);
             return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
         }
-        if (r < 0 && errno != EINTR) return fail(std::string("waitpid: ") + std::strerror(errno), 127);
+        if (r < 0 && errno != EINTR) {
+            restore();
+            return fail(std::string("waitpid: ") + std::strerror(errno), 127);
+        }
         if (timeoutSec > 0 && std::chrono::steady_clock::now() - start > std::chrono::seconds(timeoutSec)) {
-            kill(pid, SIGTERM);
+            kill(-pid, SIGTERM);            // the tool and what it started
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            kill(pid, SIGKILL);
+            kill(-pid, SIGKILL);
             waitpid(pid, &status, 0);
+            restore();
             return fail(argv[0] + " did not finish in " + std::to_string(timeoutSec) +
                         " s (is the MEGA65 on and reachable?); --timeout changes the limit", 124);
         }
@@ -353,6 +390,13 @@ int cmdM65Ether(const Options& o) {
     if (access(o.file.c_str(), R_OK) != 0) return fail("cannot read " + o.file);
     std::vector<std::string> a{findTool(o.tool, "ETHERLOAD", "etherload")};
     std::string host = o.host.empty() ? envOr("M65_HOST", "") : o.host;
+    // etherload's -i is the MEGA65's IPv6 link-local address and interface
+    // (fe80::...%eth0); an IPv4 address it refuses ("Invalid IP address and
+    // interface format"): say so here (#895)
+    in_addr v4;
+    if (!host.empty() && inet_pton(AF_INET, host.c_str(), &v4) == 1)
+        return fail("m65ether: etherload's -i takes the MEGA65's IPv6 address and interface (fe80::...%eth0; "
+                    "etherload -D finds it), not an IPv4 address: " + host);
     if (!host.empty()) { a.push_back("-i"); a.push_back(host); }
     if (o.reset) a.push_back(c64Mode(o.file, o.mode) ? "-4" : "-5");
     if (o.run) a.push_back("-r");
