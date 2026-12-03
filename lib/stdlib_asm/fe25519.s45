@@ -14,6 +14,9 @@
 ; dst, a, b) that __fe_run runs, the operands copied in and the result out.
 ; About 1.4 KB of code (the unrolled first version: 6 KB).
 ;
+;   void x25519(out, scalar, u), x25519_base(out, scalar) (<crypto.h>): the
+;       scalar clamped, the ladder, the result reduced below p (a masked
+;       select: the same work either way)
 ;   void __x25519_ladder(void)   __x_k (the clamped scalar), __x_u (u) ->
 ;                                __x_out = x2 / z2, below 2^256
 ;
@@ -26,7 +29,7 @@
 cc45.icallinfo = 1
 
 .global ___x25519_ladder, ___x_k, ___x_u, ___x_out
-.global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665
+.global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665, _x25519, _x25519_base
 
 MULA = $D770
 MULB = $D774
@@ -147,7 +150,15 @@ INVERT:
     .word ___x_out, X2, T2  ; x2 / z2
     .byte OP_END
 
+; p, little-endian (the final reduction)
+PRIME:      .byte $ED
+            .res 30, $FF
+            .byte $7F
+NINE:       .byte 9         ; the base point's u
+            .res 31
+
 .segment "bss"
+XO:         .res 2          ; x25519's out
 FA:         .res 32         ; the routines' operands,
 FB:         .res 32
 FR:         .res 32         ; result,
@@ -791,5 +802,98 @@ proc ___x25519_ladder
     ldx #>INVERT
     jsr __fe_run
     rts
+    .func_flags zp_call
+endproc
+
+; ---- the API -------------------------------------------------------------------
+
+; void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32])
+; $10, $12, $14
+proc _x25519
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $0A, $0B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta XO
+    lda $11
+    sta XO+1
+    ldy #31
+@in:
+    lda ($12),y
+    sta ___x_k,y
+    lda ($14),y
+    sta ___x_u,y
+    dey
+    bpl @in
+    lda ___x_k              ; clamped
+    and #248
+    sta ___x_k
+    lda ___x_k+31
+    and #127
+    ora #64
+    sta ___x_k+31
+    lda ___x_u+31
+    and #127
+    sta ___x_u+31
+    jsr ___x25519_ladder
+    lda #2                  ; below p: p taken off twice when it fits
+    sta CNT
+@round:
+    ldx #0
+    ldy #32
+    sec
+@sub:
+    lda ___x_out,x
+    sbc PRIME,x
+    sta FT,x
+    inx
+    dey
+    bne @sub
+    lda #0                  ; the mask: $FF when it fitted (no borrow)
+    rol a
+    eor #$FF
+    clc
+    adc #1
+    sta MASK
+    ldx #31
+@sel:
+    lda FT,x
+    and MASK
+    sta TMP
+    lda MASK
+    eor #$FF
+    and ___x_out,x
+    ora TMP
+    sta ___x_out,x
+    dex
+    bpl @sel
+    dec CNT
+    bne @round
+    lda XO
+    sta $0A
+    lda XO+1
+    sta $0B
+    ldy #31
+@out:
+    lda ___x_out,y
+    sta ($0A),y
+    dey
+    bpl @out
+    rts
+    .func_flags zp_call
+endproc
+
+; void x25519_base(unsigned char out[32], const unsigned char scalar[32]) $10, $12
+proc _x25519_base
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $0A, $0B, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<NINE
+    sta $14
+    lda #>NINE
+    sta $15
+    jmp _x25519
     .func_flags zp_call
 endproc

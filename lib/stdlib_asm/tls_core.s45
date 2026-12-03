@@ -46,7 +46,7 @@ HS_CV = 15
 HS_FIN = 20
 
 REC_MAX = 16384 + 256
-SEND_MAX = 512
+SEND_MAX = 256
 CTX = 101                   ; sizeof (sha256_ctx)
 
 ; tls_t's fields (tls.h), in CUR

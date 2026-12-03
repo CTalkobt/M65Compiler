@@ -18,7 +18,7 @@
  * handshake: about 1.5 s on a MEGA65 (X25519 1.1 s). Records up to 16 KB
  * arrive into a buffer in far memory (bank 5, else 4: far_malloc, 16640
  * bytes, freed by tls_close), each authenticated before it is decrypted.
- * tls_send sends records of up to 512 bytes; tls_recv returns what has come
+ * tls_send sends records of up to 256 bytes; tls_recv returns what has come
  * (0 once the server has closed: close_notify). They return -1 and errno:
  * EPROTO (an alert: tls_t's alert has its description; a message not as
  * the protocol says; the server chose something not offered), EBADMSG (a

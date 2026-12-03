@@ -11,12 +11,18 @@
 ; at the end.
 ;
 ;   void __py_block(const unsigned char *m)    m $10: 16 bytes
+;   poly1305_init / _update / _finish / poly1305 (<crypto.h>): the key set (r
+;       clamped, s = r + r/4), whole blocks through __py_block, the rest
+;       kept; at the end h reduced below 2^130 - 5 (a masked select) and the
+;       pad added. One message at a time.
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
 .global ___py_h, ___py_r, ___py_s, ___py_hib, ___py_block
+.global _poly1305_init, _poly1305_update, _poly1305_finish, _poly1305
+.extern _memcpy
 
 MULA = $D770
 MULB = $D774
@@ -38,9 +44,19 @@ S = ___py_s
 M:          .res 16         ; the block
 D:          .res 20         ; the product, reduced
 C4:         .res 4
+B1:         .res 1
 R0:         .res 4          ; the column accumulator
 R1:         .res 4
 R2:         .res 4
+
+PAD:        .res 16         ; the key's second half
+PBUF:       .res 16         ; a piece kept
+HAVE:       .res 1
+PM:         .res 2          ; the data,
+PL:         .res 2          ;   its length left
+PK:         .res 1
+PT:         .res 2          ; the tag's address
+G:          .res 17         ; h + 5
 
 .segment "code"
 
@@ -161,5 +177,320 @@ proc ___py_block
     adcq ZERO
     stq H+16
     rts
+    .func_flags zp_call
+endproc
+
+; ---- the API -------------------------------------------------------------------
+
+; void poly1305_init(const unsigned char key[32]) $10
+proc _poly1305_init
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #15
+@key:
+    lda ($10),y
+    sta R,y
+    dey
+    bpl @key
+    ldy #31
+@pad:
+    lda ($10),y
+    sta PAD-16,y
+    dey
+    cpy #15
+    bne @pad
+    lda R+3                 ; clamped
+    and #15
+    sta R+3
+    lda R+7
+    and #15
+    sta R+7
+    lda R+11
+    and #15
+    sta R+11
+    lda R+15
+    and #15
+    sta R+15
+    lda R+4
+    and #252
+    sta R+4
+    lda R+8
+    and #252
+    sta R+8
+    lda R+12
+    and #252
+    sta R+12
+    ldq R+4                 ; s = r + r / 4
+    lsrq
+    lsrq
+    clc
+    adcq R+4
+    stq S+4
+    ldq R+8                 ; s = r + r / 4
+    lsrq
+    lsrq
+    clc
+    adcq R+8
+    stq S+8
+    ldq R+12                ; s = r + r / 4
+    lsrq
+    lsrq
+    clc
+    adcq R+12
+    stq S+12
+    ldx #19
+    lda #0
+@h:
+    sta H,x
+    dex
+    bpl @h
+    sta HAVE
+    rts
+    .func_flags zp_call
+endproc
+
+; PM += PK; PL -= PK
+proc __pp_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    lda PM
+    adc PK
+    sta PM
+    bcc @len
+    inc PM+1
+@len:
+    sec
+    lda PL
+    sbc PK
+    sta PL
+    bcs @out
+    dec PL+1
+@out:
+    rts
+endproc
+
+; __py_block(A/X)
+proc __pp_block
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $10
+    stx $11
+    jmp ___py_block
+endproc
+
+; void poly1305_update(const unsigned char *m, unsigned int len) $10, $12
+proc _poly1305_update
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta PM
+    lda $11
+    sta PM+1
+    lda $12
+    sta PL
+    lda $13
+    sta PL+1
+    lda #1                  ; whole blocks: 2^128 added
+    sta ___py_hib
+    lda HAVE
+    beq @blocks
+    lda #16                 ; k = min(16 - have, len)
+    sec
+    sbc HAVE
+    ldx PL+1
+    bne @k
+    cmp PL
+    bcc @k
+    lda PL
+@k:
+    sta PK
+    clc                     ; memcpy(PBUF + have, m, k)
+    lda #<PBUF
+    adc HAVE
+    sta $10
+    lda #>PBUF
+    adc #0
+    sta $11
+    lda PM
+    sta $12
+    lda PM+1
+    sta $13
+    lda PK
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    clc
+    lda HAVE
+    adc PK
+    sta HAVE
+    jsr __pp_take
+    lda HAVE
+    cmp #16
+    bcc @done
+    lda #0
+    sta HAVE
+    lda #<PBUF
+    ldx #>PBUF
+    jsr __pp_block
+@blocks:
+    lda PL+1
+    bne @block
+    lda PL
+    cmp #16
+    bcc @rest
+@block:
+    lda PM
+    ldx PM+1
+    jsr __pp_block
+    lda #16
+    sta PK
+    jsr __pp_take
+    bra @blocks
+@rest:
+    lda PL                  ; the rest kept
+    beq @done
+    sta HAVE
+    lda #<PBUF
+    sta $10
+    lda #>PBUF
+    sta $11
+    lda PM
+    sta $12
+    lda PM+1
+    sta $13
+    lda PL
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; void poly1305_finish(unsigned char tag[16]) $10
+proc _poly1305_finish
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta PT
+    lda $11
+    sta PT+1
+    ldx HAVE                ; the last block: a 1 after it, no 2^128
+    beq @mod
+    lda #1
+    sta PBUF,x
+    lda #0
+@zero:
+    inx
+    cpx #16
+    beq @last
+    sta PBUF,x
+    bra @zero
+@last:
+    sta ___py_hib
+    sta HAVE
+    lda #<PBUF
+    ldx #>PBUF
+    jsr __pp_block
+@mod:                       ; h mod p: h + 5 taken when it reaches 2^130
+    ldx #0
+    ldy #17
+    sec                     ; (+ 5: 4 and the carry)
+    lda #4
+    sta PK
+@g:
+    lda H,x
+    adc PK
+    sta G,x
+    lda #0
+    sta PK
+    inx
+    dey
+    bne @g
+    lda G+16                ; the mask: $FF when bit 130 is set
+    lsr a
+    lsr a
+    and #1
+    eor #$FF
+    clc
+    adc #1
+    sta PK
+    eor #$FF
+    sta B1
+    ldx #15
+@sel:
+    lda G,x
+    and PK
+    sta PM
+    lda H,x
+    and B1
+    ora PM
+    sta H,x
+    dex
+    bpl @sel
+    lda PT                  ; the tag: h + pad (mod 2^128)
+    sta $10
+    lda PT+1
+    sta $11
+    ldy #0
+    ldx #16                 ; (DEX / BNE keep the carry; CPY would not)
+    clc
+@tag:
+    lda H,y
+    adc PAD,y
+    sta ($10),y
+    iny
+    dex
+    bne @tag
+    rts
+    .func_flags zp_call
+endproc
+
+; void poly1305(unsigned char tag[16], const unsigned char *m, unsigned int len, const unsigned char key[32])
+; $10, $12, $14, $16
+proc _poly1305
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    pha
+    lda $11
+    pha
+    lda $12
+    pha
+    lda $13
+    pha
+    lda $14
+    pha
+    lda $15
+    pha
+    lda $16
+    sta $10
+    lda $17
+    sta $11
+    jsr _poly1305_init
+    pla
+    sta $13
+    pla
+    sta $12
+    pla
+    sta $11
+    pla
+    sta $10
+    jsr _poly1305_update
+    pla
+    sta $11
+    pla
+    sta $10
+    jmp _poly1305_finish
     .func_flags zp_call
 endproc

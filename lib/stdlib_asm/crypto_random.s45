@@ -1,0 +1,226 @@
+; crypto_random.s45 — <crypto.h>'s random bytes for keys (#877; in assembly, #878)
+;
+; The MEGA65's hardware random number generator (mega65-core's neoTRNG, a
+; ring-oscillator source: $D7EF the next byte, $D7FE bit 7 set while it is
+; not ready) conditioned by SHA-256: each 32 bytes of output are
+;     d = SHA-256(pool | 32 bytes of the generator | clock_us() | count)
+;     out = SHA-256(d | 2), pool = SHA-256(d | 1)
+; so a weak or stuck source alone does not make the output predictable,
+; and the pool carries what earlier calls gathered. The wait for a byte is
+; bounded (an emulator that never sets the generator ready still gets bytes).
+;
+;   void crypto_random(unsigned char *buf, unsigned int n)   $10, $12
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _crypto_random
+.extern _sha256_init, _sha256_update, _sha256_final, _clock_us, _memcpy
+
+HWRNG = $D7EF
+HWRNG_NOTRDY = $D7FE
+
+.segment "bss"
+POOL:       .res 32
+COUNT:      .res 4
+HW:         .res 32
+T4:         .res 4
+DG:         .res 32
+TAGB:       .res 1
+RC:         .res 101        ; the hashing context
+RB:         .res 2          ; the buffer,
+RN:         .res 2          ;   what is left
+RK:         .res 1
+G2:         .res 2          ; a wait's count
+
+.segment "code"
+
+; sha256_update(RC, A/X, Y bytes)
+proc __cr_upd
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $12
+    stx $13
+    sty $14
+    lda #0
+    sta $15
+    lda #<RC
+    sta $10
+    lda #>RC
+    sta $11
+    jmp _sha256_update
+endproc
+
+; RC = SHA-256 init
+proc __cr_init
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<RC
+    sta $10
+    lda #>RC
+    sta $11
+    jmp _sha256_init
+endproc
+
+; sha256_final(RC, A/X)
+proc __cr_final
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $12
+    stx $13
+    lda #<RC
+    sta $10
+    lda #>RC
+    sta $11
+    jmp _sha256_final
+endproc
+
+; A/X = SHA-256(DG | TAGB)
+proc __cr_tagged
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    phx
+    jsr __cr_init
+    lda #<DG
+    ldx #>DG
+    ldy #32
+    jsr __cr_upd
+    lda #<TAGB
+    ldx #>TAGB
+    ldy #1
+    jsr __cr_upd
+    plx
+    pla
+    jmp __cr_final
+endproc
+
+proc _crypto_random
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta RB
+    lda $11
+    sta RB+1
+    lda $12
+    sta RN
+    lda $13
+    sta RN+1
+@more:
+    lda RN
+    ora RN+1
+    bne @gather
+    ldx #31                 ; done: what was used cleared
+    lda #0
+@clear:
+    sta HW,x
+    sta DG,x
+    dex
+    bpl @clear
+    rts
+@gather:
+    ldx #0                  ; 32 bytes of the generator
+@byte:
+    lda #<2000              ; (the wait bounded)
+    sta G2
+    lda #>2000
+    sta G2+1
+@wait:
+    bit HWRNG_NOTRDY
+    bpl @ready
+    lda G2
+    bne @dec
+    dec G2+1
+@dec:
+    dec G2
+    lda G2
+    ora G2+1
+    bne @wait
+@ready:
+    lda HWRNG
+    sta HW,x
+    inx
+    cpx #32
+    bne @byte
+    jsr _clock_us
+    stq T4
+    jsr __cr_init           ; d = SHA-256(pool | hw | clock_us | count)
+    lda #<POOL
+    ldx #>POOL
+    ldy #32
+    jsr __cr_upd
+    lda #<HW
+    ldx #>HW
+    ldy #32
+    jsr __cr_upd
+    lda #<T4
+    ldx #>T4
+    ldy #4
+    jsr __cr_upd
+    lda #<COUNT
+    ldx #>COUNT
+    ldy #4
+    jsr __cr_upd
+    lda #<DG
+    ldx #>DG
+    jsr __cr_final
+    inc COUNT
+    bne @counted
+    inc COUNT+1
+    bne @counted
+    inc COUNT+2
+    bne @counted
+    inc COUNT+3
+@counted:
+    lda #1                  ; the pool: SHA-256(d | 1)
+    sta TAGB
+    lda #<POOL
+    ldx #>POOL
+    jsr __cr_tagged
+    lda #2                  ; the output: SHA-256(d | 2)
+    sta TAGB
+    lda #<DG
+    ldx #>DG
+    jsr __cr_tagged
+    lda RN+1                ; k = min(32, left)
+    bne @full
+    lda RN
+    cmp #32
+    bcc @k
+@full:
+    lda #32
+@k:
+    sta RK
+    lda RB
+    sta $10
+    lda RB+1
+    sta $11
+    lda #<DG
+    sta $12
+    lda #>DG
+    sta $13
+    lda RK
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    clc
+    lda RB
+    adc RK
+    sta RB
+    bcc @left
+    inc RB+1
+@left:
+    sec
+    lda RN
+    sbc RK
+    sta RN
+    bcs @next
+    dec RN+1
+@next:
+    jmp @more
+    .func_flags zp_call
+endproc

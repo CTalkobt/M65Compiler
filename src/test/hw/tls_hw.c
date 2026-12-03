@@ -25,7 +25,7 @@
 #endif
 
 static char hex[70];
-static unsigned char buf[600];
+static unsigned char buf[256];
 
 static const char *tohex(const unsigned char *p, unsigned char n) {
     static const char digits[] = "0123456789abcdef";

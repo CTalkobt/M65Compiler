@@ -1,0 +1,423 @@
+; kdf.s45 — <crypto.h>'s HMAC-SHA256 (RFC 2104) and HKDF (RFC 5869) (#877; in
+; assembly, #878)
+;
+;   hmac_sha256_init(c, key, key_len) $10, $12, $14: a key over 64 bytes is
+;       hashed first; the inner hash started with key ^ ipad, the outer
+;       with key ^ opad (hmac_sha256_ctx: inner at 0, outer at 101)
+;   hmac_sha256_update(c, data, len)   the inner hash's update
+;   hmac_sha256_final(c, out)          the outer of the inner's digest
+;   hmac_sha256(out, key, key_len, data, len)
+;   hkdf_extract(prk, salt, salt_len, ikm, ikm_len): HMAC(salt, ikm); no
+;       salt: 32 zeros
+;   hkdf_expand(okm, okm_len, prk, info, info_len): T(i) = HMAC(prk, T(i-1)
+;       | info | i), up to 255 * 32 bytes: 0, else -1
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _hmac_sha256_init, _hmac_sha256_update, _hmac_sha256_final, _hmac_sha256
+.global _hkdf_extract, _hkdf_expand
+.extern _sha256_init, _sha256_update, _sha256_final, _sha256, _memcpy
+
+CTX = 101
+
+.segment "data"
+ZEROS:      .res 32
+
+.segment "bss"
+HC:         .res 2          ; the context
+HK:         .res 2          ; the key,
+HL:         .res 2          ;   its length
+HO:         .res 2          ; the out
+HD:         .res 2          ; hmac_sha256's data, length
+HDL:        .res 2
+K64:        .res 64         ; the key block
+D32:        .res 32         ; the inner digest; hkdf's T
+HCTX:       .res 2 * CTX    ; hmac_sha256's and hkdf_expand's own context
+XI:         .res 1          ; hkdf_expand's counter
+XO:         .res 2          ;   out,
+XL:         .res 2          ;   length left,
+XP:         .res 2          ;   prk,
+XN:         .res 2          ;   info,
+XNL:        .res 2          ;   its length
+XK:         .res 1          ;   a piece
+
+.segment "code"
+
+; $10 = HC (+ 101 when C set)
+proc __kd_ctx
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    bcc @add
+    lda #CTX
+@add:
+    clc
+    adc HC
+    sta $10
+    lda HC+1
+    adc #0
+    sta $11
+    rts
+endproc
+
+; K64 ^= A
+proc __kd_xor
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #63
+    sta $08
+@x:
+    lda K64,x
+    eor $08
+    sta K64,x
+    dex
+    bpl @x
+    rts
+endproc
+
+; sha256_update(c (+ 101 when C set), K64, 64)
+proc __kd_key
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __kd_ctx
+    lda #<K64
+    sta $12
+    lda #>K64
+    sta $13
+    lda #64
+    sta $14
+    lda #0
+    sta $15
+    jmp _sha256_update
+endproc
+
+proc _hmac_sha256_init
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta HC
+    lda $11
+    sta HC+1
+    lda $12
+    sta HK
+    lda $13
+    sta HK+1
+    lda $14
+    sta HL
+    lda $15
+    sta HL+1
+    ldx #63
+    lda #0
+@zero:
+    sta K64,x
+    dex
+    bpl @zero
+    lda #<K64               ; the key: hashed when over 64 bytes, else as it is
+    sta $10
+    lda #>K64
+    sta $11
+    lda HK
+    sta $12
+    lda HK+1
+    sta $13
+    lda HL
+    sta $14
+    lda HL+1
+    sta $15
+    bne @long
+    lda HL
+    cmp #65
+    bcc @short
+@long:
+    jsr _sha256
+    bra @pads
+@short:
+    jsr _memcpy
+@pads:
+    lda #$36                ; inner: key ^ ipad
+    jsr __kd_xor
+    clc
+    jsr __kd_ctx
+    jsr _sha256_init
+    clc
+    jsr __kd_key
+    lda #$36 ^ $5C          ; outer: key ^ opad
+    jsr __kd_xor
+    sec
+    jsr __kd_ctx
+    jsr _sha256_init
+    sec
+    jsr __kd_key
+    ldx #63
+    lda #0
+@clear:
+    sta K64,x
+    dex
+    bpl @clear
+    rts
+    .func_flags zp_call
+endproc
+
+proc _hmac_sha256_update
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp _sha256_update      ; (the inner context is at the start)
+    .func_flags zp_call
+endproc
+
+proc _hmac_sha256_final
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta HC
+    lda $11
+    sta HC+1
+    lda $12
+    sta HO
+    lda $13
+    sta HO+1
+    lda #<D32               ; the inner digest
+    sta $12
+    lda #>D32
+    sta $13
+    jsr _sha256_final
+    sec                     ; into the outer
+    jsr __kd_ctx
+    lda #<D32
+    sta $12
+    lda #>D32
+    sta $13
+    lda #32
+    sta $14
+    lda #0
+    sta $15
+    jsr _sha256_update
+    sec
+    jsr __kd_ctx
+    lda HO
+    sta $12
+    lda HO+1
+    sta $13
+    jmp _sha256_final
+    .func_flags zp_call
+endproc
+
+; hmac_sha256(out, key, key_len, data, len) $10, $12, $14, $16, $18
+proc _hmac_sha256
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta XO
+    lda $11
+    sta XO+1
+    lda $16
+    sta HD
+    lda $17
+    sta HD+1
+    lda $18
+    sta HDL
+    lda $19
+    sta HDL+1
+    lda #<HCTX
+    sta $10
+    lda #>HCTX
+    sta $11
+    jsr _hmac_sha256_init
+    lda #<HCTX
+    sta $10
+    lda #>HCTX
+    sta $11
+    lda HD
+    sta $12
+    lda HD+1
+    sta $13
+    lda HDL
+    sta $14
+    lda HDL+1
+    sta $15
+    jsr _sha256_update
+    lda #<HCTX
+    sta $10
+    lda #>HCTX
+    sta $11
+    lda XO
+    sta $12
+    lda XO+1
+    sta $13
+    jmp _hmac_sha256_final
+    .func_flags zp_call
+endproc
+
+; hkdf_extract(prk, salt, salt_len, ikm, ikm_len) $10, $12, $14, $16, $18
+proc _hkdf_extract
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $12
+    ora $13
+    beq @no_salt
+    lda $14
+    ora $15
+    bne @salt
+@no_salt:
+    lda #<ZEROS
+    sta $12
+    lda #>ZEROS
+    sta $13
+    lda #32
+    sta $14
+    lda #0
+    sta $15
+@salt:
+    jmp _hmac_sha256
+    .func_flags zp_call
+endproc
+
+; sha256_update(HCTX, A/X, length $14/$15 as set)
+proc __kd_upd
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $12
+    stx $13
+    lda #<HCTX
+    sta $10
+    lda #>HCTX
+    sta $11
+    jmp _sha256_update
+endproc
+
+; signed int hkdf_expand(okm, okm_len, prk, info, info_len) $10, $12, $14, $16, $18
+proc _hkdf_expand
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #9
+@args:
+    lda $10,x
+    sta XO,x                ; (XO, XL, XP, XN, XNL in that order)
+    dex
+    bpl @args
+    lda XL+1                ; over 255 * 32 = 8160: -1
+    cmp #>8161
+    bcc @ok
+    bne @too_long
+    lda XL
+    cmp #<8161
+    bcc @ok
+@too_long:
+    lda #$FF
+    tax
+    rts
+@ok:
+    lda #0
+    sta XI
+@block:
+    lda XL
+    ora XL+1
+    beq @done
+    lda #<HCTX              ; HMAC(prk, T(i-1) | info | i)
+    sta $10
+    lda #>HCTX
+    sta $11
+    lda XP
+    sta $12
+    lda XP+1
+    sta $13
+    lda #32
+    sta $14
+    lda #0
+    sta $15
+    jsr _hmac_sha256_init
+    lda XI
+    beq @info
+    lda #32
+    sta $14
+    lda #0
+    sta $15
+    lda #<D32
+    ldx #>D32
+    jsr __kd_upd
+@info:
+    lda XNL
+    sta $14
+    lda XNL+1
+    sta $15
+    lda XN
+    ldx XN+1
+    jsr __kd_upd
+    inc XI
+    lda #1
+    sta $14
+    lda #0
+    sta $15
+    lda #<XI
+    ldx #>XI
+    jsr __kd_upd
+    lda #<HCTX
+    sta $10
+    lda #>HCTX
+    sta $11
+    lda #<D32
+    sta $12
+    lda #>D32
+    sta $13
+    jsr _hmac_sha256_final
+    lda XL+1                ; k = min(32, left)
+    bne @full
+    lda XL
+    cmp #32
+    bcc @k
+@full:
+    lda #32
+@k:
+    sta XK
+    lda XO                  ; memcpy(okm, T, k)
+    sta $10
+    lda XO+1
+    sta $11
+    lda #<D32
+    sta $12
+    lda #>D32
+    sta $13
+    lda XK
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    clc
+    lda XO
+    adc XK
+    sta XO
+    bcc @left
+    inc XO+1
+@left:
+    sec
+    lda XL
+    sbc XK
+    sta XL
+    bcs @block
+    dec XL+1
+    bra @block
+@done:
+    ldx #31
+    lda #0
+@clear:
+    sta D32,x
+    dex
+    bpl @clear
+    tax
+    rts
+    .func_flags zp_call
+endproc

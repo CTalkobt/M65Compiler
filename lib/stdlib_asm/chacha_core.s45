@@ -9,14 +9,21 @@
 ;
 ;   void __cc_block(void)
 ;   void __cc_xor(unsigned char *out, const unsigned char *in, unsigned char len)
+;   void chacha20(out, in, len, key, nonce, counter) (<crypto.h>): the state
+;       set (the constants, the key, the counter, the nonce), the keystream
+;       xored over the data a block at a time; in and out may be the same
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global ___cc_state, ___cc_block, ___cc_xor
+.global ___cc_state, ___cc_block, ___cc_xor, _chacha20
+
+.segment "data"
+SIGMA:      .ascii "expand 32-byte k"
 
 .segment "bss"
+CLEFT:      .res 2          ; chacha20's length left
 ___cc_state: .res 64        ; the input words
 W:          .res 64         ; the working words; the keystream
 CNT:        .res 1          ; double rounds to go
@@ -235,6 +242,85 @@ proc ___cc_xor
     sta ($10),y
     iny
     bra @byte
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; void chacha20(unsigned char *out, const unsigned char *in, unsigned int len,
+;     const unsigned char key[32], const unsigned char nonce[12], unsigned long counter)
+; $10, $12, $14, $16, $18, $1A
+proc _chacha20
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #15
+@sigma:
+    lda SIGMA,x
+    sta ___cc_state,x
+    dex
+    bpl @sigma
+    ldy #31
+@key:
+    lda ($16),y
+    sta ___cc_state+16,y
+    dey
+    bpl @key
+    ldy #11
+@nonce:
+    lda ($18),y
+    sta ___cc_state+52,y
+    dey
+    bpl @nonce
+    lda $1A
+    sta ___cc_state+48
+    lda $1B
+    sta ___cc_state+49
+    lda $1C
+    sta ___cc_state+50
+    lda $1D
+    sta ___cc_state+51
+    lda $14
+    sta CLEFT
+    lda $15
+    sta CLEFT+1
+@block:
+    lda CLEFT
+    ora CLEFT+1
+    beq @done
+    jsr ___cc_block
+    lda CLEFT+1             ; n = min(64, left)
+    bne @full
+    lda CLEFT
+    cmp #64
+    bcc @n
+@full:
+    lda #64
+@n:
+    sta $14
+    jsr ___cc_xor
+    clc                     ; out, in += n; left -= n
+    lda $10
+    adc $14
+    sta $10
+    bcc @in
+    inc $11
+@in:
+    clc
+    lda $12
+    adc $14
+    sta $12
+    bcc @left
+    inc $13
+@left:
+    sec
+    lda CLEFT
+    sbc $14
+    sta CLEFT
+    bcs @block
+    dec CLEFT+1
+    bra @block
 @done:
     rts
     .func_flags zp_call
