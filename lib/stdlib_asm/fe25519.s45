@@ -469,9 +469,6 @@ proc ___fe_sub
     lda #0
     rol a
     eor #1
-    ldx #0
-    ldy #0
-    ldz #0
     stq MULB
     sec
     ldq FR
