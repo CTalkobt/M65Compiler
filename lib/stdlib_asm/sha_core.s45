@@ -1,0 +1,331 @@
+; sha_core.s45 — SHA-256's compression function (FIPS 180-4) for <crypto.h> (#877)
+;
+;   void __sha_block(unsigned long h[8], const unsigned char block[64])
+;       h $10 (the 8 words, little-endian in memory: the Q register's
+;       order), block $12 (64 bytes)
+;
+; SHA-256's words are big-endian: the block's are byte-swapped as they are
+; loaded (W[i ^ 3] = block[i]), sha256.c swaps the digest at the end. Its
+; rotations right are byte rotations through the stack and single bits (the
+; Q register's ASLQ / RORQ); the Q instructions have no indexed modes, so a
+; round copies W[t] and K[t] into fixed words (byte-indexed) and the
+; schedule likewise W[t-2], W[t-7], W[t-15], W[t-16].
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___sha_block
+
+.segment "data"
+KT:
+    .dword $428A2F98, $71374491, $B5C0FBCF, $E9B5DBA5
+    .dword $3956C25B, $59F111F1, $923F82A4, $AB1C5ED5
+    .dword $D807AA98, $12835B01, $243185BE, $550C7DC3
+    .dword $72BE5D74, $80DEB1FE, $9BDC06A7, $C19BF174
+    .dword $E49B69C1, $EFBE4786, $0FC19DC6, $240CA1CC
+    .dword $2DE92C6F, $4A7484AA, $5CB0A9DC, $76F988DA
+    .dword $983E5152, $A831C66D, $B00327C8, $BF597FC7
+    .dword $C6E00BF3, $D5A79147, $06CA6351, $14292967
+    .dword $27B70A85, $2E1B2138, $4D2C6DFC, $53380D13
+    .dword $650A7354, $766A0ABB, $81C2C92E, $92722C85
+    .dword $A2BFE8A1, $A81A664B, $C24B8B70, $C76C51A3
+    .dword $D192E819, $D6990624, $F40E3585, $106AA070
+    .dword $19A4C116, $1E376C08, $2748774C, $34B0BCB5
+    .dword $391C0CB3, $4ED8AA4A, $5B9CCA4F, $682E6FF3
+    .dword $748F82EE, $78A5636F, $84C87814, $8CC70208
+    .dword $90BEFFFA, $A4506CEB, $BEF9A3F7, $C67178F2
+
+.segment "bss"
+HA:         .res 4          ; the working variables a..h
+HB:         .res 4
+HC:         .res 4
+HD:         .res 4
+HE:         .res 4
+HF:         .res 4
+HG:         .res 4
+HH:         .res 4
+W:          .res 256        ; the message schedule
+WT:         .res 4          ; W[t]
+KK:         .res 4          ; K[t]
+T1:         .res 4
+T2:         .res 4
+S:          .res 4
+U:          .res 4
+X2:         .res 4          ; the schedule's W[t-2], W[t-7], W[t-15], W[t-16]
+X7:         .res 4
+X15:        .res 4
+X16:        .res 4
+TOFF:       .res 1          ; 4 t
+
+.segment "code"
+
+; Q rotated: by 8 left (bytes 3 0 1 2), 8 right (1 2 3 0), 16 (2 3 0 1)
+.macro rotl8
+    pha
+    phx
+    phy
+    phz
+    pla
+    plz
+    ply
+    plx
+.endmacro
+
+.macro rotr8
+    pha
+    phx
+    phy
+    phz
+    ply
+    plx
+    pla
+    plz
+.endmacro
+
+.macro rot16
+    pha
+    phy
+    pla
+    ply
+    phz
+    phx
+    plz
+    plx
+.endmacro
+
+; by one bit: left (bit 31 into bit 0), right (bit 0 into bit 31)
+.macro rotl1
+    aslq
+    adc #0
+.endmacro
+
+.macro rotr1
+    pha
+    lsr a
+    pla
+    rorq
+.endmacro
+
+; dst = W[t - back / 4] (4 bytes, byte-indexed)
+.macro getw dst, back
+    lda TOFF
+    sec
+    sbc #(back)
+    tax
+    lda W,x
+    sta dst
+    lda W+1,x
+    sta dst+1
+    lda W+2,x
+    sta dst+2
+    lda W+3,x
+    sta dst+3
+.endmacro
+
+proc ___sha_block
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #31                 ; a..h = h
+@h_in:
+    lda ($10),y
+    sta HA,y
+    dey
+    bpl @h_in
+    ldy #0                  ; W[0..15]: the block, its words byte-swapped
+@w_in:
+    lda ($12),y
+    pha
+    tya
+    eor #3
+    tax
+    pla
+    sta W,x
+    iny
+    cpy #64
+    bne @w_in
+    lda #0
+    sta TOFF
+@round:
+    lda TOFF
+    cmp #64
+    bcs @schedule
+    tax                     ; t < 16: W[t] as loaded
+    lda W,x
+    sta WT
+    lda W+1,x
+    sta WT+1
+    lda W+2,x
+    sta WT+2
+    lda W+3,x
+    sta WT+3
+    jmp @have_w
+@schedule:
+    ; W[t] = s1(W[t-2]) + W[t-7] + s0(W[t-15]) + W[t-16]
+    getw X2, 8
+    getw X7, 28
+    getw X15, 60
+    getw X16, 64
+    ldq X2                  ; s1: ROTR17 ^ ROTR19 ^ SHR10
+    rot16
+    rotr1
+    stq S
+    ldq X2
+    rot16
+    rotr1
+    rotr1
+    rotr1
+    eorq S
+    stq S
+    ldq X2
+    rotr8
+    ldz #0
+    lsrq
+    lsrq
+    eorq S
+    clc
+    adcq X7
+    stq WT
+    ldq X15                 ; s0: ROTR7 ^ ROTR18 ^ SHR3
+    rotr8
+    rotl1
+    stq S
+    ldq X15
+    rot16
+    rotr1
+    rotr1
+    eorq S
+    stq S
+    ldq X15
+    lsrq
+    lsrq
+    lsrq
+    eorq S
+    clc
+    adcq WT
+    clc
+    adcq X16
+    stq WT
+    ldx TOFF
+    lda WT
+    sta W,x
+    lda WT+1
+    sta W+1,x
+    lda WT+2
+    sta W+2,x
+    lda WT+3
+    sta W+3,x
+@have_w:
+    ldx TOFF                ; K[t]
+    lda KT,x
+    sta KK
+    lda KT+1,x
+    sta KK+1
+    lda KT+2,x
+    sta KK+2
+    lda KT+3,x
+    sta KK+3
+    ; T1 = h + S1(e) + Ch(e, f, g) + K[t] + W[t]
+    ldq HE                  ; S1: ROTR6 ^ ROTR11 ^ ROTR25
+    rotr8
+    rotl1
+    rotl1
+    stq S
+    ldq HE
+    rotr8
+    rotr1
+    rotr1
+    rotr1
+    eorq S
+    stq S
+    ldq HE
+    rotl8
+    rotr1
+    eorq S
+    stq S
+    ldq HF                  ; Ch = g ^ (e & (f ^ g))
+    eorq HG
+    andq HE
+    eorq HG
+    clc
+    adcq S
+    clc
+    adcq HH
+    clc
+    adcq KK
+    clc
+    adcq WT
+    stq T1
+    ; T2 = S0(a) + Maj(a, b, c)
+    ldq HA                  ; S0: ROTR2 ^ ROTR13 ^ ROTR22
+    rotr1
+    rotr1
+    stq S
+    ldq HA
+    rot16
+    rotl1
+    rotl1
+    rotl1
+    eorq S
+    stq S
+    ldq HA
+    rotl8
+    rotl1
+    rotl1
+    eorq S
+    stq S
+    ldq HA                  ; Maj = (a & b) | (c & (a | b))
+    oraq HB
+    andq HC
+    stq U
+    ldq HA
+    andq HB
+    oraq U
+    clc
+    adcq S
+    stq T2
+    ; h = g, g = f, f = e, e = d + T1, d = c, c = b, b = a, a = T1 + T2
+    ldq HG
+    stq HH
+    ldq HF
+    stq HG
+    ldq HE
+    stq HF
+    clc
+    ldq HD
+    adcq T1
+    stq HE
+    ldq HC
+    stq HD
+    ldq HB
+    stq HC
+    ldq HA
+    stq HB
+    clc
+    ldq T1
+    adcq T2
+    stq HA
+    lda TOFF
+    clc
+    adc #4
+    sta TOFF
+    beq @rounds_done        ; (64 rounds: 256 wraps to 0)
+    jmp @round
+@rounds_done:
+    ldy #0                  ; h += a..h
+@h_out:
+    clc
+    ldx #4
+@byte:
+    lda ($10),y
+    adc HA,y
+    sta ($10),y
+    iny
+    dex
+    bne @byte
+    cpy #32
+    bne @h_out
+    rts
+    .func_flags zp_call
+endproc

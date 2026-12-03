@@ -16,12 +16,42 @@
  * finish, or poly1305 in one call). In assembly: stdlib_asm/chacha_core.s45
  * (the block function, the Q register's 32-bit operations) and
  * poly_core.s45 (a block, on the 32-bit multiplier).
+ *
+ * SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104), HKDF (RFC 5869): a context
+ * each (several may run at once, e.g. TLS's transcript hash beside HMACs),
+ * or one call; hkdf_expand returns 0, or -1 over 255 * 32 bytes. The
+ * compression function is assembly (stdlib_asm/sha_core.s45).
  */
 #ifndef _CRYPTO_H
 #define _CRYPTO_H
 
 void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32]);
 void x25519_base(unsigned char out[32], const unsigned char scalar[32]);
+
+typedef struct {
+    unsigned long h[8];
+    unsigned char buf[64];
+    unsigned char n;
+    unsigned long len;
+} sha256_ctx;
+void sha256_init(sha256_ctx *c);
+void sha256_update(sha256_ctx *c, const void *data, unsigned int len);
+void sha256_final(sha256_ctx *c, unsigned char out[32]);
+void sha256(unsigned char out[32], const void *data, unsigned int len);
+
+typedef struct {
+    sha256_ctx inner, outer;
+} hmac_sha256_ctx;
+void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int key_len);
+void hmac_sha256_update(hmac_sha256_ctx *c, const void *data, unsigned int len);
+void hmac_sha256_final(hmac_sha256_ctx *c, unsigned char out[32]);
+void hmac_sha256(unsigned char out[32], const unsigned char *key, unsigned int key_len, const void *data,
+                 unsigned int len);
+
+void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int salt_len, const unsigned char *ikm,
+                  unsigned int ikm_len);
+signed int hkdf_expand(unsigned char *okm, unsigned int okm_len, const unsigned char prk[32],
+                       const unsigned char *info, unsigned int info_len);
 
 void chacha20(unsigned char *out, const unsigned char *in, unsigned int len, const unsigned char key[32],
               const unsigned char nonce[12], unsigned long counter);

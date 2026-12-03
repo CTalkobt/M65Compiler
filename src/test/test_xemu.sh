@@ -3292,6 +3292,13 @@ for cpmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_chacha20_poly1305_xemu.c $cpname (compilation/linking failed)" "src/test-resources/test_chacha20_poly1305_xemu.c" "build/test/test_chacha20_poly1305_${cpname}_xemu.prg" "$cpflags" -- "test_chacha20_poly1305_$cpname" "build/test/test_chacha20_poly1305_${cpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s SHA-256, HMAC-SHA256 and HKDF (#877)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r shname shflags <<< "$shmode"
+    echo "Testing test_sha256_xemu.c ($shname)..."
+    xemu_case "FAIL: test_sha256_xemu.c $shname (compilation/linking failed)" "src/test-resources/test_sha256_xemu.c" "build/test/test_sha256_${shname}_xemu.prg" "$shflags" -- "test_sha256_$shname" "build/test/test_sha256_${shname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: <time.h>'s clock_us (frames and the raster line)
 for cumode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r cuname cuflags <<< "$cumode"
