@@ -9,7 +9,9 @@ UDP 4567: D5 10 and text is a line of a diagnostic's log (net_hw_dhcp.c),
 written out; a D5 01 datagram (net_hw's broadcast) is answered with D5 02; a
 D5 03 hi lo asks for a TCP connection to the sender's port hi*256+lo: 100
 bytes sent, read back, and D5 04 1 (matched) or D5 04 0 sent to it by UDP;
-any other datagram is echoed back as it is. TCP 4568: what comes is echoed
+D5 05 count size port (2 bytes each) is answered by a burst of count
+datagrams of size bytes to the sender's port, D5 06 n-hi n-lo and then
+(n + k) & 255 (net_irq_hw.c); any other datagram is echoed back as it is. TCP 4568: what comes is echoed
 back until the MEGA65 closes. UDP 6666: <net.h>'s net_log lines (as
 netconsole's), written out. Each event is logged; Ctrl-C ends it.
 """
@@ -71,6 +73,12 @@ def udp_loop():
             if d[1] == 0x01:
                 log(f"hello from {addr[0]}:{addr[1]}")
                 us.sendto(bytes([0xD5, 0x02]), addr)
+            elif d[1] == 0x05 and len(d) >= 8:     # a burst (net_irq_hw.c)
+                count, size, port = d[2] * 256 + d[3], d[4] * 256 + d[5], d[6] * 256 + d[7]
+                log(f"a burst of {count} x {size} bytes to {addr[0]}:{port}")
+                for n in range(count):
+                    us.sendto(bytes([0xD5, 0x06, n >> 8, n & 255]) +
+                              bytes((n + k) & 255 for k in range(4, size)), (addr[0], port))
             elif d[1] == 0x03 and len(d) >= 4:
                 port = d[2] * 256 + d[3]
                 log(f"{addr[0]} asks for a connection to its port {port}")
