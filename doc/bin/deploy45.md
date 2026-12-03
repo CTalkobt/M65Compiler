@@ -19,12 +19,12 @@ deploy45 -h | --help
 
 | Option | Description |
 |--------|-------------|
-| `-i`, `--host HOST` | The MEGA65's address (`etherload -i` / `mega65_ftp -i`: an IPv4 or IPv6 address, `fe80::…%eth0`; default `$M65_HOST`, else the tool discovers the MEGA65), or the Ultimate 64's (`name[:port]`, `$U64_HOST`) |
+| `-i`, `--host HOST` | The MEGA65's address (`etherload -i`: its IPv6 link-local address and interface, `fe80::…%eth0`, as `etherload -D` prints it, an IPv4 address refused (#895); `mega65_ftp -i`; default `$M65_HOST`, else the tool discovers the MEGA65), or the Ultimate 64's (`name[:port]`, `$U64_HOST`) |
 | `-l`, `--device DEV` | The serial port (`/dev/ttyUSB1`; default `$M65_DEVICE`, else the one `m65` finds) |
 | `-s`, `--speed BPS` | The serial speed (`$M65_SPEED`; else the tool's default, 2000000) |
 | `--c64`, `--m65` | The mode the program starts in. Default: C64 mode for a program loading at `$0801`, MEGA65 mode otherwise (cc45's programs load at `$2001`) |
 | `--no-run` | Load without running |
-| `--no-reset` | No reset before loading (`m65ether`: no `-4` / `-5`, so the mode is not chosen either; `m65serial`: no `-F`) |
+| `--no-reset` | No reset before loading (`m65serial`: no `-F`). `m65ether`: no `-4` / `-5`, so the mode is not chosen, but etherload (20251015) resets anyway, choosing the mode from the program's load address, with or without `-r` (#895) |
 | `--name NAME.D81` | `m65mount`: the name on the SD card. Default: the file's name in 8.3 upper case (`my_game.d81` → `MY_GAME.D81`): its letters, digits and `_`, the first 8 (`ab-long.name.d81` → `ABLONGNA.D81`) |
 | `--on-card NAME.D81` | `m65mount`: mount an image that is on the SD card already (nothing uploaded) |
 | `--virtual` | `m65mount`: `m65 -d` — the MEGA65's drive reads and writes the image on this computer through the serial monitor, while `deploy45` runs (Ctrl-C ends it) |
@@ -35,7 +35,7 @@ deploy45 -h | --help
 | `--info` | `u64`: print the device's information (`GET v1/info`) |
 | `--reset` | `u64`: reset the machine (`PUT v1/machine:reset`), with no file |
 | `--tool PATH` | The mega65-tools program to run. Default: `$ETHERLOAD`, `$M65` or `$MEGA65_FTP`, else the one on the `PATH`, else `~/mega65-tools/bin/` or `~/mega65-tools/` |
-| `--timeout SEC` | Give up after SEC seconds (exit status 124); 0: never (for `u64` it is the wait for each step of the request: connecting, sending, each part of the answer). SEC is a whole number from 0 to 86400 (anything else an error). Default 60 for loading (`etherload` waits forever for a MEGA65 that is off), 30 for `u64`, none for `m65mount` (an upload over serial runs at about 5 KB/s) |
+| `--timeout SEC` | Give up after SEC seconds (exit status 124); 0: never (for `u64` it is the wait for each step of the request: connecting, sending, each part of the answer). SEC is a whole number from 0 to 86400 (anything else an error). Default 60 for loading (`etherload` waits forever for a MEGA65 that is off), 30 for `u64`, none for `m65mount` (an upload over serial runs at about 5 KB/s) . With a limit the tool runs in a process group of its own, so a timeout stops what it started too (a wrapper script's children), and Ctrl-C is passed on to it (#895) |
 | `-n`, `--dry-run` | Print the command (or the HTTP request: method, URL, the body's size) instead of running it; the file must still be readable |
 | `-v` … `-vvvv` | Log on stderr as `[deploy45:LEVEL] …` |
 | `-V`, `--version`; `-h`, `--help` | Version; help (anywhere among the arguments) |
@@ -46,7 +46,7 @@ The options go anywhere — before the command, between it and the file, after t
 
 ```bash
 deploy45 m65ether game.prg                   # reset to MEGA65 mode, load, RUN
-deploy45 m65ether -i 192.168.1.65 tool.prg
+deploy45 m65ether -i fe80::54bc:3eff:fe93:784f%eth0 tool.prg
 deploy45 m65ether --c64 --no-run c64game.prg
 ```
 
@@ -103,8 +103,8 @@ The Ultimate 64's REST API over HTTP: `POST v1/runners:run_prg` (or `load_prg` w
 `--dry-run` (`-n`; anywhere, as every option) prints the command deploy45 would run, or the HTTP request it would send, and exits 0; nothing is contacted:
 
 ```
-$ deploy45 m65ether --dry-run -i 192.168.1.50 avg.prg
-etherload -i 192.168.1.50 -5 -r avg.prg
+$ deploy45 m65ether --dry-run -i fe80::1%eth0 avg.prg
+etherload -i fe80::1%eth0 -5 -r avg.prg
 $ deploy45 m65ether --dry-run --c64 --no-reset avg.prg
 etherload -r avg.prg
 $ deploy45 m65serial --dry-run -l /dev/ttyUSB1 avg.prg

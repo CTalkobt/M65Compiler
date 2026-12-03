@@ -30,6 +30,25 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `examples/c/ntptime`: `RUN "NTPTIME" : REM POOL.NTP.ORG, -5`: the network's time beside the RTC's in the RTC's time
   zone, how far apart, and the RTC set at the start of the next second when asked.
 - `test_net_xemu.c`'s simulated router is also an NTP server (check 11).
+### Library: `<particle.h>` on every TGI driver; `particle_draw_with`; three more presets (#757, step 2)
+
+- `particle_draw` / `particle_erase` on the 640x200 drivers (the pixel's nibble, in assembly; the whole byte
+  saved, so two particles in one byte come back right) and on the generic drivers (bitplanes, VIC-II bitmaps,
+  text screens: through `tgi_getpixel` / `tgi_setpixel`, the colour under the particle put back at its pixel,
+  so erase before the update, as the frame's order does).
+- `particle_draw_with(&e, f)`: each live particle to the program's function (characters, sprites, bobs).
+- Presets `particle_smoke`, `particle_rain`, `particle_explosion`, each its own library member.
+- Test `test_particle_drv_xemu.c` (both conventions).
+
+### deploy45: m65ether's -i IPv6 only, --no-reset documented, timeouts stop the tool's children (#895)
+
+- `m65ether -i` with an IPv4 address is refused with a message naming the IPv6 form etherload takes
+  (`fe80::…%eth0`, as `etherload -D` prints it); etherload refused it with "Invalid IP address and interface format".
+- `--no-reset` with `m65ether`: documented that etherload (20251015) resets anyway, choosing the mode from the load
+  address.
+- A timeout stops the tool's whole process group (a wrapper script's children too); Ctrl-C is passed on to it.
+  Without a limit (`m65mount --virtual`) the tool stays in deploy45's group.
+
 ### Library: particle emitters, `<particle.h>` (#757, step 1)
 
 - `particle_init`, `particle_spawn`, `particle_burst`, `particle_update`, `particle_erase`, `particle_draw`,
