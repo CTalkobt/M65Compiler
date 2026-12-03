@@ -3675,6 +3675,12 @@ for brmode in "zp|" "stack|-fno-zpcall"; do
     echo "Testing test_bob_rrb_xemu.c ($brname)..."
     xemu_case "FAIL: test_bob_rrb_xemu.c $brname (compilation/linking failed)" "src/test-resources/test_bob_rrb_xemu.c" "build/test/test_bob_rrb_${brname}_xemu.prg" "$brflags" -- "test_bob_rrb_$brname" "build/test/test_bob_rrb_${brname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
+# Test: <particle.h>'s emitters (#757): spawning by a style, the motion, drag,
+# the colour ramps, the rate, the screen's edges, the floor, drawing and
+# erasing on the 320x200 full-colour driver, the presets
+echo "Testing test_particle_xemu.c (<particle.h>; #757)..."
+xemu_case "FAIL: test_particle_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_xemu.c" "build/test/test_particle_xemu.prg" -- "test_particle" "build/test/test_particle_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_particle_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_xemu.c" "build/test/test_particle_stack_xemu.prg" "-fno-zpcall" -- "test_particle_stack" "build/test/test_particle_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 
 # Test: the tune player's digi voices against tune45's model: SID 1 and
 # the audio DMA's registers (channels 2-3: tune_digi_channels(2), the third

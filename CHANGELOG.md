@@ -16,6 +16,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `examples/c/ntptime`: `RUN "NTPTIME" : REM POOL.NTP.ORG, -5`: the network's time beside the RTC's in the RTC's time
   zone, how far apart, and the RTC set at the start of the next second when asked.
 - `test_net_xemu.c`'s simulated router is also an NTP server (check 11).
+### Library: particle emitters, `<particle.h>` (#757, step 1)
+
+- `particle_init`, `particle_spawn`, `particle_burst`, `particle_update`, `particle_erase`, `particle_draw`,
+  `particle_clear`, `particle_seed` / `particle_rand`: a pool the program gives (16-byte particles,
+  `__fixed(12, 4)` positions and velocities), styles as `const` data (rate, life, direction and spread,
+  speed, acceleration, drag, a colour ramp, `PARTICLE_KILL_OFFSCREEN`, `PARTICLE_BOUNCE`,
+  `PARTICLE_NO_SAVE`). The frame's three calls are assembly (`stdlib_asm/particle_core.s45`; drag and the
+  ramp by the hardware multiplier and divider); spawning is C (`stdlib/particle.c`).
+- Drawing on the 320x200 full-colour TGI drivers: a pixel each, the byte under it saved and put back in
+  reverse order. Other drivers, `particle_draw_with` and the other presets are step 2.
+- Presets `particle_fire` and `particle_sparks`, each its own library member.
+- Test `test_particle_xemu.c` (both conventions); example `examples/c/particles` (a fire, two torches and
+  random fireworks; its check build runs 300 frames and finds the picture as it was).
 
 ### Library: `<crypto.h>` — X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes (#877)
 

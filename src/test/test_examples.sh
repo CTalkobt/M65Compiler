@@ -422,6 +422,15 @@ test_text "bob_rrb" "$EXAMPLES/c/bob_rrb/rrbcheck.prg" "BOB RRB CHECK OK, 150 FR
 
 }
 
+unit_37() {   # particles
+build_example "$EXAMPLES/c/particles"
+# the test build: 300 frames of the fire, the torches and the fireworks,
+# then the emitters cleared: the picture as it was
+make -C "$EXAMPLES/c/particles" check >/dev/null 2>&1
+test_text "particles" "$EXAMPLES/c/particles/pcheck.prg" "PARTICLES CHECK OK, 300 FRAMES" 20
+
+}
+
 unit_36() {   # ping
 build_example "$EXAMPLES/c/ping"
 # run without a host (no RUN line: argc 1): the usage, no network used (the
@@ -430,7 +439,7 @@ test_text "ping" "$EXAMPLES/c/ping/ping.prg" "USAGE:" 10
 
 }
 
-unit_37() {   # ntptime
+unit_38() {   # ntptime
 build_example "$EXAMPLES/c/ntptime"
 # the check build: a fixed network time (no network, no RTC) shown in a time
 # zone beside an RTC's, the difference; net_sntp itself is test_net_xemu.c's
