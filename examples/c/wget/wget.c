@@ -30,8 +30,10 @@
 NET_FRAME_SIZE(590);                    /* both frame buffers at $1600-$1A9F */
 HTTP_BUFFERS_AT(0x1AA0);                /* and http's after them, to $1D27 */
 HTTP_HTTPS;
+#pragma section("low", 0x1D28)          /* and the program's own buffers after http's */
 
-static char line[81];
+__section("low") static char line[81];
+__section("low") static char name[24];
 static unsigned char nline;
 #define LFN 2                           /* the file's logical file number */
 static unsigned char file;
@@ -125,7 +127,6 @@ static signed int page(void *ctx, const unsigned char *data, unsigned int len) {
 }
 
 int main(int argc, char **argv) {
-    static char name[24];
     const char *url;
     signed int status;
 

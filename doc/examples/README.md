@@ -647,11 +647,13 @@ A page over HTTP or HTTPS with `<http.h>`: `RUN "WGET" : REM EXAMPLE.COM/`,
 file on drive 8. `http_get` follows redirects and undoes chunked transfer
 coding; each header line is shown as it comes (`http_header`), then the
 page. `HTTP_HTTPS;` links the TLS client; to fit bank 0 with it the frame
-buffers and the client's buffers go in `$1600`-`$1EFF`
-(`NET_FRAME_SIZE(590)`, `HTTP_BUFFERS_AT(0x1AA0)`) and the file is written
+buffers, the client's and its own go in `$1600`-`$1EFF`
+(`NET_FRAME_SIZE(590)`, `HTTP_BUFFERS_AT(0x1AA0)`, `#pragma section` at
+`$1D28`) and the file is written
 with the KERNAL's own calls (`cbm_k_*`), not `stdio`. `-DWGET_LOG='"a.b.c.d"'`
 sends each line to a PC (UDP 6666). Checked on a MEGA65 against example.com
-(HTTP and HTTPS) and httpbin.org (redirects, chunked); `make test` runs it
+(HTTP and HTTPS) and httpbin.org (redirects, chunked), and saving to a D81
+attached as drive 8 (the page read back from the disk); `make test` runs it
 without a URL only.
 
 ### weather
