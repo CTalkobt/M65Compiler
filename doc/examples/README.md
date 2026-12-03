@@ -605,6 +605,20 @@ Fills screen RAM with each character code 0-255 in turn with `memset`.
 
 ## Programs that print
 
+### https_get
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/https_get) —
+A page over HTTPS: `RUN "HTTPSGET" : REM EXAMPLE.COM/` (the host and path
+from the BASIC line). DHCP, DNS, a TCP connection to port 443, the TLS 1.3
+handshake (`<tls.h>`, about 3.5 s), an HTTP/1.0 GET, and the response
+printed, headers then page, until the server closes; text goes out in
+ASCII and comes back to the screen in PETSCII. The certificate is not
+checked. Bank 0 is tight with the TLS client and the network stack, so it
+uses `NET_FRAME_SIZE(590)` and prints with `putchar` rather than `printf`.
+`make` also writes `https_get.d81`; `-DHTTPS_LOG='"a.b.c.d"'` sends each
+line to a PC (UDP 6666) too. Checked on a MEGA65 against example.com;
+`make test` runs it without a host only.
+
 ### ping
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ping) —

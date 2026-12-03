@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<tls.h>`, a TLS 1.3 client; `examples/c/https_get`; a smaller network and crypto library (#878)
+
+- `tls_connect` / `tls_send` / `tls_recv` / `tls_close` over a connected TCP socket: TLS 1.3 with
+  TLS_CHACHA20_POLY1305_SHA256 and X25519, SNI, no certificate check (private from someone listening, not from someone
+  answering in the server's place). In assembly (4.8 KB); records into a far buffer, each authenticated before it is
+  decrypted; `tls_keylog` for NSS key log lines. Checked on a MEGA65 against `openssl s_server` (its key log's secrets
+  equal) and example.com.
+- `examples/c/https_get`: `RUN "HTTPSGET" : REM EXAMPLE.COM/` prints a page fetched over HTTPS.
+- Bank 0 room for it: `<crypto.h>` all in assembly (the C wrappers too; every function `__fastcall__`), X25519 compact
+  (1.6 KB, was 6.1; 1.44 s a call, was 1.04), `clock_us` in assembly, `far_heap_ext.s45` (the rarer far heap calls
+  apart), `<net.h>`'s TCP and core 218 bytes smaller, and `NET_FRAME_SIZE(n)`: the frame buffers' size chosen at link
+  time (590: 1.8 KB less).
+- errno: `EPROTO`, `EBADMSG`.
+
 ### Library: particle emitters, `<particle.h>` (#757, step 1)
 
 - `particle_init`, `particle_spawn`, `particle_burst`, `particle_update`, `particle_erase`, `particle_draw`,
