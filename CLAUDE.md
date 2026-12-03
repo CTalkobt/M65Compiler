@@ -455,7 +455,7 @@ cells after the TGI screen's rows, `TGI_IOCTL_RRB`; the Y offset places them) or
 animation, collisions (`stdlib/bob*.c`, `stdlib_asm/bob_core.s45`, `bob_blit.s45`). `particle.h` is particle emitters (#757): a pool the program gives, styles as data (presets `particle_fire`, `particle_sparks`), a pixel each on the TGI draw page with the byte under it saved (`stdlib/particle*.c`, `stdlib_asm/particle_core.s45`; the 320x200 full-colour drivers so far). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
 callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.h` (fine and coarse scrolling of the
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`
-(the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP, SNTP `net_sntp` #879; #855), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes from the hardware generator; #877), `hw_peripherals.h`
+(the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP (errors to sockets and `net_ping`, `net_ping_ttl`: traceroute #881), SNTP `net_sntp` #879; #855), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, random bytes from the hardware generator; #877), `hw_peripherals.h`
 (CPU speed, debug output; the joystick ports' detection is `input.h`'s), `rrb.h` (16-bit character rows, GOTOX tokens)
 (#645). The headers once kept for the future (`#ifdef CC45_FUTURE`, no library behind them) are gone (#850).
 
