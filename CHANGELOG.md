@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `__builtin_memcpy` and the other `__builtin_` library functions need no header (#891)
+
+- `__builtin_memcpy`, `memcmp`, `strlen`, `strcpy`, `strcmp`, `strncpy`, `strcat`, `strchr`, `strstr`, `malloc`,
+  `calloc`, `realloc`, `free`, `puts`, `putstr`, `putchar`, `exit` and `abort` were errors without their header
+  (*"implicit declaration of function 'memcpy'"*) though `__has_builtin` reported them and `__builtin_memset` /
+  `__builtin_memmove` worked: as in GCC they now need no declaration (the library function declared as its header
+  does, on the first such call). A plain `memcpy(...)` still needs `<string.h>`.
+- An implicit-declaration error for a `__builtin_` call names the function as written, not the library function.
+- The constant folder kept no record of the name a call was written with (`FunctionCall::builtinName`).
+- Test `test_builtin_nodecl_xemu.c` (both conventions).
+
 ### Library: `<net.h>`'s ping (`net_ping_send`, `net_ping_recv`); `examples/c/ping`
 
 - ICMP echo requests from a program: `net_ping_send(ip, seq, size)` and `net_ping_recv(&reply)` (who answered, the
