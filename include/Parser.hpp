@@ -204,6 +204,21 @@ private:
     bool isTypeStartAt(size_t look) const; // lookahead version
 
     std::map<std::string, TypeAlias> typedefs;
+    // A struct, union or enum tag as a type name (#807: P p; for struct P p;),
+    // while no ordinary identifier (variable, function, parameter, enumerator)
+    // of that name is visible: the visible tags and their types ("struct P"),
+    // the file-scope ordinary names (a tag of one of them is never a type),
+    // the tags a block's declarations hid (restored at its end), and the tags
+    // used as types so far (hiding one is warned about)
+    std::map<std::string, std::string> tagTypes_;
+    std::set<std::string> fileOrdinary_;
+    std::vector<std::vector<std::pair<std::string, std::string>>> tagScopes_;
+    std::set<std::string> tagUsedAsType_;
+    size_t ordinarySeen_ = 0;   // the top-level declarations noted so far
+    void declareTag(const std::string& name, const std::string& type);
+    void hideTag(const std::string& name, bool fileScope, const ASTNode* at = nullptr);
+    void noteFileOrdinary(Statement* st);
+    TypeAlias typedefOf(const std::string& name);   // a typedef or a visible tag
     static constexpr const char* BIT_BUILTIN = "__bit(";   // the builtin __bit(v, n)'s token (not the type)
     std::map<std::string, int> enumConstants;
     // Block scopes inside functions: the enum constants a declaration hid or
@@ -247,7 +262,7 @@ private:
         Parser& p;
         explicit EnumScope(Parser& parser) : p(parser) {
             p.enumScopes_.emplace_back(); p.constexprScopes_.emplace_back(); p.deprecatedScopes_.emplace_back();
-            p.localScopes_.emplace_back();
+            p.localScopes_.emplace_back(); p.tagScopes_.emplace_back();
         }
         ~EnumScope();
     };
