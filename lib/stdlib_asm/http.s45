@@ -119,7 +119,7 @@ endproc
 ; A: a capital (ASCII) made small; X, Y kept
 proc __hp_lower
     .reg_clobbers A
-    .flag_clobbers C, N, Z
+    .flag_clobbers C, N, Z, V
     cmp #$41
     bcc @out
     cmp #$5B
@@ -133,7 +133,7 @@ endproc
 ; capitals); X, Y kept
 proc __hp_asc
     .reg_clobbers A
-    .flag_clobbers C, N, Z
+    .flag_clobbers C, N, Z, V
     pha
     lda ASCII
     bne @asis
