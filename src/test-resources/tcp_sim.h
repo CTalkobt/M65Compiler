@@ -4,7 +4,8 @@
  * The controller is the program's (as test_net_xemu.c's): the router
  * 192.168.1.1 answers ARP and runs a TCP echo server on port 7 (MSS 536,
  * window 4096; it can drop the next data segment it gets), refuses port 9
- * (a RST) and checks what it gets on port 1 (a sink) byte by byte; for a
+ * (a RST) and checks what it gets on port 1 (a sink) byte by byte, and
+ * answers a segment for 10.9.9.9 with an ICMP host unreachable (#881); for a
  * listening socket the program plays the client from 192.168.1.9 (put_tcp),
  * a segment at a time, checking each answer (last). Checksums with its own
  * code.
@@ -95,6 +96,35 @@ static void put_tcp(const unsigned char *smac, const unsigned char *sip, unsigne
     s += 6 + hl + n;
     p16(t + 16, fold(sum16(t, hl + n, s)));
     qlen[i] = 14 + 20 + hl + n;
+}
+
+/* the router's ICMP destination unreachable (code) for the datagram orig
+   the stack sent: its header and 8 bytes of its data (#881) */
+static const unsigned char gone_ip[4] = {10, 9, 9, 9};
+static void put_unreach(unsigned char code, const unsigned char *orig) {
+    unsigned char i, *f, *ip, *m;
+    if (qcount == QN) return;
+    i = (unsigned char)((qhead + qcount) % QN);
+    f = q[i];
+    qcount++;
+    memset(f, 0, FMAX);
+    memcpy(f, my_mac, 6);
+    memcpy(f + 6, gw_mac, 6);
+    p16(f + 12, 0x0800);
+    ip = f + 14;
+    ip[0] = 0x45;
+    p16(ip + 2, 20 + 36);
+    ip[8] = 64;
+    ip[9] = 1;
+    memcpy(ip + 12, gw_ip, 4);
+    memcpy(ip + 16, me_ip, 4);
+    p16(ip + 10, fold(sum16(ip, 20, 0)));
+    m = ip + 20;
+    m[0] = 3;
+    m[1] = code;
+    memcpy(m + 8, orig, 28);
+    p16(m + 2, fold(sum16(m, 36, 0)));
+    qlen[i] = 14 + 20 + 36;
 }
 
 /* ---- the router's TCP ---- */
@@ -209,6 +239,10 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
             memcpy(a + 8, mac, 6); memcpy(a + 14, buf + 38, 4); memcpy(a + 18, buf + 22, 6); memcpy(a + 24, buf + 28, 4);
             qlen[i] = 42;
         }
+        return 1;
+    }
+    if (g16(buf + 12) == 0x0800 && ip[9] == 6 && !memcmp(ip + 16, gone_ip, 4)) {
+        put_unreach(1, ip);
         return 1;
     }
     if (g16(buf + 12) == 0x0800 && ip[9] == 6 && !memcmp(ip + 16, gw_ip, 4)) {

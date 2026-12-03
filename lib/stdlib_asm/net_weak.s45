@@ -12,6 +12,9 @@
 ;   __net_rings: net_init's (sockets' rings kept), nothing without net_sock.s45
 ;   net_tap_rx / net_tap_tx (frame, len): nothing, unless the program has its own
 ;   __net_icmp_reply (icmp, len): an echo reply dropped (net_ping.c: kept for net_ping_recv)
+;   __net_icmp_sock (icmp, len): an ICMP error for UDP / TCP dropped (net_sock.s45: the socket's error)
+;   net_icmp_error (from, type, code, orig, len): nothing, unless the program has its own (#881)
+;   __net_tcp_icmp (tcp, ip, err): nothing without net_tcp.s45 (net_sock.s45's, for a TCP socket)
 ;   and the socket calls' TCP part (net_sock.s45), without net_tcp.s45:
 ;   unsigned char __net_tcp_open(signed int s)    0 (socket: EPROTONOSUPPORT)
 ;   signed int __net_tcp_connect(s), __net_tcp_send(s, buf, len),
@@ -27,8 +30,8 @@ cc45.icallinfo = 1
 .global ___net_rings
 .weak _net_tap_rx, _net_tap_tx
 .global _net_tap_rx, _net_tap_tx
-.weak ___net_icmp_reply
-.global ___net_icmp_reply
+.weak ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
+.global ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
 .weak ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .extern ___net_fail
@@ -147,6 +150,30 @@ endproc
 
 proc ___net_icmp_reply
     .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_icmp_sock
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc _net_icmp_error
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_icmp
+    .zp_uses $10, $11, $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     rts
