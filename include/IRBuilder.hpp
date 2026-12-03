@@ -331,6 +331,11 @@ private:
     void declareBuiltinPrototypes();
     std::vector<std::unique_ptr<FunctionDeclaration>> builtinProtos_;
     std::set<std::string> builtinProtoNames_;  // not yet declared by the program
+    // __builtin_memcpy etc. (#891): the library function the call became
+    // ("memcpy") declared as its header does, on the first such call when the
+    // program has not declared it; false for a name without a known signature
+    bool declareBuiltinLibFunction(const std::string& name);
+    std::set<std::string> lazyBuiltinDecls_;   // declared so, for __builtin_ calls only
     // Constant initializer of an aggregate/array global laid out as bytes
     // (struct layout, nested braces, brace elision, designators); false if
     // some element isn't a link-time constant
