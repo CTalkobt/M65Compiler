@@ -351,6 +351,25 @@ picture came back as it was, and reports on the text screen.
 
 ![particles](images/particles.png)
 
+### comets
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/comets) —
+`<particle.h>`'s emitters (#757) with `<bob.h>`'s software sprites (#756) on the
+320x200 full-colour TGI screen, at 50 frames a second. Five balls bounce over a
+picture: bobs on `bob_blit`, each one's background saved (`BOB_ERASE_SAVE`).
+Each drags a fiery tail, an emitter of its own moved to the ball every frame,
+its style a copy of `particle_fire` pointed away from the ball's way (turned
+again when the ball bounces). Two balls that touch (`bob_hit`) blow up: a
+`particle_explosion` burst at each, the balls hidden for a second, then back
+somewhere else. Particles and bobs share the frame by order: the tails are
+drawn, then the balls in front of them, then the explosions, and they are
+erased in the reverse order, so every byte comes back as it was under it. A
+key quits. `make check` builds a test that runs 300 frames, takes it all away
+(`particle_clear`, `bob_done`) and checks the picture came back as it was and
+balls blew up, and reports on the text screen.
+
+![comets](images/comets.png)
+
 ### map_decode
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
