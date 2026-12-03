@@ -5,7 +5,8 @@
  *   x25519(shared, priv, peer_pub)  the shared secret
  * The scalar is clamped as the RFC says; the result is the u-coordinate,
  * 32 bytes little-endian. The field arithmetic uses the MEGA65's 32-bit
- * hardware multiplier (stdlib_asm/fe25519.s45). Not constant time yet.
+ * hardware multiplier (stdlib_asm/fe25519.s45); constant time (no branch or
+ * index depends on the secret).
  *
  * ChaCha20-Poly1305 (RFC 8439): the AEAD TLS 1.3 uses.
  *   chacha20_poly1305_encrypt(ct, tag, pt, len, aad, aad_len, key, nonce)
@@ -21,9 +22,15 @@
  * each (several may run at once, e.g. TLS's transcript hash beside HMACs),
  * or one call; hkdf_expand returns 0, or -1 over 255 * 32 bytes. The
  * compression function is assembly (stdlib_asm/sha_core.s45).
+ *
+ * crypto_random(buf, n): random bytes for keys, from the MEGA65's hardware
+ * random number generator ($D7EF, a ring-oscillator source) conditioned by
+ * SHA-256 with a pool kept between calls (stdlib/crypto_random.c).
  */
 #ifndef _CRYPTO_H
 #define _CRYPTO_H
+
+void crypto_random(unsigned char *buf, unsigned int n);
 
 void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32]);
 void x25519_base(unsigned char out[32], const unsigned char scalar[32]);

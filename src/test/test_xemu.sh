@@ -3299,6 +3299,13 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sha256_xemu.c $shname (compilation/linking failed)" "src/test-resources/test_sha256_xemu.c" "build/test/test_sha256_${shname}_xemu.prg" "$shflags" -- "test_sha256_$shname" "build/test/test_sha256_${shname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
+for crmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r crname crflags <<< "$crmode"
+    echo "Testing test_crypto_random_xemu.c ($crname)..."
+    xemu_case "FAIL: test_crypto_random_xemu.c $crname (compilation/linking failed)" "src/test-resources/test_crypto_random_xemu.c" "build/test/test_crypto_random_${crname}_xemu.prg" "$crflags" -- "test_crypto_random_$crname" "build/test/test_crypto_random_${crname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: <time.h>'s clock_us (frames and the raster line)
 for cumode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r cuname cuflags <<< "$cumode"

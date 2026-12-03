@@ -57,9 +57,9 @@ R2:         .res 4
     ldq MULO+4
     adcq R1
     stq R1
-    bcc @n\@
-    inc R2
-@n\@:
+    lda R2                  ; (the carry added: no branch)
+    adc #0
+    sta R2
 .endmacro
 
 ; a column done: dst = R0; R0 R1 R2 shifted down a word

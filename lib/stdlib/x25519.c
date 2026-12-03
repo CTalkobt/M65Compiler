@@ -7,9 +7,10 @@
 extern unsigned char __x_k[32], __x_u[32], __x_out[32];
 __fastcall__ void __x25519_ladder(void);
 
-/* v (below 2^256) reduced below p = 2^255 - 19: p taken off while it fits */
+/* v (below 2^256 = 2p + 38) reduced below p = 2^255 - 19: p taken off
+ * twice when it fits, chosen by a mask (the same work either way) */
 static void freeze(unsigned char *out, const unsigned char *v) {
-    unsigned char t[32], i, n, b;
+    unsigned char t[32], i, n, b, m;
     unsigned int d;
     memcpy(out, v, 32);
     for (n = 0; n < 2; n++) {
@@ -19,8 +20,8 @@ static void freeze(unsigned char *out, const unsigned char *v) {
             t[i] = (unsigned char)d;
             b = (d >> 8) & 1;
         }
-        if (b) break;                   /* below p */
-        memcpy(out, t, 32);
+        m = (unsigned char)(b - 1);     /* $FF: it fitted (no borrow), take t */
+        for (i = 0; i < 32; i++) out[i] = (unsigned char)((t[i] & m) | (out[i] & ~m));
     }
 }
 

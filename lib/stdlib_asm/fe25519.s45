@@ -14,7 +14,9 @@
 ;   void __x25519_ladder(void)   __x_k (the clamped scalar), __x_u (u) ->
 ;                                __x_out = x2 / z2, below 2^256
 ;
-; Not constant time (the swaps branch): a prototype for its speed.
+; Constant time: no branch or table index depends on the scalar or the
+; values (the swaps by masks, carries multiplied in); the loops' counts and
+; the bit position are public.
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
@@ -62,6 +64,7 @@ T1:         .res 32
 T2:         .res 32
 T3:         .res 32
 TMP:        .res 4
+MASK:       .res 4          ; __fe_cswap's
 CNT:        .res 1          ; a loop's count
 BIT:        .res 1          ; the scalar's bit now: 254 .. 0
 SWAP:       .res 1
@@ -84,9 +87,9 @@ KT:         .res 1
     ldq MULO+4
     adcq R1
     stq R1
-    bcc @n\@
-    inc R2
-@n\@:
+    lda R2                  ; (the carry added: no branch)
+    adc #0
+    sta R2
 .endmacro
 
 ; column k done: FT_k = R0; R0 R1 R2 shifted down a limb
@@ -107,9 +110,9 @@ KT:         .res 1
     ldq FT+4*(i)
     adcq R0
     stq R0
-    bcc @c\@
-    inc R1
-@c\@:
+    lda R1
+    adc #0
+    sta R1
     ldq FT+32+4*(i)
     stq MULB
     clc
@@ -226,6 +229,7 @@ endproc
 ; ---- the field -----------------------------------------------------------------
 
 ; FR += 38 R0 (R0 below 2^26), and 38 more when that carries out of 2^256
+; (no branches: the carries are multiplied in)
 proc __fe_fold
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -261,12 +265,16 @@ proc __fe_fold
     ldq FR+28
     adcq ZERO
     stq FR+28
-    bcc @done
+    lda #0                  ; 38 more when that carried out (38 c: no branch)
+    rol a
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULB
     clc
-    ldq FR
-    adcq K38
+    ldq MULO
+    adcq FR
     stq FR
-@done:
     rts
 endproc
 
@@ -414,15 +422,13 @@ proc ___fe_add
     ldq FA+28
     adcq FB+28
     stq FR+28
-    bcc @done
-    lda #1                  ; 2^256 = 38
+    lda #0                  ; the carry (2^256 = 38) folded, 0 or 1
+    rol a
     ldx #0
     ldy #0
     ldz #0
     stq R0
     jmp __fe_fold
-@done:
-    rts
     .func_flags zp_call
 endproc
 
@@ -455,10 +461,21 @@ proc ___fe_sub
     ldq FA+28
     sbcq FB+28
     stq FR+28
-    bcs @done
-    sec                     ; a borrow: 2^256 added, so 38 taken off
+    lda #38                 ; a borrow (C clear) added 2^256: 38 b taken off
+    ldx #0                  ; (no branches: b = 1 - C multiplied in)
+    ldy #0
+    ldz #0
+    stq MULA
+    lda #0
+    rol a
+    eor #1
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULB
+    sec
     ldq FR
-    sbcq K38
+    sbcq MULO
     stq FR
     ldq FR+4
     sbcq ZERO
@@ -481,12 +498,17 @@ proc ___fe_sub
     ldq FR+28
     sbcq ZERO
     stq FR+28
-    bcs @done
-    sec                     ; (again: it was below 38)
+    lda #0                  ; (again: it was below 38; FR's low word is then
+    rol a                   ; near 2^32, so no further borrow)
+    eor #1
+    ldx #0
+    ldy #0
+    ldz #0
+    stq MULB
+    sec
     ldq FR
-    sbcq K38
+    sbcq MULO
     stq FR
-@done:
     rts
     .func_flags zp_call
 endproc
@@ -518,109 +540,178 @@ proc ___fe_mul121665
     .func_flags zp_call
 endproc
 
-; X2 <-> X3 and Z2 <-> Z3 when A is not 0
+; X2 <-> X3 and Z2 <-> Z3 when A is 1 (A 0 or 1): t = mask & (x ^ y), x ^= t,
+; y ^= t, the same work either way (no branch on the scalar's bits)
 proc __fe_cswap
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    cmp #0
-    beq @done
+    eor #$FF                ; the mask: 0 - A ($FFFFFFFF or 0)
+    clc
+    adc #1
+    sta MASK
+    sta MASK+1
+    sta MASK+2
+    sta MASK+3
     ldq X2+0
+    eorq X3+0
+    andq MASK
     stq TMP
-    ldq X3+0
+    ldq X2+0
+    eorq TMP
     stq X2+0
-    ldq TMP
+    ldq X3+0
+    eorq TMP
     stq X3+0
-    ldq Z2+0
-    stq TMP
-    ldq Z3+0
-    stq Z2+0
-    ldq TMP
-    stq Z3+0
     ldq X2+4
+    eorq X3+4
+    andq MASK
     stq TMP
-    ldq X3+4
+    ldq X2+4
+    eorq TMP
     stq X2+4
-    ldq TMP
+    ldq X3+4
+    eorq TMP
     stq X3+4
-    ldq Z2+4
-    stq TMP
-    ldq Z3+4
-    stq Z2+4
-    ldq TMP
-    stq Z3+4
     ldq X2+8
+    eorq X3+8
+    andq MASK
     stq TMP
-    ldq X3+8
+    ldq X2+8
+    eorq TMP
     stq X2+8
-    ldq TMP
+    ldq X3+8
+    eorq TMP
     stq X3+8
-    ldq Z2+8
-    stq TMP
-    ldq Z3+8
-    stq Z2+8
-    ldq TMP
-    stq Z3+8
     ldq X2+12
+    eorq X3+12
+    andq MASK
     stq TMP
-    ldq X3+12
+    ldq X2+12
+    eorq TMP
     stq X2+12
-    ldq TMP
+    ldq X3+12
+    eorq TMP
     stq X3+12
-    ldq Z2+12
-    stq TMP
-    ldq Z3+12
-    stq Z2+12
-    ldq TMP
-    stq Z3+12
     ldq X2+16
+    eorq X3+16
+    andq MASK
     stq TMP
-    ldq X3+16
+    ldq X2+16
+    eorq TMP
     stq X2+16
-    ldq TMP
+    ldq X3+16
+    eorq TMP
     stq X3+16
-    ldq Z2+16
-    stq TMP
-    ldq Z3+16
-    stq Z2+16
-    ldq TMP
-    stq Z3+16
     ldq X2+20
+    eorq X3+20
+    andq MASK
     stq TMP
-    ldq X3+20
+    ldq X2+20
+    eorq TMP
     stq X2+20
-    ldq TMP
+    ldq X3+20
+    eorq TMP
     stq X3+20
-    ldq Z2+20
-    stq TMP
-    ldq Z3+20
-    stq Z2+20
-    ldq TMP
-    stq Z3+20
     ldq X2+24
+    eorq X3+24
+    andq MASK
     stq TMP
-    ldq X3+24
+    ldq X2+24
+    eorq TMP
     stq X2+24
-    ldq TMP
+    ldq X3+24
+    eorq TMP
     stq X3+24
-    ldq Z2+24
-    stq TMP
-    ldq Z3+24
-    stq Z2+24
-    ldq TMP
-    stq Z3+24
     ldq X2+28
+    eorq X3+28
+    andq MASK
     stq TMP
-    ldq X3+28
+    ldq X2+28
+    eorq TMP
     stq X2+28
-    ldq TMP
+    ldq X3+28
+    eorq TMP
     stq X3+28
-    ldq Z2+28
+    ldq Z2+0
+    eorq Z3+0
+    andq MASK
     stq TMP
-    ldq Z3+28
+    ldq Z2+0
+    eorq TMP
+    stq Z2+0
+    ldq Z3+0
+    eorq TMP
+    stq Z3+0
+    ldq Z2+4
+    eorq Z3+4
+    andq MASK
+    stq TMP
+    ldq Z2+4
+    eorq TMP
+    stq Z2+4
+    ldq Z3+4
+    eorq TMP
+    stq Z3+4
+    ldq Z2+8
+    eorq Z3+8
+    andq MASK
+    stq TMP
+    ldq Z2+8
+    eorq TMP
+    stq Z2+8
+    ldq Z3+8
+    eorq TMP
+    stq Z3+8
+    ldq Z2+12
+    eorq Z3+12
+    andq MASK
+    stq TMP
+    ldq Z2+12
+    eorq TMP
+    stq Z2+12
+    ldq Z3+12
+    eorq TMP
+    stq Z3+12
+    ldq Z2+16
+    eorq Z3+16
+    andq MASK
+    stq TMP
+    ldq Z2+16
+    eorq TMP
+    stq Z2+16
+    ldq Z3+16
+    eorq TMP
+    stq Z3+16
+    ldq Z2+20
+    eorq Z3+20
+    andq MASK
+    stq TMP
+    ldq Z2+20
+    eorq TMP
+    stq Z2+20
+    ldq Z3+20
+    eorq TMP
+    stq Z3+20
+    ldq Z2+24
+    eorq Z3+24
+    andq MASK
+    stq TMP
+    ldq Z2+24
+    eorq TMP
+    stq Z2+24
+    ldq Z3+24
+    eorq TMP
+    stq Z3+24
+    ldq Z2+28
+    eorq Z3+28
+    andq MASK
+    stq TMP
+    ldq Z2+28
+    eorq TMP
     stq Z2+28
-    ldq TMP
+    ldq Z3+28
+    eorq TMP
     stq Z3+28
-@done:
     rts
 endproc
 

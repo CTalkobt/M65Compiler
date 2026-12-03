@@ -74,7 +74,8 @@ void poly1305_finish(unsigned char tag[16]) {
         g[i] = (unsigned char)t;
         c = (unsigned char)(t >> 8);
     }
-    if (g[16] & 4) memcpy(__py_h, g, 16);
+    c = (unsigned char)(0 - ((g[16] >> 2) & 1));     /* $FF: h + 5 reached 2^130, take g (a mask) */
+    for (i = 0; i < 16; i++) __py_h[i] = (unsigned char)((g[i] & c) | (__py_h[i] & ~c));
     c = 0;                              /* + the pad, mod 2^128 */
     for (i = 0; i < 16; i++) {
         t = (unsigned int)__py_h[i] + pad[i] + c;
