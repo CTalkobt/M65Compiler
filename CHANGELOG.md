@@ -20,6 +20,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `#pragma cc45 net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)`.
 - errno: `EPROTO`, `EBADMSG`.
 
+### Library: `<net.h>`'s `net_sntp`, network time; `examples/c/ntptime` (#879)
+
+- `net_sntp(server, &ts)`: the time from an NTP server (SNTP, RFC 4330) as `<time.h>`'s `time_t` (seconds since
+  2000) and nanoseconds, half the round trip added, ready for `clock_settime(CLOCK_REALTIME, …)`. A name or
+  "a.b.c.d"; NULL asks the server DHCP gave, else `pool.ntp.org`. Answers for another request, from another address
+  or unsynchronized (a kiss-o'-death) are passed over; the request is sent again every second until `net_timeout`
+  (`ETIMEDOUT`). NTP's era 1 (after 2036) comes out right.
+- `net_dhcp` asks for and keeps the network's NTP server (option 42): `net_info()->ntp`, a new last field of
+  `net_info_t`.
+- `examples/c/ntptime`: `RUN "NTPTIME" : REM POOL.NTP.ORG, -5`: the network's time beside the RTC's in the RTC's time
+  zone, how far apart, and the RTC set at the start of the next second when asked.
+- `test_net_xemu.c`'s simulated router is also an NTP server (check 11).
 ### Library: `<particle.h>` on every TGI driver; `particle_draw_with`; three more presets (#757, step 2)
 
 - `particle_draw` / `particle_erase` on the 640x200 drivers (the pixel's nibble, in assembly; the whole byte

@@ -439,7 +439,16 @@ test_text "ping" "$EXAMPLES/c/ping/ping.prg" "USAGE:" 10
 
 }
 
-unit_38() {   # https_get
+unit_38() {   # ntptime
+build_example "$EXAMPLES/c/ntptime"
+# the check build: a fixed network time (no network, no RTC) shown in a time
+# zone beside an RTC's, the difference; net_sntp itself is test_net_xemu.c's
+make -C "$EXAMPLES/c/ntptime" check >/dev/null 2>&1
+test_text "ntptime" "$EXAMPLES/c/ntptime/ntpcheck.prg" "NTPTIME CHECK OK" 15
+
+}
+
+unit_39() {   # https_get
 build_example "$EXAMPLES/c/https_get"
 # without a host: the usage only (TLS and the network are tested on a MEGA65)
 test_text "https_get" "$EXAMPLES/c/https_get/https_get.prg" "USAGE:" 10

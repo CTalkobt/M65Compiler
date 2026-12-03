@@ -20,13 +20,18 @@
  *   [8] an address off our network goes to the gateway's MAC
  *   [9] frames dropped: a bad IP checksum, a fragment, another MAC's
  *  [10] NET_MAX_SOCKETS sockets, then EMFILE; TCP not linked; EBADF; a port in use
+ *  [11] net_sntp (#879): DHCP's NTP server (option 42) asked by default; the
+ *       request (version 4, client); an answer for another request and an
+ *       unsynchronized one ignored; the time as time_t (since 2000) and
+ *       nanoseconds; NTP's era 1 (after 2036); ETIMEDOUT, the request sent again
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C AA
  */
 #include <net.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 
 #define RESULT(i) (*(volatile unsigned char *)(0xC0C0 + (i)))
 
@@ -49,6 +54,8 @@ static unsigned char last[FMAX];        /* the last frame the stack sent */
 static unsigned int lastlen, sent;
 static unsigned char dhcp_seen[4];      /* DISCOVER, REQUEST counts; the request's option 50 ok, 54 ok */
 static unsigned char quiet;             /* the router answers nothing */
+static unsigned long ntp_sec;           /* the router's NTP time (seconds since 1900) */
+static unsigned char ntp_reqs, ntp_req_ok;   /* requests the router saw, well formed */
 
 static unsigned int g16(const unsigned char *p) { return ((unsigned int)p[0] << 8) | p[1]; }
 static void p16(unsigned char *p, unsigned int v) { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
@@ -133,6 +140,7 @@ static void dhcp_answer(const unsigned char *d, unsigned char type) {
     *o++ = 1; *o++ = 4; *o++ = 255; *o++ = 255; *o++ = 255; *o++ = 0;
     *o++ = 3; *o++ = 4; memcpy(o, gw_ip, 4); o += 4;
     *o++ = 6; *o++ = 4; memcpy(o, gw_ip, 4); o += 4;
+    *o++ = 42; *o++ = 8; memcpy(o, gw_ip, 4); memcpy(o + 4, peer_ip, 4); o += 8;  /* NTP: the first taken */
     *o++ = 51; *o++ = 4; *o++ = 0; *o++ = 0; *o++ = 0x02; *o++ = 0x58;     /* 600 s */
     *o++ = 255;
     put_udp(gw_mac, bmac, gw_ip, 67, (const unsigned char *)"\xFF\xFF\xFF\xFF", 68, r, (unsigned int)(o - r));
@@ -219,6 +227,26 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
         }
     } else if (!memcmp(ip + 16, gw_ip, 4) && g16(u + 2) == 53) {
         dns_answer(u + 8, g16(u + 4) - 8, ip + 12, g16(u));
+    } else if (!memcmp(ip + 16, gw_ip, 4) && g16(u + 2) == 123) {
+        /* NTP: an answer for another request, an unsynchronized one, then ours */
+        static unsigned char r[48];
+        const unsigned char *d = u + 8;
+        ntp_reqs++;
+        if (g16(u + 4) == 8 + 48 && d[0] == 0x23) ntp_req_ok++;
+        memset(r, 0, 48);
+        r[0] = 0x24;                    /* LI 0, version 4, mode 4 (server) */
+        r[1] = 2;                       /* stratum */
+        memcpy(r + 24, d + 40, 8);      /* originate: the request's transmit time */
+        r[40] = (unsigned char)(ntp_sec >> 24); r[41] = (unsigned char)(ntp_sec >> 16);
+        r[42] = (unsigned char)(ntp_sec >> 8); r[43] = (unsigned char)ntp_sec;
+        r[44] = 0x80;                   /* + 0.5 s */
+        r[24] ^= 1;
+        put_udp(gw_mac, my_mac, gw_ip, 123, ip + 12, g16(u), r, 48);
+        r[24] ^= 1;
+        r[1] = 0;                       /* a kiss-o'-death */
+        put_udp(gw_mac, my_mac, gw_ip, 123, ip + 12, g16(u), r, 48);
+        r[1] = 2;
+        put_udp(gw_mac, my_mac, gw_ip, 123, ip + 12, g16(u), r, 48);
     } else if (!memcmp(ip + 16, gw_ip, 4) && g16(u + 2) == 7) {
         put_udp(gw_mac, my_mac, gw_ip, 7, ip + 12, g16(u), u + 8, g16(u + 4) - 8);
     }
@@ -250,7 +278,7 @@ int main(void) {
     socklen_t fl;
     struct hostent *h;
     const net_info_t *ni;
-    for (i = 0; i < 12; i++) RESULT(i) = 0;
+    for (i = 0; i < 13; i++) RESULT(i) = 0;
 
     /* [0] */
     ok = net_init() == 0;
@@ -404,10 +432,32 @@ int main(void) {
         ok = ok && s >= 0 && bind(s, (struct sockaddr *)&a, sizeof a) < 0 && errno == EADDRINUSE;
         closesocket(s);
         closesocket(s2);
-        (void)socks;
     }
     RESULT(10) = ok ? 11 : 0;
 
-    RESULT(11) = 0xAA;
+    /* [11] */
+    {
+        struct timespec ts;
+        ok = !memcmp(&ni->ntp, gw_ip, 4);
+        ntp_sec = 3155673600UL + 849700000UL;       /* 2026-12-04, time_t 849700000 */
+        ok = ok && net_sntp(0, &ts) == 0 && ntp_reqs == 1 && ntp_req_ok == 1 &&
+             ts.tv_sec == 849700000L && ts.tv_nsec >= 500000000L && ts.tv_nsec < 600000000L;
+        ntp_sec = 0x1000;                           /* 2036's wrap past: era 1 */
+        ok = ok && net_sntp("192.168.1.1", &ts) == 0 && ts.tv_sec == (time_t)(0x1000UL - 3155673600UL) &&
+             ts.tv_sec > 1139000000L;
+        quiet = 1;
+        sent = 0;
+        net_timeout(80);                            /* 1.6 s: sent twice */
+        ok = ok && net_sntp("192.168.1.1", &ts) < 0 && errno == ETIMEDOUT && sent == 2 && last[14 + 20 + 3] == 123;
+        quiet = 0;
+        net_timeout(250);
+        /* (every socket closed again) */
+        for (i = 0; i < NET_MAX_SOCKETS; i++) socks[i] = socket(AF_INET, SOCK_DGRAM, 0);
+        ok = ok && socks[NET_MAX_SOCKETS - 1] >= 0;
+        for (i = 0; i < NET_MAX_SOCKETS; i++) closesocket(socks[i]);
+    }
+    RESULT(11) = ok ? 12 : 0;
+
+    RESULT(12) = 0xAA;
     return 0;
 }

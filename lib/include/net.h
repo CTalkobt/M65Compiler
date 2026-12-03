@@ -133,6 +133,7 @@ typedef struct {
     in_addr_t ip, mask, gateway, dns;    /* network byte order; ip 0: none yet */
     unsigned char mac[6];
     unsigned long lease;                 /* DHCP: seconds left of the lease (0: none / fixed) */
+    in_addr_t ntp;                       /* DHCP: the network's NTP server (option 42), 0 none */
 } net_info_t;
 
 /* The controller reset and set up (filters: our address, broadcast), the
@@ -232,6 +233,17 @@ __fastcall__ signed int net_ping_recv(net_ping_reply_t *r);
  * round trip in microseconds (<time.h>'s clock_us), or -1 and errno
  * (ETIMEDOUT after net_timeout from the call; EMSGSIZE, EHOSTUNREACH). */
 __fastcall__ signed long net_ping(in_addr_t ip, unsigned int size, net_ping_reply_t *reply);
+
+/* Network time (SNTP, RFC 4330; stdlib/net_sntp.c): the time from an NTP
+ * server (a name or "a.b.c.d"; NULL: the one DHCP gave, net_info()->ntp,
+ * else "pool.ntp.org") in *t as <time.h>'s time_t (seconds since
+ * 2000-01-01, UTC) and nanoseconds, half the round trip added: ready for
+ * clock_settime(CLOCK_REALTIME, t). The request is sent again every second;
+ * 0, or -1 and errno: ETIMEDOUT after net_timeout from the call with no
+ * answer (or none usable: the server not synchronized, a kiss-o'-death),
+ * gethostbyname's errors, EMFILE when no socket is free. */
+struct timespec;
+__fastcall__ signed int net_sntp(const char *server, struct timespec *t);
 
 /* A line of text to the network, as Linux's netconsole: a UDP datagram to
  * net_log_to's address and port (broadcast, port 6666 at first), the

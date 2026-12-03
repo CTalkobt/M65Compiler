@@ -15,7 +15,7 @@
  * against someone in the middle who answers in the server's place.
  *
  * tls_connect sends the ClientHello (with the host as SNI) and runs the
- * handshake: about 1.5 s on a MEGA65 (X25519 1.1 s). Records up to 16 KB
+ * handshake: about 3.5 s on a MEGA65 (two X25519s). Records up to 16 KB
  * arrive into a buffer in far memory (bank 5, else 4: far_malloc, 16640
  * bytes, freed by tls_close), each authenticated before it is decrypted.
  * tls_send sends records of up to 256 bytes; tls_recv returns what has come
@@ -32,7 +32,8 @@
  * capture can be decrypted (Wireshark) and the keys compared with a
  * server's (openssl s_server -keylogfile).
  *
- * Library: stdlib/tls.c (C; the cryptography in assembly).
+ * Library: stdlib_asm/tls_core.s45 (assembly, 4.8 KB; tls_keylog is called
+ * through stdlib/tls_keylog.c).
  */
 #ifndef _TLS_H
 #define _TLS_H
