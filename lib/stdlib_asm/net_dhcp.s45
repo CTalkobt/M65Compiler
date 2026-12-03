@@ -6,6 +6,10 @@
 ;       unsigned int len)           ip $10, udp $12, len $14 (the core's, for
 ;       port 68): 1 when it was ours (taken), 0 not
 ;   void __net_dhcp_tick(void)      net_poll's: the lease's renewal
+;   void net_hostname(const char *name)     name $10 (#884)
+;   signed int net_release(void)    0; -1 EINVAL when no address was leased,
+;                                   ETIMEDOUT when the server's MAC was not
+;                                   found in 2 s (the address dropped anyway)
 ;
 ; DISCOVER (broadcast) -> OFFER -> REQUEST (broadcast, the offered address
 ; and the server's id) -> ACK: the address, mask (option 1), gateway (3),
@@ -20,17 +24,23 @@
 ; the offer to the offered address). Times are frames (clock()); seconds
 ; times the frame rate by the hardware multiplier, the lease left by the
 ; divider ($D770).
+; net_hostname's name (up to 32 characters, copied, ASCII lower case whether
+; the program's strings are PETSCII or ASCII; NULL or "" none) goes with
+; DISCOVER and REQUEST as option 12. net_release sends DHCPRELEASE to the
+; server (ciaddr ours, the server id) and drops the address (#884).
 ; The ZP convention in either library (__fastcall__ in the headers).
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global _net_dhcp, ___net_dhcp_in, ___net_dhcp_tick
+.global _net_dhcp, ___net_dhcp_in, ___net_dhcp_tick, _net_hostname, _net_release
 .extern _clock, _errno, _net_poll, ___net_random, ___net_udp_send
 .extern ___net_tx, ___net_cfg, ___net_wait, ___net_bcast_ok
 
+EINVAL = 3
 ETIMEDOUT = 11
+HOST_MAX = 32
 MULTINA = $D770
 MULTINB = $D774
 PRODUCT = $D778
@@ -79,6 +89,10 @@ __dh_end:   .res 2          ; its end
 __dh_n:     .res 1          ; an option's length
 __dh_ask:   .res 1          ; dhcp_send: the offered address and server asked for
 __dh_dst:   .res 1          ;   to the server (1) or broadcast (0)
+__dh_mt:    .res 1          ;   the message's type
+__dh_rc:    .res 1          ; net_release: the send's result
+__dh_hlen:  .res 1          ; net_hostname's: its length (0 none),
+__dh_host:  .res HOST_MAX   ;   the name
 __dh_k:     .res 1          ; temporaries
 __dh_d:     .res 4
 __dh_r:     .res 2
@@ -203,7 +217,7 @@ proc __dh_send
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    pha
+    sta __dh_mt
     ldx #240
 @zero:
     ldz #0
@@ -221,9 +235,13 @@ proc __dh_send
     sta ___net_tx+46,x
     dex
     bpl @xid
+    lda __dh_mt             ; a release: ciaddr ours
+    cmp #7
+    beq @ours
     lda __dh_state
     cmp #D_RENEW
     bcc @broadcast_reply
+@ours:
     ldx #3
 @ciaddr:
     lda ___net_cfg,x
@@ -252,10 +270,17 @@ proc __dh_send
     jsr @opt
     lda #1
     jsr @opt
-    pla
+    lda __dh_mt
     jsr @opt
+    cmp #7                  ; a release: the server id, the end
+    bne @asking
+    jsr @server_id
+    lda #255
+    jsr @opt
+    bra @length
+@asking:
     lda __dh_ask
-    beq @list
+    beq @host
     lda #50
     jsr @opt
     lda #4
@@ -267,17 +292,21 @@ proc __dh_send
     iny
     cpy #4
     bne @offered
-    lda #54
+    jsr @server_id
+@host:
+    lda __dh_hlen           ; the host name
+    beq @list
+    lda #12
     jsr @opt
-    lda #4
+    lda __dh_hlen
     jsr @opt
     ldy #0
-@server:
-    lda __dh_server,y
+@name:
+    lda __dh_host,y
     jsr @opt
     iny
-    cpy #4
-    bne @server
+    cpy __dh_hlen
+    bne @name
 @list:
     ldy #0
 @tail:
@@ -286,6 +315,7 @@ proc __dh_send
     iny
     cpy #7
     bne @tail
+@length:
     txa                     ; the length: 240 + the options
     clc
     adc #240
@@ -319,6 +349,19 @@ proc __dh_send
 @opt:
     sta ___net_tx+282,x
     inx
+    rts
+@server_id:
+    lda #54
+    jsr @opt
+    lda #4
+    jsr @opt
+    ldy #0
+@server:
+    lda __dh_server,y
+    jsr @opt
+    iny
+    cpy #4
+    bne @server
     rts
 @magic:
     .byte 99, 130, 83, 99
@@ -875,6 +918,110 @@ proc _net_dhcp
     lda #ETIMEDOUT
     sta _errno
     stz _errno+1
+    lda #$FF
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; net_hostname(name $10): the name kept for DISCOVER and REQUEST
+proc _net_hostname
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+    lda $10
+    ora $11
+    beq @end
+@copy:
+    lda ($10),y
+    beq @end
+    cmp #$C1                ; PETSCII letters to ASCII, any case to lower
+    bcc @not_shifted
+    cmp #$DB
+    bcs @put
+    sbc #$5F                ; (C clear: - $60, to lower case)
+    bra @put
+@not_shifted:
+    cmp #$41
+    bcc @put
+    cmp #$5B
+    bcs @put
+    adc #$20
+@put:
+    sta __dh_host,y
+    iny
+    cpy #HOST_MAX
+    bcc @copy
+@end:
+    sty __dh_hlen
+    rts
+    .func_flags zp_call
+endproc
+
+; net_release(): DHCPRELEASE to the server, the address dropped
+proc _net_release
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __dh_state
+    cmp #D_BOUND
+    bcs @leased
+    lda #EINVAL
+    sta _errno
+    ldz #0
+    stz _errno+1
+    lda #$FF
+    tax
+    rts
+@leased:
+    jsr _clock              ; (the server's MAC may need ARP: 2 s for it)
+    sta __dh_v+V_START
+    stx __dh_v+V_START+1
+    sty __dh_v+V_START+2
+    ldz #0
+    stz __dh_v+V_START+3
+@send:
+    ldz #0
+    stz __dh_ask
+    lda #1
+    sta __dh_dst
+    lda #7
+    jsr __dh_send
+    sta __dh_rc              ; 1 sent, 0 waiting for ARP, $FF failed
+    cmp #0
+    bne @drop
+    ldx #V_START
+    jsr __dh_since
+    ldx #V_TWO
+    jsr __dh_cmp
+    bcs @timeout
+    jsr _net_poll
+    bra @send
+@timeout:
+    lda #ETIMEDOUT
+    sta _errno
+    ldz #0
+    stz _errno+1
+    lda #$FF
+    sta __dh_rc
+@drop:
+    ldz #0
+    stz __dh_got
+    stz __dh_state
+    ldx #3
+@no_ip:
+    stz ___net_cfg,x
+    stz ___net_cfg+22,x
+    dex
+    bpl @no_ip
+    lda __dh_rc              ; 0, or -1 (errno: the send's)
+    cmp #1
+    bne @failed
+    lda #0
+    tax
+    rts
+@failed:
     lda #$FF
     tax
     rts

@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<net.h>`: `net_hostname`, `net_release`; DNS keeps the last answer (#884)
+
+- `net_hostname(name)`: the host name `net_dhcp` sends (DHCP option 12), so routers list the MEGA65 by name.
+- `net_release()`: DHCPRELEASE to the server, and the address dropped.
+- `gethostbyname` keeps the last answer for its TTL: the same name again (any case) is answered without a query.
+- Names in DNS queries are now sent all lower case: PETSCII capitals came out as ASCII capitals before.
+- The rest of #884's first plan (more DHCP options, gratuitous ARP, a second DNS server, a larger cache,
+  `gethostbyaddr`) moved to #899.
+- Test: `test_net_xemu.c` check 13.
+
 ### Library: `<net.h>`: ICMP destination unreachable and time exceeded; `net_ping_ttl`; `examples/c/traceroute` (#881)
 
 - The stack takes ICMP errors for what it sent instead of dropping them. A connected UDP socket's next call fails with
