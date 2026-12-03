@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<particle.h>` on every TGI driver; `particle_draw_with`; three more presets (#757, step 2)
+
+- `particle_draw` / `particle_erase` on the 640x200 drivers (the pixel's nibble, in assembly; the whole byte
+  saved, so two particles in one byte come back right) and on the generic drivers (bitplanes, VIC-II bitmaps,
+  text screens: through `tgi_getpixel` / `tgi_setpixel`, the colour under the particle put back at its pixel,
+  so erase before the update, as the frame's order does).
+- `particle_draw_with(&e, f)`: each live particle to the program's function (characters, sprites, bobs).
+- Presets `particle_smoke`, `particle_rain`, `particle_explosion`, each its own library member.
+- Test `test_particle_drv_xemu.c` (both conventions).
+
 ### Library: particle emitters, `<particle.h>` (#757, step 1)
 
 - `particle_init`, `particle_spawn`, `particle_burst`, `particle_update`, `particle_erase`, `particle_draw`,
