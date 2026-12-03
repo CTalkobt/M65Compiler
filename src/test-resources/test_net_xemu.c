@@ -19,7 +19,9 @@
  *   [7] gethostbyname: example.com, "10.1.2.3", nosuch.test (ENOENT)
  *   [8] an address off our network goes to the gateway's MAC
  *   [9] frames dropped: a bad IP checksum, a fragment, another MAC's
- *  [10] NET_MAX_SOCKETS sockets, then EMFILE; TCP not linked; EBADF; a port in use
+ *  [10] NET_MAX_SOCKETS sockets, then EMFILE (the last one's ring: an echo);
+ *       TCP not linked; EBADF; a port in use. Run again with -DTEST_NSK=12
+ *       -DTEST_NBUF=1024: NET_SOCKETS (#883)
  *  [11] net_sntp (#879): DHCP's NTP server (option 42) asked by default; the
  *       request (version 4, client); an answer for another request and an
  *       unsynchronized one ignored; the time as time_t (since 2000) and
@@ -36,7 +38,14 @@
  *
  * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA
  */
+#ifdef TEST_NSK                         /* (#883: run again with other sizes) */
+#define NET_MAX_SOCKETS TEST_NSK
+#define NET_SOCK_BUF TEST_NBUF
+#endif
 #include <net.h>
+#ifdef TEST_NSK
+NET_SOCKETS(TEST_NSK, TEST_NBUF);
+#endif
 #include <string.h>
 #include <errno.h>
 #include <time.h>
@@ -525,6 +534,15 @@ int main(void) {
         unsigned char k = 0;
         for (i = 2; i < NET_MAX_SOCKETS; i++) extra[k++] = socket(AF_INET, SOCK_DGRAM, 0);
         ok = socket(AF_INET, SOCK_DGRAM, 0) < 0 && errno == EMFILE;
+        if (k) {                        /* the last socket's ring (the top of the block): an echo */
+            memset(&a, 0, sizeof a);
+            a.sin_family = AF_INET;
+            a.sin_port = htons(7);
+            memcpy(&a.sin_addr.s_addr, gw_ip, 4);
+            ok = ok && extra[k - 1] == NET_MAX_SOCKETS - 1 &&
+                 sendto(extra[k - 1], "top", 3, 0, (struct sockaddr *)&a, sizeof a) == 3 &&
+                 recvfrom(extra[k - 1], buf, sizeof buf, 0, 0, 0) == 3 && !memcmp(buf, "top", 3);
+        }
         ok = ok && socket(AF_INET, 1, 0) < 0;      /* (SOCK_STREAM's value: naming it would link TCP) */
         while (k) ok = ok && closesocket(extra[--k]) == 0;
         ok = ok && closesocket(s) == 0 && closesocket(s) < 0 && errno == EBADF;
