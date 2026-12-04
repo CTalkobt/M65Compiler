@@ -23,6 +23,16 @@
  * or one call; hkdf_expand returns 0, or -1 over 255 * 32 bytes. The
  * compression function is assembly (stdlib_asm/sha_core.s45).
  *
+ * SHA-512 (FIPS 180-4; #912): sha512_ctx and sha512_init / update / final,
+ * or sha512 in one call (stdlib_asm/sha512_core.s45; small, not fast:
+ * 0.39 s a KB).
+ *
+ * Ed25519 (RFC 8032; #912): ed25519_verify(sig, msg, len, pub) is 0 when
+ * sig (64 bytes: R, S) is the signature of msg by the public key pub (32
+ * bytes), else -1 (also for S not below L or a key that is not a point).
+ * On X25519's field (stdlib_asm/ed25519.s45); not constant time (nothing in
+ * a verification is secret); about 2.4 s.
+ *
  * crypto_random(buf, n): random bytes for keys, from the MEGA65's hardware
  * random number generator ($D7EF, a ring-oscillator source) conditioned by
  * SHA-256 with a pool kept between calls (stdlib/crypto_random.c).
@@ -45,6 +55,20 @@ __fastcall__ void sha256_init(sha256_ctx *c);
 __fastcall__ void sha256_update(sha256_ctx *c, const void *data, unsigned int len);
 __fastcall__ void sha256_final(sha256_ctx *c, unsigned char out[32]);
 __fastcall__ void sha256(unsigned char out[32], const void *data, unsigned int len);
+
+typedef struct {
+    unsigned long h[16];
+    unsigned char buf[128];
+    unsigned char n;
+    unsigned long len;
+} sha512_ctx;
+__fastcall__ void sha512_init(sha512_ctx *c);
+__fastcall__ void sha512_update(sha512_ctx *c, const void *data, unsigned int len);
+__fastcall__ void sha512_final(sha512_ctx *c, unsigned char out[64]);
+__fastcall__ void sha512(unsigned char out[64], const void *data, unsigned int len);
+
+__fastcall__ signed int ed25519_verify(const unsigned char sig[64], const void *msg, unsigned int len,
+                                       const unsigned char pub[32]);
 
 typedef struct {
     sha256_ctx inner, outer;

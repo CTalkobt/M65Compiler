@@ -4,6 +4,35 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a symbol named as a mnemonic assembled as the base page (#912)
+
+- A label or variable named as an instruction or a simulated op (`ZERO`, `plx`, `pop`) is a symbol in an operand: an
+  absolute address with a relocation. It was lexed as an instruction everywhere: the expression evaluator still
+  found the symbol, but nothing else saw one, so an operand whose value was under 256 in its segment became a
+  base-page operand without a relocation (`adcq ZERO`: `adcq $00`). Two library files were hit: Poly1305
+  (`poly_core.s45`) added base-page bytes `$00`-`$03` to the reduction (right only while they were zero: TLS and
+  SSH failed on a MEGA65), and BASIC's PAINT (`basic_gfxa.s45`) kept `plx` at `$C0`/`$C1`, not in its stacked
+  span. `poly1305_init` also clears the high bytes of the 2^128 term.
+- `src/test/test_assembler.sh` (a relocatable operand for `ZERO`, `plx`, `pop`; `plx` and `pha` still instructions).
+
+### Library: `<ssh.h>`, an SSH-2 client (#912)
+
+- `ssh_connect(&c, s)` over a connected TCP socket: curve25519-sha256 key exchange (OpenSSH's strict key exchange
+  when offered), the server's ssh-ed25519 host key and its signature checked, chacha20-poly1305@openssh.com both
+  ways; `ssh_fingerprint` for the program to decide whether to trust the key. `ssh_auth_password`, `ssh_shell(&c,
+  term, cols, rows)`, `ssh_send`, `ssh_recv` (non-blocking too), `ssh_close`, `c.exit_status`. Assembly
+  (`ssh_core.s45`, 5 KB); packets of up to 35000 bytes in a far buffer (bank 5, else 4). Ed25519's points share
+  X25519's ladder variables (544 bytes of BSS less).
+- `test_ssh_xemu.c`: the program plays the server (`src/test/gen_ssh_test.py`), every byte the client sends
+  checked (both conventions); `src/test/hw/ssh_hw.c` against OpenSSH on a MEGA65.
+
+### Library: `<crypto.h>`: SHA-512 and Ed25519 signature verification (#912)
+
+- `sha512_init` / `sha512_update` / `sha512_final` / `sha512` (FIPS 180-4), in assembly (`sha512_core.s45`).
+- `ed25519_verify(sig, msg, len, pub)` (RFC 8032): 0 or -1; on X25519's field arithmetic (`ed25519.s45`; fe25519's
+  table runner is now `___fe_run`, exported); about 2.4 s. For SSH's host keys (#912).
+- `test_sha512_xemu.c`, `test_ed25519_xemu.c` (both conventions).
+
 ### Library: `<stdio.h>`: `r+`, `w+`, `a+` on the disk, not in memory; `fopen` 665 bytes smaller
 
 - The `+` modes no longer read the whole file into the heap: any size of file works.

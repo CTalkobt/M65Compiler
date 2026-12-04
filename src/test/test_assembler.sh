@@ -2420,6 +2420,25 @@ if [ $r864 = 1 ]; then
     echo "SUCCESS: a proc and a label, equate or .var of one name are an error (#864)"
 else echo "FAIL: a proc and a label, equate or .var of one name are an error (#864)"; failed=$((failed + 1)); fi
 
+# A symbol named as a mnemonic (zero, plx, pop: ca45's simulated ops and the
+# 45GS02's instructions) is a symbol in an operand: an absolute address with a
+# relocation, as any other. It was the base page's (adcq ZERO: adcq $00), so
+# Poly1305 added base-page bytes and basic_gfxa's plx lived at $C0.
+T912=build/test/mnemsym; mkdir -p $T912
+printf '.segment "data"\nZERO:   .dword 0\n.segment "bss"\nplx:    .res 2\n.segment "code"\nproc f\n    ldq ZERO\n    adcq ZERO\n    sta plx\n    lda plx+1\n    jsr pop\n    plx\nl:  pha\n    rts\nendproc\npop:\n    pla\n    rts\n.segment "data"\n    .word ZERO, pop\n' > $T912/m.s45
+if ./bin/ca45 -c $T912/m.s45 -o $T912/m.o45 >/dev/null 2>$T912/m.err &&
+   D=$(./bin/objdump45 -d $T912/m.o45) &&
+   echo "$D" | grep -q 'ldq	\$0000	; <DATA+\$0>' && echo "$D" | grep -q 'adcq	\$0000	; <DATA+\$0>' &&
+   echo "$D" | grep -q 'sta	\$0000	; <BSS+\$0>' && echo "$D" | grep -q 'lda	\$0001	; <BSS+\$1>' &&
+   echo "$D" | grep -q '20 .. 00    	jsr' && echo "$D" | grep -qE '^ *[0-9a-f]+:	fa +	plx' &&
+   echo "$D" | grep -qE '^ *[0-9a-f]+:	48 +	pha' &&
+   [ "$(./bin/nm45 -r $T912/m.o45 | grep -c 'R_WORD')" -ge 6 ]; then
+    echo "SUCCESS: a symbol named as a mnemonic is a symbol in an operand (#912)"
+else
+    echo "FAIL: a symbol named as a mnemonic is a symbol in an operand (#912): $(cat $T912/m.err) $(./bin/objdump45 -d $T912/m.o45 2>&1 | grep -E 'ldq|adcq|sta|lda|jsr|plx|pha' | tr '\n' ';')"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All assembler feature tests passed!"
     exit 0

@@ -3337,6 +3337,30 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sha256_xemu.c $shname (compilation/linking failed)" "src/test-resources/test_sha256_xemu.c" "build/test/test_sha256_${shname}_xemu.prg" "$shflags" -- "test_sha256_$shname" "build/test/test_sha256_${shname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s SHA-512 against hashlib's digests (#912)
+for s5mode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r s5name s5flags <<< "$s5mode"
+    echo "Testing test_sha512_xemu.c ($s5name)..."
+    xemu_case "FAIL: test_sha512_xemu.c $s5name (compilation/linking failed)" "src/test-resources/test_sha512_xemu.c" "build/test/test_sha512_${s5name}_xemu.prg" "$s5flags" -- "test_sha512_$s5name" "build/test/test_sha512_${s5name}_xemu.prg" "C0C0" 3 "01 01 AA"
+done
+
+# Test: <crypto.h>'s ed25519_verify against RFC 8032's tests and signatures
+# that must fail (#912)
+for edmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r edname edflags <<< "$edmode"
+    echo "Testing test_ed25519_xemu.c ($edname)..."
+    xemu_case "FAIL: test_ed25519_xemu.c $edname (compilation/linking failed)" "src/test-resources/test_ed25519_xemu.c" "build/test/test_ed25519_${edname}_xemu.prg" "$edflags" -- "test_ed25519_$edname" "build/test/test_ed25519_${edname}_xemu.prg" "C0C0" 3 "01 01 AA"
+done
+
+# Test: <ssh.h>'s client (#912) against a server the program plays (the
+# conversation made by src/test/gen_ssh_test.py)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_${sshname}_xemu.prg" "$sshflags" -- "test_ssh_$sshname" "build/test/test_ssh_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r crname crflags <<< "$crmode"
