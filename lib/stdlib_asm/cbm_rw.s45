@@ -32,12 +32,12 @@ K_CLRCHN = $FFCC
 K_CHRIN  = $FFCF
 K_CHROUT = $FFD2
 K_READST = $FFB7
-ST_BAD   = $93                  ; READST: timeouts, verify error, no device
+ST_BAD   = $93              ; READST: timeouts, verify error, no device
 ST_EOF   = $40
 
 .segment "bss"
 rw_fd:    .res 1
-rw_ptr:   .res 2                ; the buffer
+rw_ptr:   .res 2            ; the buffer
 rw_left:  .res 2
 rw_count: .res 2
 rw_err:   .res 1
@@ -57,7 +57,7 @@ proc _cbm_read
     bne @bad
     lda $10
     bne @file
-    lda $12                     ; stdin: (buffer, length) to $10, $12
+    lda $12                 ; stdin: (buffer, length) to $10, $12
     sta $10
     lda $13
     sta $11
@@ -77,7 +77,7 @@ proc _cbm_read
     sta ___cbm_target + 1
     jsr __rom_call
     jsr rw_pos
-    lda rw_err                  ; an error: what was read, or -1
+    lda rw_err              ; an error: what was read, or -1
     beq @count
     lda rw_count
     ora rw_count + 1
@@ -201,28 +201,28 @@ proc rd_loop
     lda rw_ptr + 1
     sta rd_sta + 2
     ldx rw_fd
-    jsr K_CHKIN
+    jsr K_CHKIN             ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
     bcs @err
 @next:
     lda rw_left
     ora rw_left + 1
     beq @end
-    jsr K_CHRIN
+    jsr K_CHRIN             ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
     sta rw_c
-    jsr K_READST
+    jsr K_READST            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
     sta rw_st
     and #ST_BAD
     bne @err
     lda rw_c
 rd_sta:
-    sta $FFFF                   ; (patched: the buffer)
+    sta $FFFF               ; (patched: the buffer)
     inc rd_sta + 1
     bne @stepped
     inc rd_sta + 2
 @stepped:
     jsr rw_step
     bit rw_st
-    bvc @next                   ; (V: READST's EOF bit, 6)
+    bvc @next               ; (V: READST's EOF bit, 6)
     ldx rw_fd
     lda #1
     sta ___lfn_eof,x
@@ -244,16 +244,16 @@ proc wr_loop
     lda rw_ptr + 1
     sta wr_lda + 2
     ldx rw_fd
-    jsr K_CHKOUT
+    jsr K_CHKOUT            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
     bcs @err
 @next:
     lda rw_left
     ora rw_left + 1
     beq @end
 wr_lda:
-    lda $FFFF                   ; (patched: the buffer)
-    jsr K_CHROUT
-    jsr K_READST
+    lda $FFFF               ; (patched: the buffer)
+    jsr K_CHROUT            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
+    jsr K_READST            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
     and #ST_BAD
     bne @err
     inc wr_lda + 1

@@ -28,7 +28,7 @@ cc45.icallinfo = 1
 
 ; FILE (<stdio.h>)
 F_FLAGS   = 2
-F_POS     = 3                   ; unsigned long
+F_POS     = 3               ; unsigned long
 F_BUFFER  = 11
 F_BUFSIZE = 13
 F_BUFPOS  = 15
@@ -47,8 +47,8 @@ UPD_READ  = 1
 UPD_WRITE = 2
 
 .segment "bss"
-gp_s:  .res 2                   ; the stream
-gp_c:  .res 1                   ; the byte
+gp_s:  .res 2               ; the stream
+gp_c:  .res 1               ; the byte
 
 .segment "code"
 
@@ -71,7 +71,7 @@ proc _fgetc
     lda ($08),y
     and #_IOREAD
     beq @eof
-    ldy #F_UNGOTP               ; a byte pushed back
+    ldy #F_UNGOTP           ; a byte pushed back
     lda ($08),y
     beq @fresh
     lda #0
@@ -86,7 +86,7 @@ proc _fgetc
     lda ($08),y
     and #_IOEOF
     bne @eof
-    ldy #F_UPDCHAN              ; a '+' stream: its reading channel
+    ldy #F_UPDCHAN          ; a '+' stream: its reading channel
     lda ($08),y
     beq @plain
     jsr gp_isupd
@@ -100,7 +100,7 @@ proc _fgetc
     jsr gp_arg
     jmp ___stdio_upd_getc
 @plain:
-    ldy #F_BUFPOS + 1           ; buf_pos < buf_len: a byte in the buffer
+    ldy #F_BUFPOS + 1       ; buf_pos < buf_len: a byte in the buffer
     lda ($08),y
     ldy #F_BUFLEN + 1
     cmp ($08),y
@@ -129,7 +129,7 @@ proc _fgetc
     bra @eof
 @have:
     ldy #F_BUFPOS
-    jsr gp_at                   ; $0A: buffer + buf_pos
+    jsr gp_at               ; $0A: buffer + buf_pos
     ldy #0
     lda ($0A),y
     sta gp_c
@@ -166,7 +166,7 @@ proc _fputc
     lda ($08),y
     and #_IOWRITE
     beq @eof
-    lda gp_s                    ; stdout, stderr: the screen
+    lda gp_s                ; stdout, stderr: the screen
     ldx gp_s + 1
     cmp _stdout
     bne @notout
@@ -187,7 +187,7 @@ proc _fputc
     jsr gp_posinc
     bra @done
 @file:
-    ldy #F_UPDCHAN              ; a '+' stream: its writing channel
+    ldy #F_UPDCHAN          ; a '+' stream: its writing channel
     lda ($08),y
     beq @plain
     jsr gp_isupd
@@ -212,7 +212,7 @@ proc _fputc
     bmi @eof
     bra @done
 @plain:
-    ldy #F_BUFLEN + 1           ; buf_len >= buf_size: written out first
+    ldy #F_BUFLEN + 1       ; buf_len >= buf_size: written out first
     lda ($08),y
     ldy #F_BUFSIZE + 1
     cmp ($08),y
@@ -228,14 +228,14 @@ proc _fputc
     bmi @eof
 @room:
     ldy #F_BUFLEN
-    jsr gp_at                   ; $0A: buffer + buf_len
+    jsr gp_at               ; $0A: buffer + buf_len
     lda gp_c
     ldy #0
     sta ($0A),y
     ldy #F_BUFLEN
     jsr gp_inc16
     jsr gp_posinc
-    lda gp_c                    ; a text stream's newline: written out
+    lda gp_c                ; a text stream's newline: written out
     cmp #13
     bne @done
     ldy #F_FLAGS
