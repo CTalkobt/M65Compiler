@@ -610,6 +610,12 @@ private:
     void nearConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr);
     // nullptr (C23, #799) converted to a type that is no pointer (nor _Bool): an error
     void nullptrCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr = false);
+    // enum class (#812): a value converts to or from an integer (or another
+    // enum) only by a cast; its operators are the comparisons with its own type
+    std::string enumClassOf(Expression* e);   // e's enum class type ("enum E"), or ""
+    void enumClassCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr = false);
+    void enumClassOpCheck(Expression& node, const std::string& op, Expression* a, Expression* b);
+    std::set<const void*> enumClassReported_;
     void markStaticLinkProvider();
     // GCC vectors (struct __vec_<T>_<s|u>_<n> { T e[n]; })
     std::string vecOfType(const std::string& typeName, int ptrLevel);

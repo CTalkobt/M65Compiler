@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `enum class` and an enum's underlying type (#812)
+
+- `enum class Dir : char { Up, Down };` (also `enum struct`): enumerators named `Dir::Up` only, so two enums may have
+  the same names; a value converts to or from an integer or another enum only by a cast; its operators are the
+  comparisons with its own type (and `switch`). Conversions, arithmetic and conditions without a cast are errors.
+- An underlying type for any enum (C23, `enum E : long { ... }`): the enum's size and signedness (`char` one byte);
+  a plain enum's enumerators then have its type. `E::A` names a plain enum's enumerator too.
+- `test_enum_class_xemu.c` (both conventions), `src/test/test_enum_class.sh` (the errors, what is allowed, `enum E : 3`
+  bit-fields).
+
 ### Fix: `cbm_rdtim`'s 12 o'clock hours (#908)
 
 - The MEGA65 KERNAL's RDTIM turns CIA 1's 12-hour clock into 24 hours by adding 12 for PM, so 12:xx PM came back as
