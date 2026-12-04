@@ -19,7 +19,29 @@
 cc45.icallinfo = 1
 
 .global _ed25519_verify
-.extern ___fe_run, _sha512_init, _sha512_update, _sha512_final
+.extern ___fe_run, ___x_k, _sha512_init, _sha512_update, _sha512_final
+
+; P (the sum), Q (what is added), -A (each X, Y, Z, T: a block of 128) and
+; five of the formulas' temporaries (TA-TE) are in x25519's ladder variables
+; (fe25519.s45's ___x_k on: 544 bytes, used only while x25519 runs; Ed25519
+; uses ___fe_run alone)
+#define PX ___x_k
+#define PY ___x_k+32
+#define PZ ___x_k+64
+#define PT ___x_k+96
+#define QX ___x_k+128
+#define QY ___x_k+160
+#define QZ ___x_k+192
+#define QT ___x_k+224
+#define NAX ___x_k+256
+#define NAY ___x_k+288
+#define NAZ ___x_k+320
+#define NAT ___x_k+352
+#define TA ___x_k+384
+#define TB ___x_k+416
+#define TC ___x_k+448
+#define TD ___x_k+480
+#define TE ___x_k+512
 
 SRC = $0C                   ; copies' source and destination (__zp_scratch)
 DST = $0E
@@ -275,25 +297,8 @@ ENC:
     .byte OP_END
 
 .segment "bss"
-PX:         .res 32         ; P, the sum
-PY:         .res 32
-PZ:         .res 32
-PT:         .res 32
-QX:         .res 32         ; Q, what is added
-QY:         .res 32
-QZ:         .res 32
-QT:         .res 32
-NAX:        .res 32         ; -A
-NAY:        .res 32
-NAZ:        .res 32
-NAT:        .res 32
 BAX:        .res 128        ; B - A
-TA:         .res 32         ; the formulas' temporaries
-TB:         .res 32
-TC:         .res 32
-TD:         .res 32
-TE:         .res 32
-TF:         .res 32
+TF:         .res 32         ; the formulas' temporaries (TA-TE below)
 TG:         .res 32
 TH:         .res 32
 Z0:         .res 32         ; the chain's z and its temporaries
@@ -529,9 +534,9 @@ proc _ed25519_verify
     lda NAY+31
     and #$7F
     sta NAY+31
-    lda #<NAY
+    lda #<(NAY)
     sta SRC
-    lda #>NAY
+    lda #>(NAY)
     sta SRC+1
     ldy #31                 ; (below p: y < 2^255, so p <= y only from the top)
 @ylt:
@@ -552,9 +557,9 @@ proc _ed25519_verify
     lda #>TG
     sta DST+1
     jsr __ed_freeze
-    lda #<TB
+    lda #<(TB)
     sta DST
-    lda #>TB
+    lda #>(TB)
     sta DST+1
     jsr __ed_freeze
     lda #<TG
@@ -574,9 +579,9 @@ proc _ed25519_verify
 @times_i:
     run DEC3
 @root:
-    lda #<NAX
+    lda #<(NAX)
     sta DST
-    lda #>NAX
+    lda #>(NAX)
     sta DST+1
     jsr __ed_freeze
     jsr __ed_zero           ; x = 0 with the sign bit set: no point
@@ -708,14 +713,14 @@ proc _ed25519_verify
     run CHAIN
     run INVT
     run ENC
-    lda #<TA
+    lda #<(TA)
     sta DST
-    lda #>TA
+    lda #>(TA)
     sta DST+1
     jsr __ed_freeze
-    lda #<TB
+    lda #<(TB)
     sta DST
-    lda #>TB
+    lda #>(TB)
     sta DST+1
     jsr __ed_freeze
     lda TA

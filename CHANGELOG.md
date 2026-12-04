@@ -15,6 +15,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   span. `poly1305_init` also clears the high bytes of the 2^128 term.
 - `src/test/test_assembler.sh` (a relocatable operand for `ZERO`, `plx`, `pop`; `plx` and `pha` still instructions).
 
+### Library: `<ssh.h>`, an SSH-2 client (#912)
+
+- `ssh_connect(&c, s)` over a connected TCP socket: curve25519-sha256 key exchange (OpenSSH's strict key exchange
+  when offered), the server's ssh-ed25519 host key and its signature checked, chacha20-poly1305@openssh.com both
+  ways; `ssh_fingerprint` for the program to decide whether to trust the key. `ssh_auth_password`, `ssh_shell(&c,
+  term, cols, rows)`, `ssh_send`, `ssh_recv` (non-blocking too), `ssh_close`, `c.exit_status`. Assembly
+  (`ssh_core.s45`, 5 KB); packets of up to 35000 bytes in a far buffer (bank 5, else 4). Ed25519's points share
+  X25519's ladder variables (544 bytes of BSS less).
+- `test_ssh_xemu.c`: the program plays the server (`src/test/gen_ssh_test.py`), every byte the client sends
+  checked (both conventions); `src/test/hw/ssh_hw.c` against OpenSSH on a MEGA65.
+
 ### Library: `<crypto.h>`: SHA-512 and Ed25519 signature verification (#912)
 
 - `sha512_init` / `sha512_update` / `sha512_final` / `sha512` (FIPS 180-4), in assembly (`sha512_core.s45`).

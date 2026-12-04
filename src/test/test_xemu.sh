@@ -3337,6 +3337,15 @@ for edmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_ed25519_xemu.c $edname (compilation/linking failed)" "src/test-resources/test_ed25519_xemu.c" "build/test/test_ed25519_${edname}_xemu.prg" "$edflags" -- "test_ed25519_$edname" "build/test/test_ed25519_${edname}_xemu.prg" "C0C0" 3 "01 01 AA"
 done
 
+# Test: <ssh.h>'s client (#912) against a server the program plays (the
+# conversation made by src/test/gen_ssh_test.py)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_${sshname}_xemu.prg" "$sshflags" -- "test_ssh_$sshname" "build/test/test_ssh_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r crname crflags <<< "$crmode"
