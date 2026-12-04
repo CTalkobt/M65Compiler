@@ -33,9 +33,17 @@ is not a failure.
 | `tcp_persist_hw.c` | TCP's zero-window probing (#885): 8000 bytes to the helper's port 4570, which reads nothing for 5 s with a 1 KB receive buffer (its window 0); the frame taps count our probes and its zero-window ACKs; the helper checks every byte. Logged with `net_log`. |
 | `select_hw.c` | `net_select` (#886): a UDP socket and a TCP connection to the helper's echoes waited on together, each reported as its echo comes; the timeout; writable; the keyboard (a key pressed within 5 s). Run by `run_hw.sh` (any program here that logs with `net_log` and ends with `--END--`: built with the PC's address, the helper started, sent with `etherload -5 -r`, the log followed). |
 | `tcp885_hw.c` | TCP's keep-alive, simultaneous open and out-of-order data (#885): `SO_KEEPALIVE` (times shortened to 6 s / 2 s) on a connection to the echo port, idle 20 s, probes and answers counted, the echo after; a simultaneous open with the helper's port 4572 (UDP `D5 07`: it connects at once while we hold off polling for 300 ms, then connect: the SYNs cross); 32000 bytes the helper sends to our listening port 4601 (UDP `D5 08`: the PC connects out, no firewall port needed), checked, segments that came ahead counted. `run_tcp885_hw.sh` does it all unattended (the helper started, the program built with the PC's address and sent with `etherload -5 -r`, the log followed to `--END--`); `--reorder IFACE` (sudo: from your own terminal) reorders the PC's segments with netem for the run. |
+| `ssh_hw.c` | `<ssh.h>` against OpenSSH in a container on the PC (#912): a wrong password then the right one, a shell's 17 KB, its exit status; a non-blocking session. |
+| `sshwin_hw.c` | `ssh_window` (#913): `stty size` 25 80, 30 100, 50 80. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |
+
+**Examples that need the hardware** (a network, a server, a joystick…) are not run by `make test`: building them
+there is enough, so that they keep compiling and fitting bank 0; they need not have an automatic test. Where one can
+be checked unattended, it gets a demo mode for that: `examples/c/sshterm` (the SSH terminal, formerly `sshterm_hw.c`
+here) has `demo.sh` (`make demo`), which starts OpenSSH in a container on the PC, builds the `-DDEMO` program with the
+PC's address, sends it with etherload and checks the results it sends back (UDP 6666).
 
 `fix_clock.h`, with `-DFIX_CLOCK`: a `clock()` that does not use NEGQ, in the
 program in place of the library's; for a library from before #863's fix (the

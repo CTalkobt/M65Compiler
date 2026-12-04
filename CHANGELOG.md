@@ -28,6 +28,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `far_malloc`'d in bank 5, so that `$0800` is free. `vt_init` keeps it there: its write to `$D031` (the VIC-III
   attributes) makes the VIC-IV set its screen address again from the VIC-III's registers, back to `$0800`, so it
   puts the address it read back (`test_vt100_xemu.c` [13]).
+- **`examples/c/sshterm`:** the SSH terminal as an example (formerly `src/test/hw/sshterm_hw.c`): `RUN "SSHTERM"`
+  asks for host (`a.b.c.d[:port]`), user and password, shows the host key's SHA-256, opens a shell; resets the MEGA65
+  at the end. `make test` builds it (both builds must fit bank 0); `demo.sh` / `make demo` checks it on a MEGA65
+  against OpenSSH in a container (`-DDEMO`: window sizes, the `ls` and vi screens, the exit status, sent to the PC).
+  `src/test/hw/README.md`: examples needing the hardware are only built by `make test`.
 - **`src/test/hw/sshterm_hw.c`:** SSH, `NET_FRAME_SIZE(590)`, the terminal and the 8-bit stack in one program in
   bank 0 (it ends at `$BF99`), checked on a MEGA65 against OpenSSH: `stty size` before and after `ssh_window`,
   `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard. At the end it shows
