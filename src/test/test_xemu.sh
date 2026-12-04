@@ -1953,8 +1953,8 @@ for s3mode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
-# Test: fopen "r+"/"w+"/"a+" (memory streams) and fseek/ftell/rewind on a
-# disk; both conventions
+# Test: fopen "r+"/"w+"/"a+" and fseek/ftell/rewind on a disk; both
+# conventions
 for fsmode in "stack|-fno-zpcall" "zp|"; do
     IFS='|' read -r fsname fsflags <<< "$fsmode"
     echo "Testing test_fileseek_xemu.c ($fsname)..."
@@ -1967,6 +1967,21 @@ for fsmode in "stack|-fno-zpcall" "zp|"; do
         echo "FAIL: test_fileseek_xemu.c $fsname (build failed)"
         failed=$((failed + 1))
     fi
+done
+
+# Test: the '+' modes without fseek (two channels, stdio_file.c) and with it
+# (the file's blocks in place, stdio_update.c); both conventions
+for upmode in "stack|-fno-zpcall" "zp|"; do
+    IFS='|' read -r upname upflags <<< "$upmode"
+    for ut in "stdio_seq|01 01 01 01 01 01 AA" "stdio_update|01 01 01 01 01 01 AA"; do
+        IFS='|' read -r utname utexp <<< "$ut"
+        rm -f "build/test/test_${utname}_${upname}.d81"
+        ./bin/disk45 create "build/test/test_${utname}_${upname}.d81" -n "STDIO" >/dev/null 2>&1
+        xemu_case "test_${utname}_xemu.c $upname (build failed)" \
+            "src/test-resources/test_${utname}_xemu.c" "build/test/test_${utname}_${upname}_xemu.prg" "$upflags" -- \
+            "test_${utname}_$upname" "build/test/test_${utname}_${upname}_xemu.prg" "C0C0" 7 "$utexp" \
+            -8 "$PWD/build/test/test_${utname}_${upname}.d81"
+    done
 done
 
 # Test: DOS commands on the command channel: cbm_delete / cbm_rename /

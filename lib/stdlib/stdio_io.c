@@ -14,25 +14,12 @@
 /* Buffer helpers shared with stdio_file.c */
 int _fill_read_buffer(FILE *stream);
 int _flush_write_buffer(FILE *stream);
-int _mem_reserve(FILE *fp, unsigned int need);
-
-/* A memory stream ('+' modes, stdio_file.c), its position in buf_pos:
- * write n bytes there ("a+" always at the end); a gap after a seek past the
- * end becomes zeros */
-static int _mem_put(FILE *restrict stream, const unsigned char *restrict src, unsigned int n) {
-    unsigned int pos = (stream->flags & _IOAPPEND) ? stream->buf_len : stream->buf_pos;
-    unsigned int end = pos + n;
-    if (end < pos || end > 0xFF00 || _mem_reserve(stream, end) < 0) {
-        stream->flags |= _IOERR;
-        return -1;
-    }
-    if (pos > stream->buf_len) memset(stream->buffer + stream->buf_len, 0, pos - stream->buf_len);
-    memcpy(stream->buffer + pos, src, n);
-    stream->buf_pos = end;
-    if (end > stream->buf_len) stream->buf_len = end;
-    stream->dirty = 1;
-    return (int)n;
-}
+/* a '+' stream: its channel switched (stdio_file.c); positioned, its blocks
+ * (stdio_update.c, linked by fseek; else stdio_upd_weak.c's) */
+extern const unsigned char __stdio_upd_weak;
+int __stdio_upd_seq(FILE *fp, unsigned char want);
+int __stdio_upd_getc(FILE *fp);
+int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n);
 
 /* ============================================================================
  * CHARACTER I/O
@@ -56,6 +43,13 @@ int fgetc(FILE *stream) {
     /* Check if we've already signaled EOF */
     if (stream->flags & _IOEOF) {
         return EOF;
+    }
+
+    if (stream->upd_chan && stream->backend != _IOBACKEND_UPDATE && __stdio_upd_seq(stream, _UPD_READ) < 0) {
+        return EOF;
+    }
+    if (stream->backend == _IOBACKEND_UPDATE + __stdio_upd_weak) {
+        return __stdio_upd_getc(stream);
     }
 
 
@@ -94,8 +88,11 @@ int fputc(int c, FILE *stream) {
     /* Add character to buffer */
     unsigned char byte = (unsigned char)c;
 
-    if (stream->backend == _IOBACKEND_MEMORY) {
-        return _mem_put(stream, &byte, 1) < 0 ? EOF : (int)byte;
+    if (stream->upd_chan && stream->backend != _IOBACKEND_UPDATE && __stdio_upd_seq(stream, _UPD_WRITE) < 0) {
+        return EOF;
+    }
+    if (stream->backend == _IOBACKEND_UPDATE + __stdio_upd_weak) {
+        return __stdio_upd_put(stream, &byte, 1) < 0 ? EOF : (int)byte;
     }
 
     if (stream->buf_len >= stream->buf_size) {
@@ -164,16 +161,24 @@ size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream) {
     size_t total_bytes = size * nmemb;
     size_t bytes_read = 0;
 
-    /* Handle ungetc character first */
+    /* Handle ungetc character first (bytes_read counts it: buf stays) */
     if (stream->ungetc_pending) {
-        if (total_bytes > 0) {
-            stream->ungetc_pending = 0;
-            buf[0] = stream->ungetc_char;
-            buf++;
-            bytes_read++;
-            total_bytes--;
-            stream->position++;
+        stream->ungetc_pending = 0;
+        buf[0] = stream->ungetc_char;
+        bytes_read++;
+        stream->position++;
+    }
+
+    if (stream->upd_chan && stream->backend != _IOBACKEND_UPDATE && __stdio_upd_seq(stream, _UPD_READ) < 0) {
+        return bytes_read / size;
+    }
+    if (stream->backend == _IOBACKEND_UPDATE + __stdio_upd_weak) {
+        while (bytes_read < total_bytes) {
+            int c = __stdio_upd_getc(stream);
+            if (c == EOF) break;
+            buf[bytes_read++] = (unsigned char)c;
         }
+        return bytes_read / size;
     }
 
 
@@ -233,8 +238,11 @@ size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream) {
         return nmemb;
     }
 
-    if (stream->backend == _IOBACKEND_MEMORY) {
-        return _mem_put(stream, buf, (unsigned int)total_bytes) < 0 ? 0 : nmemb;
+    if (stream->upd_chan && stream->backend != _IOBACKEND_UPDATE && __stdio_upd_seq(stream, _UPD_WRITE) < 0) {
+        return 0;
+    }
+    if (stream->backend == _IOBACKEND_UPDATE + __stdio_upd_weak) {
+        return __stdio_upd_put(stream, buf, (unsigned int)total_bytes) < 0 ? 0 : nmemb;
     }
 
     while (bytes_written < total_bytes) {
