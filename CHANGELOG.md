@@ -22,6 +22,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   table runner is now `___fe_run`, exported); about 2.4 s. For SSH's host keys (#912).
 - `test_sha512_xemu.c`, `test_ed25519_xemu.c` (both conventions).
 
+### Library: smaller `<time.h>` and DNS
+
+- `strftime` (`stdlib_asm/strftime.s45`) and `time`, `rtc_read`, `gmtime`, `localtime`, `mktime`
+  (`stdlib_asm/time_cal.s45`) in assembly: 1.6 KB and 1.1 KB, the C was 5.1 KB and 3.2 KB. A program printing the date
+  (`time`, `localtime`, `strftime`) is 3.5 KB, was 9.8 KB; one with `asctime` 3.5 KB, was 5.4 KB. The same results:
+  `test_time_asm_xemu.c` checks them against the C (`time_ref.h`) across the `time_t` range, `mktime`'s
+  normalizing and every `strftime` conversion. `asctime` / `ctime` are `strftime` (`stdlib/asctime.c`); `<time.h>`
+  declares the assembly functions `__fastcall__`.
+- `gethostbyname` receives the answer into the frame buffer and parses it there: 384 bytes of BSS less (the query has
+  a 128-byte buffer of its own: names of up to about 105 characters).
+
 ### cc45: default member initializers (#810)
 
 - `struct Ball { int x = 160, y = 100; char colour = 1; };`: an object created without an initializer for a member
