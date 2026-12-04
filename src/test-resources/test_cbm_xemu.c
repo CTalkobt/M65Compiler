@@ -11,12 +11,30 @@
  *       chrout to it, clrchn, close; the character where the cursor was
  *   [5] cbm_rdtim: the time of day as 0xHHMMSSTT, packed BCD (the MEGA65
  *       KERNAL's RDTIM: Y hours, X minutes, A seconds, Z tenths, #742)
- *   [6] $AA sentinel
+ *   [6] cbm_rdtim at 12:30 PM (CIA 1's TOD set to $92 30 15 0): 0x1230....,
+ *       not the KERNAL's $24 (#908)
+ *   [7] ... at 12:30 AM ($12): 0x0030...., not $12
+ *   [8] ... at 1:30 PM ($81): 0x1330.... (the KERNAL's conversion)
+ *   [9] $AA sentinel
  */
 #include <cbm.h>
 
 #define OUT ((volatile unsigned char *)0xC0C0)
 #define SCREEN ((volatile unsigned char *)0x0800)
+
+/* CIA 1's TOD set to hours (12-hour BCD, bit 7 PM) :30:15.0 and read back
+ * by cbm_rdtim: its hours and minutes (0xHHMM) */
+static unsigned int tod_at(unsigned char hours) {
+    volatile unsigned char *cia = (volatile unsigned char *)0xDC00;
+    unsigned long t;
+    cia[0x0F] &= 0x7F;                  /* (CRB bit 7 clear: the clock, not the alarm) */
+    cia[0x0B] = hours;                  /* (hours first: the clock stops until tenths) */
+    cia[0x0A] = 0x30;
+    cia[0x09] = 0x15;
+    cia[0x08] = 0x00;
+    t = cbm_rdtim();
+    return (unsigned int)(t >> 16);
+}
 
 int main(void) {
     unsigned int pos;
@@ -48,6 +66,9 @@ int main(void) {
         OUT[5] = (h & 15) <= 9 && h <= 0x23 && (m & 15) <= 9 && m <= 0x59 && (s & 15) <= 9 && s <= 0x59 && d <= 9;
     }
 
-    OUT[6] = 0xAA;
+    OUT[6] = tod_at(0x92) == 0x1230;
+    OUT[7] = tod_at(0x12) == 0x0030;
+    OUT[8] = tod_at(0x81) == 0x1330;
+    OUT[9] = 0xAA;
     return 0;
 }
