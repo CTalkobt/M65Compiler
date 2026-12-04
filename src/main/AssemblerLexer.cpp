@@ -43,7 +43,8 @@ std::vector<AssemblerToken> AssemblerLexer::tokenize() {
         bool label = atHead(i) && i + 1 < tokens.size() && tokens[i + 1].type == AssemblerTokenType::COLON;
         bool head = atHead(i) ||
                     (i >= 2 && tokens[i - 1].type == AssemblerTokenType::COLON &&
-                     tokens[i - 2].type == AssemblerTokenType::IDENTIFIER && atHead(i - 2));
+                     tokens[i - 2].type == AssemblerTokenType::IDENTIFIER && atHead(i - 2)) ||
+                    (tokens[i - 1].type == AssemblerTokenType::INSTRUCTION && tokens[i - 1].value == "ENDPROC");   // endproc rts
         if (label || !head) {
             tokens[i].type = AssemblerTokenType::IDENTIFIER;
             if (!raw[i].empty()) tokens[i].value = raw[i];
