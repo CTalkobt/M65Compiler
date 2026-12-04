@@ -9,7 +9,8 @@
  *      connect to it from 4572 at once; we do not poll for 300 ms (its SYN
  *      waits in the controller), then connect to 4572: the SYNs cross. The
  *      tap logs a SYN without an ACK from 4572; then an echo.
- *   3. Out of order: 32000 bytes from the helper's 4571, checked; the tap
+ *   3. Out of order: listening on 4601, a D5 08 asks the helper to connect
+ *      to it and send 32000 bytes (the PC connects out: no firewall port), checked; the tap
  *      counts segments that came ahead of the next byte expected. To have
  *      Linux's segments reordered, on the PC (its interface to the MEGA65):
  *          sudo tc qdisc add dev eth0 root netem delay 10ms reorder 25% 50%
@@ -29,7 +30,7 @@ __asm__(".global ___net_ka_idle, ___net_ka_intvl\n___net_ka_idle = 6\n___net_ka_
 #define PC_IP "192.168.1.96"
 #endif
 #define ECHO_PORT 4568
-#define OOO_PORT 4571
+#define OOO_PORT 4601                   /* (ours: the helper connects to it) */
 #define SIM_PORT 4572
 #define MY_PORT 4600
 #define TOTAL 32000U
@@ -49,7 +50,9 @@ static unsigned long g32(const unsigned char *p) {
 void net_tap_rx(const unsigned char *f, unsigned int len) {
     unsigned int tl;
     unsigned long seq;
-    if (len < 54 || f[23] != 6 || f[34] != (tap_port >> 8) || f[35] != (tap_port & 255)) return;
+    if (len < 54 || f[23] != 6) return;
+    if (tap_port ? f[34] != (tap_port >> 8) || f[35] != (tap_port & 255)        /* from the peer's port, */
+                 : f[36] != (OOO_PORT >> 8) || f[37] != (OOO_PORT & 255)) return;   /* or to our 4601 */
     peer_ack = g32(f + 42);
     if ((f[47] & 0x12) == 0x02) bare_syns++;
     if (idle_now) answers++;
@@ -84,7 +87,7 @@ static signed int echo_ok(signed int s, const char *text) {
 
 int main(int argc, char **argv) {
     struct sockaddr_in a;
-    signed int s, u, n, on = 1;
+    signed int s, u, l, n, on = 1;
     unsigned int got, bad;
     unsigned long k;
     in_addr_t pc;
@@ -140,20 +143,31 @@ int main(int argc, char **argv) {
                 !n && echo_ok(s, "sim") ? "OK" : "FAILED");
     }
     closesocket(s);
-    closesocket(u);
 
     /* 3. out of order */
-    tap_port = OOO_PORT;
+    tap_port = 0;                       /* (the helper's port is any: the tap takes ours) */
     ahead = 0;
     next_known = 0;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
-    a.sin_addr.s_addr = pc;
     a.sin_port = htons(OOO_PORT);
-    s = socket(AF_INET, SOCK_STREAM, 0);
-    if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof a)) {
-        net_log("3 CONNECT FAILED, ERRNO %d", errno);
+    l = socket(AF_INET, SOCK_STREAM, 0);
+    if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 1)) {
+        net_log("3 LISTEN FAILED, ERRNO %d", errno);
+        s = -1;
     } else {
+        a.sin_addr.s_addr = pc;
+        a.sin_port = htons(4567);
+        buf[0] = 0xD5;
+        buf[1] = 0x08;
+        buf[2] = OOO_PORT >> 8;
+        buf[3] = OOO_PORT & 255;
+        sendto(u, buf, 4, 0, (struct sockaddr *)&a, sizeof a);
+        s = accept(l, 0, 0);
+        if (s < 0) net_log("3 ACCEPT FAILED, ERRNO %d", errno);
+    }
+    closesocket(u);
+    if (s >= 0) {
         got = bad = 0;
         k = 0;
         t0 = clock();
@@ -167,6 +181,7 @@ int main(int argc, char **argv) {
                 bad, n, n ? errno : 0, ahead, (unsigned long)(clock() - t0));
         closesocket(s);
     }
+    closesocket(l);
     idle(1);
     net_log("--END--");
     return 0;
