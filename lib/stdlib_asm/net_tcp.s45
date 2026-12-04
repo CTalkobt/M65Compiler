@@ -10,10 +10,11 @@
 ;   ip, err) ($10, $12, $14): an ICMP destination unreachable for a segment
 ;   we sent (#881)
 ;
-; RFC 793's states (no simultaneous open). A segment is taken when RFC 793's
+; RFC 793's states, simultaneous open too (#885). A segment is taken when RFC 793's
 ; acceptability test passes (its sequence within the receive window), its
-; data only in order (from RCV.NXT: a later one is dropped and ACKed, the
-; peer resends); a RST only at exactly RCV.NXT, one elsewhere in the window
+; data in order from RCV.NXT, one ahead of it kept in the receive ring where it
+; belongs (one range of such data, #885: in order once the gap is filled; a
+; segment apart from it is dropped and ACKed, the peer resends); a RST only at exactly RCV.NXT, one elsewhere in the window
 ; and a SYN on a connection answered with an ACK (RFC 5961's challenge); a
 ; segment for no connection answered with a RST. Initial sequence numbers
 ; are random (the hardware's random register, the clock). Our MSS is 1460;
@@ -26,8 +27,11 @@
 ; soon as net_poll has the answer. The window advertised is the receive
 ; ring's free room (an ACK when it opens again after recv). closesocket
 ; sends a FIN after what is still to send; the slot comes back when the
-; connection has closed (TIME_WAIT 2 s, not 2 MSL: the slots are few; socket
-; takes a closed one in TIME_WAIT back when no slot is free, #911).
+; connection has closed (TIME_WAIT 30 s, not 2 MSL, #885: socket, and a
+; listener's SYN, take a closed one in TIME_WAIT back when no slot is free,
+; #911). Keep-alive with setsockopt's SO_KEEPALIVE (net_sockopt.s45):
+; __nt_keepalive. No window scaling (RFC 7323): a ring is 16 KB at most, so
+; a window never needs more than 16 bits.
 ; listen: a SYN for a listening socket takes a free slot of its own (a
 ; SYN-ACK; no slot: a RST), which accept hands out once established.
 ; The ZP convention in either library (__fastcall__ in the headers).
@@ -57,8 +61,12 @@ cc45.icallinfo = 1
 .extern ___sk_sndwnd1, ___sk_mss, ___sk_mss1, ___sk_advwnd, ___sk_advwnd1, ___sk_rto
 .extern ___sk_rto1, ___sk_type, ___sk_nonblock, ___sk_connected, ___sk_state, ___sk_err
 .extern ___sk_rxfin, ___sk_closed, ___sk_parent, ___sk_backlog, ___sk_accepted, ___sk_retries
-.extern ___sk_finq, ___sk_finsent, ___sk_resend
+.extern ___sk_finq, ___sk_finsent, ___sk_resend, ___sk_ooo, ___sk_ooo1, ___sk_oool
+.extern ___sk_oool1, ___sk_heard, ___sk_heard1, ___sk_heard2, ___sk_kalive
 MAX_RETRIES = 6
+.extern ___net_ka_idle, ___net_ka_intvl   ; net_ka.s45: SO_KEEPALIVE's first probe after
+KA_PROBES = 5               ;   60 s heard nothing, another every 10 s, dropped after 5 unanswered
+TIME_WAIT_S = 30            ; TIME_WAIT's seconds (#885)
 
 EINVAL = 3
 EAGAIN = 10
@@ -135,6 +143,9 @@ __ne_win:   .res 2          ;   the window,
 __ne_hl:    .res 1          ;   the header's length,
 __ne_len:   .res 2          ;   the data's
 __nt_peer:  .res 4          ; a socket's peer, together
+__nt_e:     .res 2          ; out of order: the segment's distance ahead of RCV.NXT,
+__nt_m:     .res 2          ;   its length kept,
+__nt_f:     .res 2          ;   the range's end
 
 .segment "code"
 
@@ -1176,6 +1187,20 @@ proc __nt_passive
     inx
     cpx #<___net_nsk
     bcc @free
+    ldx #0                  ; none: one closed, only in TIME_WAIT (as socket's, #885)
+@tw:
+    lda ___sk_type,x
+    cmp #S_TCP
+    bne @tw_next
+    lda ___sk_state,x
+    cmp #T_TIME_WAIT
+    bne @tw_next
+    lda ___sk_closed,x
+    bne @slot
+@tw_next:
+    inx
+    cpx #<___net_nsk
+    bcc @tw
 @refuse:
     jmp __nt_reset_for
 @slot:
@@ -1211,6 +1236,11 @@ proc __nt_passive
     sta ___sk_port1,x
     lda #1
     sta ___sk_connected,x
+    lda ___sk_kalive,y      ; (SO_KEEPALIVE: the listener's, #885)
+    beq @no_ka
+    lda #1
+    sta ___sk_kalive,x
+@no_ka:
     jsr __nt_from_segment
     ldq __nt_seq            ; RCV.NXT = SEG.SEQ + 1
     inq
@@ -1370,6 +1400,8 @@ proc ___net_tcp_in
 @out:
     rts
 @not_listen:
+    jsr __nt_heard          ; (the peer heard from: keep-alive's idle time from now)
+    jsr __nt_state
     cmp #T_SYN_SENT
     beq @syn_sent
     jmp __nt_synchronized
@@ -1395,7 +1427,11 @@ proc ___net_tcp_in
 @sent_syn:
     and #F_SYN|F_ACK
     cmp #F_SYN|F_ACK
+    beq @syn_ack
+    cmp #F_SYN
     bne @out
+    jmp __nt_simultaneous
+@syn_ack:
     ldq __nt_seq            ; established: RCV.NXT = SEG.SEQ + 1, SND.UNA = SEG.ACK
     inq
     stq __nt_a
@@ -1421,6 +1457,17 @@ endproc
 proc __nt_synchronized
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    jsr __nt_state          ; SYN_RCVD after a simultaneous open: their SYN-ACK
+    cmp #T_SYN_RCVD         ; (SEG.SEQ + 1 = RCV.NXT, SEG.ACK = SND.NXT) establishes it
+    bne @check
+    lda __nt_fl
+    and #F_SYN|F_ACK|F_RST
+    cmp #F_SYN|F_ACK
+    bne @check
+    jsr __nt_simul_ack
+    bcs @check
+    rts
+@check:
     ; RFC 793's acceptability: the segment's sequence within our window
     jsr __nt_rcv_wnd        ; w = max(advertised, the room now)
     lda ___sk_advwnd,x
@@ -1503,8 +1550,14 @@ proc __nt_synchronized
     bne @challenge
     jsr __nt_state
     cmp #T_SYN_RCVD
-    beq @quiet
+    beq @rcvd
     lda #ECONNRESET
+    jmp __nt_finish
+@rcvd:
+    lda ___sk_parent,x      ; SYN_RCVD: a listener's connection goes quietly,
+    cmp #$FF                ; a connect's (a simultaneous open) is refused
+    bne @quiet
+    lda #ECONNREFUSED
     jmp __nt_finish
 @quiet:
     lda #0
@@ -1544,6 +1597,299 @@ proc __nt_n_inc
     inc __nt_n
     bne @out
     inc __nt_n+1
+@out:
+    rts
+endproc
+
+; the peer heard from: socket __nt_s's heard = clock(), its keep-alive's
+; probes unanswered 0
+proc __nt_heard
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    phx
+    ldx __nt_s
+    sta ___sk_heard,x
+    pla
+    sta ___sk_heard1,x
+    tya
+    sta ___sk_heard2,x
+    lda ___sk_kalive,x
+    beq @out
+    lda #1
+    sta ___sk_kalive,x
+@out:
+    rts
+endproc
+
+; A SYN without an ACK in SYN_SENT: a simultaneous open (RFC 9293 3.5,
+; #885): RCV.NXT = SEG.SEQ + 1, SYN_RCVD, and our SYN sent again with an
+; ACK of theirs (sent again on the timeout, as a listener's SYN-ACK); their
+; SYN-ACK (__nt_simul_ack) or their ACK of ours then establishes it
+proc __nt_simultaneous
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq __nt_seq
+    inq
+    stq __nt_a
+    lda #<___sko_rcv
+    jsr __nt_st
+    jsr __nt_take_wnd
+    jsr __nt_take_mss
+    ldx __nt_s
+    lda #T_SYN_RCVD
+    sta ___sk_state,x
+    jsr __nt_timer
+    lda #F_ACK
+    jmp __nt_syn
+endproc
+
+; a SYN-ACK in SYN_RCVD: when SEG.SEQ + 1 = RCV.NXT and SEG.ACK = SND.NXT,
+; established (SND.UNA = SEG.ACK, SND.WND its window) and ACKed: C clear;
+; else C set (taken as any segment)
+proc __nt_simul_ack
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<___sko_rcv
+    jsr __nt_ld
+    ldq __nt_seq
+    inq
+    cmpq __nt_a
+    bne @no
+    lda #<___sko_nxt
+    jsr __nt_ld
+    ldq __nt_a
+    cmpq __nt_ack
+    bne @no
+    lda #<___sko_una
+    jsr __nt_st
+    ldx __nt_s
+    lda #T_ESTAB
+    sta ___sk_state,x
+    ldz #0
+    stz ___sk_retries,x
+    jsr __nt_take_wnd
+    jsr __nt_send_ack
+    clc
+    rts
+@no:
+    sec
+    rts
+endproc
+
+; Out of order (#885): a segment ahead of RCV.NXT (__nt_b = RCV.NXT -
+; SEG.SEQ, negative). Its data goes into the receive ring where it belongs:
+; head + used + e (e = SEG.SEQ - RCV.NXT; RCV.NXT's place is always head +
+; used, as recv moves head on by what it takes from used), as much as the
+; room takes; it is kept as the range ahead (ooo = e, oool = its length)
+; when there is none or it joins the one there (one range: a segment apart
+; from it is dropped, and the peer sends it again). __nt_ooo_take makes the
+; range in order once RCV.NXT reaches it.
+proc __nt_ooo_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0                  ; e = -d
+    sec
+    sbc __nt_b
+    sta __nt_e
+    lda #0
+    sbc __nt_b+1
+    sta __nt_e+1
+    lda #0
+    sbc __nt_b+2
+    sta __nt_f
+    lda #0
+    sbc __nt_b+3
+    ora __nt_f
+    bne @out                ; (64 KB ahead or more: never in the window)
+    jsr __nt_rcv_wnd        ; the room after it: w - e
+    lda __nt_w
+    sec
+    sbc __nt_e
+    sta __nt_m
+    lda __nt_w+1
+    sbc __nt_e+1
+    sta __nt_m+1
+    bcc @out
+    ora __nt_m
+    beq @out
+    lda __nt_dl             ; m = min(dl, that room)
+    cmp __nt_m
+    lda __nt_dl+1
+    sbc __nt_m+1
+    bcs @cut
+    lda __nt_dl
+    sta __nt_m
+    lda __nt_dl+1
+    sta __nt_m+1
+@cut:
+    ldx __nt_s
+    lda ___sk_oool,x
+    ora ___sk_oool1,x
+    bne @joins
+    lda __nt_e              ; the first range
+    sta ___sk_ooo,x
+    lda __nt_e+1
+    sta ___sk_ooo1,x
+    lda __nt_m
+    sta ___sk_oool,x
+    lda __nt_m+1
+    sta ___sk_oool1,x
+    bra @write
+@joins:
+    lda __nt_e              ; its end: e + m (__nt_w)
+    clc
+    adc __nt_m
+    sta __nt_w
+    lda __nt_e+1
+    adc __nt_m+1
+    sta __nt_w+1
+    lda ___sk_ooo,x         ; the range's: ooo + oool (__nt_f)
+    clc
+    adc ___sk_oool,x
+    sta __nt_f
+    lda ___sk_ooo1,x
+    adc ___sk_oool1,x
+    sta __nt_f+1
+    lda __nt_f              ; apart (e > the range's end, or its end < ooo): dropped
+    cmp __nt_e
+    lda __nt_f+1
+    sbc __nt_e+1
+    bcc @out
+    lda __nt_w
+    cmp ___sk_ooo,x
+    lda __nt_w+1
+    sbc ___sk_ooo1,x
+    bcc @out
+    lda __nt_e              ; the range from min(e, ooo)
+    cmp ___sk_ooo,x
+    lda __nt_e+1
+    sbc ___sk_ooo1,x
+    bcs @start
+    lda __nt_e
+    sta ___sk_ooo,x
+    lda __nt_e+1
+    sta ___sk_ooo1,x
+@start:
+    lda __nt_f              ; to max(the ends)
+    cmp __nt_w
+    lda __nt_f+1
+    sbc __nt_w+1
+    bcs @end
+    lda __nt_w
+    sta __nt_f
+    lda __nt_w+1
+    sta __nt_f+1
+@end:
+    lda __nt_f
+    sec
+    sbc ___sk_ooo,x
+    sta ___sk_oool,x
+    lda __nt_f+1
+    sbc ___sk_ooo1,x
+    sta ___sk_oool1,x
+@write:
+    lda #<___sko_buf        ; its data at head + used + e
+    jsr __nt_ld
+    ldq __nt_a
+    stq ___nr_base
+    ldx __nt_s
+    lda ___sk_head,x
+    clc
+    adc ___sk_used,x
+    sta ___nr_at
+    lda ___sk_head1,x
+    adc ___sk_used1,x
+    sta ___nr_at+1
+    lda ___nr_at
+    clc
+    adc __nt_e
+    sta ___nr_at
+    lda ___nr_at+1
+    adc __nt_e+1
+    sta ___nr_at+1
+    lda __nt_m
+    sta ___nr_n
+    lda __nt_m+1
+    sta ___nr_n+1
+    lda __nt_tcp
+    clc
+    adc __nt_hl
+    sta ___nr_ptr
+    lda __nt_tcp+1
+    adc #0
+    sta ___nr_ptr+1
+    clc
+    jmp ___net_ring
+@out:
+    rts
+endproc
+
+; __nt_n bytes taken in order (RCV.NXT moved past them): the range kept
+; ahead is that much closer; once reached, its bytes are in order and
+; already in the ring: used and RCV.NXT moved past the rest of them (#885)
+proc __nt_ooo_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __nt_s
+    lda ___sk_oool,x
+    ora ___sk_oool1,x
+    beq @out
+    lda ___sk_ooo,x         ; ooo - n
+    sec
+    sbc __nt_n
+    sta __nt_e
+    lda ___sk_ooo1,x
+    sbc __nt_n+1
+    sta __nt_e+1
+    bcc @reached            ; (past its start: n - ooo of it overlapped)
+    sta ___sk_ooo1,x
+    lda __nt_e
+    sta ___sk_ooo,x
+    ora __nt_e+1
+    bne @out                ; still ahead
+@reached:
+    lda #0                  ; the overlap: -(ooo - n), 0 when just reached
+    sec
+    sbc __nt_e
+    sta __nt_e
+    lda #0
+    sbc __nt_e+1
+    sta __nt_e+1
+    lda ___sk_oool,x        ; the rest: oool - the overlap
+    sec
+    sbc __nt_e
+    sta __nt_e
+    lda ___sk_oool1,x
+    sbc __nt_e+1
+    sta __nt_e+1
+    lda #0                  ; (the range gone)
+    sta ___sk_oool,x
+    sta ___sk_oool1,x
+    bcc @out                ; (all of it overlapped)
+    lda ___sk_used,x        ; used += the rest
+    clc
+    adc __nt_e
+    sta ___sk_used,x
+    lda ___sk_used1,x
+    adc __nt_e+1
+    sta ___sk_used1,x
+    lda #<___sko_rcv        ; RCV.NXT += the rest
+    jsr __nt_ld
+    lda __nt_a
+    clc
+    adc __nt_e
+    sta __nt_a
+    lda __nt_a+1
+    adc __nt_e+1
+    sta __nt_a+1
+    bcc @rcv
+    inc __nt_a+2
+    bne @rcv
+    inc __nt_a+3
+@rcv:
+    lda #<___sko_rcv
+    jmp __nt_st
 @out:
     rts
 endproc
@@ -1677,9 +2023,10 @@ proc __nt_window
     stq __nt_b
     plp
     bpl @not_early
-    lda __nt_fl             ; (out of order: dropped, its FIN too)
-    and #$FE
+    lda __nt_fl             ; ahead of RCV.NXT: kept in the ring for later (#885);
+    and #$FE                ; its FIN not taken (the peer sends it again)
     sta __nt_fl
+    jsr __nt_ooo_put
     bra @ack
 @not_early:
     lda __nt_b+2            ; d < dl?
@@ -1743,6 +2090,7 @@ proc __nt_window
 @rcv:
     lda #<___sko_rcv
     jsr __nt_st
+    jsr __nt_ooo_take       ; (what was kept ahead, in order now)
 @ack:
     jsr __nt_send_ack
 @fin:
@@ -1838,15 +2186,11 @@ proc __nt_tick1
     lda ___sk_state,x
     cmp #T_TIME_WAIT
     bne @not_tw
-    jsr __nt_since          ; TIME_WAIT: 2 s
-    jsr __nt_hz
-    asl a
-    cmp __nt_a
-    lda #0
-    sbc __nt_a+1
-    lda #0
-    sbc __nt_a+2
-    bcs @out
+    jsr __nt_since          ; TIME_WAIT: 30 s (#885)
+    lda #TIME_WAIT_S
+    jsr __nt_secs
+    jsr __nt_reached
+    bcc @out
     lda #0
     jmp __nt_finish
 @out:
@@ -1862,6 +2206,7 @@ proc __nt_tick1
     ldx __nt_s              ; (an ACK that waited: the peer sends again)
     ldz #0
     stz ___sk_resend,x
+    jsr __nt_keepalive      ; (it may drop the connection: persist then does nothing)
     jmp __nt_persist
 @in_flight:
     ldx __nt_s
@@ -1995,6 +2340,108 @@ proc __nt_persist
     jsr __nt_bare_at
     jsr __nt_backoff
     jmp __nt_timer
+@out:
+    rts
+endproc
+
+; __nt_w = A seconds in frames (A: 1 to 255)
+proc __nt_secs
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    tax
+    ldz #0
+    stz __nt_w
+    stz __nt_w+1
+    jsr __nt_hz
+    tay
+@add:
+    tya
+    clc
+    adc __nt_w
+    sta __nt_w
+    bcc @next
+    inc __nt_w+1
+@next:
+    dex
+    bne @add
+    rts
+endproc
+
+; C set when __nt_a (24 bits of frames) >= __nt_w
+proc __nt_reached
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nt_a
+    cmp __nt_w
+    lda __nt_a+1
+    sbc __nt_w+1
+    lda __nt_a+2
+    sbc #0
+    rts
+endproc
+
+; Keep-alive (SO_KEEPALIVE, RFC 1122 4.2.3.6, #885): ESTABLISHED or
+; CLOSE_WAIT with nothing in flight, and nothing heard from the peer for
+; ___net_ka_idle s (60, net_ka.s45): a probe, an ACK one below SND.UNA with
+; no data (outside the peer's window: it answers with an ACK, which
+; __nt_heard takes), another every ___net_ka_intvl s (10); after KA_PROBES
+; unanswered the connection is dropped: a RST, ETIMEDOUT
+proc __nt_keepalive
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __nt_s
+    lda ___sk_kalive,x
+    beq @out
+    lda ___sk_state,x
+    cmp #T_ESTAB
+    beq @state
+    cmp #T_CLOSE_WAIT
+    bne @out
+@state:
+    ldy ___sk_kalive,x      ; due: the idle time + the interval * the probes sent
+    lda #<___net_ka_idle
+@secs:
+    dey
+    beq @due
+    clc
+    adc #<___net_ka_intvl
+    bra @secs
+@due:
+    jsr __nt_secs
+    jsr _clock              ; idle: the frames since heard
+    sta __nt_a
+    stx __nt_a+1
+    sty __nt_a+2
+    ldx __nt_s
+    lda __nt_a
+    sec
+    sbc ___sk_heard,x
+    sta __nt_a
+    lda __nt_a+1
+    sbc ___sk_heard1,x
+    sta __nt_a+1
+    lda __nt_a+2
+    sbc ___sk_heard2,x
+    sta __nt_a+2
+    jsr __nt_reached
+    bcc @out
+    ldx __nt_s
+    lda ___sk_kalive,x
+    cmp #KA_PROBES+1
+    bcc @probe
+    lda #F_RST|F_ACK        ; given up
+    jsr __nt_bare
+    lda #ETIMEDOUT
+    jmp __nt_finish
+@probe:
+    inc ___sk_kalive,x
+    lda #<___sko_una        ; the probe: an ACK at SND.UNA - 1, no data
+    jsr __nt_ld
+    ldq __nt_a
+    deq
+    stq __nt_a
+    lda #F_ACK
+    jmp __nt_bare_at
 @out:
     rts
 endproc

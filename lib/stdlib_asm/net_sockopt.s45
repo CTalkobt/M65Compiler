@@ -1,0 +1,87 @@
+; net_sockopt.s45 — <net.h>'s setsockopt (#885)
+;
+;   signed int setsockopt(signed int s, signed int level, signed int optname,
+;       const void *optval, socklen_t optlen)          $10, $12, $14, $16, $18
+;
+; SOL_SOCKET's SO_KEEPALIVE only: *(int *)optval nonzero turns keep-alive on
+; for the socket (TCP: net_tcp.s45's __nt_keepalive probes a connection the
+; peer has been silent on for 60 s, every 10 s after, and drops it after 5
+; unanswered: ETIMEDOUT; a listener's connections take it from the listener;
+; on a UDP socket it does nothing), 0 off. 0, or -1 and errno: EBADF,
+; ENOPROTOOPT (another level or option), EINVAL (optlen under sizeof(int)).
+; A member of its own: linked only by a program that calls it.
+; The ZP convention in either library (__fastcall__ in the header).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _setsockopt
+.extern ___net_valid, ___net_fail, _clock
+.extern ___sk_kalive, ___sk_heard, ___sk_heard1, ___sk_heard2
+
+EINVAL = 3
+ENOPROTOOPT = 28
+SOL_SOCKET = 1
+SO_KEEPALIVE = 9
+
+.segment "bss"
+__so_s:     .res 1
+
+.segment "code"
+
+proc _setsockopt
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $08, $09
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr ___net_valid
+    bcs @out
+    stx __so_s
+    lda $13                 ; SOL_SOCKET's SO_KEEPALIVE
+    ora $15
+    bne @opt
+    lda $12
+    cmp #SOL_SOCKET
+    bne @opt
+    lda $14
+    cmp #SO_KEEPALIVE
+    bne @opt
+    lda $19                 ; an int
+    bne @len_ok
+    lda $18
+    cmp #2
+    bcs @len_ok
+    lda #EINVAL
+    jmp ___net_fail
+@opt:
+    lda #ENOPROTOOPT
+    jmp ___net_fail
+@len_ok:
+    lda $16
+    sta $08
+    lda $17
+    sta $09
+    ldy #0
+    lda ($08),y
+    iny
+    ora ($08),y
+    beq @set
+    jsr _clock              ; on: the idle time counted from now
+    phx
+    ldx __so_s
+    sta ___sk_heard,x
+    pla
+    sta ___sk_heard1,x
+    tya
+    sta ___sk_heard2,x
+    lda #1
+@set:
+    ldx __so_s
+    sta ___sk_kalive,x
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc

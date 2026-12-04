@@ -18,7 +18,14 @@
  *
  *  [11] the peer's window 0 and its update lost (port 3): probed (#885), the
  *       window open in the answer to the second probe, all 1500 bytes in order
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C AA
+ *  [12] data out of order (port 5, #885): segments 3, 2, 1, each sent once,
+ *       all 120 bytes in order and ACKed
+ *  [13] the same with a segment apart from the range kept (2, 4, 1; then 3
+ *       and 4 again): all 160 bytes in order and ACKed
+ *  [14] a simultaneous open (port 6, #885): our SYN answered with a SYN, our
+ *       SYN-ACK with a SYN-ACK: established, the echo works
+ *  [15] the same, our SYN-ACK answered with an ACK (port 8)
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA
  */
 #include "tcp_sim.h"
 #include <time.h>
@@ -27,7 +34,7 @@ int main(void) {
     unsigned char i, ok, buf[64];
     signed int s, n;
     struct sockaddr_in a;
-    for (i = 0; i < 13; i++) RESULT(i) = 0;
+    for (i = 0; i < 17; i++) RESULT(i) = 0;
     net_init();
     net_config(inet_addr("192.168.1.50"), inet_addr("255.255.255.0"), inet_addr("192.168.1.1"), 0);
 
@@ -131,7 +138,7 @@ int main(void) {
     {
         signed int u[NET_MAX_SOCKETS];
         clock_t t0 = clock();
-        while (clock() - t0 < 3 * CLOCKS_PER_SEC) net_poll();  /* (the TIME_WAITs before over) */
+        while (clock() - t0 < 3 * CLOCKS_PER_SEC) net_poll();  /* (the connections before: closed, in TIME_WAIT) */
         ok = 1;
         for (i = 0; i < NET_MAX_SOCKETS - 1; i++) {
             u[i] = socket(AF_INET, SOCK_DGRAM, 0);
@@ -162,7 +169,7 @@ int main(void) {
     /* [11] */
     {
         clock_t t0 = clock();
-        while (clock() - t0 < 180) net_poll();      /* (the sockets closed above: TIME_WAIT over) */
+        while (clock() - t0 < 180) net_poll();      /* (the sockets closed above: closed, in TIME_WAIT) */
         s = open_to(3);
         n = send(s, BIGSRC, 1500, 0);
         t0 = clock();
@@ -173,6 +180,35 @@ int main(void) {
     }
     RESULT(11) = ok ? 12 : 0;
 
-    RESULT(12) = 0xAA;
+    /* [12], [13] */
+    for (i = 0; i < 2; i++) {
+        unsigned char got[160];
+        unsigned int want = i ? 160 : 120, have = 0;
+        clock_t t0;
+        s = open_to(5);
+        ok = s >= 0 && send(s, i ? "b" : "a", 1, 0) == 1;
+        t0 = clock();
+        while (ok && have < want && clock() - t0 < 300) {
+            n = recv(s, got + have, want - have, 0);
+            if (n <= 0) break;
+            have += n;
+        }
+        drain();
+        ok = ok && have == want && !memcmp(got, BIGSRC, want) && pr.their_ack == pr.ooo_base + want;
+        closesocket(s);
+        drain();
+        RESULT(12 + i) = ok ? 13 + i : 0;
+    }
+
+    /* [14], [15] */
+    for (i = 0; i < 2; i++) {
+        s = open_to(i ? 8 : 6);
+        ok = s >= 0 && send(s, "sim", 3, 0) == 3 && recv(s, buf, sizeof buf, 0) == 3 && !memcmp(buf, "sim", 3);
+        closesocket(s);
+        drain();
+        RESULT(14 + i) = ok ? 15 + i : 0;
+    }
+
+    RESULT(16) = 0xAA;
     return 0;
 }
