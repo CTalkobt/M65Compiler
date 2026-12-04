@@ -14,6 +14,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `test_net_select_xemu.c` (both conventions); `src/test/hw/select_hw.c` on a MEGA65 with the new
   `src/test/hw/run_hw.sh` (any `net_log` test program: built, the helper started, sent with etherload, logged).
 
+### <net.h>: multicast and IGMPv2: net_join / net_leave (#887)
+
+- `net_join(group)` / `net_leave(group)` (`stdlib_asm/net_mcast.s45`, linked only when called): up to 4 groups for
+  the host; while joined the controller takes multicast frames and datagrams for the group reach the UDP socket
+  bound to their port; sending to a group goes to its multicast MAC. IGMPv2 reports on joining and to queries, a
+  leave to 224.0.0.2 on leaving. The core's part is three weak hooks and the multicast MAC check (about 35 bytes).
+- `test_net_mcast_xemu.c` (both conventions); on a MEGA65 `src/test/hw/mcast_hw.c`: a group's datagram from the PC,
+  and an mDNS responder for `mega65.local` that the PC's avahi resolves.
+
 ### Library: an SSH session and its terminal in one program (`SSH_LOW_RAM`, `vt_screen`)
 
 - **`SSH_LOW_RAM;`** (`<ssh.h>`, at file scope like `NET_FRAME_SIZE`): the SSH client's work areas go below the
