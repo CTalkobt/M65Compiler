@@ -2206,15 +2206,14 @@ void IRCodeGen::loadVregA(uint32_t vregId) {
     }
 }
 
-// a base-page address as directByte gives it ("$xx") that bbs / bbr can
-// test: the parameter block and the register pool. Not a function's
-// base-page block ($80 up, .zar): ln45 places it, and ca45 relocates the
-// block's addresses in other instructions' operands but not in bbs / bbr's
+// a base-page address as directByte gives it ("$xx"): bbs / bbr can test
+// it (a function's base-page block too: ca45 relocates bbs / bbr's byte,
+// #935)
 static bool isBasePageAddr(const std::string& a) {
     if (a.size() < 2 || a.size() > 3 || a[0] != '$') return false;
     for (size_t i = 1; i < a.size(); i++)
         if (!std::isxdigit((unsigned char)a[i])) return false;
-    return std::stoi(a.substr(1), nullptr, 16) < 0x80;   // (IRCodeGen::ZAR_START)
+    return true;
 }
 
 void IRCodeGen::storeVreg(uint32_t vregId) {
