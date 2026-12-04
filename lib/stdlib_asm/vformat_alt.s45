@@ -1,0 +1,85 @@
+; vformat_alt.s45 — __vformat's '#' flag for the integer conversions
+;
+; ___vf_alt (an unsigned conversion with '#', its digits at ___vf_s,
+; ___vf_len of them): o gets a leading 0 (one zero of precision) unless its
+; first digit is one; x, X and b get the prefix 0x, 0X or 0b unless the
+; value is 0. __vformat.s45 has a weak one that does nothing; cc45 links
+; this one (___fmt_alt_linked) when a format string has '#', or when a
+; format is not a literal.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___vf_alt, ___fmt_alt_linked
+.extern ___vf_conv, ___vf_s, ___vf_len, ___vf_zeros, ___vf_pfx, ___vf_pfxlen
+
+.segment "data"
+vf_0x:  .text "0x"
+vf_0xu: .text "0X"
+vf_0b:  .text "0b"
+
+.segment "code"
+___fmt_alt_linked:
+
+proc ___vf_alt
+    .func_flags zp_call
+    .zp_clobbers $08, $09
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+
+    sec                     ; C set: no digits, or the first is not a 0
+    lda ___vf_len
+    ora ___vf_len+1
+    beq @first
+    lda ___vf_s
+    sta $08
+    lda ___vf_s+1
+    sta $09
+    ldy #0
+    lda ($08),y
+    cmp #'0'
+    bne @notzero
+    clc
+    bra @first
+@notzero:
+    sec
+@first:
+    php
+    lda ___vf_conv
+    cmp #'o'
+    bne @altx
+    plp
+    bcc @done               ; o: the first digit is a 0 already
+    lda ___vf_zeros
+    ora ___vf_zeros+1
+    bne @done
+    lda #1
+    sta ___vf_zeros
+    rts
+@altx:
+    plp
+    bcc @done               ; x, X, b: no prefix for a 0
+    lda ___vf_len
+    beq @done
+    lda ___vf_conv
+    ldx #<vf_0x
+    ldy #>vf_0x
+    cmp #'x'
+    beq @pfx2
+    ldx #<vf_0xu
+    ldy #>vf_0xu
+    cmp #'X'
+    beq @pfx2
+    ldx #<vf_0b
+    ldy #>vf_0b
+    cmp #'b'
+    bne @done
+@pfx2:
+    stx ___vf_pfx
+    sty ___vf_pfx+1
+    lda #2
+    sta ___vf_pfxlen
+@done:
+    rts
+endproc

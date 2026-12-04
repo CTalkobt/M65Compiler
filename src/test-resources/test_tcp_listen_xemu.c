@@ -12,9 +12,11 @@
  *   [7] backlog 1: a second SYN not accepted yet answered with a RST; a
  *       non-blocking accept with no connection established: EAGAIN;
  *       closesocket on the listener: its half-open connection reset
+ *   [8] every slot taken, our connection closed first and in TIME_WAIT: a
+ *       new SYN takes its slot back (#885), answered and accepted
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 AA
  */
 #include "tcp_sim.h"
 
@@ -128,6 +130,37 @@ int main(void) {
     ok = ok && closesocket(l) == 0 && (T(last)[13] & F_RST) && g16(T(last) + 2) == 5001;
     RESULT(7) = ok ? 8 : 0;
 
-    RESULT(8) = 0xAA;
+    /* [8] */
+    {
+        signed int u[NET_MAX_SOCKETS];
+        unsigned char k = 0;
+        l = listener(2525, 2);
+        cseq = 7000;
+        put_tcp(cl_mac, cl_ip, 6001, 2525, cseq, 0, F_SYN, 8192, 0, 0, 1);
+        drain();
+        iss = g32(T(last) + 4);
+        cseq++;
+        put_tcp(cl_mac, cl_ip, 6001, 2525, cseq, iss + 1, F_ACK, 8192, 0, 0, 0);
+        c = accept(l, 0, 0);
+        ok = l >= 0 && c >= 0;
+        while (k < NET_MAX_SOCKETS && (u[k] = socket(AF_INET, SOCK_DGRAM, 0)) >= 0) k++;   /* the other slots */
+        ok = ok && closesocket(c) == 0 && (T(last)[13] & F_FIN);   /* our FIN first, */
+        put_tcp(cl_mac, cl_ip, 6001, 2525, cseq, iss + 2, F_FIN | F_ACK, 8192, 0, 0, 0);   /* its FIN: TIME_WAIT */
+        drain();
+        ok = ok && T(last)[13] == F_ACK && g32(T(last) + 8) == cseq + 1;
+        put_tcp(cl_mac, cl_ip, 6002, 2525, 8000, 0, F_SYN, 8192, 0, 0, 1);
+        drain();
+        ok = ok && T(last)[13] == (F_SYN | F_ACK) && g16(T(last) + 2) == 6002;   /* not a RST */
+        iss = g32(T(last) + 4);
+        put_tcp(cl_mac, cl_ip, 6002, 2525, 8001, iss + 1, F_ACK, 8192, 0, 0, 0);
+        c = accept(l, 0, 0);
+        ok = ok && c >= 0;
+        closesocket(c);
+        closesocket(l);
+        while (k) closesocket(u[--k]);
+    }
+    RESULT(8) = ok ? 9 : 0;
+
+    RESULT(9) = 0xAA;
     return 0;
 }

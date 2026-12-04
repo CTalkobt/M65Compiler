@@ -1,0 +1,25 @@
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1m[34mmodules-load.d[0m         
+-rw-r--r--    1 root     root           284 Mar 24  2026 motd                   
+lrwxrwxrwx    1 root     root            12 Dec  4 04:12 [1m[36mmtab[0m -> /proc/mounts   
+-rw-r--r--    1 root     root         12198 Oct 22 14:19 nanorc                 
+drwxr-xr-x    8 root     root          4096 Oct 21 21:52 [1m[34mnetwork[0m                
+-rw-r--r--    1 root     root           205 Mar 24  2026 nsswitch.conf          
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1m[34mopt[0m                    
+lrwxrwxrwx    1 root     root            21 Oct 21 21:52 [1m[36mos-release[0m -> ../usr/li
+b/os-release        
+drwxr-xr-x    2 root     root          4096 Dec  4 04:12 [1m[34mpam.d[0m                  
+-rw-r--r--    1 root     root           743 Dec  4 04:12 passwd                 
+-rw-r--r--    1 root     root           743 Dec  4 04:12 passwd-                
+drwxr-xr-x    7 root     root          4096 Oct 21 21:52 [1m[34mperiodic[0m               
+-rw-r--r--    1 root     root           547 Mar 24  2026 profile                
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1m[34mprofile.d[0m              
+-rw-r--r--    1 root     root          3144 Mar 24  2026 protocols              
+-rw-r--r--    1 root     root           248 Dec  4 04:12 resolv.conf            
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1m[34msecfixes.d[0m             
+-rw-r--r--    1 root     root           156 Jan 10  2026 securetty              
+drwxr-xr-x    4 root     root          4096 Dec  4 04:12 [1m[34msecurity[0m               
+-rw-r--r--    1 root     root         12813 Mar 24  2026 services               
+-rw-r-----    1 root     shadow         393 Dec  4 04:12 shadow                 
+-rw-r-----    1 root     shadow         288 Dec  4 04:12 shadow-                
+-rw-r--r--    1 root     root            38 Mar 24  2026 shells                 
+

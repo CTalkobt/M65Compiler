@@ -1,0 +1,2205 @@
+; vt100.s45 — a VT100 / xterm terminal on the text screen (<vt100.h>, #913)
+;
+; The caller's vt_t is copied into V for each call (vt_write, vt_putc,
+; vt_init) and back after, so the work is on absolute addresses. Cells are
+; written straight into screen and colour RAM, at the addresses the VIC-IV
+; has (vt_init reads them: $D060-$D063, $D064/$D065, the row length
+; $D058/$D059; the size $D05E and $D07B + 1): a cell's address by the
+; hardware multiplier (row * row length + column), written through flat
+; pointers (sta [SP],z). Rows moved and cleared by DMA jobs; a row's cells
+; moved right go through a buffer (the copy runs forwards). The alternate
+; screen keeps the main one in far memory (far_malloc).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _vt_init, _vt_write, _vt_putc, _vt_reply, _vt_key, _vt_screen
+.extern _far_malloc, _far_free
+
+SP = $08                    ; a cell's screen RAM address (32 bits)
+CP = $0C                    ; its colour RAM address
+
+; vt_t (vt100.h)
+VX = 0
+VY = 1
+VW = 2
+VH = 3
+VTOP = 4
+VBOT = 5
+VFG = 6
+VAT = 7
+VREV = 8
+VWRAP = 9
+VMODE = 10
+VCS = 11
+VST = 12
+VNP = 13
+VPRIV = 14
+VP = 15                     ; 8 x 16 bits
+VSX = 31                    ; sx sy sfg sat srev scs
+VCX = 37
+VCY = 38
+VSHOWN = 39
+VLAST = 40
+VRLEN = 41
+VREPLY = 42                 ; 12 bytes
+VSTRIDE = 54
+VSCR = 56
+VCOL = 60
+VALTP = 64
+VSIZE = 67
+
+M_CURSOR = $01
+M_AUTOWRAP = $02
+M_APPKEYS = $04
+M_ALT = $08
+
+S_TEXT = 0
+S_ESC = 1
+S_CSI = 2
+S_STR = 3
+S_STRESC = 4
+S_SKIP = 5
+S_G0 = 6
+S_G1 = 7
+
+DEF_FG = 15                 ; LIGHT_GRAY
+
+.segment "bss"
+V:          .res VSIZE      ; the terminal at work
+__vt_c:     .res 1          ; the byte at work
+__vt_a:     .res 1          ; CSI's first parameter (1 for 0, 255 at most)
+__vt_b:     .res 1          ; its second
+__vt_t:     .res 2          ; temporaries
+__vt_n:     .res 1          ; a count
+__vt_r:     .res 1          ; a row
+__vt_top:   .res 1          ; scrolling: rows top .. bot by n
+__vt_bot:   .res 1
+__vt_sn:    .res 1
+__vt_ptr:   .res 2          ; the caller's vt_t
+__vt_src:   .res 2          ; vt_write's bytes, their count
+__vt_len:   .res 2
+__vt_one:   .res 1          ; vt_putc's byte
+__vt_end:   .res 1          ; rows up to (blank)
+__vt_dr:    .res 1          ; the row copied to
+__vt_ap:    .res 4          ; the alternate screen's store (28 bits)
+__vt_buf:   .res 80         ; a row's cells moved right
+
+.segment "code"
+; an enhanced (F018B) DMA job: options (source and destination megabyte),
+; then the job; the addresses are filled in
+__vt_job:
+    .byte $0B, $80, 0, $81, 0, $00
+    .byte 0                 ; command: 0 copy, 3 fill
+    .byte 0, 0              ; length
+    .byte 0, 0, 0           ; source bits 0-15, bank (bits 16-19)
+    .byte 0, 0, 0           ; destination
+    .byte 0, 0, 0           ; sub-command, modulo
+
+; ANSI colours 0-15 as the screen's
+__vt_ansi:
+    .byte 11, 2, 5, 8, 6, 4, 3, 15, 12, 10, 13, 7, 14, 4, 3, 1
+; ASCII $40-$7E as screen codes of the lower-case set
+__vt_ascii:
+    .byte $00, $41, $42, $43, $44, $45, $46, $47, $48, $49, $4A, $4B, $4C, $4D, $4E, $4F
+    .byte $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5A, $1B, $1C, $1D, $1E, $64
+    .byte $27, $01, $02, $03, $04, $05, $06, $07, $08, $09, $0A, $0B, $0C, $0D, $0E, $0F
+    .byte $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $28, $5D, $29, $2D
+; DEC line drawing $5F-$7E
+__vt_dec:
+    .byte $20, $2A, $66, $20, $20, $20, $20, $0F, $2B, $20, $20, $7D, $6E, $70, $6D, $5B
+    .byte $63, $40, $40, $40, $64, $6B, $73, $71, $72, $5D, $3C, $3E, $10, $3D, $1C, $2E
+
+; CSI's final characters and their routines
+__vt_csik:
+    .byte $41, $42, $65, $43, $61, $44, $45, $46, $47, $60, $64, $48, $66, $4A, $4B, $4C
+    .byte $4D, $53, $54, $40, $50, $58, $62, $72, $6D, $6E, $63, $73, $75
+__vt_csin = 29
+__vt_csiv:
+    .word __vt_cuu, __vt_cud, __vt_cud, __vt_cuf, __vt_cuf, __vt_cub, __vt_cnl, __vt_cpl
+    .word __vt_cha, __vt_cha, __vt_vpa, __vt_cup, __vt_cup, __vt_ed, __vt_el, __vt_il
+    .word __vt_dl, __vt_su, __vt_sd, __vt_ich, __vt_dch, __vt_ech, __vt_rep, __vt_stbm
+    .word __vt_sgr, __vt_dsr, __vt_da, __vt_save, __vt_restore
+
+; ----------------------------------------------------------------------------
+; Cells, rows, DMA
+; ----------------------------------------------------------------------------
+
+; SP / CP = the addresses of cell (X, row A)
+proc __vt_cell
+    stx __vt_t
+    sta $D770
+    lda #0
+    sta $D771
+    sta $D772
+    sta $D773
+    sta $D776
+    sta $D777
+    lda V+VSTRIDE
+    sta $D774
+    lda V+VSTRIDE+1
+    sta $D775
+    lda $D778
+    clc
+    adc __vt_t
+    sta __vt_t
+    lda $D779
+    adc #0
+    sta __vt_t+1
+    clc
+    lda V+VSCR
+    adc __vt_t
+    sta SP
+    lda V+VSCR+1
+    adc __vt_t+1
+    sta SP+1
+    lda V+VSCR+2
+    adc #0
+    sta SP+2
+    lda V+VSCR+3
+    adc #0
+    sta SP+3
+    clc
+    lda V+VCOL
+    adc __vt_t
+    sta CP
+    lda V+VCOL+1
+    adc __vt_t+1
+    sta CP+1
+    lda V+VCOL+2
+    adc #0
+    sta CP+2
+    lda V+VCOL+3
+    adc #0
+    sta CP+3
+    rts
+endproc
+
+; The job's source (__vt_srcx) or destination (__vt_dstx) := the address in
+; the base page at X (SP, CP, AP)
+    .bpindex 4
+proc __vt_srcx
+    lda $00,x
+    sta __vt_job+9
+    lda $01,x
+    sta __vt_job+10
+    lda $02,x
+    and #$0F
+    sta __vt_job+11
+    jsr __vt_mb
+    sta __vt_job+2
+    rts
+endproc
+
+proc __vt_dstx
+    lda $00,x
+    sta __vt_job+12
+    lda $01,x
+    sta __vt_job+13
+    lda $02,x
+    and #$0F
+    sta __vt_job+14
+    jsr __vt_mb
+    sta __vt_job+4
+    rts
+endproc
+
+; A = the megabyte (bits 20-27) of the address at X
+proc __vt_mb
+    lda $03,x
+    asl a
+    asl a
+    asl a
+    asl a
+    sta __vt_t
+    lda $02,x
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    ora __vt_t
+    rts
+endproc
+    .bpindex 0
+
+; The job's source / destination := __vt_buf (bank 0)
+proc __vt_srcbuf
+    lda #<__vt_buf
+    sta __vt_job+9
+    lda #>__vt_buf
+    sta __vt_job+10
+    lda #0
+    sta __vt_job+11
+    sta __vt_job+2
+    rts
+endproc
+
+proc __vt_dstbuf
+    lda #<__vt_buf
+    sta __vt_job+12
+    lda #>__vt_buf
+    sta __vt_job+13
+    lda #0
+    sta __vt_job+14
+    sta __vt_job+4
+    rts
+endproc
+
+; Run the job: a copy of A bytes (__vt_copy), a fill of A bytes with X
+; (__vt_fill), or command A with the length set (__vt_go)
+proc __vt_fill
+    stx __vt_job+9
+    sta __vt_job+7
+    lda #0
+    sta __vt_job+8
+    lda #3
+    bra __vt_go
+endproc
+
+proc __vt_copy
+    sta __vt_job+7
+    lda #0
+    sta __vt_job+8
+    bra __vt_go             ; (A = 0: copy)
+endproc
+
+proc __vt_go
+    sta __vt_job+6
+    php
+    sei
+    lda #0
+    sta $D702               ; the list in bank 0
+    sta $D704
+    lda #>__vt_job
+    sta $D701
+    lda #<__vt_job
+    sta $D705               ; start (enhanced job)
+    plp
+    rts
+endproc
+
+; __vt_n cells of row A from column X: spaces in the colour
+proc __vt_blank
+    ldy __vt_n
+    beq @done
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_dstx
+    lda __vt_n
+    ldx #$20
+    jsr __vt_fill
+    ldx #CP
+    jsr __vt_dstx
+    lda __vt_n
+    ldx V+VFG
+    jmp __vt_fill
+@done:
+    rts
+endproc
+
+; Row A blank
+proc __vt_blankrow
+    ldx V+VW
+    stx __vt_n
+    ldx #0
+    jmp __vt_blank
+endproc
+
+; Rows A .. X - 1 blank
+proc __vt_blankrows
+    sta __vt_r
+    stx __vt_end
+@next:
+    lda __vt_r
+    cmp __vt_end
+    bcs @done
+    jsr __vt_blankrow
+    inc __vt_r
+    bra @next
+@done:
+    rts
+endproc
+
+; Row X copied to row A (screen and colour RAM)
+proc __vt_rowcopy
+    sta __vt_dr
+    txa
+    ldx #0
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_srcx
+    ldx #CP
+    jsr __vt_dstx           ; (the colour's source kept below)
+    lda __vt_job+12
+    pha
+    lda __vt_job+13
+    pha
+    lda __vt_job+14
+    pha
+    lda __vt_job+4
+    pha
+    lda __vt_dr
+    ldx #0
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_dstx
+    lda V+VW
+    jsr __vt_copy
+    ldx #CP
+    jsr __vt_dstx
+    pla
+    sta __vt_job+2
+    pla
+    sta __vt_job+11
+    pla
+    sta __vt_job+10
+    pla
+    sta __vt_job+9
+    lda V+VW
+    jmp __vt_copy
+endproc
+
+; Rows __vt_top .. __vt_bot up by __vt_sn (the bottom ones cleared)
+proc __vt_up
+    jsr __vt_clampn
+    lda __vt_top
+    sta __vt_r
+@copy:
+    lda __vt_r
+    clc
+    adc __vt_sn
+    cmp __vt_bot
+    beq @one
+    bcs @clear
+@one:
+    tax
+    lda __vt_r
+    pha
+    jsr __vt_rowcopy
+    pla
+    sta __vt_r
+    inc __vt_r
+    bra @copy
+@clear:
+    lda __vt_r
+    ldx __vt_bot
+    inx
+    jmp __vt_blankrows
+endproc
+
+; Rows __vt_top .. __vt_bot down by __vt_sn (the top ones cleared)
+proc __vt_down
+    jsr __vt_clampn
+    lda __vt_bot
+    sta __vt_r
+@copy:
+    lda __vt_top
+    clc
+    adc __vt_sn
+    sta __vt_n
+    lda __vt_r
+    cmp __vt_n
+    bcc @clear
+    sec
+    sbc __vt_sn
+    tax
+    lda __vt_r
+    pha
+    jsr __vt_rowcopy
+    pla
+    sta __vt_r
+    dec __vt_r
+    bra @copy
+@clear:
+    lda __vt_top
+    clc
+    adc __vt_sn
+    tax
+    lda __vt_top
+    jmp __vt_blankrows
+endproc
+
+; __vt_sn := min(__vt_sn, the region's rows)
+proc __vt_clampn
+    lda __vt_bot
+    sec
+    sbc __vt_top
+    clc
+    adc #1
+    cmp __vt_sn
+    bcs @done
+    sta __vt_sn
+@done:
+    rts
+endproc
+
+; The scroll region up / down by A
+proc __vt_regup
+    ldx V+VTOP
+    ldy V+VBOT
+    sta __vt_sn
+    stx __vt_top
+    sty __vt_bot
+    jmp __vt_up
+endproc
+
+proc __vt_regdown
+    ldx V+VTOP
+    ldy V+VBOT
+    sta __vt_sn
+    stx __vt_top
+    sty __vt_bot
+    jmp __vt_down
+endproc
+
+; Down a row; at the region's bottom it scrolls
+proc __vt_lf
+    lda V+VY
+    cmp V+VBOT
+    bne @down
+    lda #1
+    jmp __vt_regup
+@down:
+    inc a
+    cmp V+VH
+    bcs @done
+    sta V+VY
+@done:
+    rts
+endproc
+
+; Up a row; at the region's top it scrolls down
+proc __vt_ri
+    lda V+VY
+    cmp V+VTOP
+    bne @up
+    lda #1
+    jmp __vt_regdown
+@up:
+    cmp #0
+    beq @done
+    dec V+VY
+@done:
+    rts
+endproc
+
+; ----------------------------------------------------------------------------
+; Characters, the cursor
+; ----------------------------------------------------------------------------
+
+; ASCII A written at the cursor
+proc __vt_put
+    sta __vt_c
+    lda V+VWRAP
+    beq @nowrap
+    lda #0
+    sta V+VWRAP
+    sta V+VX
+    jsr __vt_lf
+@nowrap:
+    lda __vt_c
+    sta V+VLAST
+    lda V+VCS               ; line drawing: G1 when shifted out, else G0
+    and #4
+    beq @g0
+    lda V+VCS
+    and #2
+    bra @g
+@g0:
+    lda V+VCS
+    and #1
+@g:
+    beq @ascii
+    lda __vt_c
+    cmp #$5F
+    bcc @ascii
+    sbc #$5F
+    tax
+    lda __vt_dec,x
+    bra @code
+@ascii:
+    lda __vt_c
+    cmp #$40
+    bcc @code
+    sbc #$40
+    tax
+    lda __vt_ascii,x
+@code:
+    ldx V+VREV
+    beq @plain
+    ora #$80
+@plain:
+    pha
+    lda V+VY
+    ldx V+VX
+    jsr __vt_cell
+    pla
+    ldz #0
+    sta [SP],z
+    lda V+VFG
+    ora V+VAT
+    sta [CP],z
+    ldx V+VX
+    inx
+    cpx V+VW
+    bcs @last
+    stx V+VX
+    rts
+@last:
+    lda V+VMODE
+    and #M_AUTOWRAP
+    beq @done
+    lda #1
+    sta V+VWRAP
+@done:
+    rts
+endproc
+
+; The cursor's cell reversed, or back
+proc __vt_flip
+    lda V+VCY
+    ldx V+VCX
+    jsr __vt_cell
+    ldz #0
+    lda [SP],z
+    eor #$80
+    sta [SP],z
+    rts
+endproc
+
+proc __vt_hide
+    lda V+VSHOWN
+    beq @done
+    jsr __vt_flip
+    lda #0
+    sta V+VSHOWN
+@done:
+    rts
+endproc
+
+proc __vt_show
+    lda V+VMODE
+    and #M_CURSOR
+    beq @done
+    lda V+VX
+    sta V+VCX
+    lda V+VY
+    sta V+VCY
+    jsr __vt_flip
+    lda #1
+    sta V+VSHOWN
+@done:
+    rts
+endproc
+
+; ESC 7 / CSI s, ESC 8 / CSI u: the cursor, the attributes, the sets
+proc __vt_save
+    lda V+VX
+    sta V+VSX
+    lda V+VY
+    sta V+VSX+1
+    lda V+VFG
+    sta V+VSX+2
+    lda V+VAT
+    sta V+VSX+3
+    lda V+VREV
+    sta V+VSX+4
+    lda V+VCS
+    sta V+VSX+5
+    rts
+endproc
+
+proc __vt_restore
+    lda V+VSX
+    sta V+VX
+    lda V+VSX+1
+    sta V+VY
+    lda V+VSX+2
+    sta V+VFG
+    lda V+VSX+3
+    sta V+VAT
+    lda V+VSX+4
+    sta V+VREV
+    lda V+VSX+5
+    sta V+VCS
+    lda #0
+    sta V+VWRAP
+    rts
+endproc
+
+; A = min(A, the last column / row)
+proc __vt_maxx
+    cmp V+VW
+    bcc @done
+    lda V+VW
+    dec a
+@done:
+    rts
+endproc
+
+proc __vt_maxy
+    cmp V+VH
+    bcc @done
+    lda V+VH
+    dec a
+@done:
+    rts
+endproc
+
+; ----------------------------------------------------------------------------
+; The alternate screen
+; ----------------------------------------------------------------------------
+
+; The job's length = the bytes of a plane (rows * row length); __vt_ap =
+; the store (from V's far pointer: bank, offset)
+proc __vt_altsize
+    lda V+VH
+    sta $D770
+    lda #0
+    sta $D771
+    sta $D772
+    sta $D773
+    sta $D776
+    sta $D777
+    lda V+VSTRIDE
+    sta $D774
+    lda V+VSTRIDE+1
+    sta $D775
+    lda $D778
+    sta __vt_job+7
+    lda $D779
+    sta __vt_job+8
+    lda V+VALTP+1
+    sta __vt_ap
+    lda V+VALTP+2
+    sta __vt_ap+1
+    lda V+VALTP
+    sta __vt_ap+2
+    lda #0
+    sta __vt_ap+3
+    rts
+endproc
+
+; __vt_ap += a plane's bytes
+proc __vt_altnext
+    clc
+    lda __vt_ap
+    adc __vt_job+7
+    sta __vt_ap
+    lda __vt_ap+1
+    adc __vt_job+8
+    sta __vt_ap+1
+    lda __vt_ap+2
+    adc #0
+    sta __vt_ap+2
+    rts
+endproc
+
+; SP = __vt_ap; X = SP
+proc __vt_apsp
+    ldx #3
+@next:
+    lda __vt_ap,x
+    sta SP,x
+    dex
+    bpl @next
+    ldx #SP
+    rts
+endproc
+
+; 1 when V's far pointer is not null (A, Z)
+proc __vt_altp
+    lda V+VALTP
+    ora V+VALTP+1
+    ora V+VALTP+2
+    rts
+endproc
+
+; The alternate screen on (A = 1: the main one kept) or off (0: put back)
+proc __vt_alt
+    tax
+    lda V+VMODE
+    and #M_ALT
+    beq @isoff
+    cpx #0
+    beq @off
+    rts
+@isoff:
+    cpx #0
+    bne @on
+    rts
+@on:
+    jsr __vt_save
+    lda #5
+    jsr __vt_malloc
+    jsr __vt_altp
+    bne @got
+    lda #4
+    jsr __vt_malloc
+    jsr __vt_altp
+    beq @blank
+@got:
+    jsr __vt_altsize
+    lda #0
+    tax
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_srcx
+    jsr __vt_apsp
+    jsr __vt_dstx
+    lda #0
+    jsr __vt_go
+    jsr __vt_altnext
+    ldx #CP
+    jsr __vt_srcx
+    jsr __vt_apsp
+    jsr __vt_dstx
+    lda #0
+    jsr __vt_go
+@blank:
+    lda V+VMODE
+    ora #M_ALT
+    sta V+VMODE
+    lda #0
+    ldx V+VH
+    jmp __vt_blankrows
+@off:
+    jsr __vt_altp
+    bne @back
+    lda #0
+    ldx V+VH
+    jsr __vt_blankrows
+    bra @done
+@back:
+    jsr __vt_altsize
+    lda #0
+    tax
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_dstx
+    jsr __vt_apsp
+    jsr __vt_srcx
+    lda #0
+    jsr __vt_go
+    jsr __vt_altnext
+    ldx #CP
+    jsr __vt_dstx
+    jsr __vt_apsp
+    jsr __vt_srcx
+    lda #0
+    jsr __vt_go
+    lda #<(V+VALTP)
+    sta $10
+    lda #>(V+VALTP)
+    sta $11
+    jsr _far_free
+    lda #0
+    sta V+VALTP
+    sta V+VALTP+1
+    sta V+VALTP+2
+@done:
+    lda V+VMODE
+    and #$FF-M_ALT
+    sta V+VMODE
+    jmp __vt_restore
+endproc
+
+; far_malloc(2 planes, bank A) into V's far pointer
+proc __vt_malloc
+    sta $14
+    lda #0
+    sta $15
+    lda #<(V+VALTP)
+    sta $10
+    lda #>(V+VALTP)
+    sta $11
+    jsr __vt_altsize
+    lda __vt_job+7
+    asl a
+    sta $12
+    lda __vt_job+8
+    rol a
+    sta $13
+    jmp _far_malloc
+endproc
+
+; ----------------------------------------------------------------------------
+; Answers
+; ----------------------------------------------------------------------------
+
+; Byte A added to the answer (when there is room)
+proc __vt_ans
+    ldx V+VRLEN
+    cpx #12
+    bcs @full
+    sta V+VREPLY,x
+    inc V+VRLEN
+@full:
+    rts
+endproc
+
+; "ESC [" added
+proc __vt_ansesc
+    lda #$1B
+    jsr __vt_ans
+    lda #$5B
+    jmp __vt_ans
+endproc
+
+; A in decimal added
+proc __vt_ansnum
+    ldx #$2F
+@h:
+    inx
+    sec
+    sbc #100
+    bcs @h
+    adc #100
+    cpx #$30
+    beq @tens
+    pha
+    txa
+    jsr __vt_ans
+    pla
+    ldy #1                  ; (the tens shown, 0 too)
+    bra @t0
+@tens:
+    ldy #0
+@t0:
+    ldx #$2F
+@t:
+    inx
+    sec
+    sbc #10
+    bcs @t
+    adc #10
+    cpy #0
+    bne @show
+    cpx #$30
+    beq @units
+@show:
+    pha
+    txa
+    jsr __vt_ans
+    pla
+@units:
+    ora #$30
+    jmp __vt_ans
+endproc
+
+; ----------------------------------------------------------------------------
+; Sequences
+; ----------------------------------------------------------------------------
+
+; X = 2 * parameter A (its offset in p[])
+; The parameter at X (2 * index) in __vt_t (16 bits)
+proc __vt_param
+    lda V+VP,x
+    sta __vt_t
+    lda V+VP+1,x
+    sta __vt_t+1
+    rts
+endproc
+
+proc __vt_sgr
+    ldy #0
+@next:
+    tya
+    asl a
+    tax
+    jsr __vt_param
+    lda __vt_t+1
+    bne @skip
+    lda __vt_t
+    bne @1
+    lda #DEF_FG             ; 0
+    sta V+VFG
+    lda #0
+    sta V+VAT
+    sta V+VREV
+    bra @skip
+@1:
+    cmp #1
+    bne @4
+    lda #$40
+    bra @set
+@4:
+    cmp #4
+    bne @5
+    lda #$80
+    bra @set
+@5:
+    cmp #5
+    beq @blink
+    cmp #6
+    bne @7
+@blink:
+    lda #$10
+@set:
+    ora V+VAT
+    sta V+VAT
+    bra @skip
+@7:
+    cmp #7
+    bne @22
+    lda #1
+    sta V+VREV
+    bra @skip
+@22:
+    cmp #22
+    bne @24
+    lda #$BF
+    bra @clr
+@24:
+    cmp #24
+    bne @25
+    lda #$7F
+    bra @clr
+@25:
+    cmp #25
+    bne @27
+    lda #$EF
+@clr:
+    and V+VAT
+    sta V+VAT
+    bra @skip
+@27:
+    cmp #27
+    bne @30
+    lda #0
+    sta V+VREV
+    bra @skip
+@30:
+    cmp #30
+    bcc @skip
+    cmp #38
+    bcs @38
+    sbc #29                 ; (C clear: 30 -> 0)
+    bra @fg
+@38:
+    beq @ext
+    cmp #39
+    bne @48
+    lda #DEF_FG
+    sta V+VFG
+    bra @skip
+@48:
+    cmp #48
+    beq @ext
+    cmp #90
+    bcc @skip
+    cmp #98
+    bcs @skip
+    sbc #81                 ; (C clear: 90 -> 8)
+@fg:
+    tax
+    lda __vt_ansi,x
+    sta V+VFG
+@skip:
+    iny
+    cpy V+VNP
+    beq @next
+    bcc @next
+    rts
+@ext:
+    ; 38;5;n (n < 16: the colour), 38;2;r;g;b; 48: the background, ignored
+    sta __vt_n
+    cpy V+VNP
+    bcs @skip
+    lda V+VP+2,x
+    cmp #5
+    beq @256
+    cmp #2
+    bne @skip
+    iny
+    iny
+    iny
+    iny
+    bra @skip
+@256:
+    iny
+    iny
+    cpy V+VNP
+    beq @n
+    bcs @skip
+@n:
+    lda __vt_n
+    cmp #38
+    bne @skip
+    lda V+VP+5,x
+    bne @skip
+    lda V+VP+4,x
+    cmp #16
+    bcs @skip
+    bra @fg
+endproc
+
+; CSI ? h / l: the modes (C set: on)
+proc __vt_modes
+    php
+    lda V+VP+1              ; 1049, 1047, 47: the alternate screen
+    cmp #4
+    bne @not104
+    lda V+VP
+    cmp #<1049
+    beq @alt
+    cmp #<1047
+    beq @alt
+    bra @modes
+@not104:
+    cmp #0
+    bne @modes
+    lda V+VP
+    cmp #47
+    bne @modes
+@alt:
+    plp
+    lda #0
+    rol a
+    jmp __vt_alt
+@modes:
+    ldy #0
+@next:
+    tya
+    asl a
+    tax
+    lda V+VP+1,x
+    bne @skip
+    lda V+VP,x
+    ldx #M_APPKEYS
+    cmp #1
+    beq @m
+    ldx #M_AUTOWRAP
+    cmp #7
+    beq @m
+    ldx #M_CURSOR
+    cmp #25
+    bne @skip
+@m:
+    stx __vt_n
+    plp
+    php
+    bcc @off
+    lda V+VMODE
+    ora __vt_n
+    sta V+VMODE
+    bra @skip
+@off:
+    lda __vt_n
+    eor #$FF
+    and V+VMODE
+    sta V+VMODE
+    lda __vt_n
+    cmp #M_AUTOWRAP
+    bne @skip
+    lda #0
+    sta V+VWRAP
+@skip:
+    iny
+    cpy V+VNP
+    beq @next
+    bcc @next
+    plp
+    rts
+endproc
+
+; A final byte of CSI
+proc __vt_csi
+    sta __vt_c
+    lda V+VPRIV
+    beq @plain
+    cmp #$3F
+    bne @done
+    lda __vt_c
+    cmp #$68                ; ? h
+    beq @mode
+    cmp #$6C                ; ? l
+    bne @done
+    clc
+    jmp __vt_modes
+@mode:
+    sec
+    jmp __vt_modes
+@done:
+    rts
+@plain:
+    ; a and b: 1 for 0, 255 at most
+    ldx #0
+    jsr @ab
+    sta __vt_a
+    ldx #2
+    jsr @ab
+    sta __vt_b
+    ldx #0
+@find:
+    lda __vt_csik,x
+    cmp __vt_c
+    beq @go
+    inx
+    cpx #__vt_csin
+    bcc @find
+    rts
+@go:
+    txa
+    asl a
+    tax
+    jmp (__vt_csiv,x)
+@ab:
+    lda V+VP+1,x
+    bne @255
+    lda V+VP,x
+    bne @ok
+    lda #1
+@ok:
+    rts
+@255:
+    lda #255
+    rts
+endproc
+
+proc __vt_cuu
+    lda V+VY
+    sec
+    sbc __vt_a
+    bcs @y
+    lda #0
+@y:
+    sta V+VY
+    bra __vt_nowrap
+endproc
+
+proc __vt_cud
+    lda V+VY
+    clc
+    adc __vt_a
+    bcc @ok
+    lda #255
+@ok:
+    jsr __vt_maxy
+    sta V+VY
+    bra __vt_nowrap
+endproc
+
+proc __vt_nowrap
+    lda #0
+    sta V+VWRAP
+    rts
+endproc
+
+proc __vt_cuf
+    lda V+VX
+    clc
+    adc __vt_a
+    bcc @ok
+    lda #255
+@ok:
+    jsr __vt_maxx
+    sta V+VX
+    bra __vt_nowrap
+endproc
+
+proc __vt_cub
+    lda V+VX
+    sec
+    sbc __vt_a
+    bcs @x
+    lda #0
+@x:
+    sta V+VX
+    bra __vt_nowrap
+endproc
+
+proc __vt_cnl
+    lda #0
+    sta V+VX
+    bra __vt_cud
+endproc
+
+proc __vt_cpl
+    lda #0
+    sta V+VX
+    bra __vt_cuu
+endproc
+
+proc __vt_cha
+    lda __vt_a
+    dec a
+    jsr __vt_maxx
+    sta V+VX
+    bra __vt_nowrap
+endproc
+
+proc __vt_vpa
+    lda __vt_a
+    dec a
+    jsr __vt_maxy
+    sta V+VY
+    bra __vt_nowrap
+endproc
+
+proc __vt_cup
+    lda __vt_b
+    dec a
+    jsr __vt_maxx
+    sta V+VX
+    bra __vt_vpa
+endproc
+
+; J: 0 below, 1 above, 2 / 3 all (the cursor stays)
+proc __vt_ed
+    lda V+VP+1
+    bne @all
+    lda V+VP
+    beq @below
+    cmp #1
+    bne @all
+    lda #0
+    ldx V+VY
+    jsr __vt_blankrows
+    jmp __vt_el1
+@below:
+    jsr __vt_el0
+    lda V+VY
+    inc a
+    ldx V+VH
+    jmp __vt_blankrows
+@all:
+    lda #0
+    ldx V+VH
+    jmp __vt_blankrows
+endproc
+
+; K: 0 to the end of the row, 1 to its start, 2 all of it
+proc __vt_el
+    lda V+VP+1
+    bne @all
+    lda V+VP
+    beq __vt_el0
+    cmp #1
+    beq __vt_el1
+@all:
+    lda V+VY
+    jmp __vt_blankrow
+endproc
+
+proc __vt_el0
+    lda V+VW
+    sec
+    sbc V+VX
+    sta __vt_n
+    lda V+VY
+    ldx V+VX
+    jmp __vt_blank
+endproc
+
+proc __vt_el1
+    ldx V+VX
+    inx
+    stx __vt_n
+    lda V+VY
+    ldx #0
+    jmp __vt_blank
+endproc
+
+; L / M: rows inserted / deleted at the cursor's (in the region)
+proc __vt_il
+    jsr __vt_inreg
+    bcs @done
+    jsr __vt_down
+    bra __vt_col0
+@done:
+    jmp __vt_nowrap
+endproc
+
+proc __vt_dl
+    jsr __vt_inreg
+    bcs @done
+    jsr __vt_up
+    bra __vt_col0
+@done:
+    jmp __vt_nowrap
+endproc
+
+proc __vt_col0
+    lda #0
+    sta V+VX
+    sta V+VWRAP
+    rts
+endproc
+
+; C clear when the cursor's row is in the region: __vt_top / bot / sn
+; set for rows from it to the region's bottom by a
+proc __vt_inreg
+    lda V+VY
+    cmp V+VTOP
+    bcc @out
+    lda V+VBOT
+    cmp V+VY
+    bcc @out
+    lda V+VY
+    sta __vt_top
+    lda V+VBOT
+    sta __vt_bot
+    lda __vt_a
+    sta __vt_sn
+    clc
+    rts
+@out:
+    sec
+    rts
+endproc
+
+proc __vt_su
+    lda __vt_a
+    jmp __vt_regup
+endproc
+
+proc __vt_sd
+    lda __vt_a
+    jmp __vt_regdown
+endproc
+
+; __vt_n = the cells from the cursor to the row's end; __vt_a at most that
+proc __vt_rest
+    lda V+VW
+    sec
+    sbc V+VX
+    sta __vt_n
+    cmp __vt_a
+    bcs @ok
+    sta __vt_a
+@ok:
+    rts
+endproc
+
+; @: characters inserted (the row's end pushed off)
+proc __vt_ich
+    jsr __vt_rest
+    lda __vt_n
+    sec
+    sbc __vt_a
+    beq @blank
+    sta __vt_n              ; the cells moved: through the buffer
+    lda #0
+    sta __vt_r              ; screen, then colour
+@plane:
+    lda V+VY
+    ldx V+VX
+    jsr __vt_cell
+    jsr @x
+    jsr __vt_srcx
+    jsr __vt_dstbuf
+    lda __vt_n
+    jsr __vt_copy
+    lda V+VX
+    clc
+    adc __vt_a
+    tax
+    lda V+VY
+    jsr __vt_cell
+    jsr @x
+    jsr __vt_dstx
+    jsr __vt_srcbuf
+    lda __vt_n
+    jsr __vt_copy
+    lda __vt_r
+    bne @blank
+    inc __vt_r
+    bra @plane
+@blank:
+    lda __vt_a
+    sta __vt_n
+    lda V+VY
+    ldx V+VX
+    jsr __vt_blank
+    jmp __vt_nowrap
+@x:
+    ldx #SP
+    lda __vt_r
+    beq @sp
+    ldx #CP
+@sp:
+    rts
+endproc
+
+; P: characters deleted (spaces at the row's end)
+proc __vt_dch
+    jsr __vt_rest
+    lda __vt_n
+    sec
+    sbc __vt_a
+    beq @blank
+    sta __vt_n
+    lda V+VX
+    clc
+    adc __vt_a
+    tax
+    lda V+VY
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_srcx
+    ldx #CP
+    jsr __vt_dstx           ; (the colour's source, kept)
+    lda __vt_job+12
+    pha
+    lda __vt_job+13
+    pha
+    lda __vt_job+14
+    pha
+    lda __vt_job+4
+    pha
+    lda V+VY
+    ldx V+VX
+    jsr __vt_cell
+    ldx #SP
+    jsr __vt_dstx
+    lda __vt_n
+    jsr __vt_copy
+    ldx #CP
+    jsr __vt_dstx
+    pla
+    sta __vt_job+2
+    pla
+    sta __vt_job+11
+    pla
+    sta __vt_job+10
+    pla
+    sta __vt_job+9
+    lda __vt_n
+    jsr __vt_copy
+@blank:
+    lda __vt_a
+    sta __vt_n
+    lda V+VW
+    sec
+    sbc __vt_a
+    tax
+    lda V+VY
+    jsr __vt_blank
+    jmp __vt_nowrap
+endproc
+
+; X: characters erased
+proc __vt_ech
+    jsr __vt_rest
+    lda __vt_a
+    sta __vt_n
+    lda V+VY
+    ldx V+VX
+    jmp __vt_blank
+endproc
+
+; b: the last character again
+proc __vt_rep
+    lda V+VLAST
+    beq @done
+@next:
+    lda V+VLAST
+    jsr __vt_put
+    dec __vt_a
+    bne @next
+@done:
+    rts
+endproc
+
+; r: the scroll region (the cursor home)
+proc __vt_stbm
+    lda V+VH
+    dec a
+    ldx V+VNP
+    beq @bot
+    ldx V+VP+3
+    bne @bot
+    lda V+VP+2
+    beq @last
+    dec a
+    jsr __vt_maxy
+    bra @bot
+@last:
+    lda V+VH
+    dec a
+@bot:
+    sta __vt_n
+    lda __vt_a
+    dec a
+    jsr __vt_maxy
+    cmp __vt_n
+    bcs @done
+    sta V+VTOP
+    lda __vt_n
+    sta V+VBOT
+    lda #0
+    sta V+VX
+    sta V+VY
+    sta V+VWRAP
+@done:
+    rts
+endproc
+
+; n: 5 the status, 6 the cursor's position
+proc __vt_dsr
+    lda V+VP+1
+    bne @done
+    lda V+VP
+    cmp #5
+    bne @6
+    jsr __vt_ansesc
+    lda #$30
+    jsr __vt_ans
+    lda #$6E
+    jmp __vt_ans
+@6:
+    cmp #6
+    bne @done
+    jsr __vt_ansesc
+    lda V+VY
+    inc a
+    jsr __vt_ansnum
+    lda #$3B
+    jsr __vt_ans
+    lda V+VX
+    inc a
+    jsr __vt_ansnum
+    lda #$52
+    jmp __vt_ans
+@done:
+    rts
+endproc
+
+; c: a VT100 with advanced video (ESC [ ? 1 ; 2 c)
+proc __vt_da
+    lda V+VP
+    ora V+VP+1
+    bne @done
+    jsr __vt_ansesc
+    ldx #0
+@next:
+    lda @id,x
+    phx
+    jsr __vt_ans
+    plx
+    inx
+    cpx #5
+    bcc @next
+@done:
+    rts
+@id:
+    .byte $3F, $31, $3B, $32, $63
+endproc
+
+; An ESC sequence's byte A
+proc __vt_esc
+    ldx #S_TEXT
+    stx V+VST
+    cmp #$5B                ; [
+    bne @str
+    ldx #VP+15-VNP          ; np, priv, p[] cleared
+    lda #0
+@clr:
+    sta V+VNP,x
+    dex
+    bpl @clr
+    lda #S_CSI
+    bra @state
+@str:
+    cmp #$5D                ; ] OSC, P DCS, X SOS, ^ PM, _ APC: to ST / BEL
+    beq @s
+    cmp #$50
+    beq @s
+    cmp #$58
+    beq @s
+    cmp #$5E
+    beq @s
+    cmp #$5F
+    bne @g
+@s:
+    lda #S_STR
+    bra @state
+@g:
+    cmp #$28                ; ( G0's set
+    bne @g1
+    lda #S_G0
+    bra @state
+@g1:
+    cmp #$29                ; ) G1's
+    bne @skip
+    lda #S_G1
+    bra @state
+@skip:
+    cmp #$2A                ; * + # % and a byte
+    beq @k
+    cmp #$2B
+    beq @k
+    cmp #$23
+    beq @k
+    cmp #$25
+    bne @7
+@k:
+    lda #S_SKIP
+@state:
+    sta V+VST
+    rts
+@7:
+    cmp #$37
+    bne @8
+    jmp __vt_save
+@8:
+    cmp #$38
+    bne @d
+    jmp __vt_restore
+@d:
+    cmp #$44                ; D: index
+    bne @e
+    jsr __vt_nowrap
+    jmp __vt_lf
+@e:
+    cmp #$45                ; E: next line
+    bne @m
+    jsr __vt_col0
+    jmp __vt_lf
+@m:
+    cmp #$4D                ; M: reverse index
+    bne @c
+    jsr __vt_nowrap
+    jmp __vt_ri
+@c:
+    cmp #$63                ; c: reset
+    bne @done
+    lda #0
+    jsr __vt_alt
+    jmp __vt_reset
+@done:
+    rts
+endproc
+
+; A byte the other end sent
+proc __vt_byte
+    sta __vt_c
+    cmp #$18                ; CAN, SUB: the sequence ends
+    beq @text
+    cmp #$1A
+    beq @text
+    cmp #$1B
+    bne @state
+    lda V+VST
+    cmp #S_STR
+    beq @state
+    lda #S_ESC
+    sta V+VST
+    rts
+@text:
+    lda #S_TEXT
+    sta V+VST
+    rts
+@state:
+    lda __vt_c
+    ldx V+VST
+    beq @plain
+    cpx #S_ESC
+    bne @csi
+    jmp __vt_esc
+@csi:
+    cpx #S_CSI
+    bne @str
+    jmp __vt_csibyte
+@str:
+    cpx #S_STR
+    bne @stresc
+    cmp #$07                ; BEL ends it
+    beq @text
+    cmp #$1B
+    bne @done
+    lda #S_STRESC
+    sta V+VST
+@done:
+    rts
+@stresc:
+    cpx #S_STRESC           ; ESC \ ends it
+    bne @skip
+    ldx #S_STR
+    cmp #$5C
+    bne @set
+    ldx #S_TEXT
+@set:
+    stx V+VST
+    rts
+@skip:
+    cpx #S_SKIP
+    beq @text
+    ; G0 / G1: '0' line drawing, else ASCII
+    ldy #1
+    cpx #S_G0
+    beq @gs
+    ldy #2
+@gs:
+    sty __vt_n
+    ldx #S_TEXT
+    stx V+VST
+    cmp #$30
+    beq @gon
+    lda __vt_n
+    eor #$FF
+    and V+VCS
+    sta V+VCS
+    rts
+@gon:
+    lda __vt_n
+    ora V+VCS
+    sta V+VCS
+    rts
+@plain:
+    jmp __vt_ctl
+endproc
+
+; A byte within CSI
+proc __vt_csibyte
+    cmp #$30
+    bcc @notdig
+    cmp #$3A
+    bcs @notdig
+    ; p[np] = p[np] * 10 + the digit, 9999 at most
+    sbc #$2F                ; (C clear: '0' -> 0)
+    sta __vt_n
+    lda V+VNP
+    asl a
+    tax
+    lda V+VP+1,x
+    cmp #>1000
+    bcc @mul
+    bne @max
+    lda V+VP,x
+    cmp #<1000
+    bcc @mul
+@max:
+    lda #<9999
+    sta V+VP,x
+    lda #>9999
+    sta V+VP+1,x
+    rts
+@mul:
+    lda V+VP,x
+    asl a
+    sta __vt_t
+    lda V+VP+1,x
+    rol a
+    sta __vt_t+1            ; * 2
+    lda __vt_t
+    asl a
+    sta V+VP,x
+    lda __vt_t+1
+    rol a
+    sta V+VP+1,x            ; * 4
+    asl V+VP,x
+    rol V+VP+1,x            ; * 8
+    clc
+    lda V+VP,x
+    adc __vt_t
+    sta V+VP,x
+    lda V+VP+1,x
+    adc __vt_t+1
+    sta V+VP+1,x            ; * 10
+    clc
+    lda V+VP,x
+    adc __vt_n
+    sta V+VP,x
+    bcc @done
+    inc V+VP+1,x
+@done:
+    rts
+@notdig:
+    cmp #$3B                ; ; :
+    beq @semi
+    cmp #$3A
+    beq @semi
+    cmp #$40
+    bcs @final
+    cmp #$20
+    bcc @ctl
+    sta V+VPRIV             ; < = > ? and intermediates
+    rts
+@semi:
+    lda V+VNP
+    cmp #7
+    bcs @done
+    inc V+VNP
+    rts
+@final:
+    cmp #$7F
+    bcs @done
+    ldx #S_TEXT
+    stx V+VST
+    jmp __vt_csi
+@ctl:
+    jmp __vt_ctl
+endproc
+
+; A character or a control (A, __vt_c) outside a sequence
+proc __vt_ctl
+    cmp #$20
+    bcc @ctl
+    cmp #$7F
+    bcc @put
+    cmp #$C0
+    bcc @done
+    lda #$3F                ; UTF-8: a character beyond ASCII
+@put:
+    jmp __vt_put
+@ctl:
+    cmp #$0D                ; CR
+    bne @lf
+    jmp __vt_col0
+@lf:
+    cmp #$0A                ; LF, VT, FF
+    bcc @bs
+    cmp #$0D
+    bcs @so
+    jsr __vt_nowrap
+    jmp __vt_lf
+@bs:
+    cmp #$08
+    bne @tab
+    lda V+VX
+    beq @bs0
+    dec V+VX
+@bs0:
+    jmp __vt_nowrap
+@tab:
+    cmp #$09
+    bne @done
+    lda V+VX
+    ora #7
+    inc a
+    bne @t
+    lda #255
+@t:
+    jsr __vt_maxx
+    sta V+VX
+    rts
+@so:
+    cmp #$0E                ; SO: G1
+    bne @si
+    lda #4
+    tsb V+VCS
+    rts
+@si:
+    cmp #$0F                ; SI: G0
+    bne @done
+    lda #4
+    trb V+VCS
+@done:
+    rts
+endproc
+
+; V set up for the screen the VIC-IV shows, cleared
+proc __vt_reset
+    ldx #VSIZE-1
+    lda #0
+@clr:
+    sta V,x
+    dex
+    bpl @clr
+    lda $D05E
+    bne @w
+    lda #40
+@w:
+    sta V+VW
+    lda $D07B
+    sta V+VBOT
+    inc a
+    sta V+VH
+    lda #DEF_FG
+    sta V+VFG
+    lda #M_CURSOR|M_AUTOWRAP
+    sta V+VMODE
+    lda $D058
+    sta V+VSTRIDE
+    lda $D059
+    sta V+VSTRIDE+1
+    lda $D060
+    sta V+VSCR
+    lda $D061
+    sta V+VSCR+1
+    lda $D062
+    sta V+VSCR+2
+    lda $D063
+    and #$0F
+    sta V+VSCR+3
+    lda $D064
+    sta V+VCOL
+    lda $D065
+    sta V+VCOL+1
+    lda #$F8
+    sta V+VCOL+2
+    lda #$0F
+    sta V+VCOL+3
+    jsr __vt_save
+    lda #$08                ; the lower-case character set
+    tsb $D069
+    lda #$20                ; the VIC-III attributes
+    tsb $D031
+    lda #0
+    sta $D021
+    ldx V+VH
+    jmp __vt_blankrows
+endproc
+
+; ----------------------------------------------------------------------------
+; The C functions
+; ----------------------------------------------------------------------------
+
+; V from / to the caller's vt_t (__vt_ptr)
+proc __vt_in
+    lda __vt_ptr
+    sta SP
+    lda __vt_ptr+1
+    sta SP+1
+    ldy #VSIZE-1
+@next:
+    lda (SP),y
+    sta V,y
+    dey
+    bpl @next
+    rts
+endproc
+
+proc __vt_out
+    lda __vt_ptr
+    sta SP
+    lda __vt_ptr+1
+    sta SP+1
+    ldy #VSIZE-1
+@next:
+    lda V,y
+    sta (SP),y
+    dey
+    bpl @next
+    rts
+endproc
+
+; void vt_screen(unsigned long addr): the text screen the VIC-IV shows at
+; addr (28 bits; $D060-$D063), e.g. far memory, so that bank 0's $0800 is
+; free (<ssh.h> SSH_LOW_RAM); vt_init after it. Colour RAM stays.
+proc _vt_screen
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda $10
+    sta $D060
+    lda $11
+    sta $D061
+    lda $12
+    sta $D062
+    lda $D063
+    and #$F0
+    sta $D063
+    lda $13
+    and #$0F
+    tsb $D063
+    rts
+    .func_flags zp_call
+endproc
+
+; void vt_init(vt_t *t)
+proc _vt_init
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __vt_ptr
+    lda $11
+    sta __vt_ptr+1
+    jsr __vt_reset
+    jsr __vt_show
+    jmp __vt_out
+    .func_flags zp_call
+endproc
+
+; void vt_putc(vt_t *t, unsigned char c)
+proc _vt_putc
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $12
+    sta __vt_one
+    lda #<__vt_one
+    sta $12
+    lda #>__vt_one
+    sta $13
+    lda #1
+    sta $14
+    lda #0
+    sta $15
+    jmp _vt_write
+    .func_flags zp_call
+endproc
+
+; void vt_write(vt_t *t, const unsigned char *s, unsigned int n)
+proc _vt_write
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta __vt_ptr
+    lda $11
+    sta __vt_ptr+1
+    lda $12
+    sta __vt_src
+    lda $13
+    sta __vt_src+1
+    lda $14
+    sta __vt_len
+    lda $15
+    sta __vt_len+1
+    jsr __vt_in
+    jsr __vt_hide
+@next:
+    lda __vt_len
+    ora __vt_len+1
+    beq @done
+    lda __vt_len
+    bne @dec
+    dec __vt_len+1
+@dec:
+    dec __vt_len
+    lda __vt_src
+    sta SP
+    lda __vt_src+1
+    sta SP+1
+    ldy #0
+    lda (SP),y
+    inc __vt_src
+    bne @byte
+    inc __vt_src+1
+@byte:
+    jsr __vt_byte
+    bra @next
+@done:
+    jsr __vt_show
+    jmp __vt_out
+    .func_flags zp_call
+endproc
+
+; unsigned char vt_reply(vt_t *t, unsigned char *out)
+proc _vt_reply
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #VRLEN
+    lda ($10),y
+    sta __vt_n
+    lda #0
+    sta ($10),y
+    ldx #0
+@next:
+    cpx __vt_n
+    bcs @done
+    txa
+    clc
+    adc #VREPLY
+    tay
+    lda ($10),y
+    phx
+    ply
+    sta ($12),y
+    inx
+    bra @next
+@done:
+    lda __vt_n
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+; unsigned char vt_key(const vt_t *t, unsigned char key, unsigned char *out)
+proc _vt_key
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+    lda $12
+    cmp #$41                ; a: $41 in cc45
+    bcc @other
+    cmp #$5B
+    bcs @shift
+    adc #$20
+    bra @one
+@shift:
+    cmp #$C1                ; A: $C1
+    bcc @other
+    cmp #$DB
+    bcs @other
+    sbc #$7F                ; (C clear after bcs: - $80)
+    bra @one
+@other:
+    ldx #$0D
+    cmp #$0D                ; RETURN
+    beq @x
+    ldx #$7F
+    cmp #$14                ; DEL
+    beq @x
+    ldx #$41
+    cmp #$91                ; up
+    beq @csi
+    inx
+    cmp #$11                ; down
+    beq @csi
+    inx
+    cmp #$1D                ; right
+    beq @csi
+    inx
+    cmp #$9D                ; left
+    beq @csi
+    ldx #$48
+    cmp #$13                ; HOME
+    beq @csi
+    cmp #$F1                ; F1-F4: ESC O P-S
+    bcc @ascii
+    cmp #$F5
+    bcs @none
+    sbc #$A0                ; (C clear: $F1 -> $50)
+    tax
+    lda #$4F
+    bra @esc
+@ascii:
+    cmp #0
+    beq @none
+    cmp #$80
+    bcs @none
+@one:
+    sta ($14),y
+    lda #1
+    ldx #0
+    rts
+@x:
+    txa
+    bra @one
+@csi:
+    phx
+    ldy #VMODE
+    lda ($10),y
+    plx
+    and #M_APPKEYS
+    beq @ansi
+    lda #$4F
+    bra @esc
+@ansi:
+    lda #$5B
+@esc:
+    ldy #1
+    sta ($14),y
+    iny
+    txa
+    sta ($14),y
+    lda #$1B
+    ldy #0
+    sta ($14),y
+    lda #3
+    ldx #0
+    rts
+@none:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc

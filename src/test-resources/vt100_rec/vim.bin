@@ -1,0 +1,52 @@
+[?1049h[22;0;0t[>4;2m[?1h=[?2004h[?1004h[1;25r[?12h[?12l[22;2t[22;1t[27m[23m[29m[m[H[2J[?25l[25;1HE325: ATTENTION
+Found a swap file by the name "/tmp/.m.txt.swp"
+[10Cowned by: root   dated: Fri Dec 04 15:12:09 2026
+[9Cfile name: /tmp/m.txt
+[10Cmodified: YES
+[9Cuser name: root   host name: 7a52d1227148
+[8Cprocess ID: 119 (STILL RUNNING)
+While opening file "/tmp/m.txt"
+[13Cdated: Fri Dec 04 15:13:52 2026
+      NEWER than swap file!
+
+(1) Another program may be editing the same file.  If this is the case,
+    be careful not to end up with two different instances of the same
+    file when making changes.  Quit, or continue with caution.
+(2) An edit session for this file crashed.
+    If this is the case, use ":recover" or "vim -r /tmp/m.txt"
+    to recover the changes (see ":help recovery").
+    If you did this already, delete the swap file "/tmp/.m.txt.swp"
+    to avoid this message.
+
+Swap file "/tmp/.m.txt.swp" already exists!
+[O]pen Read-Only, (E)dit anyway, (R)ecover, (Q)uit, (A)bort:[?25h[25;1H[K[?25l[25;1H"/tmp/m.txt" [readonly] 200L, 2492B[2;1H½[6n[2;1H  [3;1HPzz\[0%m[6n[3;1H           [1;1H[>c]10;?]11;?[1;1Hvim line 1
+vim line 2[2;11H[K[3;1Hvim line 3[3;11H[K[4;1Hvim line 4[4;11H[K[5;1Hvim line 5[5;11H[K[6;1Hvim line 6[6;11H[K[7;1Hvim line 7[7;11H[K[8;1Hvim line 8[8;11H[K[9;1Hvim line 9[9;11H[K[10;1Hvim line 10[10;12H[K[11;1Hvim line 11[11;12H[K[12;1Hvim line 12[12;14H[K[13;1Hvim line 13[13;13H[K[14;1Hvim line 14
+vim line 15[15;13H[K[16;1Hvim line 16[16;12H[K[17;1Hvim line 17[17;12H[K[18;1Hvim line 18[18;13H[K[19;1Hvim line 19[19;13H[K[20;1Hvim line 20[20;12H[K[21;1Hvim line 21[21;12H[K[22;1Hvim line 22[22;12H[K[23;1Hvim line 23
+vim line 24[24;12H[K[25;63H1,1[11CTop[?25h[1;1H[?4m[?12$p[?25l[1;24r[24;1H
+[1;25r[24;1Hvim line 25[25;1H[K[25;63H2,1[12C0%[?25h[1;1H[?25l[1;24r[24;1H
+[1;25r[24;1Hvim line 26[25;63H[K[25;63H3,1[12C1%[?25h[1;1H[?25l[25;53H^E[1;1H[25;53H  [1;1H[1;24r[24;1H
+[1;25r[24;1Hvim line 27[25;63H[K[25;63H4,1[12C1%[?25h[1;1H[?25l[25;53H^Y[1;1H[25;53H  [2;1H[1;24r[1;1H[L[1;25r[1;1Hvim line 3[25;63H[K[25;63H4,1[12C1%[?25h[2;1H[?25l[25;53H3J[2;1H[25;1H[31mW10: Warning: Changing a readonly file[m[25;53H[K[2;22H[2;24r[2;1H[2M[1;25r[2;10H4 vim line 5 vim line 6[23;1Hvim line 27
+vim line 28[25;1H[K[25;63H4,22[11C1%[?25h[2;22H[?25l[25;63H[K[25;1H:set number[1;1H[33m  3 [mvim line 3
+[33m  4 [mvim line 4 vim line 5 vim line 6
+[33m  5 [mvim line 7
+[33m  6 [mvim line 8
+[33m  7 [mvim line 9
+[33m  8 [mvim line 10
+[33m  9 [mvim line 11
+[33m 10 [mvim line 12
+[33m 11 [mvim line 13
+[33m 12 [mvim line 14
+[33m 13 [mvim line 15
+[33m 14 [mvim line 16
+[33m 15 [mvim line 17
+[33m 16 [mvim line 18
+[33m 17 [mvim line 19
+[33m 18 [mvim line 20
+[33m 19 [mvim line 21
+[33m 20 [mvim line 22
+[33m 21 [mvim line 23
+[33m 22 [mvim line 24
+[33m 23 [mvim line 25
+[33m 24 [mvim line 26
+[33m 25 [mvim line 27
+[33m 26 [mvim line 28[25;63H4,22[11C1%[?25h[2;26H

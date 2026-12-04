@@ -11,6 +11,9 @@
 
 #include <stdarg.h>
 
+/* __vformat's float conversions (stdlib_asm/vformat_float.s45) */
+__asm__(".extern ___vf_float_linked");
+
 /* Referenced by cc45 (see above) */
 void printf_float(void) {}
 

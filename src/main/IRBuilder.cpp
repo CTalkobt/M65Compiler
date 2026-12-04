@@ -9003,7 +9003,9 @@ static const std::map<std::string, size_t>& printfLikeFunctions() {
 
 // The printf formatter links its integer conversions only when a format
 // string needs them (lib/stdlib/fmtconv.h): __fmt_int_linked for an int or
-// char argument, __fmt_long_linked for a long one. A call with a literal
+// char argument, __fmt_long_linked for a long one; its %n (storing the
+// count) and the '#' flag's integer prefixes likewise, __fmt_n_linked and
+// __fmt_alt_linked (stdlib_asm/vformat_n.s45, vformat_alt.s45). A call with a literal
 // format needs what the literal's conversions use; a printf-like function
 // passing its own format parameter on needs nothing (its callers' formats
 // count); any other format -- and a printf-like function used as a value
@@ -9012,6 +9014,8 @@ void IRBuilder::needAllFormats() {
     auto& refs = currentFunc_ ? currentFunc_->asmRefs : module_.asmRefs;
     refs.erase("___fmt_int_linked");   // the 32-bit digits serve int arguments too
     refs.insert("___fmt_long_linked");
+    refs.insert("___fmt_n_linked");
+    refs.insert("___fmt_alt_linked");
 }
 
 void IRBuilder::noteFormatNeeds(FunctionCall& call) {
@@ -9027,7 +9031,10 @@ void IRBuilder::noteFormatNeeds(FunctionCall& call) {
         for (size_t i = 0; i < f.size(); i++) {
             if (f[i] != '%') continue;
             i++;
-            while (i < f.size() && std::strchr("-+ #0", f[i])) i++;
+            while (i < f.size() && std::strchr("-+ #0", f[i])) {
+                if (f[i] == '#') refs.insert("___fmt_alt_linked");
+                i++;
+            }
             while (i < f.size() && (std::isdigit((unsigned char)f[i]) || f[i] == '*')) i++;
             if (i < f.size() && f[i] == '.') { i++; while (i < f.size() && (std::isdigit((unsigned char)f[i]) || f[i] == '*')) i++; }
             bool isLong = false;
@@ -9036,6 +9043,7 @@ void IRBuilder::noteFormatNeeds(FunctionCall& call) {
             char c = f[i];
             if (std::strchr("diuxXob", c)) refs.insert(isLong ? "___fmt_long_linked" : "___fmt_int_linked");
             else if (c == 'p') refs.insert("___fmt_int_linked");
+            else if (c == 'n') refs.insert("___fmt_n_linked");
         }
         // the 32-bit digits also serve int arguments: one hook is enough
         if (refs.count("___fmt_long_linked")) refs.erase("___fmt_int_linked");

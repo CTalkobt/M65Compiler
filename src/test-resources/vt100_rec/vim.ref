@@ -1,0 +1,25 @@
+[33m  3 [39mvim line 3      
+[33m  4 [39mvim line 4 vim line 5 vim line 6                                            
+[33m  5 [39mvim line 7                          
+[33m  6 [39mvim line 8                          
+[33m  7 [39mvim line 9                                                                  
+[33m  8 [39mvim line 10                         
+[33m  9 [39mvim line 11                         
+[33m 10 [39mvim line 12                                                                 
+[33m 11 [39mvim line 13                         
+[33m 12 [39mvim line 14     
+[33m 13 [39mvim line 15                                                                 
+[33m 14 [39mvim line 16                                                                 
+[33m 15 [39mvim line 17                                                                 
+[33m 16 [39mvim line 18                                                                 
+[33m 17 [39mvim line 19                                                                 
+[33m 18 [39mvim line 20                                                                 
+[33m 19 [39mvim line 21                                                                 
+[33m 20 [39mvim line 22                         
+[33m 21 [39mvim line 23     
+[33m 22 [39mvim line 24                                                                 
+[33m 23 [39mvim line 25     
+[33m 24 [39mvim line 26     
+[33m 25 [39mvim line 27     
+[33m 26 [39mvim line 28     
+:set number                                                   4,22           1% 

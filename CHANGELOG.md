@@ -12,20 +12,70 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **Fixed: the dead base-page store pass** (`pruneDeadPoolStores`) read the comma in `bbs` / `bbr`'s `$30, label` as indexed addressing and gave up on the whole function. It also counted them as reading 8 bytes. `bbs`, `bbr`, `smb` and `rmb` now read one byte, so functions that test `__zp __bit` variables keep their dead-store removal.
 - **Size:** the C library's code is 514 bytes smaller (153686 → 153172; 39 files smaller, 4 larger by 2-4 bytes).
 
+### Library: an SSH session and its terminal in one program (`SSH_LOW_RAM`, `vt_screen`)
+
+- **`SSH_LOW_RAM;`** (`<ssh.h>`, at file scope like `NET_FRAME_SIZE`): the SSH client's work areas go below the
+  program instead of in its BSS, 3.7 KB: the client's (1201 bytes) at `$0400`, X25519's (867) at `$08C0`,
+  Ed25519's (752) at `$0C40`, SHA-512's (451) at `$1170`, SHA-256's (439) at `$1340`; the base page at `$1C00`.
+  These are BASIC 65's run-time stack, the text screen and BASIC's variables, so such a program moves the screen,
+  does not print through the KERNAL and does not return to BASIC. Without the macro nothing changes: each module's
+  area is a BSS member of its own (`fe25519_ram.s45`, `ed25519_ram.s45`, `sha512_core_ram.s45`, `sha_core_ram.s45`,
+  `ssh_core_ram.s45`), and the modules address it from one base symbol (an `.assert` in each keeps its size and
+  the macro's layout in step).
+- **`vt_screen(addr)`** (`<vt100.h>`): the screen the VIC-IV shows at a 28-bit address, for example 2 KB
+  `far_malloc`'d in bank 5, so that `$0800` is free.
+- **`src/test/hw/sshterm_hw.c`:** SSH, `NET_FRAME_SIZE(590)`, the terminal and the 8-bit stack in one program in
+  bank 0 (it ends at `$BF99`), checked on a MEGA65 against OpenSSH: `stty size` before and after `ssh_window`,
+  `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard.
+- **`test_ssh_xemu.c -DLOW`:** the client's whole test with the areas low (filled with `$FF` first), both calling
+  conventions.
+
+### Library: `printf`: floats, `%n` and `#` linked only when used (186 bytes less)
+
+- **Split out of `__vformat`:** the float conversions (`stdlib_asm/vformat_float.s45`), `%n` (`vformat_n.s45`) and the `#` flag's integer prefixes (`vformat_alt.s45`). Each is now a hook with a weak stub, like the digit hooks.
+- **How they're linked:** the float printf and sprintf link the float part. cc45's format-string scan links `%n` and `#` when a literal format uses them, and both for a format that isn't a literal.
+- **Size:** a `printf` program without them is 186 bytes smaller (2501 → 2315 bytes).
+- **Tutorials:** `doc/guide`'s program sizes and the heap example's addresses updated.
+
+### <net.h>: TCP out-of-order data, keep-alive, simultaneous open, TIME_WAIT 30 s (#885)
+
+- **`NET_TCP_FULL;`** (opt-in, `stdlib_asm/net_tcp_full.s45`, about 530 bytes; left out by default so programs tight
+  on bank 0 such as `wget` still fit) links two extras:
+  - **Out of order:** a segment ahead of the next byte expected is kept in the receive ring where it belongs (one
+    range per socket, widened by segments that join it); once the gap is filled the ring moves past it, no copy.
+    Without it, it is dropped and sent again by the peer.
+  - **Simultaneous open** (RFC 9293 3.5): a SYN while in SYN_SENT goes to SYN_RCVD; their SYN-ACK or ACK establishes
+    it.
+- **Keep-alive:** `setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on)` (new, `stdlib_asm/net_sockopt.s45`;
+  `ENOPROTOOPT` in `<errno.h>`): a connection silent for 60 s is probed every 10 s and dropped after 5 unanswered
+  (`ETIMEDOUT`); a listener's connections inherit it. Its code is linked only with `setsockopt` (weak hooks).
+- **TIME_WAIT** is 30 s (was 2 s); a listener's SYN, like `socket`, takes back a closed connection's slot in TIME_WAIT
+  when none is free.
+- **No window scaling:** rings are at most 16 KB, so a window never needs more than 16 bits (documented).
+- The socket table has 8 more rows (69 bytes a socket). Tests: `test_tcp_xemu.c` [12]-[15], `test_tcp_listen_xemu.c`
+  [8], the new `test_tcp_ka_xemu.c`; `src/test/hw/tcp885_hw.c` (`run_tcp885_hw.sh`) with `net_hw_peer.py`'s UDP `D5 07` / `D5 08` and port 4572.
+
 ### Library: `<vt100.h>`, a VT100 / xterm terminal on the text screen (#913)
 
-- **`vt_init`, `vt_write`, `vt_putc`, `vt_key`:** shows what a remote shell sends, for example from an `<ssh.h>`
-  session's `ssh_recv`, on conio's screen, and turns keys into the bytes a terminal sends (`lib/stdlib/vt100.c`).
+- **`vt_init`, `vt_write`, `vt_putc`, `vt_key`, `vt_reply`:** shows what a remote shell sends, for example from an
+  `<ssh.h>` session's `ssh_recv`, on the screen the VIC-IV shows, and turns keys into the bytes a terminal sends
+  (`lib/stdlib_asm/vt100.s45`, assembly: 3.8 KB of code, 170 bytes of BSS; conio is not linked).
 - **Understood:** ASCII as the nearest PETSCII on the lower-case set; CR, LF, BS and TAB; cursor movement and
-  addressing; save and restore; erase in line and erase in display; deferred wrapping in the last column, and
-  scrolling at the bottom. Attributes: bold, underline and blink through the VIC-III's attributes, reverse, and
-  the 16 foreground colours.
-- **Read and ignored:** OSC strings, private sequences and background colours. Scroll regions, insert and delete,
-  the alternate screen and line drawing are left for later.
+  addressing; save and restore; erase in line and erase in display; deferred wrapping in the last column (mode 7
+  turns it off); scroll regions (CSI `r`), scrolling up and down (`S`, `T`, `ESC D` / `M`); inserting and
+  deleting rows and characters (`L`, `M`, `@`, `P`, `X`); repeating the last character (`b`); DEC line drawing
+  (`ESC ( 0`, SO / SI); a shown cursor (mode 25); the alternate screen (modes 1049, 1047, 47: the main one kept
+  in far memory); application cursor keys (mode 1). Answers to the status and position reports (`CSI 5n`, `6n`)
+  and to device attributes (`CSI c`) for the program to send back, `vt_reply`. Attributes: bold, underline and
+  blink through the VIC-III's attributes, reverse, and the 16 foreground colours.
+- **Read and ignored:** OSC / DCS strings, other private sequences and background colours.
+- **`ssh_window(&c, cols, rows)`** (`<ssh.h>`): the `window-change` request, for a terminal whose size changes.
 - **`textcolor`:** keeps bits 4-7, the VIC-III's attributes (blink, reverse, bold, underline), instead of masking
   them off.
-- **`test_vt100_xemu.c`:** checks the screen and colour RAM after each kind of sequence, in both calling
-  conventions.
+- **Tests:** `test_vt100_xemu.c` checks the screen and colour RAM after each kind of sequence;
+  `test_vt100_rec_xemu.c` plays what `ls --color`, vi, vim, nano and less sent in an 80x25 tmux pane (recorded by
+  `src/test/gen_vt100_test.py` in the OpenSSH test container) and compares the screen with tmux's, cell by cell;
+  both in both calling conventions. `src/test/hw/sshwin_hw.c` checks `ssh_window` against OpenSSH on a MEGA65.
 
 ### cc45: a call with too few arguments reports the count, not a parameter undeclared (#922)
 

@@ -459,17 +459,19 @@ xemu_case "FAIL: test_mouse_xemu.c -fno-zpcall (compilation/linking failed)" "sr
 echo "Testing test_net_xemu.c (<net.h> on a simulated network; #855; net_sntp #879; ICMP errors #881; DHCP host name, release, DNS cache #884)..."
 xemu_case "FAIL: test_net_xemu.c (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_xemu.prg" -- "test_net" "build/test/test_net_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
 xemu_case "FAIL: test_net_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_stack_xemu.prg" "-fno-zpcall" -- "test_net_stack" "build/test/test_net_stack_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
-echo "Testing test_tcp_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855)..."
-xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
-xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
-xemu_case "FAIL: test_tcp_listen_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_xemu.prg" -- "test_tcp_listen" "build/test/test_tcp_listen_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
-xemu_case "FAIL: test_tcp_listen_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_listen_stack" "build/test/test_tcp_listen_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+echo "Testing test_tcp_xemu.c / test_tcp_ka_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855; #885)..."
+xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
+xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
+xemu_case "FAIL: test_tcp_ka_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_ka_xemu.c" "build/test/test_tcp_ka_xemu.prg" -- "test_tcp_ka" "build/test/test_tcp_ka_xemu.prg" "C0C0" 5 "01 02 03 04 AA"
+xemu_case "FAIL: test_tcp_ka_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_ka_xemu.c" "build/test/test_tcp_ka_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_ka_stack" "build/test/test_tcp_ka_stack_xemu.prg" "C0C0" 5 "01 02 03 04 AA"
+xemu_case "FAIL: test_tcp_listen_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_xemu.prg" -- "test_tcp_listen" "build/test/test_tcp_listen_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+xemu_case "FAIL: test_tcp_listen_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_listen_stack" "build/test/test_tcp_listen_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
 # NET_SOCKETS (#883): the same tests with the socket table and rings of other sizes
 echo "Testing <net.h>'s NET_SOCKETS: 12 sockets of 1024, 6 of 4096, 2 of 512 (#883)..."
 xemu_case "FAIL: test_net_xemu.c NET_SOCKETS(12, 1024) (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net12_xemu.prg" "-DTEST_NSK=12 -DTEST_NBUF=1024" -- "test_net12" "build/test/test_net12_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
 xemu_case "FAIL: test_net_xemu.c NET_SOCKETS(12, 1024) -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net12_stack_xemu.prg" "-fno-zpcall -DTEST_NSK=12 -DTEST_NBUF=1024" -- "test_net12_stack" "build/test/test_net12_stack_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
-xemu_case "FAIL: test_tcp_xemu.c NET_SOCKETS(6, 4096) (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp6_xemu.prg" "-DTEST_NSK=6 -DTEST_NBUF=4096" -- "test_tcp6" "build/test/test_tcp6_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
-xemu_case "FAIL: test_tcp_listen_xemu.c NET_SOCKETS(2, 512) -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen2_stack_xemu.prg" "-fno-zpcall -DTEST_NSK=2 -DTEST_NBUF=512" -- "test_tcp_listen2_stack" "build/test/test_tcp_listen2_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+xemu_case "FAIL: test_tcp_xemu.c NET_SOCKETS(6, 4096) (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp6_xemu.prg" "-DTEST_NSK=6 -DTEST_NBUF=4096" -- "test_tcp6" "build/test/test_tcp6_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
+xemu_case "FAIL: test_tcp_listen_xemu.c NET_SOCKETS(2, 512) -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen2_stack_xemu.prg" "-fno-zpcall -DTEST_NSK=2 -DTEST_NBUF=512" -- "test_tcp_listen2_stack" "build/test/test_tcp_listen2_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
 
 echo "Testing test_std_attributes_xemu.c ([[attribute]] syntax; #803)..."
 xemu_case "FAIL: test_std_attributes_xemu.c (compilation/linking failed)" "src/test-resources/test_std_attributes_xemu.c" "build/test/test_std_attributes_xemu.prg" -- "test_std_attributes" "build/test/test_std_attributes_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
@@ -3320,7 +3322,15 @@ done
 for vtmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vtname vtflags <<< "$vtmode"
     echo "Testing test_vt100_xemu.c ($vtname)..."
-    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 14 "01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
+# Test: <vt100.h> against ls, vi, vim, nano and less as recorded in tmux
+# (src/test/gen_vt100_test.py): the screen tmux showed (#913)
+for vrmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vrname vrflags <<< "$vrmode"
+    echo "Testing test_vt100_rec_xemu.c ($vrname)..."
+    xemu_case "FAIL: test_vt100_rec_xemu.c $vrname (compilation/linking failed)" "src/test-resources/test_vt100_rec_xemu.c" "build/test/test_vt100_rec_${vrname}_xemu.prg" "$vrflags" -- "test_vt100_rec_$vrname" "build/test/test_vt100_rec_${vrname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
 # Test: <crypto.h>'s X25519 against RFC 7748's vectors (#877)
@@ -3365,6 +3375,14 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r sshname sshflags <<< "$shmode"
     echo "Testing test_ssh_xemu.c ($sshname)..."
     xemu_case "FAIL: test_ssh_xemu.c $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_${sshname}_xemu.prg" "$sshflags" -- "test_ssh_$sshname" "build/test/test_ssh_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+# Test: the same with <ssh.h>'s SSH_LOW_RAM: the work areas at $0400-$14F6
+# instead of the BSS (filled with $FF first, put back after)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c -DLOW ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c -DLOW $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_low_${sshname}_xemu.prg" "-DLOW $sshflags" -- "test_ssh_low_$sshname" "build/test/test_ssh_low_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
 

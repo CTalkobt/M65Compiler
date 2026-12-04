@@ -9,7 +9,7 @@
 ; byte at a time (the Q instructions have no indexed modes, and load and
 ; store X, Y and Z themselves: an index is kept in memory across them).
 ; 2^256 = 38 (mod p) folds the upper half: FR = FT_lo + 38 FT_hi, and the
-; last carry c as 38 c. The routines work on fixed buffers: FA, FB in, FR
+; last carry c as 38 c. The routines work on fixed buffers: V_FA, V_FB in, FR
 ; out. The ladder's step and the inversion are tables of operations (op,
 ; dst, a, b) that ___fe_run runs, the operands copied in and the result out.
 ; About 1.4 KB of code (the unrolled first version: 6 KB).
@@ -28,7 +28,8 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global ___x25519_ladder, ___x_k, ___x_u, ___x_out
+.global ___x25519_ladder
+.extern ___fe_ram
 .global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665, ___fe_run, _x25519, _x25519_base
 
 MULA = $D770
@@ -45,6 +46,119 @@ OP_M121665 = 3
 OP_SQN = 4                  ; dst = dst^(2^n), n in b's place
 OP_END = $FF
 
+; the work area: FE_SIZE bytes from ___fe_ram (fe25519_ram.s45 in the BSS by default, or where
+; the program puts them: <ssh.h> SSH_LOW_RAM). Nothing in them is kept
+; from one call to the next.
+__o_XO = 0
+__o_V_FA = __o_XO + 2
+__o_V_FB = __o_V_FA + 32
+__o_FR = __o_V_FB + 32
+__o_FT = __o_FR + 32
+__o_R0 = __o_FT + 64
+__o_R1 = __o_R0 + 4
+__o_R2 = __o_R1 + 4
+__o_TMP = __o_R2 + 4
+__o_MASK = __o_TMP + 4
+__o_KK = __o_MASK + 1
+__o_II = __o_KK + 1
+__o_IE = __o_II + 1
+__o_IX = __o_IE + 1
+__o_BORROW = __o_IX + 1
+__o_OPN = __o_BORROW + 1
+__o_OPD = __o_OPN + 1
+__o_OPA = __o_OPD + 2
+__o_OPB = __o_OPA + 2
+__o_CNT = __o_OPB + 2
+__o____x_k = __o_CNT + 1
+__o____x_u = __o____x_k + 32
+__o____x_out = __o____x_u + 32
+__o_X1 = __o____x_out + 32
+__o_X2 = __o_X1 + 32
+__o_Z2 = __o_X2 + 32
+__o_X3 = __o_Z2 + 32
+__o_Z3 = __o_X3 + 32
+__o_TA = __o_Z3 + 32
+__o_TB = __o_TA + 32
+__o_TC = __o_TB + 32
+__o_TD = __o_TC + 32
+__o_V_AA = __o_TD + 32
+__o_V_BB = __o_V_AA + 32
+__o_V_EE = __o_V_BB + 32
+__o_V_DA = __o_V_EE + 32
+__o_V_CB = __o_V_DA + 32
+__o_T0 = __o_V_CB + 32
+__o_T1 = __o_T0 + 32
+__o_T2 = __o_T1 + 32
+__o_T3 = __o_T2 + 32
+__o_BIT = __o_T3 + 32
+__o_SWAP = __o_BIT + 1
+__o_KT = __o_SWAP + 1
+FE_SIZE = __o_KT + 1
+.assert FE_SIZE == 867, "fe25519_ram.s45 and <ssh.h> SSH_LOW_RAM have 867 bytes for it"
+; x25519's out
+#define XO ___fe_ram+__o_XO
+; the routines' operands,
+#define V_FA ___fe_ram+__o_V_FA
+#define V_FB ___fe_ram+__o_V_FB
+; result,
+#define FR ___fe_ram+__o_FR
+; and the product before reduction
+#define FT ___fe_ram+__o_FT
+; the column accumulator
+#define R0 ___fe_ram+__o_R0
+#define R1 ___fe_ram+__o_R1
+#define R2 ___fe_ram+__o_R2
+#define TMP ___fe_ram+__o_TMP
+; __fe_cswap's
+#define MASK ___fe_ram+__o_MASK
+; __fe_mul's column,
+#define KK ___fe_ram+__o_KK
+;   its i, and its last
+#define II ___fe_ram+__o_II
+#define IE ___fe_ram+__o_IE
+; a loop's byte index
+#define IX ___fe_ram+__o_IX
+#define BORROW ___fe_ram+__o_BORROW
+; ___fe_run's operation and its operands' addresses
+#define OPN ___fe_ram+__o_OPN
+;   (OPN to OPB in this order: copied from a
+#define OPD ___fe_ram+__o_OPD
+;   table's 7 bytes)
+#define OPA ___fe_ram+__o_OPA
+#define OPB ___fe_ram+__o_OPB
+; OP_SQN's count
+#define CNT ___fe_ram+__o_CNT
+; the scalar (clamped)
+#define ___x_k ___fe_ram+__o____x_k
+; u
+#define ___x_u ___fe_ram+__o____x_u
+; x2 / z2
+#define ___x_out ___fe_ram+__o____x_out
+; the ladder's variables
+#define X1 ___fe_ram+__o_X1
+#define X2 ___fe_ram+__o_X2
+#define Z2 ___fe_ram+__o_Z2
+#define X3 ___fe_ram+__o_X3
+#define Z3 ___fe_ram+__o_Z3
+#define TA ___fe_ram+__o_TA
+#define TB ___fe_ram+__o_TB
+#define TC ___fe_ram+__o_TC
+#define TD ___fe_ram+__o_TD
+#define V_AA ___fe_ram+__o_V_AA
+#define V_BB ___fe_ram+__o_V_BB
+#define V_EE ___fe_ram+__o_V_EE
+#define V_DA ___fe_ram+__o_V_DA
+#define V_CB ___fe_ram+__o_V_CB
+; (temporaries, also the inversion's)
+#define T0 ___fe_ram+__o_T0
+#define T1 ___fe_ram+__o_T1
+#define T2 ___fe_ram+__o_T2
+#define T3 ___fe_ram+__o_T3
+; the scalar's bit now: 254 .. 0
+#define BIT ___fe_ram+__o_BIT
+#define SWAP ___fe_ram+__o_SWAP
+#define KT ___fe_ram+__o_KT
+
 .segment "data"
 ZERO32:     .res 32         ; 0 (a copy is an add of it)
 
@@ -59,33 +173,33 @@ STEP:
     .byte OP_SUB
     .word TD, X3, Z3        ; D = x3 - z3
     .byte OP_MUL
-    .word AA, TA, TA        ; AA = A^2
+    .word V_AA, TA, TA      ; V_AA = A^2
     .byte OP_MUL
-    .word BB, TB, TB        ; BB = B^2
+    .word V_BB, TB, TB      ; V_BB = B^2
     .byte OP_SUB
-    .word EE, AA, BB        ; E = AA - BB
+    .word V_EE, V_AA, V_BB  ; E = V_AA - V_BB
     .byte OP_MUL
-    .word DA, TD, TA        ; DA = D A
+    .word V_DA, TD, TA      ; V_DA = D A
     .byte OP_MUL
-    .word CB, TC, TB        ; CB = C B
+    .word V_CB, TC, TB      ; V_CB = C B
     .byte OP_ADD
-    .word T0, DA, CB        ; x3 = (DA + CB)^2
+    .word T0, V_DA, V_CB    ; x3 = (V_DA + V_CB)^2
     .byte OP_MUL
     .word X3, T0, T0
     .byte OP_SUB
-    .word T0, DA, CB        ; z3 = x1 (DA - CB)^2
+    .word T0, V_DA, V_CB    ; z3 = x1 (V_DA - V_CB)^2
     .byte OP_MUL
     .word T0, T0, T0
     .byte OP_MUL
     .word Z3, X1, T0
     .byte OP_MUL
-    .word X2, AA, BB        ; x2 = AA BB
+    .word X2, V_AA, V_BB    ; x2 = V_AA V_BB
     .byte OP_M121665
-    .word T0, EE, EE        ; z2 = E (AA + a24 E)
+    .word T0, V_EE, V_EE    ; z2 = E (V_AA + a24 E)
     .byte OP_ADD
-    .word T0, AA, T0
+    .word T0, V_AA, T0
     .byte OP_MUL
-    .word Z2, EE, T0
+    .word Z2, V_EE, T0
     .byte OP_END
 
 ; x2 / z2: z2^(p - 2) by ref10's chain (254 squares, 11 products), times x2
@@ -157,57 +271,11 @@ PRIME:      .byte $ED
 NINE:       .byte 9         ; the base point's u
             .res 31
 
-.segment "bss"
-XO:         .res 2          ; x25519's out
-FA:         .res 32         ; the routines' operands,
-FB:         .res 32
-FR:         .res 32         ; result,
-FT:         .res 64         ; and the product before reduction
-R0:         .res 4          ; the column accumulator
-R1:         .res 4
-R2:         .res 4
-TMP:        .res 4
-MASK:       .res 1          ; __fe_cswap's
-KK:         .res 1          ; __fe_mul's column,
-II:         .res 1          ;   its i, and its last
-IE:         .res 1
-IX:         .res 1          ; a loop's byte index
-BORROW:     .res 1
-OPN:        .res 1          ; ___fe_run's operation and its operands' addresses
-OPD:        .res 2          ;   (OPN to OPB in this order: copied from a
-OPA:        .res 2          ;   table's 7 bytes)
-OPB:        .res 2
-CNT:        .res 1          ; OP_SQN's count
-___x_k:     .res 32         ; the scalar (clamped)
-___x_u:     .res 32         ; u
-___x_out:   .res 32         ; x2 / z2
-X1:         .res 32         ; the ladder's variables
-X2:         .res 32
-Z2:         .res 32
-X3:         .res 32
-Z3:         .res 32
-TA:         .res 32
-TB:         .res 32
-TC:         .res 32
-TD:         .res 32
-AA:         .res 32
-BB:         .res 32
-EE:         .res 32
-DA:         .res 32
-CB:         .res 32
-T0:         .res 32         ; (temporaries, also the inversion's)
-T1:         .res 32
-T2:         .res 32
-T3:         .res 32
-BIT:        .res 1          ; the scalar's bit now: 254 .. 0
-SWAP:       .res 1
-KT:         .res 1
-
 .segment "code"
 
 ; ---- copies --------------------------------------------------------------------
 
-; FA = the 32 bytes at A/X
+; V_FA = the 32 bytes at A/X
 proc __fe_lda
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -216,13 +284,13 @@ proc __fe_lda
     ldy #31
 @copy:
     lda ($08),y
-    sta FA,y
+    sta V_FA,y
     dey
     bpl @copy
     rts
 endproc
 
-; FB = the 32 bytes at A/X
+; V_FB = the 32 bytes at A/X
 proc __fe_ldb
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -231,7 +299,7 @@ proc __fe_ldb
     ldy #31
 @copy:
     lda ($08),y
-    sta FB,y
+    sta V_FB,y
     dey
     bpl @copy
     rts
@@ -352,7 +420,7 @@ proc __fe_r0
     rts
 endproc
 
-; FR = FA * FB
+; FR = V_FA * V_FB
 proc ___fe_mul
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -383,21 +451,21 @@ proc ___fe_mul
     asl a
     asl a
     tay
-    lda FA,x
+    lda V_FA,x
     sta MULA
-    lda FA+1,x
+    lda V_FA+1,x
     sta MULA+1
-    lda FA+2,x
+    lda V_FA+2,x
     sta MULA+2
-    lda FA+3,x
+    lda V_FA+3,x
     sta MULA+3
-    lda FB,y
+    lda V_FB,y
     sta MULB
-    lda FB+1,y
+    lda V_FB+1,y
     sta MULB+1
-    lda FB+2,y
+    lda V_FB+2,y
     sta MULB+2
-    lda FB+3,y
+    lda V_FB+3,y
     sta MULB+3
     clc
     ldq MULO
@@ -505,7 +573,7 @@ proc ___fe_mul
     .func_flags zp_call
 endproc
 
-; FR = FA + FB
+; FR = V_FA + V_FB
 proc ___fe_add
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -513,8 +581,8 @@ proc ___fe_add
     ldy #32
     clc
 @add:
-    lda FA,x
-    adc FB,x
+    lda V_FA,x
+    adc V_FB,x
     sta FR,x
     inx
     dey
@@ -529,7 +597,7 @@ proc ___fe_add
     .func_flags zp_call
 endproc
 
-; FR = FA - FB
+; FR = V_FA - V_FB
 proc ___fe_sub
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -537,8 +605,8 @@ proc ___fe_sub
     ldy #32
     sec
 @sub:
-    lda FA,x
-    sbc FB,x
+    lda V_FA,x
+    sbc V_FB,x
     sta FR,x
     inx
     dey
@@ -571,7 +639,7 @@ proc ___fe_sub
     .func_flags zp_call
 endproc
 
-; FR = FA * 121665 ((486662 - 2) / 4: the curve's a24)
+; FR = V_FA * 121665 ((486662 - 2) / 4: the curve's a24)
 proc ___fe_mul121665
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -587,13 +655,13 @@ proc ___fe_mul121665
     sta IX                  ; (A is 0)
 @limb:
     ldx IX
-    lda FA,x
+    lda V_FA,x
     sta MULB
-    lda FA+1,x
+    lda V_FA+1,x
     sta MULB+1
-    lda FA+2,x
+    lda V_FA+2,x
     sta MULB+2
-    lda FA+3,x
+    lda V_FA+3,x
     sta MULB+3
     clc
     ldq MULO

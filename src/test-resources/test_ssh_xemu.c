@@ -20,6 +20,11 @@
  *       the shell every other read EAGAIN (a packet resumed where it was)
  *   [4] $AA sentinel
  * $C0D0: the milliseconds ssh_connect took. Printed too.
+ *
+ * With -DLOW the same with <ssh.h>'s SSH_LOW_RAM: the work areas at
+ * $0400-$0F2F and $1170-$14F6 (filled with $FF first; their bytes kept in
+ * far memory and put back at the end, so that BASIC still works), nothing
+ * printed (the KERNAL would write the screen at $0800).
  */
 #include <ssh.h>
 #include <crypto.h>
@@ -27,6 +32,14 @@
 #include <errno.h>
 #include <stdio.h>
 #include <time.h>
+#ifdef LOW
+#include <dma.h>
+#include <far_ptr.h>
+SSH_LOW_RAM;
+#define printf(...) ((void)0)
+static far_ptr_t keep;
+static unsigned long keepat;
+#endif
 
 #define OUT ((volatile unsigned char *)0xC0C0)
 
@@ -188,6 +201,15 @@ int main(void) {
     unsigned int k, e;
     unsigned long t;
     for (i = 0; i < 5; i++) OUT[i] = 0;
+#ifdef LOW
+    keep = far_malloc(0x0C00 + 0x0390, BANK4);
+    if (!keep.bytes[0]) return 1;
+    keepat = ((unsigned long)keep.bytes[0] << 16) | ((unsigned int)keep.bytes[2] << 8) | keep.bytes[1];
+    dma_copy_far(keepat, 0x0400, 0x0C00);
+    dma_copy_far(keepat + 0x0C00, 0x1170, 0x0390);
+    dma_fill_far(0x0400, 0x0C00, 0xFF);
+    dma_fill_far(0x1170, 0x0390, 0xFF);
+#endif
 
     /* [0] */
     start(0);
@@ -254,6 +276,10 @@ int main(void) {
     printf("drip %d eagain %u\n", ok, e);
     OUT[3] = ok;
 
+#ifdef LOW
+    dma_copy_far(0x0400, keepat, 0x0C00);
+    dma_copy_far(0x1170, keepat + 0x0C00, 0x0390);
+#endif
     OUT[4] = 0xAA;
     return 0;
 }

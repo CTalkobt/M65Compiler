@@ -1,0 +1,50 @@
+; vformat_n.s45 — __vformat's %n: the hook that stores the count
+;
+; ___vf_store_n: the count so far (___vf_count) stored at $08/$09 in the
+; argument's size (___vf_size: hh 1, h / none 2, l / ll / j 4, sign
+; extended). __vformat.s45 has a weak one that stores nothing; cc45 links
+; this one (___fmt_n_linked) when a format string has %n, or when a format
+; is not a literal.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___vf_store_n, ___fmt_n_linked
+.extern ___vf_count, ___vf_size
+
+
+
+.segment "code"
+___fmt_n_linked:
+
+proc ___vf_store_n
+    .func_flags zp_call
+    .zp_uses $08, $09
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+
+    ldy #0
+    lda ___vf_count
+    sta ($08),y
+    lda ___vf_size
+    cmp #2
+    bcc @done
+    iny
+    lda ___vf_count+1
+    sta ($08),y
+    lda ___vf_size
+    cmp #4
+    bcc @done
+    lda ___vf_count+1       ; the sign of the count
+    asl a
+    lda #0
+    sbc #0
+    eor #$FF
+    iny
+    sta ($08),y
+    iny
+    sta ($08),y
+@done:
+    rts
+endproc
