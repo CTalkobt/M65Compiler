@@ -31,4 +31,12 @@ public:
 
     // Check if a type is a struct or union
     static bool isAggregate(const std::string& typeName);
+
+    // Enums with an underlying type (enum E : char, C23) and scoped ones
+    // (enum class E, #812), recorded by the parser: "enum E"'s size (2 when
+    // not recorded), its signedness, whether it is an enum class
+    struct EnumInfo { int size = 2; bool isSigned = false; bool scoped = false; };
+    static std::map<std::string, EnumInfo>& enums();
+    static EnumInfo enumInfo(const std::string& typeName);   // "enum E"
+    static bool isEnumClass(const std::string& typeName);    // "enum E", an enum class
 };

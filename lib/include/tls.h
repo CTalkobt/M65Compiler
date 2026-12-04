@@ -60,4 +60,10 @@ signed int tls_close(tls_t *t);
 
 extern void (*tls_keylog)(const char *label, const unsigned char client_random[32], const unsigned char secret[32]);
 
+/* The 256-byte buffer in bank 0 that records come in through is in the
+ * program's BSS; TLS_BUFFER_AT(addr) at file scope (or #pragma cc45
+ * tls_buffer_at(addr)) puts it at addr instead, e.g. in $1600-$1EFF after
+ * <net.h>'s and <http.h>'s buffers (examples/c/wget) */
+#define TLS_BUFFER_AT(addr) asm(".global ___tls_chunk\n___tls_chunk = " #addr "\n")
+
 #endif

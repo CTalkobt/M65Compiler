@@ -85,6 +85,7 @@ S_FREE = 0
 S_UDP = 1
 S_TCP = 2
 T_CLOSED = 0
+T_TIME_WAIT = 8             ; (net_tcp.s45's)
 
 
 .segment "bss"
@@ -926,6 +927,20 @@ proc _socket
     inx
     cpx #<___net_nsk
     bcc @free
+    ldx #0                  ; none: one closed, only in TIME_WAIT (#911)
+@tw:
+    lda ___sk_type,x
+    cmp #S_TCP
+    bne @tw_next
+    lda ___sk_state,x
+    cmp #T_TIME_WAIT
+    bne @tw_next
+    lda ___sk_closed,x
+    bne @slot
+@tw_next:
+    inx
+    cpx #<___net_nsk
+    bcc @tw
     lda #EMFILE
     jmp ___net_fail
 @slot:

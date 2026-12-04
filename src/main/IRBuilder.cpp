@@ -465,6 +465,12 @@ ir::Type IRBuilder::mapType(const std::string& typeName, int ptrLevel) {
         return ir::Type::I_N;
     }
 
+    // an enum: its underlying type's size (int unless given, #812)
+    if (typeName.rfind("enum ", 0) == 0) {
+        int sz = TypeSystem::enumInfo(typeName).size;
+        return sz == 1 ? ir::Type::I8 : sz == 4 ? ir::Type::I32 : ir::Type::I16;
+    }
+
     // A struct/union never defined in this file (only pointed to, as C
     // allows: `struct opaque *p`): no size, nothing loaded through it
     if (TypeSystem::isAggregate(typeName) && !structs_.count(TypeSystem::getAggregateName(typeName)))
@@ -1141,6 +1147,9 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
                 return {ir::Type::I32, dfit->second->returnType, false, ir::Type::VOID, 4};
             if (dfit != allFunctions_.end() && isNearPointerType(dfit->second->returnType))
                 return {ir::Type::I8, dfit->second->returnType, false, ir::Type::VOID, 1};
+            // an enum class result: its type (#812: converted only by a cast)
+            if (dfit != allFunctions_.end() && TypeSystem::isEnumClass(dfit->second->returnType))
+                return {it->second, dfit->second->returnType, sig, ir::Type::VOID, ir::typeSize(it->second)};
             return {it->second, "", sig, ir::Type::VOID, ir::typeSize(it->second)};
         }
         // a call through a function pointer: its signature's result
@@ -3068,6 +3077,10 @@ struct IRBuilder::InitImageCtx {
     bool runtime = false;
     ir::Operand base;
     ir::SourceLoc sl;
+    // What the initializer wrote (members' default values go only elsewhere,
+    // #810): byte ranges (offset, size), and bit-fields (offset, bit offset)
+    std::vector<std::pair<int, int>> covered;
+    std::set<std::pair<int, int>> coveredBits;
 };
 
 const IRBuilder::IRStructInfo* IRBuilder::structOf(const std::string& type) {
@@ -3119,6 +3132,95 @@ void IRBuilder::addVtableWords(ir::Module::GlobalVar& gv, const std::string& typ
     for (const auto& [off, sym] : slots) gv.initWords[off] = sym;
 }
 
+// A member's default value (#810): a constant, kept as a literal of its value
+// (a string for a pointer or a char array)
+std::shared_ptr<Expression> IRBuilder::memberDefaultLiteral(const StructMember& m) {
+    Expression* e = m.defaultValue.get();
+    Expression* bare = e;
+    while (auto* cast = dynamic_cast<CastExpression*>(bare)) bare = cast->expression.get();
+    auto fail = [&](const std::string& msg) {
+        throw std::runtime_error(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error, msg));
+    };
+    bool charArray = m.arrayDims.size() == 1 && m.pointerLevel == 0 && getTypeSize(m.type, 0) == 1;
+    if (dynamic_cast<StringLiteral*>(bare)) {
+        if (charArray || (m.pointerLevel > 0 && m.arrayDims.empty())) return m.defaultValue;
+        fail("the default value of member '" + m.name + "' cannot be a string");
+    }
+    if (!m.arrayDims.empty())
+        fail("an array member's default value must be a string ('" + m.name + "')");
+    if (m.pointerLevel == 0 && structOf(m.type))
+        fail("a struct or union member cannot have a default value ('" + m.name + "'): its own members can");
+    ConstValue cv;
+    if (!ConstEval::eval(e, *this, cv))
+        fail("the default value of member '" + m.name + "' must be a constant expression");
+    std::shared_ptr<Expression> lit;
+    if (cv.isFloat()) lit = std::make_shared<FloatLiteral>(cv.asDouble());
+    else lit = std::make_shared<IntegerLiteral>(cv.intValue());
+    lit->line = e->line; lit->column = e->column; lit->sourceFile = e->sourceFile;
+    return lit;
+}
+
+// The members with default values in an object of this type (also in arrays
+// and nested members), by offset
+void IRBuilder::collectDefaultSlots(const std::string& type, int ptrLevel, const std::vector<int>& dims, int base,
+                                    std::vector<std::pair<int, const IRMemberInfo*>>& out) {
+    if (ptrLevel > 0) return;
+    const IRStructInfo* si = structOf(type);
+    if (!si || si->isUnion) return;
+    int count = 1;
+    for (int d : dims) count *= d;
+    for (int k = 0; k < count; k++) {
+        int off = base + k * si->totalSize;
+        for (const auto& mn : si->memberOrder) {
+            auto mit = si->members.find(mn);
+            if (mit == si->members.end()) continue;
+            const IRMemberInfo& mi = mit->second;
+            if (mi.defaultValue) out.push_back({off + mi.offset, &mi});
+            else if (mi.bitWidth == 0) collectDefaultSlots(mi.type, mi.pointerLevel, mi.arrayDims, off + mi.offset, out);
+        }
+    }
+}
+
+// The default values of the members the initializer left out (all of them
+// without one), written as the initializer's values are
+bool IRBuilder::applyMemberDefaults(InitImageCtx& c, const std::string& type, int ptrLevel, const std::vector<int>& dims) {
+    std::vector<std::pair<int, const IRMemberInfo*>> slots;
+    collectDefaultSlots(type, ptrLevel, dims, 0, slots);
+    for (const auto& [off, mi] : slots) {
+        bool done = false;
+        int size = mi->bitWidth > 0 ? getTypeSize(mi->type, 0) : objectSize(mi->type, mi->pointerLevel, mi->arrayDims);
+        if (mi->bitWidth > 0 && c.coveredBits.count({off, mi->bitOffset})) done = true;
+        for (const auto& [o, n] : c.covered)
+            if (off < o + n && o < off + size) { done = true; break; }
+        if (done) continue;
+        Expression* e = mi->defaultValue.get();
+        bool ok = mi->arrayDims.empty()
+            ? initScalar(c, off, mi->type, mi->pointerLevel, mi->bitWidth, mi->bitOffset, e)
+            : initObject(c, off, mi->type, mi->pointerLevel, mi->arrayDims, e);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// A global or static without an initializer: an image with the default values
+void IRBuilder::addMemberDefaults(ir::Module::GlobalVar& gv, const std::string& type, int ptrLevel,
+                                  const std::vector<int>& dims) {
+    if (gv.hasImage) return;   // (laid out from its initializer, defaults included)
+    std::vector<std::pair<int, const IRMemberInfo*>> slots;
+    collectDefaultSlots(type, ptrLevel, dims, 0, slots);
+    if (slots.empty()) return;
+    if (gv.hasInitValue && (gv.initValue != 0 || !gv.initList.empty() || !gv.initLabels.empty())) return;
+    ir::Module::GlobalVar trial = gv;
+    trial.initBytes.assign((size_t)std::max(0, objectSize(type, ptrLevel, dims)), 0);
+    trial.initWords.clear();
+    trial.initStrings.clear();
+    InitImageCtx c{&trial};
+    if (!applyMemberDefaults(c, type, ptrLevel, dims)) return;
+    trial.hasImage = true;
+    trial.hasInitValue = true;
+    gv = trial;
+}
+
 // A name in a static initializer that is declared nowhere is an error, as
 // in a function body (the image builders would otherwise store 0 for it)
 void IRBuilder::checkStaticInitNames(Expression* e) {
@@ -3161,6 +3263,7 @@ bool IRBuilder::buildInitImage(ir::Module::GlobalVar& gv, const std::string& typ
     trial.initStrings.clear();
     InitImageCtx c{&trial};
     if (!initObject(c, 0, type, ptrLevel, dims, init)) return false;
+    if (!applyMemberDefaults(c, type, ptrLevel, dims)) return false;
     trial.hasImage = true;
     trial.hasInitValue = true;
     gv = trial;
@@ -3214,6 +3317,7 @@ bool IRBuilder::initLocalAggregate(const ir::Operand& vreg, const std::string& t
     c.base = base;
     c.sl = sl;
     initObject(c, 0, type, ptr, dims, init);
+    applyMemberDefaults(c, type, ptr, dims);
     return true;
 }
 
@@ -3245,6 +3349,7 @@ bool IRBuilder::initObject(InitImageCtx& c, int off, const std::string& type, in
             is.value = str->value.substr(0, n);
             is.escMask = str->escMask.substr(0, std::min(str->escMask.size(), (size_t)n));
             is.encoding = stringEncodingOf(*str);
+            c.covered.push_back({off, objectSize(type, ptr, dims)});
             if (c.runtime) {
                 // Copy the text from the string literal (the rest is zeroed)
                 if (n > 0) {
@@ -3261,6 +3366,7 @@ bool IRBuilder::initObject(InitImageCtx& c, int off, const std::string& type, in
         // A struct member initialized from another struct value. One of 1, 2
         // or 4 bytes is carried as an integer value: store it as one
         int sz = objectSize(type, ptr, dims);
+        c.covered.push_back({off, sz});
         if (aggregateBlockSize(type, ptr) == 0) {
             ir::Type t = mapType(type, ptr);
             bool saved = computeAddressOnly_;
@@ -3397,6 +3503,8 @@ bool IRBuilder::fillAggregate(InitImageCtx& c, int off, const std::string& type,
 // function name) written little-endian at off
 bool IRBuilder::initScalar(InitImageCtx& c, int off, const std::string& type, int ptr, int bitWidth, int bitOffset,
                            Expression* e) {
+    if (bitWidth > 0) c.coveredBits.insert({off, bitOffset});
+    else c.covered.push_back({off, std::max(1, getTypeSize(type, ptr))});
     if (c.runtime) {
         // Evaluate and store, converted to the object's type
         ir::Type t = mapType(type, ptr);
@@ -4461,6 +4569,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
     }
     if (node.initializer && node.arrayDims.empty())
         nullptrCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
+    if (node.initializer && node.arrayDims.empty())
+        enumClassCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
     // a near pointer initializing a pointer or far pointer: its address (#68)
     if (node.initializer && node.arrayDims.empty() && currentFunc_ && !node.isStatic &&
         !dynamic_cast<InitializerList*>(node.initializer.get()))
@@ -4875,6 +4985,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
             }
         }
         recordGlobalType();
+        addMemberDefaults(gv, node.type, node.pointerLevel, node.arrayDims);
         addVtableWords(gv, node.type, node.pointerLevel, node.arrayDims);
         if (gv.bank >= 0 && !gv.hasInitValue) {
             // (zeros: kept in its bank with the others, no BSS there)
@@ -4967,6 +5078,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         // (no initializer: BSS, zeroed by crt0 like an uninitialized global;
         // an explicit = 0 stays in DATA, which -fbss-fill=V does not touch)
 
+        addMemberDefaults(gv, node.type, node.pointerLevel, node.arrayDims);
         addVtableWords(gv, node.type, node.pointerLevel, node.arrayDims);
         module_.globals.push_back(gv);
         module_.debugGlobals.push_back({node.name, globalName,
@@ -5243,6 +5355,31 @@ void IRBuilder::visit(VariableDeclaration& node) {
             store.src2 = vreg;
             store.loc = loc(node);
             emit(store);
+        }
+    }
+
+    // Members' default values (#810): an object declared without an
+    // initializer gets them all (one with a braced initializer got those it
+    // left out, in initLocalAggregate)
+    if (currentFunc_ && !node.isStatic && !node.isExtern && !node.initializer) {
+        std::vector<std::pair<int, const IRMemberInfo*>> slots;
+        collectDefaultSlots(node.type, node.pointerLevel, node.arrayDims, 0, slots);
+        if (!slots.empty()) {
+            auto base = allocVreg(ir::Type::PTR);
+            ir::Inst addr;
+            addr.op = ir::Op::ADDR_LOCAL;
+            addr.dest = base;
+            addr.resultType = ir::Type::PTR;
+            addr.src1 = ir::Operand::vreg(vreg.vregId, ir::Type::PTR);
+            addr.loc = loc(node);
+            emit(addr);
+            currentFunc_->memoryVregs.insert(vreg.vregId);
+            ir::Module::GlobalVar none;
+            InitImageCtx c{&none};
+            c.runtime = true;
+            c.base = base;
+            c.sl = loc(node);
+            applyMemberDefaults(c, node.type, node.pointerLevel, node.arrayDims);
         }
     }
 
@@ -5692,6 +5829,14 @@ void IRBuilder::visit(Assignment& node) {
                            std::to_string(v) + " becomes " + std::to_string((uint64_t)v & ((1ull << bits) - 1)) +
                            "; declare it 'signed' (or use -fsigned-default)");
             }
+        }
+    }
+    if (!TypeSystem::enums().empty()) {
+        if (node.op == "=") {
+            IRTypeInfo tt = getExprTypeInfo(node.target.get());
+            enumClassCheck(node.expression.get(), tt.typeName, tt.type == ir::Type::PTR ? 1 : 0);
+        } else {
+            enumClassOpCheck(node, node.op, node.target.get(), node.expression.get());
         }
     }
     if (node.op == "=") {
@@ -6626,6 +6771,7 @@ void IRBuilder::emitVectorShuffle(FunctionCall& node) {
 }
 
 void IRBuilder::visit(BinaryOperation& node) {
+    if (node.op != ",") enumClassOpCheck(node, node.op, node.left.get(), node.right.get());
     if (farUsed_ && emitFarArith(node)) return;
     // strcmp(x, "lit") == 0 / != 0 as a value: byte compares (#78)
     if (node.op == "==" || node.op == "!=") {
@@ -7105,6 +7251,7 @@ void IRBuilder::visit(BinaryOperation& node) {
 }
 
 void IRBuilder::visit(UnaryOperation& node) {
+    if (node.op != "&" && node.op != "*" && node.op != "sizeof") enumClassOpCheck(node, node.op, node.operand.get(), nullptr);
     if (farUsed_) {
         if ((node.op == "*" || node.op == "&") && emitFarRead(node)) return;
         if ((node.op == "++" || node.op == "--" || node.op == "++_POST" || node.op == "--_POST") && emitFarIncDec(node))
@@ -7760,6 +7907,7 @@ void IRBuilder::visit(FunctionCall& node) {
                     fixedConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nearConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nullptrCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
+                enumClassCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
                 if (par.pointerLevel) continue;
                 std::string wn = getAggregateName(par.type);
                 if (wn.rfind("struct ", 0) == 0) wn = wn.substr(7);
@@ -8994,6 +9142,7 @@ void IRBuilder::visit(ReturnStatement& node) {
         fixedConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nearConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nullptrCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
+        enumClassCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
         // a wide integer result (long long, __int128) from an integer: its
         // value converted, sign-extended for a signed one (it copied the
         // integer's bytes and the 8 that followed; ~a complemented &a)
@@ -9239,6 +9388,7 @@ void IRBuilder::emitConditionBranches(Expression* cond, const std::string& trueL
 }
 
 void IRBuilder::visit(IfStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     std::string thenLabel = newLabel("if_then");
     std::string elseLabel = newLabel("if_else");
     std::string endLabel = newLabel("if_end");
@@ -9288,6 +9438,7 @@ void IRBuilder::visit(IfStatement& node) {
 }
 
 void IRBuilder::visit(WhileStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     // Detect while(1) / while(true) — constant true condition
     if (auto* lit = dynamic_cast<IntegerLiteral*>(node.condition.get())) {
         if (lit->value != 0) {
@@ -9335,6 +9486,7 @@ void IRBuilder::visit(WhileStatement& node) {
 }
 
 void IRBuilder::visit(DoWhileStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     std::string bodyLabel = newLabel("do_body");
     std::string condLabel = newLabel("do_cond");
     std::string endLabel = newLabel("do_end");
@@ -9409,6 +9561,7 @@ void IRBuilder::visit(RepeatStatement& node) {
 }
 
 void IRBuilder::visit(ForStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     if (loopIdioms && tryLoopIdiom(node)) return;
     std::string condLabel = newLabel("for_cond");
     std::string bodyLabel = newLabel("for_body");
@@ -9462,6 +9615,7 @@ void IRBuilder::visit(ForStatement& node) {
 // ============================================================================
 
 void IRBuilder::visit(ConditionalExpression& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     // fixed point (#72): both branches of the result's fixed type
     if (node.thenExpr) {
         IRTypeInfo rt = getExprTypeInfo(&node);
@@ -11040,6 +11194,7 @@ void IRBuilder::visit(StructDefinition& node) {
         mi.arrayDims = m.arrayDims;
         mi.bitWidth = m.bitWidth;
         mi.funcPtrSig = m.funcPtrSig;
+        if (m.defaultValue) mi.defaultValue = memberDefaultLiteral(m);
         mi.size = lm[i].size;
         mi.offset = lr.placed[i].offset;
         if (m.bitWidth > 0) mi.bitOffset = lr.placed[i].bitOffset;

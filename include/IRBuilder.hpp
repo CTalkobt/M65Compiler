@@ -348,6 +348,7 @@ private:
     bool buildInitImage(ir::Module::GlobalVar& gv, const std::string& type, int ptrLevel,
                         const std::vector<int>& dims, Expression* init);
     struct InitImageCtx;
+    bool applyMemberDefaults(InitImageCtx& c, const std::string& type, int ptrLevel, const std::vector<int>& dims);
     bool initLocalAggregate(const ir::Operand& vreg, const std::string& type, int ptr,
                             const std::vector<int>& dims, Expression* init, const ir::SourceLoc& sl);
     bool initObject(InitImageCtx& c, int off, const std::string& type, int ptr, std::vector<int> dims, Expression* e);
@@ -413,6 +414,7 @@ private:
         int bitWidth = 0;    // 0 = not a bitfield; >0 = width in bits
         int bitOffset = 0;   // bit offset within storage unit
         std::shared_ptr<FuncPtrSignature> funcPtrSig;   // a function pointer member's signature
+        std::shared_ptr<Expression> defaultValue;       // the member's default value, a literal (#810)
     };
     struct IRStructInfo {
         std::string name;
@@ -425,6 +427,11 @@ private:
         std::string parent;  // the struct it inherits from (struct D : B), or ""
     };
     std::map<std::string, IRStructInfo> structs_;
+    // Members' default values (#810)
+    std::shared_ptr<Expression> memberDefaultLiteral(const StructMember& m);
+    void collectDefaultSlots(const std::string& type, int ptrLevel, const std::vector<int>& dims, int base,
+                             std::vector<std::pair<int, const IRMemberInfo*>>& out);
+    void addMemberDefaults(ir::Module::GlobalVar& gv, const std::string& type, int ptrLevel, const std::vector<int>& dims);
     // Debug information (#202): a variable's type as a debug type descriptor
     // (u8 s16 char bool f40 void, *T, [N]T, struct:NAME / union:NAME); the
     // structs and unions named, whose layouts generate() writes
@@ -610,6 +617,12 @@ private:
     void nearConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr);
     // nullptr (C23, #799) converted to a type that is no pointer (nor _Bool): an error
     void nullptrCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr = false);
+    // enum class (#812): a value converts to or from an integer (or another
+    // enum) only by a cast; its operators are the comparisons with its own type
+    std::string enumClassOf(Expression* e);   // e's enum class type ("enum E"), or ""
+    void enumClassCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr = false);
+    void enumClassOpCheck(Expression& node, const std::string& op, Expression* a, Expression* b);
+    std::set<const void*> enumClassReported_;
     void markStaticLinkProvider();
     // GCC vectors (struct __vec_<T>_<s|u>_<n> { T e[n]; })
     std::string vecOfType(const std::string& typeName, int ptrLevel);

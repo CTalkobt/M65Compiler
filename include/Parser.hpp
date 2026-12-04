@@ -145,14 +145,44 @@ private:
     // __attribute__((alias("target"))): the declared name is another name
     // for target; later uses of it are read as target
     // Declared variables' types, for typeof(name)
-    struct DeclType { std::string type; int ptrLevel = 0; bool isSigned = false; };
+    // an expression's type: arrayDims for an array (not yet decayed); known
+    // false when it could not be worked out (typeof gives int, auto an error)
+    struct DeclType {
+        std::string type; int ptrLevel = 0; bool isSigned = false;
+        std::vector<int> arrayDims; bool known = true;
+        bool literal = false;   // an unsuffixed constant: takes the other operand's signedness
+    };
     std::map<std::string, DeclType> declTypes_;
-    // typeof(expression): the declared type of a variable name, else int
+    // default arguments (#808): each parameter's default as its tokens (empty:
+    // none), by function (a method by its mangled name); a call with fewer
+    // arguments gets the rest inserted as written, so they are evaluated at
+    // the call. lastParamDefaults_: the last parameter list's
+    std::map<std::string, std::vector<std::vector<Token>>> funcDefaults_;
+    std::vector<std::vector<Token>> lastParamDefaults_;
+    int methodDecl_ = 0;   // parsing a struct's method (registered by its mangled name)
+    void registerDefaults(const std::string& fname, const Token& at);
+    void fillDefaultArgs(const std::string& fname, FunctionCall& call);
+    // functions' results by name (typeof(f(x)), auto, #811)
+    std::map<std::string, DeclType> funcReturns_;
+    // typeof(expression) / auto (#811): the type of an expression as C gives
+    // it (the usual arithmetic conversions with cc45's signedness, a call's
+    // result, a member, an element, pointer arithmetic)
     DeclType typeofExpr(Expression* e);
+    DeclType promoteType(DeclType t) const;
+    DeclType arithType(DeclType l, DeclType r) const;
+    static DeclType decayType(DeclType t) {
+        if (!t.arrayDims.empty()) { t.arrayDims.erase(t.arrayDims.begin()); if (t.arrayDims.empty()) t.ptrLevel++; else t.known = false; }
+        return t;
+    }
+    // auto x = e (C23) is rewritten to __auto_type x = e (GCC), a typedef of
+    // int whose declaration takes the initializer's type (#811)
+    bool rewriteAuto();
+    void deduceAutoType(VariableDeclaration& decl, const Token& at, std::string& type, bool& isSigned,
+                        int& basePtrLevel, int& ptrLevel);
     // A file-scope declaration's type once its 'signed'/'unsigned' (taken
     // before parseVariableDeclaration) is applied (#707)
     void noteDeclType(const VariableDeclaration& vd) {
-        declTypes_[vd.name] = {vd.type, vd.pointerLevel, vd.isSigned};
+        declTypes_[vd.name] = {vd.type, vd.pointerLevel, vd.isSigned, vd.arrayDims};
     }
     std::string pendingAlias_;
     // __attribute__((vector_size(N))) / ((mode(M))): applied by
@@ -221,6 +251,14 @@ private:
     TypeAlias typedefOf(const std::string& name);   // a typedef or a visible tag
     static constexpr const char* BIT_BUILTIN = "__bit(";   // the builtin __bit(v, n)'s token (not the type)
     std::map<std::string, int> enumConstants;
+    // E::A (#812): every enumerator by its enum's name; an enum class's only so
+    std::map<std::string, int> scopedEnumConstants_;
+    // a plain enum's enumerators with an underlying type (C23: they have the
+    // enum's type; enum E : long { A = 0x12345 }): their literals' cast type
+    std::map<std::string, std::pair<std::string, bool>> enumConstTypes_;
+    // at tokens[look] after 'enum': [class|struct] [name] [: type] then '{' or
+    // ';' (a definition or a declaration); the index of that '{' / ';', or 0
+    size_t enumHeadEnd(size_t look) const;
     // Block scopes inside functions: the enum constants a declaration hid or
     // an enumerator replaced there, with their previous values (none: the
     // name was no enum constant), restored when the scope ends
