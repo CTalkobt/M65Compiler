@@ -1838,7 +1838,7 @@ proc __nt_window
     lda #0                  ; into the receive ring
     jsr __nt_ring_put
     jsr __nt_rcv_add        ; RCV.NXT += n
-    jsr ___net_tcp_ooo_take ; (what was kept ahead, in order now: net_tcp_full.s45's)
+    jsr ___net_tcp_ooo_take  ; (what was kept ahead, in order now: net_tcp_full.s45's)
 @ack:
     jsr __nt_send_ack
 @fin:
