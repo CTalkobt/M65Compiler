@@ -1,0 +1,289 @@
+; cbm_rw.s45 — cbm_read / cbm_write (ZP convention, __fastcall__)
+;
+; int cbm_read(fd_t fd, void *buffer, unsigned int length);
+;   Up to length bytes of logical file fd (3-14) into buffer: the number
+;   read (fewer at the end of the file: the byte with the EOF status is the
+;   last; 0 once a read has reached the end), or -1 (no such file, no
+;   buffer or length, CHKIN failed, an error before any byte). fd 0 is
+;   stdin: a line typed on the keyboard (stdio_cbm.c's __cbm_read_stdin).
+; int cbm_write(fd_t fd, const void *buffer, unsigned int length);
+;   length bytes to logical file fd: length, or -1 (an error on any byte).
+; Parameters: fd $10/$11, buffer $12/$13, length $14/$15.
+;
+; The whole buffer goes through one __rom_call (the ROM's page-1 stack and
+; base page 0, which the KERNAL's disk code needs): ___cbm_target is the
+; loop below, which calls CHKIN / CHKOUT, CHRIN / CHROUT and READST
+; directly. The loop runs with B = 0, so it uses absolute addresses only
+; (the buffer's address patched into its LDA / STA). The bytes moved are
+; added to the file's position (stdio_cbm.c's __lfn_pos, for cbm_tell /
+; cbm_seek); a read that reached the end sets __lfn_eof, a write __lfn_wrote.
+
+; ln45's call graph: the KERNAL loop is reached through __rom_call
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _cbm_read, _cbm_write
+.extern __rom_call, ___cbm_target, ___cbm_read_stdin
+.extern ___lfn_eof, ___lfn_pos, ___lfn_wrote
+
+K_CHKIN  = $FFC6
+K_CHKOUT = $FFC9
+K_CLRCHN = $FFCC
+K_CHRIN  = $FFCF
+K_CHROUT = $FFD2
+K_READST = $FFB7
+ST_BAD   = $93                  ; READST: timeouts, verify error, no device
+ST_EOF   = $40
+
+.segment "bss"
+rw_fd:    .res 1
+rw_ptr:   .res 2                ; the buffer
+rw_left:  .res 2
+rw_count: .res 2
+rw_err:   .res 1
+rw_c:     .res 1
+rw_st:    .res 1
+
+.segment "code"
+
+proc _cbm_read
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_release $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $11
+    bne @bad
+    lda $10
+    bne @file
+    lda $12                     ; stdin: (buffer, length) to $10, $12
+    sta $10
+    lda $13
+    sta $11
+    lda $14
+    sta $12
+    lda $15
+    sta $13
+    jmp ___cbm_read_stdin
+@file:
+    jsr rw_args
+    bcs @bad
+    lda ___lfn_eof,x
+    bne @zero
+    lda #<rd_loop
+    sta ___cbm_target
+    lda #>rd_loop
+    sta ___cbm_target + 1
+    jsr __rom_call
+    jsr rw_pos
+    lda rw_err                  ; an error: what was read, or -1
+    beq @count
+    lda rw_count
+    ora rw_count + 1
+    beq @bad
+@count:
+    lda rw_count
+    ldx rw_count + 1
+    rts
+@zero:
+    lda #0
+    tax
+    rts
+@bad:
+    lda #$FF
+    tax
+    rts
+endproc
+
+proc _cbm_write
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_release $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    jsr rw_args
+    bcs @bad
+    lda #<wr_loop
+    sta ___cbm_target
+    lda #>wr_loop
+    sta ___cbm_target + 1
+    jsr __rom_call
+    jsr rw_pos
+    lda rw_err
+    bne @bad
+    ldx rw_fd
+    lda #1
+    sta ___lfn_wrote,x
+    lda rw_count
+    ldx rw_count + 1
+    rts
+@bad:
+    lda #$FF
+    tax
+    rts
+endproc
+
+; the arguments checked (fd 3-14, a buffer, a length) and taken: C set if
+; not; else X = fd
+proc rw_args
+    .func_flags zp_call
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+
+    lda $11
+    bne @bad
+    lda $10
+    cmp #3
+    bcc @bad
+    cmp #15
+    bcs @bad
+    sta rw_fd
+    lda $12
+    sta rw_ptr
+    ora $13
+    beq @bad
+    lda $13
+    sta rw_ptr + 1
+    lda $14
+    sta rw_left
+    ora $15
+    beq @bad
+    lda $15
+    sta rw_left + 1
+    lda #0
+    sta rw_count
+    sta rw_count + 1
+    sta rw_err
+    ldx rw_fd
+    clc
+    rts
+@bad:
+    sec
+    rts
+endproc
+
+; __lfn_pos[fd] += rw_count (32 bits)
+proc rw_pos
+    .func_flags zp_call
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+
+    lda rw_fd
+    asl
+    asl
+    tax
+    clc
+    lda ___lfn_pos,x
+    adc rw_count
+    sta ___lfn_pos,x
+    lda ___lfn_pos + 1,x
+    adc rw_count + 1
+    sta ___lfn_pos + 1,x
+    lda ___lfn_pos + 2,x
+    adc #0
+    sta ___lfn_pos + 2,x
+    lda ___lfn_pos + 3,x
+    adc #0
+    sta ___lfn_pos + 3,x
+    rts
+endproc
+
+; (called by __rom_call: B = 0, the page-1 stack; absolute addresses only)
+proc rd_loop
+    .func_flags zp_call
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda rw_ptr
+    sta rd_sta + 1
+    lda rw_ptr + 1
+    sta rd_sta + 2
+    ldx rw_fd
+    jsr K_CHKIN
+    bcs @err
+@next:
+    lda rw_left
+    ora rw_left + 1
+    beq @end
+    jsr K_CHRIN
+    sta rw_c
+    jsr K_READST
+    sta rw_st
+    and #ST_BAD
+    bne @err
+    lda rw_c
+rd_sta:
+    sta $FFFF                   ; (patched: the buffer)
+    inc rd_sta + 1
+    bne @stepped
+    inc rd_sta + 2
+@stepped:
+    jsr rw_step
+    bit rw_st
+    bvc @next                   ; (V: READST's EOF bit, 6)
+    ldx rw_fd
+    lda #1
+    sta ___lfn_eof,x
+@end:
+    jmp K_CLRCHN
+@err:
+    lda #1
+    sta rw_err
+    jmp K_CLRCHN
+endproc
+
+proc wr_loop
+    .func_flags zp_call
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda rw_ptr
+    sta wr_lda + 1
+    lda rw_ptr + 1
+    sta wr_lda + 2
+    ldx rw_fd
+    jsr K_CHKOUT
+    bcs @err
+@next:
+    lda rw_left
+    ora rw_left + 1
+    beq @end
+wr_lda:
+    lda $FFFF                   ; (patched: the buffer)
+    jsr K_CHROUT
+    jsr K_READST
+    and #ST_BAD
+    bne @err
+    inc wr_lda + 1
+    bne @stepped
+    inc wr_lda + 2
+@stepped:
+    jsr rw_step
+    bra @next
+@end:
+    jmp K_CLRCHN
+@err:
+    lda #1
+    sta rw_err
+    jmp K_CLRCHN
+endproc
+
+; a byte moved: rw_count + 1, rw_left - 1
+proc rw_step
+    .func_flags zp_call
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    inc rw_count
+    bne @counted
+    inc rw_count + 1
+@counted:
+    lda rw_left
+    bne @low
+    dec rw_left + 1
+@low:
+    dec rw_left
+    rts
+endproc

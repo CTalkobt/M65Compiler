@@ -18,13 +18,13 @@ int __stdio_upd_overwrite(FILE *fp) {
 }
 
 #pragma weak
-int __stdio_upd_getc(FILE *fp) {
+__fastcall__ int __stdio_upd_getc(FILE *fp) {
     (void)fp;
     return EOF;
 }
 
 #pragma weak
-int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n) {
+__fastcall__ int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n) {
     (void)fp;
     (void)src;
     (void)n;

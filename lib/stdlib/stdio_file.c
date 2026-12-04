@@ -112,8 +112,8 @@ extern fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned ch
 __fastcall__ int cbm_drive_status(unsigned char device);
 /* lib/stdlib_asm/cbm_dos_name.s45 */
 __fastcall__ void __cbm_dos_name(char *dst, const char *name, unsigned char flags, unsigned char cbm_type);
-extern int cbm_read(fd_t fd, void *buffer, unsigned int length);
-extern int cbm_write(fd_t fd, const void *buffer, unsigned int length);
+extern __fastcall__ int cbm_read(fd_t fd, void *buffer, unsigned int length);
+extern __fastcall__ int cbm_write(fd_t fd, const void *buffer, unsigned int length);
 extern int cbm_close(fd_t fd);
 
 /**
@@ -151,7 +151,7 @@ int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char fla
  * Flush FILE write buffer to device
  * Returns 0 on success, EOF on error
  */
-int _flush_write_buffer(FILE *stream) {
+__fastcall__ int _flush_write_buffer(FILE *stream) {
     if (!stream || !(stream->flags & _IOWRITE)) {
         return 0;
     }
@@ -175,7 +175,7 @@ int _flush_write_buffer(FILE *stream) {
  * Fill FILE read buffer from device
  * Returns 0 on success, EOF on error or EOF
  */
-int _fill_read_buffer(FILE *stream) {
+__fastcall__ int _fill_read_buffer(FILE *stream) {
     /* (an update stream reads its blocks: stdio_update.c) */
     if (!stream || !(stream->flags & _IOREAD) || stream->backend == _IOBACKEND_UPDATE) {
         if (stream) stream->flags |= _IOEOF;
@@ -215,7 +215,7 @@ void (*__stdio_tmp_close)(FILE *fp);
  * (_UPD_WRITE; FILE.upd_chan in <stdio.h>). 0, or -1: a read at the end
  * (EOF), an error. "r+" writing before its reads reached the end overwrites:
  * the stream positioned (__stdio_upd_overwrite; ESPIPE without fseek). */
-int __stdio_upd_seq(FILE *fp, unsigned char want) {
+__fastcall__ int __stdio_upd_seq(FILE *fp, unsigned char want) {
     unsigned char c = fp->upd_chan;
     int h;
     if (c == want) return 0;

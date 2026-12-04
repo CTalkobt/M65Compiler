@@ -45,7 +45,7 @@ extern unsigned char cbm_k_chrin(void);
 extern void cbm_k_chrout(unsigned char c);
 int __cbm_dos_cmd(unsigned char device, const char *cmd, unsigned char *count);
 int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
-int _flush_write_buffer(FILE *stream);
+__fastcall__ int _flush_write_buffer(FILE *stream);
 
 #define DEV CBM_DEVICE_DISK
 #define NONE 0xFFFF                     /* upd_blk: no block held */
@@ -269,7 +269,7 @@ int __stdio_upd_overwrite(FILE *fp) {
     return 0;
 }
 
-int __stdio_upd_getc(FILE *fp) {
+__fastcall__ int __stdio_upd_getc(FILE *fp) {
     unsigned long p = fp->position;
     if (fp->upd_napp || fp->upd_wch) {
         if (end_close(fp) < 0) return EOF;
@@ -283,7 +283,7 @@ int __stdio_upd_getc(FILE *fp) {
     return fp->buffer[2 + (unsigned int)(p % 254)];
 }
 
-int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n) {
+__fastcall__ int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n) {
     unsigned int done;
     for (done = 0; done < n; done++) {
         unsigned long end = fp->file_size + fp->upd_napp;

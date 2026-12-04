@@ -1,0 +1,390 @@
+; stdio_getput.s45 — fgetc / fputc (ZP convention, __fastcall__)
+;
+; int fgetc(FILE *stream);
+;   The next byte (0-255) or EOF (-1): a byte pushed back by ungetc first,
+;   then the stream's buffer, refilled from the file when empty
+;   (stdio_file.c's _fill_read_buffer; none left: the EOF flag set). A '+'
+;   stream switches to its reading channel first (__stdio_upd_seq); a
+;   positioned one reads its blocks (__stdio_upd_getc, stdio_update.c).
+; int fputc(int c, FILE *stream);
+;   c as a byte (returned), or EOF: stdout and stderr go to the screen
+;   (putchar); a file's bytes gather in its buffer, written out when it is
+;   full and, for a text stream, at each newline ('\n', 13)
+;   (_flush_write_buffer). A '+' stream switches to its writing channel; a
+;   positioned one writes its blocks (__stdio_upd_put).
+; Both count the byte in the stream's position.
+; Parameters: fgetc stream $10/$11; fputc c $10/$11, stream $12/$13. The
+; stream is kept in BSS and pointed at by $08/$09 (scratch), set again
+; after each call; $0A/$0B points into its buffer.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _fgetc, _fputc
+.extern _putchar, _stdout, _stderr
+.extern __fill_read_buffer, __flush_write_buffer
+.extern ___stdio_upd_seq, ___stdio_upd_getc, ___stdio_upd_put, ___stdio_upd_weak
+
+; FILE (<stdio.h>)
+F_FLAGS   = 2
+F_POS     = 3                   ; unsigned long
+F_BUFFER  = 11
+F_BUFSIZE = 13
+F_BUFPOS  = 15
+F_BUFLEN  = 17
+F_BACKEND = 19
+F_UNGOTC  = 20
+F_UNGOTP  = 21
+F_UPDCHAN = 26
+
+_IOREAD   = $01
+_IOWRITE  = $02
+_IOBINARY = $08
+_IOEOF    = $10
+BACKEND_UPDATE = 2
+UPD_READ  = 1
+UPD_WRITE = 2
+
+.segment "bss"
+gp_s:  .res 2                   ; the stream
+gp_c:  .res 1                   ; the byte
+
+.segment "code"
+
+proc _fgetc
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09, $0A, $0B, $12, $13
+    .zp_release $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta gp_s
+    ldx $11
+    stx gp_s + 1
+    ora $11
+    beq @eof
+    jsr gp_ptr
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOREAD
+    beq @eof
+    ldy #F_UNGOTP               ; a byte pushed back
+    lda ($08),y
+    beq @fresh
+    lda #0
+    sta ($08),y
+    jsr gp_posinc
+    ldy #F_UNGOTC
+    lda ($08),y
+    ldx #0
+    rts
+@fresh:
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOEOF
+    bne @eof
+    ldy #F_UPDCHAN              ; a '+' stream: its reading channel
+    lda ($08),y
+    beq @plain
+    jsr gp_isupd
+    beq @upd
+    lda #UPD_READ
+    jsr gp_seq
+    bmi @eof
+    jsr gp_isupd
+    bne @plain
+@upd:
+    jsr gp_arg
+    jmp ___stdio_upd_getc
+@plain:
+    ldy #F_BUFPOS + 1           ; buf_pos < buf_len: a byte in the buffer
+    lda ($08),y
+    ldy #F_BUFLEN + 1
+    cmp ($08),y
+    bcc @have
+    bne @fill
+    ldy #F_BUFPOS
+    lda ($08),y
+    ldy #F_BUFLEN
+    cmp ($08),y
+    bcc @have
+@fill:
+    jsr gp_arg
+    jsr __fill_read_buffer
+    txa
+    bmi @eof
+    jsr gp_ptr
+    ldy #F_BUFLEN
+    lda ($08),y
+    iny
+    ora ($08),y
+    bne @have
+    ldy #F_FLAGS
+    lda ($08),y
+    ora #_IOEOF
+    sta ($08),y
+    bra @eof
+@have:
+    ldy #F_BUFPOS
+    jsr gp_at                   ; $0A: buffer + buf_pos
+    ldy #0
+    lda ($0A),y
+    sta gp_c
+    ldy #F_BUFPOS
+    jsr gp_inc16
+    jsr gp_posinc
+    lda gp_c
+    ldx #0
+    rts
+@eof:
+    lda #$FF
+    tax
+    rts
+endproc
+
+proc _fputc
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $08, $09, $0A, $0B, $14, $15
+    .zp_release $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta gp_c
+    lda $12
+    sta gp_s
+    ldx $13
+    stx gp_s + 1
+    ora $13
+    beq @eof
+    jsr gp_ptr
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOWRITE
+    beq @eof
+    lda gp_s                    ; stdout, stderr: the screen
+    ldx gp_s + 1
+    cmp _stdout
+    bne @notout
+    cpx _stdout + 1
+    beq @screen
+@notout:
+    cmp _stderr
+    bne @file
+    cpx _stderr + 1
+    bne @file
+@screen:
+    lda gp_c
+    sta $10
+    lda #0
+    sta $11
+    jsr _putchar
+    jsr gp_ptr
+    jsr gp_posinc
+    bra @done
+@file:
+    ldy #F_UPDCHAN              ; a '+' stream: its writing channel
+    lda ($08),y
+    beq @plain
+    jsr gp_isupd
+    beq @upd
+    lda #UPD_WRITE
+    jsr gp_seq
+    bmi @eof
+    jsr gp_isupd
+    bne @plain
+@upd:
+    jsr gp_arg
+    lda #<gp_c
+    sta $12
+    lda #>gp_c
+    sta $13
+    lda #1
+    sta $14
+    lda #0
+    sta $15
+    jsr ___stdio_upd_put
+    txa
+    bmi @eof
+    bra @done
+@plain:
+    ldy #F_BUFLEN + 1           ; buf_len >= buf_size: written out first
+    lda ($08),y
+    ldy #F_BUFSIZE + 1
+    cmp ($08),y
+    bcc @room
+    bne @full
+    ldy #F_BUFLEN
+    lda ($08),y
+    ldy #F_BUFSIZE
+    cmp ($08),y
+    bcc @room
+@full:
+    jsr gp_flush
+    bmi @eof
+@room:
+    ldy #F_BUFLEN
+    jsr gp_at                   ; $0A: buffer + buf_len
+    lda gp_c
+    ldy #0
+    sta ($0A),y
+    ldy #F_BUFLEN
+    jsr gp_inc16
+    jsr gp_posinc
+    lda gp_c                    ; a text stream's newline: written out
+    cmp #13
+    bne @done
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOBINARY
+    bne @done
+    jsr gp_flush
+    bmi @eof
+@done:
+    lda gp_c
+    ldx #0
+    rts
+@eof:
+    lda #$FF
+    tax
+    rts
+endproc
+
+; $08/$09 = the stream
+proc gp_ptr
+    .func_flags zp_call
+    .zp_clobbers $08, $09
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    lda gp_s
+    sta $08
+    lda gp_s + 1
+    sta $09
+    rts
+endproc
+
+; $10/$11 = the stream (a call's first parameter)
+proc gp_arg
+    .func_flags zp_call
+    .zp_clobbers $10, $11
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    lda gp_s
+    sta $10
+    lda gp_s + 1
+    sta $11
+    rts
+endproc
+
+; Z set if the stream is positioned (backend _IOBACKEND_UPDATE; the weak
+; member's ___stdio_upd_weak, 0, read so that it is linked)
+proc gp_isupd
+    .func_flags zp_call
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+
+    lda #BACKEND_UPDATE
+    clc
+    adc ___stdio_upd_weak
+    ldy #F_BACKEND
+    cmp ($08),y
+    rts
+endproc
+
+; __stdio_upd_seq(stream, A): N set if it failed; $08/$09 set again
+proc gp_seq
+    .func_flags zp_call
+    .zp_clobbers $08, $09, $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    sta $12
+    lda #0
+    sta $13
+    jsr gp_arg
+    jsr ___stdio_upd_seq
+    jsr gp_ptr
+    txa
+    rts
+endproc
+
+; _flush_write_buffer(stream): N set if it failed; $08/$09 set again
+proc gp_flush
+    .func_flags zp_call
+    .zp_clobbers $08, $09, $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    jsr gp_arg
+    jsr __flush_write_buffer
+    jsr gp_ptr
+    txa
+    rts
+endproc
+
+; $0A/$0B = buffer + the word at offset Y (buf_pos or buf_len)
+proc gp_at
+    .func_flags zp_call
+    .zp_clobbers $0A, $0B
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+
+    lda ($08),y
+    sta $0A
+    iny
+    lda ($08),y
+    sta $0B
+    ldy #F_BUFFER
+    clc
+    lda ($08),y
+    adc $0A
+    sta $0A
+    iny
+    lda ($08),y
+    adc $0B
+    sta $0B
+    rts
+endproc
+
+; the word at offset Y + 1
+proc gp_inc16
+    .func_flags zp_call
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+
+    lda ($08),y
+    clc
+    adc #1
+    sta ($08),y
+    iny
+    lda ($08),y
+    adc #0
+    sta ($08),y
+    rts
+endproc
+
+; the position + 1 (32 bits)
+proc gp_posinc
+    .func_flags zp_call
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+
+    ldy #F_POS
+@byte:
+    lda ($08),y
+    clc
+    adc #1
+    sta ($08),y
+    bne @done
+    iny
+    cpy #F_POS + 4
+    bne @byte
+@done:
+    rts
+endproc
