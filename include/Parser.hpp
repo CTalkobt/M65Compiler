@@ -145,14 +145,35 @@ private:
     // __attribute__((alias("target"))): the declared name is another name
     // for target; later uses of it are read as target
     // Declared variables' types, for typeof(name)
-    struct DeclType { std::string type; int ptrLevel = 0; bool isSigned = false; };
+    // an expression's type: arrayDims for an array (not yet decayed); known
+    // false when it could not be worked out (typeof gives int, auto an error)
+    struct DeclType {
+        std::string type; int ptrLevel = 0; bool isSigned = false;
+        std::vector<int> arrayDims; bool known = true;
+        bool literal = false;   // an unsuffixed constant: takes the other operand's signedness
+    };
     std::map<std::string, DeclType> declTypes_;
-    // typeof(expression): the declared type of a variable name, else int
+    // functions' results by name (typeof(f(x)), auto, #811)
+    std::map<std::string, DeclType> funcReturns_;
+    // typeof(expression) / auto (#811): the type of an expression as C gives
+    // it (the usual arithmetic conversions with cc45's signedness, a call's
+    // result, a member, an element, pointer arithmetic)
     DeclType typeofExpr(Expression* e);
+    DeclType promoteType(DeclType t) const;
+    DeclType arithType(DeclType l, DeclType r) const;
+    static DeclType decayType(DeclType t) {
+        if (!t.arrayDims.empty()) { t.arrayDims.erase(t.arrayDims.begin()); if (t.arrayDims.empty()) t.ptrLevel++; else t.known = false; }
+        return t;
+    }
+    // auto x = e (C23) is rewritten to __auto_type x = e (GCC), a typedef of
+    // int whose declaration takes the initializer's type (#811)
+    bool rewriteAuto();
+    void deduceAutoType(VariableDeclaration& decl, const Token& at, std::string& type, bool& isSigned,
+                        int& basePtrLevel, int& ptrLevel);
     // A file-scope declaration's type once its 'signed'/'unsigned' (taken
     // before parseVariableDeclaration) is applied (#707)
     void noteDeclType(const VariableDeclaration& vd) {
-        declTypes_[vd.name] = {vd.type, vd.pointerLevel, vd.isSigned};
+        declTypes_[vd.name] = {vd.type, vd.pointerLevel, vd.isSigned, vd.arrayDims};
     }
     std::string pendingAlias_;
     // __attribute__((vector_size(N))) / ((mode(M))): applied by

@@ -4,7 +4,9 @@
  * The controller is the program's (as test_net_xemu.c's): the router
  * 192.168.1.1 answers ARP and runs a TCP echo server on port 7 (MSS 536,
  * window 4096; it can drop the next data segment it gets), refuses port 9
- * (a RST) and checks what it gets on port 1 (a sink) byte by byte, and
+ * (a RST) and checks what it gets on port 1 (a sink) byte by byte; port 3
+ * is the same sink whose window closes after 500 bytes and opens again only
+ * in its answer to the second zero-window probe (the update lost: #885), and
  * answers a segment for 10.9.9.9 with an ICMP host unreachable (#881); for a
  * listening socket the program plays the client from 192.168.1.9 (put_tcp),
  * a segment at a time, checking each answer (last). Checksums with its own
@@ -143,6 +145,8 @@ static struct {
     unsigned int port, sport;           /* (ours, the stack's) */
     unsigned long seq, ack;             /* our next to send, the stack's next expected */
     unsigned char fin_sent, closed, drop_next, drops;
+    unsigned int win;                   /* the window we advertise */
+    unsigned char zw_probes;            /* port 3: the stack's window probes */
 } pr;
 static unsigned int sinklen;          /* (what the sink got, checked as it comes) */
 static unsigned char sink_bad;
@@ -152,7 +156,7 @@ static unsigned char sink_bad;
 static unsigned char syn_mss_ok;
 
 static void pr_send(unsigned char flags, const unsigned char *data, unsigned int n) {
-    put_tcp(gw_mac, gw_ip, pr.port, pr.sport, pr.seq, pr.ack, flags, 4096, data, n, 0);
+    put_tcp(gw_mac, gw_ip, pr.port, pr.sport, pr.seq, pr.ack, flags, pr.win, data, n, 0);
     pr.seq += n;
     if (flags & (F_SYN | F_FIN)) pr.seq++;
 }
@@ -218,6 +222,8 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
         pr.seq = 1000;
         pr.ack = seq + 1;
         pr.fin_sent = pr.closed = 0;
+        pr.win = 4096;
+        pr.zw_probes = 0;
 #ifdef TCP_SIM_HTTP
         http_reqlen = 0;
         http_busy = 0;
@@ -231,6 +237,11 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
     if (dl && pr.drop_next) {           /* lost */
         pr.drop_next = 0;
         pr.drops++;
+        return;
+    }
+    if (pr.port == 3 && !dl && seq == pr.ack - 1 && pr.win == 0) {   /* a window probe */
+        if (++pr.zw_probes >= 2) pr.win = 4096;     /* (open again: said only now) */
+        pr_send(F_ACK, 0, 0);
         return;
     }
     if (seq != pr.ack) {                /* not the next: a duplicate ACK */
@@ -251,6 +262,7 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
             for (k = 0; k < dl; k++)
                 if (t[hl + k] != BIGBYTE(sinklen + k)) sink_bad = 1;
             sinklen += dl;
+            if (pr.port == 3 && sinklen >= 500 && pr.zw_probes < 2) pr.win = 0;   /* full */
             pr_send(F_ACK, 0, 0);
         }
     }

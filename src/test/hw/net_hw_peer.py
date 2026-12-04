@@ -12,12 +12,14 @@ bytes sent, read back, and D5 04 1 (matched) or D5 04 0 sent to it by UDP;
 D5 05 count size port (2 bytes each) is answered by a burst of count
 datagrams of size bytes to the sender's port, D5 06 n-hi n-lo and then
 (n + k) & 255 (net_irq_hw.c); any other datagram is echoed back as it is. TCP 4568: what comes is echoed
-back until the MEGA65 closes. UDP 6666: <net.h>'s net_log lines (as
+back until the MEGA65 closes. TCP 4570: read only after 5 s (a zero window,
+tcp_persist_hw.c), then checked. UDP 6666: <net.h>'s net_log lines (as
 netconsole's), written out. Each event is logged; Ctrl-C ends it.
 """
 import socket, threading, time, sys
 
 UDP_PORT, TCP_PORT, LOG_PORT = 4567, 4568, 6666
+ZW_PORT = 4570
 
 
 def petscii(b):
@@ -103,6 +105,31 @@ def tcp_client(c, addr):
     log(f"TCP from {addr[0]}:{addr[1]} closed after {total} bytes echoed")
 
 
+def zero_window_loop():
+    """TCP 4570 (tcp_persist_hw.c, #885): a small receive buffer, nothing read
+    for 5 s (the window goes to 0: the MEGA65 probes), then all of it read
+    and checked against (k * 7 + 1) & 255."""
+    ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ls.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+    ls.bind(("", ZW_PORT))
+    ls.listen(1)
+    log(f"TCP {ZW_PORT} ready (zero window)")
+    while True:
+        c, addr = ls.accept()
+        log(f"zero-window connection from {addr[0]}:{addr[1]}; not reading for 5 s")
+        time.sleep(5)
+        got = b""
+        while True:
+            d = c.recv(4096)
+            if not d:
+                break
+            got += d
+        ok = all(b == (k * 7 + 1) & 255 for k, b in enumerate(got))
+        log(f"zero-window: {len(got)} bytes, {'match' if ok else 'MISMATCH'}")
+        c.close()
+
+
 def tcp_loop():
     ts = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     ts.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -130,6 +157,7 @@ def log_loop():
 
 if __name__ == "__main__":
     threading.Thread(target=tcp_loop, daemon=True).start()
+    threading.Thread(target=zero_window_loop, daemon=True).start()
     threading.Thread(target=log_loop, daemon=True).start()
     try:
         udp_loop()

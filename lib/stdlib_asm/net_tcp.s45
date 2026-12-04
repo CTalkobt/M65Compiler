@@ -21,11 +21,13 @@
 ; send ring (___net_sock_buf bytes of the far heap) until ACKed: up to two
 ; segments, and the peer's window, in flight; when RTO passes without an
 ; ACK, sent again from SND.UNA (1 s, doubled each time to 8 s; after 6 the
-; connection is dropped: ETIMEDOUT); a segment that waited for ARP goes as
+; connection is dropped: ETIMEDOUT); a peer's window of 0 is probed when
+; nothing is in flight (__nt_persist, #885); a segment that waited for ARP goes as
 ; soon as net_poll has the answer. The window advertised is the receive
 ; ring's free room (an ACK when it opens again after recv). closesocket
 ; sends a FIN after what is still to send; the slot comes back when the
-; connection has closed (TIME_WAIT 2 s, not 2 MSL: the slots are few).
+; connection has closed (TIME_WAIT 2 s, not 2 MSL: the slots are few; socket
+; takes a closed one in TIME_WAIT back when no slot is free, #911).
 ; listen: a SYN for a listening socket takes a free slot of its own (a
 ; SYN-ACK; no slot: a RST), which accept hands out once established.
 ; The ZP convention in either library (__fastcall__ in the headers).
@@ -604,6 +606,15 @@ proc __nt_bare
     pha
     lda #<___sko_nxt
     jsr __nt_ld
+    pla
+    jmp __nt_bare_at
+endproc
+
+; flags A of socket __nt_s at sequence __nt_a, no data
+proc __nt_bare_at
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
     ldq __nt_a
     stq __ne_seq
     ldz #0
@@ -1851,7 +1862,7 @@ proc __nt_tick1
     ldx __nt_s              ; (an ACK that waited: the peer sends again)
     ldz #0
     stz ___sk_resend,x
-    rts
+    jmp __nt_persist
 @in_flight:
     ldx __nt_s
     lda ___sk_resend,x
@@ -1860,14 +1871,7 @@ proc __nt_tick1
     stz ___sk_resend,x      ; waited for ARP: again now, not counted
     bra @again
 @timeout:
-    jsr __nt_since          ; RTO passed?
-    ldx __nt_s
-    lda ___sk_rto,x
-    cmp __nt_a
-    lda ___sk_rto1,x
-    sbc __nt_a+1
-    lda #0
-    sbc __nt_a+2
+    jsr __nt_due            ; RTO passed?
     bcs @out
     inc ___sk_retries,x
     lda ___sk_retries,x
@@ -1878,22 +1882,7 @@ proc __nt_tick1
     lda #ETIMEDOUT
     jmp __nt_finish
 @double:
-    jsr __nt_hz             ; RTO doubled, to 8 s
-    asl a
-    asl a
-    asl a
-    sta __nt_w
-    lda #0
-    rol a
-    sta __nt_w+1
-    ldx __nt_s
-    lda ___sk_rto,x
-    cmp __nt_w
-    lda ___sk_rto1,x
-    sbc __nt_w+1
-    bcs @again
-    asl ___sk_rto,x
-    rol ___sk_rto1,x
+    jsr __nt_backoff
 @again:
     jsr __nt_timer
     jsr __nt_state
@@ -1927,6 +1916,87 @@ proc __nt_tick1
     sta ___sk_state,x
 @output:
     jmp __nt_output
+endproc
+
+; socket __nt_s's RTO doubled, to 8 s at most
+proc __nt_backoff
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __nt_hz
+    asl a
+    asl a
+    asl a
+    sta __nt_w
+    lda #0
+    rol a
+    sta __nt_w+1
+    ldx __nt_s
+    lda ___sk_rto,x
+    cmp __nt_w
+    lda ___sk_rto1,x
+    sbc __nt_w+1
+    bcs @out
+    asl ___sk_rto,x
+    rol ___sk_rto1,x
+@out:
+    rts
+endproc
+
+; has socket __nt_s's RTO passed since its timer: C clear (X = __nt_s)
+proc __nt_due
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __nt_since
+    ldx __nt_s
+    lda ___sk_rto,x
+    cmp __nt_a
+    lda ___sk_rto1,x
+    sbc __nt_a+1
+    lda #0
+    sbc __nt_a+2
+    rts
+endproc
+
+; Zero-window probing (RFC 9293 3.8.6.1, #885): nothing in flight, data to
+; send and the peer's window 0 (ESTABLISHED or CLOSE_WAIT): the window it
+; opens again may come in an ACK that is lost, and nothing would ever be
+; sent. The persist timer is the socket's timer and RTO: the ACK that took
+; the last data (and gave the window 0) restarted them at 1 s. When the RTO
+; passes, a probe: an ACK one below SND.UNA, no data, outside the peer's
+; window, which it answers with an ACK carrying its window (__nt_window
+; takes it; __nt_output sends once it opens; the answer ACKs nothing new,
+; so the timer is not restarted); the RTO doubled to 8 s. Never given up
+; while the peer answers (RFC 1122 4.2.2.17); the program's send waits
+; net_timeout as with any full ring.
+proc __nt_persist
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __nt_s
+    lda ___sk_state,x
+    cmp #T_ESTAB
+    beq @state
+    cmp #T_CLOSE_WAIT
+    bne @out
+@state:
+    lda ___sk_sndwnd,x      ; the peer's window 0
+    ora ___sk_sndwnd1,x
+    bne @out
+    lda ___sk_txused,x      ; and data waiting (none in flight: all unsent)
+    ora ___sk_txused1,x
+    beq @out
+    jsr __nt_due
+    bcs @out
+    lda #<___sko_una        ; the probe: an ACK at SND.UNA - 1, no data
+    jsr __nt_ld
+    ldq __nt_a
+    deq
+    stq __nt_a
+    lda #F_ACK
+    jsr __nt_bare_at
+    jsr __nt_backoff
+    jmp __nt_timer
+@out:
+    rts
 endproc
 
 ; ---- the socket calls ----------------------------------------------------------
