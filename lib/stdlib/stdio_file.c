@@ -65,8 +65,8 @@ FILE *stdin = &_stdin_file;
 FILE *stdout = &_stdout_file;
 FILE *stderr = &_stderr_file;
 
-/* File descriptor allocation table */
-static FILE *_open_files[FOPEN_MAX] = {
+/* The open streams (fopen / fclose: lib/stdlib_asm/stdio_open.s45) */
+FILE *__stdio_files[FOPEN_MAX] = {
     &_stdin_file, &_stdout_file, &_stderr_file,
     NULL, NULL, NULL, NULL, NULL
 };
@@ -74,30 +74,6 @@ static FILE *_open_files[FOPEN_MAX] = {
 /* ============================================================================
  * INTERNAL HELPERS
  * ============================================================================ */
-
-/**
- * Find an available file descriptor slot
- * Returns slot index (0-FOPEN_MAX) or -1 if no slots available
- */
-static int _find_free_slot(void) {
-    for (int i = 3; i < FOPEN_MAX; i++) {
-        if (_open_files[i] == NULL) {
-            return i;
-        }
-    }
-    return -1;
-}
-
-/**
- * Allocate a new FILE structure
- */
-static FILE *_alloc_file(void) {
-    FILE *fp = (FILE *)malloc(sizeof(FILE));
-    if (!fp) return NULL;
-
-    memset(fp, 0, sizeof(FILE));
-    return fp;
-}
 
 /**
  * Parse mode string and set FILE flags
@@ -108,95 +84,22 @@ __fastcall__ unsigned char __cbm_parse_mode(const char *mode, unsigned char *cbm
 #define _parse_mode __cbm_parse_mode
 
 /* Forward declarations from stdio_cbm.c */
-extern fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
+extern __fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
 __fastcall__ int cbm_drive_status(unsigned char device);
 /* lib/stdlib_asm/cbm_dos_name.s45 */
 __fastcall__ void __cbm_dos_name(char *dst, const char *name, unsigned char flags, unsigned char cbm_type);
-extern int cbm_read(fd_t fd, void *buffer, unsigned int length);
-extern int cbm_write(fd_t fd, const void *buffer, unsigned int length);
-extern int cbm_close(fd_t fd);
+extern __fastcall__ int cbm_read(fd_t fd, void *buffer, unsigned int length);
+extern __fastcall__ int cbm_write(fd_t fd, const void *buffer, unsigned int length);
+extern __fastcall__ int cbm_close(fd_t fd);
 
-/**
- * Open file via Commodore KERNAL
- * Returns file handle (0-15) on success, -1 on error
- */
-int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags) {
-    /* Determine device number (default: disk) */
-    unsigned char device = CBM_DEVICE_DISK;
-    /* The DOS takes the type and direction from the name: "0:NAME,S,R",
-     * "@0:NAME,S,W" (the @ replaces an existing file, as C's "w" truncates),
-     * "0:NAME,S,A"; U for a USR ("b") file. The "0:" keeps a first '$', '_'
-     * or '#' a letter of the name (the DOS's directory, directory of
-     * scratched files, buffer; #785). A name with a ',' is passed as is
-     * (lib/stdlib_asm/cbm_dos_name.s45). */
-    static char name[48];
-    __cbm_dos_name(name, filename, flags, cbm_type);
-
-    /* Each open file on its own drive channel (secondary address = its
-     * logical file number) */
-    fd_t fd = cbm_open_ext(device, name, cbm_type, 0xFF);
-    if (fd < 0) return -1;
-
-    /* OPEN succeeds even for a missing file: the drive reports errors
-     * (62 FILE NOT FOUND, ...) on its command channel */
-    signed int st = cbm_drive_status(device);
-    if (st >= 20) {
-        cbm_close(fd);
-        return -1;
-    }
-    return (int)fd;
-}
-
-/**
- * Flush FILE write buffer to device
- * Returns 0 on success, EOF on error
- */
-int _flush_write_buffer(FILE *stream) {
-    if (!stream || !(stream->flags & _IOWRITE)) {
-        return 0;
-    }
-    /* (a '+' stream's buffer holds what it read unless it is writing) */
-    if (stream->upd_chan && stream->upd_chan != _UPD_WRITE) return 0;
-
-    if (stream->buf_len > 0) {
-        int written = cbm_write(stream->handle, stream->buffer, stream->buf_len);
-        if (written < 0 || written < stream->buf_len) {
-            stream->flags |= _IOERR;
-            return EOF;
-        }
-        stream->buf_pos = 0;
-        stream->buf_len = 0;
-    }
-
-    return 0;
-}
-
-/**
- * Fill FILE read buffer from device
- * Returns 0 on success, EOF on error or EOF
- */
-int _fill_read_buffer(FILE *stream) {
-    /* (an update stream reads its blocks: stdio_update.c) */
-    if (!stream || !(stream->flags & _IOREAD) || stream->backend == _IOBACKEND_UPDATE) {
-        if (stream) stream->flags |= _IOEOF;
-        return EOF;
-    }
-
-    int nread = cbm_read(stream->handle, stream->buffer, stream->buf_size);
-    if (nread < 0) {
-        stream->flags |= _IOERR;
-        return EOF;
-    }
-
-    if (nread == 0) {
-        stream->flags |= _IOEOF;
-        return EOF;
-    }
-
-    stream->buf_pos = 0;
-    stream->buf_len = nread;
-    return 0;
-}
+/* _kernal_open, _flush_write_buffer, _fill_read_buffer, fopen, fclose and
+ * the stream helpers below: lib/stdlib_asm/stdio_open.s45 */
+__fastcall__ int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
+__fastcall__ int _flush_write_buffer(FILE *stream);
+__fastcall__ int _fill_read_buffer(FILE *stream);
+__fastcall__ int __stdio_open_stream(FILE *fp, const char *filename, const char *mode);
+__fastcall__ int __stdio_close_stream(FILE *fp);
+__fastcall__ void __stdio_free_stream(FILE *fp);
 
 /* ============================================================================
  * PUBLIC API
@@ -204,18 +107,15 @@ int _fill_read_buffer(FILE *stream) {
 
 /* the positioned '+' stream (stdio_update.c, linked by fseek; else
  * stdio_upd_weak.c's) */
-int __stdio_upd_overwrite(FILE *fp);
+__fastcall__ int __stdio_upd_overwrite(FILE *fp);
 int __stdio_upd_flush(FILE *fp);
-int __stdio_upd_close(FILE *fp);
-
-/* tmpfile's stream scratched when closed (tmpfile.c sets it) */
-void (*__stdio_tmp_close)(FILE *fp);
+__fastcall__ int __stdio_upd_close(FILE *fp);
 
 /* A '+' stream's channel switched for reading (want _UPD_READ) or writing
  * (_UPD_WRITE; FILE.upd_chan in <stdio.h>). 0, or -1: a read at the end
  * (EOF), an error. "r+" writing before its reads reached the end overwrites:
  * the stream positioned (__stdio_upd_overwrite; ESPIPE without fseek). */
-int __stdio_upd_seq(FILE *fp, unsigned char want) {
+__fastcall__ int __stdio_upd_seq(FILE *fp, unsigned char want) {
     unsigned char c = fp->upd_chan;
     int h;
     if (c == want) return 0;
@@ -247,138 +147,6 @@ int __stdio_upd_seq(FILE *fp, unsigned char want) {
     return 0;
 }
 
-/* Open filename into fp (its fields cleared but name/buffer kept free).
- * '+' modes: "r+" and "a+" open the file for reading ("r+" fails without
- * it; "a+" then makes it with its first write), "w+" opens nothing yet. */
-static int _open_stream(FILE *fp, const char *filename, const char *mode) {
-    unsigned char cbm_type = CBM_T_SEQ;
-    unsigned char flags = _parse_mode(mode, &cbm_type);
-    int handle = 0;
-    if (!flags) { errno = EINVAL; return -1; }
-
-    fp->name = (char *)malloc(strlen(filename) + 1);
-    if (!fp->name) { errno = ENOMEM; return -1; }
-    strcpy(fp->name, filename);
-    fp->cbm_type = cbm_type;
-    fp->mode = flags;
-    fp->flags = flags & (_IOREAD | _IOWRITE | _IOAPPEND | _IOBINARY);
-    fp->position = 0;
-    fp->file_size = 0;
-    fp->buf_pos = 0;
-    fp->buf_len = 0;
-    fp->ungetc_pending = 0;
-    fp->dirty = 0;
-
-    if ((flags & (_IOREAD | _IOWRITE)) == (_IOREAD | _IOWRITE)) {
-        fp->upd_chan = _UPD_NEW;
-        if (!(flags & _IOTRUNC)) {
-            handle = _kernal_open(filename, cbm_type, _IOREAD);
-            if (handle >= 0) fp->upd_chan = _UPD_READ;
-            else if (!(flags & _IOAPPEND)) return -1;
-            else handle = 0;
-        }
-    } else {
-        handle = _kernal_open(filename, cbm_type, flags);
-        if (handle < 0) return -1;
-    }
-    fp->handle = (unsigned char)handle;
-    fp->backend = CBM_DEVICE_KERNAL;
-    fp->buffer = (unsigned char *)malloc(BUFSIZ);
-    if (!fp->buffer) {
-        if (fp->upd_chan != _UPD_NEW) cbm_close(handle);
-        errno = ENOMEM;
-        return -1;
-    }
-    fp->buf_size = BUFSIZ;
-    fp->flags |= _IOMYBUF;  /* Mark buffer as malloc'd */
-    return 0;
-}
-
-/* Release what _open_stream allocated */
-static void _free_stream(FILE *fp) {
-    if ((fp->flags & _IOMYBUF) && fp->buffer) free(fp->buffer);
-    fp->buffer = NULL;
-    if (fp->name) free(fp->name);
-    fp->name = NULL;
-}
-
-/**
- * fopen - Open a file
- */
-FILE *fopen(const char *filename, const char *mode) {
-    if (!filename || !mode) {
-        return NULL;
-    }
-
-    /* Find free slot */
-    int slot = _find_free_slot();
-    if (slot < 0) {
-        return NULL;  /* Too many open files */
-    }
-
-    /* Allocate FILE structure */
-    FILE *fp = _alloc_file();
-    if (!fp) {
-        return NULL;
-    }
-
-    if (_open_stream(fp, filename, mode) < 0) {
-        _free_stream(fp);
-        free(fp);
-        return NULL;
-    }
-
-    /* Store in open files table */
-    _open_files[slot] = fp;
-
-    return fp;
-}
-
-/* Finish a stream: write out what is buffered, close the file */
-static int _close_stream(FILE *stream) {
-    int r = 0;
-    if (stream->backend == _IOBACKEND_UPDATE) {
-        r = __stdio_upd_close(stream);
-    } else {
-        /* ("w+" / "a+" with nothing written: the file made, empty) */
-        if (stream->upd_chan == _UPD_NEW && __stdio_upd_seq(stream, _UPD_WRITE) < 0) r = EOF;
-        if ((stream->flags & _IOWRITE) && _flush_write_buffer(stream) < 0) r = EOF;
-        if (stream->upd_chan != _UPD_END && stream->upd_chan != _UPD_NEW) cbm_close(stream->handle);
-    }
-    if (stream->upd_tmp) __stdio_tmp_close(stream);
-    _free_stream(stream);
-    return r;
-}
-
-/**
- * fclose - Close a file
- */
-int fclose(FILE *stream) {
-    if (!stream) {
-        return EOF;
-    }
-
-    /* Prevent closing stdin/stdout/stderr */
-    if (stream == stdin || stream == stdout || stream == stderr) {
-        return 0;  /* Silently succeed */
-    }
-
-    int r = _close_stream(stream);
-
-    /* Remove from open files table */
-    for (int i = 0; i < FOPEN_MAX; i++) {
-        if (_open_files[i] == stream) {
-            _open_files[i] = NULL;
-            break;
-        }
-    }
-
-    /* Free FILE structure */
-    free(stream);
-
-    return r;
-}
-
 /**
  * freopen - Reopen a file
  */
@@ -389,14 +157,11 @@ FILE *freopen(const char *filename, const char *mode, FILE *stream) {
 
     /* Close existing file (writing out what is still buffered) */
     if (stream != stdin && stream != stdout && stream != stderr) {
-        _close_stream(stream);
+        __stdio_close_stream(stream);
     }
-    stream->flags = 0;
-    stream->buffer = NULL;
-    stream->name = NULL;
 
-    if (_open_stream(stream, filename, mode) < 0) {
-        _free_stream(stream);
+    if (__stdio_open_stream(stream, filename, mode) < 0) {
+        __stdio_free_stream(stream);
         return NULL;
     }
     return stream;
@@ -410,8 +175,8 @@ int fflush(FILE *stream) {
     if (!stream) {
         /* Flush all open files */
         for (int i = 0; i < FOPEN_MAX; i++) {
-            if (_open_files[i] && (_open_files[i]->flags & _IOWRITE)) {
-                if (fflush(_open_files[i]) < 0) {
+            if (__stdio_files[i] && (__stdio_files[i]->flags & _IOWRITE)) {
+                if (fflush(__stdio_files[i]) < 0) {
                     return EOF;
                 }
             }

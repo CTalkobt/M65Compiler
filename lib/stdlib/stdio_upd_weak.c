@@ -11,20 +11,20 @@
 const unsigned char __stdio_upd_weak = 0;
 
 #pragma weak
-int __stdio_upd_overwrite(FILE *fp) {
+__fastcall__ int __stdio_upd_overwrite(FILE *fp) {
     (void)fp;
     errno = ESPIPE;
     return -1;
 }
 
 #pragma weak
-int __stdio_upd_getc(FILE *fp) {
+__fastcall__ int __stdio_upd_getc(FILE *fp) {
     (void)fp;
     return EOF;
 }
 
 #pragma weak
-int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n) {
+__fastcall__ int __stdio_upd_put(FILE *fp, const unsigned char *src, unsigned int n) {
     (void)fp;
     (void)src;
     (void)n;
@@ -38,7 +38,13 @@ int __stdio_upd_flush(FILE *fp) {
 }
 
 #pragma weak
-int __stdio_upd_close(FILE *fp) {
+__fastcall__ int __stdio_upd_close(FILE *fp) {
     (void)fp;
     return 0;
+}
+
+/* tmpfile.c's: fclose scratching a tmpfile (none without tmpfile) */
+#pragma weak
+__fastcall__ void __stdio_tmp_scratch(FILE *fp) {
+    (void)fp;
 }

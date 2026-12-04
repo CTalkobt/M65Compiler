@@ -10,9 +10,9 @@
 #include <stdio.h>
 #include <errno.h>
 
-int _fill_read_buffer(FILE *stream);
-int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
-extern int cbm_close(fd_t fd);
+__fastcall__ int _fill_read_buffer(FILE *stream);
+__fastcall__ int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
+extern __fastcall__ int cbm_close(fd_t fd);
 
 /* A read stream: consume bytes up to position target (EOF stops early) */
 static void _skip_to(FILE *stream, unsigned long target) {

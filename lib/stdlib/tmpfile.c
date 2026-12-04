@@ -7,9 +7,9 @@
 
 #include <stdio.h>
 
-extern void (*__stdio_tmp_close)(FILE *fp);
-
-static void scratch(FILE *fp) {
+/* fclose's (lib/stdlib_asm/stdio_open.s45): the file scratched; a weak
+ * no-op in stdio_upd_weak.c without tmpfile */
+__fastcall__ void __stdio_tmp_scratch(FILE *fp) {
     remove(fp->name);
 }
 
@@ -20,7 +20,6 @@ FILE *tmpfile(void) {
     fp = fopen(name, "w+b");
     if (fp) {
         fp->upd_tmp = 1;
-        __stdio_tmp_close = scratch;
     }
     return fp;
 }
