@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<crypto.h>`: SHA-512 and Ed25519 signature verification (#912)
+
+- `sha512_init` / `sha512_update` / `sha512_final` / `sha512` (FIPS 180-4), in assembly (`sha512_core.s45`).
+- `ed25519_verify(sig, msg, len, pub)` (RFC 8032): 0 or -1; on X25519's field arithmetic (`ed25519.s45`; fe25519's
+  table runner is now `___fe_run`, exported); about 2.4 s. For SSH's host keys (#912).
+- `test_sha512_xemu.c`, `test_ed25519_xemu.c` (both conventions).
+
 ### Fix: `cbm_rdtim`'s 12 o'clock hours (#908)
 
 - The MEGA65 KERNAL's RDTIM turns CIA 1's 12-hour clock into 24 hours by adding 12 for PM, so 12:xx PM came back as

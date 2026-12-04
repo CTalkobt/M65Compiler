@@ -1,0 +1,857 @@
+; sha512_core.s45 — SHA-512 (FIPS 180-4) for <crypto.h> (#912: Ed25519's hash)
+;
+;   sha512_init / sha512_update / sha512_final / sha512 (<crypto.h>): the
+;       context (sha512_ctx: h 0, buf 64, n 192, len 193) whole blocks
+;       through __s5_block, the rest kept in buf; at the end the padding
+;       ($80, zeros, the length in bits, big-endian, in the last 16 bytes)
+;       and the digest's words byte-swapped
+;
+; The 64-bit words are little-endian in memory (the context's h too) and
+; are worked on in R, a register file of 8-byte slots addressed by their
+; offset (X the destination, Y the source): the message schedule as a ring
+; of 16 words, a..h, T1, T2 and temporaries. The operations are byte loops
+; (__s5_mov / add / xor / and / or); a rotation right by n is a byte rotation
+; then n & 7 single bits (__s5_rotr; __s5_shr shifts). Speed is not the
+; point here: Ed25519 hashes one or two blocks.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _sha512_init, _sha512_update, _sha512_final, _sha512
+.extern _memcpy
+
+KP = $0A                    ; K[t]'s pointer (__zp_scratch)
+
+; R's slots
+RW = 0                      ; W[0..15]: 128 bytes
+HA = 128
+HB = 136
+HC = 144
+HD = 152
+HE = 160
+HF = 168
+HG = 176
+HH = 184
+T1 = 192
+T2 = 200
+SS = 208
+UU = 216
+KK = 224
+
+.segment "data"
+KT:
+    .dword $D728AE22, $428A2F98, $23EF65CD, $71374491
+    .dword $EC4D3B2F, $B5C0FBCF, $8189DBBC, $E9B5DBA5
+    .dword $F348B538, $3956C25B, $B605D019, $59F111F1
+    .dword $AF194F9B, $923F82A4, $DA6D8118, $AB1C5ED5
+    .dword $A3030242, $D807AA98, $45706FBE, $12835B01
+    .dword $4EE4B28C, $243185BE, $D5FFB4E2, $550C7DC3
+    .dword $F27B896F, $72BE5D74, $3B1696B1, $80DEB1FE
+    .dword $25C71235, $9BDC06A7, $CF692694, $C19BF174
+    .dword $9EF14AD2, $E49B69C1, $384F25E3, $EFBE4786
+    .dword $8B8CD5B5, $0FC19DC6, $77AC9C65, $240CA1CC
+    .dword $592B0275, $2DE92C6F, $6EA6E483, $4A7484AA
+    .dword $BD41FBD4, $5CB0A9DC, $831153B5, $76F988DA
+    .dword $EE66DFAB, $983E5152, $2DB43210, $A831C66D
+    .dword $98FB213F, $B00327C8, $BEEF0EE4, $BF597FC7
+    .dword $3DA88FC2, $C6E00BF3, $930AA725, $D5A79147
+    .dword $E003826F, $06CA6351, $0A0E6E70, $14292967
+    .dword $46D22FFC, $27B70A85, $5C26C926, $2E1B2138
+    .dword $5AC42AED, $4D2C6DFC, $9D95B3DF, $53380D13
+    .dword $8BAF63DE, $650A7354, $3C77B2A8, $766A0ABB
+    .dword $47EDAEE6, $81C2C92E, $1482353B, $92722C85
+    .dword $4CF10364, $A2BFE8A1, $BC423001, $A81A664B
+    .dword $D0F89791, $C24B8B70, $0654BE30, $C76C51A3
+    .dword $D6EF5218, $D192E819, $5565A910, $D6990624
+    .dword $5771202A, $F40E3585, $32BBD1B8, $106AA070
+    .dword $B8D2D0C8, $19A4C116, $5141AB53, $1E376C08
+    .dword $DF8EEB99, $2748774C, $E19B48A8, $34B0BCB5
+    .dword $C5C95A63, $391C0CB3, $E3418ACB, $4ED8AA4A
+    .dword $7763E373, $5B9CCA4F, $D6B2B8A3, $682E6FF3
+    .dword $5DEFB2FC, $748F82EE, $43172F60, $78A5636F
+    .dword $A1F0AB72, $84C87814, $1A6439EC, $8CC70208
+    .dword $23631E28, $90BEFFFA, $DE82BDE9, $A4506CEB
+    .dword $B2C67915, $BEF9A3F7, $E372532B, $C67178F2
+    .dword $EA26619C, $CA273ECE, $21C0C207, $D186B8C7
+    .dword $CDE0EB1E, $EADA7DD6, $EE6ED178, $F57D4F7F
+    .dword $72176FBA, $06F067AA, $A2C898A6, $0A637DC5
+    .dword $BEF90DAE, $113F9804, $131C471B, $1B710B35
+    .dword $23047D84, $28DB77F5, $40C72493, $32CAAB7B
+    .dword $15C9BEBC, $3C9EBE0A, $9C100D4C, $431D67C4
+    .dword $CB3E42B6, $4CC5D4BE, $FC657E2A, $597F299C
+    .dword $3AD6FAEC, $5FCB6FAB, $4A475817, $6C44198C
+
+IV:
+    .dword $F3BCC908, $6A09E667, $84CAA73B, $BB67AE85
+    .dword $FE94F82B, $3C6EF372, $5F1D36F1, $A54FF53A
+    .dword $ADE682D1, $510E527F, $2B3E6C1F, $9B05688C
+    .dword $FB41BD6B, $1F83D9AB, $137E2179, $5BE0CD19
+
+.segment "bss"
+R:          .res 232        ; the register file
+CNT:        .res 1          ; a loop's count,
+CNT2:       .res 1          ;   the bits left,
+DST:        .res 1          ; __s5_rotr's destination,
+DST7:       .res 1          ;   its last byte,
+SRC:        .res 1          ;   source,
+BOFF:       .res 1          ;   byte rotation,
+NB:         .res 1          ;   count,
+SHF:        .res 1          ;   1: a shift
+TT:         .res 1          ; the round t
+OT:         .res 1          ; W[t]'s slot, W[t-2]'s, W[t-7]'s, W[t-15]'s
+O2:         .res 1
+O7:         .res 1
+O15:        .res 1
+SC:         .res 2          ; the API's context,
+SD:         .res 2          ;   data,
+SL:         .res 2          ;   length left,
+SK:         .res 1          ;   a piece
+SO:         .res 2          ; sha512_final's out
+CTX1:       .res 197        ; sha512's own context
+
+.segment "code"
+
+.macro op5 fn, d, s
+    ldx #(d)
+    ldy #(s)
+    jsr fn
+.endmacro
+
+.macro rot5 d, s, n
+    lda #(n)
+    ldx #(d)
+    ldy #(s)
+    jsr __s5_rotr
+.endmacro
+
+.macro shr5 d, s, n
+    lda #(n)
+    ldx #(d)
+    ldy #(s)
+    jsr __s5_shr
+.endmacro
+
+; ---- R's operations: R[X..X+7] op= R[Y..Y+7] -------------------------------------
+
+proc __s5_mov
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    lda #8
+    sta CNT
+@byte:
+    lda R,y
+    sta R,x
+    inx
+    iny
+    dec CNT
+    bne @byte
+    rts
+endproc
+
+proc __s5_add
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda #8
+    sta CNT
+    clc
+@byte:
+    lda R,x
+    adc R,y
+    sta R,x
+    inx
+    iny
+    dec CNT
+    bne @byte
+    rts
+endproc
+
+proc __s5_xor
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    lda #8
+    sta CNT
+@byte:
+    lda R,x
+    eor R,y
+    sta R,x
+    inx
+    iny
+    dec CNT
+    bne @byte
+    rts
+endproc
+
+proc __s5_and
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    lda #8
+    sta CNT
+@byte:
+    lda R,x
+    and R,y
+    sta R,x
+    inx
+    iny
+    dec CNT
+    bne @byte
+    rts
+endproc
+
+proc __s5_or
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    lda #8
+    sta CNT
+@byte:
+    lda R,x
+    ora R,y
+    sta R,x
+    inx
+    iny
+    dec CNT
+    bne @byte
+    rts
+endproc
+
+; R[X] = R[Y] rotated right by A (__s5_shr: shifted right); X != Y
+proc __s5_shr
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    lda #1
+    sta SHF
+    pla
+    bra __s5_rot
+endproc
+
+proc __s5_rotr
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    lda #0
+    sta SHF
+    pla
+    jmp __s5_rot
+endproc
+
+proc __s5_rot
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta NB
+    stx DST
+    sty SRC
+    txa
+    clc
+    adc #7
+    sta DST7
+    lda NB                  ; whole bytes: dst[i] = src[i + n / 8]
+    lsr a
+    lsr a
+    lsr a
+    sta BOFF
+    ldz #0
+@byte:
+    tza
+    clc
+    adc BOFF
+    cmp #8
+    bcc @in
+    ldx SHF                 ; past the top: 0 for a shift, else around
+    bne @zero
+    sbc #8
+@in:
+    clc
+    adc SRC
+    tay
+    lda R,y
+    bra @put
+@zero:
+    lda #0
+@put:
+    pha
+    tza
+    clc
+    adc DST
+    tax
+    pla
+    sta R,x
+    inz
+    cpz #8
+    bne @byte
+    lda NB                  ; then n & 7 bits
+    and #7
+    beq @out
+    sta CNT2
+@bit:
+    lda #8
+    sta CNT
+    ldx DST7
+    lda SHF
+    bne @shift
+    ldy DST                 ; (bit 0 comes in at the top)
+    lda R,y
+    lsr a
+    bra @ror
+@shift:
+    clc
+@ror:
+    ror R,x
+    dex
+    dec CNT
+    bne @ror
+    dec CNT2
+    bne @bit
+@out:
+    rts
+endproc
+
+; ---- the compression function ---------------------------------------------------
+
+; h ($08: 8 words) updated by the block at $0C (128 bytes)
+proc __s5_block
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #63                 ; a..h = h
+@h_in:
+    lda ($08),y
+    sta R+HA,y
+    dey
+    bpl @h_in
+    ldy #0                  ; W[0..15]: the block, its words byte-swapped
+@w_in:
+    tya
+    eor #7
+    tax
+    lda ($0C),y
+    sta R+RW,x
+    iny
+    bpl @w_in
+    lda #<KT
+    sta KP
+    lda #>KT
+    sta KP+1
+    lda #0
+    sta TT
+    sta OT
+@round:
+    lda TT
+    cmp #16
+    bcc @have_w
+    lda OT                  ; W[t] = s1(W[t-2]) + W[t-7] + s0(W[t-15]) + W[t-16]
+    sec
+    sbc #16
+    and #127
+    sta O2
+    lda OT
+    sec
+    sbc #56
+    and #127
+    sta O7
+    lda OT
+    clc
+    adc #8
+    and #127
+    sta O15
+    lda #19                 ; s1: ROTR19 ^ ROTR61 ^ SHR6
+    ldx #SS
+    ldy O2
+    jsr __s5_rotr
+    lda #61
+    ldx #UU
+    ldy O2
+    jsr __s5_rotr
+    op5 __s5_xor, SS, UU
+    lda #6
+    ldx #UU
+    ldy O2
+    jsr __s5_shr
+    op5 __s5_xor, SS, UU
+    ldx OT                  ; (W[t-16] is W[t]'s slot)
+    ldy #SS
+    jsr __s5_add
+    ldx OT
+    ldy O7
+    jsr __s5_add
+    lda #1                  ; s0: ROTR1 ^ ROTR8 ^ SHR7
+    ldx #SS
+    ldy O15
+    jsr __s5_rotr
+    lda #8
+    ldx #UU
+    ldy O15
+    jsr __s5_rotr
+    op5 __s5_xor, SS, UU
+    lda #7
+    ldx #UU
+    ldy O15
+    jsr __s5_shr
+    op5 __s5_xor, SS, UU
+    ldx OT
+    ldy #SS
+    jsr __s5_add
+@have_w:
+    ldy #7                  ; K[t]
+@k:
+    lda (KP),y
+    sta R+KK,y
+    dey
+    bpl @k
+    clc
+    lda KP
+    adc #8
+    sta KP
+    bcc @t1
+    inc KP+1
+@t1:
+    ; T1 = h + S1(e) + Ch(e, f, g) + K[t] + W[t]
+    op5 __s5_mov, T1, HH
+    rot5 SS, HE, 14         ; S1: ROTR14 ^ ROTR18 ^ ROTR41
+    rot5 UU, HE, 18
+    op5 __s5_xor, SS, UU
+    rot5 UU, HE, 41
+    op5 __s5_xor, SS, UU
+    op5 __s5_add, T1, SS
+    op5 __s5_mov, SS, HF    ; Ch = g ^ (e & (f ^ g))
+    op5 __s5_xor, SS, HG
+    op5 __s5_and, SS, HE
+    op5 __s5_xor, SS, HG
+    op5 __s5_add, T1, SS
+    op5 __s5_add, T1, KK
+    ldx #T1
+    ldy OT
+    jsr __s5_add
+    ; T2 = S0(a) + Maj(a, b, c)
+    rot5 T2, HA, 28         ; S0: ROTR28 ^ ROTR34 ^ ROTR39
+    rot5 UU, HA, 34
+    op5 __s5_xor, T2, UU
+    rot5 UU, HA, 39
+    op5 __s5_xor, T2, UU
+    op5 __s5_mov, SS, HA    ; Maj = (a & b) | (c & (a | b))
+    op5 __s5_or, SS, HB
+    op5 __s5_and, SS, HC
+    op5 __s5_mov, UU, HA
+    op5 __s5_and, UU, HB
+    op5 __s5_or, SS, UU
+    op5 __s5_add, T2, SS
+    ; h = g, g = f, f = e, e = d + T1, d = c, c = b, b = a, a = T1 + T2
+    op5 __s5_mov, HH, HG
+    op5 __s5_mov, HG, HF
+    op5 __s5_mov, HF, HE
+    op5 __s5_mov, HE, HD
+    op5 __s5_add, HE, T1
+    op5 __s5_mov, HD, HC
+    op5 __s5_mov, HC, HB
+    op5 __s5_mov, HB, HA
+    op5 __s5_mov, HA, T1
+    op5 __s5_add, HA, T2
+    lda OT
+    clc
+    adc #8
+    and #127
+    sta OT
+    inc TT
+    lda TT
+    cmp #80
+    beq @rounds_done
+    jmp @round
+@rounds_done:
+    ldy #0                  ; h += a..h
+@h_out:
+    clc
+    ldx #8
+@hbyte:
+    lda ($08),y
+    adc R+HA,y
+    sta ($08),y
+    iny
+    dex
+    bne @hbyte
+    cpy #64
+    bne @h_out
+    rts
+endproc
+
+; ---- the API -------------------------------------------------------------------
+
+; $08/$09 = the context
+proc __s5_ctx
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda SC
+    sta $08
+    lda SC+1
+    sta $09
+    rts
+endproc
+
+; the block at A/X through the context's h
+proc __s5_blk
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $0C
+    stx $0D
+    jsr __s5_ctx
+    jmp __s5_block
+endproc
+
+; the block in the context's buf
+proc __s5_buf
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    lda SC
+    adc #64
+    pha
+    lda SC+1
+    adc #0
+    tax
+    pla
+    jmp __s5_blk
+endproc
+
+; void sha512_init(sha512_ctx *c) $10
+proc _sha512_init
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta $08
+    lda $11
+    sta $09
+    ldy #63
+@iv:
+    lda IV,y
+    sta ($08),y
+    dey
+    bpl @iv
+    lda #0                  ; n, len
+    ldy #192
+@zero:
+    sta ($08),y
+    iny
+    cpy #197
+    bne @zero
+    rts
+    .func_flags zp_call
+endproc
+
+; void sha512_update(sha512_ctx *c, const void *data, unsigned int len) $10, $12, $14
+proc _sha512_update
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta SC
+    lda $11
+    sta SC+1
+    lda $12
+    sta SD
+    lda $13
+    sta SD+1
+    lda $14
+    sta SL
+    lda $15
+    sta SL+1
+    jsr __s5_ctx            ; len += len (32 bits)
+    ldy #193
+    clc
+    lda ($08),y
+    adc SL
+    sta ($08),y
+    iny
+    lda ($08),y
+    adc SL+1
+    sta ($08),y
+    ldx #2
+@len:
+    iny
+    lda ($08),y
+    adc #0
+    sta ($08),y
+    dex
+    bne @len
+    ldy #192                ; a piece kept: filled first
+    lda ($08),y
+    beq @blocks
+    sta SK                  ; (n)
+    lda #128                ; k = min(128 - n, len)
+    sec
+    sbc SK
+    ldx SL+1
+    bne @k
+    cmp SL
+    bcc @k
+    lda SL
+@k:
+    sta SK
+    clc                     ; memcpy(buf + n, data, k)
+    lda SC
+    adc #64
+    sta $10
+    lda SC+1
+    adc #0
+    sta $11
+    jsr __s5_ctx
+    ldy #192
+    clc
+    lda ($08),y
+    adc $10
+    sta $10
+    bcc @dst
+    inc $11
+@dst:
+    lda SD
+    sta $12
+    lda SD+1
+    sta $13
+    lda SK
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    jsr __s5_ctx            ; n += k
+    ldy #192
+    clc
+    lda ($08),y
+    adc SK
+    sta ($08),y
+    jsr __s5_take
+    jsr __s5_ctx
+    ldy #192
+    lda ($08),y
+    cmp #128
+    bcc @done
+    lda #0
+    sta ($08),y
+    jsr __s5_buf
+@blocks:
+    lda SL+1                ; whole blocks from the data
+    bne @block
+    lda SL
+    cmp #128
+    bcc @rest
+@block:
+    lda SD
+    ldx SD+1
+    jsr __s5_blk
+    lda #128
+    sta SK
+    jsr __s5_take
+    bra @blocks
+@rest:
+    lda SL                  ; the rest kept: memcpy(buf, data, len); n = len
+    beq @done
+    clc
+    lda SC
+    adc #64
+    sta $10
+    lda SC+1
+    adc #0
+    sta $11
+    lda SD
+    sta $12
+    lda SD+1
+    sta $13
+    lda SL
+    sta $14
+    lda #0
+    sta $15
+    jsr _memcpy
+    jsr __s5_ctx
+    ldy #192
+    lda SL
+    sta ($08),y
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; SD += SK; SL -= SK
+proc __s5_take
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    clc
+    lda SD
+    adc SK
+    sta SD
+    bcc @len
+    inc SD+1
+@len:
+    sec
+    lda SL
+    sbc SK
+    sta SL
+    bcs @out
+    dec SL+1
+@out:
+    rts
+endproc
+
+; void sha512_final(sha512_ctx *c, unsigned char out[64]) $10, $12
+proc _sha512_final
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta SC
+    lda $11
+    sta SC+1
+    lda $12
+    sta SO
+    lda $13
+    sta SO+1
+    jsr __s5_ctx
+    ldy #192                ; buf[n++] = $80
+    lda ($08),y
+    tax
+    inc a
+    sta ($08),y
+    txa
+    clc
+    adc #64
+    tay
+    lda #$80
+    sta ($08),y
+    ldy #192                ; over 112: zeros to the end, a block
+    lda ($08),y
+    cmp #113
+    bcc @pad
+    clc
+    adc #64
+    tay
+    lda #0
+@zero1:
+    cpy #192
+    beq @full
+    sta ($08),y
+    iny
+    bra @zero1
+@full:
+    ldy #192
+    sta ($08),y             ; (n = 0)
+    jsr __s5_buf
+    jsr __s5_ctx
+@pad:
+    ldy #192                ; zeros up to the length's last 5 bytes
+    lda ($08),y
+    clc
+    adc #64
+    tay
+    lda #0
+@zero2:
+    cpy #64+123
+    beq @length
+    sta ($08),y
+    iny
+    bra @zero2
+@length:                    ; the length in bits, big-endian: len << 3
+    ldy #193+3              ; buf[123] = len >> 29
+    lda ($08),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    ldy #64+123
+    sta ($08),y
+    ldx #0                  ; buf[127 - i] = byte i of (len << 3), i = 0..3
+@bits:
+    stx SK
+    txa                     ; (byte i of len << 3: len[i] << 3 | len[i-1] >> 5)
+    clc
+    adc #193
+    tay
+    lda ($08),y
+    asl a
+    asl a
+    asl a
+    sta SL
+    lda #0
+    cpx #0
+    beq @low
+    dey
+    lda ($08),y
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+@low:
+    ora SL
+    pha
+    lda #64+127
+    sec
+    sbc SK
+    tay
+    pla
+    sta ($08),y
+    ldx SK
+    inx
+    cpx #4
+    bne @bits
+    jsr __s5_buf
+    jsr __s5_ctx            ; the digest: each word byte-swapped
+    lda SO
+    sta $0A
+    lda SO+1
+    sta $0B
+    ldx #0
+@out:
+    txa                     ; out[i] = h's byte i ^ 7
+    eor #7
+    tay
+    lda ($08),y
+    pha
+    txa
+    tay
+    pla
+    sta ($0A),y
+    inx
+    cpx #64
+    bne @out
+    rts
+    .func_flags zp_call
+endproc
+
+; void sha512(unsigned char out[64], const void *data, unsigned int len) $10, $12, $14
+proc _sha512
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    pha
+    lda $11
+    pha
+    lda #<CTX1
+    sta $10
+    lda #>CTX1
+    sta $11
+    lda $12
+    pha
+    lda $13
+    pha
+    jsr _sha512_init
+    pla
+    sta $13
+    pla
+    sta $12
+    lda #<CTX1
+    sta $10
+    lda #>CTX1
+    sta $11
+    jsr _sha512_update
+    pla
+    sta $13
+    pla
+    sta $12
+    lda #<CTX1
+    sta $10
+    lda #>CTX1
+    sta $11
+    jmp _sha512_final
+    .func_flags zp_call
+endproc

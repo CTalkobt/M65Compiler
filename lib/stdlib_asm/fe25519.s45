@@ -11,7 +11,7 @@
 ; 2^256 = 38 (mod p) folds the upper half: FR = FT_lo + 38 FT_hi, and the
 ; last carry c as 38 c. The routines work on fixed buffers: FA, FB in, FR
 ; out. The ladder's step and the inversion are tables of operations (op,
-; dst, a, b) that __fe_run runs, the operands copied in and the result out.
+; dst, a, b) that ___fe_run runs, the operands copied in and the result out.
 ; About 1.4 KB of code (the unrolled first version: 6 KB).
 ;
 ;   void x25519(out, scalar, u), x25519_base(out, scalar) (<crypto.h>): the
@@ -29,12 +29,12 @@
 cc45.icallinfo = 1
 
 .global ___x25519_ladder, ___x_k, ___x_u, ___x_out
-.global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665, _x25519, _x25519_base
+.global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665, ___fe_run, _x25519, _x25519_base
 
 MULA = $D770
 MULB = $D774
 MULO = $D778
-PTR = $0A                   ; __fe_run's table pointer (the base page's $0A/$0B:
+PTR = $0A                   ; ___fe_run's table pointer (the base page's $0A/$0B:
                             ; __zp_scratch)
 
 ; the tables' operations
@@ -173,7 +173,7 @@ II:         .res 1          ;   its i, and its last
 IE:         .res 1
 IX:         .res 1          ; a loop's byte index
 BORROW:     .res 1
-OPN:        .res 1          ; __fe_run's operation and its operands' addresses
+OPN:        .res 1          ; ___fe_run's operation and its operands' addresses
 OPD:        .res 2          ;   (OPN to OPB in this order: copied from a
 OPA:        .res 2          ;   table's 7 bytes)
 OPB:        .res 2
@@ -667,7 +667,7 @@ endproc
 ; ---- the tables ----------------------------------------------------------------
 
 ; run the table of operations at A/X (op, dst, a, b: 7 bytes each) to OP_END
-proc __fe_run
+proc ___fe_run
     .zp_clobbers $0A, $0B
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -739,6 +739,7 @@ proc __fe_run
     dec CNT
     bne @square
     bra @next
+    .func_flags zp_call
 endproc
 
 ; ---- the ladder ----------------------------------------------------------------
@@ -791,7 +792,7 @@ proc ___x25519_ladder
     sta SWAP
     lda #<STEP
     ldx #>STEP
-    jsr __fe_run
+    jsr ___fe_run
     dec BIT
     lda BIT
     cmp #$FF
@@ -800,7 +801,7 @@ proc ___x25519_ladder
     jsr __fe_cswap
     lda #<INVERT
     ldx #>INVERT
-    jsr __fe_run
+    jsr ___fe_run
     rts
     .func_flags zp_call
 endproc

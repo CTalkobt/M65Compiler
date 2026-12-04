@@ -1,0 +1,756 @@
+; ed25519.s45 — Ed25519 signature verification (RFC 8032) for <crypto.h>
+; (#912: SSH's host keys)
+;
+;   signed int ed25519_verify(sig[64], msg, len, pub[32]): 0 when sig is
+;       pub's signature of msg, else -1
+;
+; RFC 8032 5.1.7: S (sig's second half) below L; A decoded from pub (y
+; below p, x from the square root: (u / v)^((p + 3) / 8), u = y^2 - 1,
+; v = d y^2 + 1, its sign from pub's top bit); h = SHA-512(R || pub || msg)
+; mod L; then [S]B - [h]A computed (Straus: one doubling a bit, B, -A or
+; B - A added by the bits of S and h) and encoded, which must be R (sig's
+; first half) byte for byte. Points in extended coordinates (X:Y:Z:T,
+; x = X / Z, y = Y / Z, x y = T / Z), RFC 8032 5.1.4's formulas; the field
+; is fe25519.s45's (its table runner ___fe_run: op, dst, a, b). Nothing
+; here is secret, so it is not constant time.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _ed25519_verify
+.extern ___fe_run, _sha512_init, _sha512_update, _sha512_final
+
+SRC = $0C                   ; copies' source and destination (__zp_scratch)
+DST = $0E
+
+; ___fe_run's operations (fe25519.s45's)
+OP_MUL = 0
+OP_ADD = 1
+OP_SUB = 2
+OP_SQN = 4
+OP_END = $FF
+
+.segment "data"
+D2:
+    .byte $59, $F1, $B2, $26, $94, $9B, $D6, $EB, $56, $B1, $83, $82, $9A, $14, $E0, $00
+    .byte $30, $D1, $F3, $EE, $F2, $80, $8E, $19, $E7, $FC, $DF, $56, $DC, $D9, $06, $24
+SQRTM1:
+    .byte $B0, $A0, $0E, $4A, $27, $1B, $EE, $C4, $78, $E4, $2F, $AD, $06, $18, $43, $2F
+    .byte $A7, $D7, $FB, $3D, $99, $00, $4D, $2B, $0B, $DF, $C1, $4F, $80, $24, $83, $2B
+ONE:
+    .byte $01, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
+; the base point B: X, Y, Z, T
+BASEP:
+    .byte $1A, $D5, $25, $8F, $60, $2D, $56, $C9, $B2, $A7, $25, $95, $60, $C7, $2C, $69
+    .byte $5C, $DC, $D6, $FD, $31, $E2, $A4, $C0, $FE, $53, $6E, $CD, $D3, $36, $69, $21
+BASEP_Y:
+    .byte $58, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66
+    .byte $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66, $66
+BASEP_Z:
+    .byte $01, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
+    .byte $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
+BASEP_T:
+    .byte $A3, $DD, $B7, $A5, $B3, $8A, $DE, $6D, $F5, $52, $51, $77, $80, $9F, $F0, $20
+    .byte $7D, $E3, $AB, $64, $8E, $4E, $EA, $66, $65, $76, $8B, $D7, $0F, $5F, $87, $67
+ELL:
+    .byte $ED, $D3, $F5, $5C, $1A, $63, $12, $58, $D6, $9C, $F7, $A2, $DE, $F9, $DE, $14
+    .byte $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $10
+PRIME:
+    .byte $ED, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF
+    .byte $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $FF, $7F
+DD:
+    .byte $A3, $78, $59, $13, $CA, $4D, $EB, $75, $AB, $D8, $41, $41, $4D, $0A, $70, $00
+    .byte $98, $E8, $79, $77, $79, $40, $C7, $8C, $73, $FE, $6F, $2B, $EE, $6C, $03, $52
+EZERO:      .res 32         ; 0 (a copy is an add of it)
+
+; P = 2 P (RFC 8032 5.1.4's doubling)
+DBL:
+    .byte OP_MUL
+    .word TA, PX, PX        ; A = X^2
+    .byte OP_MUL
+    .word TB, PY, PY        ; B = Y^2
+    .byte OP_MUL
+    .word TC, PZ, PZ
+    .byte OP_ADD
+    .word TC, TC, TC        ; C = 2 Z^2
+    .byte OP_ADD
+    .word TH, TA, TB        ; H = A + B
+    .byte OP_ADD
+    .word TE, PX, PY
+    .byte OP_MUL
+    .word TE, TE, TE
+    .byte OP_SUB
+    .word TE, TH, TE        ; E = H - (X + Y)^2
+    .byte OP_SUB
+    .word TG, TA, TB        ; G = A - B
+    .byte OP_ADD
+    .word TF, TC, TG        ; F = C + G
+    .byte OP_MUL
+    .word PX, TE, TF
+    .byte OP_MUL
+    .word PY, TG, TH
+    .byte OP_MUL
+    .word PT, TE, TH
+    .byte OP_MUL
+    .word PZ, TF, TG
+    .byte OP_END
+
+; P = P + Q (RFC 8032 5.1.4's addition)
+PADD:
+    .byte OP_SUB
+    .word TA, PY, PX
+    .byte OP_SUB
+    .word TB, QY, QX
+    .byte OP_MUL
+    .word TA, TA, TB        ; A = (Y1 - X1) (Y2 - X2)
+    .byte OP_ADD
+    .word TB, PY, PX
+    .byte OP_ADD
+    .word TC, QY, QX
+    .byte OP_MUL
+    .word TB, TB, TC        ; B = (Y1 + X1) (Y2 + X2)
+    .byte OP_MUL
+    .word TC, PT, QT
+    .byte OP_MUL
+    .word TC, TC, D2        ; C = T1 2d T2
+    .byte OP_MUL
+    .word TD, PZ, QZ
+    .byte OP_ADD
+    .word TD, TD, TD        ; D = 2 Z1 Z2
+    .byte OP_SUB
+    .word TE, TB, TA        ; E = B - A
+    .byte OP_SUB
+    .word TF, TD, TC        ; F = D - C
+    .byte OP_ADD
+    .word TG, TD, TC        ; G = D + C
+    .byte OP_ADD
+    .word TH, TB, TA        ; H = B + A
+    .byte OP_MUL
+    .word PX, TE, TF
+    .byte OP_MUL
+    .word PY, TG, TH
+    .byte OP_MUL
+    .word PT, TE, TH
+    .byte OP_MUL
+    .word PZ, TF, TG
+    .byte OP_END
+
+; z^(2^250 - 1) in C2 and z^11 in C0, from z in Z0 (ref10's chain)
+CHAIN:
+    .byte OP_MUL
+    .word C0, Z0, Z0        ; z^2
+    .byte OP_MUL
+    .word C1, C0, C0        ; z^4
+    .byte OP_MUL
+    .word C1, C1, C1        ; z^8
+    .byte OP_MUL
+    .word C1, C1, Z0        ; z^9
+    .byte OP_MUL
+    .word C0, C1, C0        ; z^11
+    .byte OP_MUL
+    .word C2, C0, C0        ; z^22
+    .byte OP_MUL
+    .word C1, C2, C1        ; z^(2^5 - 1)
+    .byte OP_ADD
+    .word C2, C1, EZERO
+    .byte OP_SQN
+    .word C2, C2, 5
+    .byte OP_MUL
+    .word C1, C2, C1        ; z^(2^10 - 1)
+    .byte OP_ADD
+    .word C2, C1, EZERO
+    .byte OP_SQN
+    .word C2, C2, 10
+    .byte OP_MUL
+    .word C2, C2, C1        ; z^(2^20 - 1)
+    .byte OP_ADD
+    .word C3, C2, EZERO
+    .byte OP_SQN
+    .word C3, C3, 20
+    .byte OP_MUL
+    .word C2, C3, C2        ; z^(2^40 - 1)
+    .byte OP_SQN
+    .word C2, C2, 10
+    .byte OP_MUL
+    .word C1, C2, C1        ; z^(2^50 - 1)
+    .byte OP_ADD
+    .word C2, C1, EZERO
+    .byte OP_SQN
+    .word C2, C2, 50
+    .byte OP_MUL
+    .word C2, C2, C1        ; z^(2^100 - 1)
+    .byte OP_ADD
+    .word C3, C2, EZERO
+    .byte OP_SQN
+    .word C3, C3, 100
+    .byte OP_MUL
+    .word C2, C3, C2        ; z^(2^200 - 1)
+    .byte OP_SQN
+    .word C2, C2, 50
+    .byte OP_MUL
+    .word C2, C2, C1        ; z^(2^250 - 1)
+    .byte OP_END
+
+; C2 = z^(2^255 - 21) = 1 / z
+INVT:
+    .byte OP_SQN
+    .word C2, C2, 5
+    .byte OP_MUL
+    .word C2, C2, C0
+    .byte OP_END
+
+; C2 = z^(2^252 - 3) = z^((p - 5) / 8)
+POWT:
+    .byte OP_SQN
+    .word C2, C2, 2
+    .byte OP_MUL
+    .word C2, C2, Z0
+    .byte OP_END
+
+; A decoded, y in NAY: u = y^2 - 1 (TB), v = d y^2 + 1 (TC), Z0 = u v^7 and
+; TF = u v^3, for x = u v^3 (u v^7)^((p - 5) / 8)
+DEC1:
+    .byte OP_MUL
+    .word TA, NAY, NAY
+    .byte OP_SUB
+    .word TB, TA, ONE
+    .byte OP_MUL
+    .word TC, TA, DD
+    .byte OP_ADD
+    .word TC, TC, ONE
+    .byte OP_MUL
+    .word TD, TC, TC        ; v^2
+    .byte OP_MUL
+    .word TD, TD, TC        ; v^3
+    .byte OP_MUL
+    .word TE, TD, TD        ; v^6
+    .byte OP_MUL
+    .word TE, TE, TC        ; v^7
+    .byte OP_MUL
+    .word Z0, TE, TB        ; u v^7
+    .byte OP_MUL
+    .word TF, TB, TD        ; u v^3
+    .byte OP_END
+
+; x = TF C2; TG = v x^2, TH = v x^2 + u
+DEC2:
+    .byte OP_MUL
+    .word NAX, TF, C2
+    .byte OP_MUL
+    .word TG, NAX, NAX
+    .byte OP_MUL
+    .word TG, TG, TC
+    .byte OP_ADD
+    .word TH, TG, TB
+    .byte OP_END
+
+; x times sqrt(-1)
+DEC3:
+    .byte OP_MUL
+    .word NAX, NAX, SQRTM1
+    .byte OP_END
+
+; x negated
+NEGX:
+    .byte OP_SUB
+    .word NAX, EZERO, NAX
+    .byte OP_END
+
+; -A's Z = 1, T = X Y
+FINA:
+    .byte OP_ADD
+    .word NAZ, ONE, EZERO
+    .byte OP_MUL
+    .word NAT, NAX, NAY
+    .byte OP_END
+
+; x = X / Z (TA), y = Y / Z (TB) with C2 = 1 / Z
+ENC:
+    .byte OP_MUL
+    .word TA, PX, C2
+    .byte OP_MUL
+    .word TB, PY, C2
+    .byte OP_END
+
+.segment "bss"
+PX:         .res 32         ; P, the sum
+PY:         .res 32
+PZ:         .res 32
+PT:         .res 32
+QX:         .res 32         ; Q, what is added
+QY:         .res 32
+QZ:         .res 32
+QT:         .res 32
+NAX:        .res 32         ; -A
+NAY:        .res 32
+NAZ:        .res 32
+NAT:        .res 32
+BAX:        .res 128        ; B - A
+TA:         .res 32         ; the formulas' temporaries
+TB:         .res 32
+TC:         .res 32
+TD:         .res 32
+TE:         .res 32
+TF:         .res 32
+TG:         .res 32
+TH:         .res 32
+Z0:         .res 32         ; the chain's z and its temporaries
+C0:         .res 32
+C1:         .res 32
+C2:         .res 32
+C3:         .res 32
+HH:         .res 64         ; SHA-512(R || A || M)
+KS:         .res 32         ; h mod L
+SS:         .res 32         ; S
+WK:         .res 32         ; mod L's subtraction
+SG:         .res 2          ; the arguments: sig,
+MS:         .res 2          ;   msg,
+ML:         .res 2          ;   len,
+PB:         .res 2          ;   pub
+SIGN:       .res 1          ; x's sign bit from pub
+BITN:       .res 1          ; the bit now (252 .. 0)
+CNT:        .res 1
+CTX:        .res 197        ; the hash's sha512_ctx
+
+.segment "code"
+
+.macro run tbl
+    lda #<(tbl)
+    ldx #>(tbl)
+    jsr ___fe_run
+.endmacro
+
+.macro copy dst, src, n
+    lda #<(src)
+    sta SRC
+    lda #>(src)
+    sta SRC+1
+    lda #<(dst)
+    sta DST
+    lda #>(dst)
+    sta DST+1
+    ldy #(n)-1
+    jsr __ed_copy
+.endmacro
+
+; (DST) = (SRC), Y + 1 bytes (up to 128)
+proc __ed_copy
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+@byte:
+    lda (SRC),y
+    sta (DST),y
+    dey
+    bpl @byte
+    rts
+endproc
+
+; the 32 bytes at DST reduced below p (they are below 2^256 < 3p)
+proc __ed_freeze
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda #2
+    sta CNT
+@again:
+    ldy #0                  ; WK = x - p
+    ldx #32
+    sec
+@sub:
+    lda (DST),y
+    sbc PRIME,y
+    sta WK,y
+    iny
+    dex
+    bne @sub
+    bcc @out                ; below p
+    ldy #31
+@copy:
+    lda WK,y
+    sta (DST),y
+    dey
+    bpl @copy
+    dec CNT
+    bne @again
+@out:
+    rts
+endproc
+
+; Z set when the 32 bytes at SRC and DST are equal
+proc __ed_equal
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    ldy #31
+@byte:
+    lda (SRC),y
+    cmp (DST),y
+    bne @out
+    dey
+    bpl @byte
+    lda #0
+@out:
+    rts
+endproc
+
+; Z set when the 32 bytes at DST are 0
+proc __ed_zero
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    ldy #31
+    lda #0
+@byte:
+    ora (DST),y
+    dey
+    bpl @byte
+    cmp #0
+    rts
+endproc
+
+; C clear when the 32 bytes at SRC are below L
+proc __ed_below_l
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    ldy #31
+@byte:
+    lda (SRC),y
+    cmp ELL,y
+    bcc @below
+    bne @not
+    dey
+    bpl @byte
+@not:
+    sec                     ; (equal: not below)
+    rts
+@below:
+    clc
+    rts
+endproc
+
+; KS = HH (512 bits, little-endian) mod L: bit by bit from the top, KS =
+; 2 KS + the bit, L taken off when it fits (KS stays below L < 2^253)
+proc __ed_modl
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldx #31
+    lda #0
+@clear:
+    sta KS,x
+    dex
+    bpl @clear
+    lda #63                 ; the byte, from the top
+    sta BITN
+@byte:
+    lda #8
+    sta CNT
+@bit:
+    ldx BITN                ; the next bit into C
+    asl HH,x
+    ldx #0                  ; KS = 2 KS + C
+    ldy #32
+@rol:
+    rol KS,x
+    inx
+    dey
+    bne @rol
+    ldx #0                  ; WK = KS - L
+    ldy #32
+    sec
+@sub:
+    lda KS,x
+    sbc ELL,x
+    sta WK,x
+    inx
+    dey
+    bne @sub
+    bcc @next               ; below L: kept
+    ldx #31
+@take:
+    lda WK,x
+    sta KS,x
+    dex
+    bpl @take
+@next:
+    dec CNT
+    bne @bit
+    dec BITN
+    bpl @byte
+    rts
+endproc
+
+; signed int ed25519_verify(const unsigned char sig[64], const void *msg,
+;   unsigned int len, const unsigned char pub[32]) $10, $12, $14, $16
+proc _ed25519_verify
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #7                  ; the arguments kept
+@args:
+    lda $10,x
+    sta SG,x
+    dex
+    bpl @args
+    ; S below L
+    clc
+    lda SG
+    adc #32
+    sta SRC
+    lda SG+1
+    adc #0
+    sta SRC+1
+    jsr __ed_below_l
+    bcc @s_ok
+@bad:
+    lda #$FF
+    tax
+    rts
+@s_ok:
+    ldy #31
+@s:
+    lda (SRC),y
+    sta SS,y
+    dey
+    bpl @s
+    ; A: y below p, x's sign
+    lda PB
+    sta SRC
+    lda PB+1
+    sta SRC+1
+    ldy #31
+@y:
+    lda (SRC),y
+    sta NAY,y
+    dey
+    bpl @y
+    lda NAY+31
+    and #$80
+    sta SIGN
+    lda NAY+31
+    and #$7F
+    sta NAY+31
+    lda #<NAY
+    sta SRC
+    lda #>NAY
+    sta SRC+1
+    ldy #31                 ; (below p: y < 2^255, so p <= y only from the top)
+@ylt:
+    lda NAY,y
+    cmp PRIME,y
+    bcc @y_ok
+    bne @bad
+    dey
+    bpl @ylt
+    bra @bad                ; y = p
+@y_ok:
+    run DEC1                ; (Z0 = u v^7)
+    run CHAIN
+    run POWT
+    run DEC2
+    lda #<TG                ; v x^2 = u: x; = -u: x sqrt(-1); else no point
+    sta DST
+    lda #>TG
+    sta DST+1
+    jsr __ed_freeze
+    lda #<TB
+    sta DST
+    lda #>TB
+    sta DST+1
+    jsr __ed_freeze
+    lda #<TG
+    sta SRC
+    lda #>TG
+    sta SRC+1
+    jsr __ed_equal
+    beq @root
+    lda #<TH
+    sta DST
+    lda #>TH
+    sta DST+1
+    jsr __ed_freeze
+    jsr __ed_zero
+    beq @times_i
+    jmp @bad
+@times_i:
+    run DEC3
+@root:
+    lda #<NAX
+    sta DST
+    lda #>NAX
+    sta DST+1
+    jsr __ed_freeze
+    jsr __ed_zero           ; x = 0 with the sign bit set: no point
+    bne @x_nz
+    lda SIGN
+    beq @x_nz
+    jmp @bad
+@x_nz:
+    lda NAX                 ; A's x has the sign bit's parity; -A's the
+    and #1                  ; other: x negated when its parity is the bit
+    beq @even
+    lda #$80
+@even:
+    cmp SIGN
+    bne @keep
+    run NEGX
+@keep:
+    run FINA
+    ; h = SHA-512(R || pub || msg) mod L
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    jsr _sha512_init
+    lda SG
+    ldx SG+1
+    ldy #32
+    jsr __ed_hash
+    lda PB
+    ldx PB+1
+    ldy #32
+    jsr __ed_hash
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    lda MS
+    sta $12
+    lda MS+1
+    sta $13
+    lda ML
+    sta $14
+    lda ML+1
+    sta $15
+    jsr _sha512_update
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    lda #<HH
+    sta $12
+    lda #>HH
+    sta $13
+    jsr _sha512_final
+    jsr __ed_modl
+    ; B - A
+    copy PX, BASEP, 128
+    copy QX, NAX, 128
+    run PADD
+    copy BAX, PX, 128
+    ; P = 0 (0, 1, 1, 0), then [S]B + [h](-A) from bit 252
+    ldx #127
+    lda #0
+@zero:
+    sta PX,x
+    dex
+    bpl @zero
+    lda #1
+    sta PY
+    sta PZ
+    lda #252
+    sta BITN
+@step:
+    run DBL
+    lda BITN                ; the bits of S and of h: 1 B, 2 -A, 3 B - A
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda SS,x
+    pha
+    lda KS,x
+    tay
+    lda BITN
+    and #7
+    tax
+    pla
+@shift:
+    cpx #0
+    beq @shifted
+    lsr a
+    pha
+    tya
+    lsr a
+    tay
+    pla
+    dex
+    bra @shift
+@shifted:
+    and #1
+    sta CNT
+    tya
+    and #1
+    asl a
+    ora CNT
+    beq @next
+    cmp #1
+    bne @not_b
+    copy QX, BASEP, 128
+    bra @add
+@not_b:
+    cmp #2
+    bne @ba
+    copy QX, NAX, 128
+    bra @add
+@ba:
+    copy QX, BAX, 128
+@add:
+    run PADD
+@next:
+    dec BITN
+    lda BITN
+    cmp #$FF
+    beq @encode
+    jmp @step
+@encode:
+    ; R' = P encoded: y, and x's low bit as the top bit
+    copy Z0, PZ, 32
+    run CHAIN
+    run INVT
+    run ENC
+    lda #<TA
+    sta DST
+    lda #>TA
+    sta DST+1
+    jsr __ed_freeze
+    lda #<TB
+    sta DST
+    lda #>TB
+    sta DST+1
+    jsr __ed_freeze
+    lda TA
+    and #1
+    beq @y_top
+    lda TB+31
+    ora #$80
+    sta TB+31
+@y_top:
+    lda SG                  ; = R?
+    sta SRC
+    lda SG+1
+    sta SRC+1
+    jsr __ed_equal
+    beq @good
+    jmp @bad
+@good:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; sha512_update(CTX, A/X, Y bytes)
+proc __ed_hash
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $12
+    stx $13
+    sty $14
+    lda #0
+    sta $15
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    jmp _sha512_update
+endproc
