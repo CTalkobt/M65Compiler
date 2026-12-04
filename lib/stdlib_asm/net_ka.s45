@@ -1,0 +1,9 @@
+; net_ka.s45 — TCP keep-alive's times (#885), weak: SO_KEEPALIVE probes a
+; connection the peer has been silent on for ___net_ka_idle seconds (60),
+; then every ___net_ka_intvl seconds (10). A program (a test) may define
+; its own (1 to 255) in module-level assembly, and this member is not linked:
+;   __asm__(".global ___net_ka_idle, ___net_ka_intvl\n___net_ka_idle = 6\n___net_ka_intvl = 2");
+.weak ___net_ka_idle, ___net_ka_intvl
+.global ___net_ka_idle, ___net_ka_intvl
+___net_ka_idle = 60
+___net_ka_intvl = 10

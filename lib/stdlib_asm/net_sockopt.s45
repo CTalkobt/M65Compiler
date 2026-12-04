@@ -1,0 +1,188 @@
+; net_sockopt.s45 — <net.h>'s setsockopt (#885)
+;
+;   signed int setsockopt(signed int s, signed int level, signed int optname,
+;       const void *optval, socklen_t optlen)          $10, $12, $14, $16, $18
+;
+; SOL_SOCKET's SO_KEEPALIVE only: *(int *)optval nonzero turns keep-alive on
+; for the socket (TCP: net_tcp.s45's __nt_keepalive probes a connection the
+; peer has been silent on for 60 s, every 10 s after, and drops it after 5
+; unanswered: ETIMEDOUT; a listener's connections take it from the listener;
+; on a UDP socket it does nothing), 0 off. 0, or -1 and errno: EBADF,
+; ENOPROTOOPT (another level or option), EINVAL (optlen under sizeof(int)).
+; A member of its own: linked only by a program that calls it, and with it
+; keep-alive's two hooks net_tcp.s45 calls (___net_ka_heard, ___net_ka_tick;
+; net_weak.s45's do nothing), so a program without setsockopt carries none
+; of it.
+; The ZP convention in either library (__fastcall__ in the header).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _setsockopt, ___net_ka_heard, ___net_ka_tick
+.extern ___net_valid, ___net_fail, _clock
+.extern ___sk_kalive, ___sk_heard, ___sk_heard1, ___sk_heard2, ___sk_state, ___sko_una
+.extern ___net_ka_idle, ___net_ka_intvl   ; net_ka.s45: 60 s idle, a probe every 10 s
+.extern __nt_s, __nt_a, __nt_w, __nt_ld, __nt_bare, __nt_bare_at, __nt_finish, __nt_secs, __nt_reached
+
+EINVAL = 3
+ENOPROTOOPT = 28
+ETIMEDOUT = 11
+F_RST = $04
+F_ACK = $10
+T_ESTAB = 4
+T_CLOSE_WAIT = 9
+KA_PROBES = 5               ; dropped after 5 probes unanswered
+SOL_SOCKET = 1
+SO_KEEPALIVE = 9
+
+.segment "bss"
+__so_s:     .res 1
+
+.segment "code"
+
+proc _setsockopt
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $08, $09
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr ___net_valid
+    bcs @out
+    stx __so_s
+    lda $13                 ; SOL_SOCKET's SO_KEEPALIVE
+    ora $15
+    bne @opt
+    lda $12
+    cmp #SOL_SOCKET
+    bne @opt
+    lda $14
+    cmp #SO_KEEPALIVE
+    bne @opt
+    lda $19                 ; an int
+    bne @len_ok
+    lda $18
+    cmp #2
+    bcs @len_ok
+    lda #EINVAL
+    jmp ___net_fail
+@opt:
+    lda #ENOPROTOOPT
+    jmp ___net_fail
+@len_ok:
+    lda $16
+    sta $08
+    lda $17
+    sta $09
+    ldy #0
+    lda ($08),y
+    iny
+    ora ($08),y
+    beq @set
+    jsr _clock              ; on: the idle time counted from now
+    phx
+    ldx __so_s
+    sta ___sk_heard,x
+    pla
+    sta ___sk_heard1,x
+    tya
+    sta ___sk_heard2,x
+    lda #1
+@set:
+    ldx __so_s
+    sta ___sk_kalive,x
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; net_tcp.s45's, for each segment of a connection: the peer heard from:
+; socket __nt_s's heard = clock(), its keep-alive's
+; probes unanswered 0
+proc ___net_ka_heard
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr _clock
+    phx
+    ldx __nt_s
+    sta ___sk_heard,x
+    pla
+    sta ___sk_heard1,x
+    tya
+    sta ___sk_heard2,x
+    lda ___sk_kalive,x
+    beq @out
+    lda #1
+    sta ___sk_kalive,x
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; Keep-alive (SO_KEEPALIVE, RFC 1122 4.2.3.6, #885): ESTABLISHED or
+; CLOSE_WAIT with nothing in flight, and nothing heard from the peer for
+; ___net_ka_idle s (60, net_ka.s45): a probe, an ACK one below SND.UNA with
+; no data (outside the peer's window: it answers with an ACK, which
+; __nt_heard takes), another every ___net_ka_intvl s (10); after KA_PROBES
+; unanswered the connection is dropped: a RST, ETIMEDOUT
+proc ___net_ka_tick
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __nt_s
+    lda ___sk_kalive,x
+    beq @out
+    lda ___sk_state,x
+    cmp #T_ESTAB
+    beq @state
+    cmp #T_CLOSE_WAIT
+    bne @out
+@state:
+    ldy ___sk_kalive,x      ; due: the idle time + the interval * the probes sent
+    lda #<___net_ka_idle
+@secs:
+    dey
+    beq @due
+    clc
+    adc #<___net_ka_intvl
+    bra @secs
+@due:
+    jsr __nt_secs
+    jsr _clock              ; idle: the frames since heard
+    sta __nt_a
+    stx __nt_a+1
+    sty __nt_a+2
+    ldx __nt_s
+    lda __nt_a
+    sec
+    sbc ___sk_heard,x
+    sta __nt_a
+    lda __nt_a+1
+    sbc ___sk_heard1,x
+    sta __nt_a+1
+    lda __nt_a+2
+    sbc ___sk_heard2,x
+    sta __nt_a+2
+    jsr __nt_reached
+    bcc @out
+    ldx __nt_s
+    lda ___sk_kalive,x
+    cmp #KA_PROBES+1
+    bcc @probe
+    lda #F_RST|F_ACK        ; given up
+    jsr __nt_bare
+    lda #ETIMEDOUT
+    jmp __nt_finish
+@probe:
+    inc ___sk_kalive,x
+    lda #<___sko_una        ; the probe: an ACK at SND.UNA - 1, no data
+    jsr __nt_ld
+    ldq __nt_a
+    deq
+    stq __nt_a
+    lda #F_ACK
+    jmp __nt_bare_at
+@out:
+    rts
+    .func_flags zp_call
+endproc

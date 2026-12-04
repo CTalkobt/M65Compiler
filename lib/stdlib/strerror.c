@@ -32,6 +32,7 @@ char *strerror(int errnum) {
         case EOPNOTSUPP: return "Operation not supported";
         case EPROTO: return "Protocol error";
         case EBADMSG: return "Bad message";
+        case ENOPROTOOPT: return "Protocol not available";
         default:     return "Unknown error";
     }
 }

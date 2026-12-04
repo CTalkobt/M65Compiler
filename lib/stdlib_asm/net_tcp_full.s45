@@ -1,0 +1,263 @@
+; net_tcp_full.s45 — <net.h>'s TCP extras (#885), linked by NET_TCP_FULL; (its
+; .extern ___net_tcp_full) at file scope in one of the program's files:
+;   out-of-order data kept (___net_tcp_ooo_put / _take: without them a
+;   segment ahead of RCV.NXT is dropped and the peer sends it again) and a
+;   simultaneous open (___net_tcp_simul / _simul_ack: without them a SYN
+;   in SYN_SENT is passed over). About 530 bytes; net_weak.s45's weak
+;   versions do nothing. net_tcp.s45 calls them with its state (__nt_*).
+; The ZP convention in either library (__fastcall__ in the headers).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___net_tcp_full, ___net_tcp_ooo_put, ___net_tcp_ooo_take, ___net_tcp_simul, ___net_tcp_simul_ack
+.extern __nt_s, __nt_a, __nt_w, __nt_ld, __nt_seq, __nt_ack, __nt_n, __nt_e, __nt_f, __nt_dl, __nt_tcp
+.extern __nt_hl, __nt_st, __nt_rcv_wnd, __nt_ring_write, __nt_rcv_add, __nt_take_wnd, __nt_take_mss
+.extern __nt_timer, __nt_syn, __nt_send_ack
+.extern ___nr_ptr, ___sko_rcv, ___sko_nxt, ___sko_una
+.extern ___sk_state, ___sk_retries, ___sk_ooo, ___sk_ooo1, ___sk_oool, ___sk_oool1, ___sk_used, ___sk_used1
+
+F_ACK = $10
+T_SYN_RCVD = 3
+T_ESTAB = 4
+
+.segment "data"
+___net_tcp_full: .byte 1    ; (what NET_TCP_FULL names)
+
+.segment "code"
+
+; A SYN without an ACK in SYN_SENT: a simultaneous open (RFC 9293 3.5,
+; #885): RCV.NXT = SEG.SEQ + 1, SYN_RCVD, and our SYN sent again with an
+; ACK of theirs (sent again on the timeout, as a listener's SYN-ACK); their
+; SYN-ACK (___net_tcp_simul_ack) or their ACK of ours then establishes it
+proc ___net_tcp_simul
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq __nt_seq
+    inq
+    stq __nt_a
+    lda #<___sko_rcv
+    jsr __nt_st
+    jsr __nt_take_wnd
+    jsr __nt_take_mss
+    ldx __nt_s
+    lda #T_SYN_RCVD
+    sta ___sk_state,x
+    jsr __nt_timer
+    lda #F_ACK
+    jmp __nt_syn
+    .func_flags zp_call
+endproc
+
+; a SYN-ACK in SYN_RCVD: when SEG.SEQ + 1 = RCV.NXT and SEG.ACK = SND.NXT,
+; established (SND.UNA = SEG.ACK, SND.WND its window) and ACKed: C clear;
+; else C set (taken as any segment)
+proc ___net_tcp_simul_ack
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<___sko_rcv
+    jsr __nt_ld
+    ldq __nt_seq
+    inq
+    cmpq __nt_a
+    bne @no
+    lda #<___sko_nxt
+    jsr __nt_ld
+    ldq __nt_a
+    cmpq __nt_ack
+    bne @no
+    lda #<___sko_una
+    jsr __nt_st
+    ldx __nt_s
+    lda #T_ESTAB
+    sta ___sk_state,x
+    ldz #0
+    stz ___sk_retries,x
+    jsr __nt_take_wnd
+    jsr __nt_send_ack
+    clc
+    rts
+@no:
+    sec
+    rts
+    .func_flags zp_call
+endproc
+
+; Out of order (#885): a segment ahead of RCV.NXT (__nt_b = RCV.NXT -
+; SEG.SEQ, negative). Its data goes into the receive ring where it belongs:
+; head + used + e (e = SEG.SEQ - RCV.NXT; RCV.NXT's place is always head +
+; used, as recv moves head on by what it takes from used), as much as the
+; room takes; it is kept as the range ahead (ooo = e, oool = its length)
+; when there is none or it joins the one there (one range: a segment apart
+; from it is dropped, and the peer sends it again). ___net_tcp_ooo_take makes the
+; range in order once RCV.NXT reaches it.
+proc ___net_tcp_ooo_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq __nt_seq            ; e = SEG.SEQ - RCV.NXT (__nt_a: RCV.NXT, __nt_window's)
+    sec
+    sbcq __nt_a
+    stq __nt_e
+    lda __nt_e+2
+    ora __nt_e+3
+    bne @out                ; (64 KB ahead or more: never in the window)
+    jsr __nt_rcv_wnd        ; the room after it: w - e
+    lda __nt_w
+    sec
+    sbc __nt_e
+    sta __nt_n
+    lda __nt_w+1
+    sbc __nt_e+1
+    sta __nt_n+1
+    bcc @out
+    ora __nt_n
+    beq @out
+    lda __nt_dl             ; n = min(dl, that room)
+    cmp __nt_n
+    lda __nt_dl+1
+    sbc __nt_n+1
+    bcs @cut
+    lda __nt_dl
+    sta __nt_n
+    lda __nt_dl+1
+    sta __nt_n+1
+@cut:
+    ldx __nt_s
+    lda ___sk_oool,x
+    ora ___sk_oool1,x
+    bne @joins
+    lda __nt_e              ; the first range
+    sta ___sk_ooo,x
+    lda __nt_e+1
+    sta ___sk_ooo1,x
+    lda __nt_n
+    sta ___sk_oool,x
+    lda __nt_n+1
+    sta ___sk_oool1,x
+    bra @write
+@joins:
+    lda __nt_e              ; its end: e + n (__nt_w)
+    clc
+    adc __nt_n
+    sta __nt_w
+    lda __nt_e+1
+    adc __nt_n+1
+    sta __nt_w+1
+    lda ___sk_ooo,x         ; the range's: ooo + oool (__nt_f)
+    clc
+    adc ___sk_oool,x
+    sta __nt_f
+    lda ___sk_ooo1,x
+    adc ___sk_oool1,x
+    sta __nt_f+1
+    lda __nt_f              ; apart (e > the range's end, or its end < ooo): dropped
+    cmp __nt_e
+    lda __nt_f+1
+    sbc __nt_e+1
+    bcc @out
+    lda __nt_w
+    cmp ___sk_ooo,x
+    lda __nt_w+1
+    sbc ___sk_ooo1,x
+    bcc @out
+    lda __nt_e              ; the range from min(e, ooo)
+    cmp ___sk_ooo,x
+    lda __nt_e+1
+    sbc ___sk_ooo1,x
+    bcs @start
+    lda __nt_e
+    sta ___sk_ooo,x
+    lda __nt_e+1
+    sta ___sk_ooo1,x
+@start:
+    lda __nt_f              ; to max(the ends)
+    cmp __nt_w
+    lda __nt_f+1
+    sbc __nt_w+1
+    bcs @end
+    lda __nt_w
+    sta __nt_f
+    lda __nt_w+1
+    sta __nt_f+1
+@end:
+    lda __nt_f
+    sec
+    sbc ___sk_ooo,x
+    sta ___sk_oool,x
+    lda __nt_f+1
+    sbc ___sk_ooo1,x
+    sta ___sk_oool1,x
+@write:
+    lda __nt_tcp            ; its data at head + used + e
+    clc
+    adc __nt_hl
+    sta ___nr_ptr
+    lda __nt_tcp+1
+    adc #0
+    sta ___nr_ptr+1
+    lda #0
+    jmp __nt_ring_write
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; __nt_n bytes taken in order (RCV.NXT moved past them): the range kept
+; ahead is that much closer; once reached, its bytes are in order and
+; already in the ring: used and RCV.NXT moved past the rest of them (#885)
+proc ___net_tcp_ooo_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx __nt_s
+    lda ___sk_oool,x
+    ora ___sk_oool1,x
+    beq @out
+    lda ___sk_ooo,x         ; ooo - n
+    sec
+    sbc __nt_n
+    sta __nt_e
+    lda ___sk_ooo1,x
+    sbc __nt_n+1
+    sta __nt_e+1
+    bcc @reached            ; (past its start: n - ooo of it overlapped)
+    sta ___sk_ooo1,x
+    lda __nt_e
+    sta ___sk_ooo,x
+    ora __nt_e+1
+    bne @out                ; still ahead
+@reached:
+    lda #0                  ; the overlap: -(ooo - n), 0 when just reached
+    sec
+    sbc __nt_e
+    sta __nt_e
+    lda #0
+    sbc __nt_e+1
+    sta __nt_e+1
+    lda ___sk_oool,x        ; the rest: oool - the overlap
+    sec
+    sbc __nt_e
+    sta __nt_e
+    lda ___sk_oool1,x
+    sbc __nt_e+1
+    sta __nt_e+1
+    lda #0                  ; (the range gone)
+    sta ___sk_oool,x
+    sta ___sk_oool1,x
+    bcc @out                ; (all of it overlapped)
+    lda ___sk_used,x        ; used += the rest
+    clc
+    adc __nt_e
+    sta ___sk_used,x
+    lda ___sk_used1,x
+    adc __nt_e+1
+    sta ___sk_used1,x
+    lda __nt_e              ; RCV.NXT += the rest
+    sta __nt_n
+    lda __nt_e+1
+    sta __nt_n+1
+    jmp __nt_rcv_add
+@out:
+    rts
+    .func_flags zp_call
+endproc

@@ -7884,6 +7884,9 @@ void IRBuilder::visit(FunctionCall& node) {
     // An integer argument for a wide integer parameter (__int(N)): converted
     // (a static function's too, and after a struct result's hidden pointer:
     // foo(0) for a u128 parameter copied 16 bytes from address 0)
+    // a call whose argument count is wrong is never inlined: its error is
+    // the count's, not a parameter left unbound in the body (#922)
+    bool argCountBad = false;
     if (!node.callExpr) {
         auto fit = allFunctions_.find(declaredName);
         if (fit == allFunctions_.end()) fit = allFunctions_.find(node.name);
@@ -7894,11 +7897,13 @@ void IRBuilder::visit(FunctionCall& node) {
             // a prototype's parameter count (C17 6.5.2.2p2: a constraint, #721)
             if (fit->second->hasParamTypes) {
                 size_t want = params.size() - skip, got = node.arguments.size();
-                if (got < want || (got > want && !fit->second->isVariadic))
+                if (got < want || (got > want && !fit->second->isVariadic)) {
+                    argCountBad = true;
                     errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
                         std::string(got > want ? "too many" : "too few") + " arguments to '" + declaredName + "': " +
                         std::to_string(got) + " given, " + (fit->second->isVariadic ? "at least " : "") +
                         std::to_string(want) + " expected"));
+                }
             }
             for (size_t i = 0; i < node.arguments.size() && i + skip < params.size(); i++) {
                 const auto& par = params[i + skip];
@@ -8745,7 +8750,7 @@ normal_call:
         if (inlineIt != inlineCandidates_.end() && inlineExpansionStack_.count(node.name) &&
             alwaysInlineNames_.count(node.name))
             warnRecursiveForcedInline(node.name, node);
-        if (inlineIt != inlineCandidates_.end() &&
+        if (inlineIt != inlineCandidates_.end() && !argCountBad &&
             inlineExpansionStack_.find(node.name) == inlineExpansionStack_.end()) {
 
             FunctionDeclaration* inlineFunc = inlineIt->second;

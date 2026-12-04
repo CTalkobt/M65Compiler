@@ -79,7 +79,7 @@ ENOMEM = 2
 MULTINA = $D770
 MULTINB = $D774
 PRODUCT = $D778
-SK_ROWS = 61                ; the table's rows (net_socks.s45)
+SK_ROWS = 69                ; the table's rows (net_socks.s45)
 
 S_FREE = 0
 S_UDP = 1

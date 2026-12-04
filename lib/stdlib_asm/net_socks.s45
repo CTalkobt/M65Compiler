@@ -25,7 +25,10 @@
 ; byte each: type (0 free, 1 UDP, 2 TCP), nonblock, connected, state (TCP),
 ; err, rxfin, closed, parent ($FF none: a listener's connection not
 ; accepted yet: its listener), backlog, accepted, retries, finq, finsent,
-; resend. 61 rows: 244 bytes for 4 sockets.
+; resend, then ooo / oool (2: the out-of-order data kept ahead in the receive
+; ring: its distance from RCV.NXT and its length, 0 none), heard (3: clock()
+; when the peer was last heard) and kalive (SO_KEEPALIVE: 0 off, else 1 + the
+; probes unanswered) (#885). 69 rows: 276 bytes for 4 sockets.
 
 .weak ___net_nsk, ___net_nsk4, ___net_sock_buf, ___net_sk, ___net_skb0, ___net_skb1
 .global ___net_nsk, ___net_nsk4, ___net_sock_buf, ___net_sk, ___net_skb0, ___net_skb1
@@ -51,8 +54,10 @@
 .global ___sk_rto1, ___sk_type, ___sk_nonblock, ___sk_connected, ___sk_state, ___sk_err
 .weak ___sk_rxfin, ___sk_closed, ___sk_parent, ___sk_backlog, ___sk_accepted, ___sk_retries
 .global ___sk_rxfin, ___sk_closed, ___sk_parent, ___sk_backlog, ___sk_accepted, ___sk_retries
-.weak ___sk_finq, ___sk_finsent, ___sk_resend
-.global ___sk_finq, ___sk_finsent, ___sk_resend
+.weak ___sk_finq, ___sk_finsent, ___sk_resend, ___sk_ooo, ___sk_ooo1, ___sk_oool
+.global ___sk_finq, ___sk_finsent, ___sk_resend, ___sk_ooo, ___sk_ooo1, ___sk_oool
+.weak ___sk_oool1, ___sk_heard, ___sk_heard1, ___sk_heard2, ___sk_kalive
+.global ___sk_oool1, ___sk_heard, ___sk_heard1, ___sk_heard2, ___sk_kalive
 ___net_nsk = 4
 ___net_nsk4 = 4 * 4
 ___net_sock_buf = 1536
@@ -129,3 +134,11 @@ ___sk_retries: .res 4
 ___sk_finq: .res 4
 ___sk_finsent: .res 4
 ___sk_resend: .res 4
+___sk_ooo: .res 4
+___sk_ooo1: .res 4
+___sk_oool: .res 4
+___sk_oool1: .res 4
+___sk_heard: .res 4
+___sk_heard1: .res 4
+___sk_heard2: .res 4
+___sk_kalive: .res 4
