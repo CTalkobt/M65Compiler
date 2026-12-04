@@ -6,7 +6,14 @@
  * window 4096; it can drop the next data segment it gets), refuses port 9
  * (a RST) and checks what it gets on port 1 (a sink) byte by byte; port 3
  * is the same sink whose window closes after 500 bytes and opens again only
- * in its answer to the second zero-window probe (the update lost: #885), and
+ * in its answer to the second zero-window probe (the update lost: #885); port 5
+ * answers a request byte with data out of order (#885): 'a' 3 segments of 40
+ * bytes in the order 3, 2, 1; 'b' 4 in the order 2, 4, 1, then 3 and 4 again
+ * once the stack ACKs the first 80 (4 apart from the kept range: dropped);
+ * never more; ports 6 and 8 are echo servers that open simultaneously (#885):
+ * our SYN answered with a SYN of their own, the stack's SYN-ACK with a
+ * SYN-ACK (6) or an ACK (8); on port 7, the stack's keep-alive probes are
+ * counted and answered (not while ka_silent), and
  * answers a segment for 10.9.9.9 with an ICMP host unreachable (#881); for a
  * listening socket the program plays the client from 192.168.1.9 (put_tcp),
  * a segment at a time, checking each answer (last). Checksums with its own
@@ -147,6 +154,10 @@ static struct {
     unsigned char fin_sent, closed, drop_next, drops;
     unsigned int win;                   /* the window we advertise */
     unsigned char zw_probes;            /* port 3: the stack's window probes */
+    unsigned long their_ack;            /* the stack's last ACK */
+    unsigned long ooo_base;             /* port 5: the answer's first sequence number */
+    unsigned char ooo_resend;           /* port 5 'b': 3 and 4 again at the ACK of 80 */
+    unsigned char ka_probes, ka_silent; /* port 7: keep-alive probes seen; not answered */
 } pr;
 static unsigned int sinklen;          /* (what the sink got, checked as it comes) */
 static unsigned char sink_bad;
@@ -205,11 +216,41 @@ static void http_feed(void) {
 }
 #endif
 
+/* port 5's segment k (0-3): 40 bytes of BIGSRC from k * 40 */
+static void ooo_seg(unsigned char k) {
+    put_tcp(gw_mac, gw_ip, 5, pr.sport, pr.ooo_base + 40u * k, pr.ack, F_ACK | F_PSH, pr.win,
+            BIGSRC + 40u * k, 40, 0);
+}
+
 static void router_tcp(const unsigned char *t, unsigned int tl) {
     unsigned int hl = (unsigned int)(t[12] >> 4) << 2, dl = tl - hl, dport = g16(t + 2);
     unsigned char f = t[13];
     unsigned long seq = g32(t + 4);
     if (f & F_RST) return;
+    if (f & F_ACK) {
+        pr.their_ack = g32(t + 8);
+        if (pr.port == 5 && pr.ooo_resend && pr.their_ack == pr.ooo_base + 80) {
+            pr.ooo_resend = 0;          /* 3 and 4 again (4 was dropped) */
+            ooo_seg(2);
+            ooo_seg(3);
+        }
+    }
+    if ((f & F_SYN) && (dport == 6 || dport == 8)) {    /* a simultaneous open (#885) */
+        if (!(f & F_ACK)) {             /* the stack's SYN: a SYN of ours, no ACK */
+            pr.port = dport;
+            pr.sport = g16(t);
+            pr.seq = 1000;
+            pr.ack = seq + 1;
+            pr.fin_sent = pr.closed = 0;
+            pr.win = 4096;
+            put_tcp(gw_mac, gw_ip, pr.port, pr.sport, 1000, 0, F_SYN, 4096, 0, 0, 1);
+        } else if (g32(t + 8) == 1001 && seq + 1 == pr.ack) {   /* its SYN-ACK of ours */
+            pr.seq = 1001;
+            if (dport == 6) put_tcp(gw_mac, gw_ip, 6, pr.sport, 1000, pr.ack, F_SYN | F_ACK, 4096, 0, 0, 1);
+            else put_tcp(gw_mac, gw_ip, 8, pr.sport, 1001, pr.ack, F_ACK, 4096, 0, 0, 0);
+        }
+        return;
+    }
     if (dport == 9) {                   /* closed */
         pr.port = 9; pr.sport = g16(t); pr.seq = 0; pr.ack = seq + 1;
         put_tcp(gw_mac, gw_ip, 9, g16(t), 0, seq + 1, F_RST | F_ACK, 0, 0, 0, 0);
@@ -224,6 +265,8 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
         pr.fin_sent = pr.closed = 0;
         pr.win = 4096;
         pr.zw_probes = 0;
+        pr.ka_probes = 0;
+        pr.ooo_resend = 0;
 #ifdef TCP_SIM_HTTP
         http_reqlen = 0;
         http_busy = 0;
@@ -244,6 +287,11 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
         pr_send(F_ACK, 0, 0);
         return;
     }
+    if (pr.port == 7 && !dl && !(f & (F_SYN | F_FIN)) && seq == pr.ack - 1) {   /* keep-alive */
+        pr.ka_probes++;
+        if (!pr.ka_silent) pr_send(F_ACK, 0, 0);
+        return;
+    }
     if (seq != pr.ack) {                /* not the next: a duplicate ACK */
         pr_send(F_ACK, 0, 0);
         return;
@@ -256,8 +304,22 @@ static void router_tcp(const unsigned char *t, unsigned int tl) {
             pr_send(F_ACK, 0, 0);
         } else
 #endif
-        if (pr.port == 7) pr_send(F_ACK | F_PSH, t + hl, dl);         /* echo */
-        else {
+        if (pr.port == 7 || pr.port == 6 || pr.port == 8) pr_send(F_ACK | F_PSH, t + hl, dl);   /* echo */
+        else if (pr.port == 5) {        /* out of order (#885) */
+            pr.ooo_base = pr.seq;
+            if (t[hl] == 'a') {
+                ooo_seg(2);
+                ooo_seg(1);
+                ooo_seg(0);
+                pr.seq += 120;
+            } else {
+                ooo_seg(1);
+                ooo_seg(3);
+                ooo_seg(0);
+                pr.ooo_resend = 1;
+                pr.seq += 160;
+            }
+        } else {
             unsigned int k;
             for (k = 0; k < dl; k++)
                 if (t[hl + k] != BIGBYTE(sinklen + k)) sink_bad = 1;

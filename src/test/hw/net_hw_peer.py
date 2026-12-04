@@ -13,13 +13,20 @@ D5 05 count size port (2 bytes each) is answered by a burst of count
 datagrams of size bytes to the sender's port, D5 06 n-hi n-lo and then
 (n + k) & 255 (net_irq_hw.c); any other datagram is echoed back as it is. TCP 4568: what comes is echoed
 back until the MEGA65 closes. TCP 4570: read only after 5 s (a zero window,
-tcp_persist_hw.c), then checked. UDP 6666: <net.h>'s net_log lines (as
-netconsole's), written out. Each event is logged; Ctrl-C ends it.
+tcp_persist_hw.c), then checked. D5 08 hi lo: a connection to the sender's
+port hi*256+lo, 32000 bytes of (k * 13 + 7) & 255 sent, then closed
+(tcp885_hw.c's out-of-order download, #885; the PC connects out, so no
+firewall port is needed). D5 07 hi lo:
+a connection from our port 4572 to the sender's port hi*256+lo at once (the
+MEGA65 connects to 4572 at the same time: a simultaneous open, #885), then
+an echo. UDP 6666: <net.h>'s net_log lines (as netconsole's), written out.
+Each event is logged; Ctrl-C ends it.
 """
 import socket, threading, time, sys
 
 UDP_PORT, TCP_PORT, LOG_PORT = 4567, 4568, 6666
 ZW_PORT = 4570
+SIM_PORT = 4572
 
 
 def petscii(b):
@@ -81,6 +88,12 @@ def udp_loop():
                 for n in range(count):
                     us.sendto(bytes([0xD5, 0x06, n >> 8, n & 255]) +
                               bytes((n + k) & 255 for k in range(4, size)), (addr[0], port))
+            elif d[1] == 0x08 and len(d) >= 4:     # a download (tcp885_hw.c)
+                port = d[2] * 256 + d[3]
+                threading.Thread(target=download, args=(addr, port), daemon=True).start()
+            elif d[1] == 0x07 and len(d) >= 4:     # a simultaneous open (tcp885_hw.c)
+                port = d[2] * 256 + d[3]
+                threading.Thread(target=simultaneous, args=(addr, port), daemon=True).start()
             elif d[1] == 0x03 and len(d) >= 4:
                 port = d[2] * 256 + d[3]
                 log(f"{addr[0]} asks for a connection to its port {port}")
@@ -128,6 +141,43 @@ def zero_window_loop():
         ok = all(b == (k * 7 + 1) & 255 for k, b in enumerate(got))
         log(f"zero-window: {len(got)} bytes, {'match' if ok else 'MISMATCH'}")
         c.close()
+
+
+def simultaneous(addr, port):
+    """D5 07 (tcp885_hw.c, #885): connect from 4572 to the MEGA65's port at
+    once; it connects to 4572 too, the SYNs cross: both in SYN_RECEIVED, then
+    established. Then an echo."""
+    c = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    c.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    c.bind(("", SIM_PORT))
+    c.settimeout(10)
+    log(f"simultaneous open: {SIM_PORT} -> {addr[0]}:{port}")
+    try:
+        c.connect((addr[0], port))
+    except OSError as e:
+        log(f"simultaneous open: connect failed: {e}")
+        c.close()
+        return
+    log("simultaneous open: established")
+    tcp_client(c, (addr[0], port))
+
+
+def download(addr, port):
+    """D5 08 (tcp885_hw.c, #885): 32000 bytes of (k * 13 + 7) & 255 to the
+    MEGA65's port, then closed. With reordering on the PC's interface
+    (netem), segments reach it out of order."""
+    data = bytes((k * 13 + 7) & 255 for k in range(32000))
+    time.sleep(0.2)
+    try:
+        with socket.create_connection((addr[0], port), timeout=10) as c:
+            log(f"download to {addr[0]}:{port}")
+            c.sendall(data)
+            c.shutdown(socket.SHUT_WR)
+            while c.recv(4096):
+                pass
+        log("download: sent")
+    except OSError as e:
+        log(f"download: {e}")
 
 
 def tcp_loop():

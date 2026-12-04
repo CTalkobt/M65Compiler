@@ -20,8 +20,8 @@
  * (SOCK_DGRAM) and TCP (SOCK_STREAM: connect, or listen and accept; send,
  * recv, 0 at the end of the stream; closesocket sends a FIN after what is
  * still to send, and the connection's slot comes back when it has closed;
- * while it waits in TIME_WAIT, 2 s, socket takes it back if no other slot
- * is free, #911).
+ * while it waits in TIME_WAIT, 30 s, socket (and a listener's SYN) takes it
+ * back if no other slot is free, #911, #885; setsockopt's SO_KEEPALIVE).
  * A socket keeps what it receives in a ring of NET_SOCK_BUF bytes (a TCP
  * socket as much again for what it sends): a datagram that does not fit is
  * dropped; TCP advertises the free room as its window. The rings are one
@@ -48,7 +48,7 @@
  *   NET_SOCKETS(n, buf)     n sockets (1 to 12), each with a receive ring
  *                           and a send ring of buf bytes (512 to 16384;
  *                           n * 2 * buf at most 57344, bank 4 from $42000)
- * (the same as #pragma cc45 net_sockets(n, buf)). Each socket takes 61
+ * (the same as #pragma cc45 net_sockets(n, buf)). Each socket takes 69
  * bytes of the program's BSS for its fields and 2 * buf of bank 4: a
  * program that pings or uses one socket can give bank 4 back; a server
  * wants more sockets; TCP's window is the receive ring's free room, so a
@@ -148,6 +148,22 @@ __fastcall__ signed int accept(signed int s, struct sockaddr *addr, socklen_t *a
 __fastcall__ signed int shutdown(signed int s, signed int how);
 /* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
 __fastcall__ signed int net_nonblock(signed int s, signed int on);
+/* An option (#885): SOL_SOCKET's SO_KEEPALIVE only (*(int *)optval nonzero
+ * on, 0 off): a TCP connection the peer has been silent on for 60 s is
+ * probed every 10 s and dropped after 5 unanswered (ETIMEDOUT); a listener's
+ * connections take it from the listener. 0, or -1 with errno ENOPROTOOPT
+ * (another option or level), EINVAL (optlen under sizeof(int)), EBADF. */
+/* TCP's extras (#885), at file scope in one of the program's files:
+ *   NET_TCP_FULL;
+ * out-of-order data kept in the receive ring until the gap before it is
+ * filled (without: dropped, and the peer sends it again) and a simultaneous
+ * open (both ends connecting to each other at once). About 530 bytes of code:
+ * left out unless named, for programs tight on bank 0. */
+#define NET_TCP_FULL __asm__(".extern ___net_tcp_full")
+#define SOL_SOCKET   1
+#define SO_KEEPALIVE 9
+__fastcall__ signed int setsockopt(signed int s, signed int level, signed int optname, const void *optval,
+                                   socklen_t optlen);
 
 /* A name's address by DNS (or "a.b.c.d" as it is); NULL on an error
  * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know).

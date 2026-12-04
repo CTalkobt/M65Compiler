@@ -52,3 +52,4 @@ extern unsigned char _oserror;
 #define EOPNOTSUPP   25  /* Operation not supported (listen / accept on UDP) */
 #define EPROTO       26  /* Protocol error: a TLS alert, or a message not as the protocol says */
 #define EBADMSG      27  /* Bad message: a TLS record that fails its authentication */
+#define ENOPROTOOPT  28  /* Protocol not available: setsockopt's option or level not known */
