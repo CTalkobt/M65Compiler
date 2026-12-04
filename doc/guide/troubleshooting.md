@@ -219,9 +219,9 @@ int main(void)
 <!-- guide: run -->
 ```console
 $ cc45 -O2 heap.c -o heap.prg
-ln45: warning: no heap: the program ends at $BA00, at or above the heap's end $B000 (4096 bytes below the CPU stack top for the stack); malloc returns NULL. A smaller stack share (--stack-size, cc45 -fstack-size) or a heap elsewhere (__heap_start/__heap_end) makes room
+ln45: warning: no heap: the program ends at $B900, at or above the heap's end $B000 (4096 bytes below the CPU stack top for the stack); malloc returns NULL. A smaller stack share (--stack-size, cc45 -fstack-size) or a heap elsewhere (__heap_start/__heap_end) makes room
 $ cc45 -O2 -DN=33000 heap.c -o heap.prg
-ln45: warning: only 512 bytes for the heap between the program end ($AE00) and $B000
+ln45: warning: only 768 bytes for the heap between the program end ($AD00) and $B000
 ```
 
 The first program prints `NO MEMORY`. A program that needs less stack can give the heap more: `-fstack-size=N`
@@ -230,7 +230,7 @@ The first program prints `NO MEMORY`. A program that needs less stack can give t
 <!-- guide: run -->
 ```console
 $ cc45 -O2 -fstack-size=1024 heap.c -o heap.prg
-ln45: warning: only 512 bytes for the heap between the program end ($BA00) and $BC00
+ln45: warning: only 768 bytes for the heap between the program end ($B900) and $BC00
 ```
 
 <!-- guide: xemu heap.prg screen=GOT IT -->
@@ -240,7 +240,7 @@ With a stack share chosen, a program that reaches into it is an error:
 <!-- guide: fails -->
 ```console
 $ cc45 -O2 -DN=37000 -fstack-size=1024 heap.c -o heap.prg
-ln45: error: program ends at $BE00, inside the 1024-byte stack share ($BC00-$BFFF): make the program smaller, or the share smaller (--stack-size, cc45 -fstack-size)
+ln45: error: program ends at $BD00, inside the 1024-byte stack share ($BC00-$BFFF): make the program smaller, or the share smaller (--stack-size, cc45 -fstack-size)
 ```
 
 A program that does not use `malloc` has no heap to check, but the stack must still fit: ln45 warns when
