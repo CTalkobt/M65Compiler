@@ -26,6 +26,7 @@ Running ?: sign warning tests...|bash src/test/test_ternary_sign_warning.sh
 Running tag type name tests...|bash src/test/test_tag_types.sh
 Running default argument tests...|bash src/test/test_default_args.sh
 Running member default tests...|bash src/test/test_member_defaults.sh
+Running dependency file (-MD) tests...|bash src/test/test_depfile.sh
 Running enum class tests...|bash src/test/test_enum_class.sh
 Running auto tests...|bash src/test/test_auto.sh
 Running optimization switch tests...|bash src/test/test_optimizations.sh

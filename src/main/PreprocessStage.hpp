@@ -27,6 +27,7 @@ public:
     // Get preprocessed source
     std::string getPreprocessedSource() const { return preprocessedSource_; }
     const std::vector<Preprocessor::LintPragma>& getLintPragmas() const { return lintPragmas_; }
+    const std::vector<std::string>& getDependencies() const { return dependencies_; }
 
 private:
     std::string inputFile_;
@@ -37,4 +38,5 @@ private:
     std::string outputFile_;
     std::string preprocessedSource_;
     std::vector<Preprocessor::LintPragma> lintPragmas_;
+    std::vector<std::string> dependencies_;   // the files read (-MD)
 };

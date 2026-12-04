@@ -359,6 +359,7 @@ public:
     // when the block's size, cc45.zarsize.<proc>, is not exported)
     struct ZarBlock { std::string proc, file; int line; };
     std::vector<ZarBlock> zarBlocks;
+    std::vector<std::string> binaryFiles;   // .binary / .incbin / .import binary files read (-MD)
 private:
     std::map<std::string, uint32_t> externIndex; // name -> index in externSymbols
 

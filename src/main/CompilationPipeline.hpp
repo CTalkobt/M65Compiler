@@ -80,6 +80,7 @@ struct CompilationResult {
     std::string error;
     bool errorPrinted = false;   // the stage already printed its diagnostics
     std::string outputFile;
+    std::vector<std::string> dependencies;   // the files the source read (-MD)
 };
 
 // Main compilation pipeline orchestrator

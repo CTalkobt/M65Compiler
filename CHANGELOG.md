@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Build and tests faster: `-MD` dependency files, a parallel library build, the examples beside the test steps
+
+- **`-MD` / `-MF <file>`** for cc45, cp45 and ca45 (GCC's form): a make dependency file listing the output's source and
+  every file it read (`#include`, `#embed`; ca45's `.include` and `.incbin` too), with an empty rule for each.
+- **`lib/Makefile`:** each object depends on its own `.d` file instead of every header in `lib/include` (changing
+  `net.h` rebuilt all ~400 objects), and on a hash of cc45 / ca45 (`build/cc45.sum`), so a tool relinked unchanged
+  rebuilds nothing.
+- **`make lib`** runs the library's make a job per core unless the outer make has `-j` (it was serial).
+- **`make test`** runs the examples at the same time as the test steps (each parallel), their output after.
+- `src/test/test_depfile.sh`.
+
 ### <net.h>: net_select, waiting on several sockets and the keyboard (#886)
 
 - `net_select(fds, n, timeout)` (`stdlib_asm/net_select.s45`, as `poll()`): `net_pollfd_t` entries (`fd`, `events`

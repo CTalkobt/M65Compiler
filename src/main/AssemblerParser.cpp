@@ -3040,6 +3040,7 @@ int AssemblerParser::calculateDirectiveSize(const Directive& dir, uint32_t curre
             }
             return 0;
         }
+        binaryFiles.push_back(filename);   // (-MD)
         return (int)file.tellg();
     }
     return 0;

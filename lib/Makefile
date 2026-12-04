@@ -42,8 +42,18 @@ STDLIB_ZP_OBJECTS = $(patsubst stdlib/%.c,$(BUILD)/zp_%.o45,$(STDLIB_C_SOURCES))
 # (base-page blocks of 8 bytes: deep stdio call chains overflow $80-$E9 with more)
 LIB_CFLAGS = -O2 -fimplicit-function-declaration -fsigned-default -funsigned-char -ffunction-sections -fzp-locals-max=8
 
-# Rebuild objects when the tools or library headers change
-C_TOOL_DEPS = $(CC45) $(CA45) $(wildcard include/*.h)
+# Rebuild objects when the tools change what they do, or a file they read
+# changes. The tools: a hash of each binary ($(BUILD)/<tool>.sum, rewritten
+# only when it differs, so a tool relinked unchanged rebuilds nothing). The
+# files: each object's own dependency file (-MD: the headers and .include's
+# it read), not every header.
+C_TOOL_DEPS = $(BUILD)/cc45.sum $(BUILD)/ca45.sum
+ASM_TOOL_DEPS = $(BUILD)/ca45.sum
+
+$(BUILD)/%.sum: ../bin/% | $(BUILD)
+	@s=$$(sha256sum $< | cut -d' ' -f1); [ -f $@ ] && [ "$$(cat $@)" = "$$s" ] || echo "$$s" > $@
+
+-include $(wildcard $(BUILD)/*.d)
 
 .PHONY: lint
 .PHONY: all clean
@@ -52,21 +62,21 @@ all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tunepl
 
 # --- Rules ---
 
-$(BUILD)/%.o45: %.s45 $(CA45) | $(BUILD)
-	$(CA45) -c $< -o $@
+$(BUILD)/%.o45: %.s45 $(ASM_TOOL_DEPS) | $(BUILD)
+	$(CA45) -c -MD $< -o $@
 
 # a section per proc / .split: ln45 drops the routines a program does not reach
-$(BUILD)/%.o45: src/%.s45 $(CA45) | $(BUILD)
-	$(CA45) -c -ffunction-sections $< -o $@
+$(BUILD)/%.o45: src/%.s45 $(ASM_TOOL_DEPS) | $(BUILD)
+	$(CA45) -c -MD -ffunction-sections $< -o $@
 
-$(BUILD)/asm_%.o45: stdlib_asm/%.s45 $(CA45) | $(BUILD)
-	$(CA45) -c -ffunction-sections $< -o $@
+$(BUILD)/asm_%.o45: stdlib_asm/%.s45 $(ASM_TOOL_DEPS) | $(BUILD)
+	$(CA45) -c -MD -ffunction-sections $< -o $@
 
 $(BUILD)/%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(BUILD)
-	$(CC45) -c -fno-zpcall $(LIB_CFLAGS) $< -o $@
+	$(CC45) -c -MD -fno-zpcall $(LIB_CFLAGS) $< -o $@
 
 $(BUILD)/zp_%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(BUILD)
-	$(CC45) -c -fzpcall $(LIB_CFLAGS) $< -o $@
+	$(CC45) -c -MD -fzpcall $(LIB_CFLAGS) $< -o $@
 
 $(BUILD)/c45_stack.lib: $(CRT_OBJECTS) $(STDLIB_OBJECTS) | $(BUILD)
 	rm -f $@
@@ -81,7 +91,7 @@ $(BUILD)/c45_zp.lib: $(BUILD)/c45.lib
 
 # tune45 play --emulator / --send: the player program (linked with the tunes)
 $(BUILD)/tuneplay.o45: tools/tuneplay.c $(C_TOOL_DEPS) | $(BUILD)
-	$(CC45) -c -O2 $< -o $@
+	$(CC45) -c -MD -O2 $< -o $@
 
 $(BUILD):
 	mkdir -p $(BUILD)

@@ -1021,6 +1021,8 @@ std::string Preprocessor::process(const std::string& source,
     }
     this->includePaths = includePaths;
     this->includedFiles.clear();
+    dependencies.clear();
+    dependencySet_.clear();
     this->onceFiles.clear();
     this->stateStack.clear();
     
@@ -1154,6 +1156,7 @@ bool Preprocessor::readEmbed(const EmbedSpec& spec, std::vector<unsigned char>& 
     if (path.empty()) return false;
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
+    noteDependency(path);
     bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     size_t off = std::min(bytes.size(), (size_t)spec.offset);
     bytes.erase(bytes.begin(), bytes.begin() + (long)off);
@@ -1952,6 +1955,7 @@ std::string Preprocessor::processInternal(const std::string& source, const std::
                     
                     std::ifstream includeFile(fullPath);
                     if (!includeFile.is_open()) throw std::runtime_error("Failed to open include file: " + fullPath);
+                    noteDependency(fullPath);
                     
                     std::stringstream buffer;
                     buffer << includeFile.rdbuf();
