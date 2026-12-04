@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: default member initializers (#810)
+
+- `struct Ball { int x = 160, y = 100; char colour = 1; };`: an object created without an initializer for a member
+  gets its default, as an object's `__vt` is set: locals when declared, globals and statics in their initial data,
+  array elements and nested members too. An explicit initializer for a member overrides it (`{ .x = 0 }` keeps the
+  others); derived structs inherit the base's defaults. Constants only (integer and float constant expressions, a
+  string for a pointer or `char` array); errors for a union member, an array, a struct-typed member, a flexible array
+  member and a value that is not constant.
+- `test_member_defaults_xemu.c` (both conventions), `src/test/test_member_defaults.sh`.
+
 ### cc45: default function arguments (#808)
 
 - `int f(int a, int b = 2)`: a call with fewer arguments gets the trailing parameters' defaults, put in at the call

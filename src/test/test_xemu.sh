@@ -487,6 +487,9 @@ echo "Testing test_tag_types_xemu.c (a struct, union or enum tag as a type name,
 xemu_case "FAIL: test_tag_types_xemu.c (compilation/linking failed)" "src/test-resources/test_tag_types_xemu.c" "build/test/test_tag_types_xemu.prg" -- "test_tag_types" "build/test/test_tag_types_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
 xemu_case "FAIL: test_tag_types_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tag_types_xemu.c" "build/test/test_tag_types_stack_xemu.prg" "-fno-zpcall" -- "test_tag_types_stack" "build/test/test_tag_types_stack_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
 
+echo "Testing test_member_defaults_xemu.c (default member initializers, #810)..."
+xemu_case "FAIL: test_member_defaults_xemu.c (compilation/linking failed)" "src/test-resources/test_member_defaults_xemu.c" "build/test/test_member_defaults_xemu.prg" -- "test_member_defaults" "build/test/test_member_defaults_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
+xemu_case "FAIL: test_member_defaults_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_member_defaults_xemu.c" "build/test/test_member_defaults_stack_xemu.prg" "-fno-zpcall" -- "test_member_defaults_stack" "build/test/test_member_defaults_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
 echo "Testing test_default_args_xemu.c (default function arguments, #808)..."
 xemu_case "FAIL: test_default_args_xemu.c (compilation/linking failed)" "src/test-resources/test_default_args_xemu.c" "build/test/test_default_args_xemu.prg" -- "test_default_args" "build/test/test_default_args_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 xemu_case "FAIL: test_default_args_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_default_args_xemu.c" "build/test/test_default_args_stack_xemu.prg" "-fno-zpcall" -- "test_default_args_stack" "build/test/test_default_args_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
