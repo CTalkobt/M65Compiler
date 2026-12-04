@@ -300,6 +300,13 @@ These (and every other ROM call in the library) are bracketed with `__bp_rom`/`_
 - Whitespace in the format matches any amount of input whitespace; other characters must match. Returns the number of items assigned, or `EOF` when the input ends before the first conversion. On a `FILE`, the character after the input used is pushed back with `ungetc`.
 - The engine reads through `__scan_getc`/`__scan_ungetc`: weak string-only versions (`scanf_str.c`), replaced by `stdio_format.c`'s FILE-capable ones when `fscanf` and friends are linked, so `sscanf` alone links no FILE code. No call goes through a pointer. These and `__scan_float` are `__fastcall__` (`scanf_core.h`), so the engine calls them in the ZP convention in both libraries; it keeps its state (and the `struct __scan_src` it passes them) in BSS, so it is not reentrant. Tested by `test_scanf_xemu.c`.
 - Floats, like printf: `%f %e %g` call `__scan_float`, a weak stub (a matching failure) unless `scanf_float.c` is linked. cc45 references it (`_scanf_float`) when a `scanf`, `fscanf` or `sscanf` call passes a `float *`/`double *`, or when a unit with float code calls `vscanf`, `vfscanf` or `vsscanf`; it then reads `[sign] digits [. digits] [e [sign] digits]` and converts with `strtof`.
+- **The rarer conversions are hooks**, each a weak stub in `scanf_core.s45`, linked by cc45's format-string scan when a literal format of the `scanf` family uses them:
+  - **`%[set]` / `%[^set]`** (`scanf_set.s45`, with its 32-byte set: `___scan_set_linked`);
+  - **`%c`** (`scanf_c.s45`);
+  - **`%n`** (`scanf_n.s45`);
+  - **the prefixes of `%i %o %x %X %p`** (`0x`, CBM's `$`, a leading 0: `scanf_prefix.s45`).
+
+  A format that isn't a literal, or a `scanf` function used as a value, links all four, and a function passing its own format parameter on links none (its callers' formats count). `sscanf(s, "%d %s", ...)` is 351 bytes smaller than with all four linked. The engine's helpers are global procs (`___sc_*`) the hooks share.
 
 ### FILE streams
 

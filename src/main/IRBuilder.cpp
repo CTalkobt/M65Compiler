@@ -31,6 +31,7 @@ static bool asmTextCalls(const std::string& text) {
 }
 
 static const std::map<std::string, size_t>& printfLikeFunctions();
+static const std::map<std::string, size_t>& scanfLikeFunctions();
 
 IRBuilder::IRBuilder() {}
 
@@ -5543,6 +5544,7 @@ void IRBuilder::visit(VariableReference& node) {
         auto* fn = fit->second;
         // a printf-like function as a value: its calls' formats are unknown
         if (printfLikeFunctions().count(node.name)) needAllFormats();
+        if (scanfLikeFunctions().count(node.name)) needAllScanFormats();
         if (fn->isNested) {
             // WE NEED A TRAMPOLINE!
             // 1. Allocate an 11-byte buffer on the frame for the trampoline
@@ -9074,8 +9076,72 @@ void IRBuilder::needAllFormats() {
     refs.insert("___fmt_alt_linked");
 }
 
+// The scanf family and the position of its format argument
+static const std::map<std::string, size_t>& scanfLikeFunctions() {
+    static const std::map<std::string, size_t> m = {
+        {"scanf", 0}, {"vscanf", 0}, {"fscanf", 1}, {"vfscanf", 1},
+        {"sscanf", 1}, {"vsscanf", 1}, {"cscanf", 0}, {"vcscanf", 0}};
+    return m;
+}
+
+// The scanf engine links its rarer conversions only when a format string
+// needs them (lib/stdlib_asm/scanf_core.s45's weak hooks): %[ (scanf_set.s45,
+// ___scan_set_linked), %c (scanf_c.s45), %n (scanf_n.s45) and the prefixes
+// of %i %o %x %X %p (scanf_prefix.s45). As for printf: a literal format its
+// conversions, a scanf-like function passing its own format on nothing,
+// anything else all of them.
+static const char* const kScanHooks[] = {"___scan_set_linked", "___scan_c_linked", "___scan_n_linked",
+                                         "___scan_prefix_linked"};
+
+void IRBuilder::needAllScanFormats() {
+    auto& refs = currentFunc_ ? currentFunc_->asmRefs : module_.asmRefs;
+    for (const char* h : kScanHooks) refs.insert(h);
+}
+
 void IRBuilder::noteFormatNeeds(FunctionCall& call) {
     if (call.callExpr) return;
+    {
+        const auto& st = scanfLikeFunctions();
+        auto sit = st.find(call.name);
+        if (sit != st.end()) {
+            if (sit->second >= call.arguments.size()) return;
+            Expression* fmt = call.arguments[sit->second].get();
+            if (auto* sl = dynamic_cast<StringLiteral*>(fmt)) {
+                auto& refs = currentFunc_ ? currentFunc_->asmRefs : module_.asmRefs;
+                const std::string& f = sl->value;
+                for (size_t i = 0; i < f.size(); i++) {
+                    if (f[i] != '%') continue;
+                    i++;
+                    if (i < f.size() && f[i] == '*') i++;
+                    while (i < f.size() && std::isdigit((unsigned char)f[i])) i++;
+                    while (i < f.size() && std::strchr("hlLjzt", f[i])) i++;
+                    if (i >= f.size()) break;
+                    char c = f[i];
+                    if (c == '[') refs.insert("___scan_set_linked");
+                    else if (c == 'c' || c == 'C') refs.insert("___scan_c_linked");
+                    else if (c == 'n' || c == 'N') refs.insert("___scan_n_linked");
+                    else if (std::strchr("ioxXpIOP", c)) refs.insert("___scan_prefix_linked");
+                    if (c == '[') {          // (the set: past its ']', a first ']' or "^]" in it)
+                        i++;
+                        if (i < f.size() && f[i] == '^') i++;
+                        if (i < f.size() && f[i] == ']') i++;
+                        while (i < f.size() && f[i] != ']') i++;
+                    }
+                }
+                return;
+            }
+            if (auto* vr = dynamic_cast<VariableReference*>(fmt); vr && currentFunc_) {
+                std::string self = currentFunc_->name;
+                if (!self.empty() && self[0] == '_') self = self.substr(1);
+                auto own = st.find(self);
+                if (own != st.end() && own->second < currentFunc_->paramNames.size() &&
+                    currentFunc_->paramNames[own->second] == vr->name)
+                    return;
+            }
+            needAllScanFormats();
+            return;
+        }
+    }
     const auto& table = printfLikeFunctions();
     auto it = table.find(call.name);
     if (it == table.end()) return;

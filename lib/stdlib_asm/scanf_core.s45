@@ -27,8 +27,13 @@
 cc45.icallinfo = 1
 
 .global ___vscanf_core
+; (the state the hooks share: scanf_n.s45, scanf_c.s45, scanf_set.s45,
+; scanf_prefix.s45; each a weak stub below unless linked)
+.global sc_suppress, sc_count, sc_val, sc_neg, sc_dest, sc_n, sc_base, sc_got
+.global sc_t, sc_hi
+.weak ___sc_n, ___sc_char, ___sc_setbuild, ___sc_inset, ___sc_prefix
 ; (the helpers, also the hooks': scanf_set.s45, scanf_prefix.s45, ...)
-.global ___sc_arg, ___sc_destarg, ___sc_digit, ___sc_finc, ___sc_fy, ___sc_isspace, ___sc_n_lt_width, ___sc_next, ___sc_ninc, ___sc_peek, ___sc_put, ___sc_setbit, ___sc_skipws, ___sc_store_int, ___sc_wdec, ___sc_wz
+.global ___sc_arg, ___sc_destarg, ___sc_digit, ___sc_finc, ___sc_fy, ___sc_isspace, ___sc_n_lt_width, ___sc_next, ___sc_ninc, ___sc_peek, ___sc_put, ___sc_skipws, ___sc_store_int, ___sc_wdec, ___sc_wz
 .extern ___scan_getc, ___scan_ungetc, ___scan_float
 
 SC_NONE_LO = $FE            ; la: -2 (not read yet), -1 EOF
@@ -57,11 +62,20 @@ sc_dest:    .res 2
 sc_n:       .res 2
 sc_t:       .res 1
 sc_hi:      .res 1
-sc_set:     .res 32
-sc_setneg:  .res 1
 
 .segment "code"
-sc_bits:    .byte 1, 2, 4, 8, 16, 32, 64, 128
+
+; The hooks when not linked (weak; cc45's format scan links each one a
+; literal format needs, and all for a format that is not a literal): %n
+; stores nothing, %c and %[ fail (C set), no prefix is skipped
+___sc_n:
+___sc_prefix:
+___sc_setbuild:
+    rts
+___sc_char:
+___sc_inset:
+    sec
+    rts
 
 proc ___vscanf_core
     .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
@@ -102,7 +116,7 @@ proc ___vscanf_core
 @fchar:
     jsr ___sc_isspace
     bcc @notspace
-    jsr ___sc_skipws             ; white space in the format: any amount in the input
+    jsr ___sc_skipws        ; white space in the format: any amount in the input
     jsr ___sc_finc
     bra @loop
 @notspace:
@@ -112,7 +126,7 @@ proc ___vscanf_core
     jsr ___sc_fy
     cmp #$25
     bne @conv
-    jsr ___sc_finc               ; "%%": white space, then a '%'
+    jsr ___sc_finc          ; "%%": white space, then a '%'
     jsr ___sc_skipws
 @literal:
     jsr ___sc_peek
@@ -256,20 +270,9 @@ proc ___vscanf_core
     sta sc_lc
 
     lda sc_conv
-    cmp #$4E                ; 'n': the characters read so far
-    bne @notn
-    lda sc_suppress
-    bne @jloop
-    lda sc_count
-    sta sc_val
-    lda sc_count+1
-    sta sc_val+1
-    lda #0
-    sta sc_val+2
-    sta sc_val+3
-    sta sc_neg
-    jsr ___sc_store_int
-@jloop:
+    cmp #$4E                ; 'n': the characters read so far (___sc_n,
+    bne @notn               ; scanf_n.s45)
+    jsr ___sc_n
     jmp @loop
 @notn:
     lda sc_lc
@@ -389,50 +392,7 @@ proc ___vscanf_core
     jsr ___sc_next
     jsr ___sc_wdec
 @prefix:
-    jsr ___sc_wz
-    beq @digits
-    lda sc_base
-    cmp #16
-    bne @zero
-    jsr ___sc_peek
-    cmp #$24                ; '$'
-    bne @zero
-    jsr ___sc_next
-    jsr ___sc_wdec
-    bra @digits
-@zero:
-    lda sc_base
-    beq @zero2
-    cmp #16
-    bne @digits
-@zero2:
-    jsr ___sc_peek
-    cmp #$30                ; '0'
-    bne @digits
-    jsr ___sc_next
-    jsr ___sc_wdec
-    lda #1
-    sta sc_got
-    jsr ___sc_wz
-    beq @oct
-    jsr ___sc_peek
-    cmp #$58                ; 'x' in any encoding
-    beq @hex
-    cmp #$78
-    beq @hex
-    cmp #$D8
-    bne @oct
-@hex:
-    jsr ___sc_next
-    jsr ___sc_wdec
-    lda #16
-    sta sc_base
-    bra @digits
-@oct:
-    lda sc_base
-    bne @digits
-    lda #8
-    sta sc_base
+    jsr ___sc_prefix        ; 0x / $ / a leading 0 (scanf_prefix.s45)
 @digits:
     lda sc_base
     bne @dloop
@@ -513,20 +473,8 @@ proc ___vscanf_core
 
 ; ---- %c: width characters, no terminator ----
 @char:
-    jsr ___sc_destarg
-    lda #0
-    sta sc_n
-    sta sc_n+1
-@cloop:
-    jsr ___sc_n_lt_width
-    bcs @cend
-    jsr ___sc_peek
-    bcs @cshort
-    jsr ___sc_put
-    jsr ___sc_next
-    jsr ___sc_ninc
-    bra @cloop
-@cshort:
+    jsr ___sc_char          ; (scanf_c.s45) C set: the input ended short
+    bcc @cend
     lda #1
     sta sc_infail
     jmp @done
@@ -541,68 +489,7 @@ proc ___vscanf_core
     lda sc_conv
     cmp #$5B
     bne @sdest
-    ; the set: 256 bits
-    lda #0
-    sta sc_setneg
-    ldx #31
-@clr:
-    sta sc_set,x
-    dex
-    bpl @clr
-    ldy #0
-    jsr ___sc_fy
-    cmp #$5E                ; '^'
-    bne @first
-    inc sc_setneg
-    jsr ___sc_finc
-@first:
-    ldy #0
-    jsr ___sc_fy
-    cmp #$5D                ; ']' first: one of the set
-    bne @members
-    jsr ___sc_setbit
-    jsr ___sc_finc
-@members:
-    ldy #0
-    jsr ___sc_fy
-    beq @setend
-    cmp #$5D
-    beq @setclose
-    sta sc_t                ; lo
-    sta sc_hi               ; hi
-    ldy #1
-    jsr ___sc_fy
-    cmp #$2D                ; a range lo-hi (not before ']' or the end)
-    bne @range
-    ldy #2
-    jsr ___sc_fy
-    beq @range
-    cmp #$5D
-    beq @range
-    sta sc_hi
-    jsr ___sc_finc
-    jsr ___sc_finc
-@range:
-    lda sc_t
-    cmp sc_hi
-    beq @rlast
-    bcs @rnext              ; lo > hi: nothing
-@rloop:
-    lda sc_t
-    jsr ___sc_setbit
-    lda sc_t
-    cmp sc_hi
-    beq @rnext
-    inc sc_t
-    bra @rloop
-@rlast:
-    jsr ___sc_setbit
-@rnext:
-    jsr ___sc_finc
-    bra @members
-@setclose:
-    jsr ___sc_finc
-@setend:
+    jsr ___sc_setbuild      ; the set from the format (scanf_set.s45)
 @sdest:
     jsr ___sc_destarg
     lda #0
@@ -617,21 +504,9 @@ proc ___vscanf_core
     lda sc_conv
     cmp #$5B
     bne @sspace
-    lda sc_t                ; in the set (or not, for ^)
-    lsr a
-    lsr a
-    lsr a
-    tax
-    lda sc_t
-    and #7
-    tay
-    lda sc_set,x
-    and sc_bits,y
-    beq @notin
-    lda #1
-@notin:
-    cmp sc_setneg
-    beq @send
+    lda sc_t                ; in the set (or not, for ^): C clear
+    jsr ___sc_inset
+    bcs @send
     bra @sput
 @sspace:
     lda sc_t
@@ -917,22 +792,6 @@ proc ___sc_put
 ; set bit A of the set
 endproc
 
-proc ___sc_setbit
-    .func_flags zp_call
-    pha
-    lsr a
-    lsr a
-    lsr a
-    tax
-    pla
-    and #7
-    tay
-    lda sc_set,x
-    ora sc_bits,y
-    sta sc_set,x
-    rts
-; sc_val into the next argument: sc_size bytes (8: the upper 4 the sign)
-endproc
 
 proc ___sc_store_int
     .func_flags zp_call
