@@ -22,6 +22,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - The socket table has 8 more rows (69 bytes a socket). Tests: `test_tcp_xemu.c` [12]-[15], `test_tcp_listen_xemu.c`
   [8], the new `test_tcp_ka_xemu.c`; `src/test/hw/tcp885_hw.c` (`run_tcp885_hw.sh`) with `net_hw_peer.py`'s UDP `D5 07` / `D5 08` and port 4572.
 
+### Library: `<vt100.h>`, a VT100 / xterm terminal on the text screen (#913)
+
+- **`vt_init`, `vt_write`, `vt_putc`, `vt_key`:** shows what a remote shell sends, for example from an `<ssh.h>`
+  session's `ssh_recv`, on conio's screen, and turns keys into the bytes a terminal sends (`lib/stdlib/vt100.c`).
+- **Understood:** ASCII as the nearest PETSCII on the lower-case set; CR, LF, BS and TAB; cursor movement and
+  addressing; save and restore; erase in line and erase in display; deferred wrapping in the last column, and
+  scrolling at the bottom. Attributes: bold, underline and blink through the VIC-III's attributes, reverse, and
+  the 16 foreground colours.
+- **Read and ignored:** OSC strings, private sequences and background colours. Scroll regions, insert and delete,
+  the alternate screen and line drawing are left for later.
+- **`textcolor`:** keeps bits 4-7, the VIC-III's attributes (blink, reverse, bold, underline), instead of masking
+  them off.
+- **`test_vt100_xemu.c`:** checks the screen and colour RAM after each kind of sequence, in both calling
+  conventions.
+
 ### cc45: a call with too few arguments reports the count, not a parameter undeclared (#922)
 
 - `f(1)` for `int f(int a, int b)` reported `'b' undeclared` at the use of `b` in `f`'s body: the call was inlined
