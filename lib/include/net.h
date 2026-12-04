@@ -148,6 +148,27 @@ __fastcall__ signed int accept(signed int s, struct sockaddr *addr, socklen_t *a
 __fastcall__ signed int shutdown(signed int s, signed int how);
 /* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
 __fastcall__ signed int net_nonblock(signed int s, signed int on);
+
+/* Waiting on several sockets (and the keyboard) at once, as poll() does
+ * (#886): each entry a socket and what to wait for (events: NET_READ,
+ * NET_WRITE); revents set to what it is ready for (as recv / recvfrom /
+ * accept, or send, would not wait), and NET_ERROR (an error waits: the call
+ * returns it), NET_INVALID (not an open socket). fd NET_KEYBOARD: NET_READ
+ * while a key waits (input_waiting); another negative fd is passed over.
+ * net_poll is called until one is ready or timeout frames have passed (0:
+ * one look; NET_FOREVER: no limit). The entries ready, 0 when the time ran
+ * out. A listening socket is readable when accept has a connection. */
+typedef struct {
+    signed int fd;
+    unsigned char events, revents;
+} net_pollfd_t;
+#define NET_READ     1
+#define NET_WRITE    2
+#define NET_ERROR    4
+#define NET_INVALID  8
+#define NET_KEYBOARD (-2)
+#define NET_FOREVER  0xFFFFU
+__fastcall__ signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout);
 /* An option (#885): SOL_SOCKET's SO_KEEPALIVE only (*(int *)optval nonzero
  * on, 0 off): a TCP connection the peer has been silent on for 60 s is
  * probed every 10 s and dropped after 5 unanswered (ETIMEDOUT); a listener's
