@@ -53,7 +53,9 @@ ASM_TOOL_DEPS = $(BUILD)/ca45.sum
 $(BUILD)/%.sum: ../bin/% | $(BUILD)
 	@s=$$(sha256sum $< | cut -d' ' -f1); [ -f $@ ] && [ "$$(cat $@)" = "$$s" ] || echo "$$s" > $@
 
--include $(wildcard $(BUILD)/*.d)
+# (the objects' dependency files are read at the end: their rules must not
+# become the default goal)
+.DEFAULT_GOAL := all
 
 .PHONY: lint
 .PHONY: all clean
@@ -112,3 +114,6 @@ lint:
 
 clean:
 	rm -rf $(BUILD)
+
+# each object's dependency file (cc45 / ca45 -MD): the headers and includes it read
+-include $(wildcard $(BUILD)/*.d)
