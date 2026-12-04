@@ -1,0 +1,662 @@
+; time_cal.s45 — <time.h>'s calendar: gmtime, localtime, mktime, time,
+; rtc_read (was stdlib/rtc.c and time.c, in C: 3.2 KB)
+;
+;   struct tm *gmtime(time_t *timer)        $10    a static struct tm
+;   struct tm *localtime(time_t *timer)     $10    the same (no time zones)
+;   time_t mktime(struct tm *tm)            $10    *tm normalized
+;   time_t time(time_t *tp)                 $10    the RTC's time (tp may be NULL)
+;   void rtc_read(struct tm *tm)            $10    the RTC's registers only
+;
+; time_t counts seconds from 2000-01-01 00:00:00, signed: 1931-12-13 to
+; 2068-01-19. In that range every fourth year is a leap year and no other
+; (2000 is one; 1900 and 2100 are outside it), so a date is found in
+; 4-year cycles of 1461 days counted from 1928-01-01 (a Sunday, the first
+; year of a cycle, 26298 days before the epoch): the count of days fits 16
+; bits for any time_t. The 32-bit divisions are the hardware divider's
+; ($D770 / $D774, the quotient at $D76C once $D70F bit 7 clears), the
+; remainders and products the multiplier's ($D778), as utoa.s45 does.
+; struct tm: 9 signed ints (sec, min, hour, mday, mon, year since 1900,
+; wday, yday, isdst). rtc_read leaves tm_wday and tm_yday -1 (mktime fills
+; them in: the weekday register's numbering differs between boards).
+; The ZP convention in either library (__fastcall__ in <time.h>).
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _gmtime, _localtime, _mktime, _time, _rtc_read
+.global __tc_div16, __tc_q, __tc_r     ; (strftime.s45's)
+.extern ___dma_copy_far
+
+P = $08                     ; the struct tm being written or read
+
+TM_SEC = 0
+TM_MIN = 2
+TM_HOUR = 4
+TM_MDAY = 6
+TM_MON = 8
+TM_YEAR = 10
+TM_WDAY = 12
+TM_YDAY = 14
+TM_ISDST = 16
+
+BASE_DAYS = 26298           ; 1928-01-01 to 2000-01-01
+
+.segment "data"
+CUM:        .word 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334
+SECS_DAY:   .dword 86400
+
+.segment "bss"
+__tc_tm:    .res 18         ; gmtime's
+__tc_rtm:   .res 18         ; time's rtc_read
+__tc_raw:   .res 7          ; the RTC's registers
+__tc_n:     .res 4          ; the divider's / multiplier's operands
+__tc_d:     .res 4
+__tc_q:     .res 4          ; quotient, remainder
+__tc_r:     .res 4
+__tc_t:     .res 4          ; the time
+__tc_neg:   .res 1
+__tc_days:  .res 2          ; days from 1928-01-01
+__tc_y:     .res 2          ; the year
+__tc_m:     .res 2          ; the month (0-11)
+__tc_v:     .res 2          ; a field written / day of the year
+
+.segment "code"
+
+; __tc_n / __tc_d (unsigned 32): __tc_q, __tc_r
+proc __tc_div
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq __tc_n
+    stq $D770
+    ldq __tc_d
+    stq $D774
+@busy:
+    bit $D70F
+    bmi @busy
+    ldq $D76C
+    stq __tc_q
+    stq $D770               ; q * d (the multiplier: $D778 at once)
+    ldq __tc_n
+    sec
+    sbcq $D778
+    stq __tc_r
+    rts
+endproc
+
+; __tc_n * __tc_d, the low 32 bits (signed or not) in Q
+proc __tc_mul
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq __tc_n
+    stq $D770
+    ldq __tc_d
+    stq $D774
+    ldq $D778
+    rts
+endproc
+
+; __tc_n = the 16-bit A/X sign-extended, __tc_d = the 16-bit Y/Z (0 to
+; 32767), then their product's low 32 bits in Q
+proc __tc_mul16
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __tc_n
+    stx __tc_n+1
+    sty __tc_d
+    stz __tc_d+1
+    lda #0
+    sta __tc_d+2
+    sta __tc_d+3
+    txa
+    and #$80
+    beq @pos
+    lda #$FF
+@pos:
+    sta __tc_n+2
+    sta __tc_n+3
+    jmp __tc_mul
+endproc
+
+; __tc_n = the 16-bit A/X (unsigned), __tc_d = the byte Y: divided
+proc __tc_div16
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __tc_n
+    stx __tc_n+1
+    sty __tc_d
+    lda #0
+    sta __tc_n+2
+    sta __tc_n+3
+    sta __tc_d+1
+    sta __tc_d+2
+    sta __tc_d+3
+    jmp __tc_div
+endproc
+
+; field Y of *P = A/X
+proc __tc_put
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    sta (P),y
+    iny
+    txa
+    sta (P),y
+    rts
+endproc
+
+; A/X = field Y of *P
+proc __tc_get
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    iny
+    lda (P),y
+    tax
+    dey
+    lda (P),y
+    rts
+endproc
+
+; the time __tc_t into the struct tm at P: every field
+proc __tc_from
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq SECS_DAY
+    stq __tc_d
+    ldx #3                  ; days = floor(t / 86400), seconds the rest
+    lda __tc_t+3
+    and #$80
+    sta __tc_neg
+    beq @copy
+@inv:
+    lda __tc_t,x            ; (before the epoch: ~t = -t - 1, divided)
+    eor #$FF
+    sta __tc_n,x
+    dex
+    bpl @inv
+    bra @div
+@copy:
+    lda __tc_t,x
+    sta __tc_n,x
+    dex
+    bpl @copy
+@div:
+    jsr __tc_div
+    lda __tc_neg
+    beq @days
+    lda __tc_q              ; days = ~q, seconds = 86399 - r
+    eor #$FF
+    sta __tc_q
+    lda __tc_q+1
+    eor #$FF
+    sta __tc_q+1
+    lda #<86399
+    sec
+    sbc __tc_r
+    sta __tc_r
+    lda #>86399
+    sbc __tc_r+1
+    sta __tc_r+1
+    lda #1                  ; (86399's third byte)
+    sbc __tc_r+2
+    sta __tc_r+2
+@days:
+    lda __tc_q              ; from 1928-01-01
+    clc
+    adc #<BASE_DAYS
+    sta __tc_days
+    lda __tc_q+1
+    adc #>BASE_DAYS
+    sta __tc_days+1
+    ldq __tc_r              ; the hour, minute, second
+    stq __tc_n
+    lda #<3600
+    ldx #>3600
+    sta __tc_d
+    stx __tc_d+1
+    lda #0
+    sta __tc_d+2
+    sta __tc_d+3
+    jsr __tc_div
+    lda __tc_q
+    ldx #0
+    ldy #TM_HOUR
+    jsr __tc_put
+    lda __tc_r
+    ldx __tc_r+1
+    ldy #60
+    jsr __tc_div16
+    lda __tc_q
+    ldx #0
+    ldy #TM_MIN
+    jsr __tc_put
+    lda __tc_r
+    ldx #0
+    ldy #TM_SEC
+    jsr __tc_put
+    ldy #TM_ISDST
+    lda #0
+    jsr __tc_put
+    lda __tc_days           ; the weekday: 1928-01-01 was a Sunday
+    ldx __tc_days+1
+    ldy #7
+    jsr __tc_div16
+    lda __tc_r
+    ldx #0
+    ldy #TM_WDAY
+    jsr __tc_put
+    lda __tc_days           ; 4-year cycles of 1461 days
+    sta __tc_n
+    lda __tc_days+1
+    sta __tc_n+1
+    lda #<1461
+    sta __tc_d
+    lda #>1461
+    sta __tc_d+1
+    lda #0
+    sta __tc_n+2
+    sta __tc_n+3
+    sta __tc_d+2
+    sta __tc_d+3
+    jsr __tc_div
+    lda __tc_q              ; the year: 1928 + 4 * cycles
+    asl a
+    asl a
+    clc
+    adc #<1928
+    sta __tc_y
+    lda #0
+    adc #>1928
+    sta __tc_y+1
+    lda __tc_r              ; the day of the cycle: 366, then 365 a year
+    sta __tc_v
+    lda __tc_r+1
+    sta __tc_v+1
+    lda #<366
+    ldx #>366
+@year:
+    sta __tc_n
+    stx __tc_n+1
+    lda __tc_v
+    cmp __tc_n
+    lda __tc_v+1
+    sbc __tc_n+1
+    bcc @in_year
+    sta __tc_v+1
+    lda __tc_v
+    sec
+    sbc __tc_n
+    sta __tc_v
+    inc __tc_y
+    bne @next
+    inc __tc_y+1
+@next:
+    lda #<365
+    ldx #>365
+    bra @year
+@in_year:
+    lda __tc_v              ; the day of the year
+    ldx __tc_v+1
+    ldy #TM_YDAY
+    jsr __tc_put
+    lda __tc_y
+    sec
+    sbc #<1900
+    pha
+    lda __tc_y+1
+    sbc #>1900
+    tax
+    pla
+    ldy #TM_YEAR
+    jsr __tc_put
+    ldx #11                 ; the month: the last one started by then
+@month:
+    jsr __tc_start          ; (A/__tc_n: the month X's first day)
+    lda __tc_v
+    cmp __tc_n
+    lda __tc_v+1
+    sbc __tc_n+1
+    bcs @found
+    dex
+    bpl @month
+    ldx #0
+@found:
+    stx __tc_m
+    lda __tc_v              ; the day of the month
+    sec
+    sbc __tc_n
+    clc
+    adc #1
+    ldx #0
+    ldy #TM_MDAY
+    jsr __tc_put
+    lda __tc_m
+    ldx #0
+    ldy #TM_MON
+    jmp __tc_put
+endproc
+
+; __tc_n = the first day of month X (0-11) in year __tc_y, from its 1 Jan
+; (X kept)
+proc __tc_start
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    txa
+    asl a
+    tay
+    lda CUM,y
+    sta __tc_n
+    lda CUM+1,y
+    sta __tc_n+1
+    cpx #2                  ; after February in a leap year: one more
+    bcc @out
+    lda __tc_y
+    and #3
+    bne @out
+    inc __tc_n
+    bne @out
+    inc __tc_n+1
+@out:
+    rts
+endproc
+
+proc _gmtime
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #3
+@t:
+    lda ($10),y
+    sta __tc_t,y
+    dey
+    bpl @t
+    lda #<__tc_tm
+    sta P
+    lda #>__tc_tm
+    sta P+1
+    jsr __tc_from
+    lda #<__tc_tm
+    ldx #>__tc_tm
+    rts
+    .func_flags zp_call
+endproc
+
+; the RTC keeps local time and there are no time zones: localtime is gmtime
+proc _localtime
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp _gmtime
+    .func_flags zp_call
+endproc
+
+; struct tm to time_t: out-of-range fields carried (tm_mon 12 is January of
+; the next year, tm_mday 0 the last day of the month before, negative
+; values count back), *tm rewritten normalized with tm_wday and tm_yday
+proc _mktime
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta P
+    lda $11
+    sta P+1
+    ldy #TM_YEAR            ; the year
+    jsr __tc_get
+    clc
+    adc #<1900
+    sta __tc_y
+    txa
+    adc #>1900
+    sta __tc_y+1
+    ldy #TM_MON             ; the month, carried into the year
+    jsr __tc_get
+    sta __tc_m
+    stx __tc_m+1
+@low:
+    lda __tc_m+1            ; below 0: 12 more, a year back
+    bpl @high
+    lda __tc_m
+    clc
+    adc #12
+    sta __tc_m
+    bcc @back
+    inc __tc_m+1
+@back:
+    lda __tc_y
+    bne @dec
+    dec __tc_y+1
+@dec:
+    dec __tc_y
+    bra @low
+@high:
+    lda __tc_m+1            ; 12 or more: 12 less, a year on
+    bne @sub
+    lda __tc_m
+    cmp #12
+    bcc @month
+@sub:
+    lda __tc_m
+    sec
+    sbc #12
+    sta __tc_m
+    bcs @on
+    dec __tc_m+1
+@on:
+    inc __tc_y
+    bne @high
+    inc __tc_y+1
+    bra @high
+@month:
+    lda __tc_y              ; days = (y - 1928) * 365 + (y - 1928 + 3) / 4 ...
+    sec
+    sbc #<1928
+    sta __tc_v
+    lda __tc_y+1
+    sbc #>1928
+    sta __tc_v+1
+    lda __tc_v
+    ldx __tc_v+1
+    ldy #<365
+    ldz #>365
+    jsr __tc_mul16
+    stq __tc_t
+    lda __tc_v              ; ... + (y - 1928 + 3) / 4
+    clc
+    adc #3
+    sta __tc_v
+    bcc @shift
+    inc __tc_v+1
+@shift:
+    lda __tc_v+1
+    cmp #$80                ; (arithmetic shifts)
+    ror __tc_v+1
+    ror __tc_v
+    lda __tc_v+1
+    cmp #$80
+    ror __tc_v+1
+    ror __tc_v
+    lda __tc_v
+    ldx __tc_v+1
+    jsr __tc_add16
+    ldx __tc_m              ; ... + the month's first day
+    jsr __tc_start
+    lda __tc_n
+    ldx __tc_n+1
+    jsr __tc_add16
+    ldy #TM_MDAY            ; ... + mday - 1 - 26298
+    jsr __tc_get
+    jsr __tc_add16
+    lda #<(-1-BASE_DAYS)
+    ldx #>(-1-BASE_DAYS)
+    jsr __tc_add16
+    ldq __tc_t              ; t = days * 86400
+    stq __tc_n
+    ldq SECS_DAY
+    stq __tc_d
+    jsr __tc_mul
+    stq __tc_t
+    ldy #TM_HOUR            ; + hour * 3600
+    jsr __tc_get
+    ldy #<3600
+    ldz #>3600
+    jsr __tc_mul16
+    jsr __tc_addq
+    ldy #TM_MIN             ; + min * 60
+    jsr __tc_get
+    ldy #60
+    ldz #0
+    jsr __tc_mul16
+    jsr __tc_addq
+    ldy #TM_SEC             ; + sec
+    jsr __tc_get
+    jsr __tc_add16
+    jsr __tc_from           ; *tm normalized
+    ldq __tc_t
+    rts
+    .func_flags zp_call
+endproc
+
+; __tc_t += the 16-bit A/X, sign-extended
+proc __tc_add16
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __tc_n
+    stx __tc_n+1
+    txa
+    and #$80
+    beq @pos
+    lda #$FF
+@pos:
+    sta __tc_n+2
+    sta __tc_n+3
+    ldq __tc_n
+    jmp __tc_addq
+endproc
+
+; __tc_t += Q
+proc __tc_addq
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    adcq __tc_t
+    stq __tc_t
+    rts
+endproc
+
+; the RTC's registers into *($10): BCD, 24-hour; tm_wday, tm_yday -1
+proc _rtc_read
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta P
+    lda $11
+    sta P+1
+    lda #<__tc_raw          ; the 7 bytes at $FFD7110 by DMA (a 28-bit
+    sta $10                 ; address: no 16-bit pointer reaches it)
+    lda #>__tc_raw
+    sta $11
+    lda #0
+    sta $12
+    sta $13
+    sta $19
+    lda #$10
+    sta $14
+    lda #$71
+    sta $15
+    lda #$FD
+    sta $16
+    lda #$0F
+    sta $17
+    lda #7
+    sta $18
+    jsr ___dma_copy_far
+    ldx #0                  ; seconds, minutes, hours, day, month, year
+@field:
+    lda __tc_raw,x
+    and MASK,x
+    pha                     ; BCD: tens * 10 + units
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    sta __tc_v
+    asl a
+    asl a
+    adc __tc_v
+    asl a
+    sta __tc_v
+    pla
+    and #$0F
+    clc
+    adc __tc_v
+    clc
+    adc ADD,x
+    phx
+    pha
+    txa
+    asl a
+    tay
+    pla
+    ldx #0
+    jsr __tc_put
+    plx
+    inx
+    cpx #6
+    bcc @field
+    lda #$FF                ; (the weekday register's numbering differs
+    tax                     ; between boards: not used)
+    ldy #TM_WDAY
+    jsr __tc_put
+    lda #$FF
+    tax
+    ldy #TM_YDAY
+    jsr __tc_put
+    lda #0
+    tax
+    ldy #TM_ISDST
+    jmp __tc_put
+MASK:
+    .byte $7F, $7F, $3F, $3F, $1F, $FF
+ADD:
+    .byte 0, 0, 0, 0, $FF, 100  ; (the month 0-11; years since 1900: 2000-2099)
+    .func_flags zp_call
+endproc
+
+proc _time
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    pha
+    lda $11
+    pha
+    lda #<__tc_rtm
+    sta $10
+    lda #>__tc_rtm
+    sta $11
+    jsr _rtc_read
+    lda #<__tc_rtm
+    sta $10
+    lda #>__tc_rtm
+    sta $11
+    jsr _mktime
+    pla
+    sta $09
+    pla
+    sta $08
+    ora $09
+    beq @out
+    ldy #3
+@store:
+    lda __tc_t,y
+    sta ($08),y
+    dey
+    bpl @store
+@out:
+    ldq __tc_t
+    rts
+    .func_flags zp_call
+endproc

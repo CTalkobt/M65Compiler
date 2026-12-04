@@ -377,6 +377,7 @@ public:
         for (auto& elem : node.initializer->elements) {
             foldedInit->elements.push_back(fold(std::move(elem)));
         }
+        foldedInit->designators = node.initializer->designators;   // ((struct P){ .y = 5 }, #810)
         result->initializer = std::move(foldedInit);
         lastExpr = std::move(result);
     }
@@ -685,6 +686,7 @@ public:
             sm.arrayDims = m.arrayDims; sm.bitWidth = m.bitWidth;
             sm.isFlexible = m.isFlexible;
             sm.funcPtrSig = m.funcPtrSig;
+            sm.defaultValue = m.defaultValue;   // (#810: the IRBuilder evaluates it)
             for (auto& d : m.vlaDimExprs) {
                 if (d) vmStructs_.insert(node.name);
                 sm.vlaDimExprs.push_back(d ? fold(std::move(d)) : nullptr);

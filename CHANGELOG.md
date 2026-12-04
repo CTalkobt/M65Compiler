@@ -15,6 +15,59 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **ROM V920413:** the DOS fails to append to a file of two blocks or more (71, DIR ERROR; found in xemu and on a MEGA65). This affects `a` and a reopened `+` stream written at the end. The docs say a newer ROM is needed.
 - `test_stdio_seq_xemu.c` and `test_stdio_update_xemu.c` are new (both conventions).
 
+### Library: smaller `<time.h>` and DNS
+
+- `strftime` (`stdlib_asm/strftime.s45`) and `time`, `rtc_read`, `gmtime`, `localtime`, `mktime`
+  (`stdlib_asm/time_cal.s45`) in assembly: 1.6 KB and 1.1 KB, the C was 5.1 KB and 3.2 KB. A program printing the date
+  (`time`, `localtime`, `strftime`) is 3.5 KB, was 9.8 KB; one with `asctime` 3.5 KB, was 5.4 KB. The same results:
+  `test_time_asm_xemu.c` checks them against the C (`time_ref.h`) across the `time_t` range, `mktime`'s
+  normalizing and every `strftime` conversion. `asctime` / `ctime` are `strftime` (`stdlib/asctime.c`); `<time.h>`
+  declares the assembly functions `__fastcall__`.
+- `gethostbyname` receives the answer into the frame buffer and parses it there: 384 bytes of BSS less (the query has
+  a 128-byte buffer of its own: names of up to about 105 characters).
+
+### cc45: default member initializers (#810)
+
+- `struct Ball { int x = 160, y = 100; char colour = 1; };`: an object created without an initializer for a member
+  gets its default, as an object's `__vt` is set: locals when declared, globals and statics in their initial data,
+  array elements and nested members too. An explicit initializer for a member overrides it (`{ .x = 0 }` keeps the
+  others); derived structs inherit the base's defaults. Constants only (integer and float constant expressions, a
+  string for a pointer or `char` array); errors for a union member, an array, a struct-typed member, a flexible array
+  member and a value that is not constant.
+- `test_member_defaults_xemu.c` (both conventions), `src/test/test_member_defaults.sh`.
+
+### cc45: default function arguments (#808)
+
+- `int f(int a, int b = 2)`: a call with fewer arguments gets the trailing parameters' defaults, put in at the call
+  and evaluated there each time (no change to the calling conventions). In prototypes and definitions, struct
+  methods (`.`, `->`, a base's, static ones) too; a later declaration may add defaults but not give one again; a call
+  through a function pointer passes every argument. Errors for a parameter without a default after one with, a
+  default given twice, `...` with defaults.
+- `test_default_args_xemu.c` (both conventions), `src/test/test_default_args.sh`.
+
+### cc45: `auto` type deduction and `typeof(expression)`'s real type (#811)
+
+- `auto x = expr;` (C23; GCC's `__auto_type` too): with no type specifier and an initializer, the variable takes the
+  initializer's type after lvalue conversion (arrays and strings decay to pointers). At file scope, in blocks, `static
+  auto`, a `for` declaration; `const auto p = &x` makes the pointer const. Clear errors for no initializer, a braced
+  one, `auto *p`, and types cc45 cannot write (a pointer to an array or a function). `auto int x` is C's storage class.
+- `typeof(expression)` gives the expression's C type with cc45's signedness, where it gave `int` for anything but a
+  variable, a cast, `&x`, `*p`, `p[i]`: a call's result, members (`.`, `->`, a base's), an array (as an array: `typeof(buf)
+  b;`), the usual arithmetic conversions, pointer arithmetic, `?:`, `_Generic`, statement expressions.
+  `sizeof(typeof(expr))` is a constant for those.
+- `test_auto_xemu.c` (both conventions), `src/test/test_auto.sh`.
+
+### Library: TCP's zero-window probing (#885); `TLS_BUFFER_AT`
+
+- `<net.h>`'s TCP probes a peer whose window is 0 when nothing is in flight and data waits (RFC 9293 3.8.6.1): the
+  ACK that opens the window again may be lost, and the connection would wait for ever. An ACK one below SND.UNA, no
+  data, after the retransmission timeout and again at 2, 4, 8 s; the peer answers with its window, and sending goes
+  on once it opens. 80 bytes. `test_tcp_xemu.c` check 10 (a simulated peer whose window opens only in its answer to
+  the second probe); on a MEGA65 against Linux (`src/test/hw/tcp_persist_hw.c`: its window 0 for 5 s, 2 probes, all
+  8000 bytes).
+- `<tls.h>`'s 256-byte receive buffer in bank 0 can be placed: `TLS_BUFFER_AT(addr)` / `#pragma cc45
+  tls_buffer_at(addr)` (`examples/c/wget` puts it at `$1D91`, which keeps it at `$BE00` with the probing added).
+
 ### Library: `<net.h>`: `socket()` takes back a closed connection's slot in TIME_WAIT (#911)
 
 - A TCP connection closed from our end keeps its slot 2 s in TIME_WAIT; when no slot is free, `socket()` now takes
