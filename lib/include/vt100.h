@@ -92,6 +92,10 @@ typedef struct {
 
 /* The screen as conio has it: black, the lower-case character set, the
  * VIC-III attributes on, cleared; the cursor at the top left, shown */
+/* The screen the VIC-IV shows moved to addr (28 bits: $D060-$D063), e.g. a
+ * buffer far_malloc'd in bank 4 or 5 (80 x 25: 2000 bytes), freeing $0800
+ * for <ssh.h>'s SSH_LOW_RAM; before vt_init. Colour RAM stays where it is. */
+__fastcall__ void vt_screen(unsigned long addr);
 __fastcall__ void vt_init(vt_t *t);
 /* n bytes the other end sent */
 __fastcall__ void vt_write(vt_t *t, const unsigned char *s, unsigned int n);

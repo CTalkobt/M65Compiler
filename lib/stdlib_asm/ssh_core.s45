@@ -47,7 +47,7 @@ cc45.icallinfo = 1
 .global _ssh_connect, _ssh_fingerprint, _ssh_auth_password, _ssh_shell
 .global _ssh_window
 .global _ssh_send, _ssh_recv, _ssh_close
-.extern ___ssh_io_send, ___ssh_io_recv, ___dma_copy_far, _far_malloc, _far_free, _errno
+.extern ___ssh_ram, ___ssh_io_send, ___ssh_io_recv, ___dma_copy_far, _far_malloc, _far_free, _errno
 .extern _chacha20, _poly1305_init, _poly1305_update, _poly1305_finish, _poly1305
 .extern _sha256_init, _sha256_update, _sha256_final, _sha256
 .extern _x25519, _x25519_base, _ed25519_verify, _crypto_random
@@ -135,6 +135,144 @@ F_Z1 = 32
 F_Z2 = 64
 F_NEED = F_KEX | F_HK | F_C1 | F_C2 | F_Z1 | F_Z2
 
+; the work area: SSH_SIZE bytes from ___ssh_ram (ssh_core_ram.s45 in the BSS by default,
+; or where the program puts it: <ssh.h> SSH_LOW_RAM)
+__o_CUR = 0
+__o_CPTR = __o_CUR + S_SIZE
+__o_CHUNK = __o_CPTR + 2
+__o_WB = __o_CHUNK + 256
+__o_WN = __o_WB + WBSIZE
+__o_WOVF = __o_WN + 1
+__o_WM = __o_WOVF + 1
+__o_PAD = __o_WM + 1
+__o_PL = __o_PAD + 1
+__o_HC = __o_PL + 2
+__o_KK = __o_HC + 101
+__o_KKN = __o_KK + 37
+__o_HH = __o_KKN + 1
+__o_PRIV = __o_HH + 32
+__o_QC = __o_PRIV + 32
+__o_T32 = __o_QC + 32
+__o_OTK = __o_T32 + 32
+__o_TAG = __o_OTK + 32
+__o_N12 = __o_TAG + 16
+__o_T4 = __o_N12 + 12
+__o_G32 = __o_T4 + 4
+__o_LET = __o_G32 + 4
+__o_NAME = __o_LET + 1
+__o_NL = __o_NAME + NAMEMAX
+__o_LI = __o_NL + 1
+__o_LREM = __o_LI + 1
+__o_FL = __o_LREM + 2
+__o_TYPE = __o_FL + 1
+__o_WANT = __o_TYPE + 1
+__o_IOP = __o_WANT + 1
+__o_ION = __o_IOP + 2
+__o_RR = __o_ION + 2
+__o_OFF = __o_RR + 2
+__o_NN = __o_OFF + 2
+__o_NEAR = __o_NN + 2
+__o_DST = __o_NEAR + 2
+__o_CTR = __o_DST + 2
+__o_POS = __o_CTR + 2
+__o_END = __o_POS + 2
+__o_WOFF = __o_END + 2
+__o_WVALID = __o_WOFF + 2
+__o_SPOS = __o_WVALID + 1
+__o_SLEN = __o_SPOS + 2
+__o_HP = __o_SLEN + 2
+__o_HN = __o_HP + 2
+__o_P = __o_HN + 2
+__o_P2 = __o_P + 2
+__o_LEN = __o_P2 + 2
+__o_NEED = __o_LEN + 2
+__o_SENT = __o_NEED + 2
+__o_RET = __o_SENT + 2
+SSH_SIZE = __o_RET + 2
+.assert SSH_SIZE == 1201, "ssh_core_ram.s45 and <ssh.h> SSH_LOW_RAM have 1201 bytes for it"
+; the caller's ssh_t, while a call runs
+#define CUR ___ssh_ram+__o_CUR
+; the caller's pointer to it
+#define CPTR ___ssh_ram+__o_CPTR
+; the far buffer's window; the version line
+#define CHUNK ___ssh_ram+__o_CHUNK
+; the packet sent
+#define WB ___ssh_ram+__o_WB
+; the ECDH reply's strings, in WB (free until NEWKEYS is sent)
+; K_S: 51 bytes
+#define KSB WB
+; the signature's blob: 83
+#define SGB WB+51
+; Q_S: 32
+#define QS WB+134
+; the payload's length (from WB + 5)
+#define WN ___ssh_ram+__o_WN
+; it did not fit
+#define WOVF ___ssh_ram+__o_WOVF
+#define WM ___ssh_ram+__o_WM
+#define PAD ___ssh_ram+__o_PAD
+#define PL ___ssh_ram+__o_PL
+; the exchange hash (sha256_ctx); the keys'
+#define HC ___ssh_ram+__o_HC
+; K as an mpint (its 4-byte length too)
+#define KK ___ssh_ram+__o_KK
+#define KKN ___ssh_ram+__o_KKN
+; H
+#define HH ___ssh_ram+__o_HH
+#define PRIV ___ssh_ram+__o_PRIV
+#define QC ___ssh_ram+__o_QC
+#define T32 ___ssh_ram+__o_T32
+; Poly1305's key
+#define OTK ___ssh_ram+__o_OTK
+#define TAG ___ssh_ram+__o_TAG
+#define N12 ___ssh_ram+__o_N12
+#define T4 ___ssh_ram+__o_T4
+; a uint32 read (little-endian)
+#define G32 ___ssh_ram+__o_G32
+#define LET ___ssh_ram+__o_LET
+#define NAME ___ssh_ram+__o_NAME
+#define NL ___ssh_ram+__o_NL
+#define LI ___ssh_ram+__o_LI
+#define LREM ___ssh_ram+__o_LREM
+#define FL ___ssh_ram+__o_FL
+#define TYPE ___ssh_ram+__o_TYPE
+#define WANT ___ssh_ram+__o_WANT
+; the socket's I/O
+#define IOP ___ssh_ram+__o_IOP
+#define ION ___ssh_ram+__o_ION
+#define RR ___ssh_ram+__o_RR
+; a DMA: the far buffer's offset,
+#define OFF ___ssh_ram+__o_OFF
+;   how many,
+#define NN ___ssh_ram+__o_NN
+;   the bank 0 address
+#define NEAR ___ssh_ram+__o_NEAR
+#define DST ___ssh_ram+__o_DST
+; ChaCha20's block counter
+#define CTR ___ssh_ram+__o_CTR
+; the payload being read: its offset,
+#define POS ___ssh_ram+__o_POS
+;   its end,
+#define END ___ssh_ram+__o_END
+;   the window's offset,
+#define WOFF ___ssh_ram+__o_WOFF
+;   whether CHUNK holds it
+#define WVALID ___ssh_ram+__o_WVALID
+; a string read: its offset,
+#define SPOS ___ssh_ram+__o_SPOS
+;   its length
+#define SLEN ___ssh_ram+__o_SLEN
+; a string hashed
+#define HP ___ssh_ram+__o_HP
+#define HN ___ssh_ram+__o_HN
+; the API's arguments
+#define P ___ssh_ram+__o_P
+#define P2 ___ssh_ram+__o_P2
+#define LEN ___ssh_ram+__o_LEN
+#define NEED ___ssh_ram+__o_NEED
+#define SENT ___ssh_ram+__o_SENT
+#define RET ___ssh_ram+__o_RET
+
 .segment "data"
 V_C:        .ascii "SSH-2.0-cc45_ssh"
             .byte 13, 10
@@ -197,63 +335,6 @@ TGT:        .byte 0, F_KEX
             .byte 7, F_Z2
             .word N_NONE
             .byte $FF
-
-.segment "bss"
-CUR:        .res S_SIZE     ; the caller's ssh_t, while a call runs
-CPTR:       .res 2          ; the caller's pointer to it
-CHUNK:      .res 256        ; the far buffer's window; the version line
-WB:         .res WBSIZE     ; the packet sent
-; the ECDH reply's strings, in WB (free until NEWKEYS is sent)
-KSB = WB                    ; K_S: 51 bytes
-SGB = WB + 51               ; the signature's blob: 83
-QS = WB + 134               ; Q_S: 32
-WN:         .res 1          ; the payload's length (from WB + 5)
-WOVF:       .res 1          ; it did not fit
-WM:         .res 1
-PAD:        .res 1
-PL:         .res 2
-HC:         .res 101        ; the exchange hash (sha256_ctx); the keys'
-KK:         .res 37         ; K as an mpint (its 4-byte length too)
-KKN:        .res 1
-HH:         .res 32         ; H
-PRIV:       .res 32
-QC:         .res 32
-T32:        .res 32
-OTK:        .res 32         ; Poly1305's key
-TAG:        .res 16
-N12:        .res 12
-T4:         .res 4
-G32:        .res 4          ; a uint32 read (little-endian)
-LET:        .res 1
-NAME:       .res NAMEMAX
-NL:         .res 1
-LI:         .res 1
-LREM:       .res 2
-FL:         .res 1
-TYPE:       .res 1
-WANT:       .res 1
-IOP:        .res 2          ; the socket's I/O
-ION:        .res 2
-RR:         .res 2
-OFF:        .res 2          ; a DMA: the far buffer's offset,
-NN:         .res 2          ;   how many,
-NEAR:       .res 2          ;   the bank 0 address
-DST:        .res 2
-CTR:        .res 2          ; ChaCha20's block counter
-POS:        .res 2          ; the payload being read: its offset,
-END:        .res 2          ;   its end,
-WOFF:       .res 2          ;   the window's offset,
-WVALID:     .res 1          ;   whether CHUNK holds it
-SPOS:       .res 2          ; a string read: its offset,
-SLEN:       .res 2          ;   its length
-HP:         .res 2          ; a string hashed
-HN:         .res 2
-P:          .res 2          ; the API's arguments
-P2:         .res 2
-LEN:        .res 2
-NEED:       .res 2
-SENT:       .res 2
-RET:        .res 2
 
 .segment "code"
 

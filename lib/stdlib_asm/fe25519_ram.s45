@@ -1,0 +1,7 @@
+; fe25519_ram.s45 — fe25519's work area in the BSS, unless the program
+; places it (<ssh.h> SSH_LOW_RAM defines ___fe_ram itself, and this
+; member is not linked)
+
+.global ___fe_ram
+.segment "bss"
+___fe_ram: .res 867

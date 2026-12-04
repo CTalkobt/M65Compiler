@@ -14,7 +14,7 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global _vt_init, _vt_write, _vt_putc, _vt_reply, _vt_key
+.global _vt_init, _vt_write, _vt_putc, _vt_reply, _vt_key, _vt_screen
 .extern _far_malloc, _far_free
 
 SP = $08                    ; a cell's screen RAM address (32 bits)
@@ -1975,6 +1975,29 @@ proc __vt_out
     dey
     bpl @next
     rts
+endproc
+
+; void vt_screen(unsigned long addr): the text screen the VIC-IV shows at
+; addr (28 bits; $D060-$D063), e.g. far memory, so that bank 0's $0800 is
+; free (<ssh.h> SSH_LOW_RAM); vt_init after it. Colour RAM stays.
+proc _vt_screen
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda $10
+    sta $D060
+    lda $11
+    sta $D061
+    lda $12
+    sta $D062
+    lda $D063
+    and #$F0
+    sta $D063
+    lda $13
+    and #$0F
+    tsb $D063
+    rts
+    .func_flags zp_call
 endproc
 
 ; void vt_init(vt_t *t)
