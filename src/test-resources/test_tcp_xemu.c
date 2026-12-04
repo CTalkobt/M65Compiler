@@ -11,9 +11,11 @@
  *   [8] no answer to the SYN: ETIMEDOUT (net_timeout)
  *   [9] an ICMP host unreachable for the SYN (#881): EHOSTUNREACH at once
  *       (one SYN sent, well before the retransmission), the slot usable again
+ *  [10] the peer's window 0 and its update lost (port 3): probed (#885), the
+ *       window open in the answer to the second probe, all 1500 bytes in order
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B AA
  */
 #include "tcp_sim.h"
 #include <time.h>
@@ -22,7 +24,7 @@ int main(void) {
     unsigned char i, ok, buf[64];
     signed int s, n;
     struct sockaddr_in a;
-    for (i = 0; i < 11; i++) RESULT(i) = 0;
+    for (i = 0; i < 12; i++) RESULT(i) = 0;
     net_init();
     net_config(inet_addr("192.168.1.50"), inet_addr("255.255.255.0"), inet_addr("192.168.1.1"), 0);
 
@@ -122,6 +124,20 @@ int main(void) {
     }
     RESULT(9) = ok ? 10 : 0;
 
-    RESULT(10) = 0xAA;
+    /* [10] */
+    {
+        clock_t t0 = clock();
+        while (clock() - t0 < 180) net_poll();      /* (the sockets closed above: TIME_WAIT over) */
+        s = open_to(3);
+        n = send(s, BIGSRC, 1500, 0);
+        t0 = clock();
+        while (sinklen < 1500 && clock() - t0 < 600) net_poll();
+        ok = s >= 0 && n == 1500 && sinklen == 1500 && !sink_bad && pr.zw_probes >= 2;
+        closesocket(s);
+        drain();
+    }
+    RESULT(10) = ok ? 11 : 0;
+
+    RESULT(11) = 0xAA;
     return 0;
 }
