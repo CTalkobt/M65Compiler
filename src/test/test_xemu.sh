@@ -493,6 +493,9 @@ xemu_case "FAIL: test_default_args_xemu.c -fno-zpcall (compilation/linking faile
 echo "Testing test_enum_class_xemu.c (enum class and an enum's underlying type, #812)..."
 xemu_case "FAIL: test_enum_class_xemu.c (compilation/linking failed)" "src/test-resources/test_enum_class_xemu.c" "build/test/test_enum_class_xemu.prg" -- "test_enum_class" "build/test/test_enum_class_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
 xemu_case "FAIL: test_enum_class_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_enum_class_xemu.c" "build/test/test_enum_class_stack_xemu.prg" "-fno-zpcall" -- "test_enum_class_stack" "build/test/test_enum_class_stack_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+echo "Testing test_auto_xemu.c (auto type deduction, #811)..."
+xemu_case "FAIL: test_auto_xemu.c (compilation/linking failed)" "src/test-resources/test_auto_xemu.c" "build/test/test_auto_xemu.prg" -- "test_auto" "build/test/test_auto_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
+xemu_case "FAIL: test_auto_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_auto_xemu.c" "build/test/test_auto_stack_xemu.prg" "-fno-zpcall" -- "test_auto_stack" "build/test/test_auto_stack_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
 
 echo "Testing test_if_init_xemu.c (if and switch with an initializer; #805)..."
 xemu_case "FAIL: test_if_init_xemu.c (compilation/linking failed)" "src/test-resources/test_if_init_xemu.c" "build/test/test_if_init_xemu.prg" -- "test_if_init" "build/test/test_if_init_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"

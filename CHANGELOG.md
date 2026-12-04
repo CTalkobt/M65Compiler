@@ -13,6 +13,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   default given twice, `...` with defaults.
 - `test_default_args_xemu.c` (both conventions), `src/test/test_default_args.sh`.
 
+### cc45: `auto` type deduction and `typeof(expression)`'s real type (#811)
+
+- `auto x = expr;` (C23; GCC's `__auto_type` too): with no type specifier and an initializer, the variable takes the
+  initializer's type after lvalue conversion (arrays and strings decay to pointers). At file scope, in blocks, `static
+  auto`, a `for` declaration; `const auto p = &x` makes the pointer const. Clear errors for no initializer, a braced
+  one, `auto *p`, and types cc45 cannot write (a pointer to an array or a function). `auto int x` is C's storage class.
+- `typeof(expression)` gives the expression's C type with cc45's signedness, where it gave `int` for anything but a
+  variable, a cast, `&x`, `*p`, `p[i]`: a call's result, members (`.`, `->`, a base's), an array (as an array: `typeof(buf)
+  b;`), the usual arithmetic conversions, pointer arithmetic, `?:`, `_Generic`, statement expressions.
+  `sizeof(typeof(expr))` is a constant for those.
+- `test_auto_xemu.c` (both conventions), `src/test/test_auto.sh`.
+
 ### Library: TCP's zero-window probing (#885); `TLS_BUFFER_AT`
 
 - `<net.h>`'s TCP probes a peer whose window is 0 when nothing is in flight and data waits (RFC 9293 3.8.6.1): the

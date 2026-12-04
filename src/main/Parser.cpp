@@ -76,6 +76,9 @@ Parser::Parser(const std::vector<Token>& tokens) : tokens(tokens), pos(0) {
     // with others by IRBuilder) and, followed by '(', the builtin __bit(v, n)
     // (#204): that one is renamed so it is not taken for the type
     typedefs["__bit"] = TypeAlias{"__bit", 0, false};
+    // GCC's __auto_type, and C23's auto x = e rewritten to it (#811): the
+    // declaration takes its initializer's type (parseVariableDeclaration)
+    typedefs["__auto_type"] = TypeAlias{"int", 0, false};
     // fixed point (#72): __fixed(I, F) is the type __fixedI_F (I + F bits,
     // 16 or 32, signed; IRBuilder scales constants and products);
     // __fixed8_8 and __fixed16_16 are two of them
@@ -184,6 +187,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
         // Skip stray semicolons at top level (e.g., }; after function)
         if (match(TokenType::SEMICOLON)) continue;
         rewriteUsingAlias();
+        rewriteAuto();
         if (match(TokenType::TYPEDEF)) {
             parseTypedef(); pendingAlign_ = 0; takePendingSection(false);  // aligned on a typedef is not supported
             continue;
@@ -1107,6 +1111,59 @@ void Parser::fillDefaultArgs(const std::string& fname, FunctionCall& call) {
     } while (match(TokenType::COMMA));
 }
 
+// auto x = e (#811): x takes e's type after lvalue conversion (an array or a
+// string a pointer to its element); the specifiers' const is the variable's
+void Parser::deduceAutoType(VariableDeclaration& decl, const Token& at, std::string& type, bool& isSigned,
+                            int& basePtrLevel, int& ptrLevel) {
+    auto fail = [&](const std::string& why) {
+        throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error, why));
+    };
+    if (decl.pointerLevel != 0 || !decl.arrayDims.empty())
+        fail("'auto' declares '" + decl.name + "' with the initializer's type: no '*' or '[]' with it");
+    if (!decl.initializer)
+        fail("'auto' needs an initializer to take the type of '" + decl.name + "' from");
+    if (dynamic_cast<InitializerList*>(decl.initializer.get()))
+        fail("'auto' takes the type of '" + decl.name + "' from an expression, not a braced list");
+    DeclType dt = decayType(typeofExpr(decl.initializer.get()));
+    if (!dt.known)
+        fail("the type of '" + decl.name + "' cannot be worked out from its initializer: give the type");
+    if (dt.type == "void" && dt.ptrLevel == 0)
+        fail("'" + decl.name + "' cannot take the type 'void' of its initializer");
+    decl.type = type = dt.type;
+    decl.pointerLevel = ptrLevel = basePtrLevel = dt.ptrLevel;
+    decl.isSigned = isSigned = dt.isSigned;
+    decl.isPlainUnsigned = false;
+    // const auto p = &x: the pointer is const, not what it points to
+    if (dt.ptrLevel > 0 && decl.isConst) { decl.isConst = false; decl.isPointerConst = true; }
+    if (dt.ptrLevel > 0 && decl.isVolatile) decl.pointeeVolatile = false;
+}
+
+// C23 auto x = e (#811): auto among a declaration's specifiers with no type
+// specifier, before a name and '=', is the type of the initializer; the
+// auto token becomes __auto_type (GCC's). auto int x keeps its C meaning.
+bool Parser::rewriteAuto() {
+    size_t j = pos, autoAt = 0;
+    bool seen = false;
+    for (; j < tokens.size(); j++) {
+        TokenType t = tokens[j].type;
+        if (t == TokenType::AUTO) { autoAt = j; seen = true; continue; }
+        if (t == TokenType::STATIC || t == TokenType::CONST || t == TokenType::VOLATILE ||
+            t == TokenType::REGISTER || t == TokenType::EXTERN || t == TokenType::RESTRICT) continue;
+        break;
+    }
+    while (seen && j < tokens.size() && tokens[j].type == TokenType::STAR) j++;   // (auto *p: an error there)
+    if (!seen || j + 1 >= tokens.size() || tokens[j].type != TokenType::IDENTIFIER || isTypedef(tokens[j].value))
+        return false;
+    TokenType n = tokens[j + 1].type;
+    if (n != TokenType::EQUALS && n != TokenType::SEMICOLON && n != TokenType::COMMA && n != TokenType::OPEN_SQUARE)
+        return false;
+    // (auto x; / auto x[2]: no initializer to take the type from: the error
+    // comes from the declaration)
+    tokens[autoAt].type = TokenType::IDENTIFIER;
+    tokens[autoAt].value = "__auto_type";
+    return true;
+}
+
 bool Parser::rewriteUsingAlias() {
     if (pos + 3 >= tokens.size() || tokens[pos].type != TokenType::IDENTIFIER || tokens[pos].value != "using" ||
         tokens[pos + 1].type != TokenType::IDENTIFIER || tokens[pos + 2].type != TokenType::EQUALS)
@@ -1773,6 +1830,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         auto func = setPos(std::make_unique<FunctionDeclaration>(protoName, returnType), startToken);
         func->returnPointerLevel = returnPtrLevel;
         func->isSigned = isSigned;
+        funcReturns_[protoName] = funcReturns_[name] = {returnType, returnPtrLevel, isSigned};
         func->parameters = std::move(params);
         if (!methodDecl_) registerDefaults(protoName, startToken);
         takeDeclAttrs(name, true);   // (#803)
@@ -1813,6 +1871,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     auto func = setPos(std::make_unique<FunctionDeclaration>(fullName, returnType), startToken);
     func->returnPointerLevel = returnPtrLevel;
     func->isSigned = isSigned;
+    funcReturns_[fullName] = funcReturns_[name] = {returnType, returnPtrLevel, isSigned};
     func->parameters = std::move(params);
     if (!methodDecl_) registerDefaults(fullName, startToken);
     takeDeclAttrs(name, true);   // (#803)
@@ -1857,6 +1916,8 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         EnumScope paramScope(*this);   // the parameters hide enum constants
         for (const auto& prm : func->parameters) {
             hideEnumConstant(prm.name);
+            if (prm.isFunctionPointer) declTypes_.erase(prm.name);   // (no DeclType for one)
+            else if (!prm.name.empty()) declTypes_[prm.name] = {prm.type, prm.pointerLevel, prm.isSigned};
             if (!prm.name.empty()) declareLocal(prm.name, {prm.sourceFile, prm.line, prm.column, false});
         }
         func->signedDefault = signedDefault;
@@ -1953,6 +2014,7 @@ std::unique_ptr<Statement> Parser::parseStatement() {
     }
 
     rewriteUsingAlias();
+    rewriteAuto();
     if (match(TokenType::TYPEDEF)) {
         parseTypedef(); pendingAlign_ = 0; takePendingSection(false);  // aligned on a typedef is not supported
         auto group = setPos(std::make_unique<CompoundStatement>(), tokens[pos-1]);
@@ -2253,7 +2315,11 @@ std::unique_ptr<Statement> Parser::parseStatement() {
         if (!match(TokenType::SEMICOLON)) {
             // Check if it's a declaration
             bool isDecl = false;
-            if (peek().type == TokenType::INT || peek().type == TokenType::SHORT || peek().type == TokenType::LONG || peek().type == TokenType::CHAR ||
+            rewriteAuto();
+            if ((peek().type == TokenType::IDENTIFIER && peek().value == "__auto_type") ||
+                (pos + 1 < tokens.size() && tokens[pos + 1].type == TokenType::IDENTIFIER &&
+                 tokens[pos + 1].value == "__auto_type") ||
+                peek().type == TokenType::INT || peek().type == TokenType::SHORT || peek().type == TokenType::LONG || peek().type == TokenType::CHAR ||
                 peek().type == TokenType::BOOL || peek().type == TokenType::TYPEOF ||
                 peek().type == TokenType::UNSIGNED || peek().type == TokenType::SIGNED ||
                 peek().type == TokenType::STRUCT || peek().type == TokenType::UNION ||
@@ -2530,6 +2596,14 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
 
     const Token& typeToken = peek();
     size_t specStart = pos;
+    // __auto_type (auto, #811): the type is the initializer's
+    bool autoType = false;
+    for (size_t k = pos; k < tokens.size(); k++) {
+        TokenType t = tokens[k].type;
+        if (t == TokenType::CONST || t == TokenType::VOLATILE || t == TokenType::STATIC || t == TokenType::REGISTER) continue;
+        autoType = t == TokenType::IDENTIFIER && tokens[k].value == "__auto_type";
+        break;
+    }
     std::string type;
     bool isSigned = false;
     bool plainInt = false;   // no signed/unsigned written, not a typedef
@@ -2552,6 +2626,9 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             type = dt.type;
             isSigned = dt.isSigned;
             basePtrLevel = dt.ptrLevel;
+            // typeof(a) of an array: the array type (a run-time size is not kept)
+            if (std::find(dt.arrayDims.begin(), dt.arrayDims.end(), 0) == dt.arrayDims.end())
+                typedefArrayDims = dt.arrayDims;
         }
         expect(TokenType::CLOSE_PAREN, "Expected ')' after typeof");
     } else {
@@ -2910,6 +2987,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             decl->initializer = parseExpression();
         }
     }
+    if (autoType) deduceAutoType(*decl, typeToken, type, isSigned, basePtrLevel, ptrLevel);
 
     // Infer array size from initializer for unsized arrays (e.g., char x[] = "str")
     if (unsizedArray && decl->initializer && !decl->arrayDims.empty() && decl->arrayDims[0] == 0) {
@@ -2932,7 +3010,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
     if (takeDeclAttrs(decl->name, false)) decl->isMaybeUnused = true;   // (#803)
     applyAlias(decl->name);
     applyVectorMode(decl->type, decl->pointerLevel, decl->isSigned);
-    declTypes_[decl->name] = {decl->type, decl->pointerLevel, decl->isSigned};
+    declTypes_[decl->name] = {decl->type, decl->pointerLevel, decl->isSigned, decl->arrayDims};
     if (isConstexpr) registerConstexpr(*decl, constexprSign);
 
     // --- Multi-variable declarations: int a, b = 3, *c, d[4]; ---
@@ -3012,7 +3090,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             std::string extraType = type;
             bool extraSigned = isSigned;
             bool extraFar = farPointer(extraType, extraPtr, extraSpace, extraSigned);
-            declTypes_[extraName] = {extraType, extraPtr, extraSigned};
+            declTypes_[extraName] = {extraType, extraPtr, extraSigned, extraDims};
             auto extraDecl = setPos(std::make_unique<VariableDeclaration>(extraType, extraName, extraPtr), typeToken);
             hideEnumConstant(extraName);
             extraDecl->isSigned = extraSigned;
@@ -3777,11 +3855,15 @@ std::unique_ptr<Expression> Parser::parseUnary() {
                 int stars = 0;
                 while (match(TokenType::STAR)) stars++;
                 expect(TokenType::CLOSE_PAREN, "Expected ')' after type in sizeof");
-                if (ofExpr && !stars) return setPos(std::make_unique<SizeofExpression>(std::move(ofExpr)), startToken);
+                DeclType odt;
+                if (ofExpr) odt = typeofExpr(ofExpr.get());
+                // (a type not worked out, or a run-time array: sizeof of the expression)
+                if (ofExpr && !stars && (!odt.known || std::find(odt.arrayDims.begin(), odt.arrayDims.end(), 0) != odt.arrayDims.end()))
+                    return setPos(std::make_unique<SizeofExpression>(std::move(ofExpr)), startToken);
                 std::unique_ptr<SizeofExpression> node;
                 if (ofExpr) {
-                    DeclType dt = typeofExpr(ofExpr.get());
-                    node = std::make_unique<SizeofExpression>(dt.type, dt.ptrLevel + stars);
+                    node = std::make_unique<SizeofExpression>(odt.type, odt.ptrLevel + stars);
+                    if (!stars) node->arrayDims = odt.arrayDims;
                 } else {
                     ts.pointerLevel += stars;
                     { int sp = ts.addressSpace; farPointer(ts.name, ts.pointerLevel, sp, ts.isSigned); }
@@ -4866,6 +4948,8 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
             ts.name = dt.type;
             ts.isSigned = dt.isSigned;
             ts.pointerLevel = dt.ptrLevel;
+            if (std::find(dt.arrayDims.begin(), dt.arrayDims.end(), 0) == dt.arrayDims.end())
+                ts.arrayDims = dt.arrayDims;
         }
         expect(TokenType::CLOSE_PAREN, "Expected ')' after typeof");
         ts.isUnsigned = !ts.isSigned;   // (not a plain type: no default applied)
@@ -5410,28 +5494,162 @@ void Parser::applyVectorMode(std::string& type, int ptrLevel, bool& isSigned) {
     pendingVectorSize_ = 0;
 }
 
+// the integer promotions: char, _Bool, a one-byte enum to int (its
+// signedness kept: cc45's int is unsigned unless signed)
+Parser::DeclType Parser::promoteType(DeclType t) const {
+    if (t.ptrLevel || !t.arrayDims.empty() || !t.known) return t;
+    const std::string& n = t.type;
+    if (n == "char" || n == "short" || n == "_Bool" || n == "bool" || n == "__bit" ||
+        (n.rfind("enum ", 0) == 0 && TypeSystem::enumInfo(n).size <= 2))
+        return {"int", 0, t.isSigned};
+    if (n.rfind("enum ", 0) == 0) return {"long", 0, t.isSigned};
+    return t;
+}
+
+// the usual arithmetic conversions
+Parser::DeclType Parser::arithType(DeclType l, DeclType r) const {
+    if (!l.known || !r.known) return {"int", 0, true, {}, false};
+    l = promoteType(l); r = promoteType(r);
+    // (cc45: an unsuffixed constant is unsigned only by default; s8 * 2 is signed)
+    if (l.literal && !r.literal) l.isSigned = r.isSigned;
+    if (r.literal && !l.literal) r.isSigned = l.isSigned;
+    auto isFloat = [](const std::string& n) { return n == "float" || n == "double" || n == "long double"; };
+    if (isFloat(l.type) || isFloat(r.type)) {
+        if (l.type == "long double" || r.type == "long double") return {"long double", 0, true};
+        if (l.type == "double" || r.type == "double") return {"double", 0, true};
+        return {"float", 0, true};
+    }
+    bool lInt = l.type == "int" || l.type == "long", rInt = r.type == "int" || r.type == "long";
+    if (!lInt || !rInt) {
+        // a wide integer, a complex number, a fixed-point value: its type
+        if (l.type == r.type) return l;
+        if (!lInt && rInt) return l;
+        if (lInt && !rInt) return r;
+        return {"int", 0, true, {}, false};
+    }
+    if (l.type == r.type) return {l.type, 0, l.isSigned && r.isSigned};
+    return l.type == "long" ? l : r;   // (a long holds every int)
+}
+
 Parser::DeclType Parser::typeofExpr(Expression* e) {
+    const DeclType unknown{"int", 0, true, {}, false};
+    const DeclType plainInt{"int", 0, signedDefault};
+    if (!e) return unknown;
     if (auto* vr = dynamic_cast<VariableReference*>(e)) {
         auto it = declTypes_.find(vr->name);
         if (it != declTypes_.end()) return it->second;
+        auto ec = enumConstTypes_.find(vr->name);
+        if (ec != enumConstTypes_.end()) return {ec->second.first, 0, ec->second.second};
+        auto en = enumConstants.find(vr->name);
+        if (en != enumConstants.end()) return {"int", 0, en->second < 0 || signedDefault};
+    } else if (auto* lit = dynamic_cast<IntegerLiteral*>(e)) {
+        if (lit->isNullptr) return {"void", 1, false};
+        if (!lit->castType.empty()) return {lit->castType, lit->castPointerLevel, lit->castIsSigned};
+        if (lit->value > 0xFFFFFFFFLL || lit->value < -0x80000000LL) return unknown;
+        bool sg = lit->value < 0 || signedDefault;
+        DeclType lt{(lit->value > 65535 || lit->value < -32768) ? "long" : "int", 0, sg};
+        lt.literal = lit->value >= 0;
+        return lt;
+    } else if (dynamic_cast<FloatLiteral*>(e)) {
+        return {"double", 0, true};
+    } else if (auto* sl = dynamic_cast<StringLiteral*>(e)) {
+        if (sl->isWide) return {"int", 0, false, {(int)sl->value.size() + 1}};
+        return {"char", 0, signedDefault && !unsignedChar, {(int)sl->value.size() + 1}};
     } else if (auto* c = dynamic_cast<CastExpression*>(e)) {
         return {c->targetType, c->pointerLevel, c->isSigned};
+    } else if (auto* cl = dynamic_cast<CompoundLiteral*>(e)) {
+        return {cl->targetType, cl->pointerLevel, cl->isSigned, cl->arrayDims};
+    } else if (dynamic_cast<SizeofExpression*>(e) || dynamic_cast<AlignofExpression*>(e)) {
+        return {"int", 0, false};   // size_t
     } else if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
-        // &x: a pointer to x's type; *p: what p points to
-        auto* vr = dynamic_cast<VariableReference*>(u->operand.get());
-        if (u->op == "&" && vr && declTypes_.count(vr->name)) {
-            DeclType dt = declTypes_[vr->name];
+        const std::string& op = u->op;
+        if (op == "&") {
+            DeclType dt = typeofExpr(u->operand.get());
+            if (!dt.known) return unknown;
+            dt.arrayDims.clear();   // (&a of an array: its address, as the element's)
             dt.ptrLevel++;
             return dt;
-        } else if (u->op == "*") {
-            DeclType dt = typeofExpr(u->operand.get());
-            if (dt.ptrLevel > 0) { dt.ptrLevel--; return dt; }
         }
+        if (op == "*") {
+            DeclType dt = typeofExpr(u->operand.get());
+            if (!dt.arrayDims.empty()) { dt.arrayDims.erase(dt.arrayDims.begin()); return dt; }
+            if (dt.known && dt.ptrLevel > 0) { dt.ptrLevel--; return dt; }
+            return unknown;
+        }
+        if (op == "!") return plainInt;
+        if (op == "-" || op == "+" || op == "~") return promoteType(typeofExpr(u->operand.get()));
+        if (op.rfind("++", 0) == 0 || op.rfind("--", 0) == 0) return decayType(typeofExpr(u->operand.get()));
+        return unknown;
     } else if (auto* a = dynamic_cast<ArrayAccess*>(e)) {
-        DeclType dt = typeofExpr(a->arrayExpr.get());   // p[i]: what p points to
-        if (dt.ptrLevel > 0) { dt.ptrLevel--; return dt; }
+        // p[i] (or i[p]): what p points to
+        for (Expression* base : {a->arrayExpr.get(), a->indexExpr.get()}) {
+            DeclType dt = typeofExpr(base);
+            if (!dt.arrayDims.empty()) { dt.arrayDims.erase(dt.arrayDims.begin()); return dt; }
+            if (dt.known && dt.ptrLevel > 0) { dt.ptrLevel--; return dt; }
+        }
+        return unknown;
+    } else if (auto* b = dynamic_cast<BinaryOperation*>(e)) {
+        const std::string& op = b->op;
+        if (op == ",") return decayType(typeofExpr(b->right.get()));
+        if (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" || op == "&&" || op == "||")
+            return plainInt;
+        DeclType l = decayType(typeofExpr(b->left.get()));
+        DeclType r = decayType(typeofExpr(b->right.get()));
+        if (op == "<<" || op == ">>") return l.known ? promoteType(l) : unknown;
+        if (op == "+" || op == "-") {
+            if (l.known && r.known && l.ptrLevel && r.ptrLevel) return op == "-" ? DeclType{"int", 0, true} : unknown;
+            if (l.known && l.ptrLevel) return l;
+            if (r.known && r.ptrLevel && op == "+") return r;
+        }
+        if (l.ptrLevel || r.ptrLevel) return unknown;
+        return arithType(l, r);
+    } else if (auto* as = dynamic_cast<Assignment*>(e)) {
+        return decayType(typeofExpr(as->target.get()));
+    } else if (auto* ce = dynamic_cast<ConditionalExpression*>(e)) {
+        DeclType t = decayType(typeofExpr(ce->thenExpr ? ce->thenExpr.get() : ce->condition.get()));
+        DeclType f = decayType(typeofExpr(ce->elseExpr.get()));
+        if (!t.known || !f.known) return unknown;
+        if (t.ptrLevel) return t;
+        if (f.ptrLevel) return f;
+        return arithType(t, f);
+    } else if (auto* fc = dynamic_cast<FunctionCall*>(e)) {
+        if (!fc->callExpr) {
+            auto it = funcReturns_.find(fc->name);
+            if (it != funcReturns_.end()) return it->second;
+        }
+    } else if (auto* ma = dynamic_cast<MemberAccess*>(e)) {
+        DeclType base = typeofExpr(ma->structExpr.get());
+        if (ma->isArrow) {
+            if (!base.arrayDims.empty()) base = decayType(base);
+            if (!base.known || base.ptrLevel != 1) return unknown;
+        } else if (!base.known || base.ptrLevel || !base.arrayDims.empty()) {
+            return unknown;
+        }
+        std::string sn = base.type;
+        for (const char* pre : {"struct ", "union "})
+            if (sn.rfind(pre, 0) == 0) sn = sn.substr(strlen(pre));
+        for (int guard = 0; guard < 32; guard++) {
+            auto it = structs.find(sn);
+            if (it == structs.end()) break;
+            for (const auto& m : it->second->members)
+                if (m.name == ma->memberName) return {m.type, m.pointerLevel, m.isSigned, m.arrayDims};
+            sn = it->second->parentStruct;
+            if (sn.empty()) break;
+        }
+    } else if (auto* se = dynamic_cast<StatementExpression*>(e)) {
+        if (se->result) return decayType(typeofExpr(se->result.get()));
+        return {"void", 0, false};
+    } else if (auto* gs = dynamic_cast<GenericSelection*>(e)) {
+        DeclType c = decayType(typeofExpr(gs->control.get()));
+        Expression* chosen = nullptr;
+        for (const auto& as2 : gs->associations)
+            if (!as2.isDefault && c.known && as2.typeName == c.type && as2.pointerLevel == c.ptrLevel) chosen = as2.result.get();
+        if (!chosen)
+            for (const auto& as2 : gs->associations)
+                if (as2.isDefault) chosen = as2.result.get();
+        if (chosen) return typeofExpr(chosen);
     }
-    return {"int", 0, true};
+    return unknown;
 }
 
 bool Parser::isTypedef(const std::string& name) const {
@@ -5469,7 +5687,11 @@ void Parser::hideTag(const std::string& name, bool fileScope, const ASTNode* at)
 
 void Parser::noteFileOrdinary(Statement* st) {
     if (auto* vd = dynamic_cast<VariableDeclaration*>(st)) hideTag(vd->name, true, vd);
-    else if (auto* fd = dynamic_cast<FunctionDeclaration*>(st)) hideTag(fd->name, true, fd);
+    else if (auto* fd = dynamic_cast<FunctionDeclaration*>(st)) {
+        hideTag(fd->name, true, fd);
+        // (the result's signed / unsigned, taken before the declaration, is set by now)
+        funcReturns_[fd->name] = {fd->returnType, fd->returnPointerLevel, fd->isSigned};
+    }
     else if (auto* cs = dynamic_cast<CompoundStatement*>(st); cs && cs->isDeclGroup)
         for (auto& x : cs->statements) noteFileOrdinary(x.get());
 }
