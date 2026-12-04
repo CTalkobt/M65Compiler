@@ -35,6 +35,11 @@ cc45.icall.___vformat = 1
 .global ___vformat
 .weak ___fmt_utoa
 .weak ___fmt_ultoa
+.weak ___vf_float, ___vf_store_n, ___vf_alt
+; (the state the float and %n hooks share: vformat_float.s45, vformat_n.s45)
+.global ___vf_val, ___vf_ffmt, ___vf_conv, ___vf_prec, ___vf_flags, ___vf_buf
+.global ___vf_len, ___vf_s, ___vf_pfx, ___vf_pfxlen, ___vf_minus, ___vf_plus
+.global ___vf_space, ___vf_count, ___vf_size, ___vf_zeros
 
 F_LEFT  = 1
 F_PLUS  = 2
@@ -47,39 +52,36 @@ F_ZERO  = 16
     .bpindex 8
 
 .segment "bss"
-vf_ctx:    .res 2
-vf_fmt:    .res 2
-vf_ap:     .res 2
-vf_ffmt:   .res 2
-vf_count:  .res 2
-vf_flags:  .res 1
-vf_width:  .res 2
-vf_prec:   .res 2           ; $FFFF: none
-vf_size:   .res 1
-vf_conv:   .res 1
-vf_s:      .res 2           ; the text
-vf_len:    .res 2
-vf_pfx:    .res 2           ; the sign or base prefix
-vf_pfxlen: .res 1
-vf_zeros:  .res 2
-vf_neg:    .res 1
-vf_val:    .res 4
-vf_tmp:    .res 2
-vf_padc:   .res 1
-vf_buf:    .res 64
-vf_bufend:
+___vf_ctx:    .res 2
+___vf_fmt:    .res 2
+___vf_ap:     .res 2
+___vf_ffmt:   .res 2
+___vf_count:  .res 2
+___vf_flags:  .res 1
+___vf_width:  .res 2
+___vf_prec:   .res 2        ; $FFFF: none
+___vf_size:   .res 1
+___vf_conv:   .res 1
+___vf_s:      .res 2        ; the text
+___vf_len:    .res 2
+___vf_pfx:    .res 2        ; the sign or base prefix
+___vf_pfxlen: .res 1
+___vf_zeros:  .res 2
+___vf_neg:    .res 1
+___vf_val:    .res 4
+___vf_tmp:    .res 2
+___vf_padc:   .res 1
+___vf_buf:    .res 64
+___vf_bufend:
 
 .segment "data"
-vf_lower:  .text "0123456789abcdef"
-vf_upper:  .text "0123456789ABCDEF"
-vf_null:   .text "(null)"
-vf_minus:  .text "-"
-vf_plus:   .text "+"
-vf_space:  .text " "
-vf_dollar: .text "$"
-vf_0x:     .text "0x"
-vf_0xu:    .text "0X"
-vf_0b:     .text "0b"
+___vf_lower:  .text "0123456789abcdef"
+___vf_upper:  .text "0123456789ABCDEF"
+___vf_null:   .text "(null)"
+___vf_minus:  .text "-"
+___vf_plus:   .text "+"
+___vf_space:  .text " "
+___vf_dollar: .text "$"
 
 .segment "code"
 
@@ -88,6 +90,22 @@ ___fmt_utoa:
 ___fmt_ultoa:
     lda #0
     tax
+    rts
+
+; The float hook when no float printf is linked (weak): the argument
+; skipped, nothing printed (C set). vformat_float.s45 has the real one.
+___vf_float:
+    sec
+    rts
+
+; The %n hook when no format string has %n (weak): nothing stored.
+; vformat_n.s45 has the real one (cc45 links it, ___fmt_n_linked).
+___vf_store_n:
+    rts
+
+; The '#' hook for the integers when no format string has '#' (weak): no
+; prefix. vformat_alt.s45 has the real one (cc45 links it, ___fmt_alt_linked).
+___vf_alt:
     rts
 
 proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
@@ -106,12 +124,12 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     ldx #7                  ; ctx, fmt, ap, ffmt
 @copy:
     lda $12,x
-    sta vf_ctx,x
+    sta ___vf_ctx,x
     dex
     bpl @copy
     lda #0
-    sta vf_count
-    sta vf_count+1
+    sta ___vf_count
+    sta ___vf_count+1
 
 @loop:
     jsr @get
@@ -121,31 +139,31 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     jsr @put
     bra @loop
 @done:
-    lda vf_count
-    ldx vf_count+1
+    lda ___vf_count
+    ldx ___vf_count+1
     rts
 
 ; --- a conversion ---
 @spec:
     lda #0
-    sta vf_flags
-    sta vf_width
-    sta vf_width+1
-    sta vf_pfxlen
-    sta vf_zeros
-    sta vf_zeros+1
-    sta vf_len
-    sta vf_len+1
-    sta vf_neg
+    sta ___vf_flags
+    sta ___vf_width
+    sta ___vf_width+1
+    sta ___vf_pfxlen
+    sta ___vf_zeros
+    sta ___vf_zeros+1
+    sta ___vf_len
+    sta ___vf_len+1
+    sta ___vf_neg
     lda #$FF
-    sta vf_prec
-    sta vf_prec+1
+    sta ___vf_prec
+    sta ___vf_prec+1
     lda #2
-    sta vf_size
-    lda #<vf_buf
-    sta vf_s
-    lda #>vf_buf
-    sta vf_s+1
+    sta ___vf_size
+    lda #<___vf_buf
+    sta ___vf_s
+    lda #>___vf_buf
+    sta ___vf_s+1
     ; flags
 @flag:
     jsr @peek
@@ -166,8 +184,8 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     bne @width
 @setflag:
     txa
-    ora vf_flags
-    sta vf_flags
+    ora ___vf_flags
+    sta ___vf_flags
     jsr @advance
     bra @flag
     ; width
@@ -179,43 +197,43 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     cpx #$80
     bcc @wpos
     pha                     ; negative: left-justified, its magnitude
-    lda vf_flags
+    lda ___vf_flags
     ora #F_LEFT
-    sta vf_flags
+    sta ___vf_flags
     pla
     jsr @negax
 @wpos:
-    sta vf_width
-    stx vf_width+1
+    sta ___vf_width
+    stx ___vf_width+1
     jsr @peek
     bra @precision
 @wdigits:
-    ldx #vf_width - vf_ctx  ; parse digits into vf_width
+    ldx #___vf_width - ___vf_ctx  ; parse digits into ___vf_width
     jsr @number
 @precision:
     cmp #'.'
     bne @length
     jsr @advance
     lda #0
-    sta vf_prec
-    sta vf_prec+1
+    sta ___vf_prec
+    sta ___vf_prec+1
     jsr @peek
     cmp #'*'
     bne @pdigits
     jsr @advance
     jsr @vaint
-    sta vf_prec
-    stx vf_prec+1
+    sta ___vf_prec
+    stx ___vf_prec+1
     cpx #$80
     bcc @plen
     lda #$FF                ; negative: as if none
-    sta vf_prec
-    sta vf_prec+1
+    sta ___vf_prec
+    sta ___vf_prec+1
 @plen:
     jsr @peek
     bra @length
 @pdigits:
-    ldx #vf_prec - vf_ctx
+    ldx #___vf_prec - ___vf_ctx
     jsr @number
     ; length
 @length:
@@ -226,7 +244,7 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     cmp #'h'
     bne @conv
     lda #1
-    sta vf_size
+    sta ___vf_size
     jsr @advance
     bra @conv
 @lenl:
@@ -238,13 +256,13 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     bne @lenz
 @long:
     lda #4
-    sta vf_size
+    sta ___vf_size
     jsr @advance
     jsr @peek
     cmp #'l'
     bne @conv
     lda #8
-    sta vf_size
+    sta ___vf_size
     jsr @advance
     bra @conv
 @lenz:
@@ -259,9 +277,9 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     bne @convok
     jmp @done               ; the format ends inside the conversion
 @convok:
-    sta vf_conv
+    sta ___vf_conv
     jsr @advance
-    lda vf_conv
+    lda ___vf_conv
     ldx #@intconvs_end - @intconvs - 1
 @isint:
     cmp @intconvs,x
@@ -288,9 +306,9 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     bpl @isflt
     ; % and any other character: printed as is
 @char1:
-    sta vf_buf
+    sta ___vf_buf
     lda #1
-    sta vf_len
+    sta ___vf_len
     jmp @emit
 @char:
     jsr @vaint
@@ -298,97 +316,97 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
 
 ; --- integers ---
 @int:
-    lda vf_size
+    lda ___vf_size
     cmp #4
     bcc @int16
-    lda vf_conv
+    lda ___vf_conv
     cmp #'p'
     beq @int16
     ldy #4                  ; long (long long: its low 32 bits)
     jsr @vabytes
-    lda vf_size
+    lda ___vf_size
     cmp #8
     bne @lsign
-    lda vf_ap               ; skip the high 32 bits
+    lda ___vf_ap            ; skip the high 32 bits
     clc
     adc #4
-    sta vf_ap
+    sta ___vf_ap
     bcc @lsign
-    inc vf_ap+1
+    inc ___vf_ap+1
 @lsign:
     jsr @signed
     bne @digits
-    lda vf_val+3
+    lda ___vf_val+3
     bpl @digits
-    inc vf_neg              ; negative: its magnitude
+    inc ___vf_neg           ; negative: its magnitude
     ldx #0
     ldy #4
     sec
 @neg32:
     lda #0
-    sbc vf_val,x
-    sta vf_val,x
+    sbc ___vf_val,x
+    sta ___vf_val,x
     inx
     dey
     bne @neg32
     bra @digits
 @int16:
     jsr @vaint
-    sta vf_val
-    stx vf_val+1
+    sta ___vf_val
+    stx ___vf_val+1
     lda #0
-    sta vf_val+2
-    sta vf_val+3
-    lda vf_conv
+    sta ___vf_val+2
+    sta ___vf_val+3
+    lda ___vf_conv
     cmp #'p'
     bne @i16size
-    lda #<vf_dollar
-    sta vf_pfx
-    lda #>vf_dollar
-    sta vf_pfx+1
+    lda #<___vf_dollar
+    sta ___vf_pfx
+    lda #>___vf_dollar
+    sta ___vf_pfx+1
     lda #1
-    sta vf_pfxlen
-    bit vf_prec+1
+    sta ___vf_pfxlen
+    bit ___vf_prec+1
     bpl @digits
     lda #4
-    sta vf_prec
+    sta ___vf_prec
     lda #0
-    sta vf_prec+1
+    sta ___vf_prec+1
     bra @digits
 @i16size:
-    lda vf_size
+    lda ___vf_size
     cmp #1
     bne @i16sign
     lda #0                  ; char: its low byte
-    sta vf_val+1
+    sta ___vf_val+1
     jsr @signed
     bne @digits
-    lda vf_val
+    lda ___vf_val
     bpl @digits
-    inc vf_neg
+    inc ___vf_neg
     eor #$FF
     clc
     adc #1
-    sta vf_val
+    sta ___vf_val
     bra @digits
 @i16sign:
     jsr @signed
     bne @digits
-    ldx vf_val+1
+    ldx ___vf_val+1
     bpl @digits
-    inc vf_neg
-    lda vf_val
+    inc ___vf_neg
+    lda ___vf_val
     jsr @negax
-    sta vf_val
-    stx vf_val+1
+    sta ___vf_val
+    stx ___vf_val+1
 
 @digits:
     ; base and digit table
-    lda #<vf_lower
+    lda #<___vf_lower
     sta $16
-    lda #>vf_lower
+    lda #>___vf_lower
     sta $17
-    lda vf_conv
+    lda ___vf_conv
     ldy #16
     cmp #'x'
     beq @base
@@ -396,9 +414,9 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     beq @base
     cmp #'X'
     bne @oct
-    lda #<vf_upper
+    lda #<___vf_upper
     sta $16
-    lda #>vf_upper
+    lda #>___vf_upper
     sta $17
     bra @base
 @oct:
@@ -410,48 +428,48 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     beq @base
     ldy #10
 @base:
-    sty vf_tmp
-    lda #<vf_bufend
-    sta vf_s
-    lda #>vf_bufend
-    sta vf_s+1
+    sty ___vf_tmp
+    lda #<___vf_bufend
+    sta ___vf_s
+    lda #>___vf_bufend
+    sta ___vf_s+1
     ; no digits for a 0 with precision 0
-    lda vf_val
-    ora vf_val+1
-    ora vf_val+2
-    ora vf_val+3
+    lda ___vf_val
+    ora ___vf_val+1
+    ora ___vf_val+2
+    ora ___vf_val+3
     bne @todigits
-    lda vf_prec
-    ora vf_prec+1
+    lda ___vf_prec
+    ora ___vf_prec+1
     beq @intpost
 @todigits:
-    lda vf_size
+    lda ___vf_size
     cmp #4
     bcc @utoa
-    lda vf_conv
+    lda ___vf_conv
     cmp #'p'
     bne @ultoa
 @utoa:
-    lda vf_val
+    lda ___vf_val
     sta $10
-    lda vf_val+1
+    lda ___vf_val+1
     sta $11
-    lda vf_tmp
+    lda ___vf_tmp
     sta $12
     lda #0
     sta $13
-    lda #<vf_bufend
+    lda #<___vf_bufend
     sta $14
-    lda #>vf_bufend
+    lda #>___vf_bufend
     sta $15
     jsr ___fmt_utoa         ; ($16/$17: the digit table)
-    sta vf_len
+    sta ___vf_len
     cmp #0
     bne @gotdigits
 @ultoa:
     ldx #3
 @ultoa_v:
-    lda vf_val,x
+    lda ___vf_val,x
     sta $10,x
     dex
     bpl @ultoa_v
@@ -459,105 +477,72 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     sta $18
     lda $17
     sta $19
-    lda vf_tmp
+    lda ___vf_tmp
     sta $14
     lda #0
     sta $15
-    lda #<vf_bufend
+    lda #<___vf_bufend
     sta $16
-    lda #>vf_bufend
+    lda #>___vf_bufend
     sta $17
     jsr ___fmt_ultoa
-    sta vf_len
+    sta ___vf_len
 @gotdigits:
-    lda vf_s                ; s = the end - len
+    lda ___vf_s             ; s = the end - len
     sec
-    sbc vf_len
-    sta vf_s
+    sbc ___vf_len
+    sta ___vf_s
     bcs @intpost
-    dec vf_s+1
+    dec ___vf_s+1
 @intpost:
     ; precision: zeros up to it
-    bit vf_prec+1
+    bit ___vf_prec+1
     bmi @isign
-    lda vf_prec
+    lda ___vf_prec
     sec
-    sbc vf_len
-    sta vf_tmp
-    lda vf_prec+1
-    sbc vf_len+1
+    sbc ___vf_len
+    sta ___vf_tmp
+    lda ___vf_prec+1
+    sbc ___vf_len+1
     bmi @isign
-    sta vf_zeros+1
-    lda vf_tmp
-    sta vf_zeros
+    sta ___vf_zeros+1
+    lda ___vf_tmp
+    sta ___vf_zeros
 @isign:
     jsr @signed
     bne @ialt
-    lda vf_neg
+    lda ___vf_neg
     beq @iplus
-    ldx #<vf_minus
-    ldy #>vf_minus
+    ldx #<___vf_minus
+    ldy #>___vf_minus
     jmp @pfx1
 @iplus:
-    lda vf_flags
+    lda ___vf_flags
     and #F_PLUS
     beq @ispace
-    ldx #<vf_plus
-    ldy #>vf_plus
+    ldx #<___vf_plus
+    ldy #>___vf_plus
     jmp @pfx1
 @ispace:
-    lda vf_flags
+    lda ___vf_flags
     and #F_SPACE
     beq @izero
-    ldx #<vf_space
-    ldy #>vf_space
+    ldx #<___vf_space
+    ldy #>___vf_space
     jmp @pfx1
 @ialt:
-    lda vf_flags
-    and #F_ALT
+    lda ___vf_flags         ; '#': 0x / 0X / 0b, o's leading 0 (___vf_alt,
+    and #F_ALT              ; vformat_alt.s45)
     beq @izero
-    jsr @firstzero          ; C set: no digits or the first is not a 0
-    php
-    lda vf_conv
-    cmp #'o'
-    bne @altx
-    plp
-    bcc @izero              ; o: the first digit is a 0
-    lda vf_zeros
-    ora vf_zeros+1
-    bne @izero
-    lda #1
-    sta vf_zeros
+    jsr ___vf_alt
     bra @izero
-@altx:
-    plp
-    bcc @izero
-    lda vf_len
-    beq @izero
-    lda vf_conv
-    ldx #<vf_0x
-    ldy #>vf_0x
-    cmp #'x'
-    beq @pfx2
-    ldx #<vf_0xu
-    ldy #>vf_0xu
-    cmp #'X'
-    beq @pfx2
-    ldx #<vf_0b
-    ldy #>vf_0b
-    cmp #'b'
-    bne @izero
-@pfx2:
-    lda #2
-    bra @setpfx
 @pfx1:
     lda #1
-@setpfx:
-    stx vf_pfx
-    sty vf_pfx+1
-    sta vf_pfxlen
+    stx ___vf_pfx
+    sty ___vf_pfx+1
+    sta ___vf_pfxlen
 @izero:
-    bit vf_prec+1           ; the 0 flag only without a precision
+    bit ___vf_prec+1        ; the 0 flag only without a precision
     bpl @emit
     jsr @zeropad
     jmp @emit
@@ -565,187 +550,94 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
 ; --- strings ---
 @string:
     jsr @vaint
-    sta vf_s
-    stx vf_s+1
-    ora vf_s+1
+    sta ___vf_s
+    stx ___vf_s+1
+    ora ___vf_s+1
     bne @strlen
-    lda #<vf_null
-    sta vf_s
-    lda #>vf_null
-    sta vf_s+1
+    lda #<___vf_null
+    sta ___vf_s
+    lda #>___vf_null
+    sta ___vf_s+1
 @strlen:
-    lda vf_s
+    lda ___vf_s
     sta $08
-    lda vf_s+1
+    lda ___vf_s+1
     sta $09
 @slen:
-    lda vf_len              ; up to the precision
-    cmp vf_prec
+    lda ___vf_len           ; up to the precision
+    cmp ___vf_prec
     bne @snext
-    lda vf_len+1
-    cmp vf_prec+1
+    lda ___vf_len+1
+    cmp ___vf_prec+1
     beq @sdone
 @snext:
     ldy #0
     lda ($08),y
     beq @sdone
     inw $08
-    inc vf_len
+    inc ___vf_len
     bne @slen
-    inc vf_len+1
+    inc ___vf_len+1
     bra @slen
 @sdone:
     jmp @emit
 
-; --- %n: the count so far ---
+; --- %n: the count so far (___vf_store_n, vformat_n.s45) ---
 @count:
-    jsr @vaint
+    jsr @vaint              ; the pointer: $08/$09
     sta $08
     stx $09
-    ldy #0
-    lda vf_count
-    sta ($08),y
-    lda vf_size
-    cmp #2
-    bcc @countdone
-    iny
-    lda vf_count+1
-    sta ($08),y
-    lda vf_size
-    cmp #4
-    bcc @countdone
-    lda vf_count+1          ; the sign of the count
-    asl a
-    lda #0
-    sbc #0
-    eor #$FF
-    iny
-    sta ($08),y
-    iny
-    sta ($08),y
-@countdone:
+    jsr ___vf_store_n
     jmp @loop
 
-; --- floats: through ffmt (none linked: the argument is skipped) ---
+; --- floats: through ___vf_float and ffmt (vformat_float.s45; none linked:
+; the argument is skipped) ---
 @float:
     ldy #5
-    jsr @vabytes            ; -> vf_val..vf_val+3, the 5th byte in A
-    pha
-    lda vf_ffmt
-    ora vf_ffmt+1
-    bne @ffmt
-    pla
-    jmp @loop
-@ffmt:
-    pla
-    sta $16
-    ldx #3
-@fval:
-    lda vf_val,x
-    sta $12,x
-    dex
-    bpl @fval
-    lda #<vf_buf
-    sta $10
-    lda #>vf_buf
-    sta $11
-    lda vf_conv
-    sta $17
-    lda #0
-    sta $18
-    lda vf_prec
-    sta $19
-    lda vf_prec+1
-    sta $1A
-    lda vf_flags
-    and #F_ALT
-    beq @falt
-    lda #1
-@falt:
-    sta $1B
-    lda #0
-    sta $1C
-    lda vf_ffmt
-    sta @ffmtcall+1
-    lda vf_ffmt+1
-    sta @ffmtcall+2
-@ffmtcall:
-    jsr $0000
-    sta vf_len
-    stx vf_len+1
-    lda vf_buf              ; a leading - becomes the prefix
-    cmp #'-'
-    bne @fplus
-    inc vf_s
-    bne @fs1
-    inc vf_s+1
-@fs1:
-    lda vf_len
-    bne @fdec
-    dec vf_len+1
-@fdec:
-    dec vf_len
-    ldx #<vf_minus
-    ldy #>vf_minus
-    bra @fpfx
-@fplus:
-    lda vf_flags
-    and #F_PLUS
-    beq @fspace
-    ldx #<vf_plus
-    ldy #>vf_plus
-    bra @fpfx
-@fspace:
-    lda vf_flags
-    and #F_SPACE
-    beq @fzero
-    ldx #<vf_space
-    ldy #>vf_space
-@fpfx:
-    stx vf_pfx
-    sty vf_pfx+1
-    lda #1
-    sta vf_pfxlen
+    jsr @vabytes            ; -> ___vf_val..___vf_val+3, the 5th byte in A
+    jsr ___vf_float         ; the text in ___vf_buf, its sign the prefix
+    bcc @fzero
+    jmp @loop               ; (no float printf: nothing)
 @fzero:
     jsr @zeropad
 
 ; --- output: [spaces] prefix zeros text [spaces] ---
 @emit:
-    ; vf_tmp = width - (prefix + zeros + text): the padding
-    lda vf_width
+    ; ___vf_tmp = width - (prefix + zeros + text): the padding
+    lda ___vf_width
     sec
-    sbc vf_pfxlen
-    sta vf_tmp
-    lda vf_width+1
+    sbc ___vf_pfxlen
+    sta ___vf_tmp
+    lda ___vf_width+1
     sbc #0
-    sta vf_tmp+1
-    lda vf_tmp
+    sta ___vf_tmp+1
+    lda ___vf_tmp
     sec
-    sbc vf_zeros
-    sta vf_tmp
-    lda vf_tmp+1
-    sbc vf_zeros+1
-    sta vf_tmp+1
-    lda vf_tmp
+    sbc ___vf_zeros
+    sta ___vf_tmp
+    lda ___vf_tmp+1
+    sbc ___vf_zeros+1
+    sta ___vf_tmp+1
+    lda ___vf_tmp
     sec
-    sbc vf_len
-    sta vf_tmp
-    lda vf_tmp+1
-    sbc vf_len+1
-    sta vf_tmp+1
-    lda vf_flags
+    sbc ___vf_len
+    sta ___vf_tmp
+    lda ___vf_tmp+1
+    sbc ___vf_len+1
+    sta ___vf_tmp+1
+    lda ___vf_flags
     and #F_LEFT
     bne @eprefix
     jsr @spaces
 @eprefix:
     ldx #0
 @epfx:
-    cpx vf_pfxlen
+    cpx ___vf_pfxlen
     beq @ezeros
     phx
-    lda vf_pfx
+    lda ___vf_pfx
     sta $08
-    lda vf_pfx+1
+    lda ___vf_pfx+1
     sta $09
     txa
     tay
@@ -755,40 +647,40 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     inx
     bra @epfx
 @ezeros:
-    lda vf_zeros
-    ora vf_zeros+1
+    lda ___vf_zeros
+    ora ___vf_zeros+1
     beq @etext
     lda #'0'
     jsr @put
-    lda vf_zeros
+    lda ___vf_zeros
     bne @ez1
-    dec vf_zeros+1
+    dec ___vf_zeros+1
 @ez1:
-    dec vf_zeros
+    dec ___vf_zeros
     bra @ezeros
 @etext:
-    lda vf_len
-    ora vf_len+1
+    lda ___vf_len
+    ora ___vf_len+1
     beq @eright
-    lda vf_s
+    lda ___vf_s
     sta $08
-    lda vf_s+1
+    lda ___vf_s+1
     sta $09
     ldy #0
     lda ($08),y
     jsr @put
-    inc vf_s
+    inc ___vf_s
     bne @et0
-    inc vf_s+1
+    inc ___vf_s+1
 @et0:
-    lda vf_len
+    lda ___vf_len
     bne @et1
-    dec vf_len+1
+    dec ___vf_len+1
 @et1:
-    dec vf_len
+    dec ___vf_len
     bra @etext
 @eright:
-    lda vf_flags
+    lda ___vf_flags
     and #F_LEFT
     beq @edone
     jsr @spaces
@@ -799,9 +691,9 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
 
 ; A = *fmt (Z flag set at its end)
 @peek:
-    lda vf_fmt
+    lda ___vf_fmt
     sta $08
-    lda vf_fmt+1
+    lda ___vf_fmt+1
     sta $09
     ldy #0
     lda ($08),y
@@ -816,13 +708,13 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     rts
 
 @advance:
-    inc vf_fmt
+    inc ___vf_fmt
     bne @adv1
-    inc vf_fmt+1
+    inc ___vf_fmt+1
 @adv1:
     rts
 
-; a decimal number from the format into the word at vf_ctx+X; A = the
+; a decimal number from the format into the word at ___vf_ctx+X; A = the
 ; character after it (peeked)
 @number:
 @numloop:
@@ -834,33 +726,33 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     sec
     sbc #'0'
     pha
-    lda vf_ctx,x            ; t = word * 2
+    lda ___vf_ctx,x         ; t = word * 2
     asl a
-    sta vf_tmp
-    lda vf_ctx+1,x
+    sta ___vf_tmp
+    lda ___vf_ctx+1,x
     rol a
-    sta vf_tmp+1
-    lda vf_tmp              ; u = t * 4 (word * 8)
+    sta ___vf_tmp+1
+    lda ___vf_tmp           ; u = t * 4 (word * 8)
     asl a
-    sta vf_val
-    lda vf_tmp+1
+    sta ___vf_val
+    lda ___vf_tmp+1
     rol a
-    sta vf_val+1
-    asl vf_val
-    rol vf_val+1
-    lda vf_tmp              ; word = t + u + the digit
+    sta ___vf_val+1
+    asl ___vf_val
+    rol ___vf_val+1
+    lda ___vf_tmp           ; word = t + u + the digit
     clc
-    adc vf_val
-    sta vf_ctx,x
-    lda vf_tmp+1
-    adc vf_val+1
-    sta vf_ctx+1,x
+    adc ___vf_val
+    sta ___vf_ctx,x
+    lda ___vf_tmp+1
+    adc ___vf_val+1
+    sta ___vf_ctx+1,x
     pla
     clc
-    adc vf_ctx,x
-    sta vf_ctx,x
+    adc ___vf_ctx,x
+    sta ___vf_ctx,x
     bcc @num1
-    inc vf_ctx+1,x
+    inc ___vf_ctx+1,x
 @num1:
     jsr @advance
     bra @numloop
@@ -869,9 +761,9 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
 
 ; A/X = the next int argument
 @vaint:
-    lda vf_ap
+    lda ___vf_ap
     sta $08
-    lda vf_ap+1
+    lda ___vf_ap+1
     sta $09
     ldy #1
     lda ($08),y
@@ -879,47 +771,47 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     dey
     lda ($08),y
     pha
-    lda vf_ap
+    lda ___vf_ap
     clc
     adc #2
-    sta vf_ap
+    sta ___vf_ap
     bcc @vai1
-    inc vf_ap+1
+    inc ___vf_ap+1
 @vai1:
     pla
     rts
 
-; the next Y (4 or 5) argument bytes: vf_val..vf_val+3, a 5th in A
+; the next Y (4 or 5) argument bytes: ___vf_val..___vf_val+3, a 5th in A
 @vabytes:
-    sty vf_tmp
-    lda vf_ap
+    sty ___vf_tmp
+    lda ___vf_ap
     sta $08
-    lda vf_ap+1
+    lda ___vf_ap+1
     sta $09
     ldy #0
 @vab:
     lda ($08),y
     cpy #4
     bcs @vab5
-    sta vf_val,y
+    sta ___vf_val,y
 @vab5:
     iny
-    cpy vf_tmp
+    cpy ___vf_tmp
     bne @vab
     pha
-    lda vf_ap
+    lda ___vf_ap
     clc
-    adc vf_tmp
-    sta vf_ap
+    adc ___vf_tmp
+    sta ___vf_ap
     bcc @vab1
-    inc vf_ap+1
+    inc ___vf_ap+1
 @vab1:
     pla
     rts
 
 ; Z set for d and i
 @signed:
-    lda vf_conv
+    lda ___vf_conv
     cmp #'d'
     beq @sgn
     cmp #'i'
@@ -940,71 +832,51 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     rts
 
 ; C clear when the text starts with a 0 digit (and is not empty)
-@firstzero:
-    sec
-    lda vf_len
-    ora vf_len+1
-    beq @fz1
-    lda vf_s
-    sta $08
-    lda vf_s+1
-    sta $09
-    ldy #0
-    lda ($08),y
-    cmp #'0'
-    beq @fz0
-    sec
-    rts
-@fz0:
-    clc
-@fz1:
-    rts
-
 ; the 0 flag (not left-justified): zeros = width - prefix - text when positive
 @zeropad:
-    lda vf_flags
+    lda ___vf_flags
     and #F_ZERO
     beq @zp0
-    lda vf_flags
+    lda ___vf_flags
     and #F_LEFT
     bne @zp0
-    lda vf_width
+    lda ___vf_width
     sec
-    sbc vf_pfxlen
-    sta vf_tmp
-    lda vf_width+1
+    sbc ___vf_pfxlen
+    sta ___vf_tmp
+    lda ___vf_width+1
     sbc #0
-    sta vf_tmp+1
-    lda vf_tmp
+    sta ___vf_tmp+1
+    lda ___vf_tmp
     sec
-    sbc vf_len
-    sta vf_tmp
-    lda vf_tmp+1
-    sbc vf_len+1
+    sbc ___vf_len
+    sta ___vf_tmp
+    lda ___vf_tmp+1
+    sbc ___vf_len+1
     bmi @zp0
-    sta vf_tmp+1
-    ora vf_tmp
+    sta ___vf_tmp+1
+    ora ___vf_tmp
     beq @zp0
-    lda vf_tmp+1
-    sta vf_zeros+1
-    lda vf_tmp
-    sta vf_zeros
+    lda ___vf_tmp+1
+    sta ___vf_zeros+1
+    lda ___vf_tmp
+    sta ___vf_zeros
 @zp0:
     rts
 
-; vf_tmp spaces when positive
+; ___vf_tmp spaces when positive
 @spaces:
-    lda vf_tmp+1
+    lda ___vf_tmp+1
     bmi @sp0
-    ora vf_tmp
+    ora ___vf_tmp
     beq @sp0
     lda #' '
     jsr @put
-    lda vf_tmp
+    lda ___vf_tmp
     bne @sp1
-    dec vf_tmp+1
+    dec ___vf_tmp+1
 @sp1:
-    dec vf_tmp
+    dec ___vf_tmp
     bra @spaces
 @sp0:
     rts
@@ -1014,15 +886,15 @@ proc ___vformat, W#@p_put, W#@p_ctx, W#@p_fmt, W#@p_ap, W#@p_ffmt
     sta $10
     lda #0
     sta $11
-    lda vf_ctx
+    lda ___vf_ctx
     sta $12
-    lda vf_ctx+1
+    lda ___vf_ctx+1
     sta $13
 @putcall:
     jsr $0000
-    inc vf_count
+    inc ___vf_count
     bne @put1
-    inc vf_count+1
+    inc ___vf_count+1
 @put1:
     rts
 

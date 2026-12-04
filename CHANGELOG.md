@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `printf`: floats, `%n` and `#` linked only when used (186 bytes less)
+
+- **Split out of `__vformat`:** the float conversions (`stdlib_asm/vformat_float.s45`), `%n` (`vformat_n.s45`) and the `#` flag's integer prefixes (`vformat_alt.s45`). Each is now a hook with a weak stub, like the digit hooks.
+- **How they're linked:** the float printf and sprintf link the float part. cc45's format-string scan links `%n` and `#` when a literal format uses them, and both for a format that isn't a literal.
+- **Size:** a `printf` program without them is 186 bytes smaller (2501 → 2315 bytes).
+- **Tutorials:** `doc/guide`'s program sizes and the heap example's addresses updated.
+
 ### <net.h>: TCP out-of-order data, keep-alive, simultaneous open, TIME_WAIT 30 s (#885)
 
 - **`NET_TCP_FULL;`** (opt-in, `stdlib_asm/net_tcp_full.s45`, about 530 bytes; left out by default so programs tight
