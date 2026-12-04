@@ -459,6 +459,9 @@ xemu_case "FAIL: test_mouse_xemu.c -fno-zpcall (compilation/linking failed)" "sr
 echo "Testing test_net_xemu.c (<net.h> on a simulated network; #855; net_sntp #879; ICMP errors #881; DHCP host name, release, DNS cache #884)..."
 xemu_case "FAIL: test_net_xemu.c (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_xemu.prg" -- "test_net" "build/test/test_net_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
 xemu_case "FAIL: test_net_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_stack_xemu.prg" "-fno-zpcall" -- "test_net_stack" "build/test/test_net_stack_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
+echo "Testing test_net_select_xemu.c (<net.h>'s net_select; #886)..."
+xemu_case "FAIL: test_net_select_xemu.c (compilation/linking failed)" "src/test-resources/test_net_select_xemu.c" "build/test/test_net_select_xemu.prg" -- "test_net_select" "build/test/test_net_select_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
+xemu_case "FAIL: test_net_select_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_select_xemu.c" "build/test/test_net_select_stack_xemu.prg" "-fno-zpcall" -- "test_net_select_stack" "build/test/test_net_select_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 echo "Testing test_net_mcast_xemu.c (<net.h>'s multicast and IGMPv2; #887)..."
 xemu_case "FAIL: test_net_mcast_xemu.c (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_xemu.prg" -- "test_net_mcast" "build/test/test_net_mcast_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
 xemu_case "FAIL: test_net_mcast_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_stack_xemu.prg" "-fno-zpcall" -- "test_net_mcast_stack" "build/test/test_net_mcast_stack_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
@@ -3325,7 +3328,7 @@ done
 for vtmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vtname vtflags <<< "$vtmode"
     echo "Testing test_vt100_xemu.c ($vtname)..."
-    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 14 "01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 15 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
 # Test: <vt100.h> against ls, vi, vim, nano and less as recorded in tmux
