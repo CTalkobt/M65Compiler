@@ -24,7 +24,14 @@ cc45.icallinfo = 1
 .extern _inet_addr, _socket, _sendto, _recvfrom, _closesocket, _errno
 .extern ___net_random, ___net_cfg, ___net_wait, _clock
 
-DNS_MAX = 512
+DNS_MAX = 512               ; an answer's bytes at most (RFC 1035 over UDP)
+QMAX = 128                  ; the query's: a name of up to about 105 characters
+; The answer is received into the frame buffer ___net_rx (at least 592
+; bytes: net_frames.s45 / NET_FRAME_SIZE) and parsed there before anything
+; polls again; the query has a buffer of its own, as sendto copies it into
+; the frame again each time it waits for ARP (net_poll uses both frames)
+.extern ___net_rx
+#define ANS ___net_rx
 EINVAL = 3
 ENOENT = 6
 ETIMEDOUT = 11
@@ -35,7 +42,7 @@ MULTINB = $D774
 PRODUCT = $D778
 
 .segment "bss"
-__dn_msg:   .res DNS_MAX-6  ; the query, then the answer
+__dn_msg:   .res QMAX-6     ; the query (the answer: in ANS)
 __dn_lim:   .res 6          ; (a query's name ends before this)
 __dn_name:  .res 64         ; the hostent: its name,
 __dn_addr:  .res 4          ;   its address,
@@ -193,13 +200,13 @@ proc _gethostbyname
     txa
     bmi @next_try
 @receive:
-    lda __dn_s              ; recvfrom(s, msg, 512, 0, 0, 0)
+    lda __dn_s              ; recvfrom(s, ANS, 512, 0, 0, 0)
     sta $10
     lda __dn_s+1
     sta $11
-    lda #<__dn_msg
+    lda #<ANS
     sta $12
-    lda #>__dn_msg
+    lda #>ANS
     sta $13
     lda #<DNS_MAX
     sta $14
@@ -428,7 +435,7 @@ proc __dn_next
     rts
 endproc
 
-; the answer of A:X bytes in __dn_msg: A 1 (and __dn_addr), 0 no A record,
+; the answer of A:X bytes in ANS: A 1 (and __dn_addr), 0 no A record,
 ; $FF an error RCODE; the flags from A
 proc __dn_parse
     .reg_clobbers A, X, Y, Z
@@ -439,36 +446,36 @@ proc __dn_parse
     bcc @none
 @long:
     clc
-    adc #<__dn_msg
+    adc #<ANS
     sta __dn_end
     txa
-    adc #>__dn_msg
+    adc #>ANS
     sta __dn_end+1
-    lda __dn_msg            ; our ID, a response
+    lda ANS                 ; our ID, a response
     cmp __dn_id+1
     bne @none
-    lda __dn_msg+1
+    lda ANS+1
     cmp __dn_id
     bne @none
-    bit __dn_msg+2
+    bit ANS+2
     bpl @none
-    lda __dn_msg+3
+    lda ANS+3
     and #$0F
     beq @ok
     lda #$FF
     rts
 @ok:
-    lda __dn_msg+7          ; the answers' count
+    lda ANS+7               ; the answers' count
     sta __dn_an
-    lda __dn_msg+6
+    lda ANS+6
     sta __dn_an+1
-    lda __dn_msg+5          ; the questions: skipped
+    lda ANS+5               ; the questions: skipped
     sta __dn_cnt
-    lda __dn_msg+4
+    lda ANS+4
     sta __dn_cnt+1
-    lda #<(__dn_msg+12)
+    lda #<(ANS+12)
     sta $0A
-    lda #>(__dn_msg+12)
+    lda #>(ANS+12)
     sta $0B
 @question:
     jsr __dn_count

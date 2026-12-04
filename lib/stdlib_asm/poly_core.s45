@@ -246,6 +246,9 @@ proc _poly1305_init
     dex
     bpl @h
     sta HAVE
+    sta ___py_hib+1         ; (update and finish set only the low byte)
+    sta ___py_hib+2
+    sta ___py_hib+3
     rts
     .func_flags zp_call
 endproc

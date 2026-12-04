@@ -1964,8 +1964,8 @@ for s3mode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
-# Test: fopen "r+"/"w+"/"a+" (memory streams) and fseek/ftell/rewind on a
-# disk; both conventions
+# Test: fopen "r+"/"w+"/"a+" and fseek/ftell/rewind on a disk; both
+# conventions
 for fsmode in "stack|-fno-zpcall" "zp|"; do
     IFS='|' read -r fsname fsflags <<< "$fsmode"
     echo "Testing test_fileseek_xemu.c ($fsname)..."
@@ -1978,6 +1978,21 @@ for fsmode in "stack|-fno-zpcall" "zp|"; do
         echo "FAIL: test_fileseek_xemu.c $fsname (build failed)"
         failed=$((failed + 1))
     fi
+done
+
+# Test: the '+' modes without fseek (two channels, stdio_file.c) and with it
+# (the file's blocks in place, stdio_update.c); both conventions
+for upmode in "stack|-fno-zpcall" "zp|"; do
+    IFS='|' read -r upname upflags <<< "$upmode"
+    for ut in "stdio_seq|01 01 01 01 01 01 AA" "stdio_update|01 01 01 01 01 01 AA"; do
+        IFS='|' read -r utname utexp <<< "$ut"
+        rm -f "build/test/test_${utname}_${upname}.d81"
+        ./bin/disk45 create "build/test/test_${utname}_${upname}.d81" -n "STDIO" >/dev/null 2>&1
+        xemu_case "test_${utname}_xemu.c $upname (build failed)" \
+            "src/test-resources/test_${utname}_xemu.c" "build/test/test_${utname}_${upname}_xemu.prg" "$upflags" -- \
+            "test_${utname}_$upname" "build/test/test_${utname}_${upname}_xemu.prg" "C0C0" 7 "$utexp" \
+            -8 "$PWD/build/test/test_${utname}_${upname}.d81"
+    done
 done
 
 # Test: DOS commands on the command channel: cbm_delete / cbm_rename /
@@ -3324,6 +3339,30 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sha256_xemu.c $shname (compilation/linking failed)" "src/test-resources/test_sha256_xemu.c" "build/test/test_sha256_${shname}_xemu.prg" "$shflags" -- "test_sha256_$shname" "build/test/test_sha256_${shname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: <crypto.h>'s SHA-512 against hashlib's digests (#912)
+for s5mode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r s5name s5flags <<< "$s5mode"
+    echo "Testing test_sha512_xemu.c ($s5name)..."
+    xemu_case "FAIL: test_sha512_xemu.c $s5name (compilation/linking failed)" "src/test-resources/test_sha512_xemu.c" "build/test/test_sha512_${s5name}_xemu.prg" "$s5flags" -- "test_sha512_$s5name" "build/test/test_sha512_${s5name}_xemu.prg" "C0C0" 3 "01 01 AA"
+done
+
+# Test: <crypto.h>'s ed25519_verify against RFC 8032's tests and signatures
+# that must fail (#912)
+for edmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r edname edflags <<< "$edmode"
+    echo "Testing test_ed25519_xemu.c ($edname)..."
+    xemu_case "FAIL: test_ed25519_xemu.c $edname (compilation/linking failed)" "src/test-resources/test_ed25519_xemu.c" "build/test/test_ed25519_${edname}_xemu.prg" "$edflags" -- "test_ed25519_$edname" "build/test/test_ed25519_${edname}_xemu.prg" "C0C0" 3 "01 01 AA"
+done
+
+# Test: <ssh.h>'s client (#912) against a server the program plays (the
+# conversation made by src/test/gen_ssh_test.py)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_${sshname}_xemu.prg" "$sshflags" -- "test_ssh_$sshname" "build/test/test_ssh_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r crname crflags <<< "$crmode"
@@ -3737,6 +3776,15 @@ for tlmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r tlname tlflags <<< "$tlmode"
     echo "Testing test_tls_xemu.c ($tlname)..."
     xemu_case "FAIL: test_tls_xemu.c $tlname (compilation/linking failed)" "src/test-resources/test_tls_xemu.c" "build/test/test_tls_${tlname}_xemu.prg" "$tlflags" -- "test_tls_$tlname" "build/test/test_tls_${tlname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+done
+
+# Test: <time.h>'s calendar and strftime in assembly (time_cal.s45,
+# strftime.s45) against the C they replaced (time_ref.h): gmtime across the
+# time_t range, mktime round trips and normalizing, every strftime conversion
+for tamode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r taname taflags <<< "$tamode"
+    echo "Testing test_time_asm_xemu.c ($taname)..."
+    xemu_case "FAIL: test_time_asm_xemu.c $taname (compilation/linking failed)" "src/test-resources/test_time_asm_xemu.c" "build/test/test_time_asm_${taname}_xemu.prg" "$taflags" -- "test_time_asm_$taname" "build/test/test_time_asm_${taname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
 echo "Testing test_particle_drv_xemu.c (<particle.h>'s drivers; #757)..."

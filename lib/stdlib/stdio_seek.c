@@ -10,9 +10,9 @@
 #include <stdio.h>
 #include <errno.h>
 
-int _fill_read_buffer(FILE *stream);
-int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
-extern int cbm_close(fd_t fd);
+__fastcall__ int _fill_read_buffer(FILE *stream);
+__fastcall__ int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
+extern __fastcall__ int cbm_close(fd_t fd);
 
 /* A read stream: consume bytes up to position target (EOF stops early) */
 static void _skip_to(FILE *stream, unsigned long target) {
@@ -28,11 +28,16 @@ static void _skip_to(FILE *stream, unsigned long target) {
     }
 }
 
+/* a '+' stream positioned: its blocks (stdio_update.c, linked by this) */
+int __stdio_upd_enter(FILE *fp);
+unsigned long __stdio_upd_size(FILE *fp);
+
 /**
  * fseek - Seek to position in file
  *
- * A memory stream (r+, w+, a+) seeks anywhere; writing past its end fills
- * the gap with zeros. A stream opened for reading seeks forward by reading
+ * A '+' stream (r+, w+, a+) seeks anywhere: from its first fseek it reads
+ * and writes the file's blocks in place (stdio_update.c); writing past its
+ * end fills the gap with zeros. A stream opened for reading seeks forward by reading
  * and backward by reopening the file; SEEK_END reads to the end first. A
  * stream opened for writing ("w", "a") can only stay where it is: ESPIPE.
  */
@@ -41,15 +46,16 @@ int fseek(FILE *stream, long offset, int whence) {
         errno = ESPIPE;
         return -1;
     }
-    int mem = stream->backend == _IOBACKEND_MEMORY;
+    if (stream->upd_chan && __stdio_upd_enter(stream) < 0) return -1;
+    int mem = stream->backend == _IOBACKEND_UPDATE;
     long base;
     if (whence == SEEK_SET) {
         base = 0;
     } else if (whence == SEEK_CUR) {
-        base = mem ? (long)stream->buf_pos : (long)stream->position;
+        base = (long)stream->position;
     } else if (whence == SEEK_END) {
         if (mem) {
-            base = (long)stream->buf_len;
+            base = (long)__stdio_upd_size(stream);
         } else if (stream->flags & _IOREAD) {
             stream->ungetc_pending = 0;
             _skip_to(stream, 0xFFFFFFFFUL);  /* to the end: the length */
@@ -69,11 +75,7 @@ int fseek(FILE *stream, long offset, int whence) {
 
     stream->ungetc_pending = 0;
     if (mem) {
-        if (target > 0xFF00L) {
-            errno = EINVAL;
-            return -1;
-        }
-        stream->buf_pos = (unsigned int)target;
+        stream->position = (unsigned long)target;
     } else if (stream->flags & _IOREAD) {
         if ((unsigned long)target < stream->position) {
             /* back: reopen the file and read from the start */
@@ -105,7 +107,7 @@ int fseek(FILE *stream, long offset, int whence) {
  */
 long ftell(FILE *stream) {
     if (!stream) return -1L;
-    if (stream->backend == _IOBACKEND_MEMORY) return (long)stream->buf_pos - stream->ungetc_pending;
+
     return (long)stream->position;
 }
 

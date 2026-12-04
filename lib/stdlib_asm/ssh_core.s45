@@ -1,0 +1,2694 @@
+; ssh_core.s45 — <ssh.h>'s SSH-2 client (#912), in assembly
+;
+; RFC 4253's transport with curve25519-sha256 (RFC 8731), ssh-ed25519 host
+; keys (RFC 8709) and chacha20-poly1305@openssh.com (OpenSSH's
+; PROTOCOL.chacha20poly1305), RFC 4252's password authentication, RFC
+; 4254's session channel.
+;
+; A packet: uint32 length, byte padding length, the payload, the padding
+; (4 or more random bytes, to a multiple of 8: of 4 + the length before
+; keys, of the length after), then with keys a Poly1305 tag. With keys the
+; length is encrypted by its own ChaCha20 key (K_1, the second 32 bytes)
+; and the rest by K_2 from block 1, the Poly1305 key K_2's block 0; the
+; nonce is the packet's number, 64 bits big-endian (RFC 8439's 96-bit
+; nonce: 4 zero bytes and the number).
+;
+; A packet that comes goes into a buffer in far memory (far_malloc'd in
+; bank 5, else 4: BUFSIZE bytes, RFC 4253's 35000-byte packets) through CHUNK
+; (256 bytes in bank 0): its length bytes into ssh_t, the rest piece by
+; piece; complete, each piece is taken into the tag (the ciphertext) and
+; decrypted, and the tag compared before anything in it is used. Its
+; payload is then read through CHUNK as a window (__ss_getb), the data of
+; a channel left in the buffer and copied out by DMA (ssh_recv). The
+; server's KEXINIT is hashed from the buffer and its name-lists matched as
+; they are read. A packet to send is built in WB (bank 0).
+;
+; The exchange hash H = SHA-256(V_C, V_S, I_C, I_S, K_S, Q_C, Q_S, K) is
+; hashed as its parts come; the keys are SHA-256(K, H, letter, session
+; id), then SHA-256(K, H, the first) for their second 32 bytes.
+;
+; A call works on CUR, a copy of the caller's ssh_t (copied in at the
+; start, back at the end). Inside, a routine fails with C set and errno
+; set. The socket's I/O is ___ssh_io_send / ___ssh_io_recv (ssh_io.s45:
+; send and recv), so that a test can be the server.
+;
+;   signed int ssh_connect(ssh_t *c, signed int s)
+;   void ssh_fingerprint(const ssh_t *c, unsigned char fp[32])
+;   signed int ssh_auth_password(ssh_t *c, const char *user, const char *password)
+;   signed int ssh_shell(ssh_t *c, const char *term, unsigned int cols, unsigned int rows)
+;   signed int ssh_send(ssh_t *c, const void *buf, unsigned int len)
+;   signed int ssh_recv(ssh_t *c, void *buf, unsigned int len)
+;   signed int ssh_close(ssh_t *c)
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _ssh_connect, _ssh_fingerprint, _ssh_auth_password, _ssh_shell
+.global _ssh_send, _ssh_recv, _ssh_close
+.extern ___ssh_io_send, ___ssh_io_recv, ___dma_copy_far, _far_malloc, _far_free, _errno
+.extern _chacha20, _poly1305_init, _poly1305_update, _poly1305_finish, _poly1305
+.extern _sha256_init, _sha256_update, _sha256_final, _sha256
+.extern _x25519, _x25519_base, _ed25519_verify, _crypto_random
+
+ENOMEM = 2
+EACCES = 8
+EAGAIN = 10
+EMSGSIZE = 16
+ENOTCONN = 17
+ECONNREFUSED = 21
+ECONNRESET = 22
+EPROTO = 26
+EBADMSG = 27
+
+; message numbers
+M_DISCONNECT = 1
+M_IGNORE = 2
+M_DEBUG = 4
+M_SERVICE_REQUEST = 5
+M_SERVICE_ACCEPT = 6
+M_KEXINIT = 20
+M_NEWKEYS = 21
+M_ECDH_INIT = 30
+M_ECDH_REPLY = 31
+M_AUTH_REQUEST = 50
+M_AUTH_FAILURE = 51
+M_AUTH_SUCCESS = 52
+M_AUTH_BANNER = 53
+M_GLOBAL_REQUEST = 80
+M_REQUEST_FAILURE = 82
+M_OPEN = 90
+M_OPEN_CONFIRM = 91
+M_OPEN_FAILURE = 92
+M_WINDOW_ADJUST = 93
+M_DATA = 94
+M_EXT_DATA = 95
+M_EOF = 96
+M_CLOSE = 97
+M_REQUEST = 98
+M_SUCCESS = 99
+M_FAILURE = 100
+
+RLMAX = 34996               ; the largest packet length (RFC 4253 6.1: 35000 with it)
+BUFSIZE = 35328             ; the far buffer: a packet, its tag, the window's 256 (ssh.h's SSH_BUFFER_SIZE)
+WMAX = 250                  ; the largest payload sent
+WBSIZE = 5 + WMAX + 11 + 16  ; WB: the length, the padding's, the payload, padding, tag
+SCHUNK = 240                ; data a packet sent
+WIN_HI = $80                ; our window: 32768 (its top word 0)
+MAXPKT_HI = $80             ; the largest data packet the server may send: 32768
+ADJ_HI = $40                ; the window opened again once 16384 bytes are taken
+NAMEMAX = 32                ; a name in a name-list kept (longer: none of ours)
+
+; ssh_t's fields (ssh.h), in CUR
+S_S = 0
+S_STATE = 2
+S_STRICT = 3
+S_SEQO = 4
+S_SEQI = 8
+S_KOUT = 12
+S_KIN = 76
+S_HOST = 140
+S_SID = 172
+S_RCHAN = 204
+S_RWIN = 208
+S_RMAX = 212
+S_USED = 214
+S_EOF = 216
+S_REPLY = 217
+S_EXIT = 218
+S_BUF = 222
+S_RN = 225
+S_RLEN = 227
+S_LENB = 229
+S_DATA = 233
+S_LEFT = 235
+S_SIZE = 237
+
+; the server's KEXINIT: what is found in it
+F_KEX = 1
+F_STRICT = 2
+F_HK = 4
+F_C1 = 8
+F_C2 = 16
+F_Z1 = 32
+F_Z2 = 64
+F_NEED = F_KEX | F_HK | F_C1 | F_C2 | F_Z1 | F_Z2
+
+.segment "data"
+V_C:        .ascii "SSH-2.0-cc45_ssh"
+            .byte 13, 10
+V_2:        .ascii "SSH-2.0-"
+V_199:      .ascii "SSH-1.99-"
+; strings: a length byte, then ASCII
+N_KEXL:     .byte 75
+            .ascii "curve25519-sha256,curve25519-sha256@libssh.org,kex-strict-c-v00@openssh.com"
+N_KEX:      .byte 17
+            .ascii "curve25519-sha256"
+N_KEX2:     .byte 28
+            .ascii "curve25519-sha256@libssh.org"
+N_STRICT:   .byte 28
+            .ascii "kex-strict-s-v00@openssh.com"
+N_HK:       .byte 11
+            .ascii "ssh-ed25519"
+N_CIPH:     .byte 29
+            .ascii "chacha20-poly1305@openssh.com"
+N_MAC:      .byte 13
+            .ascii "hmac-sha2-256"
+N_NONE:     .byte 4
+            .ascii "none"
+N_UA:       .byte 12
+            .ascii "ssh-userauth"
+N_CONN:     .byte 14
+            .ascii "ssh-connection"
+N_PW:       .byte 8
+            .ascii "password"
+N_SESSION:  .byte 7
+            .ascii "session"
+N_PTY:      .byte 7
+            .ascii "pty-req"
+N_SHELL:    .byte 5
+            .ascii "shell"
+N_EXIT:     .byte 11
+            .ascii "exit-status"
+N_BYE:      .byte 3
+            .ascii "bye"
+; an Ed25519 key's blob before the key (the signature's: $40 last)
+HKPFX:      .byte 0, 0, 0, 11
+            .ascii "ssh-ed25519"
+            .byte 0, 0, 0, 32
+; the names looked for in the server's KEXINIT: list, flag, string
+TGT:        .byte 0, F_KEX
+            .word N_KEX
+            .byte 0, F_KEX
+            .word N_KEX2
+            .byte 0, F_STRICT
+            .word N_STRICT
+            .byte 1, F_HK
+            .word N_HK
+            .byte 2, F_C1
+            .word N_CIPH
+            .byte 3, F_C2
+            .word N_CIPH
+            .byte 6, F_Z1
+            .word N_NONE
+            .byte 7, F_Z2
+            .word N_NONE
+            .byte $FF
+
+.segment "bss"
+CUR:        .res S_SIZE     ; the caller's ssh_t, while a call runs
+CPTR:       .res 2          ; the caller's pointer to it
+CHUNK:      .res 256        ; the far buffer's window; the version line
+WB:         .res WBSIZE     ; the packet sent
+; the ECDH reply's strings, in WB (free until NEWKEYS is sent)
+KSB = WB                    ; K_S: 51 bytes
+SGB = WB + 51               ; the signature's blob: 83
+QS = WB + 134               ; Q_S: 32
+WN:         .res 1          ; the payload's length (from WB + 5)
+WOVF:       .res 1          ; it did not fit
+WM:         .res 1
+PAD:        .res 1
+PL:         .res 2
+HC:         .res 101        ; the exchange hash (sha256_ctx); the keys'
+KK:         .res 37         ; K as an mpint (its 4-byte length too)
+KKN:        .res 1
+HH:         .res 32         ; H
+PRIV:       .res 32
+QC:         .res 32
+T32:        .res 32
+OTK:        .res 32         ; Poly1305's key
+TAG:        .res 16
+N12:        .res 12
+T4:         .res 4
+G32:        .res 4          ; a uint32 read (little-endian)
+LET:        .res 1
+NAME:       .res NAMEMAX
+NL:         .res 1
+LI:         .res 1
+LREM:       .res 2
+FL:         .res 1
+TYPE:       .res 1
+WANT:       .res 1
+IOP:        .res 2          ; the socket's I/O
+ION:        .res 2
+RR:         .res 2
+OFF:        .res 2          ; a DMA: the far buffer's offset,
+NN:         .res 2          ;   how many,
+NEAR:       .res 2          ;   the bank 0 address
+DST:        .res 2
+CTR:        .res 2          ; ChaCha20's block counter
+POS:        .res 2          ; the payload being read: its offset,
+END:        .res 2          ;   its end,
+WOFF:       .res 2          ;   the window's offset,
+WVALID:     .res 1          ;   whether CHUNK holds it
+SPOS:       .res 2          ; a string read: its offset,
+SLEN:       .res 2          ;   its length
+HP:         .res 2          ; a string hashed
+HN:         .res 2
+P:          .res 2          ; the API's arguments
+P2:         .res 2
+LEN:        .res 2
+NEED:       .res 2
+SENT:       .res 2
+RET:        .res 2
+
+.segment "code"
+
+; ---- helpers -------------------------------------------------------------------
+
+; store the 16-bit constant c at $10 + off (an argument)
+.macro argk off, c
+    lda #<(c)
+    sta $10+(off)
+    lda #>(c)
+    sta $11+(off)
+.endmacro
+
+; store the 16-bit variable v at $10 + off
+.macro argv off, v
+    lda v
+    sta $10+(off)
+    lda v+1
+    sta $11+(off)
+.endmacro
+
+; fail with errno e (C set)
+.macro failwith e
+    lda #(e)
+    jmp __ss_fail
+.endmacro
+
+; errno = A; C set
+proc __ss_fail
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta _errno
+    lda #0
+    sta _errno+1
+    sec
+    rts
+endproc
+
+; CUR = *CPTR, and back
+proc __ss_in
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CPTR
+    sta $08
+    lda CPTR+1
+    sta $09
+    ldy #S_SIZE-1
+@copy:
+    lda ($08),y
+    sta CUR,y
+    dey
+    cpy #$FF
+    bne @copy
+    rts
+endproc
+
+proc __ss_out
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CPTR
+    sta $08
+    lda CPTR+1
+    sta $09
+    ldy #S_SIZE-1
+@copy:
+    lda CUR,y
+    sta ($08),y
+    dey
+    cpy #$FF
+    bne @copy
+    rts
+endproc
+
+; A/X = -1 (a public call's failure), after CUR is copied back
+proc __ss_ret_fail
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ss_out
+    lda #$FF
+    tax
+    rts
+endproc
+
+; A/X = RET, after CUR is copied back
+proc __ss_ret
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ss_out
+    lda RET
+    ldx RET+1
+    rts
+endproc
+
+; A/X = 0, after CUR is copied back
+proc __ss_ret0
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta RET
+    sta RET+1
+    jmp __ss_ret
+endproc
+
+; CUR's 32-bit number at offset X + 1
+proc __ss_inc32
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    inc CUR,x
+    bne @r
+    inc CUR+1,x
+    bne @r
+    inc CUR+2,x
+    bne @r
+    inc CUR+3,x
+@r:
+    rts
+endproc
+
+; Z set when the Y bytes (1-255) at ($0C) and ($0E) are the same
+proc __ss_eq
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@l:
+    dey
+    lda ($0C),y
+    cmp ($0E),y
+    bne @r
+    cpy #0
+    bne @l
+@r:
+    rts
+endproc
+
+; ---- the socket ---------------------------------------------------------------
+
+; ION bytes from IOP sent, all of them
+proc __ss_send_all
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@more:
+    lda ION
+    ora ION+1
+    bne @send
+    clc
+    rts
+@send:
+    argv 0, CUR+S_S
+    argv 2, IOP
+    argv 4, ION
+    jsr ___ssh_io_send
+    cpx #$80
+    bcs @r                  ; (errno set)
+    sta RR
+    stx RR+1
+    ora RR+1
+    bne @adv
+    failwith ECONNRESET
+@adv:
+    clc
+    lda IOP
+    adc RR
+    sta IOP
+    lda IOP+1
+    adc RR+1
+    sta IOP+1
+    sec
+    lda ION
+    sbc RR
+    sta ION
+    lda ION+1
+    sbc RR+1
+    sta ION+1
+    bra @more
+@r:
+    rts
+endproc
+
+; at most ION bytes to IOP: RR of them
+proc __ss_recv
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    argv 0, CUR+S_S
+    argv 2, IOP
+    argv 4, ION
+    jsr ___ssh_io_recv
+    cpx #$80
+    bcs @r                  ; (errno set: EAGAIN too)
+    sta RR
+    stx RR+1
+    ora RR+1
+    bne @ok
+    failwith ECONNRESET
+@ok:
+    clc
+@r:
+    rts
+endproc
+
+; ---- the far buffer ------------------------------------------------------------
+
+; DMA: NN bytes between the far buffer at OFF and NEAR in bank 0: from the
+; buffer (C clear) or to it (C set)
+proc __ss_dma
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    php
+    clc                     ; the far address: buf + OFF
+    lda CUR+S_BUF+1
+    adc OFF
+    sta $08
+    lda CUR+S_BUF+2
+    adc OFF+1
+    sta $09
+    lda CUR+S_BUF
+    adc #0
+    sta $0A
+    plp
+    bcs @out
+    argv 0, NEAR            ; in: dst NEAR, src far
+    lda #0
+    sta $12
+    sta $13
+    lda $08
+    sta $14
+    lda $09
+    sta $15
+    lda $0A
+    sta $16
+    lda #0
+    sta $17
+    bra @len
+@out:
+    lda $08                 ; out: dst far, src NEAR
+    sta $10
+    lda $09
+    sta $11
+    lda $0A
+    sta $12
+    lda #0
+    sta $13
+    argv 4, NEAR
+    lda #0
+    sta $16
+    sta $17
+@len:
+    argv 8, NN
+    jmp ___dma_copy_far
+endproc
+
+; __ss_dma with CHUNK
+proc __ss_dmac
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<CHUNK             ; (C kept)
+    sta NEAR
+    lda #>CHUNK
+    sta NEAR+1
+    jmp __ss_dma
+endproc
+
+; the buffer from bank A: CUR's buf; Z clear when it was given
+proc __ss_alloc
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $14
+    lda #0
+    sta $15
+    argk 0, CUR+S_BUF
+    argk 2, BUFSIZE
+    jsr _far_malloc
+    lda CUR+S_BUF
+    ora CUR+S_BUF+1
+    ora CUR+S_BUF+2
+    rts
+endproc
+
+; far_free(CUR's buf)
+proc __ss_free
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    argk 0, CUR+S_BUF
+    jmp _far_free
+endproc
+
+; ---- what is sent: the payload built at WB + 5 ----------------------------------
+
+; a byte (A) added (X changed, Y kept)
+proc __ss_wb
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx WN
+    cpx #WMAX
+    bcs @full
+    sta WB+5,x
+    inc WN
+    rts
+@full:
+    lda #1
+    sta WOVF
+    rts
+endproc
+
+; a new payload of type A
+proc __ss_begin
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+    stx WN
+    stx WOVF
+    jmp __ss_wb
+endproc
+
+; a uint32: A its low byte, X its second (the top two 0)
+proc __ss_wu16
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    phx
+    lda #0
+    jsr __ss_wb
+    lda #0
+    jsr __ss_wb
+    pla
+    jsr __ss_wb
+    pla
+    jmp __ss_wb
+endproc
+
+; the server's channel number
+proc __ss_wchan
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CUR+S_RCHAN+3
+    jsr __ss_wb
+    lda CUR+S_RCHAN+2
+    jsr __ss_wb
+    lda CUR+S_RCHAN+1
+    jsr __ss_wb
+    lda CUR+S_RCHAN
+    jmp __ss_wb
+endproc
+
+; a string: A bytes (0-255) at ($0C), its length first
+proc __ss_wmem
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta WM
+    ldx #0
+    jsr __ss_wu16
+    ldy #0
+@byte:
+    cpy WM
+    beq @r
+    lda ($0C),y
+    jsr __ss_wb
+    iny
+    bra @byte
+@r:
+    rts
+endproc
+
+; a string of the library's (A/X: a length byte, then the bytes)
+proc __ss_wstr
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $0C
+    stx $0D
+    ldy #0
+    lda ($0C),y
+    inc $0C
+    bne @n
+    inc $0D
+@n:
+    jmp __ss_wmem
+endproc
+
+; a PETSCII string at ($0C), its letters as ASCII
+proc __ss_wpet
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #0
+@len:
+    lda ($0C),y
+    beq @have
+    iny
+    bne @len
+    lda #1                  ; (255 bytes or more: too long)
+    sta WOVF
+    rts
+@have:
+    sty WM
+    tya
+    ldx #0
+    jsr __ss_wu16
+    ldy #0
+@byte:
+    cpy WM
+    beq @r
+    lda ($0C),y
+    cmp #$41                ; $41-$5A: small letters
+    bcc @put
+    cmp #$5B
+    bcs @shifted
+    adc #$20                ; (C clear)
+    bra @put
+@shifted:
+    cmp #$C1                ; $C1-$DA: capitals
+    bcc @put
+    cmp #$DB
+    bcs @put
+    and #$7F
+@put:
+    jsr __ss_wb
+    iny
+    bra @byte
+@r:
+    rts
+endproc
+
+; ---- the cipher ----------------------------------------------------------------
+
+; N12 = 4 zero bytes, 4 more, then the 32-bit number at CUR + X big-endian
+proc __ss_nonce
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    ldy #7
+@zero:
+    sta N12,y
+    dey
+    bpl @zero
+    lda CUR+3,x
+    sta N12+8
+    lda CUR+2,x
+    sta N12+9
+    lda CUR+1,x
+    sta N12+10
+    lda CUR,x
+    sta N12+11
+    rts
+endproc
+
+; chacha20($10, $10, $14, CUR + X, N12, CTR): in place
+proc __ss_cc
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta $12
+    lda $11
+    sta $13
+    txa
+    clc
+    adc #<CUR
+    sta $16
+    lda #>CUR
+    adc #0
+    sta $17
+    argk 8, N12
+    argv 10, CTR
+    lda #0
+    sta $1C
+    sta $1D
+    jmp _chacha20
+endproc
+
+; OTK = the keystream's block 0 of the key at CUR + X (Poly1305's key)
+proc __ss_otk
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    ldy #31
+@zero:
+    sta OTK,y
+    dey
+    bpl @zero
+    sta CTR
+    sta CTR+1
+    argk 0, OTK
+    argk 4, 32
+    jmp __ss_cc
+endproc
+
+; the packet at WB sent: padded, with keys encrypted and its tag
+proc __ss_send_pkt
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda WOVF
+    beq @fits
+    failwith EMSGSIZE
+@fits:
+    lda CUR+S_STATE         ; pad = 8 - (k + n) % 8, 4 or more
+    beq @k5
+    lda #1
+    bra @k
+@k5:
+    lda #5
+@k:
+    clc
+    adc WN
+    and #7
+    sta PAD
+    lda #8
+    sec
+    sbc PAD
+    cmp #4
+    bcs @pad
+    adc #8                  ; (C clear)
+@pad:
+    sta PAD
+    clc                     ; PL = 1 + n + pad
+    lda WN
+    adc PAD
+    sta PL
+    lda #0
+    adc #0
+    sta PL+1
+    inc PL
+    bne @pl
+    inc PL+1
+@pl:
+    lda #0
+    sta WB
+    sta WB+1
+    lda PL+1
+    sta WB+2
+    lda PL
+    sta WB+3
+    lda PAD
+    sta WB+4
+    clc                     ; crypto_random(WB + 5 + n, pad)
+    lda #<(WB+5)
+    adc WN
+    sta $10
+    lda #>(WB+5)
+    adc #0
+    sta $11
+    lda PAD
+    sta $12
+    lda #0
+    sta $13
+    jsr _crypto_random
+    lda CUR+S_STATE
+    beq @plain
+    ldx #S_SEQO
+    jsr __ss_nonce
+    ldx #S_KOUT
+    jsr __ss_otk
+    argk 0, WB              ; the length: K_1
+    argk 4, 4
+    lda #0
+    sta CTR
+    sta CTR+1
+    ldx #S_KOUT+32
+    jsr __ss_cc
+    argk 0, WB+4            ; the rest: K_2 from block 1
+    argv 4, PL
+    lda #1
+    sta CTR
+    ldx #S_KOUT
+    jsr __ss_cc
+    clc                     ; poly1305(WB + 4 + PL, WB, 4 + PL, OTK)
+    lda #<(WB+4)
+    adc PL
+    sta $10
+    lda #>(WB+4)
+    adc PL+1
+    sta $11
+    argk 2, WB
+    clc
+    lda PL
+    adc #4
+    sta $14
+    lda PL+1
+    adc #0
+    sta $15
+    argk 6, OTK
+    jsr _poly1305
+    clc                     ; PL += 16
+    lda PL
+    adc #16
+    sta PL
+    bcc @plain
+    inc PL+1
+@plain:
+    ldx #S_SEQO
+    jsr __ss_inc32
+    lda #<WB
+    sta IOP
+    lda #>WB
+    sta IOP+1
+    clc
+    lda PL
+    adc #4
+    sta ION
+    lda PL+1
+    adc #0
+    sta ION+1
+    jmp __ss_send_all
+endproc
+
+; ---- what comes ----------------------------------------------------------------
+
+; the next packet: A its type (C clear), POS / END its payload after the
+; type; or C set and errno (EAGAIN: not all of it yet, kept for the next
+; call)
+proc __ss_read
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@len:
+    lda CUR+S_RN+1          ; the length's 4 bytes
+    bne @have4
+    lda CUR+S_RN
+    cmp #4
+    bcs @have4
+    clc
+    adc #<(CUR+S_LENB)
+    sta IOP
+    lda #>(CUR+S_LENB)
+    adc #0
+    sta IOP+1
+    lda #4
+    sec
+    sbc CUR+S_RN
+    sta ION
+    lda #0
+    sta ION+1
+    jsr __ss_recv
+    bcc @got4
+    rts
+@got4:
+    clc
+    lda CUR+S_RN
+    adc RR
+    sta CUR+S_RN
+    bra @len
+@have4:
+    lda CUR+S_RLEN
+    ora CUR+S_RLEN+1
+    bne @body
+    ldx #3                  ; the length, decrypted
+@t4:
+    lda CUR+S_LENB,x
+    sta T4,x
+    dex
+    bpl @t4
+    lda CUR+S_STATE
+    beq @decoded
+    ldx #S_SEQI
+    jsr __ss_nonce
+    argk 0, T4
+    argk 4, 4
+    lda #0
+    sta CTR
+    sta CTR+1
+    ldx #S_KIN+32
+    jsr __ss_cc
+@decoded:
+    lda T4
+    ora T4+1
+    bne @big
+    lda T4+3
+    cmp #<(RLMAX+1)
+    lda T4+2
+    sbc #>(RLMAX+1)
+    bcs @big
+    lda T4+2
+    bne @fine
+    lda T4+3
+    cmp #5
+    bcs @fine
+    failwith EPROTO
+@big:
+    failwith EMSGSIZE
+@fine:
+    lda T4+3
+    sta CUR+S_RLEN
+    lda T4+2
+    sta CUR+S_RLEN+1
+@body:
+    lda CUR+S_STATE         ; NEED = what follows the length: rlen and the tag
+    beq @no_tag
+    lda #16
+@no_tag:
+    clc
+    adc CUR+S_RLEN
+    sta NEED
+    lda CUR+S_RLEN+1
+    adc #0
+    sta NEED+1
+@more:
+    sec                     ; OFF = rn - 4: what is in
+    lda CUR+S_RN
+    sbc #4
+    sta OFF
+    lda CUR+S_RN+1
+    sbc #0
+    sta OFF+1
+    sec                     ; ION = NEED - OFF, at most 256
+    lda NEED
+    sbc OFF
+    sta ION
+    lda NEED+1
+    sbc OFF+1
+    sta ION+1
+    ora ION
+    beq @complete
+    lda ION+1
+    beq @ask
+    lda #0
+    sta ION
+    lda #1
+    sta ION+1
+@ask:
+    lda #<CHUNK
+    sta IOP
+    lda #>CHUNK
+    sta IOP+1
+    jsr __ss_recv
+    bcc @got
+    rts
+@got:
+    lda RR
+    sta NN
+    lda RR+1
+    sta NN+1
+    sec                     ; CHUNK to the buffer at OFF
+    jsr __ss_dmac
+    clc
+    lda CUR+S_RN
+    adc RR
+    sta CUR+S_RN
+    lda CUR+S_RN+1
+    adc RR+1
+    sta CUR+S_RN+1
+    bra @more
+@complete:
+    lda #0
+    sta CUR+S_RN
+    sta CUR+S_RN+1
+    lda CUR+S_STATE
+    bne @keys
+    jmp @plain
+@keys:
+    ldx #S_SEQI             ; the tag over the ciphertext, each piece decrypted
+    jsr __ss_nonce
+    ldx #S_KIN
+    jsr __ss_otk
+    argk 0, OTK
+    jsr _poly1305_init
+    argk 0, CUR+S_LENB
+    argk 2, 4
+    jsr _poly1305_update
+    lda #0
+    sta OFF
+    sta OFF+1
+@piece:
+    sec                     ; NN = rlen - OFF, at most 256
+    lda CUR+S_RLEN
+    sbc OFF
+    sta NN
+    lda CUR+S_RLEN+1
+    sbc OFF+1
+    sta NN+1
+    ora NN
+    beq @tag
+    lda NN+1
+    beq @nn
+    lda #0
+    sta NN
+    lda #1
+    sta NN+1
+@nn:
+    clc
+    jsr __ss_dmac
+    argk 0, CHUNK
+    argv 2, NN
+    jsr _poly1305_update
+    lda OFF+1               ; CTR = 1 + OFF / 64 (OFF a multiple of 256)
+    sta CTR
+    lda #0
+    sta CTR+1
+    asl CTR
+    rol CTR+1
+    asl CTR
+    rol CTR+1
+    inc CTR
+    argk 0, CHUNK
+    argv 4, NN
+    ldx #S_KIN
+    jsr __ss_cc
+    sec
+    jsr __ss_dmac
+    clc
+    lda OFF
+    adc NN
+    sta OFF
+    lda OFF+1
+    adc NN+1
+    sta OFF+1
+    bra @piece
+@tag:
+    argk 0, TAG
+    jsr _poly1305_finish
+    lda #16                 ; (OFF = rlen: the tag)
+    sta NN
+    lda #0
+    sta NN+1
+    clc
+    jsr __ss_dmac
+    lda #<TAG
+    sta $0C
+    lda #>TAG
+    sta $0D
+    lda #<CHUNK
+    sta $0E
+    lda #>CHUNK
+    sta $0F
+    ldy #16
+    jsr __ss_eq
+    beq @plain
+    failwith EBADMSG
+@plain:
+    ldx #S_SEQI
+    jsr __ss_inc32
+    lda #0                  ; the payload: from the padding's length
+    sta WVALID
+    sta POS
+    sta POS+1
+    lda CUR+S_RLEN
+    sta END
+    lda CUR+S_RLEN+1
+    sta END+1
+    jsr __ss_getb
+    sta PAD
+    sec                     ; END = rlen - pad, 2 or more
+    lda CUR+S_RLEN
+    sbc PAD
+    sta END
+    lda CUR+S_RLEN+1
+    sbc #0
+    sta END+1
+    bcc @proto
+    bne @end_ok
+    lda END
+    cmp #2
+    bcc @proto
+@end_ok:
+    lda #0
+    sta CUR+S_RLEN
+    sta CUR+S_RLEN+1
+    jsr __ss_getb
+    beq @proto
+    clc
+    rts
+@proto:
+    failwith EPROTO
+endproc
+
+; A = the payload's next byte (C clear, Z as A); at its end 0 and C set
+proc __ss_getb
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda POS
+    cmp END
+    lda POS+1
+    sbc END+1
+    bcc @in
+    lda #0
+    rts
+@in:
+    lda WVALID              ; in the window?
+    beq @fill
+    sec
+    lda POS
+    sbc WOFF
+    tax
+    lda POS+1
+    sbc WOFF+1
+    beq @have
+@fill:
+    lda POS
+    sta WOFF
+    sta OFF
+    lda POS+1
+    sta WOFF+1
+    sta OFF+1
+    lda #0
+    sta NN
+    lda #1
+    sta NN+1
+    sta WVALID
+    clc
+    jsr __ss_dmac
+    ldx #0
+@have:
+    lda CHUNK,x
+    inc POS
+    bne @pos
+    inc POS+1
+@pos:
+    clc
+    ora #0
+    rts
+endproc
+
+; G32 = the next uint32 (little-endian); C set when it is not there
+proc __ss_get32
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #3
+@byte:
+    phy
+    jsr __ss_getb
+    ply
+    sta G32,y
+    bcs @r
+    dey
+    bpl @byte
+    clc
+@r:
+    rts
+endproc
+
+; a string: SPOS its offset, SLEN its length; C set when it does not fit
+proc __ss_getstr
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ss_get32
+    bcs @r
+    lda G32+2
+    ora G32+3
+    bne @short
+    sec                     ; END - POS < len: short
+    lda END
+    sbc POS
+    tax
+    lda END+1
+    sbc POS+1
+    cpx G32
+    sbc G32+1
+    bcc @short
+    lda POS
+    sta SPOS
+    lda POS+1
+    sta SPOS+1
+    lda G32
+    sta SLEN
+    lda G32+1
+    sta SLEN+1
+    clc
+    lda POS
+    adc SLEN
+    sta POS
+    lda POS+1
+    adc SLEN+1
+    sta POS+1
+    clc
+    rts
+@short:
+    lda END
+    sta POS
+    lda END+1
+    sta POS+1
+    sec
+@r:
+    rts
+endproc
+
+; the string read copied to DST
+proc __ss_strto
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda DST
+    sta NEAR
+    lda DST+1
+    sta NEAR+1
+    lda SPOS
+    sta OFF
+    lda SPOS+1
+    sta OFF+1
+    lda SLEN
+    sta NN
+    lda SLEN+1
+    sta NN+1
+    clc
+    jmp __ss_dma
+endproc
+
+; a string of exactly A bytes, copied to DST; C set when not
+proc __ss_getfix
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    jsr __ss_getstr
+    pla
+    bcs @r
+    ldx SLEN+1
+    bne @bad
+    cmp SLEN
+    bne @bad
+    jsr __ss_strto
+    clc
+    rts
+@bad:
+    sec
+@r:
+    rts
+endproc
+
+; the next packet that is not transport chatter (ignore, debug,
+; unimplemented, a global request answered no): A its type, or C set
+proc __ss_next
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@loop:
+    jsr __ss_read
+    bcs @r
+    cmp #M_DISCONNECT
+    beq @proto
+    cmp #M_IGNORE
+    beq @loop
+    cmp #M_DEBUG
+    beq @loop
+    cmp #3                  ; (unimplemented)
+    beq @loop
+    cmp #M_GLOBAL_REQUEST
+    bne @ok
+    jsr __ss_getstr
+    jsr __ss_getb           ; want reply
+    beq @loop
+    lda #M_REQUEST_FAILURE
+    jsr __ss_begin
+    jsr __ss_send_pkt
+    bcc @loop
+    rts
+@ok:
+    clc
+@r:
+    rts
+@proto:
+    failwith EPROTO
+endproc
+
+; ---- the exchange hash ------------------------------------------------------------
+
+; sha256_update(HC, $12, $14)
+proc __ss_hu
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    argk 0, HC
+    jmp _sha256_update
+endproc
+
+; a uint32 (A low, X second, the top 0) hashed
+proc __ss_hlen
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta T4+3
+    stx T4+2
+    lda #0
+    sta T4
+    sta T4+1
+    argk 2, T4
+    argk 4, 4
+    jmp __ss_hu
+endproc
+
+; HN bytes at HP hashed as a string
+proc __ss_hmem
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda HN
+    ldx HN+1
+    jsr __ss_hlen
+    argv 2, HP
+    argv 4, HN
+    jmp __ss_hu
+endproc
+
+; HN bytes of the far buffer at OFF hashed as a string
+proc __ss_hfar
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda HN
+    ldx HN+1
+    jsr __ss_hlen
+@piece:
+    lda HN
+    ora HN+1
+    beq @done
+    lda HN
+    sta NN
+    lda HN+1
+    sta NN+1
+    beq @nn
+    lda #0
+    sta NN
+    lda #1
+    sta NN+1
+@nn:
+    clc
+    jsr __ss_dmac
+    argk 2, CHUNK
+    argv 4, NN
+    jsr __ss_hu
+    clc
+    lda OFF
+    adc NN
+    sta OFF
+    lda OFF+1
+    adc NN+1
+    sta OFF+1
+    sec
+    lda HN
+    sbc NN
+    sta HN
+    lda HN+1
+    sbc NN+1
+    sta HN+1
+    bra @piece
+@done:
+    sta WVALID              ; (0: CHUNK used)
+    rts
+endproc
+
+; out (CUR + X) = SHA-256(K, H, the A bytes at $0E, and H after a letter)
+proc __ss_kdf
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta WM
+    txa
+    clc
+    adc #<CUR
+    sta DST
+    lda #>CUR
+    adc #0
+    sta DST+1
+    lda $0E
+    sta HP
+    lda $0F
+    sta HP+1
+    argk 0, HC
+    jsr _sha256_init
+    argk 2, KK
+    lda KKN
+    sta $14
+    lda #0
+    sta $15
+    jsr __ss_hu
+    argk 2, HH
+    argk 4, 32
+    jsr __ss_hu
+    argv 2, HP
+    lda WM
+    sta $14
+    lda #0
+    sta $15
+    jsr __ss_hu
+    lda WM
+    cmp #1
+    bne @final
+    argk 2, HH              ; (the session id: H)
+    argk 4, 32
+    jsr __ss_hu
+@final:
+    argk 0, HC
+    argv 2, DST
+    jmp _sha256_final
+endproc
+
+; 64 bytes of key at CUR + X from the letter A
+proc __ss_key64
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta LET
+    stx WANT
+    lda #<LET
+    sta $0E
+    lda #>LET
+    sta $0F
+    lda #1
+    jsr __ss_kdf
+    lda DST                 ; (the first half)
+    sta $0E
+    lda DST+1
+    sta $0F
+    lda WANT
+    clc
+    adc #32
+    tax
+    lda #32
+    jmp __ss_kdf
+endproc
+
+; ---- the server's KEXINIT --------------------------------------------------------
+
+; NAME (NL bytes) compared with the names wanted in list LI: FL's flags
+proc __ss_match
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+@entry:
+    lda TGT,x
+    cmp #$FF
+    beq @r
+    cmp LI
+    bne @next
+    lda TGT+2,x
+    sta $0C
+    lda TGT+3,x
+    sta $0D
+    ldy #0
+    lda ($0C),y
+    cmp NL
+    bne @next
+@byte:
+    cpy NL
+    beq @hit
+    lda NAME,y
+    iny
+    cmp ($0C),y
+    bne @next
+    bra @byte
+@hit:
+    lda TGT+1,x
+    ora FL
+    sta FL
+@next:
+    inx
+    inx
+    inx
+    inx
+    bra @entry
+@r:
+    rts
+endproc
+
+; the name-lists after the cookie: FL; C set when one does not fit
+proc __ss_lists
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta FL
+    sta LI
+@list:
+    jsr __ss_getstr
+    bcs @r
+    lda SLEN
+    sta LREM
+    lda SLEN+1
+    sta LREM+1
+    lda SPOS                ; read it again, a byte at a time
+    sta POS
+    lda SPOS+1
+    sta POS+1
+    lda #0
+    sta NL
+@byte:
+    lda LREM
+    ora LREM+1
+    beq @last
+    jsr __ss_getb
+    pha
+    lda LREM
+    bne @dec
+    dec LREM+1
+@dec:
+    dec LREM
+    pla
+    cmp #$2C                ; ','
+    beq @name
+    ldx NL
+    cpx #NAMEMAX
+    bcs @long
+    sta NAME,x
+    inc NL
+    bra @byte
+@long:
+    lda #$FF                ; (none of ours)
+    sta NL
+    bra @byte
+@name:
+    jsr __ss_match
+    lda #0
+    sta NL
+    bra @byte
+@last:
+    jsr __ss_match
+    inc LI
+    lda LI
+    cmp #10
+    bne @list
+    clc
+@r:
+    rts
+endproc
+
+; ---- the channel ---------------------------------------------------------------
+
+; a packet of the channel handled; C set (errno) when none could be read
+proc __ss_chan
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ss_next
+    bcc @got
+    rts
+@got:
+    sta TYPE
+    cmp #M_WINDOW_ADJUST
+    bcc @sw
+    cmp #M_FAILURE+1
+    bcs @sw
+    jsr __ss_get32          ; (the channel: ours, 0)
+@sw:
+    lda TYPE
+    cmp #M_WINDOW_ADJUST
+    bne @not_adjust
+    jsr __ss_get32
+    clc                     ; rwin += it
+    ldx #0
+    ldy #4
+@add:
+    lda CUR+S_RWIN,x
+    adc G32,x
+    sta CUR+S_RWIN,x
+    inx
+    dey
+    bne @add
+    bra @ok
+@not_adjust:
+    cmp #M_EXT_DATA
+    bne @not_ext
+    jsr __ss_get32          ; (stderr)
+    bra @data
+@not_ext:
+    cmp #M_DATA
+    bne @not_data
+@data:
+    jsr __ss_getstr
+    bcs @ok
+    lda SLEN
+    ora SLEN+1
+    beq @ok
+    lda SPOS
+    sta CUR+S_DATA
+    lda SPOS+1
+    sta CUR+S_DATA+1
+    lda SLEN
+    sta CUR+S_LEFT
+    lda SLEN+1
+    sta CUR+S_LEFT+1
+    bra @ok
+@not_data:
+    cmp #M_EOF              ; the server's EOF: no more data (the exit status
+    beq @ok                 ;   may follow it, before its CLOSE: RFC 4254 6.10)
+    cmp #M_CLOSE
+    bne @not_close
+    lda #1
+    sta CUR+S_EOF
+    lda TYPE
+    cmp #M_CLOSE
+    bne @ok
+    lda CUR+S_STATE
+    cmp #3
+    bne @ok
+    lda #2
+    sta CUR+S_STATE
+    lda #M_CLOSE
+@answer:
+    jsr __ss_begin
+    jsr __ss_wchan
+    jmp __ss_send_pkt
+@not_close:
+    cmp #M_REQUEST
+    bne @not_request
+    jsr __ss_getstr
+    php
+    jsr __ss_getb
+    sta WANT
+    plp
+    bcs @want
+    lda SLEN+1              ; exit-status: its number
+    bne @want
+    lda SLEN
+    cmp #11
+    bne @want
+    lda #<NAME
+    sta DST
+    lda #>NAME
+    sta DST+1
+    jsr __ss_strto
+    lda #<NAME
+    sta $0C
+    lda #>NAME
+    sta $0D
+    lda #<(N_EXIT+1)
+    sta $0E
+    lda #>(N_EXIT+1)
+    sta $0F
+    ldy #11
+    jsr __ss_eq
+    bne @want
+    jsr __ss_get32
+    bcs @want
+    ldx #3
+@status:
+    lda G32,x
+    sta CUR+S_EXIT,x
+    dex
+    bpl @status
+@want:
+    lda WANT
+    beq @ok
+    lda #M_FAILURE
+    bra @answer
+@not_request:
+    cmp #M_SUCCESS
+    bne @not_success
+    lda #1
+    sta CUR+S_REPLY
+    bra @ok
+@not_success:
+    cmp #M_FAILURE
+    bne @ok
+    lda #2
+    sta CUR+S_REPLY
+@ok:
+    clc
+    rts
+endproc
+
+; the request in WB sent and its answer waited for; C set when it fails
+; or is refused
+proc __ss_answer
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta CUR+S_REPLY
+    jsr __ss_send_pkt
+    bcs @r
+@wait:
+    lda CUR+S_REPLY
+    bne @got
+    jsr __ss_chan
+    bcs @r
+    lda CUR+S_EOF
+    beq @wait
+@refused:
+    failwith ECONNREFUSED
+@got:
+    cmp #2
+    beq @refused
+    clc
+@r:
+    rts
+endproc
+
+; ---- the API -------------------------------------------------------------------
+
+; ssh_t *c $10, signed int s $12
+proc _ssh_connect
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda #0
+    ldx #S_SIZE-1
+@zero:
+    sta CUR,x
+    dex
+    cpx #$FF
+    bne @zero
+    lda $12
+    sta CUR+S_S
+    lda $13
+    sta CUR+S_S+1
+    lda #$FF
+    sta CUR+S_EXIT
+    sta CUR+S_EXIT+1
+    sta CUR+S_EXIT+2
+    sta CUR+S_EXIT+3
+    lda #5                  ; the buffer: bank 5, else 4
+    jsr __ss_alloc
+    bne @have_buf
+    lda #4
+    jsr __ss_alloc
+    bne @have_buf
+    lda #ENOMEM
+    jsr __ss_fail
+    jmp __ss_ret_fail
+@have_buf:
+    argk 0, HC              ; the versions
+    jsr _sha256_init
+    lda #<V_C
+    sta HP
+    sta IOP
+    lda #>V_C
+    sta HP+1
+    sta IOP+1
+    lda #16
+    sta HN
+    lda #0
+    sta HN+1
+    jsr __ss_hmem
+    lda #18
+    sta ION
+    lda #0
+    sta ION+1
+    jsr __ss_send_all
+    bcc @line
+@fail_j:
+    jmp @fail
+@line:                      ; lines until one is "SSH-"
+    lda #0
+    sta WM
+@char:
+    clc
+    lda #<CHUNK
+    adc WM
+    sta IOP
+    lda #>CHUNK
+    adc #0
+    sta IOP+1
+    lda #1
+    sta ION
+    lda #0
+    sta ION+1
+    jsr __ss_recv
+    bcs @fail_j
+    ldx WM
+    lda CHUNK,x
+    cmp #10
+    beq @eol
+    cpx #255
+    bcs @char
+    inc WM
+    bra @char
+@eol:
+    ldx WM
+    beq @line
+    lda CHUNK-1,x
+    cmp #13
+    bne @cr
+    dec WM
+@cr:
+    lda WM
+    cmp #8
+    bcc @line
+    lda #<CHUNK
+    sta $0C
+    lda #>CHUNK
+    sta $0D
+    lda #<V_2
+    sta $0E
+    lda #>V_2
+    sta $0F
+    ldy #4                  ; "SSH-"
+    jsr __ss_eq
+    bne @line
+    ldy #8                  ; "SSH-2.0-" or "SSH-1.99-"
+    jsr __ss_eq
+    beq @version
+    lda #<V_199
+    sta $0E
+    lda #>V_199
+    sta $0F
+    ldy #9
+    jsr __ss_eq
+    beq @version
+    jmp @proto
+@version:
+    lda #<CHUNK
+    sta HP
+    lda #>CHUNK
+    sta HP+1
+    lda WM
+    sta HN
+    lda #0
+    sta HN+1
+    jsr __ss_hmem
+    lda #M_KEXINIT          ; KEXINIT, ours then theirs
+    jsr __ss_begin
+    argk 0, T32
+    argk 2, 16
+    jsr _crypto_random
+    ldy #0
+@cookie:
+    lda T32,y
+    jsr __ss_wb
+    iny
+    cpy #16
+    bne @cookie
+    lda #<N_KEXL
+    ldx #>N_KEXL
+    jsr __ss_wstr
+    lda #<N_HK
+    ldx #>N_HK
+    jsr __ss_wstr
+    lda #<N_CIPH
+    ldx #>N_CIPH
+    jsr __ss_wstr
+    lda #<N_CIPH
+    ldx #>N_CIPH
+    jsr __ss_wstr
+    lda #<N_MAC
+    ldx #>N_MAC
+    jsr __ss_wstr
+    lda #<N_MAC
+    ldx #>N_MAC
+    jsr __ss_wstr
+    lda #<N_NONE
+    ldx #>N_NONE
+    jsr __ss_wstr
+    lda #<N_NONE
+    ldx #>N_NONE
+    jsr __ss_wstr
+    lda #0
+    tax
+    jsr __ss_wu16
+    lda #0
+    tax
+    jsr __ss_wu16
+    lda #0
+    jsr __ss_wb
+    lda #0
+    tax
+    jsr __ss_wu16
+    lda #<(WB+5)
+    sta HP
+    lda #>(WB+5)
+    sta HP+1
+    lda WN
+    sta HN
+    lda #0
+    sta HN+1
+    jsr __ss_hmem
+    jsr __ss_send_pkt
+    bcs @fail_k
+    jsr __ss_next
+    bcs @fail_k
+    cmp #M_KEXINIT
+    bne @proto_k
+    lda #1                  ; I_S: from its type
+    sta OFF
+    lda #0
+    sta OFF+1
+    sec
+    lda END
+    sbc #1
+    sta HN
+    lda END+1
+    sbc #0
+    sta HN+1
+    jsr __ss_hfar
+    ldy #16                 ; the cookie passed over
+@skip:
+    phy
+    jsr __ss_getb
+    ply
+    bcs @proto_k
+    dey
+    bne @skip
+    jsr __ss_lists
+    bcs @proto_k
+    lda FL
+    and #F_NEED
+    cmp #F_NEED
+    bne @proto_k
+    lda FL
+    and #F_STRICT
+    sta CUR+S_STRICT
+    argk 0, PRIV            ; ECDH
+    argk 2, 32
+    jsr _crypto_random
+    argk 0, QC
+    argk 2, PRIV
+    jsr _x25519_base
+    lda #M_ECDH_INIT
+    jsr __ss_begin
+    lda #<QC
+    sta $0C
+    lda #>QC
+    sta $0D
+    lda #32
+    jsr __ss_wmem
+    jsr __ss_send_pkt
+    bcs @fail_k
+    jsr __ss_next
+    bcs @fail_k
+    cmp #M_ECDH_REPLY
+    beq @reply
+@proto_k:
+    jmp @proto
+@fail_k:
+    jmp @fail
+@reply:
+    lda #<KSB               ; K_S, Q_S, the signature
+    sta DST
+    lda #>KSB
+    sta DST+1
+    lda #51
+    jsr __ss_getfix
+    bcs @proto_k
+    lda #<QS
+    sta DST
+    lda #>QS
+    sta DST+1
+    lda #32
+    jsr __ss_getfix
+    bcs @proto_k
+    lda #<SGB
+    sta DST
+    lda #>SGB
+    sta DST+1
+    lda #83
+    jsr __ss_getfix
+    bcs @proto_k
+    lda #<KSB
+    sta HP
+    lda #>KSB
+    sta HP+1
+    lda #51
+    sta HN
+    lda #0
+    sta HN+1
+    jsr __ss_hmem
+    lda #<QC
+    sta HP
+    lda #>QC
+    sta HP+1
+    lda #32
+    sta HN
+    jsr __ss_hmem
+    lda #<QS
+    sta HP
+    lda #>QS
+    sta HP+1
+    jsr __ss_hmem
+    argk 0, T32             ; K
+    argk 2, PRIV
+    argk 4, QS
+    jsr _x25519
+    lda #0
+    ldx #31
+@wipe:
+    sta PRIV,x
+    dex
+    bpl @wipe
+    ldx #0                  ; K as an mpint
+@lead:
+    lda T32,x
+    bne @nonzero
+    inx
+    cpx #32
+    bne @lead
+    jmp @proto              ; (all zero: a low-order point)
+@nonzero:
+    ldy #4
+    lda T32,x
+    bpl @copy
+    lda #0
+    sta KK,y
+    iny
+@copy:
+    lda T32,x
+    sta KK,y
+    iny
+    inx
+    cpx #32
+    bne @copy
+    sty KKN
+    tya
+    sec
+    sbc #4
+    sta KK+3
+    lda #0
+    sta KK
+    sta KK+1
+    sta KK+2
+    argk 2, KK
+    lda KKN
+    sta $14
+    lda #0
+    sta $15
+    jsr __ss_hu
+    argk 0, HC
+    argk 2, HH
+    jsr _sha256_final
+    lda #<HKPFX             ; the host key: ssh-ed25519
+    sta $0C
+    lda #>HKPFX
+    sta $0D
+    lda #<KSB
+    sta $0E
+    lda #>KSB
+    sta $0F
+    ldy #19
+    jsr __ss_eq
+    bne @proto_h
+    lda #<SGB               ; its signature
+    sta $0E
+    lda #>SGB
+    sta $0F
+    ldy #18
+    jsr __ss_eq
+    bne @proto_h
+    lda SGB+18
+    cmp #64
+    bne @proto_h
+    ldx #31
+@key:
+    lda KSB+19,x
+    sta CUR+S_HOST,x
+    lda HH,x
+    sta CUR+S_SID,x
+    dex
+    bpl @key
+    argk 0, SGB+19
+    argk 2, HH
+    argk 4, 32
+    argk 6, CUR+S_HOST
+    jsr _ed25519_verify
+    stx RET
+    ora RET
+    beq @verified
+    lda #EBADMSG
+    jsr __ss_fail
+    jmp @fail
+@proto_h:
+    jmp @proto
+@verified:
+    lda #M_NEWKEYS          ; NEWKEYS both ways, then the keys
+    jsr __ss_begin
+    jsr __ss_send_pkt
+    bcs @fail_n
+    lda CUR+S_STRICT
+    beq @next_n
+    lda #0
+    sta CUR+S_SEQO
+    sta CUR+S_SEQO+1
+    sta CUR+S_SEQO+2
+    sta CUR+S_SEQO+3
+@next_n:
+    jsr __ss_next
+    bcs @fail_n
+    cmp #M_NEWKEYS
+    bne @proto_h
+    lda CUR+S_STRICT
+    beq @keys
+    lda #0
+    sta CUR+S_SEQI
+    sta CUR+S_SEQI+1
+    sta CUR+S_SEQI+2
+    sta CUR+S_SEQI+3
+@keys:
+    lda #$43                ; 'C'
+    ldx #S_KOUT
+    jsr __ss_key64
+    lda #$44                ; 'D'
+    ldx #S_KIN
+    jsr __ss_key64
+    lda #0
+    ldx #36
+@wipe_k:
+    sta KK,x
+    dex
+    bpl @wipe_k
+    lda #1
+    sta CUR+S_STATE
+    lda #M_SERVICE_REQUEST  ; the ssh-userauth service
+    jsr __ss_begin
+    lda #<N_UA
+    ldx #>N_UA
+    jsr __ss_wstr
+    jsr __ss_send_pkt
+    bcs @fail_n
+    jsr __ss_next
+    bcs @fail_n
+    cmp #M_SERVICE_ACCEPT
+    bne @proto
+    jmp __ss_ret0
+@fail_n:
+    jmp @fail
+@proto:
+    lda #EPROTO
+    jsr __ss_fail
+@fail:
+    jsr __ss_free
+    lda #0
+    sta CUR+S_STATE
+    jmp __ss_ret_fail
+    .func_flags zp_call
+endproc
+
+; const ssh_t *c $10, unsigned char fp[32] $12: SHA-256 of the key's blob
+proc _ssh_fingerprint
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #18
+@pfx:
+    lda HKPFX,x
+    sta WB,x
+    dex
+    bpl @pfx
+    ldy #S_HOST+31
+    ldx #31
+@key:
+    lda ($10),y
+    sta WB+19,x
+    dey
+    dex
+    bpl @key
+    lda $12
+    sta $10
+    lda $13
+    sta $11
+    argk 2, WB
+    argk 4, 51
+    jmp _sha256
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10, const char *user $12, const char *password $14
+proc _ssh_auth_password
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    lda $14
+    sta P2
+    lda $15
+    sta P2+1
+    jsr __ss_in
+    lda CUR+S_STATE
+    bne @connected
+    lda #ENOTCONN
+    jsr __ss_fail
+    jmp __ss_ret_fail
+@connected:
+    lda #M_AUTH_REQUEST
+    jsr __ss_begin
+    lda P
+    sta $0C
+    lda P+1
+    sta $0D
+    jsr __ss_wpet
+    lda #<N_CONN
+    ldx #>N_CONN
+    jsr __ss_wstr
+    lda #<N_PW
+    ldx #>N_PW
+    jsr __ss_wstr
+    lda #0
+    jsr __ss_wb
+    lda P2
+    sta $0C
+    lda P2+1
+    sta $0D
+    jsr __ss_wpet
+    jsr __ss_send_pkt
+    php
+    lda #0                  ; (the password gone)
+    ldx #0
+@wipe:
+    sta WB,x
+    inx
+    bne @wipe
+    ldx #WBSIZE-257
+@wipe2:
+    sta WB+256,x
+    dex
+    bpl @wipe2
+    plp
+    bcs @fail
+@wait:
+    jsr __ss_next
+    bcs @fail
+    cmp #M_AUTH_BANNER
+    beq @wait
+    cmp #M_AUTH_SUCCESS
+    bne @refused
+    lda #2
+    sta CUR+S_STATE
+    jmp __ss_ret0
+@refused:
+    cmp #M_AUTH_FAILURE
+    bne @proto
+    lda #EACCES
+    bra @err
+@proto:
+    lda #EPROTO
+@err:
+    jsr __ss_fail
+@fail:
+    jmp __ss_ret_fail
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10, const char *term $12, unsigned int cols $14, rows $16
+proc _ssh_shell
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    lda $14
+    sta P2
+    lda $15
+    sta P2+1
+    lda $16
+    sta LEN
+    lda $17
+    sta LEN+1
+    jsr __ss_in
+    lda CUR+S_STATE
+    cmp #2
+    beq @user
+    lda #ENOTCONN
+    bra @err
+@user:
+    lda #M_OPEN
+    jsr __ss_begin
+    lda #<N_SESSION
+    ldx #>N_SESSION
+    jsr __ss_wstr
+    lda #0                  ; our channel 0
+    tax
+    jsr __ss_wu16
+    jsr __ss_w8000          ; our window
+    jsr __ss_w8000          ; the largest packet
+    jsr __ss_send_pkt
+    bcs @fail
+    jsr __ss_next
+    bcs @fail
+    cmp #M_OPEN_CONFIRM
+    beq @open
+    cmp #M_OPEN_FAILURE
+    bne @proto
+    lda #ECONNREFUSED
+    bra @err
+@proto:
+    lda #EPROTO
+@err:
+    jsr __ss_fail
+@fail:
+    jmp __ss_ret_fail
+@open:
+    jsr __ss_get32          ; (ours)
+    jsr __ss_get32          ; theirs
+    ldx #3
+@chan:
+    lda G32,x
+    sta CUR+S_RCHAN,x
+    dex
+    bpl @chan
+    jsr __ss_get32          ; its window
+    ldx #3
+@win:
+    lda G32,x
+    sta CUR+S_RWIN,x
+    dex
+    bpl @win
+    jsr __ss_get32          ; its largest packet: rmax, 1 to SCHUNK
+    lda G32+1
+    ora G32+2
+    ora G32+3
+    bne @max
+    lda G32
+    cmp #SCHUNK
+    bcs @max
+    cmp #0
+    bne @rmax
+    lda #1
+    bra @rmax
+@max:
+    lda #SCHUNK
+@rmax:
+    sta CUR+S_RMAX
+    lda #0
+    sta CUR+S_RMAX+1
+    lda #3
+    sta CUR+S_STATE
+    lda #M_REQUEST          ; pty-req
+    jsr __ss_begin
+    jsr __ss_wchan
+    lda #<N_PTY
+    ldx #>N_PTY
+    jsr __ss_wstr
+    lda #1
+    jsr __ss_wb
+    lda P
+    sta $0C
+    lda P+1
+    sta $0D
+    jsr __ss_wpet
+    lda P2
+    ldx P2+1
+    jsr __ss_wu16
+    lda LEN
+    ldx LEN+1
+    jsr __ss_wu16
+    lda #0
+    tax
+    jsr __ss_wu16
+    lda #0
+    tax
+    jsr __ss_wu16
+    lda #1                  ; the modes: TTY_OP_END
+    ldx #0
+    jsr __ss_wu16
+    lda #0
+    jsr __ss_wb
+    jsr __ss_answer
+    bcs @fail
+    lda #M_REQUEST          ; shell
+    jsr __ss_begin
+    jsr __ss_wchan
+    lda #<N_SHELL
+    ldx #>N_SHELL
+    jsr __ss_wstr
+    lda #1
+    jsr __ss_wb
+    jsr __ss_answer
+    bcs @fail
+    jmp __ss_ret0
+    .func_flags zp_call
+endproc
+
+; a uint32 of $8000 (our window and largest packet)
+proc __ss_w8000
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    ldx #WIN_HI
+    jmp __ss_wu16
+endproc
+
+; ssh_t *c $10, const void *buf $12, unsigned int len $14
+proc _ssh_send
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    lda $14
+    sta LEN
+    lda $15
+    sta LEN+1
+    jsr __ss_in
+    lda #0
+    sta SENT
+    sta SENT+1
+    lda CUR+S_STATE
+    cmp #3
+    beq @loop
+    lda #ENOTCONN
+    jsr __ss_fail
+    jmp __ss_ret_fail
+@loop:
+    lda SENT                ; SENT < LEN
+    cmp LEN
+    lda SENT+1
+    sbc LEN+1
+    bcs @done
+@window:
+    lda CUR+S_RWIN          ; the server's window shut: wait (not over data not yet taken)
+    ora CUR+S_RWIN+1
+    ora CUR+S_RWIN+2
+    ora CUR+S_RWIN+3
+    bne @open
+    lda CUR+S_LEFT
+    ora CUR+S_LEFT+1
+    ora CUR+S_EOF
+    beq @read
+    lda SENT
+    ora SENT+1
+    bne @done
+    lda CUR+S_EOF
+    beq @again
+    lda #ECONNRESET
+    bra @err
+@again:
+    lda #EAGAIN
+@err:
+    jsr __ss_fail
+    jmp __ss_ret_fail
+@read:
+    jsr __ss_chan
+    bcc @window
+    lda SENT
+    ora SENT+1
+    bne @done
+    jmp __ss_ret_fail
+@open:
+    sec                     ; n = LEN - SENT, at most rmax and rwin
+    lda LEN
+    sbc SENT
+    sta NN
+    lda LEN+1
+    sbc SENT+1
+    sta NN+1
+    bne @rmax
+    lda NN
+    cmp CUR+S_RMAX
+    bcc @rwin
+@rmax:
+    lda CUR+S_RMAX
+    sta NN
+    lda #0
+    sta NN+1
+@rwin:
+    lda CUR+S_RWIN+1
+    ora CUR+S_RWIN+2
+    ora CUR+S_RWIN+3
+    bne @n
+    lda CUR+S_RWIN
+    cmp NN
+    bcs @n
+    sta NN
+@n:
+    lda #M_DATA
+    jsr __ss_begin
+    jsr __ss_wchan
+    clc
+    lda P
+    adc SENT
+    sta $0C
+    lda P+1
+    adc SENT+1
+    sta $0D
+    lda NN
+    jsr __ss_wmem
+    jsr __ss_send_pkt
+    bcc @sent
+    jmp __ss_ret_fail
+@sent:
+    sec                     ; rwin -= n
+    lda CUR+S_RWIN
+    sbc NN
+    sta CUR+S_RWIN
+    lda CUR+S_RWIN+1
+    sbc #0
+    sta CUR+S_RWIN+1
+    lda CUR+S_RWIN+2
+    sbc #0
+    sta CUR+S_RWIN+2
+    lda CUR+S_RWIN+3
+    sbc #0
+    sta CUR+S_RWIN+3
+    clc
+    lda SENT
+    adc NN
+    sta SENT
+    lda SENT+1
+    adc #0
+    sta SENT+1
+    jmp @loop
+@done:
+    lda SENT
+    sta RET
+    lda SENT+1
+    sta RET+1
+    jmp __ss_ret
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10, void *buf $12, unsigned int len $14
+proc _ssh_recv
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    lda $14
+    sta LEN
+    lda $15
+    sta LEN+1
+    jsr __ss_in
+@wait:
+    lda CUR+S_LEFT
+    ora CUR+S_LEFT+1
+    bne @have
+    lda CUR+S_EOF
+    bne @end
+    lda CUR+S_STATE
+    cmp #2
+    bcc @end
+    jsr __ss_chan
+    bcc @wait
+    jmp __ss_ret_fail
+@end:
+    jmp __ss_ret0
+@have:
+    lda LEN                 ; n = min(len, left, $7FFF)
+    cmp CUR+S_LEFT
+    lda LEN+1
+    sbc CUR+S_LEFT+1
+    bcc @len
+    lda CUR+S_LEFT
+    sta LEN
+    lda CUR+S_LEFT+1
+    sta LEN+1
+@len:
+    lda LEN+1
+    bpl @n
+    lda #$FF
+    sta LEN
+    lda #$7F
+    sta LEN+1
+@n:
+    lda P                   ; the data to buf
+    sta NEAR
+    lda P+1
+    sta NEAR+1
+    lda CUR+S_DATA
+    sta OFF
+    lda CUR+S_DATA+1
+    sta OFF+1
+    lda LEN
+    sta NN
+    sta RET
+    lda LEN+1
+    sta NN+1
+    sta RET+1
+    clc
+    jsr __ss_dma
+    clc
+    lda CUR+S_DATA
+    adc LEN
+    sta CUR+S_DATA
+    lda CUR+S_DATA+1
+    adc LEN+1
+    sta CUR+S_DATA+1
+    sec
+    lda CUR+S_LEFT
+    sbc LEN
+    sta CUR+S_LEFT
+    lda CUR+S_LEFT+1
+    sbc LEN+1
+    sta CUR+S_LEFT+1
+    clc
+    lda CUR+S_USED
+    adc LEN
+    sta CUR+S_USED
+    lda CUR+S_USED+1
+    adc LEN+1
+    sta CUR+S_USED+1
+    cmp #ADJ_HI             ; our window opened again
+    bcc @ret
+    lda CUR+S_STATE
+    cmp #3
+    bne @ret
+    lda #M_WINDOW_ADJUST
+    jsr __ss_begin
+    jsr __ss_wchan
+    lda CUR+S_USED
+    ldx CUR+S_USED+1
+    jsr __ss_wu16
+    lda #0
+    sta CUR+S_USED
+    sta CUR+S_USED+1
+    jsr __ss_send_pkt
+    bcc @ret
+    jmp __ss_ret_fail
+@ret:
+    jmp __ss_ret
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10
+proc _ssh_close
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    jsr __ss_in
+    lda CUR+S_STATE
+    beq @done
+    cmp #3
+    bne @disconnect
+    lda #M_CLOSE
+    jsr __ss_begin
+    jsr __ss_wchan
+    jsr __ss_send_pkt
+@disconnect:
+    lda #M_DISCONNECT
+    jsr __ss_begin
+    lda #11                 ; SSH_DISCONNECT_BY_APPLICATION
+    ldx #0
+    jsr __ss_wu16
+    lda #<N_BYE
+    ldx #>N_BYE
+    jsr __ss_wstr
+    lda #0                  ; (no language)
+    tax
+    jsr __ss_wu16
+    jsr __ss_send_pkt
+    jsr __ss_free
+    lda #0
+    sta CUR+S_STATE
+    ldx #127
+@keys:
+    sta CUR+S_KOUT,x
+    dex
+    bpl @keys
+@done:
+    jmp __ss_ret0
+    .func_flags zp_call
+endproc

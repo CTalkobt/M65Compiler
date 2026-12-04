@@ -28,8 +28,8 @@ extern unsigned char cbm_k_clrchn(void);
 extern unsigned char cbm_k_chrin(void);
 extern void cbm_k_chrout(unsigned char c);
 extern unsigned char cbm_k_readst(void);
-extern fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
-extern int cbm_close(fd_t fd);
+extern __fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
+extern __fastcall__ int cbm_close(fd_t fd);
 __fastcall__ int cbm_drive_status(unsigned char device);
 int __cbm_dos_cmd(unsigned char device, const char *cmd, unsigned char *count);
 

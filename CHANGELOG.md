@@ -20,7 +20,73 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   when none is free.
 - **No window scaling:** rings are at most 16 KB, so a window never needs more than 16 bits (documented).
 - The socket table has 8 more rows (69 bytes a socket). Tests: `test_tcp_xemu.c` [12]-[15], `test_tcp_listen_xemu.c`
-  [8], the new `test_tcp_ka_xemu.c`; `src/test/hw/tcp885_hw.c` with `net_hw_peer.py`'s ports 4571 / 4572.
+  [8], the new `test_tcp_ka_xemu.c`; `src/test/hw/tcp885_hw.c` (`run_tcp885_hw.sh`) with `net_hw_peer.py`'s UDP `D5 07` / `D5 08` and port 4572.
+
+### cc45: a call with too few arguments reports the count, not a parameter undeclared (#922)
+
+- `f(1)` for `int f(int a, int b)` reported `'b' undeclared` at the use of `b` in `f`'s body: the call was inlined
+  with `b` unbound before the argument count's error was seen. A call whose argument count is wrong is no longer
+  inlined, so the error is the call's: `too few arguments to 'f': 1 given, 2 expected` (and `too many` likewise).
+  `test_default_args.sh` checks both.
+
+### Library: `<stdio.h>`: the file path in assembly; file programs ~1.2 KB smaller, reads and writes faster
+
+- **In assembly:** `fopen`, `fclose`, `fgetc`, `fputc`, `cbm_read`, `cbm_write`, `_kernal_open` and the buffer helpers (`stdlib_asm/stdio_open.s45`, `stdio_getput.s45`, `cbm_rw.s45`). They're `__fastcall__`, so programs in either convention call them without thunks.
+- **Faster reads and writes:** `cbm_read` / `cbm_write` make one `__rom_call` per buffer instead of one per KERNAL call per byte. In xemu, writing 4000 bytes takes 3 clock ticks instead of 8, and reading them back with `fgetc` 6 instead of 10.
+- **`cbm_seek`:** now in its own member (`cbm_seek.c`). The name, device and secondary address it reopens a file with (390 bytes of BSS) are kept only when it's linked.
+- **Sizes:** a program writing and reading a file with `fprintf` / `fgets` goes from 9075 to 7844 bytes, and its BSS from 1971 to 1573 bytes.
+- **`test_objdump45.sh`:** the overlay message check masks the program's end address, which moves with the library's size.
+
+### ca45: a symbol named as a mnemonic assembled as the base page (#912)
+
+- A label or variable named as an instruction or a simulated op (`ZERO`, `plx`, `pop`) is a symbol in an operand: an
+  absolute address with a relocation. It was lexed as an instruction everywhere: the expression evaluator still
+  found the symbol, but nothing else saw one, so an operand whose value was under 256 in its segment became a
+  base-page operand without a relocation (`adcq ZERO`: `adcq $00`). Two library files were hit: Poly1305
+  (`poly_core.s45`) added base-page bytes `$00`-`$03` to the reduction (right only while they were zero: TLS and
+  SSH failed on a MEGA65), and BASIC's PAINT (`basic_gfxa.s45`) kept `plx` at `$C0`/`$C1`, not in its stacked
+  span. `poly1305_init` also clears the high bytes of the 2^128 term.
+- `src/test/test_assembler.sh` (a relocatable operand for `ZERO`, `plx`, `pop`; `plx` and `pha` still instructions).
+
+### Library: `<ssh.h>`, an SSH-2 client (#912)
+
+- `ssh_connect(&c, s)` over a connected TCP socket: curve25519-sha256 key exchange (OpenSSH's strict key exchange
+  when offered), the server's ssh-ed25519 host key and its signature checked, chacha20-poly1305@openssh.com both
+  ways; `ssh_fingerprint` for the program to decide whether to trust the key. `ssh_auth_password`, `ssh_shell(&c,
+  term, cols, rows)`, `ssh_send`, `ssh_recv` (non-blocking too), `ssh_close`, `c.exit_status`. Assembly
+  (`ssh_core.s45`, 5 KB); packets of up to 35000 bytes in a far buffer (bank 5, else 4). Ed25519's points share
+  X25519's ladder variables (544 bytes of BSS less).
+- `test_ssh_xemu.c`: the program plays the server (`src/test/gen_ssh_test.py`), every byte the client sends
+  checked (both conventions); `src/test/hw/ssh_hw.c` against OpenSSH on a MEGA65.
+
+### Library: `<crypto.h>`: SHA-512 and Ed25519 signature verification (#912)
+
+- `sha512_init` / `sha512_update` / `sha512_final` / `sha512` (FIPS 180-4), in assembly (`sha512_core.s45`).
+- `ed25519_verify(sig, msg, len, pub)` (RFC 8032): 0 or -1; on X25519's field arithmetic (`ed25519.s45`; fe25519's
+  table runner is now `___fe_run`, exported); about 2.4 s. For SSH's host keys (#912).
+- `test_sha512_xemu.c`, `test_ed25519_xemu.c` (both conventions).
+
+### Library: `<stdio.h>`: `r+`, `w+`, `a+` on the disk, not in memory; `fopen` 665 bytes smaller
+
+- The `+` modes no longer read the whole file into the heap: any size of file works.
+  - **Without `fseek`:** the stream switches between a reading channel (`,R`) and a writing one at the end (`,A`, or `@0:…,W` for a new file).
+  - **Positioned (`fseek`, `rewind`, `fsetpos`):** the stream reads and changes the file's blocks in place through a direct-access channel (`U1`, `B-P`, `U2`). That code, `stdio_update.c`, is linked by `fseek` alone.
+- **Sizes:** a program writing a file with `fopen`, `fprintf` and `fclose` is 665 bytes smaller (8976 → 8311), because the memory streams are gone. A program calling `fseek` carries the block code and is about 3.9 KB larger.
+- **`tmpfile()`:** a `w+b` file on drive 8, scratched by `fclose` (was a memory stream).
+- **`fread`:** fixed a pushed-back (`ungetc`) byte being counted twice.
+- **ROM V920413:** the DOS fails to append to a file of two blocks or more (71, DIR ERROR; found in xemu and on a MEGA65). This affects `a` and a reopened `+` stream written at the end. The docs say a newer ROM is needed.
+- `test_stdio_seq_xemu.c` and `test_stdio_update_xemu.c` are new (both conventions).
+
+### Library: smaller `<time.h>` and DNS
+
+- `strftime` (`stdlib_asm/strftime.s45`) and `time`, `rtc_read`, `gmtime`, `localtime`, `mktime`
+  (`stdlib_asm/time_cal.s45`) in assembly: 1.6 KB and 1.1 KB, the C was 5.1 KB and 3.2 KB. A program printing the date
+  (`time`, `localtime`, `strftime`) is 3.5 KB, was 9.8 KB; one with `asctime` 3.5 KB, was 5.4 KB. The same results:
+  `test_time_asm_xemu.c` checks them against the C (`time_ref.h`) across the `time_t` range, `mktime`'s
+  normalizing and every `strftime` conversion. `asctime` / `ctime` are `strftime` (`stdlib/asctime.c`); `<time.h>`
+  declares the assembly functions `__fastcall__`.
+- `gethostbyname` receives the answer into the frame buffer and parses it there: 384 bytes of BSS less (the query has
+  a 128-byte buffer of its own: names of up to about 105 characters).
 
 ### cc45: default member initializers (#810)
 
