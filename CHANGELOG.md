@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a symbol named as a mnemonic assembled as the base page (#912)
+
+- A label or variable named as an instruction or a simulated op (`ZERO`, `plx`, `pop`) is a symbol in an operand: an
+  absolute address with a relocation. It was lexed as an instruction everywhere: the expression evaluator still
+  found the symbol, but nothing else saw one, so an operand whose value was under 256 in its segment became a
+  base-page operand without a relocation (`adcq ZERO`: `adcq $00`). Two library files were hit: Poly1305
+  (`poly_core.s45`) added base-page bytes `$00`-`$03` to the reduction (right only while they were zero: TLS and
+  SSH failed on a MEGA65), and BASIC's PAINT (`basic_gfxa.s45`) kept `plx` at `$C0`/`$C1`, not in its stacked
+  span. `poly1305_init` also clears the high bytes of the 2^128 term.
+- `src/test/test_assembler.sh` (a relocatable operand for `ZERO`, `plx`, `pop`; `plx` and `pha` still instructions).
+
 ### Library: `<crypto.h>`: SHA-512 and Ed25519 signature verification (#912)
 
 - `sha512_init` / `sha512_update` / `sha512_final` / `sha512` (FIPS 180-4), in assembly (`sha512_core.s45`).

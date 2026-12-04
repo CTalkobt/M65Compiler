@@ -8,10 +8,13 @@ AssemblerLexer::AssemblerLexer(const std::string& source) : source(source), pos(
 
 std::vector<AssemblerToken> AssemblerLexer::tokenize() {
     std::vector<AssemblerToken> tokens;
+    std::vector<std::string> raw;   // each INSTRUCTION token's word as written
     while (true) {
         skipWhitespaceAndComments();
         AssemblerToken token = nextToken();
         token.file = curFile_;
+        raw.resize(tokens.size() + 1);
+        if (token.type == AssemblerTokenType::INSTRUCTION) raw.back() = lastRaw_;
         // the line's directive (.cpu 45gs02: a name, not a number, for checkNumberEnd)
         if (token.type == AssemblerTokenType::NEWLINE) lineDirective_.clear();
         else if (token.type == AssemblerTokenType::DIRECTIVE && lineDirective_.empty()) {
@@ -22,6 +25,28 @@ std::vector<AssemblerToken> AssemblerLexer::tokenize() {
         tokens.push_back(token);
         if (token.type == AssemblerTokenType::END_OF_FILE) {
             break;
+        }
+    }
+    // A mnemonic's name is an instruction only at the head of a statement (the
+    // line's first word, or the first after a label). A label of that name
+    // (zero:, pop:) and the name in an operand or an expression (adcq zero,
+    // .word pop) are a symbol: an IDENTIFIER as written, as any other symbol is
+    // (else the expression evaluator found the symbol but everything asking
+    // whether an operand names one missed it: adcq zero became the base page's
+    // $00, without a relocation).
+    auto atHead = [&](size_t i) {
+        return i == 0 || tokens[i - 1].type == AssemblerTokenType::NEWLINE ||
+               tokens[i - 1].type == AssemblerTokenType::OPEN_CURLY || tokens[i - 1].type == AssemblerTokenType::CLOSE_CURLY;
+    };
+    for (size_t i = 0; i < tokens.size(); i++) {
+        if (tokens[i].type != AssemblerTokenType::INSTRUCTION) continue;
+        bool label = atHead(i) && i + 1 < tokens.size() && tokens[i + 1].type == AssemblerTokenType::COLON;
+        bool head = atHead(i) ||
+                    (i >= 2 && tokens[i - 1].type == AssemblerTokenType::COLON &&
+                     tokens[i - 2].type == AssemblerTokenType::IDENTIFIER && atHead(i - 2));
+        if (label || !head) {
+            tokens[i].type = AssemblerTokenType::IDENTIFIER;
+            if (!raw[i].empty()) tokens[i].value = raw[i];
         }
     }
     return tokens;
@@ -273,6 +298,7 @@ AssemblerToken AssemblerLexer::lexIdentifierOrInstruction() {
     else if (upperValue == "ORQ") upperValue = "ORAQ";   // the MEGA65 Book's name
 
     if (instructions.count(upperValue)) {
+        lastRaw_ = value;
         return {AssemblerTokenType::INSTRUCTION, upperValue, startLine, startCol};
     }
     // An addressing-mode suffix on a native mnemonic: lda.abs $12 (forces
@@ -281,8 +307,10 @@ AssemblerToken AssemblerLexer::lexIdentifierOrInstruction() {
         size_t dot = upperValue.rfind('.');
         static const std::set<std::string> suffixes = {"IMM", "ZP", "ABS", "IND", "XIND", "INDY", "INDZ", "ACCUM", "A"};
         if (dot != std::string::npos && dot > 0 && suffixes.count(upperValue.substr(dot + 1)) &&
-            upperValue.find('.') == dot && instructions.count(upperValue.substr(0, dot)))
+            upperValue.find('.') == dot && instructions.count(upperValue.substr(0, dot))) {
+            lastRaw_ = value;
             return {AssemblerTokenType::INSTRUCTION, upperValue, startLine, startCol};
+        }
     }
 
     // Encoding prefixes for char/string literals: s'A' p'A' s"ABC" p"ABC"
