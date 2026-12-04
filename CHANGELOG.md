@@ -33,6 +33,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   table runner is now `___fe_run`, exported); about 2.4 s. For SSH's host keys (#912).
 - `test_sha512_xemu.c`, `test_ed25519_xemu.c` (both conventions).
 
+### Library: `<stdio.h>`: `r+`, `w+`, `a+` on the disk, not in memory; `fopen` 665 bytes smaller
+
+- The `+` modes no longer read the whole file into the heap: any size of file works.
+  - **Without `fseek`:** the stream switches between a reading channel (`,R`) and a writing one at the end (`,A`, or `@0:…,W` for a new file).
+  - **Positioned (`fseek`, `rewind`, `fsetpos`):** the stream reads and changes the file's blocks in place through a direct-access channel (`U1`, `B-P`, `U2`). That code, `stdio_update.c`, is linked by `fseek` alone.
+- **Sizes:** a program writing a file with `fopen`, `fprintf` and `fclose` is 665 bytes smaller (8976 → 8311), because the memory streams are gone. A program calling `fseek` carries the block code and is about 3.9 KB larger.
+- **`tmpfile()`:** a `w+b` file on drive 8, scratched by `fclose` (was a memory stream).
+- **`fread`:** fixed a pushed-back (`ungetc`) byte being counted twice.
+- **ROM V920413:** the DOS fails to append to a file of two blocks or more (71, DIR ERROR; found in xemu and on a MEGA65). This affects `a` and a reopened `+` stream written at the end. The docs say a newer ROM is needed.
+- `test_stdio_seq_xemu.c` and `test_stdio_update_xemu.c` are new (both conventions).
+
 ### Library: smaller `<time.h>` and DNS
 
 - `strftime` (`stdlib_asm/strftime.s45`) and `time`, `rtc_read`, `gmtime`, `localtime`, `mktime`

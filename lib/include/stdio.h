@@ -49,16 +49,46 @@ typedef struct {
     unsigned char backend;           /* 0=KERNAL, 1=disk45, 2=memory */
     unsigned char ungetc_char;       /* Character pushed back by ungetc() */
     unsigned char ungetc_pending;    /* 1 while ungetc_char is pending */
-    char *name;                      /* the name given to fopen (malloc'd): fseek reopens, r+/w+/a+ write back */
+    char *name;                      /* the name given to fopen (malloc'd): fseek reopens, '+' streams switch channels */
     unsigned char cbm_type;          /* CBM_T_SEQ or CBM_T_USR ("b") */
-    unsigned char dirty;             /* memory stream: changed since loaded or written back */
+    unsigned char dirty;             /* (not used) */
+    unsigned char upd_chan;          /* '+' stream: what is open (_UPD_*); 0 other streams */
+    unsigned char upd_tmp;           /*   a tmpfile: scratched by fclose */
+    unsigned char *upd_app;          /* positioned (fseek): the bytes gathered to append */
+    unsigned int upd_blk;            /*   the block held (its index in the chain) */
+    unsigned char upd_napp;          /*   the bytes gathered */
+    unsigned char upd_wch;           /*   the channel writing at the end (0: none) */
+    unsigned char upd_t0, upd_s0;    /*   the file's first block (track 0: not on the disk yet) */
+    unsigned char upd_t, upd_s;      /*   the block held */
+    unsigned char upd_dirty;         /*   it changed */
 } FILE;
 
-/* FILE.backend: a stream opened with '+' ("r+", "w+", "a+") is held in
- * memory: the whole file is read into the heap by fopen, reads, writes and
- * fseek work on that copy, fflush/fclose write it back (Commodore DOS has no
- * read-write access to a sequential file). Its size is limited by the heap. */
-#define _IOBACKEND_MEMORY 2
+/* A stream opened with '+' ("r+", "w+", "a+"). A Commodore sequential file
+ * is open for reading or for writing, never both, so the stream reads through
+ * one channel and writes through another, opened as it switches (FILE.upd_chan):
+ *   _UPD_READ   reading from the start ("r+", "a+");
+ *   _UPD_WRITE  writing at the end: "@0:NAME,S,W" for a file not on the disk
+ *               yet ("w+"; "a+" of a missing file), else "0:NAME,S,A";
+ *   _UPD_END    the file written: reads give EOF until fseek;
+ *   _UPD_NEW    no file on the disk yet ("w+": made by the first write, or
+ *               empty by fclose);
+ *   _UPD_BLOCK  positioned (below).
+ * A write on "r+" goes to the end only once the reads reached it; before
+ * that it overwrites, which needs fseek linked (else ESPIPE).
+ * fseek (and rewind, fsetpos) makes a '+' stream positioned: its blocks read,
+ * changed and written back in place through a direct-access channel ("U1",
+ * "B-P", "U2"; stdlib/stdio_update.c, linked by fseek alone; FILE.backend
+ * _IOBACKEND_UPDATE).
+ * Appending ("a", and a '+' stream reopened and written at the end) is the
+ * DOS's ",A": ROM V920413's DOS fails with 71, DIR ERROR, on a file that
+ * already has two blocks or more (over 254 bytes), and leaves it open on the
+ * disk. A newer ROM is needed for that. */
+#define _UPD_READ   1
+#define _UPD_WRITE  2
+#define _UPD_END    3
+#define _UPD_NEW    4
+#define _UPD_BLOCK  5
+#define _IOBACKEND_UPDATE 2
 
 /* File position type */
 typedef unsigned long fpos_t;

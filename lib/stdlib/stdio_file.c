@@ -155,6 +155,8 @@ int _flush_write_buffer(FILE *stream) {
     if (!stream || !(stream->flags & _IOWRITE)) {
         return 0;
     }
+    /* (a '+' stream's buffer holds what it read unless it is writing) */
+    if (stream->upd_chan && stream->upd_chan != _UPD_WRITE) return 0;
 
     if (stream->buf_len > 0) {
         int written = cbm_write(stream->handle, stream->buffer, stream->buf_len);
@@ -174,8 +176,8 @@ int _flush_write_buffer(FILE *stream) {
  * Returns 0 on success, EOF on error or EOF
  */
 int _fill_read_buffer(FILE *stream) {
-    /* a memory stream's buffer is the whole file: nothing more to read */
-    if (!stream || !(stream->flags & _IOREAD) || stream->backend == _IOBACKEND_MEMORY) {
+    /* (an update stream reads its blocks: stdio_update.c) */
+    if (!stream || !(stream->flags & _IOREAD) || stream->backend == _IOBACKEND_UPDATE) {
         if (stream) stream->flags |= _IOEOF;
         return EOF;
     }
@@ -200,42 +202,58 @@ int _fill_read_buffer(FILE *stream) {
  * PUBLIC API
  * ============================================================================ */
 
-/* A memory stream ('+' modes): grow the buffer to hold at least need bytes */
-int _mem_reserve(FILE *fp, unsigned int need) {
-    if (need <= fp->buf_size) return 0;
-    unsigned int cap = fp->buf_size ? fp->buf_size : 256;
-    while (cap < need) cap = cap > 0x7F80 ? 0xFF00 : cap * 2;
-    unsigned char *nb = (unsigned char *)realloc(fp->buffer, cap);
-    if (!nb) { errno = ENOMEM; return -1; }
-    fp->buffer = nb;
-    fp->buf_size = cap;
-    return 0;
-}
+/* the positioned '+' stream (stdio_update.c, linked by fseek; else
+ * stdio_upd_weak.c's) */
+int __stdio_upd_overwrite(FILE *fp);
+int __stdio_upd_flush(FILE *fp);
+int __stdio_upd_close(FILE *fp);
 
-/* Write a memory stream's contents back to its file ("@0:" replaces it) */
-static int _mem_writeback(FILE *fp) {
-    /* tmpfile's stream has no file */
-    if (!fp->name) { fp->dirty = 0; return 0; }
-    int h = _kernal_open(fp->name, fp->cbm_type, _IOWRITE | _IOTRUNC);
-    if (h < 0) { fp->flags |= _IOERR; return EOF; }
-    unsigned int done = 0;
-    while (done < fp->buf_len) {
-        unsigned int chunk = fp->buf_len - done;
-        if (chunk > 254) chunk = 254;
-        int w = cbm_write(h, fp->buffer + done, chunk);
-        if (w <= 0) { cbm_close(h); fp->flags |= _IOERR; return EOF; }
-        done += (unsigned int)w;
+/* tmpfile's stream scratched when closed (tmpfile.c sets it) */
+void (*__stdio_tmp_close)(FILE *fp);
+
+/* A '+' stream's channel switched for reading (want _UPD_READ) or writing
+ * (_UPD_WRITE; FILE.upd_chan in <stdio.h>). 0, or -1: a read at the end
+ * (EOF), an error. "r+" writing before its reads reached the end overwrites:
+ * the stream positioned (__stdio_upd_overwrite; ESPIPE without fseek). */
+int __stdio_upd_seq(FILE *fp, unsigned char want) {
+    unsigned char c = fp->upd_chan;
+    int h;
+    if (c == want) return 0;
+    if (want == _UPD_READ) {
+        if (c == _UPD_WRITE) {          /* written: the end, until fseek */
+            if (_flush_write_buffer(fp) < 0) return -1;
+            cbm_close(fp->handle);
+            fp->upd_chan = _UPD_END;
+        }
+        fp->flags |= _IOEOF;
+        return -1;
     }
-    cbm_close(h);
-    fp->dirty = 0;
+    if (c == _UPD_READ) {
+        if (!(fp->flags & (_IOAPPEND | _IOEOF))) {
+            if (fp->buf_pos >= fp->buf_len) _fill_read_buffer(fp);
+            if (fp->buf_pos < fp->buf_len) return __stdio_upd_overwrite(fp);
+        }
+        cbm_close(fp->handle);
+    }
+    h = _kernal_open(fp->name, fp->cbm_type, c == _UPD_NEW ? _IOWRITE | _IOTRUNC : _IOWRITE | _IOAPPEND);
+    if (h < 0) {
+        fp->upd_chan = c == _UPD_NEW ? _UPD_NEW : _UPD_END;
+        fp->flags |= _IOERR;
+        return -1;
+    }
+    fp->handle = (unsigned char)h;
+    fp->upd_chan = _UPD_WRITE;
+    fp->buf_pos = fp->buf_len = 0;
     return 0;
 }
 
 /* Open filename into fp (its fields cleared but name/buffer kept free).
- * '+' modes load the file into memory; "w+" creates it empty at once. */
+ * '+' modes: "r+" and "a+" open the file for reading ("r+" fails without
+ * it; "a+" then makes it with its first write), "w+" opens nothing yet. */
 static int _open_stream(FILE *fp, const char *filename, const char *mode) {
     unsigned char cbm_type = CBM_T_SEQ;
     unsigned char flags = _parse_mode(mode, &cbm_type);
+    int handle = 0;
     if (!flags) { errno = EINVAL; return -1; }
 
     fp->name = (char *)malloc(strlen(filename) + 1);
@@ -251,45 +269,23 @@ static int _open_stream(FILE *fp, const char *filename, const char *mode) {
     fp->ungetc_pending = 0;
     fp->dirty = 0;
 
-    if ((flags & _IOREAD) && (flags & _IOWRITE)) {
-        /* r+, w+, a+: the whole file in memory */
-        fp->backend = _IOBACKEND_MEMORY;
-        fp->buffer = NULL;
-        fp->buf_size = 0;
-        fp->flags |= _IOMYBUF;
-        if (flags & _IOTRUNC) {
-            /* w+: an empty file, created now */
-            fp->dirty = 1;
-            if (_mem_writeback(fp) < 0) return -1;
-            return 0;
+    if ((flags & (_IOREAD | _IOWRITE)) == (_IOREAD | _IOWRITE)) {
+        fp->upd_chan = _UPD_NEW;
+        if (!(flags & _IOTRUNC)) {
+            handle = _kernal_open(filename, cbm_type, _IOREAD);
+            if (handle >= 0) fp->upd_chan = _UPD_READ;
+            else if (!(flags & _IOAPPEND)) return -1;
+            else handle = 0;
         }
-        int h = _kernal_open(filename, cbm_type, _IOREAD);
-        if (h < 0) {
-            if (!(flags & _IOAPPEND)) return -1;  /* r+: the file must exist */
-            fp->dirty = 1;                        /* a+: created on write back */
-            return 0;
-        }
-        for (;;) {
-            if (fp->buf_len > 0xFF00 - 254 || _mem_reserve(fp, fp->buf_len + 254) < 0) {
-                cbm_close(h);
-                errno = ENOMEM;
-                return -1;
-            }
-            int n = cbm_read(h, fp->buffer + fp->buf_len, 254);
-            if (n <= 0) break;
-            fp->buf_len += (unsigned int)n;
-        }
-        cbm_close(h);
-        return 0;
+    } else {
+        handle = _kernal_open(filename, cbm_type, flags);
+        if (handle < 0) return -1;
     }
-
-    int handle = _kernal_open(filename, cbm_type, flags);
-    if (handle < 0) return -1;
     fp->handle = (unsigned char)handle;
     fp->backend = CBM_DEVICE_KERNAL;
     fp->buffer = (unsigned char *)malloc(BUFSIZ);
     if (!fp->buffer) {
-        cbm_close(handle);
+        if (fp->upd_chan != _UPD_NEW) cbm_close(handle);
         errno = ENOMEM;
         return -1;
     }
@@ -341,12 +337,15 @@ FILE *fopen(const char *filename, const char *mode) {
 /* Finish a stream: write out what is buffered, close the file */
 static int _close_stream(FILE *stream) {
     int r = 0;
-    if (stream->backend == _IOBACKEND_MEMORY) {
-        if (stream->dirty && _mem_writeback(stream) < 0) r = EOF;
+    if (stream->backend == _IOBACKEND_UPDATE) {
+        r = __stdio_upd_close(stream);
     } else {
+        /* ("w+" / "a+" with nothing written: the file made, empty) */
+        if (stream->upd_chan == _UPD_NEW && __stdio_upd_seq(stream, _UPD_WRITE) < 0) r = EOF;
         if ((stream->flags & _IOWRITE) && _flush_write_buffer(stream) < 0) r = EOF;
-        cbm_close(stream->handle);
+        if (stream->upd_chan != _UPD_END && stream->upd_chan != _UPD_NEW) cbm_close(stream->handle);
     }
+    if (stream->upd_tmp) __stdio_tmp_close(stream);
     _free_stream(stream);
     return r;
 }
@@ -421,8 +420,8 @@ int fflush(FILE *stream) {
     }
 
     /* Flush specific stream */
-    if (stream->backend == _IOBACKEND_MEMORY) {
-        return stream->dirty ? _mem_writeback(stream) : 0;
+    if (stream->backend == _IOBACKEND_UPDATE) {
+        return __stdio_upd_flush(stream);
     }
     if (stream->flags & _IOWRITE) {
         return _flush_write_buffer(stream);
@@ -465,12 +464,12 @@ void clearerr(FILE *stream) {
  * _IONBF: every character goes to the file at once (a 1-byte buffer); _IOFBF
  * and _IOLBF: buffer (size bytes; NULL allocates it), text streams written
  * out at each newline either way. Returns 0, or -1 (an invalid mode, I/O
- * already done, no memory). A memory stream (r+, w+, a+, tmpfile) has no
- * device buffer: 0.
+ * already done, no memory). A positioned '+' stream (fseek: its blocks)
+ * keeps its 256-byte buffer: 0.
  */
 int setvbuf(FILE *stream, char *buffer, int mode, size_t size) {
     if (!stream || mode < _IOFBF || mode > _IONBF) return -1;
-    if (stream->backend == _IOBACKEND_MEMORY) return 0;
+    if (stream->backend == _IOBACKEND_UPDATE) return 0;
     if (stream->buf_len || stream->buf_pos || stream->position) return -1;
     if (mode == _IONBF) {
         if (!stream->buffer) return -1;
@@ -503,21 +502,7 @@ void setbuf(FILE *stream, char *buffer) {
     setvbuf(stream, buffer, buffer ? _IOFBF : _IONBF, BUFSIZ);
 }
 
-/**
- * tmpfile - A temporary binary read/write stream ("w+b"), held in memory
- * (the heap limits its size) and never written to a disk: nothing to
- * remove when it is closed. NULL without memory.
- */
-FILE *tmpfile(void) {
-    FILE *fp = (FILE *)malloc(sizeof(FILE));
-    if (!fp) { errno = ENOMEM; return NULL; }
-    memset(fp, 0, sizeof(FILE));
-    fp->flags = _IOREAD | _IOWRITE | _IOBINARY | _IOMYBUF;
-    fp->mode = fp->flags;
-    fp->backend = _IOBACKEND_MEMORY;
-    fp->cbm_type = CBM_T_USR;
-    return fp;
-}
+/* tmpfile: tmpfile.c (a "w+b" file on the disk, scratched by fclose) */
 
 /**
  * tmpnam - A file name ("TMP0000" to "TMP9999") that no file on the disk
