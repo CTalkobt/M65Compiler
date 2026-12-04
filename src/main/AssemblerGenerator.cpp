@@ -336,6 +336,10 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                             for (int t = stmt->instr.operandTokenIndex; t >= 0 && t < (int)parser->tokens.size() && !rel; ++t) {
                                 const auto& tok = parser->tokens[t];
                                 if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE) break;
+                                // (bbs / bbr: "$84, label": the branch target
+                                // is no part of the byte's operand, #935)
+                                if (tok.type == AssemblerTokenType::COMMA &&
+                                    stmt->instr.mode == AddressingMode::BASE_PAGE_RELATIVE) break;
                                 if (tok.type == AssemblerTokenType::IDENTIFIER &&
                                     parser->isRelocatableSymbolIn(tok.value, stmt->scopePrefix) &&
                                     !parser->isZpSegmentSymbolIn(tok.value, stmt->scopePrefix))

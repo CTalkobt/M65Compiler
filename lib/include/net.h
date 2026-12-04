@@ -148,6 +148,38 @@ __fastcall__ signed int accept(signed int s, struct sockaddr *addr, socklen_t *a
 __fastcall__ signed int shutdown(signed int s, signed int how);
 /* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
 __fastcall__ signed int net_nonblock(signed int s, signed int on);
+
+/* Waiting on several sockets (and the keyboard) at once, as poll() does
+ * (#886): each entry a socket and what to wait for (events: NET_READ,
+ * NET_WRITE); revents set to what it is ready for (as recv / recvfrom /
+ * accept, or send, would not wait), and NET_ERROR (an error waits: the call
+ * returns it), NET_INVALID (not an open socket). fd NET_KEYBOARD: NET_READ
+ * while a key waits (input_waiting); another negative fd is passed over.
+ * net_poll is called until one is ready or timeout frames have passed (0:
+ * one look; NET_FOREVER: no limit). The entries ready, 0 when the time ran
+ * out. A listening socket is readable when accept has a connection. */
+typedef struct {
+    signed int fd;
+    unsigned char events, revents;
+} net_pollfd_t;
+#define NET_READ     1
+#define NET_WRITE    2
+#define NET_ERROR    4
+#define NET_INVALID  8
+#define NET_KEYBOARD (-2)
+#define NET_FOREVER  0xFFFFU
+__fastcall__ signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout);
+
+/* Multicast (#887): the host joins a group (224.0.0.0-239.255.255.255,
+ * network order: inet_addr("239.1.2.3")); a datagram sent to it is taken by
+ * the UDP socket bound to its port, as any other. Up to 4 groups at once;
+ * IGMPv2 reports and leaves for the routers and switches (RFC 2236). Sending
+ * to a group (sendto a multicast address) needs this part linked too:
+ * a program that only sends calls net_join once (or names net_join). 0, or
+ * -1 with errno EINVAL (not a multicast address; net_leave: not joined),
+ * ENOMEM (4 joined). E.g. mDNS: net_join(inet_addr("224.0.0.251")), port 5353. */
+__fastcall__ signed int net_join(in_addr_t group);
+__fastcall__ signed int net_leave(in_addr_t group);
 /* An option (#885): SOL_SOCKET's SO_KEEPALIVE only (*(int *)optval nonzero
  * on, 0 off): a TCP connection the peer has been silent on for 60 s is
  * probed every 10 s and dropped after 5 unanswered (ETIMEDOUT); a listener's

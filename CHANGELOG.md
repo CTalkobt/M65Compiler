@@ -12,6 +12,30 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **Fixed: the dead base-page store pass** (`pruneDeadPoolStores`) read the comma in `bbs` / `bbr`'s `$30, label` as indexed addressing and gave up on the whole function. It also counted them as reading 8 bytes. `bbs`, `bbr`, `smb` and `rmb` now read one byte, so functions that test `__zp __bit` variables keep their dead-store removal.
 - **Size:** the C library's code is 514 bytes smaller (153686 → 153172; 39 files smaller, 4 larger by 2-4 bytes).
 
+### ca45: a `.zar` block's bytes relocated in `bbs` / `bbr` operands (#935)
+
+- In `bbs` / `bbr`'s `$84, label`, ca45 took the branch target, a relocatable label, as part of the byte's operand. It then left the byte unrelocated (as an operand naming a symbol is), so `bbr7 $84` tested a fixed `$84` wherever ln45 placed the function's base-page block. The operand scan now stops at the comma.
+- `smb` / `rmb` were already right. Test: `test_assembler.sh` (`test_zar_bitops.s45`).
+
+### <net.h>: net_select, waiting on several sockets and the keyboard (#886)
+
+- `net_select(fds, n, timeout)` (`stdlib_asm/net_select.s45`, as `poll()`): `net_pollfd_t` entries (`fd`, `events`
+  `NET_READ` / `NET_WRITE`, `revents`), `net_poll` called until one is ready or `timeout` frames have passed (0: one
+  look; `NET_FOREVER`). Readable / writable as `recv`, `accept` or `send` would not wait (a listener: a connection to
+  accept); `NET_ERROR`, `NET_INVALID`; `NET_KEYBOARD` readable while a key waits. Returns the entries ready, 0 at
+  the timeout.
+- `test_net_select_xemu.c` (both conventions); `src/test/hw/select_hw.c` on a MEGA65 with the new
+  `src/test/hw/run_hw.sh` (any `net_log` test program: built, the helper started, sent with etherload, logged).
+
+### <net.h>: multicast and IGMPv2: net_join / net_leave (#887)
+
+- `net_join(group)` / `net_leave(group)` (`stdlib_asm/net_mcast.s45`, linked only when called): up to 4 groups for
+  the host; while joined the controller takes multicast frames and datagrams for the group reach the UDP socket
+  bound to their port; sending to a group goes to its multicast MAC. IGMPv2 reports on joining and to queries, a
+  leave to 224.0.0.2 on leaving. The core's part is three weak hooks and the multicast MAC check (about 35 bytes).
+- `test_net_mcast_xemu.c` (both conventions); on a MEGA65 `src/test/hw/mcast_hw.c`: a group's datagram from the PC,
+  and an mDNS responder for `mega65.local` that the PC's avahi resolves.
+
 ### Library: an SSH session and its terminal in one program (`SSH_LOW_RAM`, `vt_screen`)
 
 - **`SSH_LOW_RAM;`** (`<ssh.h>`, at file scope like `NET_FRAME_SIZE`): the SSH client's work areas go below the
@@ -23,10 +47,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `ssh_core_ram.s45`), and the modules address it from one base symbol (an `.assert` in each keeps its size and
   the macro's layout in step).
 - **`vt_screen(addr)`** (`<vt100.h>`): the screen the VIC-IV shows at a 28-bit address, for example 2 KB
-  `far_malloc`'d in bank 5, so that `$0800` is free.
+  `far_malloc`'d in bank 5, so that `$0800` is free. `vt_init` keeps it there: its write to `$D031` (the VIC-III
+  attributes) makes the VIC-IV set its screen address again from the VIC-III's registers, back to `$0800`, so it
+  puts the address it read back (`test_vt100_xemu.c` [13]).
+- **`examples/c/sshterm`:** the SSH terminal as an example (formerly `src/test/hw/sshterm_hw.c`): `RUN "SSHTERM"`
+  asks for host (`a.b.c.d[:port]`), user and password, shows the host key's SHA-256, opens a shell; resets the MEGA65
+  at the end. `make test` builds it (both builds must fit bank 0); `demo.sh` / `make demo` checks it on a MEGA65
+  against OpenSSH in a container (`-DDEMO`: window sizes, the `ls` and vi screens, the exit status, sent to the PC).
+  `src/test/hw/README.md`: examples needing the hardware are only built by `make test`.
 - **`src/test/hw/sshterm_hw.c`:** SSH, `NET_FRAME_SIZE(590)`, the terminal and the 8-bit stack in one program in
   bank 0 (it ends at `$BF99`), checked on a MEGA65 against OpenSSH: `stty size` before and after `ssh_window`,
-  `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard.
+  `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard. At the end it shows
+  the last screen for 3 seconds, points the VIC at `$0800` again and resets the machine (`jmp ($FFFC)`: the
+  KERNAL's cold start sets up BASIC's memory again).
 - **`test_ssh_xemu.c -DLOW`:** the client's whole test with the areas low (filled with `$FF` first), both calling
   conventions.
 

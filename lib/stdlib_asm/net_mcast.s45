@@ -1,0 +1,367 @@
+; net_mcast.s45 — <net.h>'s multicast and IGMPv2 (#887)
+;
+;   signed int net_join(in_addr_t group)     $10-$13 (network order: $10 the first byte)
+;   signed int net_leave(in_addr_t group)    $10-$13
+;   and net_core.s45's hooks (weak in net_weak.s45: no multicast without this
+;   member): __net_mc_member (C set when the datagram taken, ___net_rx, is
+;   for a group joined, or for all-hosts 224.0.0.1 while one is), __net_mc_mac
+;   (the frame's destination for a group, ($10) its address: 01:00:5E and the
+;   address's low 23 bits; C set), __net_igmp_in (ip, igmp, len: $10, $12, $14)
+;
+; Groups are the host's (not a socket's): up to MC_MAX at once, a datagram
+; for one taken by the UDP socket bound to its port, as any other. The
+; controller's multicast filter ($D6E5 bit 5) is on while a group is joined.
+; IGMPv2 (RFC 2236): a membership report to the group when it is joined, and
+; for each group (a general query) or the one asked about (a group-specific
+; query) when a query comes, at once (no random delay: one host); a leave
+; to all-routers 224.0.0.2 when it is left; TTL 1, no Router Alert option.
+; 0, or -1 and errno: EINVAL (not a multicast address; net_leave: a group
+; not joined), ENOMEM (MC_MAX joined).
+; A member of its own: linked only by a program that calls net_join.
+; The ZP convention in either library (__fastcall__ in the header).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _net_join, _net_leave, ___net_mc_member, ___net_mc_mac, ___net_igmp_in
+.extern ___net_rx, ___net_tx, ___net_ip_send, ___net_csum, ___net_ttl, ___net_fail
+
+MC_MAX = 4
+EINVAL = 3
+ENOMEM = 2
+IGMP_QUERY = $11
+IGMP_REPORT = $16
+IGMP_LEAVE = $17
+
+.segment "data"
+__nm_n:     .byte 0         ; the groups joined (data, not BSS: -fbss-fill)
+__nm_all:   .byte 224, 0, 0, 1
+__nm_rtrs:  .byte 224, 0, 0, 2
+
+.segment "bss"
+__nm_g:     .res 4*MC_MAX   ; the groups (network order)
+__nm_x:     .res 4          ; the group being worked on
+__nm_i:     .res 1
+
+.segment "code"
+
+; X = the index of __nm_x among the groups, C set; C clear when not joined
+proc __nm_find
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+    ldy #0
+@group:
+    cpx __nm_n
+    bcs @no
+    lda __nm_g,y
+    cmp __nm_x
+    bne @next
+    lda __nm_g+1,y
+    cmp __nm_x+1
+    bne @next
+    lda __nm_g+2,y
+    cmp __nm_x+2
+    bne @next
+    lda __nm_g+3,y
+    cmp __nm_x+3
+    bne @next
+    sec
+    rts
+@next:
+    iny
+    iny
+    iny
+    iny
+    inx
+    bra @group
+@no:
+    clc
+    rts
+endproc
+
+; __nm_x = $10-$13; C set (EINVAL) when it is not a multicast address
+proc __nm_arg
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@copy:
+    lda $10,x
+    sta __nm_x,x
+    dex
+    bpl @copy
+    lda __nm_x
+    and #$F0
+    cmp #$E0
+    beq @ok
+    lda #EINVAL
+    jsr ___net_fail
+    sec
+    rts
+@ok:
+    clc
+    rts
+endproc
+
+proc _net_join
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __nm_arg
+    bcs @out
+    jsr __nm_find
+    bcs @ok                 ; (joined already)
+    lda __nm_n
+    cmp #MC_MAX
+    bcc @room
+    lda #ENOMEM
+    jmp ___net_fail
+@room:
+    asl a
+    asl a
+    tay
+    ldx #0
+@copy:
+    lda __nm_x,x
+    sta __nm_g,y
+    iny
+    inx
+    cpx #4
+    bne @copy
+    inc __nm_n
+    lda $D6E5               ; the controller's multicast filter on
+    ora #$20
+    sta $D6E5
+    lda #IGMP_REPORT        ; a report to the group
+    jsr __nm_report
+@ok:
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+proc _net_leave
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __nm_arg
+    bcs @out
+    jsr __nm_find
+    bcs @joined
+    lda #EINVAL
+    jmp ___net_fail
+@joined:
+    dec __nm_n              ; the last group into its place
+    txa
+    asl a
+    asl a
+    tay
+    lda __nm_n
+    asl a
+    asl a
+    tax
+    ldz #4
+@move:
+    lda __nm_g,x
+    sta __nm_g,y
+    inx
+    iny
+    dez
+    bne @move
+    lda __nm_n              ; none left: the multicast filter off
+    bne @leave
+    lda $D6E5
+    and #$DF
+    sta $D6E5
+@leave:
+    lda #IGMP_LEAVE         ; a leave to all-routers
+    jsr __nm_report
+    lda #0
+    tax
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; an IGMPv2 message of type A for group __nm_x: a report to the group, a
+; leave to 224.0.0.2; TTL 1
+proc __nm_report
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta ___net_tx+34        ; type, max response time 0, checksum, group
+    ldz #0
+    stz ___net_tx+35
+    stz ___net_tx+36
+    stz ___net_tx+37
+    ldx #3
+@group:
+    lda __nm_x,x
+    sta ___net_tx+38,x
+    dex
+    bpl @group
+    lda #<(___net_tx+34)
+    sta $10
+    lda #>(___net_tx+34)
+    sta $11
+    lda #8
+    sta $12
+    stz $13
+    stz $14
+    stz $15
+    stz $16
+    stz $17
+    jsr ___net_csum
+    stx ___net_tx+36
+    sta ___net_tx+37
+    ldz #0                  ; (the call's Z)
+    lda #<__nm_x            ; to the group,
+    ldx #>__nm_x
+    ldy ___net_tx+34
+    cpy #IGMP_LEAVE
+    bne @dst
+    lda #<__nm_rtrs         ; a leave to all-routers
+    ldx #>__nm_rtrs
+@dst:
+    sta $10
+    stx $11
+    lda #2
+    sta $12
+    stz $13
+    lda #8
+    sta $14
+    stz $15
+    lda ___net_ttl
+    pha
+    lda #1
+    sta ___net_ttl
+    jsr ___net_ip_send
+    pla
+    sta ___net_ttl
+    rts
+endproc
+
+; C set when the datagram taken is for a group joined (or all-hosts while one is)
+proc ___net_mc_member
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nm_n
+    beq @no
+    ldx #3
+@copy:
+    lda ___net_rx+30,x
+    sta __nm_x,x
+    dex
+    bpl @copy
+    ldx #3                  ; all-hosts
+@all:
+    lda __nm_x,x
+    cmp __nm_all,x
+    bne @groups
+    dex
+    bpl @all
+    sec
+    rts
+@groups:
+    jmp __nm_find
+@no:
+    clc
+    rts
+    .func_flags zp_call
+endproc
+
+; ___net_tx's destination for the group at ($10): 01:00:5E, its low 23 bits; C set
+proc ___net_mc_mac
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #$01
+    sta ___net_tx
+    lda #$00
+    sta ___net_tx+1
+    lda #$5E
+    sta ___net_tx+2
+    ldy #1
+    lda ($10),y
+    and #$7F
+    sta ___net_tx+3
+    iny
+    lda ($10),y
+    sta ___net_tx+4
+    iny
+    lda ($10),y
+    sta ___net_tx+5
+    sec
+    rts
+    .func_flags zp_call
+endproc
+
+; an IGMP message (ip, igmp, len: $10, $12, $14): a query answered with
+; reports (all groups, or the one asked about when joined)
+proc ___net_igmp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __nm_n
+    beq @out
+    lda $15                 ; 8 bytes at least
+    bne @len_ok
+    lda $14
+    cmp #8
+    bcc @out
+@len_ok:
+    ldy #0
+    lda ($12),y
+    cmp #IGMP_QUERY
+    bne @out
+    ldy #4                  ; the group asked about (0: all)
+    ldx #0
+@q:
+    lda ($12),y
+    sta __nm_x,x
+    iny
+    inx
+    cpx #4
+    bne @q
+    lda __nm_x
+    ora __nm_x+1
+    ora __nm_x+2
+    ora __nm_x+3
+    beq @all
+    jsr __nm_find           ; a group-specific query: that one, when joined
+    bcc @out
+    lda #IGMP_REPORT
+    jmp __nm_report
+@all:
+    ldz #0
+    stz __nm_i
+@each:
+    lda __nm_i
+    cmp __nm_n
+    bcs @out
+    asl a
+    asl a
+    tay
+    ldx #0
+@copy:
+    lda __nm_g,y
+    sta __nm_x,x
+    iny
+    inx
+    cpx #4
+    bne @copy
+    lda #IGMP_REPORT
+    jsr __nm_report
+    inc __nm_i
+    bra @each
+@out:
+    rts
+    .func_flags zp_call
+endproc

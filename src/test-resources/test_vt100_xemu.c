@@ -33,7 +33,10 @@
  *   [11] DEC line drawing: ESC ( 0, ESC ( B, SO / SI with ESC ) 0
  *   [12] answers (vt_reply): CSI 6 n, CSI c, CSI 5 n; the cursor keys in
  *       VT_APPKEYS mode (CSI ? 1 h)
- *   [13] $AA sentinel
+ *   [13] vt_screen: the screen at $50000; vt_init (its write to $D031,
+ *       which sets the VIC-IV's screen address again) keeps it there, and
+ *       a character goes there, not to $0800
+ *   [14] $AA sentinel
  */
 #include <vt100.h>
 #include <conio.h>
@@ -315,6 +318,18 @@ static unsigned char t_reply(void) {
     return ok && vt_key(&vt, 0x91, k) == 3 && memcmp(k, a"\033[A", 3) == 0;
 }
 
+static unsigned char t_screen(void) {
+    unsigned char ok, keep = *(volatile unsigned char *)0x0800;
+    vt_screen(0x50000UL);
+    vt_init(&vt);
+    W(a"\033[?25l\033[HZ");
+    ok = REG(0xD060) == 0x00 && REG(0xD061) == 0x00 && REG(0xD062) == 0x05 && (REG(0xD063) & 0x0F) == 0 &&
+         vt.scr == 0x50000UL && *(unsigned char __far *)0x50000UL == 0x5A &&
+         *(volatile unsigned char *)0x0800 == keep;
+    vt_screen(0x0800UL);
+    return ok;
+}
+
 int main(void) {
     OUT[0] = t_chars();
     OUT[1] = t_cursor();
@@ -329,7 +344,8 @@ int main(void) {
     OUT[10] = t_alt();
     OUT[11] = t_lines();
     OUT[12] = t_reply();
-    OUT[13] = 0xAA;
+    OUT[13] = t_screen();
+    OUT[14] = 0xAA;
     REG(0xD031) &= ~0x20;
     REG(0xD069) &= ~0x08;
     textcolor(LIGHT_BLUE);
