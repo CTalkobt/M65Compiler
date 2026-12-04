@@ -4,6 +4,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a `.zar` block's bytes relocated in `bbs` / `bbr` operands (#935)
+
+- In `bbs` / `bbr`'s `$84, label`, ca45 took the branch target, a relocatable label, as part of the byte's operand. It then left the byte unrelocated (as an operand naming a symbol is), so `bbr7 $84` tested a fixed `$84` wherever ln45 placed the function's base-page block. The operand scan now stops at the comma.
+- `smb` / `rmb` were already right. Test: `test_assembler.sh` (`test_zar_bitops.s45`).
+
 ### Library: an SSH session and its terminal in one program (`SSH_LOW_RAM`, `vt_screen`)
 
 - **`SSH_LOW_RAM;`** (`<ssh.h>`, at file scope like `NET_FRAME_SIZE`): the SSH client's work areas go below the
