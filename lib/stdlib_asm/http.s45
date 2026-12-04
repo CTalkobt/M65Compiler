@@ -684,8 +684,9 @@ proc __hp_request
 endproc
 
 ; socket(AF_INET, SOCK_STREAM, 0) into SOCK: C clear; C set errno. While
-; none is free (EMFILE: a connection this end closed holds its socket 2 s in
-; TIME_WAIT, as a redirect's does) net_poll and try again, 3 s at most
+; none is free (EMFILE: a connection this end closed holds its socket in
+; TIME_WAIT, as a redirect's does, though socket takes a closed one back,
+; #911) net_poll and try again, 3 s at most
 proc __hp_socket
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z

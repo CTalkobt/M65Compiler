@@ -15,6 +15,11 @@
 ;   __net_icmp_sock (icmp, len): an ICMP error for UDP / TCP dropped (net_sock.s45: the socket's error)
 ;   net_icmp_error (from, type, code, orig, len): nothing, unless the program has its own (#881)
 ;   __net_tcp_icmp (tcp, ip, err): nothing without net_tcp.s45 (net_sock.s45's, for a TCP socket)
+;   __net_ka_heard, __net_ka_tick: TCP keep-alive's (net_tcp.s45 calls them):
+;       nothing without setsockopt (net_sockopt.s45, #885)
+;   __net_tcp_ooo_put, __net_tcp_ooo_take, __net_tcp_simul: nothing (a
+;       segment ahead dropped, a SYN in SYN_SENT passed over), and
+;       __net_tcp_simul_ack: C set, without NET_TCP_FULL (net_tcp_full.s45, #885)
 ;   and the socket calls' TCP part (net_sock.s45), without net_tcp.s45:
 ;   unsigned char __net_tcp_open(signed int s)    0 (socket: EPROTONOSUPPORT)
 ;   signed int __net_tcp_connect(s), __net_tcp_send(s, buf, len),
@@ -32,6 +37,10 @@ cc45.icallinfo = 1
 .global _net_tap_rx, _net_tap_tx
 .weak ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
 .global ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
+.weak ___net_ka_heard, ___net_ka_tick
+.global ___net_ka_heard, ___net_ka_tick
+.weak ___net_tcp_ooo_put, ___net_tcp_ooo_take, ___net_tcp_simul, ___net_tcp_simul_ack
+.global ___net_tcp_ooo_put, ___net_tcp_ooo_take, ___net_tcp_simul, ___net_tcp_simul_ack
 .weak ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .global ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .extern ___net_fail
@@ -44,6 +53,49 @@ proc ___net_udp_in
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_ka_heard
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_ka_tick
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_ooo_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_ooo_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_simul
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_tcp_simul_ack
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sec
     rts
     .func_flags zp_call, leaf
 endproc

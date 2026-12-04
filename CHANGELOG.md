@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### <net.h>: TCP out-of-order data, keep-alive, simultaneous open, TIME_WAIT 30 s (#885)
+
+- **`NET_TCP_FULL;`** (opt-in, `stdlib_asm/net_tcp_full.s45`, about 530 bytes; left out by default so programs tight
+  on bank 0 such as `wget` still fit) links two extras:
+  - **Out of order:** a segment ahead of the next byte expected is kept in the receive ring where it belongs (one
+    range per socket, widened by segments that join it); once the gap is filled the ring moves past it, no copy.
+    Without it, it is dropped and sent again by the peer.
+  - **Simultaneous open** (RFC 9293 3.5): a SYN while in SYN_SENT goes to SYN_RCVD; their SYN-ACK or ACK establishes
+    it.
+- **Keep-alive:** `setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on)` (new, `stdlib_asm/net_sockopt.s45`;
+  `ENOPROTOOPT` in `<errno.h>`): a connection silent for 60 s is probed every 10 s and dropped after 5 unanswered
+  (`ETIMEDOUT`); a listener's connections inherit it. Its code is linked only with `setsockopt` (weak hooks).
+- **TIME_WAIT** is 30 s (was 2 s); a listener's SYN, like `socket`, takes back a closed connection's slot in TIME_WAIT
+  when none is free.
+- **No window scaling:** rings are at most 16 KB, so a window never needs more than 16 bits (documented).
+- The socket table has 8 more rows (69 bytes a socket). Tests: `test_tcp_xemu.c` [12]-[15], `test_tcp_listen_xemu.c`
+  [8], the new `test_tcp_ka_xemu.c`; `src/test/hw/tcp885_hw.c` (`run_tcp885_hw.sh`) with `net_hw_peer.py`'s UDP `D5 07` / `D5 08` and port 4572.
+
 ### Library: `<vt100.h>`, a VT100 / xterm terminal on the text screen (#913)
 
 - **`vt_init`, `vt_write`, `vt_putc`, `vt_key`:** shows what a remote shell sends, for example from an `<ssh.h>`

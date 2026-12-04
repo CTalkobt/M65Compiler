@@ -1555,7 +1555,7 @@ std::string Preprocessor::netSocketsAsm(const std::string& args) {
         {"pport", 2},   {"sndwnd", 2}, {"mss", 2},       {"advwnd", 2}, {"rto", 2},   {"type", 1},
         {"nonblock", 1}, {"connected", 1}, {"state", 1}, {"err", 1},    {"rxfin", 1}, {"closed", 1},
         {"parent", 1},  {"backlog", 1}, {"accepted", 1}, {"retries", 1}, {"finq", 1}, {"finsent", 1},
-        {"resend", 1}};
+        {"resend", 1},  {"ooo", 2},    {"oool", 2},      {"heard", 3},  {"kalive", 1}};
     std::string ns = std::to_string(n);
     std::vector<std::string> syms = {"___net_nsk", "___net_nsk4", "___net_sock_buf", "___net_sk",
                                      "___net_skb0", "___net_skb1", "___net_skb2", "___net_skb3"};
