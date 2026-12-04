@@ -492,6 +492,7 @@ struct StructMember {
     int arraySize() const { if (arrayDims.empty()) return -1; int s=1; for (int d:arrayDims) s*=d; return s; }
     int bitWidth = 0; // 0 = not a bitfield; >0 = bitfield width in bits
     std::shared_ptr<FuncPtrSignature> funcPtrSig;   // a function pointer member's signature
+    std::shared_ptr<Expression> defaultValue;       // int x = 4; (a constant, #810), or null
 };
 
 class EnumDefinition : public Statement {

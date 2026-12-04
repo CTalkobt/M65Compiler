@@ -153,6 +153,15 @@ private:
         bool literal = false;   // an unsuffixed constant: takes the other operand's signedness
     };
     std::map<std::string, DeclType> declTypes_;
+    // default arguments (#808): each parameter's default as its tokens (empty:
+    // none), by function (a method by its mangled name); a call with fewer
+    // arguments gets the rest inserted as written, so they are evaluated at
+    // the call. lastParamDefaults_: the last parameter list's
+    std::map<std::string, std::vector<std::vector<Token>>> funcDefaults_;
+    std::vector<std::vector<Token>> lastParamDefaults_;
+    int methodDecl_ = 0;   // parsing a struct's method (registered by its mangled name)
+    void registerDefaults(const std::string& fname, const Token& at);
+    void fillDefaultArgs(const std::string& fname, FunctionCall& call);
     // functions' results by name (typeof(f(x)), auto, #811)
     std::map<std::string, DeclType> funcReturns_;
     // typeof(expression) / auto (#811): the type of an expression as C gives
