@@ -1,0 +1,36 @@
+#!/bin/bash
+# run_hw.sh — a hardware test program (src/test/hw/*.c that logs with
+# net_log and ends with "--END--") run on a real MEGA65 from the PC:
+# built with the PC's address (-DPC_IP), net_hw_peer.py started (unless
+# something already has UDP 4567), the program sent with etherload -5 -r,
+# the peer's output followed to --END-- (or 120 s) and printed.
+#
+#   src/test/hw/run_hw.sh src/test/hw/select_hw.c [cc45 options...]
+set -u
+SRC=${1:?a test program to run}
+shift
+cd "$(dirname "$0")/../../.."
+ETHERLOAD=${ETHERLOAD:-$HOME/.local/bin/etherload}
+NAME=$(basename "$SRC" .c)
+OUT=${OUT:-build/hw/$NAME}
+mkdir -p "$OUT"
+PC_IP=${PC_IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
+[ -n "$PC_IP" ] || { echo "no PC address: set PC_IP"; exit 2; }
+echo "PC: $PC_IP"
+./bin/cc45 -O2 "-DPC_IP=\"$PC_IP\"" "$@" "$SRC" -o "$OUT/$NAME.prg" || { echo "build failed"; exit 2; }
+PEER_PID=""
+trap '[ -n "$PEER_PID" ] && kill "$PEER_PID" 2>/dev/null' EXIT
+if ss -lun 2>/dev/null | grep -q ':4567 '; then
+    echo "UDP 4567 already taken (a peer running?): its output is not followed here"
+    : > "$OUT/peer.log"
+else
+    python3 -u src/test/hw/net_hw_peer.py > "$OUT/peer.log" 2>&1 &
+    PEER_PID=$!
+    for _ in $(seq 50); do grep -q "UDP 6666 ready" "$OUT/peer.log" && break; sleep 0.1; done
+fi
+"$ETHERLOAD" -5 -r "$OUT/$NAME.prg" || { echo "etherload failed"; exit 2; }
+end=$((SECONDS + 120))
+while [ $SECONDS -lt $end ] && ! grep -q -- "--END--" "$OUT/peer.log"; do sleep 1; done
+grep -q -- "--END--" "$OUT/peer.log" || echo "(no --END-- within 120 s)"
+echo "---- peer log ($OUT/peer.log) ----"
+grep -v "ready" "$OUT/peer.log"

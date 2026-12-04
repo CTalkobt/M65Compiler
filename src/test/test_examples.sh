@@ -485,6 +485,19 @@ build_example "$EXAMPLES/c/weather"
 test_text "weather" "$EXAMPLES/c/weather/weather.prg" "USAGE:" 10
 }
 
+unit_44() {   # sshterm
+# built only: it needs a network and an SSH server (on a MEGA65: its demo.sh,
+# against OpenSSH in a container); both the terminal and the demo must fit bank 0
+build_example "$EXAMPLES/c/sshterm"
+make -C "$EXAMPLES/c/sshterm" demo-prg PC_IP=10.0.0.1 >/dev/null 2>&1
+if [ -f "$EXAMPLES/c/sshterm/sshterm.prg" ] && [ -f "$EXAMPLES/c/sshterm/sshterm_demo.prg" ]; then
+    pass "sshterm (built)"
+else
+    fail "sshterm" "build failed"
+fi
+make -C "$EXAMPLES/c/sshterm" clean >/dev/null 2>&1
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10
