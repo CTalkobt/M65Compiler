@@ -1,0 +1,72 @@
+; ssh_io.s45 — <ssh.h>'s socket I/O (#912): ssh_core.s45 sends and reads
+; through these, so that a test can play the server by defining them
+; itself (this member is then not linked).
+;
+;   signed int __ssh_io_send(signed int s, const void *buf, unsigned int len)
+;       send(s, buf, len, 0); a non-blocking socket's EAGAIN waited out
+;       (net_poll): a packet is sent whole
+;   signed int __ssh_io_recv(signed int s, void *buf, unsigned int len)
+;       recv(s, buf, len, 0)
+
+.global ___ssh_io_send, ___ssh_io_recv
+.extern _send, _recv, _net_poll, _errno
+
+EAGAIN = 10
+
+.segment "bss"
+ARGS:       .res 6
+
+.segment "code"
+
+; signed int s $10, const void *buf $12, unsigned int len $14
+proc ___ssh_io_send
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #5
+@save:
+    lda $10,x
+    sta ARGS,x
+    dex
+    bpl @save
+@try:
+    ldx #5
+@args:
+    lda ARGS,x
+    sta $10,x
+    dex
+    bpl @args
+    lda #0
+    sta $16
+    sta $17
+    jsr _send
+    cpx #$FF                ; -1 with EAGAIN: again
+    bne @r
+    cmp #$FF
+    bne @r
+    lda _errno+1
+    bne @fail
+    lda _errno
+    cmp #EAGAIN
+    bne @fail
+    jsr _net_poll
+    bra @try
+@fail:
+    lda #$FF
+    tax
+@r:
+    rts
+    .func_flags zp_call
+endproc
+
+; signed int s $10, void *buf $12, unsigned int len $14
+proc ___ssh_io_recv
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta $16
+    sta $17
+    jmp _recv
+    .func_flags zp_call
+endproc

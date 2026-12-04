@@ -77,6 +77,7 @@ public:
 private:
     std::vector<std::pair<AssemblerToken, std::string>> badNumbers_;
     std::string lineDirective_;   // the current line's directive, lower case, without '.'
+    std::string lastRaw_;         // an INSTRUCTION token's word as written (tokenize's names)
     AssemblerToken checkNumberEnd(AssemblerToken tok);
     std::vector<std::string> files_{""};
     int curFile_ = 0;
