@@ -487,6 +487,10 @@ echo "Testing test_tag_types_xemu.c (a struct, union or enum tag as a type name,
 xemu_case "FAIL: test_tag_types_xemu.c (compilation/linking failed)" "src/test-resources/test_tag_types_xemu.c" "build/test/test_tag_types_xemu.prg" -- "test_tag_types" "build/test/test_tag_types_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
 xemu_case "FAIL: test_tag_types_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tag_types_xemu.c" "build/test/test_tag_types_stack_xemu.prg" "-fno-zpcall" -- "test_tag_types_stack" "build/test/test_tag_types_stack_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
 
+echo "Testing test_enum_class_xemu.c (enum class and an enum's underlying type, #812)..."
+xemu_case "FAIL: test_enum_class_xemu.c (compilation/linking failed)" "src/test-resources/test_enum_class_xemu.c" "build/test/test_enum_class_xemu.prg" -- "test_enum_class" "build/test/test_enum_class_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+xemu_case "FAIL: test_enum_class_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_enum_class_xemu.c" "build/test/test_enum_class_stack_xemu.prg" "-fno-zpcall" -- "test_enum_class_stack" "build/test/test_enum_class_stack_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+
 echo "Testing test_if_init_xemu.c (if and switch with an initializer; #805)..."
 xemu_case "FAIL: test_if_init_xemu.c (compilation/linking failed)" "src/test-resources/test_if_init_xemu.c" "build/test/test_if_init_xemu.prg" -- "test_if_init" "build/test/test_if_init_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
 xemu_case "FAIL: test_if_init_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_if_init_xemu.c" "build/test/test_if_init_stack_xemu.prg" "-fno-zpcall" -- "test_if_init_stack" "build/test/test_if_init_stack_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
@@ -2225,7 +2229,7 @@ for jtest in test_jsr test_cbm; do
             if [ $jtest = test_jsr ]; then
                 run_xemu_test "${jtest}_$jname" "build/test/${jtest}_${jname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
             else
-                run_xemu_test "${jtest}_$jname" "build/test/${jtest}_${jname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+                run_xemu_test "${jtest}_$jname" "build/test/${jtest}_${jname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
             fi
         else
             echo "FAIL: ${jtest}_xemu.c $jname (compilation/linking failed)"

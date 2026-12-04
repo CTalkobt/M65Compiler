@@ -10,6 +10,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   such a slot (closed by `closesocket`, not one only `shutdown`) instead of failing with `EMFILE`: a program with
   few sockets (`NET_SOCKETS`) can open connections back to back. `test_tcp_xemu.c` check [10].
 
+### cc45: `enum class` and an enum's underlying type (#812)
+
+- `enum class Dir : char { Up, Down };` (also `enum struct`): enumerators named `Dir::Up` only, so two enums may have
+  the same names; a value converts to or from an integer or another enum only by a cast; its operators are the
+  comparisons with its own type (and `switch`). Conversions, arithmetic and conditions without a cast are errors.
+- An underlying type for any enum (C23, `enum E : long { ... }`): the enum's size and signedness (`char` one byte);
+  a plain enum's enumerators then have its type. `E::A` names a plain enum's enumerator too.
+- `test_enum_class_xemu.c` (both conventions), `src/test/test_enum_class.sh` (the errors, what is allowed, `enum E : 3`
+  bit-fields).
+
+### Fix: `cbm_rdtim`'s 12 o'clock hours (#908)
+
+- The MEGA65 KERNAL's RDTIM turns CIA 1's 12-hour clock into 24 hours by adding 12 for PM, so 12:xx PM came back as
+  `$24` and 12:xx AM as `$12`. `cbm_rdtim` corrects the two (`$24` is 12, `$12` is 0: they come from no other hour).
+  `cbm_k_settim` stays the KERNAL's, whose SETTIM sets hours 0 and 12 wrong in the same way (documented in `<cbm.h>`).
+- `test_cbm_xemu.c`: CIA 1's clock set to 12:30 PM, 12:30 AM and 1:30 PM and read back (its check of the time of day no
+  longer fails from 12:00 to 12:59). Checked on a MEGA65: the KERNAL's `$24` / `$12` without the fix, `$12` / `$00` with it.
+
 ### cc45: a struct, union or enum tag as a type name (#807)
 
 - `struct P { int x; P *next; }; P p;`, as in C++: the tag names the type without `struct` / `union` / `enum`, in

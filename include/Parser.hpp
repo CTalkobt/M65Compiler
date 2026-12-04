@@ -221,6 +221,14 @@ private:
     TypeAlias typedefOf(const std::string& name);   // a typedef or a visible tag
     static constexpr const char* BIT_BUILTIN = "__bit(";   // the builtin __bit(v, n)'s token (not the type)
     std::map<std::string, int> enumConstants;
+    // E::A (#812): every enumerator by its enum's name; an enum class's only so
+    std::map<std::string, int> scopedEnumConstants_;
+    // a plain enum's enumerators with an underlying type (C23: they have the
+    // enum's type; enum E : long { A = 0x12345 }): their literals' cast type
+    std::map<std::string, std::pair<std::string, bool>> enumConstTypes_;
+    // at tokens[look] after 'enum': [class|struct] [name] [: type] then '{' or
+    // ';' (a definition or a declaration); the index of that '{' / ';', or 0
+    size_t enumHeadEnd(size_t look) const;
     // Block scopes inside functions: the enum constants a declaration hid or
     // an enumerator replaced there, with their previous values (none: the
     // name was no enum constant), restored when the scope ends
