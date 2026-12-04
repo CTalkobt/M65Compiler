@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<net.h>`: `socket()` takes back a closed connection's slot in TIME_WAIT (#911)
+
+- A TCP connection closed from our end keeps its slot 2 s in TIME_WAIT; when no slot is free, `socket()` now takes
+  such a slot (closed by `closesocket`, not one only `shutdown`) instead of failing with `EMFILE`: a program with
+  few sockets (`NET_SOCKETS`) can open connections back to back. `test_tcp_xemu.c` check [10].
+
 ### cc45: a struct, union or enum tag as a type name (#807)
 
 - `struct P { int x; P *next; }; P p;`, as in C++: the tag names the type without `struct` / `union` / `enum`, in
