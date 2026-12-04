@@ -25,10 +25,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `ssh_core_ram.s45`), and the modules address it from one base symbol (an `.assert` in each keeps its size and
   the macro's layout in step).
 - **`vt_screen(addr)`** (`<vt100.h>`): the screen the VIC-IV shows at a 28-bit address, for example 2 KB
-  `far_malloc`'d in bank 5, so that `$0800` is free.
+  `far_malloc`'d in bank 5, so that `$0800` is free. `vt_init` keeps it there: its write to `$D031` (the VIC-III
+  attributes) makes the VIC-IV set its screen address again from the VIC-III's registers, back to `$0800`, so it
+  puts the address it read back (`test_vt100_xemu.c` [13]).
 - **`src/test/hw/sshterm_hw.c`:** SSH, `NET_FRAME_SIZE(590)`, the terminal and the 8-bit stack in one program in
   bank 0 (it ends at `$BF99`), checked on a MEGA65 against OpenSSH: `stty size` before and after `ssh_window`,
-  `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard.
+  `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard. At the end it shows
+  the last screen for 3 seconds, points the VIC at `$0800` again and resets the machine (`jmp ($FFFC)`: the
+  KERNAL's cold start sets up BASIC's memory again).
 - **`test_ssh_xemu.c -DLOW`:** the client's whole test with the areas low (filled with `$FF` first), both calling
   conventions.
 
