@@ -6,7 +6,8 @@
 ; from requests for us, RFC 826), requests answered; an address not known
 ; yet is asked for (again after a second) and the caller retries. IPv4:
 ; version 4, the header's length and checksum, the total length within the
-; frame, for us (or broadcast) and not a fragment, else dropped; sent with
+; frame, for us (or broadcast, or a multicast group joined: net_mcast.s45, #887)
+; and not a fragment, else dropped; sent with
 ; TTL 64 (__net_ttl: net_ping_ttl's for echo requests) and no options, through
 ; the gateway when the address is not on our network. ICMP: echo requests
 ; answered; echo replies to __net_icmp_reply (net_ping.c's, for net_ping_send
@@ -51,6 +52,7 @@ cc45.icallinfo = 1
 .extern _clock, _errno, _memcpy
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+.extern ___net_mc_member, ___net_mc_mac, ___net_igmp_in   ; multicast: net_mcast.s45 (#887; weak: net_weak.s45)
 .extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
@@ -659,6 +661,14 @@ proc ___net_ip_send
     sta __nc_d,y
     dey
     bpl @dst
+    lda __nc_d              ; a multicast group (224-239): its MAC (#887)
+    and #$F0
+    cmp #$E0
+    bne @not_group
+    jsr ___net_mc_mac       ; (net_mcast.s45's; weak: C clear, unreachable)
+    bcc @unreachable
+    bra @build
+@not_group:
     jsr __nc_is_bcast       ; broadcast: all ones, or our subnet's
     bcs @broadcast
     ldx #0
@@ -1203,6 +1213,8 @@ proc __nc_ip_in
 @not_ours:
     jsr __nc_is_bcast       ; a broadcast: all ones, or our subnet's
     bcs @take
+    jsr ___net_mc_member    ; a multicast group joined (net_mcast.s45, #887; weak: none)
+    bcs @take
     lda ___net_bcast_ok
     beq @out
 @take:
@@ -1211,6 +1223,11 @@ proc __nc_ip_in
     bne @not_icmp
     jmp __nc_icmp_in
 @not_icmp:
+    cmp #2                  ; IGMP (net_mcast.s45, #887; weak: dropped)
+    bne @not_igmp
+    jsr __nc_hook_args
+    jmp ___net_igmp_in
+@not_igmp:
     cmp #6
     bne @not_tcp
     lda ___net_bcast_ok
@@ -1329,6 +1346,9 @@ proc _net_poll
     bpl @ours
     bra @type
 @bcast:
+    lda ___net_rx           ; multicast (01:...: the IP layer checks the group, #887)
+    cmp #$01
+    beq @type
     ldx #5
 @ff:
     lda ___net_rx,x

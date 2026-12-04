@@ -31,6 +31,7 @@ is not a failure.
 | `icmp_hw.c` | ICMP errors (#881): a traceroute to 8.8.8.8 (`net_ping_ttl`), a connected UDP socket to port 9 of the router and of the PC, a TCP connect to 10.255.255.1; the program's `net_icmp_error` calls; logged with `net_log`. |
 | `net_irq_hw.c` | `net_irq` (#882): bursts of numbered datagrams from the helper (`D5 05`) while the program is busy for 2 s, counted by a frame tap (each number once, its bytes as sent): without `net_irq`, with it (5 rounds: the ring wraps), with it and polling all the while (what the network delivers), a burst larger than the ring (`rx_lost`), off again; logged with `net_log` (the PC's address the first argument). `net_hw.c` and `tls_hw.c` take `-DUSE_IRQ` too. |
 | `tcp_persist_hw.c` | TCP's zero-window probing (#885): 8000 bytes to the helper's port 4570, which reads nothing for 5 s with a 1 KB receive buffer (its window 0); the frame taps count our probes and its zero-window ACKs; the helper checks every byte. Logged with `net_log`. |
+| `mcast_hw.c` | Multicast and IGMPv2 (#887): joined to 239.255.0.1, the helper's datagram to it taken (UDP `D5 09`), not after `net_leave`; an mDNS responder (224.0.0.251, port 5353) answering A queries for `mega65.local` for 10 s while the helper runs `getent hosts mega65.local` (avahi; UDP `D5 0A`). `run_hw.sh src/test/hw/mcast_hw.c`. |
 | `tcp885_hw.c` | TCP's keep-alive, simultaneous open and out-of-order data (#885): `SO_KEEPALIVE` (times shortened to 6 s / 2 s) on a connection to the echo port, idle 20 s, probes and answers counted, the echo after; a simultaneous open with the helper's port 4572 (UDP `D5 07`: it connects at once while we hold off polling for 300 ms, then connect: the SYNs cross); 32000 bytes the helper sends to our listening port 4601 (UDP `D5 08`: the PC connects out, no firewall port needed), checked, segments that came ahead counted. `run_tcp885_hw.sh` does it all unattended (the helper started, the program built with the PC's address and sent with `etherload -5 -r`, the log followed to `--END--`); `--reorder IFACE` (sudo: from your own terminal) reorders the PC's segments with netem for the run. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
@@ -66,6 +67,9 @@ helper on a PC over Wi-Fi):
   network itself (the PC on Wi-Fi) now and then drops a run of 33 of a burst, also when the program polls all the
   while; 40 x 1000 bytes into the 16 KB ring: 15 kept, the rest counted in `rx_lost`. `net_hw.c` parts 1 and 2 with
   `-DUSE_IRQ`: all steps.
+- **Multicast, mDNS** (`mcast_hw.c` by `run_hw.sh`, 2026-12-04): the group's datagram taken after `net_join` (through
+  the access point and switch), not after `net_leave`; the PC's `getent hosts mega65.local` (avahi's multicast query)
+  answered: `192.168.1.89 mega65.local`.
 - **Keep-alive, simultaneous open, out of order** (`tcp885_hw.c` by `run_tcp885_hw.sh`, 2026-12-04): 3 probes in
   20 s idle, each answered by Linux, the echo after; Linux's SYN to us while we were in SYN_SENT (a simultaneous open
   on both sides), established, the echo; 32000 bytes received and checked (without netem: no segment ahead).
