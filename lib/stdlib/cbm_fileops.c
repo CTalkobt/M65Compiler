@@ -9,8 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
-extern fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
-extern int cbm_close(fd_t fd);
+extern __fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
+extern __fastcall__ int cbm_close(fd_t fd);
 __fastcall__ int cbm_drive_status(unsigned char device);
 extern char __cbm_dos_msg[];
 

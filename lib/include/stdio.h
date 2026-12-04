@@ -125,9 +125,9 @@ extern FILE *stderr;
 #define _IONBF      2                /* unbuffered */
 
 /* Stream file operations */
-FILE *fopen(const char *restrict filename, const char *restrict mode);
+__fastcall__ FILE *fopen(const char *restrict filename, const char *restrict mode);
 FILE *freopen(const char *restrict filename, const char *restrict mode, FILE *restrict stream);
-int fclose(FILE *stream);
+__fastcall__ int fclose(FILE *stream);
 int fflush(FILE *stream);
 
 /* Character I/O */
@@ -236,8 +236,8 @@ typedef signed int fd_t;             /* File descriptor (logical file number 3-1
 
 /* File handle operations */
 fd_t cbm_open(unsigned char device, const char *filename, unsigned char type);
-fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
-signed int cbm_close(fd_t fd);
+__fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
+__fastcall__ signed int cbm_close(fd_t fd);
 /* The drive's status number (its command channel 15): 0 OK, 1 files
  * scratched, >= 20 an error (62 file not found, 63 file exists, ...); -1 if
  * the channel can't be opened */

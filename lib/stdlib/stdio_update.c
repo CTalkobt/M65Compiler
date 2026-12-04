@@ -44,7 +44,7 @@ extern unsigned char cbm_k_clrchn(void);
 extern unsigned char cbm_k_chrin(void);
 extern void cbm_k_chrout(unsigned char c);
 int __cbm_dos_cmd(unsigned char device, const char *cmd, unsigned char *count);
-int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
+__fastcall__ int _kernal_open(const char *filename, unsigned char cbm_type, unsigned char flags);
 __fastcall__ int _flush_write_buffer(FILE *stream);
 
 #define DEV CBM_DEVICE_DISK
@@ -262,7 +262,7 @@ int __stdio_upd_enter(FILE *fp) {
 }
 
 /* "r+" writing before its reads reached the end: overwrites, so positioned */
-int __stdio_upd_overwrite(FILE *fp) {
+__fastcall__ int __stdio_upd_overwrite(FILE *fp) {
     unsigned long p = fp->position;
     if (__stdio_upd_enter(fp) < 0) return -1;
     fp->position = p;
@@ -316,7 +316,7 @@ int __stdio_upd_flush(FILE *fp) {
 
 /* fclose: everything to the disk, the channels closed; a file never made
  * (nothing written) made empty, as fopen's "w+" would */
-int __stdio_upd_close(FILE *fp) {
+__fastcall__ int __stdio_upd_close(FILE *fp) {
     int r = write_back(fp) < 0 ? EOF : 0;
     if (end_close(fp) < 0) r = EOF;
     if (!fp->upd_t0) {

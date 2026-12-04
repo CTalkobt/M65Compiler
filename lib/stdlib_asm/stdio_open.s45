@@ -1,0 +1,879 @@
+; stdio_open.s45 — fopen / fclose and the stream helpers (ZP convention,
+; __fastcall__)
+;
+; FILE *fopen(const char *name, const char *mode);
+;   A slot in __stdio_files (3-7: FOPEN_MAX), a FILE from the heap, the
+;   stream opened (__stdio_open_stream); NULL if any of it fails.
+; int fclose(FILE *stream);
+;   The stream finished (__stdio_close_stream), its slot freed, the FILE
+;   freed: 0, or EOF if what was buffered could not be written. stdin,
+;   stdout and stderr stay open (0).
+; int __stdio_open_stream(FILE *fp, const char *name, const char *mode);
+;   (fopen's, freopen's) fp cleared, then: the mode parsed (else EINVAL),
+;   the name kept (malloc'd), the file opened, a BUFSIZ buffer (else
+;   ENOMEM): 0, or -1 (what was allocated is left for __stdio_free_stream).
+;   '+' modes: "r+" and "a+" open the file for reading ("r+" fails
+;   without it, "a+" makes it with its first write), "w+" opens nothing
+;   yet (FILE.upd_chan, <stdio.h>).
+; int __stdio_close_stream(FILE *fp);
+;   What is buffered written, the file closed (a "w+" / "a+" file never
+;   written made, empty), a tmpfile scratched (__stdio_tmp_scratch), the
+;   name and buffer freed: 0, or EOF.
+; void __stdio_free_stream(FILE *fp);
+;   The buffer (if the stream's own: _IOMYBUF) and the name freed.
+; int _kernal_open(const char *name, unsigned char cbm_type, unsigned char flags);
+;   The file on drive 8 under the DOS's name for it (__cbm_dos_name:
+;   "0:NAME,S,R", "@0:NAME,S,W", "0:NAME,S,A"), on its own channel; the
+;   drive's status read (OPEN succeeds for a missing file): the logical
+;   file number, or -1 (an error, >= 20).
+; int _flush_write_buffer(FILE *stream);
+;   A writing stream's buffer written to its file: 0, or EOF (_IOERR set).
+;   A '+' stream's buffer holds what it read unless it is writing: 0.
+; int _fill_read_buffer(FILE *stream);
+;   The buffer filled from the file: 0, or EOF (_IOEOF at the end, _IOERR
+;   on an error; a positioned '+' stream reads its blocks: EOF).
+;
+; Each function keeps what it works on in BSS and points $08/$09
+; (scratch) at the FILE, set again after each call.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _fopen, _fclose
+.global ___stdio_open_stream, ___stdio_close_stream, ___stdio_free_stream
+.global __kernal_open, __flush_write_buffer, __fill_read_buffer
+.extern ___stdio_files, _stdin, _stdout, _stderr, _errno
+.extern _malloc, _free, _strlen, _strcpy
+.extern ___cbm_parse_mode, ___cbm_dos_name, _cbm_open_ext, _cbm_drive_status, _cbm_close
+.extern _cbm_read, _cbm_write
+.extern ___stdio_upd_seq, ___stdio_upd_close, ___stdio_tmp_scratch
+
+; FILE (<stdio.h>)
+F_HANDLE  = 0
+F_MODE    = 1
+F_FLAGS   = 2
+F_BUFFER  = 11
+F_BUFSIZE = 13
+F_BUFPOS  = 15
+F_BUFLEN  = 17
+F_BACKEND = 19
+F_NAME    = 22
+F_TYPE    = 24
+F_UPDCHAN = 26
+F_UPDTMP  = 27
+FILE_SIZE = 39
+
+_IOREAD   = $01
+_IOWRITE  = $02
+_IOAPPEND = $04
+_IOBINARY = $08
+_IOEOF    = $10
+_IOERR    = $20
+_IOMYBUF  = $40
+_IOTRUNC  = $80
+UPD_READ  = 1
+UPD_WRITE = 2
+UPD_END   = 3
+UPD_NEW   = 4
+BACKEND_UPDATE = 2
+BACKEND_KERNAL = 255
+BUFSIZ    = 256
+FOPEN_MAX = 8
+DEVICE    = 8
+ENOMEM    = 2
+EINVAL    = 3
+
+.segment "bss"
+so_fp:    .res 2            ; the FILE
+so_name:  .res 2
+so_mode:  .res 2
+so_flags: .res 1
+so_type:  .res 1
+so_h:     .res 1            ; the logical file number
+so_r:     .res 1            ; fclose's result: 0, or $FF
+so_slot:  .res 1
+ko_name:  .res 48           ; _kernal_open: the DOS's name
+ko_type:  .res 1
+ko_fd:    .res 1
+
+.segment "code"
+
+; ─── fopen ──────────────────────────────────────────────────────────────
+
+proc _fopen
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $08, $09, $14, $15, $16, $17
+    .zp_release $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta so_name
+    ora $11
+    beq @null
+    lda $11
+    sta so_name + 1
+    lda $12
+    sta so_mode
+    ora $13
+    beq @null
+    lda $13
+    sta so_mode + 1
+    ldx #3                  ; a free slot
+@slot:
+    txa
+    asl
+    tay
+    lda ___stdio_files,y
+    ora ___stdio_files + 1,y
+    beq @free
+    inx
+    cpx #FOPEN_MAX
+    bne @slot
+@null:
+    lda #0
+    tax
+    rts
+@free:
+    stx so_slot
+    lda #<FILE_SIZE
+    sta $10
+    lda #>FILE_SIZE
+    sta $11
+    jsr _malloc
+    sta so_fp
+    stx so_fp + 1
+    ora so_fp + 1
+    beq @null
+    jsr so_args             ; (fp, name, mode)
+    jsr ___stdio_open_stream
+    txa
+    bpl @opened
+    jsr so_arg
+    jsr ___stdio_free_stream
+    jsr so_arg
+    jsr _free
+    bra @null
+@opened:
+    lda so_slot
+    asl
+    tay
+    lda so_fp
+    sta ___stdio_files,y
+    ldx so_fp + 1
+    txa
+    sta ___stdio_files + 1,y
+    lda so_fp
+    rts
+endproc
+
+; ─── fclose ─────────────────────────────────────────────────────────────
+
+proc _fclose
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09, $12, $13, $14, $15, $16, $17
+    .zp_release $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta so_fp
+    ldx $11
+    stx so_fp + 1
+    ora $11
+    beq @eof
+    jsr so_std              ; stdin, stdout, stderr: 0
+    beq @zero
+    jsr ___stdio_close_stream
+    stx so_r
+    ldy #0                  ; its slot freed
+@slot:
+    lda ___stdio_files,y
+    cmp so_fp
+    bne @next
+    lda ___stdio_files + 1,y
+    cmp so_fp + 1
+    bne @next
+    lda #0
+    sta ___stdio_files,y
+    sta ___stdio_files + 1,y
+    bra @freed
+@next:
+    iny
+    iny
+    cpy #FOPEN_MAX * 2
+    bne @slot
+@freed:
+    jsr so_arg
+    jsr _free
+    lda so_r
+    tax
+    rts
+@zero:
+    lda #0
+    tax
+    rts
+@eof:
+    lda #$FF
+    tax
+    rts
+endproc
+
+; Z set if so_fp is stdin, stdout or stderr
+proc so_std
+    .func_flags zp_call
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+
+    lda so_fp
+    ldx so_fp + 1
+    cmp _stdin
+    bne @out
+    cpx _stdin + 1
+    beq @yes
+@out:
+    cmp _stdout
+    bne @err
+    cpx _stdout + 1
+    beq @yes
+@err:
+    cmp _stderr
+    bne @no
+    cpx _stderr + 1
+@no:
+@yes:
+    rts
+endproc
+
+; ─── __stdio_open_stream ────────────────────────────────────────────────
+
+proc ___stdio_open_stream
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $08, $09, $16, $17
+    .zp_release $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta so_fp
+    lda $11
+    sta so_fp + 1
+    lda $12
+    sta so_name
+    lda $13
+    sta so_name + 1
+    lda $14
+    sta so_mode
+    lda $15
+    sta so_mode + 1
+    jsr so_ptr              ; the FILE cleared
+    lda #0
+    ldy #FILE_SIZE - 1
+@clear:
+    sta ($08),y
+    dey
+    bpl @clear
+    lda so_mode             ; the mode
+    sta $10
+    lda so_mode + 1
+    sta $11
+    lda #<so_type
+    sta $12
+    lda #>so_type
+    sta $13
+    jsr ___cbm_parse_mode
+    sta so_flags
+    cmp #0
+    bne @mode
+    lda #EINVAL
+    bra @errno
+@mode:
+    jsr so_name10           ; the name kept: malloc(strlen + 1)
+    jsr _strlen
+    clc
+    adc #1
+    bcc @len
+    inx
+@len:
+    sta $10
+    stx $11
+    jsr _malloc
+    sta $12                 ; (kept for strcpy)
+    stx $13
+    ora $13
+    beq @nomem
+    jsr so_ptr
+    ldy #F_NAME
+    lda $12
+    sta ($08),y
+    iny
+    lda $13
+    sta ($08),y
+    lda $12
+    sta $10
+    lda $13
+    sta $11
+    lda so_name
+    sta $12
+    lda so_name + 1
+    sta $13
+    jsr _strcpy
+    jsr so_ptr
+    ldy #F_TYPE
+    lda so_type
+    sta ($08),y
+    ldy #F_MODE
+    lda so_flags
+    sta ($08),y
+    and #_IOREAD | _IOWRITE | _IOAPPEND | _IOBINARY
+    ldy #F_FLAGS
+    sta ($08),y
+    lda #0
+    sta so_h
+    lda so_flags            ; '+': reading first, or nothing yet
+    and #_IOREAD | _IOWRITE
+    cmp #_IOREAD | _IOWRITE
+    bne @single
+    ldy #F_UPDCHAN
+    lda #UPD_NEW
+    sta ($08),y
+    lda so_flags
+    bmi @handle             ; ("w+": _IOTRUNC)
+    lda #_IOREAD
+    jsr so_kopen
+    bmi @noread
+    ldy #F_UPDCHAN
+    lda #UPD_READ
+    sta ($08),y
+    bra @handle
+@noread:
+    lda so_flags
+    and #_IOAPPEND
+    beq @fail               ; "r+" of a missing file
+    lda #0
+    sta so_h
+    bra @handle
+@single:
+    lda so_flags
+    jsr so_kopen
+    bmi @fail
+@handle:
+    ldy #F_HANDLE
+    lda so_h
+    sta ($08),y
+    ldy #F_BACKEND
+    lda #BACKEND_KERNAL
+    sta ($08),y
+    lda #<BUFSIZ            ; the buffer
+    sta $10
+    lda #>BUFSIZ
+    sta $11
+    jsr _malloc
+    sta $12                 ; (so_ptr changes A)
+    stx $13
+    jsr so_ptr
+    ldy #F_BUFFER
+    lda $12
+    sta ($08),y
+    iny
+    lda $13
+    sta ($08),y
+    ora $12
+    beq @nobuf
+    ldy #F_BUFSIZE
+    lda #<BUFSIZ
+    sta ($08),y
+    iny
+    lda #>BUFSIZ
+    sta ($08),y
+    ldy #F_FLAGS
+    lda ($08),y
+    ora #_IOMYBUF
+    sta ($08),y
+    lda #0
+    tax
+    rts
+@nobuf:
+    ldy #F_UPDCHAN          ; (no buffer: the file closed again)
+    lda ($08),y
+    cmp #UPD_NEW
+    beq @nomem
+    lda so_h
+    sta $10
+    lda #0
+    sta $11
+    jsr _cbm_close
+@nomem:
+    lda #ENOMEM
+@errno:
+    sta _errno
+    lda #0
+    sta _errno + 1
+@fail:
+    lda #$FF
+    tax
+    rts
+endproc
+
+; _kernal_open(so_name, so_type, A): N set if it failed; else so_h = the
+; logical file number; $08/$09 set again
+proc so_kopen
+    .func_flags zp_call
+    .zp_clobbers $08, $09, $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    sta $14
+    lda #0
+    sta $15
+    jsr so_name10
+    lda so_type
+    sta $12
+    lda #0
+    sta $13
+    jsr __kernal_open
+    sta so_h
+    jsr so_ptr
+    txa
+    rts
+endproc
+
+; ─── __stdio_close_stream ───────────────────────────────────────────────
+
+proc ___stdio_close_stream
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09, $12, $13, $14, $15, $16, $17
+    .zp_release $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta so_fp
+    lda $11
+    sta so_fp + 1
+    lda #0
+    sta so_r
+    jsr so_ptr
+    ldy #F_BACKEND
+    lda ($08),y
+    cmp #BACKEND_UPDATE
+    bne @seq
+    jsr so_arg              ; positioned: its blocks
+    jsr ___stdio_upd_close
+    stx so_r
+    bra @done
+@seq:
+    ldy #F_UPDCHAN          ; "w+" / "a+" never written: made, empty
+    lda ($08),y
+    cmp #UPD_NEW
+    bne @flush
+    jsr so_arg
+    lda #UPD_WRITE
+    sta $12
+    lda #0
+    sta $13
+    jsr ___stdio_upd_seq
+    jsr so_fail
+@flush:
+    jsr so_ptr
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOWRITE
+    beq @close
+    jsr so_arg
+    jsr __flush_write_buffer
+    jsr so_fail
+@close:
+    jsr so_ptr
+    ldy #F_UPDCHAN
+    lda ($08),y
+    cmp #UPD_END
+    beq @done
+    cmp #UPD_NEW
+    beq @done
+    ldy #F_HANDLE
+    lda ($08),y
+    sta $10
+    lda #0
+    sta $11
+    jsr _cbm_close
+@done:
+    jsr so_ptr
+    ldy #F_UPDTMP           ; a tmpfile: scratched
+    lda ($08),y
+    beq @free
+    jsr so_arg
+    jsr ___stdio_tmp_scratch
+@free:
+    jsr so_arg
+    jsr ___stdio_free_stream
+    lda so_r
+    tax
+    rts
+endproc
+
+; X negative (a call failed): so_r = $FF
+proc so_fail
+    .func_flags zp_call
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    txa
+    bpl @ok
+    lda #$FF
+    sta so_r
+@ok:
+    rts
+endproc
+
+; ─── __stdio_free_stream ────────────────────────────────────────────────
+
+proc ___stdio_free_stream
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09, $12, $13
+    .zp_release $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $10
+    sta so_fp
+    lda $11
+    sta so_fp + 1
+    jsr so_ptr
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOMYBUF
+    beq @name
+    ldy #F_BUFFER
+    jsr so_freeat
+@name:
+    ldy #F_NAME
+    jmp so_freeat
+endproc
+
+; the pointer at offset Y of the FILE freed (if any) and cleared
+proc so_freeat
+    .func_flags zp_call
+    .zp_clobbers $08, $09, $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda ($08),y
+    sta $10
+    lda #0
+    sta ($08),y
+    iny
+    lda ($08),y
+    sta $11
+    lda #0
+    sta ($08),y
+    lda $10
+    ora $11
+    beq @none
+    jsr _free
+    jsr so_ptr
+@none:
+    rts
+endproc
+
+; ─── _kernal_open ───────────────────────────────────────────────────────
+
+proc __kernal_open
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $16, $17
+    .zp_release $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    lda $12
+    sta ko_type
+    sta $16                 ; __cbm_dos_name(ko_name, name, flags, type)
+    lda #0
+    sta $17
+    lda $10
+    sta $12
+    lda $11
+    sta $13
+    lda #<ko_name
+    sta $10
+    lda #>ko_name
+    sta $11
+    jsr ___cbm_dos_name
+    lda #DEVICE             ; cbm_open_ext(8, ko_name, type, $FF)
+    sta $10
+    lda #0
+    sta $11
+    lda #<ko_name
+    sta $12
+    lda #>ko_name
+    sta $13
+    lda ko_type
+    sta $14
+    lda #0
+    sta $15
+    lda #$FF
+    sta $16
+    lda #0
+    sta $17
+    jsr _cbm_open_ext
+    sta ko_fd
+    txa
+    bmi @fail
+    lda #DEVICE             ; an error on the command channel: >= 20
+    sta $10
+    lda #0
+    sta $11
+    jsr _cbm_drive_status
+    cpx #0
+    bne @ok                 ; (-1: no status; as before, the file is kept)
+    cmp #20
+    bcc @ok
+    lda ko_fd
+    sta $10
+    lda #0
+    sta $11
+    jsr _cbm_close
+@fail:
+    lda #$FF
+    tax
+    rts
+@ok:
+    lda ko_fd
+    ldx #0
+    rts
+endproc
+
+; ─── _flush_write_buffer, _fill_read_buffer ─────────────────────────────
+
+proc __flush_write_buffer
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09, $12, $13, $14, $15
+    .zp_release $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    jsr so_stream
+    beq @zero
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOWRITE
+    beq @zero
+    ldy #F_UPDCHAN          ; a '+' stream not writing: its buffer read
+    lda ($08),y
+    beq @plain
+    cmp #UPD_WRITE
+    bne @zero
+@plain:
+    ldy #F_BUFLEN
+    lda ($08),y
+    sta $14
+    iny
+    lda ($08),y
+    sta $15
+    ora $14
+    beq @zero
+    jsr so_rwargs           ; cbm_write(handle, buffer, buf_len)
+    jsr _cbm_write
+    jsr so_ptr
+    txa
+    bmi @error              ; (cbm_write: all of it, or -1)
+    ldy #F_BUFPOS
+    lda #0
+    sta ($08),y
+    iny
+    sta ($08),y
+    iny
+    sta ($08),y
+    iny
+    sta ($08),y
+@zero:
+    lda #0
+    tax
+    rts
+@error:
+    lda #_IOERR
+    jmp so_setflag
+endproc
+
+proc __fill_read_buffer
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09, $12, $13, $14, $15
+    .zp_release $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    jsr so_stream
+    beq @eof1
+    ldy #F_FLAGS
+    lda ($08),y
+    and #_IOREAD
+    beq @eof
+    ldy #F_BACKEND
+    lda ($08),y
+    cmp #BACKEND_UPDATE
+    beq @eof
+    ldy #F_BUFSIZE          ; cbm_read(handle, buffer, buf_size)
+    lda ($08),y
+    sta $14
+    iny
+    lda ($08),y
+    sta $15
+    jsr so_rwargs
+    jsr _cbm_read
+    sta $14
+    stx $15
+    jsr so_ptr
+    txa
+    bmi @error
+    ora $14
+    beq @eof
+    ldy #F_BUFPOS
+    lda #0
+    sta ($08),y
+    iny
+    sta ($08),y
+    iny
+    lda $14
+    sta ($08),y
+    iny
+    lda $15
+    sta ($08),y
+    lda #0
+    tax
+    rts
+@eof:
+    lda #_IOEOF
+    jmp so_setflag
+@error:
+    lda #_IOERR
+    jmp so_setflag
+@eof1:
+    lda #$FF
+    tax
+    rts
+endproc
+
+; the FILE's flags |= A; EOF
+proc so_setflag
+    .func_flags zp_call
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+
+    ldy #F_FLAGS
+    ora ($08),y
+    sta ($08),y
+    lda #$FF
+    tax
+    rts
+endproc
+
+; so_fp = the stream at $10/$11, $08/$09 = it; Z set if NULL
+proc so_stream
+    .func_flags zp_call
+    .zp_uses $10, $11
+    .zp_clobbers $08, $09
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    lda $10
+    sta so_fp
+    sta $08
+    lda $11
+    sta so_fp + 1
+    sta $09
+    ora $08
+    rts
+endproc
+
+; $10 = the handle, $12 = the buffer (cbm_read / cbm_write; $14 the length)
+proc so_rwargs
+    .func_flags zp_call
+    .zp_clobbers $10, $11, $12, $13
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+
+    ldy #F_HANDLE
+    lda ($08),y
+    sta $10
+    lda #0
+    sta $11
+    ldy #F_BUFFER
+    lda ($08),y
+    sta $12
+    iny
+    lda ($08),y
+    sta $13
+    rts
+endproc
+
+; ─── small helpers ──────────────────────────────────────────────────────
+
+; $08/$09 = so_fp
+proc so_ptr
+    .func_flags zp_call
+    .zp_clobbers $08, $09
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    lda so_fp
+    sta $08
+    lda so_fp + 1
+    sta $09
+    rts
+endproc
+
+; $10/$11 = so_fp
+proc so_arg
+    .func_flags zp_call
+    .zp_clobbers $10, $11
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    lda so_fp
+    sta $10
+    lda so_fp + 1
+    sta $11
+    rts
+endproc
+
+; $10/$11 = so_name
+proc so_name10
+    .func_flags zp_call
+    .zp_clobbers $10, $11
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    lda so_name
+    sta $10
+    lda so_name + 1
+    sta $11
+    rts
+endproc
+
+; $10 = so_fp, $12 = so_name, $14 = so_mode
+proc so_args
+    .func_flags zp_call
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .reg_clobbers A
+    .flag_clobbers N, Z
+
+    jsr so_arg
+    lda so_name
+    sta $12
+    lda so_name + 1
+    sta $13
+    lda so_mode
+    sta $14
+    lda so_mode + 1
+    sta $15
+    rts
+endproc

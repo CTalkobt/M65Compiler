@@ -16,7 +16,7 @@
 
 /* Forward declarations from stdio_cbm.c */
 extern fd_t cbm_open(unsigned char device, const char *filename, unsigned char type);
-extern int cbm_close(fd_t fd);
+extern __fastcall__ int cbm_close(fd_t fd);
 extern __fastcall__ int cbm_read(fd_t fd, void *buffer, unsigned int length);
 extern int cbm_status(fd_t fd);
 

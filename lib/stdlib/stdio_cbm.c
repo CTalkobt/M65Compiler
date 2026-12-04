@@ -121,7 +121,7 @@ fd_t cbm_open(unsigned char device, const char *filename, unsigned char type) {
  * cbm_open_ext - open with an explicit secondary address; $FF uses the
  * logical file number (3-14), which gives each open file its own channel
  */
-fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary) {
+__fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary) {
     (void)type;
     return open_lfn(device, filename, secondary);
 }
@@ -139,7 +139,7 @@ extern unsigned char __cbm_cmd_device;
  * cbm_close - Close a file
  */
 
-int cbm_close(fd_t fd) {
+__fastcall__ int cbm_close(fd_t fd) {
     if (fd < 3 || fd > 14) {
         return -1;
     }
