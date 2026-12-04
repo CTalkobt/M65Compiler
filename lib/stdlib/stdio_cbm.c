@@ -65,14 +65,21 @@ extern unsigned char cbm_k_close(unsigned char fd);
 static unsigned char lfn_used[15];
 unsigned char __lfn_eof[15];
 /* For cbm_tell / cbm_seek: bytes read or written, whether the file was
- * written, and what reopens it (device, secondary address, name; a name
- * that does not fit can't be reopened) */
-#define LFN_NAME_MAX 24
+ * written; what reopens it is cbm_seek.c's (__lfn_keep) */
 unsigned long __lfn_pos[15];               /* (and these: lib/stdlib_asm/cbm_rw.s45) */
 unsigned char __lfn_wrote[15];
-static unsigned char lfn_dev[15];
-static unsigned char lfn_sa[15];
-static char lfn_name[15][LFN_NAME_MAX];
+unsigned char __lfn_used_get(unsigned char fd) { return lfn_used[fd]; }
+void __lfn_used_clear(unsigned char fd) { lfn_used[fd] = 0; }
+
+/* what reopens file fd (cbm_seek.c's, linked with cbm_seek: device,
+ * secondary address, name); none kept without cbm_seek */
+#pragma weak
+void __lfn_keep(unsigned char fd, const char *filename, unsigned char device, unsigned char sa) {
+    (void)fd;
+    (void)filename;
+    (void)device;
+    (void)sa;
+}
 
 static int alloc_lfn(void) {
     unsigned char i;
@@ -92,10 +99,7 @@ static fd_t open_lfn(unsigned char device, const char *filename, unsigned char s
     fd = alloc_lfn();
     if (fd < 0) return -1;
     if (sa == 0xFF) sa = (unsigned char)fd;
-    lfn_dev[fd] = device;
-    lfn_sa[fd] = sa;
-    if (strlen(filename) < LFN_NAME_MAX) strcpy(lfn_name[fd], filename);
-    else lfn_name[fd][0] = 0;
+    __lfn_keep((unsigned char)fd, filename, device, sa);
     cbm_k_setnam(filename);
     cbm_k_setlfs((unsigned char)fd, device, sa);
     if (cbm_k_open() != 0) {
@@ -187,38 +191,7 @@ __fastcall__ int __cbm_read_stdin(void *buffer, unsigned int length) {
  * FILE POSITIONING
  * ============================================================================ */
 
-/**
- * cbm_seek - Move a file opened for reading to byte position
- *
- * Forward by reading, backward by reopening the file (same device,
- * secondary address and name) and reading from the start. A file that was
- * written can only stay where it is. Returns 0, or -1 when the position
- * can't be reached (past the end: the file is then at its end).
- */
-int cbm_seek(fd_t fd, unsigned long position) {
-    unsigned char c;
-    if (fd < 3 || fd > 14 || !lfn_used[fd]) {
-        return -1;
-    }
-    if (position == __lfn_pos[fd]) return 0;
-    if (__lfn_wrote[fd]) return -1;
-    if (position < __lfn_pos[fd]) {
-        if (!lfn_name[fd][0]) return -1;
-        cbm_k_close((unsigned char)fd);
-        cbm_k_setnam(lfn_name[fd]);
-        cbm_k_setlfs((unsigned char)fd, lfn_dev[fd], lfn_sa[fd]);
-        if (cbm_k_open() != 0) {
-            lfn_used[fd] = 0;
-            return -1;
-        }
-        __lfn_pos[fd] = 0;
-        __lfn_eof[fd] = 0;
-    }
-    while (__lfn_pos[fd] < position) {
-        if (cbm_read(fd, &c, 1) != 1) return -1;
-    }
-    return 0;
-}
+/* cbm_seek: cbm_seek.c */
 
 /**
  * cbm_tell - The number of bytes read from or written to the file
