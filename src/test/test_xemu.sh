@@ -3380,6 +3380,14 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_ssh_xemu.c $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_${sshname}_xemu.prg" "$sshflags" -- "test_ssh_$sshname" "build/test/test_ssh_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: the same with <ssh.h>'s SSH_LOW_RAM: the work areas at $0400-$14F6
+# instead of the BSS (filled with $FF first, put back after)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c -DLOW ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c -DLOW $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_low_${sshname}_xemu.prg" "-DLOW $sshflags" -- "test_ssh_low_$sshname" "build/test/test_ssh_low_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do

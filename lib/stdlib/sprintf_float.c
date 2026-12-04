@@ -6,6 +6,9 @@
 
 #include <stdarg.h>
 
+/* __vformat's float conversions (stdlib_asm/vformat_float.s45) */
+__asm__(".extern ___vf_float_linked");
+
 __fastcall__ int __pf_format(char *buf, float val, int conv, int prec, int alt);   /* stdlib_asm/pf_format.s45 */
 
 /* Referenced by cc45 when sprintf is called with a float argument, so this

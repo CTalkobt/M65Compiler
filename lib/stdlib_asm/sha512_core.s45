@@ -18,6 +18,7 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
+.extern ___s5_ram
 .global _sha512_init, _sha512_update, _sha512_final, _sha512
 .extern _memcpy
 
@@ -38,6 +39,69 @@ T2 = 200
 SS = 208
 UU = 216
 KK = 224
+
+; the work area: S5_SIZE bytes from ___s5_ram (sha512_core_ram.s45 in the BSS by default, or where
+; the program puts them: <ssh.h> SSH_LOW_RAM). Nothing in them is kept
+; from one call to the next.
+__o_R = 0
+__o_CNT = __o_R + 232
+__o_CNT2 = __o_CNT + 1
+__o_DST = __o_CNT2 + 1
+__o_DST7 = __o_DST + 1
+__o_SRC = __o_DST7 + 1
+__o_BOFF = __o_SRC + 1
+__o_NB = __o_BOFF + 1
+__o_SHF = __o_NB + 1
+__o_TT = __o_SHF + 1
+__o_OT = __o_TT + 1
+__o_O2 = __o_OT + 1
+__o_O7 = __o_O2 + 1
+__o_O15 = __o_O7 + 1
+__o_SC = __o_O15 + 1
+__o_SD = __o_SC + 2
+__o_SL = __o_SD + 2
+__o_SK = __o_SL + 2
+__o_SO = __o_SK + 1
+__o_CTX1 = __o_SO + 2
+S5_SIZE = __o_CTX1 + 197
+.assert S5_SIZE == 451, "sha512_core_ram.s45 and <ssh.h> SSH_LOW_RAM have 451 bytes for it"
+; the register file
+#define R ___s5_ram+__o_R
+; a loop's count,
+#define CNT ___s5_ram+__o_CNT
+;   the bits left,
+#define CNT2 ___s5_ram+__o_CNT2
+; __s5_rotr's destination,
+#define DST ___s5_ram+__o_DST
+;   its last byte,
+#define DST7 ___s5_ram+__o_DST7
+;   source,
+#define SRC ___s5_ram+__o_SRC
+;   byte rotation,
+#define BOFF ___s5_ram+__o_BOFF
+;   count,
+#define NB ___s5_ram+__o_NB
+;   1: a shift
+#define SHF ___s5_ram+__o_SHF
+; the round t
+#define TT ___s5_ram+__o_TT
+; W[t]'s slot, W[t-2]'s, W[t-7]'s, W[t-15]'s
+#define OT ___s5_ram+__o_OT
+#define O2 ___s5_ram+__o_O2
+#define O7 ___s5_ram+__o_O7
+#define O15 ___s5_ram+__o_O15
+; the API's context,
+#define SC ___s5_ram+__o_SC
+;   data,
+#define SD ___s5_ram+__o_SD
+;   length left,
+#define SL ___s5_ram+__o_SL
+;   a piece
+#define SK ___s5_ram+__o_SK
+; sha512_final's out
+#define SO ___s5_ram+__o_SO
+; sha512's own context
+#define CTX1 ___s5_ram+__o_CTX1
 
 .segment "data"
 KT:
@@ -87,28 +151,6 @@ IV:
     .dword $FE94F82B, $3C6EF372, $5F1D36F1, $A54FF53A
     .dword $ADE682D1, $510E527F, $2B3E6C1F, $9B05688C
     .dword $FB41BD6B, $1F83D9AB, $137E2179, $5BE0CD19
-
-.segment "bss"
-R:          .res 232        ; the register file
-CNT:        .res 1          ; a loop's count,
-CNT2:       .res 1          ;   the bits left,
-DST:        .res 1          ; __s5_rotr's destination,
-DST7:       .res 1          ;   its last byte,
-SRC:        .res 1          ;   source,
-BOFF:       .res 1          ;   byte rotation,
-NB:         .res 1          ;   count,
-SHF:        .res 1          ;   1: a shift
-TT:         .res 1          ; the round t
-OT:         .res 1          ; W[t]'s slot, W[t-2]'s, W[t-7]'s, W[t-15]'s
-O2:         .res 1
-O7:         .res 1
-O15:        .res 1
-SC:         .res 2          ; the API's context,
-SD:         .res 2          ;   data,
-SL:         .res 2          ;   length left,
-SK:         .res 1          ;   a piece
-SO:         .res 2          ; sha512_final's out
-CTX1:       .res 197        ; sha512's own context
 
 .segment "code"
 

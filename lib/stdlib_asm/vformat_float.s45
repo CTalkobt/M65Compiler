@@ -1,0 +1,116 @@
+; vformat_float.s45 — __vformat's %f %e %g (%F %E %G): the float hook
+;
+; ___vf_float: the float argument (___vf_val, its 5th byte in A) formatted
+; through the stream's ffmt (lib/stdlib_asm/pf_format.s45's __pf_format)
+; into ___vf_buf: ___vf_len its length, a leading '-' (else '+' or ' ' for
+; those flags) the prefix. C clear; C set (nothing to print) when the call
+; passed no ffmt. __vformat.s45 has a weak one that prints nothing, used
+; when no float printf is linked: the members that pass __pf_format
+; (printf_float.c, sprintf_float.c) link this one (___vf_float_linked).
+
+; ln45's call graph: the call through ffmt
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+.weak cc45.icall.___vf_float
+cc45.icall.___vf_float = 1
+
+.global ___vf_float, ___vf_float_linked
+.extern ___vf_val, ___vf_ffmt, ___vf_conv, ___vf_prec, ___vf_flags, ___vf_buf
+.extern ___vf_len, ___vf_s, ___vf_pfx, ___vf_pfxlen, ___vf_minus, ___vf_plus
+.extern ___vf_space
+
+F_PLUS  = 2
+F_SPACE = 4
+F_ALT   = 8
+
+
+
+.segment "code"
+___vf_float_linked:
+
+proc ___vf_float
+    .func_flags zp_call
+    .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    tay
+    lda ___vf_ffmt
+    ora ___vf_ffmt+1
+    bne @ffmt
+    sec                     ; (no ffmt: nothing)
+    rts
+@ffmt:
+    sty $16                 ; ffmt(buf, val, conv, prec, alt)
+    ldx #3
+@fval:
+    lda ___vf_val,x
+    sta $12,x
+    dex
+    bpl @fval
+    lda #<___vf_buf
+    sta $10
+    lda #>___vf_buf
+    sta $11
+    lda ___vf_conv
+    sta $17
+    lda #0
+    sta $18
+    lda ___vf_prec
+    sta $19
+    lda ___vf_prec+1
+    sta $1A
+    lda ___vf_flags
+    and #F_ALT
+    beq @falt
+    lda #1
+@falt:
+    sta $1B
+    lda #0
+    sta $1C
+    lda ___vf_ffmt
+    sta @ffmtcall+1
+    lda ___vf_ffmt+1
+    sta @ffmtcall+2
+@ffmtcall:
+    jsr $0000               ; (patched: ffmt)
+    sta ___vf_len
+    stx ___vf_len+1
+    lda ___vf_buf           ; a leading - becomes the prefix
+    cmp #'-'
+    bne @fplus
+    inc ___vf_s
+    bne @fs1
+    inc ___vf_s+1
+@fs1:
+    lda ___vf_len
+    bne @fdec
+    dec ___vf_len+1
+@fdec:
+    dec ___vf_len
+    ldx #<___vf_minus
+    ldy #>___vf_minus
+    bra @fpfx
+@fplus:
+    lda ___vf_flags
+    and #F_PLUS
+    beq @fspace
+    ldx #<___vf_plus
+    ldy #>___vf_plus
+    bra @fpfx
+@fspace:
+    lda ___vf_flags
+    and #F_SPACE
+    beq @done
+    ldx #<___vf_space
+    ldy #>___vf_space
+@fpfx:
+    stx ___vf_pfx
+    sty ___vf_pfx+1
+    lda #1
+    sta ___vf_pfxlen
+@done:
+    clc
+    rts
+endproc

@@ -19,12 +19,13 @@
 cc45.icallinfo = 1
 
 .global _ed25519_verify
-.extern ___fe_run, ___x_k, _sha512_init, _sha512_update, _sha512_final
+.extern ___fe_run, ___fe_ram, ___ed_ram, _sha512_init, _sha512_update, _sha512_final
 
 ; P (the sum), Q (what is added), -A (each X, Y, Z, T: a block of 128) and
 ; five of the formulas' temporaries (TA-TE) are in x25519's ladder variables
 ; (fe25519.s45's ___x_k on: 544 bytes, used only while x25519 runs; Ed25519
 ; uses ___fe_run alone)
+#define ___x_k ___fe_ram+192
 #define PX ___x_k
 #define PY ___x_k+32
 #define PZ ___x_k+64
@@ -52,6 +53,68 @@ OP_ADD = 1
 OP_SUB = 2
 OP_SQN = 4
 OP_END = $FF
+
+; the work area: ED_SIZE bytes from ___ed_ram (ed25519_ram.s45 in the BSS by default, or where
+; the program puts them: <ssh.h> SSH_LOW_RAM). Nothing in them is kept
+; from one call to the next.
+__o_BAX = 0
+__o_TF = __o_BAX + 128
+__o_TG = __o_TF + 32
+__o_TH = __o_TG + 32
+__o_Z0 = __o_TH + 32
+__o_V_C0 = __o_Z0 + 32
+__o_V_C1 = __o_V_C0 + 32
+__o_V_C2 = __o_V_C1 + 32
+__o_V_C3 = __o_V_C2 + 32
+__o_HH = __o_V_C3 + 32
+__o_KS = __o_HH + 64
+__o_SS = __o_KS + 32
+__o_WK = __o_SS + 32
+__o_SG = __o_WK + 32
+__o_MS = __o_SG + 2
+__o_ML = __o_MS + 2
+__o_PB = __o_ML + 2
+__o_SIGN = __o_PB + 2
+__o_BITN = __o_SIGN + 1
+__o_CNT = __o_BITN + 1
+__o_CTX = __o_CNT + 1
+ED_SIZE = __o_CTX + 197
+.assert ED_SIZE == 752, "ed25519_ram.s45 and <ssh.h> SSH_LOW_RAM have 752 bytes for it"
+; B - A
+#define BAX ___ed_ram+__o_BAX
+; the formulas' temporaries (TA-TE below)
+#define TF ___ed_ram+__o_TF
+#define TG ___ed_ram+__o_TG
+#define TH ___ed_ram+__o_TH
+; the chain's z and its temporaries
+#define Z0 ___ed_ram+__o_Z0
+#define V_C0 ___ed_ram+__o_V_C0
+#define V_C1 ___ed_ram+__o_V_C1
+#define V_C2 ___ed_ram+__o_V_C2
+#define V_C3 ___ed_ram+__o_V_C3
+; SHA-512(R || A || M)
+#define HH ___ed_ram+__o_HH
+; h mod L
+#define KS ___ed_ram+__o_KS
+; S
+#define SS ___ed_ram+__o_SS
+; mod L's subtraction
+#define WK ___ed_ram+__o_WK
+; the arguments: sig,
+#define SG ___ed_ram+__o_SG
+;   msg,
+#define MS ___ed_ram+__o_MS
+;   len,
+#define ML ___ed_ram+__o_ML
+;   pub
+#define PB ___ed_ram+__o_PB
+; x's sign bit from pub
+#define SIGN ___ed_ram+__o_SIGN
+; the bit now (252 .. 0)
+#define BITN ___ed_ram+__o_BITN
+#define CNT ___ed_ram+__o_CNT
+; the hash's sha512_ctx
+#define CTX ___ed_ram+__o_CTX
 
 .segment "data"
 D2:
@@ -159,76 +222,76 @@ PADD:
     .word PZ, TF, TG
     .byte OP_END
 
-; z^(2^250 - 1) in C2 and z^11 in C0, from z in Z0 (ref10's chain)
+; z^(2^250 - 1) in V_C2 and z^11 in V_C0, from z in Z0 (ref10's chain)
 CHAIN:
     .byte OP_MUL
-    .word C0, Z0, Z0        ; z^2
+    .word V_C0, Z0, Z0      ; z^2
     .byte OP_MUL
-    .word C1, C0, C0        ; z^4
+    .word V_C1, V_C0, V_C0  ; z^4
     .byte OP_MUL
-    .word C1, C1, C1        ; z^8
+    .word V_C1, V_C1, V_C1  ; z^8
     .byte OP_MUL
-    .word C1, C1, Z0        ; z^9
+    .word V_C1, V_C1, Z0    ; z^9
     .byte OP_MUL
-    .word C0, C1, C0        ; z^11
+    .word V_C0, V_C1, V_C0  ; z^11
     .byte OP_MUL
-    .word C2, C0, C0        ; z^22
+    .word V_C2, V_C0, V_C0  ; z^22
     .byte OP_MUL
-    .word C1, C2, C1        ; z^(2^5 - 1)
+    .word V_C1, V_C2, V_C1  ; z^(2^5 - 1)
     .byte OP_ADD
-    .word C2, C1, EZERO
+    .word V_C2, V_C1, EZERO
     .byte OP_SQN
-    .word C2, C2, 5
+    .word V_C2, V_C2, 5
     .byte OP_MUL
-    .word C1, C2, C1        ; z^(2^10 - 1)
+    .word V_C1, V_C2, V_C1  ; z^(2^10 - 1)
     .byte OP_ADD
-    .word C2, C1, EZERO
+    .word V_C2, V_C1, EZERO
     .byte OP_SQN
-    .word C2, C2, 10
+    .word V_C2, V_C2, 10
     .byte OP_MUL
-    .word C2, C2, C1        ; z^(2^20 - 1)
+    .word V_C2, V_C2, V_C1  ; z^(2^20 - 1)
     .byte OP_ADD
-    .word C3, C2, EZERO
+    .word V_C3, V_C2, EZERO
     .byte OP_SQN
-    .word C3, C3, 20
+    .word V_C3, V_C3, 20
     .byte OP_MUL
-    .word C2, C3, C2        ; z^(2^40 - 1)
+    .word V_C2, V_C3, V_C2  ; z^(2^40 - 1)
     .byte OP_SQN
-    .word C2, C2, 10
+    .word V_C2, V_C2, 10
     .byte OP_MUL
-    .word C1, C2, C1        ; z^(2^50 - 1)
+    .word V_C1, V_C2, V_C1  ; z^(2^50 - 1)
     .byte OP_ADD
-    .word C2, C1, EZERO
+    .word V_C2, V_C1, EZERO
     .byte OP_SQN
-    .word C2, C2, 50
+    .word V_C2, V_C2, 50
     .byte OP_MUL
-    .word C2, C2, C1        ; z^(2^100 - 1)
+    .word V_C2, V_C2, V_C1  ; z^(2^100 - 1)
     .byte OP_ADD
-    .word C3, C2, EZERO
+    .word V_C3, V_C2, EZERO
     .byte OP_SQN
-    .word C3, C3, 100
+    .word V_C3, V_C3, 100
     .byte OP_MUL
-    .word C2, C3, C2        ; z^(2^200 - 1)
+    .word V_C2, V_C3, V_C2  ; z^(2^200 - 1)
     .byte OP_SQN
-    .word C2, C2, 50
+    .word V_C2, V_C2, 50
     .byte OP_MUL
-    .word C2, C2, C1        ; z^(2^250 - 1)
+    .word V_C2, V_C2, V_C1  ; z^(2^250 - 1)
     .byte OP_END
 
-; C2 = z^(2^255 - 21) = 1 / z
+; V_C2 = z^(2^255 - 21) = 1 / z
 INVT:
     .byte OP_SQN
-    .word C2, C2, 5
+    .word V_C2, V_C2, 5
     .byte OP_MUL
-    .word C2, C2, C0
+    .word V_C2, V_C2, V_C0
     .byte OP_END
 
-; C2 = z^(2^252 - 3) = z^((p - 5) / 8)
+; V_C2 = z^(2^252 - 3) = z^((p - 5) / 8)
 POWT:
     .byte OP_SQN
-    .word C2, C2, 2
+    .word V_C2, V_C2, 2
     .byte OP_MUL
-    .word C2, C2, Z0
+    .word V_C2, V_C2, Z0
     .byte OP_END
 
 ; A decoded, y in NAY: u = y^2 - 1 (TB), v = d y^2 + 1 (TC), Z0 = u v^7 and
@@ -256,10 +319,10 @@ DEC1:
     .word TF, TB, TD        ; u v^3
     .byte OP_END
 
-; x = TF C2; TG = v x^2, TH = v x^2 + u
+; x = TF V_C2; TG = v x^2, TH = v x^2 + u
 DEC2:
     .byte OP_MUL
-    .word NAX, TF, C2
+    .word NAX, TF, V_C2
     .byte OP_MUL
     .word TG, NAX, NAX
     .byte OP_MUL
@@ -288,36 +351,13 @@ FINA:
     .word NAT, NAX, NAY
     .byte OP_END
 
-; x = X / Z (TA), y = Y / Z (TB) with C2 = 1 / Z
+; x = X / Z (TA), y = Y / Z (TB) with V_C2 = 1 / Z
 ENC:
     .byte OP_MUL
-    .word TA, PX, C2
+    .word TA, PX, V_C2
     .byte OP_MUL
-    .word TB, PY, C2
+    .word TB, PY, V_C2
     .byte OP_END
-
-.segment "bss"
-BAX:        .res 128        ; B - A
-TF:         .res 32         ; the formulas' temporaries (TA-TE below)
-TG:         .res 32
-TH:         .res 32
-Z0:         .res 32         ; the chain's z and its temporaries
-C0:         .res 32
-C1:         .res 32
-C2:         .res 32
-C3:         .res 32
-HH:         .res 64         ; SHA-512(R || A || M)
-KS:         .res 32         ; h mod L
-SS:         .res 32         ; S
-WK:         .res 32         ; mod L's subtraction
-SG:         .res 2          ; the arguments: sig,
-MS:         .res 2          ;   msg,
-ML:         .res 2          ;   len,
-PB:         .res 2          ;   pub
-SIGN:       .res 1          ; x's sign bit from pub
-BITN:       .res 1          ; the bit now (252 .. 0)
-CNT:        .res 1
-CTX:        .res 197        ; the hash's sha512_ctx
 
 .segment "code"
 

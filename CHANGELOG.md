@@ -14,6 +14,31 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `test_net_select_xemu.c` (both conventions); `src/test/hw/select_hw.c` on a MEGA65 with the new
   `src/test/hw/run_hw.sh` (any `net_log` test program: built, the helper started, sent with etherload, logged).
 
+### Library: an SSH session and its terminal in one program (`SSH_LOW_RAM`, `vt_screen`)
+
+- **`SSH_LOW_RAM;`** (`<ssh.h>`, at file scope like `NET_FRAME_SIZE`): the SSH client's work areas go below the
+  program instead of in its BSS, 3.7 KB: the client's (1201 bytes) at `$0400`, X25519's (867) at `$08C0`,
+  Ed25519's (752) at `$0C40`, SHA-512's (451) at `$1170`, SHA-256's (439) at `$1340`; the base page at `$1C00`.
+  These are BASIC 65's run-time stack, the text screen and BASIC's variables, so such a program moves the screen,
+  does not print through the KERNAL and does not return to BASIC. Without the macro nothing changes: each module's
+  area is a BSS member of its own (`fe25519_ram.s45`, `ed25519_ram.s45`, `sha512_core_ram.s45`, `sha_core_ram.s45`,
+  `ssh_core_ram.s45`), and the modules address it from one base symbol (an `.assert` in each keeps its size and
+  the macro's layout in step).
+- **`vt_screen(addr)`** (`<vt100.h>`): the screen the VIC-IV shows at a 28-bit address, for example 2 KB
+  `far_malloc`'d in bank 5, so that `$0800` is free.
+- **`src/test/hw/sshterm_hw.c`:** SSH, `NET_FRAME_SIZE(590)`, the terminal and the 8-bit stack in one program in
+  bank 0 (it ends at `$BF99`), checked on a MEGA65 against OpenSSH: `stty size` before and after `ssh_window`,
+  `ls --color` scrolling, vi's screen; `-DINTERACTIVE` makes it a terminal for the keyboard.
+- **`test_ssh_xemu.c -DLOW`:** the client's whole test with the areas low (filled with `$FF` first), both calling
+  conventions.
+
+### Library: `printf`: floats, `%n` and `#` linked only when used (186 bytes less)
+
+- **Split out of `__vformat`:** the float conversions (`stdlib_asm/vformat_float.s45`), `%n` (`vformat_n.s45`) and the `#` flag's integer prefixes (`vformat_alt.s45`). Each is now a hook with a weak stub, like the digit hooks.
+- **How they're linked:** the float printf and sprintf link the float part. cc45's format-string scan links `%n` and `#` when a literal format uses them, and both for a format that isn't a literal.
+- **Size:** a `printf` program without them is 186 bytes smaller (2501 → 2315 bytes).
+- **Tutorials:** `doc/guide`'s program sizes and the heap example's addresses updated.
+
 ### <net.h>: TCP out-of-order data, keep-alive, simultaneous open, TIME_WAIT 30 s (#885)
 
 - **`NET_TCP_FULL;`** (opt-in, `stdlib_asm/net_tcp_full.s45`, about 530 bytes; left out by default so programs tight

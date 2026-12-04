@@ -21,7 +21,76 @@
 cc45.icallinfo = 1
 
 .global ___sha_block, _sha256_init, _sha256_update, _sha256_final, _sha256
-.extern _memcpy
+.extern _memcpy, ___s2_ram
+
+; the work area: S2_SIZE bytes from ___s2_ram (sha_core_ram.s45 in the BSS by default,
+; or where the program puts it: <ssh.h> SSH_LOW_RAM)
+__o_SC = 0
+__o_SD = __o_SC + 2
+__o_SL = __o_SD + 2
+__o_SK = __o_SL + 2
+__o_SO = __o_SK + 1
+__o_CTX1 = __o_SO + 2
+__o_HA = __o_CTX1 + 101
+__o_HB = __o_HA + 4
+__o_HC = __o_HB + 4
+__o_HD = __o_HC + 4
+__o_HE = __o_HD + 4
+__o_HF = __o_HE + 4
+__o_HG = __o_HF + 4
+__o_HH = __o_HG + 4
+__o_W = __o_HH + 4
+__o_WT = __o_W + 256
+__o_KK = __o_WT + 4
+__o_T1 = __o_KK + 4
+__o_T2 = __o_T1 + 4
+__o_S = __o_T2 + 4
+__o_U = __o_S + 4
+__o_X2 = __o_U + 4
+__o_X7 = __o_X2 + 4
+__o_X15 = __o_X7 + 4
+__o_X16 = __o_X15 + 4
+__o_TOFF = __o_X16 + 4
+S2_SIZE = __o_TOFF + 1
+.assert S2_SIZE == 439, "sha_core_ram.s45 and <ssh.h> SSH_LOW_RAM have 439 bytes for it"
+; the API's context,
+#define SC ___s2_ram+__o_SC
+;   data,
+#define SD ___s2_ram+__o_SD
+;   length left,
+#define SL ___s2_ram+__o_SL
+;   a piece
+#define SK ___s2_ram+__o_SK
+; sha256_final's out
+#define SO ___s2_ram+__o_SO
+; sha256's own context
+#define CTX1 ___s2_ram+__o_CTX1
+; the working variables a..h
+#define HA ___s2_ram+__o_HA
+#define HB ___s2_ram+__o_HB
+#define HC ___s2_ram+__o_HC
+#define HD ___s2_ram+__o_HD
+#define HE ___s2_ram+__o_HE
+#define HF ___s2_ram+__o_HF
+#define HG ___s2_ram+__o_HG
+#define HH ___s2_ram+__o_HH
+; the message schedule
+#define W ___s2_ram+__o_W
+; W[t]
+#define WT ___s2_ram+__o_WT
+; K[t]
+#define KK ___s2_ram+__o_KK
+#define T1 ___s2_ram+__o_T1
+#define T2 ___s2_ram+__o_T2
+#define S ___s2_ram+__o_S
+#define U ___s2_ram+__o_U
+; the schedule's W[t-2], W[t-7], W[t-15], W[t-16]
+#define X2 ___s2_ram+__o_X2
+#define X7 ___s2_ram+__o_X7
+#define X15 ___s2_ram+__o_X15
+#define X16 ___s2_ram+__o_X16
+; 4 t
+#define TOFF ___s2_ram+__o_TOFF
 
 .segment "data"
 KT:
@@ -45,34 +114,6 @@ KT:
 IV:
     .dword $6A09E667, $BB67AE85, $3C6EF372, $A54FF53A
     .dword $510E527F, $9B05688C, $1F83D9AB, $5BE0CD19
-
-.segment "bss"
-SC:         .res 2          ; the API's context,
-SD:         .res 2          ;   data,
-SL:         .res 2          ;   length left,
-SK:         .res 1          ;   a piece
-SO:         .res 2          ; sha256_final's out
-CTX1:       .res 101        ; sha256's own context
-HA:         .res 4          ; the working variables a..h
-HB:         .res 4
-HC:         .res 4
-HD:         .res 4
-HE:         .res 4
-HF:         .res 4
-HG:         .res 4
-HH:         .res 4
-W:          .res 256        ; the message schedule
-WT:         .res 4          ; W[t]
-KK:         .res 4          ; K[t]
-T1:         .res 4
-T2:         .res 4
-S:          .res 4
-U:          .res 4
-X2:         .res 4          ; the schedule's W[t-2], W[t-7], W[t-15], W[t-16]
-X7:         .res 4
-X15:        .res 4
-X16:        .res 4
-TOFF:       .res 1          ; 4 t
 
 .segment "code"
 
