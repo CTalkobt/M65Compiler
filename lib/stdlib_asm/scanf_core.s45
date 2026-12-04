@@ -27,6 +27,8 @@
 cc45.icallinfo = 1
 
 .global ___vscanf_core
+; (the helpers, also the hooks': scanf_set.s45, scanf_prefix.s45, ...)
+.global ___sc_arg, ___sc_destarg, ___sc_digit, ___sc_finc, ___sc_fy, ___sc_isspace, ___sc_n_lt_width, ___sc_next, ___sc_ninc, ___sc_peek, ___sc_put, ___sc_setbit, ___sc_skipws, ___sc_store_int, ___sc_wdec, ___sc_wz
 .extern ___scan_getc, ___scan_ungetc, ___scan_float
 
 SC_NONE_LO = $FE            ; la: -2 (not read yet), -1 EOF
@@ -94,36 +96,36 @@ proc ___vscanf_core
 
 @loop:
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     bne @fchar
     jmp @done
 @fchar:
-    jsr @isspace
+    jsr ___sc_isspace
     bcc @notspace
-    jsr @skipws             ; white space in the format: any amount in the input
-    jsr @finc
+    jsr ___sc_skipws             ; white space in the format: any amount in the input
+    jsr ___sc_finc
     bra @loop
 @notspace:
     cmp #$25                ; '%'
     bne @literal
     ldy #1
-    jsr @fy
+    jsr ___sc_fy
     cmp #$25
     bne @conv
-    jsr @finc               ; "%%": white space, then a '%'
-    jsr @skipws
+    jsr ___sc_finc               ; "%%": white space, then a '%'
+    jsr ___sc_skipws
 @literal:
-    jsr @peek
+    jsr ___sc_peek
     bcs @eof
     sta sc_t
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     cmp sc_t
     beq @litok
     jmp @done               ; a mismatch
 @litok:
-    jsr @next
-    jsr @finc
+    jsr ___sc_next
+    jsr ___sc_finc
     bra @loop
 @eof:
     lda #1
@@ -131,7 +133,7 @@ proc ___vscanf_core
     jmp @done
 
 @conv:
-    jsr @finc
+    jsr ___sc_finc
     lda #0
     sta sc_suppress
     sta sc_width
@@ -139,14 +141,14 @@ proc ___vscanf_core
     lda #2
     sta sc_size
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     cmp #$2A                ; '*'
     bne @wdig
     inc sc_suppress
-    jsr @finc
+    jsr ___sc_finc
 @wdig:
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     sec
     sbc #$30
     cmp #10
@@ -180,17 +182,17 @@ proc ___vscanf_core
     bcc @wnext
     inc sc_width+1
 @wnext:
-    jsr @finc
+    jsr ___sc_finc
     bra @wdig
 @lenmod:
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     cmp #$48                ; 'h'
     bne @lm_l
     lda #2
     sta sc_size
     ldy #1
-    jsr @fy
+    jsr ___sc_fy
     cmp #$48
     bne @lm_one
     lda #1                  ; hh
@@ -202,15 +204,15 @@ proc ___vscanf_core
     lda #4
     sta sc_size
     ldy #1
-    jsr @fy
+    jsr ___sc_fy
     cmp #$4C
     bne @lm_one
     lda #8                  ; ll
     sta sc_size
 @lm_two:
-    jsr @finc
+    jsr ___sc_finc
 @lm_one:
-    jsr @finc
+    jsr ___sc_finc
     bra @lenmod
 @lm_big:
     ldx #4
@@ -234,7 +236,7 @@ proc ___vscanf_core
     bne @hasconv
     jmp @done
 @hasconv:
-    jsr @finc
+    jsr ___sc_finc
     lda sc_conv             ; the lower-case letter ('D' and 'd' are the same)
     cmp #$61
     bcc @lc
@@ -266,7 +268,7 @@ proc ___vscanf_core
     sta sc_val+2
     sta sc_val+3
     sta sc_neg
-    jsr @store_int
+    jsr ___sc_store_int
 @jloop:
     jmp @loop
 @notn:
@@ -276,9 +278,9 @@ proc ___vscanf_core
     lda sc_conv
     cmp #$5B
     beq @noskip
-    jsr @skipws
+    jsr ___sc_skipws
 @noskip:
-    jsr @peek
+    jsr ___sc_peek
     bcc @have
     jmp @eof
 @have:
@@ -339,7 +341,7 @@ proc ___vscanf_core
 
 ; ---- %f %e %g %a: __scan_float(&src, width, dest) ----
 @float:
-    jsr @destarg
+    jsr ___sc_destarg
     lda #<sc_src
     sta $10
     lda #>sc_src
@@ -375,28 +377,28 @@ proc ___vscanf_core
     sta sc_val+1
     sta sc_val+2
     sta sc_val+3
-    jsr @wz
+    jsr ___sc_wz
     beq @digits
-    jsr @peek
+    jsr ___sc_peek
     cmp #$2B                ; '+'
     beq @sign
     cmp #$2D                ; '-'
     bne @prefix
     inc sc_neg
 @sign:
-    jsr @next
-    jsr @wdec
+    jsr ___sc_next
+    jsr ___sc_wdec
 @prefix:
-    jsr @wz
+    jsr ___sc_wz
     beq @digits
     lda sc_base
     cmp #16
     bne @zero
-    jsr @peek
+    jsr ___sc_peek
     cmp #$24                ; '$'
     bne @zero
-    jsr @next
-    jsr @wdec
+    jsr ___sc_next
+    jsr ___sc_wdec
     bra @digits
 @zero:
     lda sc_base
@@ -404,16 +406,16 @@ proc ___vscanf_core
     cmp #16
     bne @digits
 @zero2:
-    jsr @peek
+    jsr ___sc_peek
     cmp #$30                ; '0'
     bne @digits
-    jsr @next
-    jsr @wdec
+    jsr ___sc_next
+    jsr ___sc_wdec
     lda #1
     sta sc_got
-    jsr @wz
+    jsr ___sc_wz
     beq @oct
-    jsr @peek
+    jsr ___sc_peek
     cmp #$58                ; 'x' in any encoding
     beq @hex
     cmp #$78
@@ -421,8 +423,8 @@ proc ___vscanf_core
     cmp #$D8
     bne @oct
 @hex:
-    jsr @next
-    jsr @wdec
+    jsr ___sc_next
+    jsr ___sc_wdec
     lda #16
     sta sc_base
     bra @digits
@@ -437,10 +439,10 @@ proc ___vscanf_core
     lda #10
     sta sc_base
 @dloop:
-    jsr @wz
+    jsr ___sc_wz
     beq @dend
-    jsr @peek
-    jsr @digit
+    jsr ___sc_peek
+    jsr ___sc_digit
     cmp sc_base
     bcs @dend
     pha                     ; v = v * base + digit (the hardware multiplier)
@@ -468,8 +470,8 @@ proc ___vscanf_core
     lda $D77B
     adc #0
     sta sc_val+3
-    jsr @next
-    jsr @wdec
+    jsr ___sc_next
+    jsr ___sc_wdec
     lda #1
     sta sc_got
     bra @dloop
@@ -502,7 +504,7 @@ proc ___vscanf_core
     lda #2
     sta sc_size
 @isize:
-    jsr @store_int
+    jsr ___sc_store_int
 @assigned:
     inc sc_assigned
 @counted:
@@ -511,18 +513,18 @@ proc ___vscanf_core
 
 ; ---- %c: width characters, no terminator ----
 @char:
-    jsr @destarg
+    jsr ___sc_destarg
     lda #0
     sta sc_n
     sta sc_n+1
 @cloop:
-    jsr @n_lt_width
+    jsr ___sc_n_lt_width
     bcs @cend
-    jsr @peek
+    jsr ___sc_peek
     bcs @cshort
-    jsr @put
-    jsr @next
-    jsr @ninc
+    jsr ___sc_put
+    jsr ___sc_next
+    jsr ___sc_ninc
     bra @cloop
 @cshort:
     lda #1
@@ -548,38 +550,38 @@ proc ___vscanf_core
     dex
     bpl @clr
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     cmp #$5E                ; '^'
     bne @first
     inc sc_setneg
-    jsr @finc
+    jsr ___sc_finc
 @first:
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     cmp #$5D                ; ']' first: one of the set
     bne @members
-    jsr @setbit
-    jsr @finc
+    jsr ___sc_setbit
+    jsr ___sc_finc
 @members:
     ldy #0
-    jsr @fy
+    jsr ___sc_fy
     beq @setend
     cmp #$5D
     beq @setclose
     sta sc_t                ; lo
     sta sc_hi               ; hi
     ldy #1
-    jsr @fy
+    jsr ___sc_fy
     cmp #$2D                ; a range lo-hi (not before ']' or the end)
     bne @range
     ldy #2
-    jsr @fy
+    jsr ___sc_fy
     beq @range
     cmp #$5D
     beq @range
     sta sc_hi
-    jsr @finc
-    jsr @finc
+    jsr ___sc_finc
+    jsr ___sc_finc
 @range:
     lda sc_t
     cmp sc_hi
@@ -587,29 +589,29 @@ proc ___vscanf_core
     bcs @rnext              ; lo > hi: nothing
 @rloop:
     lda sc_t
-    jsr @setbit
+    jsr ___sc_setbit
     lda sc_t
     cmp sc_hi
     beq @rnext
     inc sc_t
     bra @rloop
 @rlast:
-    jsr @setbit
+    jsr ___sc_setbit
 @rnext:
-    jsr @finc
+    jsr ___sc_finc
     bra @members
 @setclose:
-    jsr @finc
+    jsr ___sc_finc
 @setend:
 @sdest:
-    jsr @destarg
+    jsr ___sc_destarg
     lda #0
     sta sc_n
     sta sc_n+1
 @sloop:
-    jsr @n_lt_width
+    jsr ___sc_n_lt_width
     bcs @send
-    jsr @peek
+    jsr ___sc_peek
     bcs @send               ; EOF
     sta sc_t
     lda sc_conv
@@ -633,13 +635,13 @@ proc ___vscanf_core
     bra @sput
 @sspace:
     lda sc_t
-    jsr @isspace
+    jsr ___sc_isspace
     bcs @send
 @sput:
     lda sc_t
-    jsr @put
-    jsr @next
-    jsr @ninc
+    jsr ___sc_put
+    jsr ___sc_next
+    jsr ___sc_ninc
     bra @sloop
 @send:
     lda sc_n
@@ -651,7 +653,7 @@ proc ___vscanf_core
     ora sc_dest+1
     beq @counted
     lda #0                  ; the terminator
-    jsr @put
+    jsr ___sc_put
     jmp @assigned
 
 ; ---- the end: the lookahead back to the source ----
@@ -680,23 +682,33 @@ proc ___vscanf_core
     ldx #0
     rts
 
+    .func_flags zp_call
+endproc
+
 ; ---- helpers ----
 ; A = the format's character Y ahead (Z flag set at its end)
-@fy:
+proc ___sc_fy
+    .func_flags zp_call
     lda sc_fmt
     sta $08
     lda sc_fmt+1
     sta $09
     lda ($08),y
     rts
-@finc:
+endproc
+
+proc ___sc_finc
+    .func_flags zp_call
     inc sc_fmt
     bne @fi1
     inc sc_fmt+1
 @fi1:
     rts
 ; A = the lookahead (read when needed); C set at EOF
-@peek:
+endproc
+
+proc ___sc_peek
+    .func_flags zp_call
     lda sc_la+1
     cmp #$FF
     bne @pk
@@ -721,7 +733,10 @@ proc ___vscanf_core
     sec
     rts
 ; consume the lookahead
-@next:
+endproc
+
+proc ___sc_next
+    .func_flags zp_call
     lda #SC_NONE_LO
     sta sc_la
     lda #$FF
@@ -732,17 +747,23 @@ proc ___vscanf_core
 @nx1:
     rts
 ; skip white space in the input
-@skipws:
-    jsr @peek
+endproc
+
+proc ___sc_skipws
+    .func_flags zp_call
+    jsr ___sc_peek
     bcs @sw1
-    jsr @isspace
+    jsr ___sc_isspace
     bcc @sw1
-    jsr @next
-    bra @skipws
+    jsr ___sc_next
+    bra ___sc_skipws
 @sw1:
     rts
 ; C set when A is white space (' ', 9-13)
-@isspace:
+endproc
+
+proc ___sc_isspace
+    .func_flags zp_call
     cmp #$20
     beq @issp
     cmp #9
@@ -756,7 +777,10 @@ proc ___vscanf_core
     clc
     rts
 ; digit value of A (letters in any encoding), or 99
-@digit:
+endproc
+
+proc ___sc_digit
+    .func_flags zp_call
     cmp #$30
     bcc @dno
     cmp #$3A
@@ -792,11 +816,17 @@ proc ___vscanf_core
     lda #99
     rts
 ; Z set when the width left is 0
-@wz:
+endproc
+
+proc ___sc_wz
+    .func_flags zp_call
     lda sc_width
     ora sc_width+1
     rts
-@wdec:
+endproc
+
+proc ___sc_wdec
+    .func_flags zp_call
     lda sc_width
     bne @wd1
     dec sc_width+1
@@ -804,32 +834,44 @@ proc ___vscanf_core
     dec sc_width
     rts
 ; C set when n >= width
-@n_lt_width:
+endproc
+
+proc ___sc_n_lt_width
+    .func_flags zp_call
     lda sc_n
     cmp sc_width
     lda sc_n+1
     sbc sc_width+1
     rts
-@ninc:
+endproc
+
+proc ___sc_ninc
+    .func_flags zp_call
     inc sc_n
     bne @ni1
     inc sc_n+1
 @ni1:
     rts
 ; sc_dest = the next argument, or NULL when suppressed
-@destarg:
+endproc
+
+proc ___sc_destarg
+    .func_flags zp_call
     lda #0
     sta sc_dest
     sta sc_dest+1
     lda sc_suppress
     bne @da1
-    jsr @arg
+    jsr ___sc_arg
     sta sc_dest
     stx sc_dest+1
 @da1:
     rts
 ; A/X = the next argument (a pointer)
-@arg:
+endproc
+
+proc ___sc_arg
+    .func_flags zp_call
     lda sc_ap
     sta $08
     lda sc_ap+1
@@ -850,7 +892,10 @@ proc ___vscanf_core
     pla
     rts
 ; A to dest[n] (when there is a dest)
-@put:
+endproc
+
+proc ___sc_put
+    .func_flags zp_call
     pha
     lda sc_dest
     ora sc_dest+1
@@ -870,7 +915,10 @@ proc ___vscanf_core
     pla
     rts
 ; set bit A of the set
-@setbit:
+endproc
+
+proc ___sc_setbit
+    .func_flags zp_call
     pha
     lsr a
     lsr a
@@ -884,8 +932,11 @@ proc ___vscanf_core
     sta sc_set,x
     rts
 ; sc_val into the next argument: sc_size bytes (8: the upper 4 the sign)
-@store_int:
-    jsr @arg
+endproc
+
+proc ___sc_store_int
+    .func_flags zp_call
+    jsr ___sc_arg
     sta $08
     stx $09
     ldy #0
@@ -920,5 +971,4 @@ proc ___vscanf_core
     bcc @si_up
 @si_end:
     rts
-    .func_flags zp_call
 endproc
