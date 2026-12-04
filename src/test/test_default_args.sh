@@ -37,7 +37,11 @@ err 'int f(int a, int b = ); int main(void) { return 0; }' \
 err 'int f(int a, int b = 2, ...); int main(void) { return 0; }' \
     "a function with '...' cannot have default arguments" "with '...'"
 err 'int f(int a, int b = 2) { return a + b; } int main(void) { int (*p)(int, int) = f; return f() + p(1, 2); }' \
-    "too few arguments to 'f'\|undeclared" "too few arguments for the parameters without a default"
+    "too few arguments to 'f'" "too few arguments for the parameters without a default"
+err 'int f(int a, int b) { return a + b; } int main(void) { return f(1); }' \
+    "too few arguments to 'f': 1 given, 2 expected" "too few arguments, no defaults: the call's error, not 'b' undeclared (#922)"
+err 'int f(int a, int b) { return a + b; } int main(void) { return f(1, 2, 3); }' \
+    "too many arguments to 'f': 3 given, 2 expected" "too many arguments to a prototyped function (#922)"
 
 ok 'int f(int a, int b = 2, int c = 3) { return a + b + c; } int main(void) { return f(1) + f(1, 2) + f(1, 2, 3); }' \
    "calls with one, two and three arguments"

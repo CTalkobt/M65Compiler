@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a call with too few arguments reports the count, not a parameter undeclared (#922)
+
+- `f(1)` for `int f(int a, int b)` reported `'b' undeclared` at the use of `b` in `f`'s body: the call was inlined
+  with `b` unbound before the argument count's error was seen. A call whose argument count is wrong is no longer
+  inlined, so the error is the call's: `too few arguments to 'f': 1 given, 2 expected` (and `too many` likewise).
+  `test_default_args.sh` checks both.
+
 ### Library: `<stdio.h>`: the file path in assembly; file programs ~1.2 KB smaller, reads and writes faster
 
 - **In assembly:** `fopen`, `fclose`, `fgetc`, `fputc`, `cbm_read`, `cbm_write`, `_kernal_open` and the buffer helpers (`stdlib_asm/stdio_open.s45`, `stdio_getput.s45`, `cbm_rw.s45`). They're `__fastcall__`, so programs in either convention call them without thunks.
