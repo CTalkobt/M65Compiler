@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### <net.h>: net_select, waiting on several sockets and the keyboard (#886)
+
+- `net_select(fds, n, timeout)` (`stdlib_asm/net_select.s45`, as `poll()`): `net_pollfd_t` entries (`fd`, `events`
+  `NET_READ` / `NET_WRITE`, `revents`), `net_poll` called until one is ready or `timeout` frames have passed (0: one
+  look; `NET_FOREVER`). Readable / writable as `recv`, `accept` or `send` would not wait (a listener: a connection to
+  accept); `NET_ERROR`, `NET_INVALID`; `NET_KEYBOARD` readable while a key waits. Returns the entries ready, 0 at
+  the timeout.
+- `test_net_select_xemu.c` (both conventions); `src/test/hw/select_hw.c` on a MEGA65 with the new
+  `src/test/hw/run_hw.sh` (any `net_log` test program: built, the helper started, sent with etherload, logged).
+
 ### <net.h>: TCP out-of-order data, keep-alive, simultaneous open, TIME_WAIT 30 s (#885)
 
 - **`NET_TCP_FULL;`** (opt-in, `stdlib_asm/net_tcp_full.s45`, about 530 bytes; left out by default so programs tight

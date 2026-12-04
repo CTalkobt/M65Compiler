@@ -1,0 +1,292 @@
+; net_select.s45 — <net.h>'s net_select (#886): waiting on several sockets
+; (and the keyboard) at once, as poll() does
+;
+;   signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout)
+;       $10, $12, $14
+;
+; Each entry (4 bytes: fd, events, revents) says a socket and what to wait
+; for (NET_READ, NET_WRITE); revents is set to what it is ready for, and
+; NET_ERROR (an error waiting, asked for or not) or NET_INVALID (fd not an
+; open socket). fd NET_KEYBOARD (-2): NET_READ while a key waits
+; (input_waiting: the KERNAL's buffer or the hardware queue $D610); another
+; negative fd is passed over (revents 0). net_poll is called, then all are
+; checked, again until one is ready or timeout frames have passed (0: one
+; look; NET_FOREVER, $FFFF: no limit). Returns the entries with revents
+; set, 0 when the time ran out.
+;
+; Ready (as the calls on it would not wait):
+;   UDP   read: a datagram waits; write: always
+;   TCP   read: data, the peer's FIN or an error waits, or the connection is
+;         closed; a listener: a connection established, not yet accepted;
+;         write: established (or CLOSE_WAIT) with room in the send ring, or
+;         past it (send fails at once); not while connecting (SYN_SENT,
+;         SYN_RCVD) nor a listener
+;   error: the socket's error set (a RST, an ICMP error, a timeout)
+; A member of its own: linked only by a program that calls it.
+; The ZP convention in either library (__fastcall__ in the header).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _net_select
+.extern _net_poll, _clock, _input_waiting
+.extern ___net_nsk, ___net_sock_buf
+.extern ___sk_type, ___sk_closed, ___sk_state, ___sk_err, ___sk_used, ___sk_used1, ___sk_rxfin
+.extern ___sk_txused, ___sk_txused1, ___sk_parent, ___sk_accepted
+
+NET_READ = 1
+NET_WRITE = 2
+NET_ERROR = 4
+NET_INVALID = 8
+KEYBOARD = $FE              ; NET_KEYBOARD's low byte (-2)
+
+S_UDP = 1
+S_TCP = 2
+T_LISTEN = 1
+T_SYN_SENT = 2
+T_SYN_RCVD = 3
+T_ESTAB = 4
+T_CLOSE_WAIT = 9
+
+.segment "bss"
+__sl_fds:   .res 2          ; the entries,
+__sl_n:     .res 2          ;   their count,
+__sl_to:    .res 2          ;   the timeout (frames)
+__sl_t0:    .res 3          ; clock() at the start
+__sl_p:     .res 2          ; the entry being checked
+__sl_i:     .res 2          ; entries left
+__sl_cnt:   .res 2          ; entries ready
+__sl_r:     .res 1          ; this entry's readiness
+__sl_s:     .res 1          ; its socket
+
+.segment "code"
+
+proc _net_select
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $08, $09, $0A
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #5
+@args:
+    lda $10,x
+    sta __sl_fds,x
+    dex
+    bpl @args
+    jsr _clock
+    sta __sl_t0
+    stx __sl_t0+1
+    sty __sl_t0+2
+@again:
+    jsr _net_poll
+    jsr __sl_scan
+    lda __sl_cnt
+    ora __sl_cnt+1
+    bne @done
+    lda __sl_to             ; 0: one look
+    ora __sl_to+1
+    beq @done
+    lda __sl_to             ; $FFFF: for ever
+    and __sl_to+1
+    cmp #$FF
+    beq @again
+    jsr _clock              ; the frames since the start
+    sec
+    sbc __sl_t0
+    sta $08
+    txa
+    sbc __sl_t0+1
+    sta $09
+    tya
+    sbc __sl_t0+2
+    bne @done               ; (over 65535)
+    lda $08
+    cmp __sl_to
+    lda $09
+    sbc __sl_to+1
+    bcc @again
+@done:
+    lda __sl_cnt
+    ldx __sl_cnt+1
+    rts
+    .func_flags zp_call
+endproc
+
+; every entry's revents; __sl_cnt the ones set
+proc __sl_scan
+    .zp_clobbers $08, $09, $0A
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldz #0
+    stz __sl_cnt
+    stz __sl_cnt+1
+    lda __sl_fds
+    sta __sl_p
+    lda __sl_fds+1
+    sta __sl_p+1
+    lda __sl_n
+    sta __sl_i
+    lda __sl_n+1
+    sta __sl_i+1
+@entry:
+    lda __sl_i
+    ora __sl_i+1
+    bne @check
+    rts
+@check:
+    jsr __sl_one
+    lda __sl_p              ; (the call may use $08: the pointer again)
+    sta $08
+    lda __sl_p+1
+    sta $09
+    ldy #2                  ; revents = ready & events, and the error bits
+    lda __sl_r
+    and #NET_READ|NET_WRITE
+    and ($08),y
+    sta $0A
+    lda __sl_r
+    and #NET_ERROR|NET_INVALID
+    ora $0A
+    iny
+    sta ($08),y
+    cmp #0                  ; (the flags: iny's)
+    beq @next
+    inc __sl_cnt
+    bne @next
+    inc __sl_cnt+1
+@next:
+    lda __sl_p
+    clc
+    adc #4
+    sta __sl_p
+    bcc @dec
+    inc __sl_p+1
+@dec:
+    lda __sl_i
+    bne @lo
+    dec __sl_i+1
+@lo:
+    dec __sl_i
+    bra @entry
+    .func_flags zp_call
+endproc
+
+; __sl_r = what the entry at __sl_p is ready for (all of NET_READ and
+; NET_WRITE it can be, and NET_ERROR / NET_INVALID)
+proc __sl_one
+    .zp_clobbers $08, $09, $0A
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __sl_p
+    sta $08
+    lda __sl_p+1
+    sta $09
+    ldz #0
+    stz __sl_r
+    ldy #1
+    lda ($08),y             ; the fd's high byte
+    beq @socket
+    cmp #$FF
+    bne @invalid
+    dey
+    lda ($08),y
+    cmp #KEYBOARD
+    bne @out                ; (another negative fd: passed over)
+    jsr _input_waiting
+    cmp #0
+    beq @out
+    lda #NET_READ
+    sta __sl_r
+@out:
+    rts
+@socket:
+    dey
+    lda ($08),y
+    cmp #<___net_nsk
+    bcs @invalid
+    tax
+    stx __sl_s
+    lda ___sk_type,x
+    beq @invalid
+    lda ___sk_closed,x
+    bne @invalid
+    lda ___sk_err,x
+    beq @no_err
+    lda #NET_ERROR|NET_READ|NET_WRITE   ; (the calls return it at once)
+    sta __sl_r
+@no_err:
+    lda ___sk_type,x
+    cmp #S_TCP
+    beq @tcp
+    lda ___sk_used,x        ; UDP: a datagram waits
+    ora ___sk_used1,x
+    beq @udp_write
+    lda #NET_READ
+    tsb __sl_r
+@udp_write:
+    lda #NET_WRITE
+    tsb __sl_r
+    rts
+@invalid:
+    lda #NET_INVALID
+    sta __sl_r
+    rts
+@tcp:
+    lda ___sk_state,x
+    cmp #T_LISTEN
+    beq @listener
+    lda ___sk_used,x        ; read: data, the FIN, or closed
+    ora ___sk_used1,x
+    ora ___sk_rxfin,x
+    bne @readable
+    lda ___sk_state,x
+    bne @write
+@readable:
+    lda #NET_READ
+    tsb __sl_r
+@write:
+    lda ___sk_state,x
+    cmp #T_SYN_SENT
+    beq @tcp_out
+    cmp #T_SYN_RCVD
+    beq @tcp_out
+    cmp #T_ESTAB
+    beq @room
+    cmp #T_CLOSE_WAIT
+    bne @writable           ; (past it: send fails at once)
+@room:
+    lda ___sk_txused,x
+    cmp #<___net_sock_buf
+    lda ___sk_txused1,x
+    sbc #>___net_sock_buf
+    bcs @tcp_out
+@writable:
+    lda #NET_WRITE
+    tsb __sl_r
+@tcp_out:
+    rts
+@listener:
+    ldx #0                  ; a connection of its own, established, not accepted
+@child:
+    lda ___sk_type,x
+    cmp #S_TCP
+    bne @next_child
+    lda ___sk_parent,x
+    cmp __sl_s
+    bne @next_child
+    lda ___sk_accepted,x
+    bne @next_child
+    lda ___sk_state,x
+    cmp #T_ESTAB
+    bcs @ready_child
+@next_child:
+    inx
+    cpx #<___net_nsk
+    bcc @child
+    rts
+@ready_child:
+    lda #NET_READ
+    tsb __sl_r
+    rts
+    .func_flags zp_call
+endproc
