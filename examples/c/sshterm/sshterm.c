@@ -315,6 +315,22 @@ int main(void) {
         vt_write(&vt, buf, 2);
     }
     msg(a"\r\n");
+    /* the key against KNOWN_HOSTS on drive 8 (OpenSSH's lines) */
+    r = ssh_known_host(&c, "known_hosts", 8, host, port);
+    if (r == SSH_HOST_KNOWN)
+        msg(a"(a known host)\r\n");
+    else if (r == SSH_HOST_CHANGED) {
+        msg(a"\r\nTHE HOST KEY HAS CHANGED: someone may be answering in the\r\n"
+            a"host's place. Not logging in (KNOWN_HOSTS has the old key).");
+        finish(0);
+    } else {
+        msg(a"a new host: keep its key in KNOWN_HOSTS (y/n)? ");
+        while ((key = input_key()) != 'y' && key != 'n')
+            ;
+        if (key == 'n') finish(1);
+        if (ssh_known_host_add(&c, "known_hosts", 8, host, port)) msg(a"(not saved: a drive error)");
+        msg(a"\r\n");
+    }
 #endif
 #ifdef DEMO
     r = ssh_auth_password(&c, "tester", "Secret1");
