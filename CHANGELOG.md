@@ -15,6 +15,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **`make test`** runs the examples at the same time as the test steps (each parallel), their output after.
 - `src/test/test_depfile.sh`.
 
+### ca45: a `.zar` block's bytes relocated in `bbs` / `bbr` operands (#935)
+
+- In `bbs` / `bbr`'s `$84, label`, ca45 took the branch target, a relocatable label, as part of the byte's operand. It then left the byte unrelocated (as an operand naming a symbol is), so `bbr7 $84` tested a fixed `$84` wherever ln45 placed the function's base-page block. The operand scan now stops at the comma.
+- `smb` / `rmb` were already right. Test: `test_assembler.sh` (`test_zar_bitops.s45`).
+
 ### <net.h>: net_select, waiting on several sockets and the keyboard (#886)
 
 - `net_select(fds, n, timeout)` (`stdlib_asm/net_select.s45`, as `poll()`): `net_pollfd_t` entries (`fd`, `events`
