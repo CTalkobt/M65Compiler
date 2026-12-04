@@ -16,8 +16,10 @@
  *   3. "ls --color=always -l /etc | head -30", the screen (25 lines)
  *   4. vi on a file of 60 lines, G (its end), the screen, :q
  * With -DINTERACTIVE, instead of 1-4, the keyboard is the terminal's
- * (input_key, vt_key) until the shell ends. The program does not return to BASIC
- * (SSH_LOW_RAM took its memory): it stops with "--END--" sent.
+ * (input_key, vt_key) until the shell ends. The program does not return
+ * to BASIC (SSH_LOW_RAM took its memory): with "--END--" sent it shows the
+ * last screen for 3 seconds, points the VIC at $0800 again and resets the
+ * machine through the KERNAL's reset vector (a cold start).
  */
 #include <net.h>
 #include <ssh.h>
@@ -36,7 +38,7 @@ SSH_LOW_RAM;
 #define PC_IP "192.168.1.96"
 #endif
 
-static unsigned char buf[200];
+static unsigned char buf[160];
 static unsigned char seen[48];              /* the last bytes, for "30 100" */
 static ssh_t c;
 static vt_t vt;
@@ -69,6 +71,17 @@ static void N(signed long v) {
 static void E(void) {
     sendto(ls, lb, lp, 0, (struct sockaddr *)&la, sizeof la);
     lp = 0;
+}
+
+/* The end: the screen for 3 s, the VIC's screen back at $0800, then the
+ * KERNAL's reset (it sets up BASIC's memory, which SSH_LOW_RAM took, again) */
+static void finish(void) {
+    unsigned long t0 = clock_us();
+    while (clock_us() - t0 < 3000000UL)
+        ;
+    vt_screen(0x0800UL);
+    asm("sei");
+    asm("jmp ($FFFC)");
 }
 
 /* what the shell sends, through the terminal, its queries answered: 0
@@ -169,7 +182,7 @@ int main(void) {
     if (connect(s, (struct sockaddr *)&a, sizeof a)) {
         L("TCP CONNECT FAILED");
         E();
-        for (;;);
+        finish();
     }
     r = ssh_connect(&c, s);
     if (!r) r = ssh_auth_password(&c, "tester", "Secret1");
@@ -179,7 +192,7 @@ int main(void) {
     L(" ERRNO ");
     N(r ? errno : 0);
     E();
-    if (r) for (;;);
+    if (r) finish();
     net_nonblock(s, 1);
 #ifdef INTERACTIVE
     {
@@ -215,5 +228,6 @@ int main(void) {
     closesocket(s);
     L("--END--");
     E();
-    for (;;);
+    finish();
+    return 0;
 }

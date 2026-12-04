@@ -1938,6 +1938,18 @@ proc __vt_reset
     tsb $D069
     lda #$20                ; the VIC-III attributes
     tsb $D031
+    ; (a write to $D031 sets the VIC-IV's screen address again from the
+    ; VIC-III's registers: the one read above, vt_screen's, put back)
+    lda V+VSCR
+    sta $D060
+    lda V+VSCR+1
+    sta $D061
+    lda V+VSCR+2
+    sta $D062
+    lda #$0F
+    trb $D063
+    lda V+VSCR+3
+    tsb $D063
     lda #0
     sta $D021
     ldx V+VH

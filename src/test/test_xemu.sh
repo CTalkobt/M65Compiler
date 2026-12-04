@@ -3322,7 +3322,7 @@ done
 for vtmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vtname vtflags <<< "$vtmode"
     echo "Testing test_vt100_xemu.c ($vtname)..."
-    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 14 "01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 15 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
 # Test: <vt100.h> against ls, vi, vim, nano and less as recorded in tmux
