@@ -1,0 +1,11 @@
+; tls_chunk.s45 — <tls.h>'s 256-byte buffer in bank 0 that records come in
+; through (tls_core.s45's CHUNK), in BSS. Weak: a program's
+; TLS_BUFFER_AT(addr) (or #pragma cc45 tls_buffer_at(addr)) puts it at addr
+; instead, and this member is not linked (tls_core.s45 takes ___tls_chunk as
+; an .extern).
+
+.weak ___tls_chunk
+.global ___tls_chunk
+
+.segment "bss"
+___tls_chunk: .res 256

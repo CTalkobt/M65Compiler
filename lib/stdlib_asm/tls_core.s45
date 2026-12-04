@@ -46,6 +46,10 @@ HS_CV = 15
 HS_FIN = 20
 
 REC_MAX = 16384 + 256
+; the 256 bytes records come in through: tls_chunk.s45's BSS, or where the
+; program's TLS_BUFFER_AT puts it (#885)
+.extern ___tls_chunk
+#define CHUNK ___tls_chunk
 SEND_MAX = 256
 CTX = 101                   ; sizeof (sha256_ctx)
 
@@ -109,7 +113,6 @@ EXT_END:
 .segment "bss"
 CUR:        .res T_SIZE     ; the caller's tls_t, while a call runs
 TPTR:       .res 2          ; the caller's pointer to it
-CHUNK:      .res 256
 SENDBUF:    .res 5 + SEND_MAX + 1 + 16
 H:          .res 5          ; a record's header
 N12:        .res 12         ; a record's nonce
