@@ -604,14 +604,14 @@ endproc
 ; Attributes
 ; ----------------------------------------------------------------------------
 
-; unsigned char textcolor(unsigned char color): the old one
+; unsigned char textcolor(unsigned char color): the old one (bits 4-7: the
+; VIC-III's attributes, kept)
 proc _textcolor
     .zp_uses $10, $11
     .reg_clobbers A, X
     .flag_clobbers N, Z
     ldx __conio_color
     lda $10
-    and #$0F
     sta __conio_color
     txa
     ldx #0

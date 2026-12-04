@@ -117,7 +117,10 @@ __fastcall__ int screenheight(void);
  * COLOURS AND ATTRIBUTES
  * ============================================================================ */
 
-/* The text colour (0-15) from now on; the old one */
+/* The text colour (0-15) from now on; the old one. Bits 4-7 are the
+ * VIC-III's attributes, kept in colour RAM with it: $10 blink, $20 reverse,
+ * $40 bold, $80 underline (shown while $D031 bit 5 is set, as the KERNAL
+ * has it) */
 __fastcall__ unsigned char textcolor(unsigned char color);
 
 /* The screen's background ($D021: text mode has no background per

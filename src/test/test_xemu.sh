@@ -3316,6 +3316,13 @@ for comode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_conio_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_conio_xemu.c" "build/test/test_conio_${coname}_xemu.prg" "$coflags" -- "test_conio_$coname" "build/test/test_conio_${coname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: <vt100.h>, a VT100 / xterm stream on the text screen (#913)
+for vtmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vtname vtflags <<< "$vtmode"
+    echo "Testing test_vt100_xemu.c ($vtname)..."
+    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: <crypto.h>'s X25519 against RFC 7748's vectors (#877)
 for xmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r xname xflags <<< "$xmode"
