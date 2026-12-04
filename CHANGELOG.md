@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `<stdio.h>`: the file path in assembly; file programs ~1.2 KB smaller, reads and writes faster
+
+- **In assembly:** `fopen`, `fclose`, `fgetc`, `fputc`, `cbm_read`, `cbm_write`, `_kernal_open` and the buffer helpers (`stdlib_asm/stdio_open.s45`, `stdio_getput.s45`, `cbm_rw.s45`). They're `__fastcall__`, so programs in either convention call them without thunks.
+- **Faster reads and writes:** `cbm_read` / `cbm_write` make one `__rom_call` per buffer instead of one per KERNAL call per byte. In xemu, writing 4000 bytes takes 3 clock ticks instead of 8, and reading them back with `fgetc` 6 instead of 10.
+- **`cbm_seek`:** now in its own member (`cbm_seek.c`). The name, device and secondary address it reopens a file with (390 bytes of BSS) are kept only when it's linked.
+- **Sizes:** a program writing and reading a file with `fprintf` / `fgets` goes from 9075 to 7844 bytes, and its BSS from 1971 to 1573 bytes.
+- **`test_objdump45.sh`:** the overlay message check masks the program's end address, which moves with the library's size.
+
 ### ca45: a symbol named as a mnemonic assembled as the base page (#912)
 
 - A label or variable named as an instruction or a simulated op (`ZERO`, `plx`, `pop`) is a symbol in an operand: an
