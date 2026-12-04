@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `&&` / `||` used as values branch like conditions; booleans and sign tests shorter (library 514 bytes smaller)
+
+- **`&&` / `||` used as a value** (`ok = a || b && c`): the chain now branches as an `if` condition does (`emitConditionBranches`), and only its two ends set the 0/1 result. Before, each operand was made into a 0/1 byte and branched on (`IRBuilder.cpp`). A last operand that's already 0/1 now costs a few bytes more (#932).
+- **A comparison stored as an 8-bit 0/1 value** no longer sets the high byte (`ldx #0`). The branching form sets it once, after the join, when it's needed (`IRCodeGen.cpp`).
+- **`x < 0` / `x >= 0` on a signed value** whose top byte is in the base page, branched on directly: `bbs7` / `bbr7` on the byte, with no load. A `bbs` / `bbr` test whose true block comes next branches to the false one instead (one instruction, no `bra`).
+- **Fixed: the dead base-page store pass** (`pruneDeadPoolStores`) read the comma in `bbs` / `bbr`'s `$30, label` as indexed addressing and gave up on the whole function. It also counted them as reading 8 bytes. `bbs`, `bbr`, `smb` and `rmb` now read one byte, so functions that test `__zp __bit` variables keep their dead-store removal.
+- **Size:** the C library's code is 514 bytes smaller (153686 → 153172; 39 files smaller, 4 larger by 2-4 bytes).
+
 ### Library: `<vt100.h>`, a VT100 / xterm terminal on the text screen (#913)
 
 - **`vt_init`, `vt_write`, `vt_putc`, `vt_key`:** shows what a remote shell sends, for example from an `<ssh.h>`
