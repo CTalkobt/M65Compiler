@@ -460,15 +460,15 @@ echo "Testing test_net_xemu.c (<net.h> on a simulated network; #855; net_sntp #8
 xemu_case "FAIL: test_net_xemu.c (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_xemu.prg" -- "test_net" "build/test/test_net_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
 xemu_case "FAIL: test_net_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net_stack_xemu.prg" "-fno-zpcall" -- "test_net_stack" "build/test/test_net_stack_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
 echo "Testing test_tcp_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855)..."
-xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
-xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
+xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
 xemu_case "FAIL: test_tcp_listen_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_xemu.prg" -- "test_tcp_listen" "build/test/test_tcp_listen_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 xemu_case "FAIL: test_tcp_listen_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_listen_stack" "build/test/test_tcp_listen_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 # NET_SOCKETS (#883): the same tests with the socket table and rings of other sizes
 echo "Testing <net.h>'s NET_SOCKETS: 12 sockets of 1024, 6 of 4096, 2 of 512 (#883)..."
 xemu_case "FAIL: test_net_xemu.c NET_SOCKETS(12, 1024) (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net12_xemu.prg" "-DTEST_NSK=12 -DTEST_NBUF=1024" -- "test_net12" "build/test/test_net12_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
 xemu_case "FAIL: test_net_xemu.c NET_SOCKETS(12, 1024) -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_xemu.c" "build/test/test_net12_stack_xemu.prg" "-fno-zpcall -DTEST_NSK=12 -DTEST_NBUF=1024" -- "test_net12_stack" "build/test/test_net12_stack_xemu.prg" "C0C0" 15 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E AA"
-xemu_case "FAIL: test_tcp_xemu.c NET_SOCKETS(6, 4096) (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp6_xemu.prg" "-DTEST_NSK=6 -DTEST_NBUF=4096" -- "test_tcp6" "build/test/test_tcp6_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+xemu_case "FAIL: test_tcp_xemu.c NET_SOCKETS(6, 4096) (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp6_xemu.prg" "-DTEST_NSK=6 -DTEST_NBUF=4096" -- "test_tcp6" "build/test/test_tcp6_xemu.prg" "C0C0" 13 "01 02 03 04 05 06 07 08 09 0A 0B 0C AA"
 xemu_case "FAIL: test_tcp_listen_xemu.c NET_SOCKETS(2, 512) -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_listen_xemu.c" "build/test/test_tcp_listen2_stack_xemu.prg" "-fno-zpcall -DTEST_NSK=2 -DTEST_NBUF=512" -- "test_tcp_listen2_stack" "build/test/test_tcp_listen2_stack_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
 
 echo "Testing test_std_attributes_xemu.c ([[attribute]] syntax; #803)..."
@@ -486,6 +486,10 @@ xemu_case "FAIL: test_using_alias_xemu.c -fno-zpcall (compilation/linking failed
 echo "Testing test_tag_types_xemu.c (a struct, union or enum tag as a type name, #807)..."
 xemu_case "FAIL: test_tag_types_xemu.c (compilation/linking failed)" "src/test-resources/test_tag_types_xemu.c" "build/test/test_tag_types_xemu.prg" -- "test_tag_types" "build/test/test_tag_types_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
 xemu_case "FAIL: test_tag_types_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tag_types_xemu.c" "build/test/test_tag_types_stack_xemu.prg" "-fno-zpcall" -- "test_tag_types_stack" "build/test/test_tag_types_stack_xemu.prg" "C0C0" 11 "01 02 03 04 05 06 07 08 09 0A AA"
+
+echo "Testing test_enum_class_xemu.c (enum class and an enum's underlying type, #812)..."
+xemu_case "FAIL: test_enum_class_xemu.c (compilation/linking failed)" "src/test-resources/test_enum_class_xemu.c" "build/test/test_enum_class_xemu.prg" -- "test_enum_class" "build/test/test_enum_class_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
+xemu_case "FAIL: test_enum_class_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_enum_class_xemu.c" "build/test/test_enum_class_stack_xemu.prg" "-fno-zpcall" -- "test_enum_class_stack" "build/test/test_enum_class_stack_xemu.prg" "C0C0" 12 "01 02 03 04 05 06 07 08 09 0A 0B AA"
 
 echo "Testing test_if_init_xemu.c (if and switch with an initializer; #805)..."
 xemu_case "FAIL: test_if_init_xemu.c (compilation/linking failed)" "src/test-resources/test_if_init_xemu.c" "build/test/test_if_init_xemu.prg" -- "test_if_init" "build/test/test_if_init_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
@@ -2225,7 +2229,7 @@ for jtest in test_jsr test_cbm; do
             if [ $jtest = test_jsr ]; then
                 run_xemu_test "${jtest}_$jname" "build/test/${jtest}_${jname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
             else
-                run_xemu_test "${jtest}_$jname" "build/test/${jtest}_${jname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+                run_xemu_test "${jtest}_$jname" "build/test/${jtest}_${jname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
             fi
         else
             echo "FAIL: ${jtest}_xemu.c $jname (compilation/linking failed)"

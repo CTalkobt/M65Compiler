@@ -465,6 +465,12 @@ ir::Type IRBuilder::mapType(const std::string& typeName, int ptrLevel) {
         return ir::Type::I_N;
     }
 
+    // an enum: its underlying type's size (int unless given, #812)
+    if (typeName.rfind("enum ", 0) == 0) {
+        int sz = TypeSystem::enumInfo(typeName).size;
+        return sz == 1 ? ir::Type::I8 : sz == 4 ? ir::Type::I32 : ir::Type::I16;
+    }
+
     // A struct/union never defined in this file (only pointed to, as C
     // allows: `struct opaque *p`): no size, nothing loaded through it
     if (TypeSystem::isAggregate(typeName) && !structs_.count(TypeSystem::getAggregateName(typeName)))
@@ -1141,6 +1147,9 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
                 return {ir::Type::I32, dfit->second->returnType, false, ir::Type::VOID, 4};
             if (dfit != allFunctions_.end() && isNearPointerType(dfit->second->returnType))
                 return {ir::Type::I8, dfit->second->returnType, false, ir::Type::VOID, 1};
+            // an enum class result: its type (#812: converted only by a cast)
+            if (dfit != allFunctions_.end() && TypeSystem::isEnumClass(dfit->second->returnType))
+                return {it->second, dfit->second->returnType, sig, ir::Type::VOID, ir::typeSize(it->second)};
             return {it->second, "", sig, ir::Type::VOID, ir::typeSize(it->second)};
         }
         // a call through a function pointer: its signature's result
@@ -4461,6 +4470,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
     }
     if (node.initializer && node.arrayDims.empty())
         nullptrCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
+    if (node.initializer && node.arrayDims.empty())
+        enumClassCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
     // a near pointer initializing a pointer or far pointer: its address (#68)
     if (node.initializer && node.arrayDims.empty() && currentFunc_ && !node.isStatic &&
         !dynamic_cast<InitializerList*>(node.initializer.get()))
@@ -5694,6 +5705,14 @@ void IRBuilder::visit(Assignment& node) {
             }
         }
     }
+    if (!TypeSystem::enums().empty()) {
+        if (node.op == "=") {
+            IRTypeInfo tt = getExprTypeInfo(node.target.get());
+            enumClassCheck(node.expression.get(), tt.typeName, tt.type == ir::Type::PTR ? 1 : 0);
+        } else {
+            enumClassOpCheck(node, node.op, node.target.get(), node.expression.get());
+        }
+    }
     if (node.op == "=") {
         if (auto* lit = dynamic_cast<IntegerLiteral*>(node.expression.get()); lit && lit->isNullptr) {
             IRTypeInfo tt = getExprTypeInfo(node.target.get());
@@ -6626,6 +6645,7 @@ void IRBuilder::emitVectorShuffle(FunctionCall& node) {
 }
 
 void IRBuilder::visit(BinaryOperation& node) {
+    if (node.op != ",") enumClassOpCheck(node, node.op, node.left.get(), node.right.get());
     if (farUsed_ && emitFarArith(node)) return;
     // strcmp(x, "lit") == 0 / != 0 as a value: byte compares (#78)
     if (node.op == "==" || node.op == "!=") {
@@ -7105,6 +7125,7 @@ void IRBuilder::visit(BinaryOperation& node) {
 }
 
 void IRBuilder::visit(UnaryOperation& node) {
+    if (node.op != "&" && node.op != "*" && node.op != "sizeof") enumClassOpCheck(node, node.op, node.operand.get(), nullptr);
     if (farUsed_) {
         if ((node.op == "*" || node.op == "&") && emitFarRead(node)) return;
         if ((node.op == "++" || node.op == "--" || node.op == "++_POST" || node.op == "--_POST") && emitFarIncDec(node))
@@ -7760,6 +7781,7 @@ void IRBuilder::visit(FunctionCall& node) {
                     fixedConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nearConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nullptrCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
+                enumClassCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
                 if (par.pointerLevel) continue;
                 std::string wn = getAggregateName(par.type);
                 if (wn.rfind("struct ", 0) == 0) wn = wn.substr(7);
@@ -8994,6 +9016,7 @@ void IRBuilder::visit(ReturnStatement& node) {
         fixedConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nearConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nullptrCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
+        enumClassCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
         // a wide integer result (long long, __int128) from an integer: its
         // value converted, sign-extended for a signed one (it copied the
         // integer's bytes and the 8 that followed; ~a complemented &a)
@@ -9239,6 +9262,7 @@ void IRBuilder::emitConditionBranches(Expression* cond, const std::string& trueL
 }
 
 void IRBuilder::visit(IfStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     std::string thenLabel = newLabel("if_then");
     std::string elseLabel = newLabel("if_else");
     std::string endLabel = newLabel("if_end");
@@ -9288,6 +9312,7 @@ void IRBuilder::visit(IfStatement& node) {
 }
 
 void IRBuilder::visit(WhileStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     // Detect while(1) / while(true) — constant true condition
     if (auto* lit = dynamic_cast<IntegerLiteral*>(node.condition.get())) {
         if (lit->value != 0) {
@@ -9335,6 +9360,7 @@ void IRBuilder::visit(WhileStatement& node) {
 }
 
 void IRBuilder::visit(DoWhileStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     std::string bodyLabel = newLabel("do_body");
     std::string condLabel = newLabel("do_cond");
     std::string endLabel = newLabel("do_end");
@@ -9409,6 +9435,7 @@ void IRBuilder::visit(RepeatStatement& node) {
 }
 
 void IRBuilder::visit(ForStatement& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     if (loopIdioms && tryLoopIdiom(node)) return;
     std::string condLabel = newLabel("for_cond");
     std::string bodyLabel = newLabel("for_body");
@@ -9462,6 +9489,7 @@ void IRBuilder::visit(ForStatement& node) {
 // ============================================================================
 
 void IRBuilder::visit(ConditionalExpression& node) {
+    if (node.condition) enumClassOpCheck(*node.condition, "condition", node.condition.get(), nullptr);
     // fixed point (#72): both branches of the result's fixed type
     if (node.thenExpr) {
         IRTypeInfo rt = getExprTypeInfo(&node);

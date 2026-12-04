@@ -155,10 +155,17 @@ static __forceinline int cbm_screen(void) { return __jsr(KERNAL_SCREEN).XY; }
  * C64's jiffy count). Returned as 0xHHMMSSTT: hours 0x00-0x23, minutes and
  * seconds 0x00-0x59, tenths 0x00-0x09 (12:34:56.7 is 0x12345607). For
  * frame ticks use clock() (<time.h>).
+ * The KERNAL turns the CIA's 12-hour clock (1-12, bit 7 PM) into 24 hours by
+ * adding 12 for PM, so its 12 o'clock hours come out wrong: $24 for 12 PM,
+ * $12 for 12 AM (#908). Corrected here: those two values come from no other
+ * hour, so $24 is 12 and $12 is 0.
  */
 static __forceinline unsigned long cbm_rdtim(void) {
     unsigned long q = __jsr(KERNAL_RDTIM).Q;   /* A seconds, X minutes, Y hours, Z tenths */
-    return (q << 8) | (q >> 24);
+    unsigned char h = (unsigned char)(q >> 16);
+    if (h == 0x24) h = 0x12;                    /* 12 PM */
+    else if (h == 0x12) h = 0x00;               /* 12 AM */
+    return ((unsigned long)h << 24) | ((q & 0xFFFFUL) << 8) | (q >> 24);
 }
 
 /* ===== Serial Bus (IEC) ===== */
@@ -219,7 +226,11 @@ __fastcall__ void cbm_k_second(unsigned char addr);
 /* SETTIM ($FFDB) with timer in Q: A its low byte, X, Y, Z its high byte.
  * The MEGA65's takes the time of day in packed BCD, A seconds, X minutes,
  * Y hours, Z tenths: 0xTTHHMMSS, as its RDTIM returns in Q
- * (__jsr(KERNAL_RDTIM).Q); not the C64's jiffies */
+ * (__jsr(KERNAL_RDTIM).Q); not the C64's jiffies. As the KERNAL's, hours 0
+ * and 12 are set wrong (#908): 0 as $00, not a time the CIA's 12-hour clock
+ * has, and 12 as 12 AM; to set those, write CIA 1's TOD registers
+ * ($DC0B hours with bit 7 PM, $DC0A, $DC09, $DC08: hours first, tenths
+ * last) */
 __fastcall__ void cbm_k_settim(unsigned long timer);
 __fastcall__ void cbm_k_talk(unsigned char dev);
 __fastcall__ void cbm_k_tksa(unsigned char addr);

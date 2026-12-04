@@ -19,7 +19,9 @@
  * Sockets: NET_MAX_SOCKETS at once (a connection accept takes is one): UDP
  * (SOCK_DGRAM) and TCP (SOCK_STREAM: connect, or listen and accept; send,
  * recv, 0 at the end of the stream; closesocket sends a FIN after what is
- * still to send, and the connection's slot comes back when it has closed).
+ * still to send, and the connection's slot comes back when it has closed;
+ * while it waits in TIME_WAIT, 2 s, socket takes it back if no other slot
+ * is free, #911).
  * A socket keeps what it receives in a ring of NET_SOCK_BUF bytes (a TCP
  * socket as much again for what it sends): a datagram that does not fit is
  * dropped; TCP advertises the free room as its window. The rings are one

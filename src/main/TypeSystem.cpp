@@ -3,6 +3,21 @@
 #include "TypeSystem.hpp"
 #include <algorithm>
 
+std::map<std::string, TypeSystem::EnumInfo>& TypeSystem::enums() {
+    static std::map<std::string, EnumInfo> m;
+    return m;
+}
+
+TypeSystem::EnumInfo TypeSystem::enumInfo(const std::string& typeName) {
+    if (typeName.rfind("enum ", 0) != 0) return {};
+    auto it = enums().find(typeName.substr(5));
+    return it == enums().end() ? EnumInfo{} : it->second;
+}
+
+bool TypeSystem::isEnumClass(const std::string& typeName) {
+    return typeName.rfind("enum ", 0) == 0 && enumInfo(typeName).scoped;
+}
+
 std::string TypeSystem::getAggregateName(const std::string& typeName) {
     if (typeName.rfind("struct ", 0) == 0) {
         return typeName.substr(7);
@@ -54,7 +69,7 @@ int TypeSystem::getTypeSize(
 
     // Enum types (treated as int = 2 bytes)
     if (typeName.length() >= 5 && typeName.substr(0, 5) == "enum ") {
-        return 2;
+        return enumInfo(typeName).size;   // (2 unless an underlying type says otherwise)
     }
 
     // Arbitrary-width integers: __int(N) / __uint(N)

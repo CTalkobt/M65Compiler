@@ -11,11 +11,14 @@
  *   [8] no answer to the SYN: ETIMEDOUT (net_timeout)
  *   [9] an ICMP host unreachable for the SYN (#881): EHOSTUNREACH at once
  *       (one SYN sent, well before the retransmission), the slot usable again
- *  [10] the peer's window 0 and its update lost (port 3): probed (#885), the
- *       window open in the answer to the second probe, all 1500 bytes in order
+ *  [10] every other slot taken (UDP): socket() takes back a closed
+ *       connection's slot in TIME_WAIT at once, not one only shut down
+ *       (shutdown) until it is closed
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B AA
+ *  [11] the peer's window 0 and its update lost (port 3): probed (#885), the
+ *       window open in the answer to the second probe, all 1500 bytes in order
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C AA
  */
 #include "tcp_sim.h"
 #include <time.h>
@@ -24,7 +27,7 @@ int main(void) {
     unsigned char i, ok, buf[64];
     signed int s, n;
     struct sockaddr_in a;
-    for (i = 0; i < 12; i++) RESULT(i) = 0;
+    for (i = 0; i < 13; i++) RESULT(i) = 0;
     net_init();
     net_config(inet_addr("192.168.1.50"), inet_addr("255.255.255.0"), inet_addr("192.168.1.1"), 0);
 
@@ -126,6 +129,38 @@ int main(void) {
 
     /* [10] */
     {
+        signed int u[NET_MAX_SOCKETS];
+        clock_t t0 = clock();
+        while (clock() - t0 < 3 * CLOCKS_PER_SEC) net_poll();  /* (the TIME_WAITs before over) */
+        ok = 1;
+        for (i = 0; i < NET_MAX_SOCKETS - 1; i++) {
+            u[i] = socket(AF_INET, SOCK_DGRAM, 0);
+            ok = ok && u[i] >= 0;
+        }
+        s = open_to(7);
+        ok = ok && s >= 0 && send(s, "tw", 2, 0) == 2 && recv(s, buf, sizeof buf, 0) == 2;
+        ok = ok && closesocket(s) == 0;
+        drain();
+        ok = ok && pr.closed;           /* (ours in TIME_WAIT now) */
+        t0 = clock();
+        s = open_to(7);                 /* its slot taken back */
+        ok = ok && s >= 0 && clock() - t0 < CLOCKS_PER_SEC;
+        ok = ok && send(s, "ok", 2, 0) == 2 && recv(s, buf, sizeof buf, 0) == 2 && !memcmp(buf, "ok", 2);
+        ok = ok && shutdown(s, SHUT_WR) == 0;
+        drain();
+        ok = ok && pr.closed;           /* (TIME_WAIT, but not closed) */
+        n = socket(AF_INET, SOCK_DGRAM, 0);
+        ok = ok && n < 0 && errno == EMFILE;
+        ok = ok && closesocket(s) == 0;
+        n = socket(AF_INET, SOCK_DGRAM, 0);
+        ok = ok && n >= 0;
+        closesocket(n);
+        for (i = 0; i < NET_MAX_SOCKETS - 1; i++) closesocket(u[i]);
+    }
+    RESULT(10) = ok ? 11 : 0;
+
+    /* [11] */
+    {
         clock_t t0 = clock();
         while (clock() - t0 < 180) net_poll();      /* (the sockets closed above: TIME_WAIT over) */
         s = open_to(3);
@@ -136,8 +171,8 @@ int main(void) {
         closesocket(s);
         drain();
     }
-    RESULT(10) = ok ? 11 : 0;
+    RESULT(11) = ok ? 12 : 0;
 
-    RESULT(11) = 0xAA;
+    RESULT(12) = 0xAA;
     return 0;
 }

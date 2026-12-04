@@ -485,6 +485,53 @@ void IRBuilder::nullptrCheck(Expression* e, const std::string& targetType, int p
         "nullptr converted to '" + targetType + "' without a cast (it is a null pointer constant, not an integer)"));
 }
 
+std::string IRBuilder::enumClassOf(Expression* e) {
+    if (!e || TypeSystem::enums().empty()) return "";
+    if (dynamic_cast<CastExpression*>(e) == nullptr && dynamic_cast<IntegerLiteral*>(e) == nullptr &&
+        dynamic_cast<VariableReference*>(e) == nullptr && dynamic_cast<MemberAccess*>(e) == nullptr &&
+        dynamic_cast<ArrayAccess*>(e) == nullptr && dynamic_cast<FunctionCall*>(e) == nullptr &&
+        dynamic_cast<UnaryOperation*>(e) == nullptr && dynamic_cast<Assignment*>(e) == nullptr &&
+        dynamic_cast<ConditionalExpression*>(e) == nullptr)
+        return "";   // (arithmetic on one is an error of its own)
+    if (auto* u = dynamic_cast<UnaryOperation*>(e); u && u->op != "*") return "";
+    IRTypeInfo ti = getExprTypeInfo(e);
+    if (ti.type == ir::Type::PTR || !TypeSystem::isEnumClass(ti.typeName)) return "";
+    return ti.typeName;
+}
+
+void IRBuilder::enumClassCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr) {
+    if (!e || TypeSystem::enums().empty() || dynamic_cast<InitializerList*>(e)) return;
+    std::string from = enumClassOf(e);
+    std::string to = (ptr == 0 && !funcPtr && TypeSystem::isEnumClass(targetType)) ? targetType : "";
+    if (from == to || (from.empty() && to.empty())) return;
+    if (auto* lit = dynamic_cast<IntegerLiteral*>(e); lit && lit->isNullptr) return;   // (nullptrCheck's)
+    if (!enumClassReported_.insert(e).second) return;
+    auto name = [](const std::string& t) { return "enum class " + t.substr(5); };
+    std::string tgt = ptr ? targetType + " " + std::string(ptr, '*') : targetType.empty() ? "int" : targetType;
+    errors_.push_back(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error,
+        from.empty() ? "a value converted to '" + name(to) + "' without a cast"
+                     : "'" + name(from) + "' converted to '" + (to.empty() ? tgt : name(to)) + "' without a cast"));
+}
+
+void IRBuilder::enumClassOpCheck(Expression& node, const std::string& op, Expression* a, Expression* b) {
+    if (TypeSystem::enums().empty()) return;
+    std::string ea = enumClassOf(a), eb = b ? enumClassOf(b) : "";
+    if (ea.empty() && eb.empty()) return;
+    bool cmp = op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=";
+    if (b && cmp && ea == eb) return;
+    if (!enumClassReported_.insert(&node).second) return;
+    std::string t = (ea.empty() ? eb : ea).substr(5);
+    std::string o = op.size() > 5 && op.compare(op.size() - 5, 5, "_POST") == 0 ? op.substr(0, op.size() - 5) : op;
+    if (op == "condition") {
+        errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+            "'enum class " + t + "' as a condition (compare it with one of its enumerators, or cast it)"));
+        return;
+    }
+    errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+        b && cmp ? "'" + op + "' compares 'enum class " + t + "' with another type (cast it)"
+                 : "operator '" + o + "' on 'enum class " + t + "' (an enum class has only the comparisons; cast it to an integer)"));
+}
+
 // e converted for a pointer or far pointer target: a near pointer value
 // wrapped in a cast (its base-page address)
 void IRBuilder::nearConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr) {

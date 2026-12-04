@@ -26,7 +26,8 @@
 ; soon as net_poll has the answer. The window advertised is the receive
 ; ring's free room (an ACK when it opens again after recv). closesocket
 ; sends a FIN after what is still to send; the slot comes back when the
-; connection has closed (TIME_WAIT 2 s, not 2 MSL: the slots are few).
+; connection has closed (TIME_WAIT 2 s, not 2 MSL: the slots are few; socket
+; takes a closed one in TIME_WAIT back when no slot is free, #911).
 ; listen: a SYN for a listening socket takes a free slot of its own (a
 ; SYN-ACK; no slot: a RST), which accept hands out once established.
 ; The ZP convention in either library (__fastcall__ in the headers).
