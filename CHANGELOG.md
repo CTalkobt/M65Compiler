@@ -4,7 +4,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
-### Build and tests faster: `-MD` dependency files, a parallel library build, the examples beside the test steps
+### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
+
+- **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
+  archives too). ca45 on a 13,600-line file the compiler wrote: 102 s before, 15 s now; its output byte for byte
+  the same, and the 532 library objects the `-O2` tools build identical to the `-O0` tools'.
 
 - **`-MD` / `-MF <file>`** for cc45, cp45 and ca45 (GCC's form): a make dependency file listing the output's source and
   every file it read (`#include`, `#embed`; ca45's `.include` and `.incbin` too), with an empty rule for each.

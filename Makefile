@@ -20,7 +20,7 @@ OBJCOPY ?= objcopy
 # with GNU objcopy on an ELF object: without one (macOS, #502) it is not
 # built or installed, and test_validation links libca45-int.a instead
 HAVE_LIBCA45 ?= $(shell [ "$$(uname -s)" != Darwin ] && $(OBJCOPY) --version 2>/dev/null | grep -q GNU && echo 1)
-CXXFLAGS = -std=c++17 -Wall -Wextra -Iinclude -MMD -MP -DGIT_HASH='"$(GIT_HASH)"' $(EXTRA_CXXFLAGS)
+CXXFLAGS = -std=c++17 -O2 -Wall -Wextra -Iinclude -MMD -MP -DGIT_HASH='"$(GIT_HASH)"' $(EXTRA_CXXFLAGS)
 
 # ----------------------------------------------------------------------------
 # What the machine has (#619). Required: the C++17 compiler. Optional, the
