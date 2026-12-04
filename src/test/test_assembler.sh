@@ -316,6 +316,19 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing .zar addresses in bbs / bbr / smb / rmb (#935)..."
+# bbr7 $84, @x: the branch target no part of the byte's operand, the byte
+# relocated like sta / smb / rmb's
+$AS -c src/test-resources/test_zar_bitops.s45 -o build/test/test_zar_bitops.o45 >/dev/null 2>&1
+ZR=$(./bin/nm45 -r build/test/test_zar_bitops.o45 2>&1)
+if [ "$(grep -c 'R_LOWX *EXTERN *f__zar' <<< "$ZR")" = 5 ] && grep -q '^ *0005 ' <<< "$ZR" && grep -q '^ *000C ' <<< "$ZR"; then
+    echo "SUCCESS: .zar bytes relocated in bbs / bbr / smb / rmb"
+    passed=$((passed + 1))
+else
+    echo "FAIL: .zar in bbs / bbr ($(tr '\n' ';' <<< "$ZR"))"
+    failed=$((failed + 1))
+fi
+
 echo "Testing TailDedup with data after a jsr (Issue #796)..."
 # two tails differing only in the .word after their jsr stay apart; tails
 # without data merge

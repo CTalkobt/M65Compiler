@@ -1,0 +1,18 @@
+; test_zar_bitops.s45 — a .zar block's bytes in bbs / bbr / smb / rmb operands are
+; relocated against the block (#935): five R_LOWX f__zar relocations
+.extern f__zar
+.global f
+.global cc45.zarsize.f
+cc45.zarsize.f = 8
+.segment "code"
+proc f
+    .zar $80, 8
+    lda #$80
+    sta $84
+    bbr7 $84, @x
+    smb3 $85
+    rmb3 $86
+    bbs1 $87, @x
+@x:
+    rts
+endproc
