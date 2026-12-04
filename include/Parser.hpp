@@ -147,6 +147,15 @@ private:
     // Declared variables' types, for typeof(name)
     struct DeclType { std::string type; int ptrLevel = 0; bool isSigned = false; };
     std::map<std::string, DeclType> declTypes_;
+    // default arguments (#808): each parameter's default as its tokens (empty:
+    // none), by function (a method by its mangled name); a call with fewer
+    // arguments gets the rest inserted as written, so they are evaluated at
+    // the call. lastParamDefaults_: the last parameter list's
+    std::map<std::string, std::vector<std::vector<Token>>> funcDefaults_;
+    std::vector<std::vector<Token>> lastParamDefaults_;
+    int methodDecl_ = 0;   // parsing a struct's method (registered by its mangled name)
+    void registerDefaults(const std::string& fname, const Token& at);
+    void fillDefaultArgs(const std::string& fname, FunctionCall& call);
     // typeof(expression): the declared type of a variable name, else int
     DeclType typeofExpr(Expression* e);
     // A file-scope declaration's type once its 'signed'/'unsigned' (taken

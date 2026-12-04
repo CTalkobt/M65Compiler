@@ -1059,6 +1059,54 @@ void Parser::insertTokens(size_t at, const std::vector<Token>& v) {
 // int (*Name)(int), unsigned int[2] unsigned int Name[2], char __far * char
 // __far *Name, void(int) void Name(int). using is not a keyword: only
 // using <identifier> = is taken.
+// default arguments (#808): a declaration's defaults merged with the earlier
+// ones of the function (one may add defaults, not give one again)
+void Parser::registerDefaults(const std::string& fname, const Token& at) {
+    std::vector<std::vector<Token>> mine = lastParamDefaults_;
+    lastParamDefaults_.clear();
+    auto it = funcDefaults_.find(fname);
+    if (mine.empty() && it == funcDefaults_.end()) return;
+    std::vector<std::vector<Token>>& have = funcDefaults_[fname];
+    if (have.size() < mine.size()) have.resize(mine.size());
+    for (size_t i = 0; i < mine.size(); i++) {
+        if (mine[i].empty()) continue;
+        if (!have[i].empty())
+            throw std::runtime_error(formatDiagnostic(mine[i][0].sourceFile, mine[i][0].line, mine[i][0].column,
+                Severity::Error, "a default value for parameter " + std::to_string(i + 1) + " of '" + fname +
+                "' is given again (only one declaration may give it)"));
+        have[i] = mine[i];
+    }
+    for (size_t i = 1; i < have.size(); i++)
+        if (!have[i - 1].empty() && have[i].empty())
+            throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error,
+                "parameter " + std::to_string(i + 1) + " of '" + fname +
+                "' needs a default value: the one before it has one"));
+}
+
+// a call with fewer arguments than the parameters: the defaults of the rest
+// are put in as written, each in parentheses, before the ')' (pos at it)
+void Parser::fillDefaultArgs(const std::string& fname, FunctionCall& call) {
+    auto it = funcDefaults_.find(fname);
+    if (it == funcDefaults_.end() || peek().type != TokenType::CLOSE_PAREN) return;
+    const auto& defs = it->second;
+    size_t got = call.arguments.size();
+    if (got >= defs.size() || defs[got].empty()) return;   // (too few: the call's error)
+    Token close = peek();
+    std::vector<Token> ins;
+    auto punct = [&](TokenType t, const char* v) { Token k = close; k.type = t; k.value = v; ins.push_back(k); };
+    for (size_t i = got; i < defs.size(); i++) {
+        if (i > 0) punct(TokenType::COMMA, ",");
+        punct(TokenType::OPEN_PAREN, "(");
+        ins.insert(ins.end(), defs[i].begin(), defs[i].end());
+        punct(TokenType::CLOSE_PAREN, ")");
+    }
+    insertTokens(pos, ins);
+    if (got > 0) expect(TokenType::COMMA, "Expected ','");
+    do {
+        call.arguments.push_back(parseExpression());
+    } while (match(TokenType::COMMA));
+}
+
 bool Parser::rewriteUsingAlias() {
     if (pos + 3 >= tokens.size() || tokens[pos].type != TokenType::IDENTIFIER || tokens[pos].value != "using" ||
         tokens[pos + 1].type != TokenType::IDENTIFIER || tokens[pos + 2].type != TokenType::EQUALS)
@@ -1334,6 +1382,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     }
 
     std::vector<Parameter> params;
+    std::vector<std::vector<Token>> paramDefaults;   // (#808)
     bool paramTypes = false;   // a parameter type list, not () or K&R names (#721)
 
     {
@@ -1593,11 +1642,31 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             if (pInnerDims.empty() && !pRowDims.empty() && params.back().pointerLevel == 1)
                 params.back().innerArrayDims = pRowDims;
             markParamPos(params.back(), pNameTok);
+            // int b = 2: a default argument (#808), kept as its tokens
+            if (peek().type == TokenType::EQUALS) {
+                const Token& eq = advance();
+                size_t from = pos;
+                if (peek().type == TokenType::COMMA || peek().type == TokenType::CLOSE_PAREN)
+                    throw std::runtime_error(formatDiagnostic(eq.sourceFile, eq.line, eq.column, Severity::Error,
+                        "Expected a default value after '=' for parameter '" + pName + "'"));
+                parseExpression();   // (its extent, and its syntax checked here)
+                paramDefaults.resize(params.size());
+                paramDefaults.back().assign(tokens.begin() + from, tokens.begin() + pos);
+            }
         } while (match(TokenType::COMMA) && peek().type != TokenType::ELLIPSIS);
         }
     }
     bool isVariadic = match(TokenType::ELLIPSIS);
     expect(TokenType::CLOSE_PAREN, "Expected ')'");
+    paramDefaults.resize(paramDefaults.empty() ? 0 : params.size());
+    for (size_t i = 1; i < paramDefaults.size(); i++)
+        if (!paramDefaults[i - 1].empty() && paramDefaults[i].empty())
+            throw std::runtime_error(formatDiagnostic(params[i].sourceFile, params[i].line, params[i].column, Severity::Error,
+                "parameter '" + params[i].name + "' needs a default value: the one before it has one"));
+    if (!paramDefaults.empty() && isVariadic)
+        throw std::runtime_error(formatDiagnostic(params.back().sourceFile, params.back().line, params.back().column,
+            Severity::Error, "a function with '...' cannot have default arguments"));
+    lastParamDefaults_ = paramDefaults;
     if (isComplexDeclarator) {
         // ) (sig): the function pointer it returns (#752)
         expect(TokenType::CLOSE_PAREN, "Expected ')' after the function's parameters");
@@ -1705,6 +1774,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         func->returnPointerLevel = returnPtrLevel;
         func->isSigned = isSigned;
         func->parameters = std::move(params);
+        if (!methodDecl_) registerDefaults(protoName, startToken);
         takeDeclAttrs(name, true);   // (#803)
         func->isNoreturn = isNR;
         func->isFastcall = isFC;
@@ -1744,6 +1814,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     func->returnPointerLevel = returnPtrLevel;
     func->isSigned = isSigned;
     func->parameters = std::move(params);
+    if (!methodDecl_) registerDefaults(fullName, startToken);
     takeDeclAttrs(name, true);   // (#803)
     func->isNoreturn = isNR;
     func->isFastcall = isFC;
@@ -3119,13 +3190,16 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         if (!isUnion && (methodIsVirtual || methodIsStatic || isFunctionDeclaration())) {
             // 'this' in a non-static method body names the hidden __this parameter
             if (!methodIsStatic) inStructMethod_++;
+            methodDecl_++;
             auto method = parseFunctionDeclaration();
+            methodDecl_--;
             if (!methodIsStatic) inStructMethod_--;
             method->isVirtual = methodIsVirtual;
             method->isStatic = methodIsStatic;
             // Mangle name: StructName__methodName
             std::string origName = method->name;
             method->name = name + "__" + origName;
+            registerDefaults(method->name, tokens[pos > 0 ? pos - 1 : 0]);   // (#808: before 'this' is added)
             method->isMethod = true;
             method->methodStructName = name;
             // Add hidden 'this' parameter for non-static methods
@@ -4336,6 +4410,7 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
                     call->arguments.push_back(parseExpression());
                 } while (match(TokenType::COMMA));
             }
+            fillDefaultArgs(mangledName, *call);
             expect(TokenType::CLOSE_PAREN, "Expected ')'");
             expr = std::move(call);
         } else if (match(TokenType::OPEN_PAREN)) {
@@ -4346,6 +4421,8 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
                     call->arguments.push_back(parseExpression());
                 } while (match(TokenType::COMMA));
             }
+            // (a local variable of the name, a function pointer, uses no defaults)
+            if (!declTypes_.count(name) || funcDefaults_.count(actualName)) fillDefaultArgs(actualName, *call);
             expect(TokenType::CLOSE_PAREN, "Expected ')'");
             expr = std::move(call);
         } else {
@@ -4461,6 +4538,27 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
                 do {
                     call->arguments.push_back(parseExpression());
                 } while (match(TokenType::COMMA));
+            }
+            // obj.method() / p->method(): the method's defaults (#808); a call
+            // through a function pointer uses none
+            if (auto* ma = dynamic_cast<MemberAccess*>(call->callExpr.get())) {
+                DeclType bt = typeofExpr(ma->structExpr.get());
+                std::string sn = bt.type;
+                for (const char* pre : {"struct ", "union "})
+                    if (sn.rfind(pre, 0) == 0) sn = sn.substr(strlen(pre));
+                if (bt.ptrLevel == (ma->isArrow ? 1 : 0)) {
+                    for (int guard = 0; guard < 32 && !sn.empty(); guard++) {
+                        std::string mn = sn + "__" + ma->memberName;
+                        if (funcDefaults_.count(mn)) { fillDefaultArgs(mn, *call); break; }
+                        auto it = structs.find(sn);
+                        if (it == structs.end()) break;
+                        // (a member of the name, not a method: no defaults)
+                        bool isField = false;
+                        for (const auto& m : it->second->members) if (m.name == ma->memberName) isField = true;
+                        if (isField) break;
+                        sn = it->second->parentStruct;
+                    }
+                }
             }
             expect(TokenType::CLOSE_PAREN, "Expected ')'");
             expr = std::move(call);
