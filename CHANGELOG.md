@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: default function arguments (#808)
+
+- `int f(int a, int b = 2)`: a call with fewer arguments gets the trailing parameters' defaults, put in at the call
+  and evaluated there each time (no change to the calling conventions). In prototypes and definitions, struct
+  methods (`.`, `->`, a base's, static ones) too; a later declaration may add defaults but not give one again; a call
+  through a function pointer passes every argument. Errors for a parameter without a default after one with, a
+  default given twice, `...` with defaults.
+- `test_default_args_xemu.c` (both conventions), `src/test/test_default_args.sh`.
+
 ### cc45: `auto` type deduction and `typeof(expression)`'s real type (#811)
 
 - `auto x = expr;` (C23; GCC's `__auto_type` too): with no type specifier and an initializer, the variable takes the
