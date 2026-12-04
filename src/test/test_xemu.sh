@@ -3392,6 +3392,21 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
 done
 
 
+# Test: <ssh.h>'s known-hosts file (#914): ssh_known_host / _add on a disk
+# with OpenSSH lines (src/test-resources/test_ssh_known_hosts.seq as HOSTS)
+rm -f build/test/test_ssh_known.d81
+if ./bin/disk45 create build/test/test_ssh_known.d81 -n "KNOWN" >/dev/null 2>&1 &&
+   ./bin/disk45 add build/test/test_ssh_known.d81 src/test-resources/test_ssh_known_hosts.seq HOSTS >/dev/null 2>&1; then
+    for shmode in "zp|" "stack|-fno-zpcall"; do
+        IFS='|' read -r sshname sshflags <<< "$shmode"
+        echo "Testing test_ssh_known_xemu.c ($sshname)..."
+        xemu_case "FAIL: test_ssh_known_xemu.c $sshname (compilation/linking failed)" "src/test-resources/test_ssh_known_xemu.c" "build/test/test_ssh_known_${sshname}_xemu.prg" "$sshflags" -- "test_ssh_known_$sshname" "build/test/test_ssh_known_${sshname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA" -8 "$PWD/build/test/test_ssh_known.d81"
+    done
+else
+    echo "FAIL: test_ssh_known_xemu.c (disk45 failed)"
+    failed=$((failed + 1))
+fi
+
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r crname crflags <<< "$crmode"

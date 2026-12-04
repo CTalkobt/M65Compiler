@@ -27,7 +27,8 @@
  * ssh-userauth service. The host key is not compared with anything: the
  * program decides whether to trust it, by its fingerprint (ssh_fingerprint:
  * SHA-256 of the key's blob, the 32 bytes OpenSSH shows in base64 as
- * "SHA256:...") or c.hostkey; a known-hosts file is #914.
+ * "SHA256:...") or c.hostkey, or by a known-hosts file (ssh_known_host,
+ * below).
  * ssh_auth_password: the password method (RFC 4252). ssh_shell: a session
  * channel, a pseudo-terminal of the type and size given (no modes), a
  * shell. ssh_send / ssh_recv: the shell's input and its output (stderr's
@@ -111,6 +112,34 @@ typedef struct {
 __fastcall__ signed int ssh_connect(ssh_t *c, signed int s);
 __fastcall__ void ssh_fingerprint(const ssh_t *c, unsigned char fp[32]);
 __fastcall__ signed int ssh_auth_password(ssh_t *c, const char *user, const char *password);
+
+/* A known-hosts file (#914): OpenSSH's known_hosts lines, ASCII, in a
+ * sequential file on a drive ("host ssh-ed25519 AAAA...", "[host]:port ..."
+ * for a port other than 22), so lines copy to and from a PC's. After
+ * ssh_connect, ssh_known_host(&c, "KNOWN_HOSTS", 8, "host", 22):
+ *   SSH_HOST_KNOWN    a line for the host has the key the server showed
+ *   SSH_HOST_NEW      no line for the host (or no file): ask the user (its
+ *                     fingerprint), then ssh_known_host_add to keep it
+ *   SSH_HOST_CHANGED  lines for the host, none with this key: someone may
+ *                     be answering in the server's place; refuse
+ *   -1                errno EIO (a drive error)
+ * The host is cc45's string (its letters compared as ASCII, without regard
+ * to case); several names on a line (comma-separated) are each compared;
+ * comments, '@' markers, hashed names ('|1|') and other key types are passed
+ * over. ssh_known_host_add appends the host's line (the file made when there
+ * is none): 0, or -1 (EIO). The host may also be ASCII. Assembly
+ * (ssh_known.s45, about 1.5 KB, linked only when used), with the KERNAL's
+ * own calls: logical files 13 and 14, and 15 (the drive's command channel),
+ * which it closes at the end unless it was open already, and so the drive's
+ * other files: call it with no other file open on the drive. Its buffers
+ * are the client's work area, which is free between ssh_* calls. */
+#define SSH_HOST_KNOWN   0
+#define SSH_HOST_NEW     1
+#define SSH_HOST_CHANGED 2
+__fastcall__ signed int ssh_known_host(const ssh_t *c, const char *file, unsigned char device, const char *host,
+                                     unsigned int port);
+__fastcall__ signed int ssh_known_host_add(const ssh_t *c, const char *file, unsigned char device, const char *host,
+                                         unsigned int port);
 __fastcall__ signed int ssh_shell(ssh_t *c, const char *term, unsigned int cols, unsigned int rows);
 /* The terminal's new size after ssh_shell (window-change, RFC 4254 6.7):
  * 0, or -1 (ENOTCONN before the shell, or the socket's error) */

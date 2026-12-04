@@ -1,0 +1,939 @@
+; ssh_known.s45 — <ssh.h>'s known-hosts file (#914), in assembly
+;
+; The file is OpenSSH's known_hosts, as it is on a PC: a sequential file of
+; ASCII lines
+;
+;     host ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI...   [comment]
+;     [host]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI...
+;
+; (a port other than 22 as "[host]:port"), so lines copy between a PC's
+; ~/.ssh/known_hosts and the MEGA65's. The host field may list several
+; names, comma-separated; names are compared without regard to case. Lines
+; of other key types, comments ('#'), markers ('@revoked',
+; '@cert-authority') and hashed names ('|1|...') are passed over, as are
+; lines longer than 160 characters; wildcards and negations are taken as
+; they are written.
+;
+;   signed int ssh_known_host(const ssh_t *c, const char *file,
+;                             unsigned char device, const char *host,
+;                             unsigned int port)
+;       SSH_HOST_KNOWN 0, SSH_HOST_NEW 1, SSH_HOST_CHANGED 2, or -1 (EIO)
+;   signed int ssh_known_host_add(the same)
+;       the host's line added at the end (the file made when there is
+;       none): 0, or -1 (EIO)
+;
+; The DOS's append mode is not used: appending to a file of more than one
+; sector leaves it unclosed and unchanged (also BASIC 65's APPEND#, in xemu
+; with the ROM V920413). The file is copied to SSHKH.TMP with the line after
+; it, the old one scratched and the copy renamed.
+;
+; The KERNAL's own calls (through __rom_calli: the ROM's stack and base
+; page), logical files 13 (read), 14 (write) and 15 (the drive's command
+; channel: its status after each step; closed at the end unless it was open
+; already, which closes the drive's other files: no other file is to be open
+; on the drive). The buffers are in the SSH client's work area (___ssh_ram:
+; only used during an ssh_* call), so the module has no BSS of its own.
+
+.global _ssh_known_host, _ssh_known_host_add
+.extern ___ssh_ram, __rom_calli, _errno
+
+K_SETLFS = $FFBA
+K_SETNAM = $FFBD
+K_OPEN   = $FFC0
+K_CLOSE  = $FFC3
+K_CHKIN  = $FFC6
+K_CHKOUT = $FFC9
+K_CLRCHN = $FFCC
+K_CHRIN  = $FFCF
+K_CHROUT = $FFD2
+K_READST = $FFB7
+
+EIO = 9
+S_HOST = 140                ; the ssh_t's hostkey (ssh_core.s45)
+LINEMAX = 160
+
+; the work area (in ___ssh_ram, 1201 bytes)
+__o_LN = 0                  ; a line of the file, 0 after it
+__o_KY = __o_LN + LINEMAX + 1   ; "ssh-ed25519 " and the blob in base64, 80
+__o_PT = __o_KY + 81        ; the host as the file names it
+__o_NM = __o_PT + 72        ; a file's name or a DOS command
+__o_BL = __o_NM + 48        ; the key's blob, 51
+__o_NP = __o_BL + 51        ; the pattern's length
+__o_DV = __o_NP + 1         ; the device
+__o_K15 = __o_DV + 1        ; 1: channel 15 was open already
+__o_EF = __o_K15 + 1        ; the end of the file read
+__o_ANY = __o_EF + 1
+__o_OV = __o_ANY + 1        ; the line is too long
+__o_CH = __o_OV + 1         ; a character
+__o_LST = __o_CH + 1        ; the last one copied
+__o_RS = __o_LST + 1        ; the result
+__o_HE = __o_RS + 1         ; the host field's end
+__o_KP = __o_HE + 1         ; the key's start
+__o_FD = __o_KP + 1         ; found
+__o_HS = __o_FD + 1         ; a name's start
+__o_D1 = __o_HS + 1         ; the status's digits
+__o_D2 = __o_D1 + 1
+__o_END = __o_D2 + 1
+.assert __o_END <= 1201, "ssh_known.s45's buffers fit the SSH client's work area"
+
+#define LN ___ssh_ram+__o_LN
+#define KY ___ssh_ram+__o_KY
+#define PT ___ssh_ram+__o_PT
+#define NM ___ssh_ram+__o_NM
+#define BL ___ssh_ram+__o_BL
+#define NP ___ssh_ram+__o_NP
+#define DV ___ssh_ram+__o_DV
+#define K15 ___ssh_ram+__o_K15
+#define EF ___ssh_ram+__o_EF
+#define ANY ___ssh_ram+__o_ANY
+#define OV ___ssh_ram+__o_OV
+#define CH ___ssh_ram+__o_CH
+#define LST ___ssh_ram+__o_LST
+#define RS ___ssh_ram+__o_RS
+#define HE ___ssh_ram+__o_HE
+#define KP ___ssh_ram+__o_KP
+#define FD ___ssh_ram+__o_FD
+#define HS ___ssh_ram+__o_HS
+#define D1 ___ssh_ram+__o_D1
+#define D2 ___ssh_ram+__o_D2
+
+; (ASCII; the DOS's names and commands in PETSCII, whose unshifted letters
+; are ASCII's capitals)
+.segment "data"
+B64:    .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+KTYPE:  .ascii "ssh-ed25519 "
+BLOBH:  .byte 0, 0, 0, 11
+        .ascii "ssh-ed25519"
+        .byte 0, 0, 0, 32
+POW:    .word 10000, 1000, 100, 10
+TMPN:   .ascii "SSHKH.TMP"
+        .byte 0
+CSCR:   .ascii "S0:"
+        .byte 0
+CREN:   .ascii "R0:"
+        .byte 0
+CEQ:    .ascii "=SSHKH.TMP"
+        .byte 0
+
+; characters (ca45's quoted letters are PETSCII: hex here)
+C_0 = $30
+C_1 = $31
+C_2 = $32
+C_6 = $36
+C_SP = $20
+C_HASH = $23
+C_AT = $40
+C_BAR = $7C
+C_LBR = $5B
+C_RBR = $5D
+C_COLON = $3A
+C_COMMA = $2C
+C_S = $53
+C_R = $52
+C_W = $57
+
+.segment "code"
+
+; c $10, file $12, device $14, host $16, port $18
+proc _ssh_known_host
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_release $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr kh_setup
+    bcs @eio
+    lda #1                  ; SSH_HOST_NEW
+    sta RS
+    lda #C_R
+    ldx #13
+    jsr kh_open
+    bcs @eio
+    lda D1                  ; 62 FILE NOT FOUND: new
+    cmp #C_6
+    bne @st
+    lda D2
+    cmp #C_2
+    beq @done
+@st:
+    jsr kh_ok
+    bcs @eio
+@line:
+    jsr kh_read
+    bcs @done
+    jsr kh_check
+    beq @line
+    cmp #1
+    beq @known
+    lda #2                  ; SSH_HOST_CHANGED (unless a later line knows it)
+    sta RS
+    bra @line
+@known:
+    lda #0
+    sta RS
+@done:
+    jsr kh_finish
+    lda RS
+    ldx #0
+    rts
+@eio:
+    jmp kh_eio
+endproc
+
+; the same arguments
+proc _ssh_known_host_add
+    .func_flags zp_call
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_release $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr kh_setup
+    bcs @eio
+    lda #C_R
+    ldx #13
+    jsr kh_open
+    bcs @eio
+    lda D1                  ; no file: written as it is
+    cmp #C_6
+    bne @copy
+    lda D2
+    cmp #C_2
+    bne @copy
+    lda #C_W
+    ldx #14
+    jsr kh_open
+    bcs @eio
+    jsr kh_ok
+    bcs @eio
+    lda #10
+    sta LST
+    jsr kh_write
+    bra @close
+@copy:
+    jsr kh_ok
+    bcs @eio
+    ldx #<TMPN              ; SSHKH.TMP: scratched, made again
+    ldy #>TMPN
+    jsr kh_scratch
+    ldx #<TMPN
+    ldy #>TMPN
+    jsr kh_name
+    lda #C_W
+    jsr kh_suffix
+    ldx #14
+    jsr kh_open_nm
+    bcs @eio
+    jsr kh_ok
+    bcs @eio
+    lda #10
+    sta LST
+@byte:
+    ldx #13                 ; the old file, byte by byte
+    jsr __rom_calli
+    .word K_CHKIN
+    jsr __rom_calli
+    .word K_CHRIN
+    sta CH
+    jsr __rom_calli
+    .word K_READST
+    tax
+    and #$BF
+    bne @copied             ; (no byte: the end, or an error)
+    phx
+    ldx #14
+    jsr __rom_calli
+    .word K_CHKOUT
+    lda CH
+    sta LST
+    jsr __rom_calli
+    .word K_CHROUT
+    plx
+    txa
+    and #$40
+    beq @byte
+@copied:
+    jsr kh_write
+    jsr kh_close2
+    jsr kh_status           ; the copy's writes
+    jsr kh_ok
+    bcs @eio
+    ldx #<0                 ; the old file scratched, the copy renamed
+    ldy #0
+    jsr kh_scratch
+    lda D1
+    cmp #C_0
+    bne @eio
+    lda D2
+    cmp #C_1
+    bne @eio
+    ldx #<CREN
+    ldy #>CREN
+    jsr kh_name
+    jsr kh_file
+    ldx #<CEQ
+    ldy #>CEQ
+    jsr kh_cat
+    jsr kh_cmd
+    jsr kh_ok
+    bcs @eio
+@close:
+    jsr kh_finish
+    lda #0
+    tax
+    rts
+@eio:
+    jmp kh_eio
+endproc
+
+; -1, errno EIO, the files closed
+proc kh_eio
+    jsr kh_finish
+    lda #EIO
+    sta _errno
+    lda #0
+    sta _errno + 1
+    lda #$FF
+    tax
+    rts
+endproc
+
+; the key's text, the pattern, the command channel: C set if it can't open
+proc kh_setup
+    ldx #11                 ; "ssh-ed25519 "
+@ty:
+    lda KTYPE,x
+    sta KY,x
+    dex
+    bpl @ty
+    ldx #18                 ; the blob: its header, the key
+@bh:
+    lda BLOBH,x
+    sta BL,x
+    dex
+    bpl @bh
+    ldy #S_HOST+31
+    ldx #31
+@bk:
+    lda ($10),y
+    sta BL+19,x
+    dey
+    dex
+    bpl @bk
+    ldx #0                  ; 17 groups of 3 bytes to 4 characters
+    ldy #0
+@enc:
+    lda BL,x
+    lsr
+    lsr
+    jsr @put
+    lda BL,x
+    and #3
+    asl
+    asl
+    asl
+    asl
+    sta CH
+    lda BL+1,x
+    lsr
+    lsr
+    lsr
+    lsr
+    ora CH
+    jsr @put
+    lda BL+1,x
+    and #15
+    asl
+    asl
+    sta CH
+    lda BL+2,x
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    ora CH
+    jsr @put
+    lda BL+2,x
+    and #63
+    jsr @put
+    inx
+    inx
+    inx
+    cpx #51
+    bne @enc
+    jsr kh_pat
+    lda $14
+    sta DV
+    lda #0                  ; channel 15
+    sta K15
+    sta EF
+    jsr __rom_calli
+    .word K_SETNAM
+    lda #15
+    ldx DV
+    ldy #15
+    jsr __rom_calli
+    .word K_SETLFS
+    jsr __rom_calli
+    .word K_OPEN
+    bcc @open
+    cmp #2                  ; open already: kept open
+    sec
+    bne @out
+    lda #1
+    sta K15
+@open:
+    clc
+@out:
+    rts
+@put:                       ; a character of the 68 (Y)
+    phx
+    tax
+    lda B64,x
+    sta KY+12,y
+    iny
+    plx
+    rts
+endproc
+
+; PT, NP: the host (letters as small ASCII), "[host]:port" when port isn't 22
+proc kh_pat
+    ldx #0
+    stx FD                  ; (FD: a port other than 22)
+    lda $19
+    bne @br
+    lda $18
+    cmp #22
+    beq @host
+@br:
+    lda #C_LBR
+    sta PT
+    inx
+    stx FD
+@host:
+    ldy #0
+@h:
+    lda ($16),y
+    beq @hd
+    jsr kh_lower
+    sta PT,x
+    inx
+    iny
+    cpy #62
+    bne @h
+@hd:
+    lda FD
+    beq @end
+    lda #C_RBR
+    sta PT,x
+    inx
+    lda #C_COLON
+    sta PT,x
+    inx
+    ldz #0                  ; the port's digits (Z: one written)
+    ldy #0
+@pw:
+    lda #C_0
+    sta CH
+@sub:
+    lda $18
+    sec
+    sbc POW,y
+    sta HS
+    lda $19
+    sbc POW+1,y
+    bcc @dig
+    sta $19
+    lda HS
+    sta $18
+    inc CH
+    bra @sub
+@dig:
+    lda CH
+    cmp #C_0
+    bne @wr
+    cpz #0
+    beq @nx
+@wr:
+    sta PT,x
+    inx
+    ldz #1
+@nx:
+    iny
+    iny
+    cpy #8
+    bne @pw
+    lda $18
+    ora #C_0
+    sta PT,x
+    inx
+@end:
+    stx NP
+    rts
+endproc
+
+; A: a letter of cc45's PETSCII or of ASCII as small ASCII ($41 is 'a' in
+; the one, 'A' in the other: both 'a')
+proc kh_lower
+    cmp #$41
+    bcc @out
+    cmp #$5B
+    bcc @add
+    cmp #$C1
+    bcc @out
+    cmp #$DB
+    bcs @out
+    sec
+    sbc #$60
+    rts
+@add:
+    ora #$20
+@out:
+    rts
+endproc
+
+; NM := the zero-ended text at Y:X
+proc kh_name
+    lda #0
+    sta CH
+    jmp kh_cat
+endproc
+proc kh_cat
+    stx @rd + 1
+    sty @rd + 2
+    ldx CH                  ; (NM's length so far)
+    ldy #0
+@rd:
+    lda $FFFF,y
+    sta NM,x
+    beq @end
+    inx
+    iny
+    bra @rd
+@end:
+    stx CH
+    rts
+endproc
+
+; the file's name ($12) after NM's text
+proc kh_file
+    ldx CH
+    ldy #0
+@c:
+    lda ($12),y
+    sta NM,x
+    beq @end
+    inx
+    iny
+    cpx #40
+    bne @c
+    lda #0
+    sta NM,x
+@end:
+    stx CH
+    rts
+endproc
+
+; ",S," and A (C_R / C_W) after NM's text
+proc kh_suffix
+    ldx CH
+    pha
+    lda #C_COMMA
+    sta NM,x
+    sta NM+2,x
+    lda #C_S
+    sta NM+1,x
+    pla
+    sta NM+3,x
+    lda #0
+    sta NM+4,x
+    inx
+    inx
+    inx
+    inx
+    stx CH
+    rts
+endproc
+
+; the file ($12) opened as logical file X, A its mode (C_R / C_W):
+; C set if the KERNAL refused; else the drive's status in D1 / D2
+proc kh_open
+    phx
+    pha
+    lda #0
+    sta CH
+    jsr kh_file
+    pla
+    jsr kh_suffix
+    plx
+    jmp kh_open_nm
+endproc
+proc kh_open_nm
+    txa
+    ldy CH                  ; SETNAM(CH, NM)
+    phy
+    ldx DV
+    tay                     ; SETLFS(X, DV, X)
+    jsr __rom_calli
+    .word K_SETLFS
+    pla
+    ldx #<NM
+    ldy #>NM
+    jsr __rom_calli
+    .word K_SETNAM
+    jsr __rom_calli
+    .word K_OPEN
+    bcs @out
+    jsr kh_status
+    clc
+@out:
+    rts
+endproc
+
+; C set unless the status is 00
+proc kh_ok
+    lda D1
+    cmp #C_0
+    bne @bad
+    lda D2
+    cmp #C_0
+    bne @bad
+    clc
+    rts
+@bad:
+    sec
+    rts
+endproc
+
+; the drive's status (channel 15): its two digits in D1 / D2
+proc kh_status
+    ldx #15
+    jsr __rom_calli
+    .word K_CHKIN
+    jsr __rom_calli
+    .word K_CHRIN
+    sta D1
+    jsr __rom_calli
+    .word K_CHRIN
+    sta D2
+@rest:
+    jsr __rom_calli
+    .word K_READST
+    and #$C3
+    bne @end
+    jsr __rom_calli
+    .word K_CHRIN
+    cmp #13
+    bne @rest
+@end:
+    jsr __rom_calli
+    .word K_CLRCHN
+    rts
+endproc
+
+; "S0:" and the name at Y:X (or, X = Y = 0, the file at $12) scratched;
+; the status in D1 / D2
+proc kh_scratch
+    phx
+    phy
+    ldx #<CSCR
+    ldy #>CSCR
+    jsr kh_name
+    ply
+    plx
+    tya
+    bne @nm
+    jsr kh_file
+    jmp kh_cmd
+@nm:
+    jsr kh_cat
+    jmp kh_cmd
+endproc
+
+; NM's text sent on channel 15, a CR after it; the status in D1 / D2
+proc kh_cmd
+    ldx #15
+    jsr __rom_calli
+    .word K_CHKOUT
+    ldx #0
+@c:
+    lda NM,x
+    beq @cr
+    phx
+    jsr __rom_calli
+    .word K_CHROUT
+    plx
+    inx
+    bra @c
+@cr:
+    lda #13
+    jsr __rom_calli
+    .word K_CHROUT
+    jsr __rom_calli
+    .word K_CLRCHN
+    jmp kh_status
+endproc
+
+; the host's line to logical file 14 (a line end first if LST is not one)
+proc kh_write
+    ldx #14
+    jsr __rom_calli
+    .word K_CHKOUT
+    lda LST
+    cmp #10
+    beq @pat
+    cmp #13
+    beq @pat
+    lda #10
+    jsr @out
+@pat:
+    ldx #0
+@p:
+    cpx NP
+    beq @key
+    lda PT,x
+    jsr @out
+    inx
+    bra @p
+@key:
+    lda #C_SP
+    jsr @out
+    ldx #0
+@k:
+    lda KY,x
+    jsr @out
+    inx
+    cpx #80
+    bne @k
+    lda #10
+    jsr @out
+    jsr __rom_calli
+    .word K_CLRCHN
+    rts
+@out:
+    phx
+    jsr __rom_calli
+    .word K_CHROUT
+    plx
+    rts
+endproc
+
+; the next line of logical file 13 into LN (its end not kept; one too long
+; passed over as a comment): C set at the end of the file
+proc kh_read
+    lda EF
+    bne @eof
+    ldx #13
+    jsr __rom_calli
+    .word K_CHKIN
+    lda #0
+    sta ANY
+    sta OV
+    ldy #0
+@c:
+    phy
+    jsr __rom_calli
+    .word K_CHRIN
+    sta CH
+    jsr __rom_calli
+    .word K_READST
+    ply
+    tax
+    and #$BF
+    bne @last               ; no byte: the end, or an error
+    lda #1
+    sta ANY
+    lda CH
+    cmp #10
+    beq @eol
+    cmp #13
+    beq @eol
+    cpy #LINEMAX
+    bcc @st
+    sta OV
+    bra @nx
+@st:
+    sta LN,y
+    iny
+@nx:
+    txa
+    and #$40
+    beq @c
+@last:
+    lda #1
+    sta EF
+    bra @end
+@eol:
+    txa
+    and #$40
+    beq @end
+    lda #1
+    sta EF
+@end:
+    lda #0
+    sta LN,y
+    lda OV
+    beq @ov
+    lda #C_HASH
+    sta LN
+@ov:
+    jsr __rom_calli
+    .word K_CLRCHN
+    lda ANY
+    bne @ok
+@eof:
+    sec
+    rts
+@ok:
+    clc
+    rts
+endproc
+
+; A, Z: the line in LN is 0 not for this host (or not ssh-ed25519), 1 for
+; it with this key, 2 for it with another
+proc kh_check
+    lda LN
+    cmp #C_HASH
+    beq @no
+    cmp #C_AT
+    beq @no
+    cmp #C_BAR
+    beq @no
+    ldy #0                  ; the host field
+@hf:
+    lda LN,y
+    beq @no
+    jsr kh_blank
+    beq @he
+    iny
+    bra @hf
+@he:
+    sty HE
+    jsr @skip
+    ldx #0                  ; "ssh-ed25519" and a blank
+@ty:
+    lda LN,y
+    cmp KY,x
+    bne @no
+    iny
+    inx
+    cpx #11
+    bne @ty
+    lda LN,y
+    jsr kh_blank
+    bne @no
+    jsr @skip
+    sty KP
+    lda #0                  ; the names: one is the pattern?
+    sta FD
+    sta HS
+@nm:
+    ldy HS
+@ne:
+    cpy HE                  ; the name's end (Y)
+    beq @cmp
+    lda LN,y
+    cmp #C_COMMA
+    beq @cmp
+    iny
+    bra @ne
+@cmp:
+    tya
+    sec
+    sbc HS
+    cmp NP
+    bne @next
+    phy
+    ldx #0
+    ldy HS
+@cc:
+    cpx NP
+    beq @same
+    lda LN,y
+    jsr kh_lower
+    cmp PT,x
+    bne @diff
+    inx
+    iny
+    bra @cc
+@same:
+    lda #1
+    sta FD
+@diff:
+    ply
+@next:
+    cpy HE
+    beq @names
+    iny
+    sty HS
+    bra @nm
+@names:
+    lda FD
+    beq @no
+    ldy KP                  ; the key: the same 68 characters, then its end?
+    ldx #12
+@k:
+    lda LN,y
+    cmp KY,x
+    bne @other
+    iny
+    inx
+    cpx #80
+    bne @k
+    lda LN,y
+    beq @same2
+    jsr kh_blank
+    bne @other
+@same2:
+    lda #1
+    rts
+@other:
+    lda #2
+    rts
+@no:
+    lda #0
+    rts
+@skip:                      ; Y past blanks
+    lda LN,y
+    jsr kh_blank
+    bne @sk
+    iny
+    bra @skip
+@sk:
+    rts
+endproc
+
+; Z set if A is a blank (space or tab)
+proc kh_blank
+    cmp #C_SP
+    beq @out
+    cmp #9
+@out:
+    rts
+endproc
+
+; logical files 13 and 14 closed
+proc kh_close2
+    lda #13
+    jsr __rom_calli
+    .word K_CLOSE
+    lda #14
+    jsr __rom_calli
+    .word K_CLOSE
+    rts
+endproc
+
+; all closed: 13, 14, the command channel unless it was open before
+proc kh_finish
+    jsr __rom_calli
+    .word K_CLRCHN
+    jsr kh_close2
+    lda K15
+    bne @keep
+    lda #15
+    jsr __rom_calli
+    .word K_CLOSE
+@keep:
+    rts
+endproc
