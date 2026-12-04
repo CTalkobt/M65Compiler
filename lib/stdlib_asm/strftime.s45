@@ -1,0 +1,897 @@
+; strftime.s45 — <time.h>'s strftime, the "C" locale (was stdlib/strftime.c:
+; 5.1 KB in C)
+;
+;   unsigned int strftime(char *s, unsigned int max, const char *format,
+;                         const struct tm *tm)      $10, $12, $14, $16
+;
+; The C99 conversions; E and O modifiers skipped. %z is +0000 and %Z empty
+; (the RTC has no time zone). The ISO 8601 week (%G %g %V) starts on
+; Monday; week 1 holds the year's first Thursday. The characters and the
+; names are PETSCII, as cc45's strings (a format's letters are compared as
+; the program's string has them). At most max - 1 characters and a NUL;
+; when the result does not fit, s is "" and 0 is returned.
+; A table of conversions and their handlers; the ones made of others (%c
+; %D %F %r %R %T %x %X) format their own string, one level. Numbers by
+; powers of ten taken away; the ISO week's divisions the hardware
+; divider's (time_cal.s45's __tc_div16).
+; The ZP convention in either library (__fastcall__ in <time.h>).
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _strftime
+.extern __tc_div16, __tc_q, __tc_r
+
+OUT = $08                   ; where the next character goes
+FMT = $0A                   ; the format being read
+TMP = $0C                   ; the struct tm
+STR = $0E                   ; a name
+
+TM_SEC = 0
+TM_MIN = 2
+TM_HOUR = 4
+TM_MDAY = 6
+TM_MON = 8
+TM_YEAR = 10
+TM_WDAY = 12
+TM_YDAY = 14
+
+.segment "data"
+CHARS:
+    .byte 'a', 'A', 'b', 'h', 'B', 'c', 'C', 'd', 'D', 'e', 'F', 'g', 'G', 'H', 'I'
+    .byte 'j', 'm', 'M', 'n', 'p', 'r', 'R', 'S', 't', 'T', 'u', 'U', 'V', 'w'
+    .byte 'W', 'x', 'X', 'y', 'Y', 'z', 'Z', '%'
+NCHARS = 37                 ; (the characters above; HANDLERS has as many)
+HANDLERS:
+    .word h_a, h_ua, h_b, h_b, h_ub, h_c, h_uc, h_d, h_ud, h_e, h_uf, h_g, h_ug, h_uh
+    .word h_ui, h_j, h_m, h_um, h_n, h_p, h_r, h_ur, h_us, h_t, h_ut, h_u, h_uu, h_uv
+    .word h_w, h_uw, h_ud, h_ut, h_y, h_uy, h_z, h_out, h_pct
+
+F_C:    .text "%a %b %e %H:%M:%S %Y"
+        .byte 0
+F_D:    .text "%m/%d/%y"
+        .byte 0
+F_F:    .text "%Y-%m-%d"
+        .byte 0
+F_R:    .text "%I:%M:%S %p"
+        .byte 0
+F_UR:   .text "%H:%M"
+        .byte 0
+F_T:    .text "%H:%M:%S"
+        .byte 0
+S_AM:   .text "AM"
+        .byte 0
+S_PM:   .text "PM"
+        .byte 0
+S_Z:    .text "+0000"
+        .byte 0
+D0:     .text "Sunday"
+        .byte 0
+D1:     .text "Monday"
+        .byte 0
+D2:     .text "Tuesday"
+        .byte 0
+D3:     .text "Wednesday"
+        .byte 0
+D4:     .text "Thursday"
+        .byte 0
+D5:     .text "Friday"
+        .byte 0
+D6:     .text "Saturday"
+        .byte 0
+M0:     .text "January"
+        .byte 0
+M1:     .text "February"
+        .byte 0
+M2:     .text "March"
+        .byte 0
+M3:     .text "April"
+        .byte 0
+M4:     .text "May"
+        .byte 0
+M5:     .text "June"
+        .byte 0
+M6:     .text "July"
+        .byte 0
+M7:     .text "August"
+        .byte 0
+M8:     .text "September"
+        .byte 0
+M9:     .text "October"
+        .byte 0
+M10:    .text "November"
+        .byte 0
+M11:    .text "December"
+        .byte 0
+DAYS:   .word D0, D1, D2, D3, D4, D5, D6
+MONTHS: .word M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, M11
+TENS:   .word 10000, 1000, 100, 10, 1
+
+.segment "bss"
+__sf_room:  .res 2          ; bytes left before the NUL's
+__sf_full:  .res 1
+__sf_s:     .res 2          ; s
+__sf_saved: .res 2          ; the format a composite interrupted (0: none)
+__sf_v:     .res 2          ; a number
+__sf_w:     .res 1          ;   its width
+__sf_p:     .res 1          ;   and pad (0: none)
+__sf_dig:   .res 5          ; its digits
+__sf_y:     .res 2          ; the ISO year
+__sf_k:     .res 2          ; (iso_weeks)
+__sf_t:     .res 1
+__sf_i:     .res 1          ; a count, an index
+__sf_acc:   .res 2          ; (__sf_dow)
+
+.segment "code"
+
+proc _strftime
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $12                 ; max 0: nothing
+    ora $13
+    bne @go
+    lda #0
+    tax
+    rts
+@go:
+    lda $10
+    sta OUT
+    sta __sf_s
+    lda $11
+    sta OUT+1
+    sta __sf_s+1
+    lda $12                 ; room = max - 1
+    sec
+    sbc #1
+    sta __sf_room
+    lda $13
+    sbc #0
+    sta __sf_room+1
+    lda $14
+    sta FMT
+    lda $15
+    sta FMT+1
+    lda $16
+    sta TMP
+    lda $17
+    sta TMP+1
+    lda #0
+    sta __sf_full
+    sta __sf_saved+1
+@loop:
+    jsr __sf_next
+    bne @char
+    lda __sf_saved+1        ; the end: of a composite's string, or of all
+    beq @done
+    jsr __sf_back
+    bra @loop
+@char:
+    cmp #'%'
+    beq @conv
+    jsr __sf_put
+    bra @loop
+@conv:
+    jsr __sf_next
+    cmp #'E'                ; (E and O modifiers skipped)
+    beq @mod
+    cmp #'O'
+    bne @mod_done
+@mod:
+    jsr __sf_next
+@mod_done:
+    cmp #0
+    bne @find
+    lda #'%'                ; "%" at the end: itself
+    jsr __sf_put
+    bra @done
+@find:
+    ldx #NCHARS-1
+@scan:
+    cmp CHARS,x
+    beq @handler
+    dex
+    bpl @scan
+    pha                     ; not a conversion: % and it
+    lda #'%'
+    jsr __sf_put
+    pla
+    jsr __sf_put
+    bra @loop
+@handler:
+    txa
+    asl a
+    tax
+    jsr @call
+    bra @loop
+@call:
+    jmp (HANDLERS,x)
+@done:
+    ldy #0                  ; the NUL
+    tya
+    sta (OUT),y
+    lda __sf_full
+    beq @fits
+    lda __sf_s              ; too long: "" and 0
+    sta OUT
+    lda __sf_s+1
+    sta OUT+1
+    tya
+    sta (OUT),y
+    tax
+    rts
+@fits:
+    lda OUT
+    sec
+    sbc __sf_s
+    pha
+    lda OUT+1
+    sbc __sf_s+1
+    tax
+    pla
+    rts
+    .func_flags zp_call
+endproc
+
+; A = the format's next character, FMT past it (Z set at its end)
+proc __sf_next
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z
+    ldy #0
+    lda (FMT),y
+    beq @out
+    inc FMT
+    bne @nz
+    inc FMT+1
+@nz:
+    cmp #0
+@out:
+    rts
+endproc
+
+; back to the format a composite interrupted
+proc __sf_back
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda __sf_saved
+    sta FMT
+    lda __sf_saved+1
+    sta FMT+1
+    lda #0
+    sta __sf_saved+1
+    rts
+endproc
+
+; A out, if there is room (else full)
+proc __sf_put
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    ldy __sf_room
+    bne @room
+    ldy __sf_room+1
+    bne @room
+    ldy #1
+    sty __sf_full
+    rts
+@room:
+    ldy #0
+    sta (OUT),y
+    inc OUT
+    bne @used
+    inc OUT+1
+@used:
+    lda __sf_room
+    bne @low
+    dec __sf_room+1
+@low:
+    dec __sf_room
+    rts
+endproc
+
+; the string at STR out, at most X characters
+proc __sf_puts
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta __sf_i
+@next:
+    ldy __sf_i
+    lda (STR),y
+    beq @out
+    phx
+    jsr __sf_put
+    plx
+    inc __sf_i
+    dex
+    bne @next
+@out:
+    rts
+endproc
+
+; A/X = field Y of the struct tm
+proc __sf_fld
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    iny
+    lda (TMP),y
+    tax
+    dey
+    lda (TMP),y
+    rts
+endproc
+
+; the year (tm_year + 1900) in A/X and __sf_v
+proc __sf_year
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldy #TM_YEAR
+    jsr __sf_fld
+    clc
+    adc #<1900
+    sta __sf_v
+    txa
+    adc #>1900
+    sta __sf_v+1
+    tax
+    lda __sf_v
+    rts
+endproc
+
+; field Y + 0 / + 1 out in 2 digits, '0'-padded (__sf_num2), or in X
+; digits with pad A (__sf_numw)
+proc __sf_fld2
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __sf_fld
+    sta __sf_v
+    stx __sf_v+1
+    jmp __sf_num2
+endproc
+
+; __sf_v out in 2 digits, '0'-padded
+proc __sf_num2
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #2
+    lda #'0'
+    jmp __sf_numw
+endproc
+
+; __sf_v as it is
+proc __sf_num0
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+    lda #0
+    jmp __sf_numw
+endproc
+
+; __sf_v (signed) out, at least X digits, padded with A (0: none)
+proc __sf_numw
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __sf_p
+    stx __sf_w
+    lda __sf_v+1
+    bpl @pos
+    lda #'-'                ; negative: '-' and its magnitude
+    jsr __sf_put
+    lda #0
+    sec
+    sbc __sf_v
+    sta __sf_v
+    lda #0
+    sbc __sf_v+1
+    sta __sf_v+1
+    lda __sf_w
+    beq @pos
+    dec __sf_w
+@pos:
+    lda #0                  ; the digits, without leading zeros
+    sta __sf_i
+    ldx #0                  ; (X: the power of ten)
+@power:
+    ldy #'0'
+@sub:
+    lda __sf_v
+    sec
+    sbc TENS,x
+    sta __sf_t
+    lda __sf_v+1
+    sbc TENS+1,x
+    bcc @digit
+    sta __sf_v+1
+    lda __sf_t
+    sta __sf_v
+    iny
+    bra @sub
+@digit:
+    tya
+    ldy __sf_i
+    bne @keep
+    cmp #'0'
+    bne @keep
+    cpx #8
+    bne @next
+@keep:
+    sta __sf_dig,y
+    inc __sf_i
+@next:
+    inx
+    inx
+    cpx #10
+    bcc @power
+@pad:
+    lda __sf_p              ; padded to the width
+    beq @digits
+    lda __sf_i
+    cmp __sf_w
+    bcs @digits
+    lda __sf_p
+    jsr __sf_put
+    dec __sf_w
+    bra @pad
+@digits:
+    ldx #0
+@put:
+    cpx __sf_i
+    bcs @out
+    lda __sf_dig,x
+    phx
+    jsr __sf_put
+    plx
+    inx
+    bra @put
+@out:
+    rts
+endproc
+
+; a composite: the string at A/X formatted, then the format again
+proc __sf_comp
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    pha
+    lda FMT
+    sta __sf_saved
+    lda FMT+1
+    sta __sf_saved+1
+    pla
+    sta FMT
+    stx FMT+1
+    rts
+endproc
+
+; ---- the conversions -------------------------------------------------------
+
+; %a %A: the weekday's name, 3 characters or all
+h_a:
+    ldx #3
+    bra wday_name
+h_ua:
+    ldx #99
+wday_name:
+    phx
+    ldy #TM_WDAY
+    jsr __sf_fld
+    ldx #7
+    jsr __sf_mod
+    asl a
+    tay
+    lda DAYS,y
+    sta STR
+    lda DAYS+1,y
+    sta STR+1
+    plx
+    jmp __sf_puts
+
+; %b %h %B: the month's
+h_b:
+    ldx #3
+    bra mon_name
+h_ub:
+    ldx #99
+mon_name:
+    phx
+    ldy #TM_MON
+    jsr __sf_fld
+    ldx #12
+    jsr __sf_mod
+    asl a
+    tay
+    lda MONTHS,y
+    sta STR
+    lda MONTHS+1,y
+    sta STR+1
+    plx
+    jmp __sf_puts
+
+h_c:
+    lda #<F_C
+    ldx #>F_C
+    jmp __sf_comp
+h_ud:
+    lda #<F_D
+    ldx #>F_D
+    jmp __sf_comp
+h_uf:
+    lda #<F_F
+    ldx #>F_F
+    jmp __sf_comp
+h_r:
+    lda #<F_R
+    ldx #>F_R
+    jmp __sf_comp
+h_ur:
+    lda #<F_UR
+    ldx #>F_UR
+    jmp __sf_comp
+h_ut:
+    lda #<F_T
+    ldx #>F_T
+    jmp __sf_comp
+
+; %C: the century; %y: the year in it; %Y: the year
+h_uc:
+    jsr __sf_year
+    ldy #100
+    jsr __tc_div16
+    lda __tc_q
+    sta __sf_v
+    lda __tc_q+1
+    sta __sf_v+1
+    jmp __sf_num2
+h_y:
+    jsr __sf_year
+    ldy #100
+    jsr __tc_div16
+    lda __tc_r
+    sta __sf_v
+    lda #0
+    sta __sf_v+1
+    jmp __sf_num2
+h_uy:
+    jsr __sf_year
+    jmp __sf_num0
+
+h_d:
+    ldy #TM_MDAY
+    jmp __sf_fld2
+h_e:
+    ldy #TM_MDAY
+    jsr __sf_fld
+    sta __sf_v
+    stx __sf_v+1
+    ldx #2
+    lda #' '
+    jmp __sf_numw
+h_uh:
+    ldy #TM_HOUR
+    jmp __sf_fld2
+h_um:
+    ldy #TM_MIN
+    jmp __sf_fld2
+h_us:
+    ldy #TM_SEC
+    jmp __sf_fld2
+
+; %I: the hour on a 12-hour clock (12, 1-11)
+h_ui:
+    ldy #TM_HOUR
+    jsr __sf_fld
+    sec
+@twelve:
+    cmp #12
+    bcc @h
+    sbc #12
+    bra @twelve
+@h:
+    cmp #0
+    bne @set
+    lda #12
+@set:
+    sta __sf_v
+    lda #0
+    sta __sf_v+1
+    jmp __sf_num2
+
+; %j: the day of the year, 001-366
+h_j:
+    ldy #TM_YDAY
+    jsr __sf_fld
+    jsr __sf_inc
+    ldx #3
+    lda #'0'
+    jmp __sf_numw
+
+; %m: the month, 01-12
+h_m:
+    ldy #TM_MON
+    jsr __sf_fld
+    jsr __sf_inc
+    jmp __sf_num2
+
+h_n:
+    lda #13                 ; (PETSCII's new line, as cc45's '\n')
+    jmp __sf_put
+h_t:
+    lda #9
+    jmp __sf_put
+h_pct:
+    lda #'%'
+    jmp __sf_put
+h_out:
+    rts
+
+; %p: AM / PM
+h_p:
+    ldy #TM_HOUR
+    jsr __sf_fld
+    cpx #0
+    bne @pm
+    cmp #12
+    bcs @pm
+    lda #<S_AM
+    ldx #>S_AM
+    bra @put
+@pm:
+    lda #<S_PM
+    ldx #>S_PM
+@put:
+    sta STR
+    stx STR+1
+    ldx #2
+    jmp __sf_puts
+
+h_z:
+    lda #<S_Z
+    sta STR
+    lda #>S_Z
+    sta STR+1
+    ldx #5
+    jmp __sf_puts
+
+; %u: the weekday, Monday 1 ... Sunday 7; %w: Sunday 0 ... Saturday 6
+h_u:
+    jsr __sf_mon0
+    jsr __sf_inc
+    jmp __sf_num0
+h_w:
+    ldy #TM_WDAY
+    jsr __sf_fld
+    sta __sf_v
+    stx __sf_v+1
+    jmp __sf_num0
+
+; %U: the week, Sunday its first (00-53); %W: Monday its first
+h_uu:
+    ldy #TM_WDAY
+    jsr __sf_fld
+    bra week
+h_uw:
+    jsr __sf_mon0
+    lda __sf_v
+week:
+    sta __sf_t              ; (yday + 7 - the weekday) / 7
+    ldy #TM_YDAY
+    jsr __sf_fld
+    clc
+    adc #7
+    bcc @c
+    inx
+@c:
+    sec
+    sbc __sf_t
+    bcs @d
+    dex
+@d:
+    ldy #7
+    jsr __tc_div16
+    lda __tc_q
+    sta __sf_v
+    lda __tc_q+1
+    sta __sf_v+1
+    jmp __sf_num2
+
+; %V: the ISO week; %G: its year; %g: that year in its century
+h_uv:
+    jsr __sf_iso
+    jmp __sf_num2
+h_ug:
+    jsr __sf_iso
+    lda __sf_y
+    sta __sf_v
+    lda __sf_y+1
+    sta __sf_v+1
+    jmp __sf_num0
+h_g:
+    jsr __sf_iso
+    lda __sf_y
+    ldx __sf_y+1
+    ldy #100
+    jsr __tc_div16
+    lda __tc_r
+    sta __sf_v
+    lda #0
+    sta __sf_v+1
+    jmp __sf_num2
+
+; ---- helpers ---------------------------------------------------------------
+
+; __sf_v = A/X + 1
+proc __sf_inc
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    clc
+    adc #1
+    sta __sf_v
+    txa
+    adc #0
+    sta __sf_v+1
+    rts
+endproc
+
+; __sf_v and A = the weekday counted from Monday (Monday 0 ... Sunday 6)
+proc __sf_mon0
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldy #TM_WDAY
+    jsr __sf_fld
+    sec
+    sbc #1
+    bcs @set
+    lda #6
+@set:
+    sta __sf_v
+    ldx #0
+    stx __sf_v+1
+    rts
+endproc
+
+; A = A/X modulo X' (the byte in X on entry is the divisor: A/X's high
+; byte must be small: a tm field)
+proc __sf_mod
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    stx __sf_t
+    ldx #0                  ; (the fields are small and not negative)
+    ldy __sf_t
+    jsr __tc_div16
+    lda __tc_r
+    rts
+endproc
+
+; the ISO week in __sf_v, its year in __sf_y
+proc __sf_iso
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __sf_year
+    sta __sf_y
+    stx __sf_y+1
+    jsr __sf_mon0           ; w = (yday + 11 - (Monday 1 ... Sunday 7)) / 7
+    sta __sf_t
+    inc __sf_t
+    ldy #TM_YDAY
+    jsr __sf_fld
+    clc
+    adc #11
+    bcc @c
+    inx
+@c:
+    sec
+    sbc __sf_t
+    bcs @d
+    dex
+@d:
+    ldy #7
+    jsr __tc_div16
+    lda __tc_q
+    sta __sf_v
+    lda #0
+    sta __sf_v+1
+    lda __sf_v
+    bne @not0
+    jsr __sf_ydec           ; week 0: the last of the year before
+    jsr __sf_weeks
+    sta __sf_v
+    rts
+@not0:
+    jsr __sf_weeks          ; past the year's last week: week 1 of the next
+    cmp __sf_v
+    bcs @out
+    inc __sf_y
+    bne @one
+    inc __sf_y+1
+@one:
+    lda #1
+    sta __sf_v
+@out:
+    rts
+endproc
+
+proc __sf_ydec
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda __sf_y
+    bne @d
+    dec __sf_y+1
+@d:
+    dec __sf_y
+    rts
+endproc
+
+; A = the ISO weeks of year __sf_y: 53 when its 1 Jan is a Thursday, or a
+; Wednesday in a leap year (p == 4 || q == 3), else 52
+proc __sf_weeks
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __sf_y
+    ldx __sf_y+1
+    jsr __sf_dow
+    cmp #4
+    beq @53
+    lda __sf_y
+    sec
+    sbc #1
+    pha
+    lda __sf_y+1
+    sbc #0
+    tax
+    pla
+    jsr __sf_dow
+    cmp #3
+    beq @53
+    lda #52
+    rts
+@53:
+    lda #53
+    rts
+endproc
+
+; A = (y + y/4 - y/100 + y/400) % 7 for the year A/X (__sf_v kept)
+proc __sf_dow
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta __sf_acc            ; acc = y
+    stx __sf_acc+1
+    sta __sf_k
+    stx __sf_k+1
+    lsr __sf_k+1            ; k = y / 4
+    ror __sf_k
+    lsr __sf_k+1
+    ror __sf_k
+    lda __sf_acc            ; acc += y / 4
+    clc
+    adc __sf_k
+    sta __sf_acc
+    lda __sf_acc+1
+    adc __sf_k+1
+    sta __sf_acc+1
+    lda __sf_k              ; acc += y / 400 (= (y / 4) / 100)
+    ldx __sf_k+1
+    ldy #100
+    jsr __tc_div16
+    lda __sf_acc
+    clc
+    adc __tc_q
+    sta __sf_acc
+    lda __sf_acc+1
+    adc __tc_q+1
+    sta __sf_acc+1
+    lda __sf_k              ; acc -= y / 100 (= (y / 4) / 25)
+    ldx __sf_k+1
+    ldy #25
+    jsr __tc_div16
+    lda __sf_acc
+    sec
+    sbc __tc_q
+    sta __sf_acc
+    lda __sf_acc+1
+    sbc __tc_q+1
+    tax
+    lda __sf_acc
+    ldy #7                  ; % 7
+    jsr __tc_div16
+    lda __tc_r
+    rts
+endproc

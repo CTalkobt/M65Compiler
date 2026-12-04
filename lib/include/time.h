@@ -33,7 +33,7 @@ __fastcall__ clock_t clock(void);
  * microseconds (stdlib/clock_us.c). The first call measures the frame's
  * lines (about 3 frames); with interrupts off it counts whole frames. */
 __fastcall__ unsigned long clock_us(void);
-time_t time(time_t *tp);
+__fastcall__ time_t time(time_t *tp);
 signed long difftime(time_t t2, time_t t1);
 
 /* Calendar time (MEGA65 RTC) */
@@ -49,15 +49,15 @@ struct tm {
     signed int tm_isdst;   /* DST flag (always 0) */
 };
 
-struct tm *localtime(time_t *timer);
-struct tm *gmtime(time_t *timer);
-time_t mktime(struct tm *tm);
+__fastcall__ struct tm *localtime(time_t *timer);
+__fastcall__ struct tm *gmtime(time_t *timer);
+__fastcall__ time_t mktime(struct tm *tm);
 char *asctime(struct tm *tm);
 char *ctime(time_t *timer);
 
 /* MEGA65-specific: read the RTC into a struct tm: the date and time only,
  * tm_wday and tm_yday -1 (call mktime(tm) afterwards for them), tm_isdst 0 */
-void rtc_read(struct tm *tm);
+__fastcall__ void rtc_read(struct tm *tm);
 
 /* strftime: tm formatted into s (at most max bytes with the NUL) by the
  * C99 conversions (%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M
@@ -65,7 +65,7 @@ void rtc_read(struct tm *tm);
  * modifiers ignored) in the "C" locale; %z is +0000 and %Z empty (no time
  * zones). The characters written without the NUL, or 0 when they do not
  * fit. */
-unsigned int strftime(char *restrict s, unsigned int max, const char *restrict format,
+__fastcall__ unsigned int strftime(char *restrict s, unsigned int max, const char *restrict format,
                       const struct tm *restrict tm);
 
 /* No time zones: nothing to set */
