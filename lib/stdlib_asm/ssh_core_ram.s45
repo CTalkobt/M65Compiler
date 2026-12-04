@@ -1,0 +1,7 @@
+; ssh_core_ram.s45 — ssh_core.s45's work area in the BSS, unless the program
+; places it (<ssh.h> SSH_LOW_RAM defines ___ssh_ram itself, and this
+; member is not linked)
+
+.global ___ssh_ram
+.segment "bss"
+___ssh_ram: .res 1201

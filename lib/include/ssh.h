@@ -63,6 +63,29 @@
 #define SSH_PACKET_MAX 34996            /* the largest packet taken (RFC 4253: 35000 with its length) */
 #define SSH_BUFFER_SIZE 35328UL         /* the far buffer: a packet, its tag and 256 bytes */
 
+/* SSH_LOW_RAM; at file scope in one of the program's files: the client's
+ * work areas below the program instead of in its BSS, 3.7 KB (with
+ * NET_FRAME_SIZE(590), a terminal (<vt100.h>) fits bank 0 beside them):
+ *   $0400-$08B0  the client's (1201 bytes: ssh_core.s45)
+ *   $08C0-$0C22  X25519's (867: fe25519.s45)
+ *   $0C40-$0F2F  Ed25519's (752: ed25519.s45)
+ *   $1170-$1332  SHA-512's (451: sha512_core.s45)
+ *   $1340-$14F6  SHA-256's (439: sha_core.s45)
+ * and the program's base page at $1C00 (after NET_FRAME_SIZE(590)'s frames
+ * at $1600). These are BASIC 65's run-time stack, the text screen at $0800
+ * and BASIC's variables, so a program with them:
+ *   - moves the screen first (vt_screen in <vt100.h>) and then does not
+ *     print through the KERNAL (putchar, printf, puts write at $0800, and
+ *     the editor's scrolling uses its DMA list at $1400);
+ *   - does not return to BASIC: it ends with a reset, or runs until the
+ *     machine is switched off. (BASIC's interrupt work, PLAY and the
+ *     sprites, is off while a SYS runs: $1104 bit 0.)
+ * The program's own stack can be the 8-bit one in page 1 (-fno-stack16). */
+#define SSH_LOW_RAM                                                                                  \
+    asm(".global ___ssh_ram, ___fe_ram, ___ed_ram, ___s5_ram, ___s2_ram, __zp_page, __zp_page_isr\n" \
+        "___ssh_ram = $0400\n___fe_ram = $08C0\n___ed_ram = $0C40\n___s5_ram = $1170\n"             \
+        "___s2_ram = $1340\n__zp_page = $1C00\n__zp_page_isr = $1C00\n")
+
 
 typedef struct {
     signed int s;                       /* the TCP socket */

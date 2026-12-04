@@ -1,0 +1,7 @@
+; ed25519_ram.s45 — ed25519's work area in the BSS, unless the program
+; places it (<ssh.h> SSH_LOW_RAM defines ___ed_ram itself, and this
+; member is not linked)
+
+.global ___ed_ram
+.segment "bss"
+___ed_ram: .res 752
