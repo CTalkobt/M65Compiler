@@ -30,6 +30,8 @@
 #include "tcp_sim.h"
 #include <time.h>
 
+NET_TCP_FULL;                           /* ([12]-[15]: out of order, simultaneous open) */
+
 int main(void) {
     unsigned char i, ok, buf[64];
     signed int s, n;

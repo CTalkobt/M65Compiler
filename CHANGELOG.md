@@ -6,13 +6,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ### <net.h>: TCP out-of-order data, keep-alive, simultaneous open, TIME_WAIT 30 s (#885)
 
-- **Out of order:** a segment ahead of the next byte expected is kept in the receive ring where it belongs (one range
-  per socket, widened by segments that join it); once the gap is filled the ring moves past it, no copy. It used to
-  be dropped and sent again by the peer.
+- **`NET_TCP_FULL;`** (opt-in, `stdlib_asm/net_tcp_full.s45`, about 530 bytes; left out by default so programs tight
+  on bank 0 such as `wget` still fit) links two extras:
+  - **Out of order:** a segment ahead of the next byte expected is kept in the receive ring where it belongs (one
+    range per socket, widened by segments that join it); once the gap is filled the ring moves past it, no copy.
+    Without it, it is dropped and sent again by the peer.
+  - **Simultaneous open** (RFC 9293 3.5): a SYN while in SYN_SENT goes to SYN_RCVD; their SYN-ACK or ACK establishes
+    it.
 - **Keep-alive:** `setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on)` (new, `stdlib_asm/net_sockopt.s45`;
   `ENOPROTOOPT` in `<errno.h>`): a connection silent for 60 s is probed every 10 s and dropped after 5 unanswered
-  (`ETIMEDOUT`); a listener's connections inherit it.
-- **Simultaneous open** (RFC 9293 3.5): a SYN while in SYN_SENT goes to SYN_RCVD; their SYN-ACK or ACK establishes it.
+  (`ETIMEDOUT`); a listener's connections inherit it. Its code is linked only with `setsockopt` (weak hooks).
 - **TIME_WAIT** is 30 s (was 2 s); a listener's SYN, like `socket`, takes back a closed connection's slot in TIME_WAIT
   when none is free.
 - **No window scaling:** rings are at most 16 KB, so a window never needs more than 16 bits (documented).

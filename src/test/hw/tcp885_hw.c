@@ -23,6 +23,8 @@
 #include <errno.h>
 #include <time.h>
 
+NET_TCP_FULL;                           /* (out of order, simultaneous open) */
+
 /* keep-alive's times shortened for the test (net_ka.s45's are 60 and 10) */
 __asm__(".global ___net_ka_idle, ___net_ka_intvl\n___net_ka_idle = 6\n___net_ka_intvl = 2");
 

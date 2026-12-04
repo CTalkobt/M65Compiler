@@ -153,6 +153,13 @@ __fastcall__ signed int net_nonblock(signed int s, signed int on);
  * probed every 10 s and dropped after 5 unanswered (ETIMEDOUT); a listener's
  * connections take it from the listener. 0, or -1 with errno ENOPROTOOPT
  * (another option or level), EINVAL (optlen under sizeof(int)), EBADF. */
+/* TCP's extras (#885), at file scope in one of the program's files:
+ *   NET_TCP_FULL;
+ * out-of-order data kept in the receive ring until the gap before it is
+ * filled (without: dropped, and the peer sends it again) and a simultaneous
+ * open (both ends connecting to each other at once). About 530 bytes of code:
+ * left out unless named, for programs tight on bank 0. */
+#define NET_TCP_FULL __asm__(".extern ___net_tcp_full")
 #define SOL_SOCKET   1
 #define SO_KEEPALIVE 9
 __fastcall__ signed int setsockopt(signed int s, signed int level, signed int optname, const void *optval,
