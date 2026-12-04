@@ -380,7 +380,7 @@ endproc
 ; Z set when the 32 bytes at SRC and DST are equal
 proc __ed_equal
     .reg_clobbers A, Y
-    .flag_clobbers N, Z
+    .flag_clobbers C, N, Z
     ldy #31
 @byte:
     lda (SRC),y
@@ -396,7 +396,7 @@ endproc
 ; Z set when the 32 bytes at DST are 0
 proc __ed_zero
     .reg_clobbers A, Y
-    .flag_clobbers N, Z
+    .flag_clobbers C, N, Z
     ldy #31
     lda #0
 @byte:
