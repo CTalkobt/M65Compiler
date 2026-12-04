@@ -1,3 +1,4 @@
+#include "TypeSystem.hpp"
 #include "FarPointer.hpp"
 #include "FixedType.hpp"
 #include "StructLayout.hpp"
@@ -272,12 +273,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
             // variable or a function (enum E shade; enum E *p; enum E f(void);),
             // which the general path below parses (#337)
             bool enumDef = false;
-            if (isEnum) {
-                size_t eLook = pos + 1; // after 'enum'
-                if (eLook < tokens.size() && tokens[eLook].type == TokenType::IDENTIFIER) eLook++;
-                enumDef = eLook < tokens.size() &&
-                          (tokens[eLook].type == TokenType::OPEN_BRACE || tokens[eLook].type == TokenType::SEMICOLON);
-            }
+            if (isEnum) enumDef = enumHeadEnd(pos + 1) != 0;
             if (enumDef) {
                 advance(); // enum
                 auto def = parseEnumDefinition();
@@ -4300,9 +4296,33 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
         if (auto dep = deprecated_.find(name); dep != deprecated_.end())   // (#803)
             std::cerr << formatDiagnostic(nameToken.sourceFile, nameToken.line, nameToken.column, Severity::Warning,
                 "'" + name + "' is deprecated" + (dep->second.empty() ? "" : ": " + dep->second)) << "\n";
+        // E::A (#812): an enumerator by its enum's name; an enum class's has
+        // the enum's type (it converts to an integer only by a cast)
+        if (peek().type == TokenType::SCOPE_RESOLUTION && pos + 1 < tokens.size() &&
+            tokens[pos + 1].type == TokenType::IDENTIFIER) {
+            auto sc = scopedEnumConstants_.find(name + "::" + tokens[pos + 1].value);
+            if (sc != scopedEnumConstants_.end()) {
+                advance(); advance();
+                auto lit = setPos(std::make_unique<IntegerLiteral>(sc->second), nameToken);
+                if (TypeSystem::enums().count(name)) {   // (an enum class, or one with an underlying type)
+                    lit->castType = "enum " + name;
+                    lit->castIsSigned = TypeSystem::enumInfo(lit->castType).isSigned;
+                }
+                return lit;
+            }
+            if (TypeSystem::isEnumClass("enum " + name))
+                throw std::runtime_error(formatDiagnostic(tokens[pos + 1].sourceFile, tokens[pos + 1].line,
+                    tokens[pos + 1].column, Severity::Error,
+                    "'" + tokens[pos + 1].value + "' is not an enumerator of enum class '" + name + "'"));
+        }
         auto enumIt = enumConstants.find(name);
         if (enumIt != enumConstants.end()) {
-            return setPos(std::make_unique<IntegerLiteral>(enumIt->second), nameToken);
+            auto lit = setPos(std::make_unique<IntegerLiteral>(enumIt->second), nameToken);
+            if (auto ct = enumConstTypes_.find(name); ct != enumConstTypes_.end() && ct->second.first != "enum ") {
+                lit->castType = ct->second.first;
+                lit->castIsSigned = ct->second.second;
+            }
+            return lit;
         }
 
         // Static struct method call: StructName::method(args)
@@ -4597,7 +4617,8 @@ bool Parser::isTypeStartAt(size_t look) const {
            t == TokenType::CONST || t == TokenType::VOLATILE || t == TokenType::RESTRICT ||
            t == TokenType::INT_N || t == TokenType::UINT_N || t == TokenType::ZP ||
            t == TokenType::FAR || t == TokenType::NEAR || t == TokenType::TYPEOF ||
-           (t == TokenType::IDENTIFIER && isTypedef(tokens[look].value));
+           (t == TokenType::IDENTIFIER && isTypedef(tokens[look].value) &&
+            !(look + 1 < tokens.size() && tokens[look + 1].type == TokenType::SCOPE_RESOLUTION));
 }
 
 Parser::TypeSpec Parser::parseTypeSpecifier() {
@@ -4718,13 +4739,14 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         }
     }
     else if (match(TokenType::ENUM)) {
-        if (peek().type == TokenType::IDENTIFIER && (pos+1>=tokens.size() || tokens[pos+1].type != TokenType::OPEN_BRACE)) {
+        if (!enumHeadEnd(pos) && peek().type == TokenType::IDENTIFIER) {
             ts.name = "enum " + advance().value;
             declareTag(tokens[pos-1].value, ts.name);
         } else {
             auto def = parseEnumDefinition();
             ts.name = "enum " + def->name;
         }
+        ts.isSigned = TypeSystem::enumInfo(ts.name).isSigned;
     }
     else if (match(TokenType::TYPEOF)) {
         // typeof(type) / typeof(expr) where a type is expected (a cast, a
@@ -5358,7 +5380,8 @@ Parser::TypeAlias Parser::typedefOf(const std::string& name) {
     auto td = typedefs.find(name);
     if (td != typedefs.end()) return td->second;
     tagUsedAsType_.insert(name);
-    return TypeAlias{tagTypes_.at(name), 0, false};
+    const std::string& t = tagTypes_.at(name);
+    return TypeAlias{t, 0, TypeSystem::enumInfo(t).isSigned};
 }
 
 std::shared_ptr<FuncPtrSignature> Parser::parseFuncPtrParams(const std::string& returnType, int returnPtrLevel, bool returnIsSigned) {
@@ -5479,7 +5502,7 @@ int Parser::typeByteSize(const std::string& type, int ptrLevel, int* natAlign, i
     } else if (td != typedefs.end()) {
         size = 2; na = 2;
     } else if (t.rfind("enum ", 0) == 0) {
-        size = 2; na = 2;
+        size = na = TypeSystem::enumInfo(t).size;
     } else if (t.rfind("struct ", 0) == 0 || t.rfind("union ", 0) == 0) {
         auto it = structs.find(t.substr(t.find(' ') + 1));
         if (it == structs.end() || !it->second) return -1;
@@ -5984,35 +6007,107 @@ bool Parser::alignOf(AlignofExpression& node, int64_t& out) {
     return true;
 }
 
+size_t Parser::enumHeadEnd(size_t look) const {
+    auto at = [&](size_t k) { return k < tokens.size() ? tokens[k].type : TokenType::END_OF_FILE; };
+    if ((at(look) == TokenType::IDENTIFIER && tokens[look].value == "class") || at(look) == TokenType::STRUCT) {
+        if (at(look + 1) != TokenType::IDENTIFIER) return 0;
+        look++;
+    }
+    if (at(look) == TokenType::IDENTIFIER) look++;
+    if (at(look) == TokenType::COLON) {
+        // an underlying type (not a bit-field's width: enum E : 3)
+        if (!isTypeStartAt(look + 1)) return 0;
+        look++;
+        while (at(look) != TokenType::OPEN_BRACE && at(look) != TokenType::SEMICOLON && at(look) != TokenType::END_OF_FILE &&
+               (isTypeStartAt(look) || at(look) == TokenType::INT || at(look) == TokenType::CHAR)) look++;
+    }
+    return at(look) == TokenType::OPEN_BRACE || at(look) == TokenType::SEMICOLON ? look : 0;
+}
+
 std::unique_ptr<EnumDefinition> Parser::parseEnumDefinition() {
     const Token& startToken = tokens[pos-1]; // 'enum'
     std::string name;
+    // enum class E / enum struct E (#812): its enumerators are E::A only, and
+    // it converts to an integer only by a cast
+    bool scoped = false;
+    if (((peek().type == TokenType::IDENTIFIER && peek().value == "class") || peek().type == TokenType::STRUCT) &&
+        pos + 1 < tokens.size() && tokens[pos + 1].type == TokenType::IDENTIFIER) {
+        advance();
+        scoped = true;
+    }
     if (peek().type == TokenType::IDENTIFIER) {
         name = advance().value;
         enumNames.insert(name);
         declareTag(name, "enum " + name);
     }
+    // : type, the underlying type (C23; C++ for enum class): the enum's size
+    // and signedness (int when not given)
+    TypeSystem::EnumInfo info;
+    bool hasUnderlying = false;
+    if (peek().type == TokenType::COLON && isTypeStartAt(pos + 1)) {
+        const Token& ct = advance();
+        TypeSpec u = parseTypeSpecifier();
+        std::string un = u.name;
+        bool integral = u.pointerLevel == 0 && u.arrayDims.empty() &&
+                        (un == "char" || un == "int" || un == "long" || un == "_Bool" || un.rfind("enum ", 0) == 0);
+        if (!integral)
+            throw std::runtime_error(formatDiagnostic(ct.sourceFile, ct.line, ct.column, Severity::Error,
+                "an enum's underlying type must be an integer type ('" + un + (u.pointerLevel ? " *" : "") + "' given)"));
+        info.size = un == "char" || un == "_Bool" ? 1 : un == "long" ? 4 :
+                    un.rfind("enum ", 0) == 0 ? TypeSystem::enumInfo(un).size : 2;
+        info.isSigned = u.isSigned;
+        hasUnderlying = true;
+    }
+    if (scoped && name.empty())
+        throw std::runtime_error(formatDiagnostic(startToken.sourceFile, startToken.line, startToken.column,
+            Severity::Error, "an enum class needs a name"));
+    info.scoped = scoped;
+    if (!name.empty() && (scoped || hasUnderlying)) {
+        auto prev = TypeSystem::enums().find(name);
+        if (prev != TypeSystem::enums().end() &&
+            (prev->second.scoped != info.scoped || prev->second.size != info.size || prev->second.isSigned != info.isSigned))
+            throw std::runtime_error(formatDiagnostic(startToken.sourceFile, startToken.line, startToken.column,
+                Severity::Error, "enum '" + name + "' declared again differently (enum class or underlying type)"));
+        TypeSystem::enums()[name] = info;
+    } else if (!name.empty()) {
+        auto prev = TypeSystem::enums().find(name);
+        // enum E { ... } after enum class E; / enum E : char; keeps what that said
+        if (prev != TypeSystem::enums().end()) { scoped = prev->second.scoped; info = prev->second; }
+    }
 
     if (match(TokenType::OPEN_BRACE)) {
         auto def = setPos(std::make_unique<EnumDefinition>(name), startToken);
         int currentValue = 0;
+        // an enum class's enumerators are named unqualified only in its own body
+        std::vector<std::pair<std::string, std::optional<int>>> shadowed;
         while (peek().type != TokenType::CLOSE_BRACE && peek().type != TokenType::END_OF_FILE) {
             std::string enumName = expect(TokenType::IDENTIFIER, "Expected enumerator name").value;
             if (match(TokenType::EQUALS)) {
-                // For simplicity, only integer literals for now. 
-                // Full expression evaluation would be better but this covers most cases.
                 auto valExpr = parseConditional();
                 long cv;
                 if (!evalConstInt(valExpr.get(), cv))
                     throw std::runtime_error("Expected an integer constant expression for enum value '" + enumName + "'");
                 currentValue = (int)cv;
             }
-            setEnumConstant(enumName, currentValue);
+            if (scoped) {
+                auto it = enumConstants.find(enumName);
+                shadowed.push_back({enumName, it == enumConstants.end() ? std::nullopt : std::optional<int>(it->second)});
+                enumConstants[enumName] = currentValue;
+            } else {
+                setEnumConstant(enumName, currentValue);
+                if (hasUnderlying) enumConstTypes_[enumName] = {"enum " + name, info.isSigned};
+                else enumConstTypes_.erase(enumName);
+            }
+            if (!name.empty()) scopedEnumConstants_[name + "::" + enumName] = currentValue;
             def->enumerators.push_back({enumName, currentValue});
             currentValue++;
             if (!match(TokenType::COMMA)) break;
         }
         expect(TokenType::CLOSE_BRACE, "Expected '}' after enum members");
+        for (auto it = shadowed.rbegin(); it != shadowed.rend(); ++it) {
+            if (it->second) enumConstants[it->first] = *it->second;
+            else enumConstants.erase(it->first);
+        }
         return def;
     }
     return setPos(std::make_unique<EnumDefinition>(name), startToken);
