@@ -45,6 +45,7 @@
 cc45.icallinfo = 1
 
 .global _ssh_connect, _ssh_fingerprint, _ssh_auth_password, _ssh_shell
+.global _ssh_window
 .global _ssh_send, _ssh_recv, _ssh_close
 .extern ___ssh_io_send, ___ssh_io_recv, ___dma_copy_far, _far_malloc, _far_free, _errno
 .extern _chacha20, _poly1305_init, _poly1305_update, _poly1305_finish, _poly1305
@@ -168,6 +169,8 @@ N_PTY:      .byte 7
             .ascii "pty-req"
 N_SHELL:    .byte 5
             .ascii "shell"
+N_WINCH:    .byte 13
+            .ascii "window-change"
 N_EXIT:     .byte 11
             .ascii "exit-status"
 N_BYE:      .byte 3
@@ -2391,6 +2394,59 @@ proc _ssh_shell
     lda #1
     jsr __ss_wb
     jsr __ss_answer
+    bcs @fail
+    jmp __ss_ret0
+    .func_flags zp_call
+endproc
+
+; signed int ssh_window(ssh_t *c, unsigned int cols, unsigned int rows):
+; the terminal's new size (window-change, RFC 4254 6.7; no answer)
+proc _ssh_window
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda $12
+    sta P2
+    lda $13
+    sta P2+1
+    lda $14
+    sta LEN
+    lda $15
+    sta LEN+1
+    jsr __ss_in
+    lda CUR+S_STATE
+    cmp #3
+    beq @open
+    lda #ENOTCONN
+    jsr __ss_fail
+@fail:
+    jmp __ss_ret_fail
+@open:
+    lda #M_REQUEST
+    jsr __ss_begin
+    jsr __ss_wchan
+    lda #<N_WINCH
+    ldx #>N_WINCH
+    jsr __ss_wstr
+    lda #0                  ; no answer wanted
+    jsr __ss_wb
+    lda P2
+    ldx P2+1
+    jsr __ss_wu16
+    lda LEN
+    ldx LEN+1
+    jsr __ss_wu16
+    lda #0
+    tax
+    jsr __ss_wu16
+    lda #0
+    tax
+    jsr __ss_wu16
+    jsr __ss_send_pkt
     bcs @fail
     jmp __ss_ret0
     .func_flags zp_call

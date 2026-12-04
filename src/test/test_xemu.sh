@@ -3322,7 +3322,15 @@ done
 for vtmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vtname vtflags <<< "$vtmode"
     echo "Testing test_vt100_xemu.c ($vtname)..."
-    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_vt100_xemu.c $vtname (compilation/linking failed)" "src/test-resources/test_vt100_xemu.c" "build/test/test_vt100_${vtname}_xemu.prg" "$vtflags" -- "test_vt100_$vtname" "build/test/test_vt100_${vtname}_xemu.prg" "C0C0" 14 "01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
+# Test: <vt100.h> against ls, vi, vim, nano and less as recorded in tmux
+# (src/test/gen_vt100_test.py): the screen tmux showed (#913)
+for vrmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vrname vrflags <<< "$vrmode"
+    echo "Testing test_vt100_rec_xemu.c ($vrname)..."
+    xemu_case "FAIL: test_vt100_rec_xemu.c $vrname (compilation/linking failed)" "src/test-resources/test_vt100_rec_xemu.c" "build/test/test_vt100_rec_${vrname}_xemu.prg" "$vrflags" -- "test_vt100_rec_$vrname" "build/test/test_vt100_rec_${vrname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
 # Test: <crypto.h>'s X25519 against RFC 7748's vectors (#877)

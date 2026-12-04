@@ -31,18 +31,25 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ### Library: `<vt100.h>`, a VT100 / xterm terminal on the text screen (#913)
 
-- **`vt_init`, `vt_write`, `vt_putc`, `vt_key`:** shows what a remote shell sends, for example from an `<ssh.h>`
-  session's `ssh_recv`, on conio's screen, and turns keys into the bytes a terminal sends (`lib/stdlib/vt100.c`).
+- **`vt_init`, `vt_write`, `vt_putc`, `vt_key`, `vt_reply`:** shows what a remote shell sends, for example from an
+  `<ssh.h>` session's `ssh_recv`, on the screen the VIC-IV shows, and turns keys into the bytes a terminal sends
+  (`lib/stdlib_asm/vt100.s45`, assembly: 3.8 KB of code, 170 bytes of BSS; conio is not linked).
 - **Understood:** ASCII as the nearest PETSCII on the lower-case set; CR, LF, BS and TAB; cursor movement and
-  addressing; save and restore; erase in line and erase in display; deferred wrapping in the last column, and
-  scrolling at the bottom. Attributes: bold, underline and blink through the VIC-III's attributes, reverse, and
-  the 16 foreground colours.
-- **Read and ignored:** OSC strings, private sequences and background colours. Scroll regions, insert and delete,
-  the alternate screen and line drawing are left for later.
+  addressing; save and restore; erase in line and erase in display; deferred wrapping in the last column (mode 7
+  turns it off); scroll regions (CSI `r`), scrolling up and down (`S`, `T`, `ESC D` / `M`); inserting and
+  deleting rows and characters (`L`, `M`, `@`, `P`, `X`); repeating the last character (`b`); DEC line drawing
+  (`ESC ( 0`, SO / SI); a shown cursor (mode 25); the alternate screen (modes 1049, 1047, 47: the main one kept
+  in far memory); application cursor keys (mode 1). Answers to the status and position reports (`CSI 5n`, `6n`)
+  and to device attributes (`CSI c`) for the program to send back, `vt_reply`. Attributes: bold, underline and
+  blink through the VIC-III's attributes, reverse, and the 16 foreground colours.
+- **Read and ignored:** OSC / DCS strings, other private sequences and background colours.
+- **`ssh_window(&c, cols, rows)`** (`<ssh.h>`): the `window-change` request, for a terminal whose size changes.
 - **`textcolor`:** keeps bits 4-7, the VIC-III's attributes (blink, reverse, bold, underline), instead of masking
   them off.
-- **`test_vt100_xemu.c`:** checks the screen and colour RAM after each kind of sequence, in both calling
-  conventions.
+- **Tests:** `test_vt100_xemu.c` checks the screen and colour RAM after each kind of sequence;
+  `test_vt100_rec_xemu.c` plays what `ls --color`, vi, vim, nano and less sent in an 80x25 tmux pane (recorded by
+  `src/test/gen_vt100_test.py` in the OpenSSH test container) and compares the screen with tmux's, cell by cell;
+  both in both calling conventions. `src/test/hw/sshwin_hw.c` checks `ssh_window` against OpenSSH on a MEGA65.
 
 ### cc45: a call with too few arguments reports the count, not a parameter undeclared (#922)
 
