@@ -386,7 +386,7 @@ totals code bytes by IR operation).
   as constant/fixed only with exactly one definition. Validation:
   `test_iropt_xemu.c` (xemu) and `src/test/test_optimizations.sh` (`make test`).
   The `CC45_IPO`/`CC45_LTCO`/`CC45_BANK_ANALYSIS` variables do not exist.
-- **Working pragmas**: `once`, `push_macro`/`pop_macro`, `weak`, `cc45 recurse`, `net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)` (`<net.h>`'s frame buffers), `net_irq_ring(n)` (`net_irq`'s ring), `http_buffers_at(addr)`, `net_sockets(n, buf)` (`<net.h>`'s sockets and ring size, #883),
+- **Working pragmas**: `once`, `push_macro`/`pop_macro`, `weak`, `cc45 recurse`, `net_frames(n)` / `net_frames_at(n, addr)` / `net_frames_bss(n)` (`<net.h>`'s frame buffers), `net_irq_ring(n)` (`net_irq`'s ring), `http_buffers_at(addr)`, `tls_buffer_at(addr)`, `net_sockets(n, buf)` (`<net.h>`'s sockets and ring size, #883),
   `signed_default`/`unsigned_default`, `no_stack16`, `stack_top`, `stack_size`,
   `max_inline_ir_size`, `max_unroll_bytes`, `optimize(...)` (`optimize(off)` / `optimize(on)`: functions compiled as written, ca45 `.noopt_start`/`.noopt_end`), `encoding`, `overlay(name)`, `section("NAME", addr)`; `no_zp_save`/`set_bp`
   (only `-S`). Accepted without effect: `exit_rts`/`exit_halt`/`exit_brk`,

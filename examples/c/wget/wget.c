@@ -22,6 +22,7 @@
  * the unshifted ones BASIC's line has: the name NAME on the disk).
  */
 #include <http.h>
+#include <tls.h>                        /* (TLS_BUFFER_AT) */
 #include <cbm.h>
 #include <stdio.h>
 #include <string.h>
@@ -39,6 +40,7 @@ NET_SOCKETS(WGET_SOCKETS, 1536);        /* (61 bytes of BSS a socket) */
 HTTP_BUFFERS_AT(0x1AA0);                /* and http's after them, to $1D27 */
 HTTP_HTTPS;
 #pragma section("low", 0x1D28)          /* and the program's own buffers after http's */
+TLS_BUFFER_AT(0x1D91);                  /* and TLS's 256 bytes after them, to $1E90 */
 
 __section("low") static char line[81];
 __section("low") static char name[24];
