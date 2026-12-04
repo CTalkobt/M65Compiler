@@ -1,0 +1,40 @@
+/etc:
+total 196
+-rw-r--r--    1 root     root             7 Oct 21 21:52 [0;0malpine-release[m
+drwxr-xr-x    1 root     root          4096 Dec  4 15:12 [1;34mapk[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mbusybox-paths.d[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mcrontabs[m
+-rw-r--r--    1 root     root            97 Dec 27  2025 [0;0menvironment[m
+-rw-r--r--    1 root     root            89 Mar 24  2026 [0;0mfstab[m
+-rw-r--r--    1 root     root           525 Dec  4 04:12 [0;0mgroup[m
+-rw-r--r--    1 root     root           510 Mar 24  2026 [0;0mgroup-[m
+-rw-r--r--    1 root     root            13 Dec  4 04:12 [0;0mhostname[m
+-rw-r--r--    1 root     root           172 Dec  4 04:12 [0;0mhosts[m
+-rw-r--r--    1 root     root           570 Mar 24  2026 [0;0minittab[m
+-rw-r--r--    1 root     root            51 Oct 21 21:52 [0;0missue[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mlogrotate.d[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mmodprobe.d[m
+-rw-r--r--    1 root     root            15 Mar 24  2026 [0;0mmodules[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mmodules-load.d[m
+-rw-r--r--    1 root     root           284 Mar 24  2026 [0;0mmotd[m
+lrwxrwxrwx    1 root     root            12 Dec  4 04:12 [1;36mmtab[m -> [0;0m/proc/mounts[m
+-rw-r--r--    1 root     root         12198 Oct 22 14:19 [0;0mnanorc[m
+drwxr-xr-x    8 root     root          4096 Oct 21 21:52 [1;34mnetwork[m
+-rw-r--r--    1 root     root           205 Mar 24  2026 [0;0mnsswitch.conf[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mopt[m
+lrwxrwxrwx    1 root     root            21 Oct 21 21:52 [1;36mos-release[m -> [0;0m../usr/lib/os-release[m
+drwxr-xr-x    2 root     root          4096 Dec  4 04:12 [1;34mpam.d[m
+-rw-r--r--    1 root     root           743 Dec  4 04:12 [0;0mpasswd[m
+-rw-r--r--    1 root     root           743 Dec  4 04:12 [0;0mpasswd-[m
+drwxr-xr-x    7 root     root          4096 Oct 21 21:52 [1;34mperiodic[m
+-rw-r--r--    1 root     root           547 Mar 24  2026 [0;0mprofile[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34mprofile.d[m
+-rw-r--r--    1 root     root          3144 Mar 24  2026 [0;0mprotocols[m
+-rw-r--r--    1 root     root           248 Dec  4 04:12 [0;0mresolv.conf[m
+drwxr-xr-x    2 root     root          4096 Oct 21 21:52 [1;34msecfixes.d[m
+-rw-r--r--    1 root     root           156 Jan 10  2026 [0;0msecuretty[m
+drwxr-xr-x    4 root     root          4096 Dec  4 04:12 [1;34msecurity[m
+-rw-r--r--    1 root     root         12813 Mar 24  2026 [0;0mservices[m
+-rw-r-----    1 root     shadow         393 Dec  4 04:12 [0;0mshadow[m
+-rw-r-----    1 root     shadow         288 Dec  4 04:12 [0;0mshadow-[m
+-rw-r--r--    1 root     root            38 Mar 24  2026 [0;0mshells[m

@@ -89,6 +89,9 @@ __fastcall__ signed int ssh_connect(ssh_t *c, signed int s);
 __fastcall__ void ssh_fingerprint(const ssh_t *c, unsigned char fp[32]);
 __fastcall__ signed int ssh_auth_password(ssh_t *c, const char *user, const char *password);
 __fastcall__ signed int ssh_shell(ssh_t *c, const char *term, unsigned int cols, unsigned int rows);
+/* The terminal's new size after ssh_shell (window-change, RFC 4254 6.7):
+ * 0, or -1 (ENOTCONN before the shell, or the socket's error) */
+__fastcall__ signed int ssh_window(ssh_t *c, unsigned int cols, unsigned int rows);
 __fastcall__ signed int ssh_send(ssh_t *c, const void *buf, unsigned int len);
 __fastcall__ signed int ssh_recv(ssh_t *c, void *buf, unsigned int len);
 __fastcall__ signed int ssh_close(ssh_t *c);
