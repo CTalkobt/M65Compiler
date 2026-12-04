@@ -3464,6 +3464,20 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             continue;
         }
 
+        // A default value: int x = 4; (#810; the IRBuilder checks it is a constant)
+        auto parseMemberDefault = [&](StructMember& m) {
+            if (peek().type != TokenType::EQUALS) return;
+            Token eq = peek();
+            advance();
+            auto fail = [&](const std::string& msg) {
+                throw std::runtime_error(formatDiagnostic(eq.sourceFile, eq.line, eq.column, Severity::Error, msg));
+            };
+            if (isUnion) fail("a union member cannot have a default value ('" + m.name + "')");
+            if (m.isFlexible) fail("a flexible array member cannot have a default value ('" + m.name + "')");
+            if (peek().type == TokenType::SEMICOLON || peek().type == TokenType::COMMA)
+                fail("Expected a default value after '=' for member '" + m.name + "'");
+            m.defaultValue = std::shared_ptr<Expression>(parseExpression());
+        };
         std::string memberName = expect(TokenType::IDENTIFIER, "Expected member name").value;
         std::vector<int> memberArrayDims;
         std::vector<std::unique_ptr<Expression>> memberVlaDims;
@@ -3528,6 +3542,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             memberVlaDims.resize(memberArrayDims.size());
             sm.vlaDimExprs = std::move(memberVlaDims);
         }
+        parseMemberDefault(sm);
         def->members.push_back(std::move(sm));
 
         // Multi-member declarations: long p_x, p_y;
@@ -3575,6 +3590,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             esm.isFlexible = extraFlex;
             esm.alignment = takePendingAlign();
             takePendingSection(false);
+            parseMemberDefault(esm);
             def->members.push_back(std::move(esm));
         }
         while (tryParseAttribute()) {}

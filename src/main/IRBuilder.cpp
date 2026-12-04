@@ -3077,6 +3077,10 @@ struct IRBuilder::InitImageCtx {
     bool runtime = false;
     ir::Operand base;
     ir::SourceLoc sl;
+    // What the initializer wrote (members' default values go only elsewhere,
+    // #810): byte ranges (offset, size), and bit-fields (offset, bit offset)
+    std::vector<std::pair<int, int>> covered;
+    std::set<std::pair<int, int>> coveredBits;
 };
 
 const IRBuilder::IRStructInfo* IRBuilder::structOf(const std::string& type) {
@@ -3128,6 +3132,95 @@ void IRBuilder::addVtableWords(ir::Module::GlobalVar& gv, const std::string& typ
     for (const auto& [off, sym] : slots) gv.initWords[off] = sym;
 }
 
+// A member's default value (#810): a constant, kept as a literal of its value
+// (a string for a pointer or a char array)
+std::shared_ptr<Expression> IRBuilder::memberDefaultLiteral(const StructMember& m) {
+    Expression* e = m.defaultValue.get();
+    Expression* bare = e;
+    while (auto* cast = dynamic_cast<CastExpression*>(bare)) bare = cast->expression.get();
+    auto fail = [&](const std::string& msg) {
+        throw std::runtime_error(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error, msg));
+    };
+    bool charArray = m.arrayDims.size() == 1 && m.pointerLevel == 0 && getTypeSize(m.type, 0) == 1;
+    if (dynamic_cast<StringLiteral*>(bare)) {
+        if (charArray || (m.pointerLevel > 0 && m.arrayDims.empty())) return m.defaultValue;
+        fail("the default value of member '" + m.name + "' cannot be a string");
+    }
+    if (!m.arrayDims.empty())
+        fail("an array member's default value must be a string ('" + m.name + "')");
+    if (m.pointerLevel == 0 && structOf(m.type))
+        fail("a struct or union member cannot have a default value ('" + m.name + "'): its own members can");
+    ConstValue cv;
+    if (!ConstEval::eval(e, *this, cv))
+        fail("the default value of member '" + m.name + "' must be a constant expression");
+    std::shared_ptr<Expression> lit;
+    if (cv.isFloat()) lit = std::make_shared<FloatLiteral>(cv.asDouble());
+    else lit = std::make_shared<IntegerLiteral>(cv.intValue());
+    lit->line = e->line; lit->column = e->column; lit->sourceFile = e->sourceFile;
+    return lit;
+}
+
+// The members with default values in an object of this type (also in arrays
+// and nested members), by offset
+void IRBuilder::collectDefaultSlots(const std::string& type, int ptrLevel, const std::vector<int>& dims, int base,
+                                    std::vector<std::pair<int, const IRMemberInfo*>>& out) {
+    if (ptrLevel > 0) return;
+    const IRStructInfo* si = structOf(type);
+    if (!si || si->isUnion) return;
+    int count = 1;
+    for (int d : dims) count *= d;
+    for (int k = 0; k < count; k++) {
+        int off = base + k * si->totalSize;
+        for (const auto& mn : si->memberOrder) {
+            auto mit = si->members.find(mn);
+            if (mit == si->members.end()) continue;
+            const IRMemberInfo& mi = mit->second;
+            if (mi.defaultValue) out.push_back({off + mi.offset, &mi});
+            else if (mi.bitWidth == 0) collectDefaultSlots(mi.type, mi.pointerLevel, mi.arrayDims, off + mi.offset, out);
+        }
+    }
+}
+
+// The default values of the members the initializer left out (all of them
+// without one), written as the initializer's values are
+bool IRBuilder::applyMemberDefaults(InitImageCtx& c, const std::string& type, int ptrLevel, const std::vector<int>& dims) {
+    std::vector<std::pair<int, const IRMemberInfo*>> slots;
+    collectDefaultSlots(type, ptrLevel, dims, 0, slots);
+    for (const auto& [off, mi] : slots) {
+        bool done = false;
+        int size = mi->bitWidth > 0 ? getTypeSize(mi->type, 0) : objectSize(mi->type, mi->pointerLevel, mi->arrayDims);
+        if (mi->bitWidth > 0 && c.coveredBits.count({off, mi->bitOffset})) done = true;
+        for (const auto& [o, n] : c.covered)
+            if (off < o + n && o < off + size) { done = true; break; }
+        if (done) continue;
+        Expression* e = mi->defaultValue.get();
+        bool ok = mi->arrayDims.empty()
+            ? initScalar(c, off, mi->type, mi->pointerLevel, mi->bitWidth, mi->bitOffset, e)
+            : initObject(c, off, mi->type, mi->pointerLevel, mi->arrayDims, e);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// A global or static without an initializer: an image with the default values
+void IRBuilder::addMemberDefaults(ir::Module::GlobalVar& gv, const std::string& type, int ptrLevel,
+                                  const std::vector<int>& dims) {
+    if (gv.hasImage) return;   // (laid out from its initializer, defaults included)
+    std::vector<std::pair<int, const IRMemberInfo*>> slots;
+    collectDefaultSlots(type, ptrLevel, dims, 0, slots);
+    if (slots.empty()) return;
+    if (gv.hasInitValue && (gv.initValue != 0 || !gv.initList.empty() || !gv.initLabels.empty())) return;
+    ir::Module::GlobalVar trial = gv;
+    trial.initBytes.assign((size_t)std::max(0, objectSize(type, ptrLevel, dims)), 0);
+    trial.initWords.clear();
+    trial.initStrings.clear();
+    InitImageCtx c{&trial};
+    if (!applyMemberDefaults(c, type, ptrLevel, dims)) return;
+    trial.hasImage = true;
+    trial.hasInitValue = true;
+    gv = trial;
+}
+
 // A name in a static initializer that is declared nowhere is an error, as
 // in a function body (the image builders would otherwise store 0 for it)
 void IRBuilder::checkStaticInitNames(Expression* e) {
@@ -3170,6 +3263,7 @@ bool IRBuilder::buildInitImage(ir::Module::GlobalVar& gv, const std::string& typ
     trial.initStrings.clear();
     InitImageCtx c{&trial};
     if (!initObject(c, 0, type, ptrLevel, dims, init)) return false;
+    if (!applyMemberDefaults(c, type, ptrLevel, dims)) return false;
     trial.hasImage = true;
     trial.hasInitValue = true;
     gv = trial;
@@ -3223,6 +3317,7 @@ bool IRBuilder::initLocalAggregate(const ir::Operand& vreg, const std::string& t
     c.base = base;
     c.sl = sl;
     initObject(c, 0, type, ptr, dims, init);
+    applyMemberDefaults(c, type, ptr, dims);
     return true;
 }
 
@@ -3254,6 +3349,7 @@ bool IRBuilder::initObject(InitImageCtx& c, int off, const std::string& type, in
             is.value = str->value.substr(0, n);
             is.escMask = str->escMask.substr(0, std::min(str->escMask.size(), (size_t)n));
             is.encoding = stringEncodingOf(*str);
+            c.covered.push_back({off, objectSize(type, ptr, dims)});
             if (c.runtime) {
                 // Copy the text from the string literal (the rest is zeroed)
                 if (n > 0) {
@@ -3270,6 +3366,7 @@ bool IRBuilder::initObject(InitImageCtx& c, int off, const std::string& type, in
         // A struct member initialized from another struct value. One of 1, 2
         // or 4 bytes is carried as an integer value: store it as one
         int sz = objectSize(type, ptr, dims);
+        c.covered.push_back({off, sz});
         if (aggregateBlockSize(type, ptr) == 0) {
             ir::Type t = mapType(type, ptr);
             bool saved = computeAddressOnly_;
@@ -3406,6 +3503,8 @@ bool IRBuilder::fillAggregate(InitImageCtx& c, int off, const std::string& type,
 // function name) written little-endian at off
 bool IRBuilder::initScalar(InitImageCtx& c, int off, const std::string& type, int ptr, int bitWidth, int bitOffset,
                            Expression* e) {
+    if (bitWidth > 0) c.coveredBits.insert({off, bitOffset});
+    else c.covered.push_back({off, std::max(1, getTypeSize(type, ptr))});
     if (c.runtime) {
         // Evaluate and store, converted to the object's type
         ir::Type t = mapType(type, ptr);
@@ -4886,6 +4985,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
             }
         }
         recordGlobalType();
+        addMemberDefaults(gv, node.type, node.pointerLevel, node.arrayDims);
         addVtableWords(gv, node.type, node.pointerLevel, node.arrayDims);
         if (gv.bank >= 0 && !gv.hasInitValue) {
             // (zeros: kept in its bank with the others, no BSS there)
@@ -4978,6 +5078,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         // (no initializer: BSS, zeroed by crt0 like an uninitialized global;
         // an explicit = 0 stays in DATA, which -fbss-fill=V does not touch)
 
+        addMemberDefaults(gv, node.type, node.pointerLevel, node.arrayDims);
         addVtableWords(gv, node.type, node.pointerLevel, node.arrayDims);
         module_.globals.push_back(gv);
         module_.debugGlobals.push_back({node.name, globalName,
@@ -5254,6 +5355,31 @@ void IRBuilder::visit(VariableDeclaration& node) {
             store.src2 = vreg;
             store.loc = loc(node);
             emit(store);
+        }
+    }
+
+    // Members' default values (#810): an object declared without an
+    // initializer gets them all (one with a braced initializer got those it
+    // left out, in initLocalAggregate)
+    if (currentFunc_ && !node.isStatic && !node.isExtern && !node.initializer) {
+        std::vector<std::pair<int, const IRMemberInfo*>> slots;
+        collectDefaultSlots(node.type, node.pointerLevel, node.arrayDims, 0, slots);
+        if (!slots.empty()) {
+            auto base = allocVreg(ir::Type::PTR);
+            ir::Inst addr;
+            addr.op = ir::Op::ADDR_LOCAL;
+            addr.dest = base;
+            addr.resultType = ir::Type::PTR;
+            addr.src1 = ir::Operand::vreg(vreg.vregId, ir::Type::PTR);
+            addr.loc = loc(node);
+            emit(addr);
+            currentFunc_->memoryVregs.insert(vreg.vregId);
+            ir::Module::GlobalVar none;
+            InitImageCtx c{&none};
+            c.runtime = true;
+            c.base = base;
+            c.sl = loc(node);
+            applyMemberDefaults(c, node.type, node.pointerLevel, node.arrayDims);
         }
     }
 
@@ -11068,6 +11194,7 @@ void IRBuilder::visit(StructDefinition& node) {
         mi.arrayDims = m.arrayDims;
         mi.bitWidth = m.bitWidth;
         mi.funcPtrSig = m.funcPtrSig;
+        if (m.defaultValue) mi.defaultValue = memberDefaultLiteral(m);
         mi.size = lm[i].size;
         mi.offset = lr.placed[i].offset;
         if (m.bitWidth > 0) mi.bitOffset = lr.placed[i].bitOffset;
