@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_audio_xemu.c` masks the audio DMA's read-only `sample_valid` bit (#971)
+
+- Bit 2 of a channel's control register (`$D720` + 16 × ch) is `audio_dma_sample_valid` (mega65-core
+  `gs4510.vhdl`): set once the channel's DMA has fetched a sample, kept through stop, re-enable and reset, 0 only
+  from power-on; not in the MEGA65 Book's table; 0 in xemu. Check [6] compared the whole register, so on a MEGA65 it
+  failed once any sample had played since power-on. It now masks the bit; `<audio_digi.h>` and stdlib.md describe
+  it; `src/test/hw/digi_hw.c` shows the registers raw.
+
 ### Tests: the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`, #782)
 
 - `make test-xemu`'s tests run one at a time on a MEGA65 and checked as xemu's are: the cases from `test_xemu.sh`'s

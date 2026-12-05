@@ -43,6 +43,7 @@ is not a failure.
 | `raster_hw.c` | The raster (#955): `hw_raster_get_line`'s range in PAL and NTSC (a MEGA65: 0-312 and 6-261; xemu 0-311 and 0-262), `wait_line`, `in_vblank`, `get_x`. |
 | `input_hw.c` | Keys pressed through the virtual key registers from the program's start (#956): each key `input_key` gives and its frame; a modifier written with its key is sometimes scanned after it. |
 | `basic_ti_hw.c` | basic45's TI conversion against BASIC 65's FDIV in both standards (#957): the results 1-2 units apart (the hardware divider rounds differently from xemu). |
+| `digi_hw.c` | `test_audio_xemu.c`'s check [6] (`<audio_digi.h>`): every audio DMA register it reads back, raw, against what the test wants; the control registers' bit 2 (the read-only `sample_valid` flag, #971) shows as a difference once a sample has played since power-on. |
 | `wide64_hw.c` | `test_wide_shiftdiv_xemu.c` run as it is, its result bytes sent to the PC (#960); the pattern for running any `*_xemu.c` test by hand: its results read by DMA, under the ROM at `$C000`. |
 
 ## The runtime tests on a MEGA65 (`run_xemu_hw.sh`, #782)
