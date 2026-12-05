@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_hw_peripherals_xemu.c` checks against the hardware, on any machine (#954)
+
+- It expected xemu's revision (R3), no SDRAM, its missing cycle counter and attic RAM. Now: the revision `$D629`'s,
+  SDRAM exactly on an R6, the cycle counter moved on across `hw_sleep` (or xemu's `$FFFFFFFF`), `hw_get_sysinfo` as
+  the calls say, 384 KB (+ 8 MB with attic RAM); xemu's own values still when its ID reads "Xemu".
+
 ### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
 
 - **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
