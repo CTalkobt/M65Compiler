@@ -2,22 +2,25 @@
  * port functions (#645)
  *
  * Results at $C0C0 (01 = pass):
- *   [0] hw_get_revision (xemu: MEGA65 R3), has_sdram (not an R6: 0),
- *       vic_version 4
+ *   [0] hw_get_revision ($D629's; xemu: MEGA65 R3), has_sdram (an R6's
+ *       only), vic_version 4 (checked against the hardware, so on a MEGA65
+ *       too: xemu's own values when its ID reads "Xemu", #954)
  *   [1] hw_get_cpu_speed (crt0: 40); hw_set_cpu_speed to 3, 2, 1 and back
  *       to 40: the speed read back and the bits ($D031 bit 6, $D054 bit 6,
  *       $D030 bit 0), the hot register bit as it was; 7: 0
  *   [2] hw_debug_print: the characters sent ('\n' two); off: 0; on again
  *   [3] hw_sleep(100): 5 frames (PAL) gone; hw_wake, battery -1,
- *       breakpoints 0, hw_get_cycles (xemu: $FFFFFFFF, no counter)
- *   [4] hw_get_sysinfo: the parts above, ram_size 384 + 8192 (xemu has
- *       attic RAM), the attic byte probed left as it was
+ *       breakpoints 0, hw_get_cycles moved on across it (xemu: $FFFFFFFF,
+ *       no counter)
+ *   [4] hw_get_sysinfo: the parts above, ram_size 384, + 8192 with attic
+ *       RAM (xemu has it), the attic byte probed left as it was
  *   [5] input_joyport_detect: ports 1 and 2 empty (xemu: no paddles, no
  *       joystick pressed), port 3 unknown; input_set_mouse_mode (port 3,
  *       mode 9: 0); input_joyport_name
  *   [6] $AA sentinel
  */
 #include <hw_peripherals.h>
+#include <mega65_version.h>
 #include <input.h>
 #include <dma.h>
 #include <string.h>
@@ -30,10 +33,15 @@ int main(void) {
     mega65_sysinfo_t si;
     unsigned char hot = REG(0xD05D) & 0x80, a0 = 0x3C, a1;
     clock_t t0;
+    unsigned long c0, c1;
     int ok;
+    /* xemu ($D632-$D635 "Xemu"): its own values too; a MEGA65's are its own (#954) */
+    int xemu = REG(0xD632) == 0x58 && REG(0xD633) == 0x65 && REG(0xD634) == 0x6D && REG(0xD635) == 0x75;
     OUT[6] = 0;
 
-    ok = hw_get_revision() == MEGA65_R3 && !hw_has_sdram() && hw_get_vic_version() == 4;
+    ok = hw_get_revision() == mega65_get_revision() && hw_has_sdram() == (hw_get_revision() == MEGA65_R6) &&
+         hw_get_vic_version() == 4;
+    if (xemu) ok = ok && hw_get_revision() == MEGA65_R3 && !hw_has_sdram();
     OUT[0] = ok;
 
     ok = hw_get_cpu_speed() == 40;
@@ -52,18 +60,22 @@ int main(void) {
     OUT[2] = ok;
 
     t0 = clock();
+    c0 = hw_get_cycles();
     hw_sleep(100);
+    c1 = hw_get_cycles();
     ok = (unsigned long)(clock() - t0) >= 5 && (unsigned long)(clock() - t0) <= 7;
     hw_wake();
     ok = ok && hw_battery_percent() == -1 && hw_set_breakpoint(0x2000) == 0 && hw_clear_breakpoint(0x2000) == 0;
-    ok = ok && hw_get_cycles() == 0xFFFFFFFFUL;    /* (xemu: the counter not emulated, $FF bytes) */
+    /* the cycle counter: moved on (a MEGA65), or xemu's $FFFFFFFF (not emulated) */
+    ok = ok && (xemu ? c0 == 0xFFFFFFFFUL && c1 == 0xFFFFFFFFUL : c1 != c0);
     OUT[3] = ok;
 
     dma_copy_far(0x8000000UL, (unsigned long)(unsigned int)&a0, 1);
     si = hw_get_sysinfo();
     dma_copy_far((unsigned long)(unsigned int)&a1, 0x8000000UL, 1);
-    ok = si.revision == MEGA65_R3 && si.cpu_speed == 40 && !si.has_sdram && si.vic_version == 4 &&
-         si.ram_size == 384 + 8192 && a1 == 0x3C;
+    ok = si.revision == hw_get_revision() && si.cpu_speed == 40 && si.has_sdram == hw_has_sdram() &&
+         si.vic_version == 4 && (si.ram_size == 384 || si.ram_size == 384 + 8192) && a1 == 0x3C;
+    if (xemu) ok = ok && si.ram_size == 384 + 8192;       /* (xemu has attic RAM) */
     OUT[4] = ok;
 
     ok = input_joyport_detect(1) == JOYPORT_EMPTY && input_joyport_detect(2) == JOYPORT_EMPTY &&

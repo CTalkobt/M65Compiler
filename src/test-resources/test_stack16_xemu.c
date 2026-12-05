@@ -2,7 +2,10 @@
  *
  * Results at $C0C0:
  *   [0] SPH inside main ($BF by default, $01 with -fno-stack16)
- *   [1] E flag inside main ($00 by default, $20 with -fno-stack16)
+ *   [1] the stack's width inside main ($00 16-bit, E clear, by default; $20
+ *       8-bit, E set, with -fno-stack16): with SP's low byte at $00 a push
+ *       takes SPH down one (16-bit) or wraps within the page (8-bit). Not
+ *       PHP's bit 5: on a real 45GS02 it reads 1 whatever E is (#949)
  *   [2] recursion DEPTH deep returns DEPTH (> 256 bytes of stack by default),
  *       with ROM IRQs taken at the bottom
  *   [3] variable-size alloca in a recursive function (asm alloca)
@@ -28,15 +31,28 @@
 
 void *alloca(unsigned int size);
 
-unsigned char sph, pflags;
+unsigned char sph, spl_saved, sph_pushed;
 static jmp_buf jb;
 
+/* SPH, and SPH after a push from SPL $00 (the stack pointer and the flags
+   put back after; interrupts off meanwhile) */
 __attribute__((noinline)) void probe(void) {
-    __asm__("tsy");
-    __asm__("sty _sph");
     __asm__("php");
-    __asm__("pla");
-    __asm__("sta _pflags");
+    __asm__("sei");
+    __asm__("tsx");
+    __asm__("tsy");
+    __asm__("stx _spl_saved");
+    __asm__("sty _sph");
+    __asm__("ldx #$00");
+    __asm__("txs");
+    __asm__("pha");
+    __asm__("tsy");
+    __asm__("sty _sph_pushed");
+    __asm__("ldy _sph");
+    __asm__("tys");
+    __asm__("ldx _spl_saved");
+    __asm__("txs");
+    __asm__("plp");
 }
 
 static void wait_frames(int n) {
@@ -69,7 +85,7 @@ int main(void) {
     int r;
     probe();
     OUT[0] = sph;
-    OUT[1] = pflags & 0x20;
+    OUT[1] = sph_pushed == sph ? 0x20 : 0x00;   /* (wrapped in its page: 8-bit) */
     r = deep(DEPTH);
     OUT[2] = r == DEPTH;
     r = va(VA_N);

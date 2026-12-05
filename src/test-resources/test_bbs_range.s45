@@ -1,0 +1,15 @@
+; test_bbs_range.s45 — bbs / bbr out of an 8-bit offset's range (#948): the
+; opposite test over a 16-bit bra, forward and backward; a near one stays 3
+; bytes
+.global f
+.segment "code"
+proc f
+@back:
+    bbs7 $30, @far
+    .res 200
+    bbr2 $31, @back
+@near:
+    bbs0 $32, @near
+@far:
+    rts
+endproc
