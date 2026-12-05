@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: al45: `mega65-flag-stale` on an arithmetic result's flags after a `stq` (#984)
+
+- A branch on the N / Z of an arithmetic result (`sbcq`, `adcq`, `adc`, `sbc`, `and`, the shifts, `inc`, `inq`,
+  `negq`, ...) that a `stq` sets again from A (the low byte) is now reported: `sbcq k_t` / `stq k_d` / `bpl` (the
+  #865 pattern, found again in a program's `kepler.s45`). Another instruction that sets N / Z there (an `lda`) is
+  the writer's own choice and is not reported; `php` / `plp` keeps the flags.
+- The simulated `neg.16`, `neg.32`, `not.16`, `not.32` (registers) are no longer taken as reading every flag, which
+  hid a stale comparison before one (`cmpq` / `stq` / `bpl` / `neg.32`).
+- `opcodes.md`: xemu now sets N / Z after `stq` as a MEGA65 does.
+
 ### Fixed: a 1-byte struct or union was stored as 2 bytes (#991)
 
 - `*p = s`, `s = *p` and the other moves of a 1-byte struct or union (`struct { char a; }`) read and wrote 16 bits,
@@ -653,7 +663,7 @@ section is below, under v1.7.0's heading).
 ### cc45 / ca45 / al45: STQ sets N and Z from A (#865)
 
 - On a MEGA65 STQ's `NEG NEG` prefix leaves N and Z set from A (the low byte), not unchanged as the Book's STQ entry
-  and xemu have it: measured, storing `$00000600` sets Z, `$00000080` N. In `<net.h>`'s assembly TCP a `sbcq` /
+  and xemu then had it (xemu now does the same): measured, storing `$00000600` sets Z, `$00000080` N. In `<net.h>`'s assembly TCP a `sbcq` /
   `stq` / `beq` took every ACK whose difference had a low byte of `$00` or `$80`+ as old. The tools now model it:
   cc45's flag-restore pruning counts `stq` as setting N/Z, al45's `mega65-flag-stale` reports a branch on a
   comparison's N/Z after a `stq` (`php` / `stq` / `plp` keeps them), and ca45's tracked flags forget N/Z at a `stq`

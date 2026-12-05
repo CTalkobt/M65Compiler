@@ -1,4 +1,5 @@
-; mega65-flag-stale: a comparison whose flags are set again before a branch
+; mega65-flag-stale: a comparison whose flags are set again before a branch,
+; an arithmetic result's N / Z set again by a stq (#984)
     * = $2000
 start:
     lda $20
@@ -16,7 +17,39 @@ start:
     cmpq $26
     stq $2a             ; (#865: its NEG NEG prefix sets N and Z from A)
     beq is5             ; EXPECT mega65-flag-stale
+    ldq $26
+    sec
+    sbcq $2e
+    stq $2a             ; (#984: N of A, not of the difference)
+    bpl is5             ; EXPECT mega65-flag-stale
+    lda $20
+    clc
+    adc #3
+    stq $2a
+    beq is5             ; EXPECT mega65-flag-stale
+    cmpq $26
+    stq $2a
+    bpl pos1            ; EXPECT mega65-flag-stale
+    neg.32              ; (reads no flag: the carry is not used later)
+pos1:
+    stq $2e
 ; used as they should be
+    ldq $26
+    sec
+    sbcq $2e
+    php                 ; (the difference's flags kept across stq)
+    stq $2a
+    plp
+    bpl is5
+    sec
+    sbcq $2e
+    stq $2a
+    lda $20             ; (N / Z of the load: the writer's choice)
+    bpl is5
+    clc
+    adc #1
+    sta $22             ; (sta sets no flag)
+    beq is5
     lda $20
     cmp #5
     beq is5
