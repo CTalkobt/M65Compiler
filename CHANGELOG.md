@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_romram_xemu.c` checks the ROM area's protection by its writes (#951)
+
+- On a MEGA65 `$D67D` reads `$00` outside the hypervisor, whatever the protection (xemu shows bit 2), so checks
+  [1], [3] and [4], which wanted the bit set, failed there. The protection itself works on the hardware, for DMA and
+  CPU writes alike (`src/test/hw/romram_hw.c`). The test now checks that a write is ignored or takes, as
+  `romram_enable` does; stdlib.md says so.
+
 ### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
 
 - Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
