@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: cc45/cp45 search the `-I` directories before the library's headers (#977)
+
+- The order was `CC45_INCLUDE`, the library's headers, then `-I`, so a program could not stand its own header for a
+  library one. It is now GCC's: the including file's directory, `-I` (in order), `CC45_INCLUDE` (as `CPATH`), the
+  library's headers. `test_compiler.sh` checks it; cc45.md, cp45.md and stdlib.md describe it.
+
 ### Tests: `test_audio_xemu.c` masks the audio DMA's read-only `sample_valid` bit (#971)
 
 - Bit 2 of a channel's control register (`$D720` + 16 × ch) is `audio_dma_sample_valid` (mega65-core

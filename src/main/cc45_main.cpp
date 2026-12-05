@@ -453,7 +453,8 @@ int main(int argc, char** argv) {
         clint::registerRules(lintEngine);
         lintCtx.engine = &lintEngine;
     }
-    std::vector<std::string> includePaths;
+    std::vector<std::string> includePaths;   // CC45_INCLUDE, then the library's headers
+    std::vector<std::string> userIncludes;   // -I, searched before those (#977)
     std::string systemInclude;      // the library's headers (cl45: not the project's code)
     std::map<std::string, std::string> symbols;
     bool outputFileSet = false;
@@ -766,9 +767,9 @@ int main(int argc, char** argv) {
         } else if (Logger::parseFlag(arg, config.verboseLevel)) {
             // -v ... -vvvv (cumulative), -v0: Logger.hpp
         } else if (arg == "-I" && i + 1 < allArgs.size()) {
-            includePaths.push_back(allArgs[++i]);
+            userIncludes.push_back(allArgs[++i]);
         } else if (arg.substr(0, 2) == "-I") {
-            includePaths.push_back(arg.substr(2));
+            userIncludes.push_back(arg.substr(2));
         } else if (arg.substr(0, 2) == "-D") {
             // -DNAME[=V], or -D NAME[=V] as GCC takes it (#723: -D alone
             // defined an empty name and NAME became the input file)
@@ -850,9 +851,8 @@ int main(int argc, char** argv) {
             lintEngine.listRules(std::cout);
             return 0;
         }
-        // (the system headers; not includePaths.back(), which is the last -I
-        // directory when there is one: a project header there was dropped
-        // and the system headers reported)
+        // (the system headers by name: the search list holds the -I
+        // directories too, a project's headers)
         lintCtx.systemDirs.push_back(systemInclude);
         // (and a CC45_INCLUDE directory that holds the library's headers: a
         // copy of them, as in the Docker image, is not the project's code; #630)
@@ -889,8 +889,12 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Set compilation config
-    config.includePaths = includePaths;
+    // Set compilation config. The search order (after the including file's
+    // directory), as GCC's: -I, then CC45_INCLUDE (as CPATH), then the
+    // library's headers, so a program's -I header can stand for one of the
+    // library's (#977; -I came last)
+    config.includePaths = userIncludes;
+    config.includePaths.insert(config.includePaths.end(), includePaths.begin(), includePaths.end());
     config.symbols = symbols;
 
     // Use CompilationPipeline to compile
