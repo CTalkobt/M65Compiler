@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: a parameter or local named as an earlier global array was indexed with the array's type (#992)
+
+- With `static signed int p[4];` above `void f(unsigned char *p) { p[1] = x; }`, `p[1]` took the global's element
+  type and dimensions: a 16-bit store at `p + 2`. The global's dimensions and pointee type are now looked up only
+  when no local or parameter has the name. Test `test_shadow_array_xemu.c`.
+
 ### Fixed: pointers to pointers through a typedef, and far pointers to pointers (#990)
 
 - `typedef char *cp; cp *x;` was compiled as a `char *x` (the typedef's pointer level dropped when the declarator
