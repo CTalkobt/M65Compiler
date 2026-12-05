@@ -20,4 +20,4 @@ Checklist for preparing and publishing a release: version bump, clean build, the
 
 ## Status
 
-The suite version is `SUITE_VERSION` in `include/Version.hpp` (currently `1.5.1.dev`; `cc45 --version` prints it with the git hash). The last tagged release is v1.5.0; CHANGELOG.md also has a `[v1.5.1] - 2026-11-28` section, which has no tag or GitHub release.
+The suite version is `SUITE_VERSION` in `include/Version.hpp` (currently `1.7.0`; `cc45 --version` prints it with the git hash). The release before it is v1.5.0; 1.5.1 was an internal version, never released: its changes are in v1.7.0's.

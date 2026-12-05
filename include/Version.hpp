@@ -7,7 +7,7 @@
 #include <string>
 
 #ifndef SUITE_VERSION
-#define SUITE_VERSION "1.5.1.dev"
+#define SUITE_VERSION "1.7.0"
 #endif
 
 #ifndef GIT_HASH
