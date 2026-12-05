@@ -694,6 +694,12 @@ else
     failed=$((failed + 1))
 fi
 
+# Test: 1-byte structs and unions moved as one byte (#991)
+for s1mode in "stack|-fno-zpcall" "zp|"; do
+    IFS='|' read -r s1name s1flags <<< "$s1mode"
+    xemu_case "FAIL: test_struct1_xemu.c $s1name (compilation/linking failed)" "src/test-resources/test_struct1_xemu.c" "build/test/test_struct1_${s1name}_xemu.prg" "$s1flags" -- "test_struct1_$s1name" "build/test/test_struct1_${s1name}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: far pointers (#68): T __far *p reads and writes bank 4 and bank 0
 # through 32-bit indirect addressing; members, arithmetic, initializers,
 # parameters and returns, both conventions
