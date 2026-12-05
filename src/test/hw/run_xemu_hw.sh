@@ -15,7 +15,7 @@
 # results as one UDP datagram (port 4590), straight through the Ethernet
 # controller. Then, one test at a time:
 #   1. etherload -5 -r: the MEGA65 reset, the test run (as xemu boots it);
-#      tried up to 3 times
+#      tried up to 3 times, each given ETHERLOAD_TIMEOUT seconds (30)
 #   2. the datagram waited for, up to HW_TIMEOUT seconds (60); the next test
 #      as soon as it comes; none: "timed out" (a hang, a crash, or a test
 #      that turned the Ethernet controller off)
@@ -27,13 +27,14 @@
 #
 # Environment: PC_IP (else the address of the route out), PC_MAC (else that
 # interface's), HW_SRC_IP (the datagram's source: the PC's network, host
-# .253), HW_TIMEOUT, ETHERLOAD (~/.local/bin/etherload), XEMU_TIMEOUT_OK
+# .253), HW_TIMEOUT, ETHERLOAD_TIMEOUT, ETHERLOAD (~/.local/bin/etherload), XEMU_TIMEOUT_OK
 # (as test_xemu.sh's).
 set -u
 cd "$(dirname "$0")/../../.."
 FILTER="${1:-.}"
 ETHERLOAD=${ETHERLOAD:-$HOME/.local/bin/etherload}
 HW_TIMEOUT=${HW_TIMEOUT:-60}
+ETHERLOAD_TIMEOUT=${ETHERLOAD_TIMEOUT:-30}
 OUT=build/hw/xemu_hw
 mkdir -p "$OUT"
 RESULTS="$OUT/results.txt"
@@ -111,12 +112,13 @@ hw_run() {
         { report FAIL "$name" "compilation/linking failed"; return 0; }
     local t0=$SECONDS try rp
     rm -f "$d/saved.bin"
-    python3 -I "$HWDIR/recv.py" "$d/saved.bin" "$seq" "$HW_TIMEOUT" > "$d/recv.log" 2>&1 &
+    # (the receiver kept past etherload's tries; the test's HW_TIMEOUT counted from the load, below)
+    python3 -I "$HWDIR/recv.py" "$d/saved.bin" "$seq" $((HW_TIMEOUT + 3 * (ETHERLOAD_TIMEOUT + 2))) > "$d/recv.log" 2>&1 &
     rp=$!
     for _ in $(seq 20); do grep -q ready "$d/recv.log" 2>/dev/null && break; sleep 0.1; done
     local sent=0
     for try in 1 2 3; do
-        if "$ETHERLOAD" --quiet -5 -r "$d/prog.prg"; then sent=1; break; fi
+        if timeout "$ETHERLOAD_TIMEOUT" "$ETHERLOAD" --quiet -5 -r "$d/prog.prg"; then sent=1; break; fi
         sleep 2
     done
     if [ $sent = 0 ]; then
@@ -124,7 +126,10 @@ hw_run() {
         report FAIL "$name" "etherload failed 3 times"
         return 0
     fi
-    wait $rp
+    local end=$((SECONDS + HW_TIMEOUT))
+    while kill -0 $rp 2>/dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
+    kill $rp 2>/dev/null
+    wait $rp 2>/dev/null
     if [ ! -s "$d/saved.bin" ]; then
         if [[ " ${XEMU_TIMEOUT_OK:-} " == *" $name "* ]]; then report PASS "$name" "no datagram: allowed"; else
             report FAIL "$name" "timed out: no result in $HW_TIMEOUT s"; fi
