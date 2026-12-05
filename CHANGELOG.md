@@ -2,7 +2,10 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
-## [Unreleased]
+## [v1.7.0] - 2026-12-05
+
+The release after v1.5.0. It includes the changes of 1.5.1, an internal version that was never released (its
+section is below, under v1.7.0's heading).
 
 ### Changed: the check for a run-time divisor of 1 in 32-bit division is off by default; `-fdiv1-fix` (#795)
 
@@ -1024,9 +1027,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Tests: `bin/test_validation alloc` (SacSlotShare and VRegAllocator on their own), `src/test/test_alloc_report.sh`
   (the report, the same object with and without it, the map's sections, sharing happening at all).
 
-## [v1.5.1] - 2026-11-28
+### Fixes to v1.5.0 (wrong code; the internal 1.5.1, never released)
 
-Fixes to v1.5.0 (wrong code), from `release/1.5.1`.
+From `release/1.5.1`.
 
 ### Block-scope statics of the same name in one function are separate variables (#828)
 
