@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: ca45: jump threading dropped a label only a `bbs` / `bbr` named (#972)
+
+- The JmpBra pass's last step drops an RTS after an unconditional jump, with its labels, when nothing names them. It
+  looked for the labels in operands and directive arguments, not in a `bbs` / `bbr`'s target (kept apart, in
+  `bitBranchTarget`): the label and the RTS went, and the `bbs` branched past its function's end, into the next
+  one's data. `test_tgi_bitplane_xemu.c` (stack convention) has such a far `bbs7` since #958, so on a MEGA65 it hung
+  at that branch (in xemu the bytes there happened to do no harm).
+- `test_assembler.sh`: every label a `bbs` / `bbr` in that test names is kept.
+
 ### Tests: the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`, #782)
 
 - (crt0's `___exit_hook` lines laid out as af45 wants; the getting-started guide's program is 3 bytes longer with

@@ -344,6 +344,31 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing that jump threading keeps a label only a bbs / bbr names (Issue #972)..."
+# test_tgi_bitplane_xemu.c (stack convention) has a far bbs7 to the label
+# before its function's RTS: jump threading took the label for unused (it
+# looked in operands, not a bbs's target), dropped it and the RTS, and the
+# bbs went past the function's end. Every label a bbs / bbr names is kept.
+BL=build/test/test_bbs_label
+rm -rf "$BL" && mkdir -p "$BL"
+if (cd "$BL" && ../../../bin/cc45 -O2 -c -fno-zpcall --save-temps ../../../src/test-resources/test_tgi_bitplane_xemu.c -o t.o45 >/dev/null 2>&1) &&
+   $AS -O2 -c "$BL"/temp_*.s45 -o "$BL/t2.o45" -L "$BL/t2.lst" >/dev/null 2>&1; then
+    missing=""
+    for l in $(grep -oE 'bb[rs][0-7] +\$[0-9A-Fa-f]+, *@[A-Za-z0-9_]+' "$BL"/temp_*.s45 | grep -oE '@[A-Za-z0-9_]+$' | sort -u); do
+        grep -qE "^[0-9a-f]+: +$l:" "$BL/t2.lst" || missing="$missing $l"
+    done
+    if [ -z "$missing" ]; then
+        echo "SUCCESS: every label a bbs / bbr names is kept"
+        passed=$((passed + 1))
+    else
+        echo "FAIL: labels a bbs / bbr names were dropped:$missing"
+        failed=$((failed + 1))
+    fi
+else
+    echo "FAIL: test_tgi_bitplane_xemu.c did not compile / assemble for the bbs label check"
+    failed=$((failed + 1))
+fi
+
 echo "Testing TailDedup with data after a jsr (Issue #796)..."
 # two tails differing only in the .word after their jsr stay apart; tails
 # without data merge
