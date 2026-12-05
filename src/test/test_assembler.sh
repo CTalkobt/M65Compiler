@@ -329,6 +329,21 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing bbs / bbr out of range (#948)..."
+# a far target: the opposite test (bbs <-> bbr) skipping 3 bytes, then a
+# 16-bit bra to it; a near one stays bbs; no wrapped 8-bit offset
+$AS -c src/test-resources/test_bbs_range.s45 -o build/test/test_bbs_range.o45 >/dev/null 2>&1
+BR=$(./bin/objdump45 -d build/test/test_bbs_range.o45 2>&1)
+if grep -qE '0000:\s+7f 30 03\s+bbr7' <<< "$BR" && grep -qE '0003:\s+83 d2 00\s+bra\s+\$00d7' <<< "$BR" &&
+   grep -qE 'af 31 03\s+bbs2' <<< "$BR" && grep -qE '83 2d ff\s+bra\s+\$0000' <<< "$BR" &&
+   grep -qE '8f 32 fd\s+bbs0' <<< "$BR"; then
+    echo "SUCCESS: bbs / bbr out of range: the opposite test over a 16-bit bra"
+    passed=$((passed + 1))
+else
+    echo "FAIL: bbs / bbr out of range ($(grep -E 'bb[rs]|bra' <<< "$BR" | tr -s ' \t' ' ' | tr '\n' ';'))"
+    failed=$((failed + 1))
+fi
+
 echo "Testing TailDedup with data after a jsr (Issue #796)..."
 # two tails differing only in the .word after their jsr stay apart; tails
 # without data merge
