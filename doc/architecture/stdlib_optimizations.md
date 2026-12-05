@@ -2,7 +2,7 @@
 
 How the performance-relevant parts of the C library are implemented, their known limits, and open work. For the API see [stdlib.md](stdlib.md).
 
-No cycle counts are given: none have been measured on hardware or xemu for the current library. `src/test-resources/bench_stdlib_critical.c` contains micro-benchmarks for these functions, but it is not built by any target and times with a byte read from `$D711`, which is not a jiffy counter; it needs a real timer (CIA timer or `clock()`) before its numbers mean anything.
+Times are measured by `make bench-stdlib` (`src/test/bench_stdlib.sh`, #982): `src/test-resources/bench_stdlib_critical.c` run in xemu at 40.5 MHz, each benchmark timed with `clock_us()` and its results checked. In xemu, 2026-12-05 (`-O2`, ZP convention; per call): malloc + free of 32 bytes 24.8 us, memcpy of 256 bytes 28.2 us, memset of 512 bytes 19.9 us, strlen of 5 / 123 characters 4.6 / 44.9 us, strcmp of equal 9-character strings 10.5 us (3.5 us when the first character differs), qsort of 8 ints 562 us and of 32 reversed ints 3.55 ms, bsearch in 64 ints 119 us (found) / 142 us (missing), rand 2.8 us. These are xemu's timings; a MEGA65's own come from running the program there.
 
 ## Assembly Routines (`lib/stdlib_asm/`, ZP convention)
 
@@ -74,6 +74,5 @@ One formatter for all `printf`/`sprintf`/`snprintf`/`fprintf` variants, writing 
 
 | Item | Notes |
 |------|-------|
-| Benchmarks | Fix `bench_stdlib_critical.c` timing and add a target that runs it on xemu |
 | `malloc` | Size-class free lists for small blocks; in-place `realloc` growth |
 | `qsort` | Word/long fast paths in `swap`; iterate on the larger partition |

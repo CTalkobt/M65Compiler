@@ -72,8 +72,8 @@ the packages of `src/deps/deps_table.sh` (which README.md repeats); the CI
 (`.github/workflows/compile-check.yml`) runs part of it on each push.
 
 `make bench` (the 6502 C compiler benchmarks in xemu, [benchmarks.md](../architecture/benchmarks.md)) and
-`make bench-optimizer` (a code-size comparison whose runtime check uses the mmemu emulator, no longer used
-for testing) are not part of the release gate.
+`make bench-optimizer` (code size at `-O2` and `-O0`, both programs' results checked in xemu) and `make
+bench-stdlib` (the library's critical-path functions timed in xemu) are not part of the release gate.
 
 **Optional: the runtime tests on a real MEGA65** (#782). `src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs
 `make test-xemu`'s tests on a MEGA65 on the local network, one at a time (`etherload -5 -r`, each test's results

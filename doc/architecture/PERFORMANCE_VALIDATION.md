@@ -61,5 +61,5 @@ Execution speed was not measured for these programs. `make bench` measures it fo
 ## Related Targets
 
 - `make bench` (`src/bench/run_bench.py`) builds and times the c-bench-64 benchmarks in xemu and prints sizes and times beside other compilers' published results: [benchmarks.md](benchmarks.md).
-- `make bench-optimizer` (`src/test/bench_optimizer.sh`) compiles `bench_optimizer.c` at `-O2` and at `-O0` to standalone assembly (`-o x.s`) and assembles it with `ca45`. It checks results with the mmemu emulator, which is no longer used for testing; the size comparison part needs only `bin/cc45` and `bin/ca45`.
-- `src/test-resources/bench_stdlib_critical.c` contains library micro-benchmarks but is not wired into any target.
+- `make bench-optimizer` (`src/test/bench_optimizer.sh`) builds `bench_optimizer.c` at `-O2` and at `-O0` (the programs' sizes, the library linked, and the standalone assembly's instruction lines), then runs both in xemu and checks their 16 result bytes at `$C0C0` and their exit status (#982; without xemu only the sizes).
+- `make bench-stdlib` (`src/test/bench_stdlib.sh`) runs `bench_stdlib_critical.c` in xemu: malloc / free, memcpy, memset, strlen, strcmp, qsort, bsearch and rand, each timed with `clock_us()` and its results checked, the time per call printed (#982). The times are xemu's; a MEGA65's come from running the program there.

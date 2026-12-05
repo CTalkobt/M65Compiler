@@ -2,9 +2,10 @@
 // Compile with: cc45 -c bench_optimizer.c -o bench_optimizer.o45
 // Compare sizes: cc45 bench_optimizer.c -o bench_opt.s
 //                cc45 -O0 bench_optimizer.c -o bench_noopt.s
-// Run in emulator to verify correctness.
+// make bench-optimizer (src/test/bench_optimizer.sh) runs both in xemu and
+// checks the 16 bytes at $C0C0 (#982).
 
-volatile char *result = (char *)0x4000;
+volatile char *result = (char *)0xC0C0;
 
 // --- Benchmark 1: LICM (#130) ---
 // Loop-invariant r*40 should be hoisted out of inner loop
@@ -80,11 +81,12 @@ void bench_array_loop() {
     result[15] = 0xAA;       // marker
 }
 
-void main() {
+int main(void) {
     bench_licm();
     bench_strength_reduction();
     bench_type_narrowing();
     bench_algebraic();
     bench_branch_fold();
     bench_array_loop();
+    return 0;
 }

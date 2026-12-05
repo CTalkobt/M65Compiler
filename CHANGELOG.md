@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `make bench-optimizer` checks its results in xemu; `make bench-stdlib` (#982)
+
+- `make bench-optimizer` checked `bench_optimizer.c`'s results with mmemu (skipped without it), the last use of
+  mmemu in the build. It now runs the `-O2` and `-O0` programs in xemu and checks their 16 result bytes at `$C0C0`,
+  their exit status and that they ran, and exits 1 when one fails; the sizes are the programs' (the library
+  linked).
+- `bench_stdlib_critical.c` timed with `$D711` (the audio DMA's enable register, not a timer) and was in no target.
+  Its benchmarks are now timed with `<time.h>`'s `clock_us()`, each with its results checked (its `qsort`
+  comparator subtracted unsigned ints), and `make bench-stdlib` (`src/test/bench_stdlib.sh`) runs it in xemu and
+  prints the time per call; stdlib_optimizations.md has the numbers.
+
 ### Fixed: `hw_get_cycles()` counts: BASIC 65's TI counter (#983)
 
 - `<hw_peripherals.h>`'s `hw_get_cycles()` read `$D7E4`-`$D7E7`, which is the math unit's iteration counter
