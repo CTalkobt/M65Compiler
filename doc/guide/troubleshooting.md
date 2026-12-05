@@ -275,6 +275,14 @@ go in banks 4-5 or attic RAM (`__bank(n)`, `far_malloc`: [cc45.md](../bin/cc45.m
 `__heap_end` ([cc45.md](../bin/cc45.md#heap)). A program can never end above `$BFFF`: `$C000`-`$CFFF` reads as
 ROM in C65 mode, and ln45 stops with *"program ends at $C200, above the end of bank 0's RAM $BFFF"*.
 
+## A 32-bit division by 1 is one too low
+
+`0xFFFFFFFFUL / d` with `d == 1` gives `0xFFFFFFFE` (and `% d` gives 1), on a MEGA65 and in xemu. The
+MEGA65's hardware divider is one low for a divisor of 1 and a dividend over `$88000000`, a known issue of
+every core to date (mega65-core #987). A constant `/ 1` is exact (cc45 does not divide); for a divisor
+that may be 1 at run time, build with `cc45 -fdiv1-fix`, which checks for it (about 50 bytes; off by
+default). See [cc45's Known Limitations](../bin/cc45.md#known-limitations).
+
 ## xemu and the MEGA65 ROM
 
 The runtime tests, the tutorials' screens, dbg45 and `basic45 --emulator` run programs in xemu

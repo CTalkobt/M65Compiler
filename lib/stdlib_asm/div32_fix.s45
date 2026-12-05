@@ -1,0 +1,38 @@
+; div32_fix.s45 — the library's 32-bit division routines with the check for a
+; divisor of 1 (#795): the MEGA65's hardware divider gives one less than the
+; quotient for a divisor of 1 and a dividend over $88000000 (a known issue of
+; the core, mega65-core #987; xemu models it). divmod.s45's __divu32 ... leave
+; the check out; cc45 -fdiv1-fix calls these instead (hand-written assembly:
+; .div1_fix for its own div.32 / mod.32, and these names).
+
+    .cpu 45gs02
+    .div1_fix
+
+__zp_scratch2 = $0A
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+    .split "__divs32_fix"
+.global __divs32_fix
+__divs32_fix:
+    div.s32 .AXYZ, __zp_scratch2
+    rts
+
+    .split "__divu32_fix"
+.global __divu32_fix
+__divu32_fix:
+    div.32 .AXYZ, __zp_scratch2
+    rts
+
+    .split "__mods32_fix"
+.global __mods32_fix
+__mods32_fix:
+    mod.s32 .AXYZ, __zp_scratch2
+    rts
+
+    .split "__modu32_fix"
+.global __modu32_fix
+__modu32_fix:
+    mod.32 .AXYZ, __zp_scratch2
+    rts

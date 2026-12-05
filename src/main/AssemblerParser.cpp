@@ -1158,6 +1158,13 @@ void AssemblerParser::pass1() {
                 sacMode = true;
                 stmt->size = 0;
             }
+            else if (stmt->dir.name == "div1_fix") {
+                // .div1_fix — the file's 32-bit div / mod with a divisor known only at run time
+                // check for 1 (the MEGA65's divider is one low then for a dividend over
+                // $88000000, mega65-core #987); off by default (cc45 -fdiv1-fix)
+                div1Fix = true;
+                stmt->size = 0;
+            }
             else if (stmt->dir.name == "function_sections") {
                 // .function_sections — the object gets a section table (per-function linking)
                 functionSections = true;
@@ -2838,7 +2845,7 @@ int AssemblerParser::calculateInstructionSize(const Instruction& instr, uint32_t
 void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
     static const std::set<std::string> known = {
         "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpindex", "bptop", "bss", "byte", "cleanup", "code", "const",
-        "cpu", "data", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
+        "cpu", "data", "div1_fix", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
         "fixed_prefix_size", "flag_clobbers", "float", "frame_size", "zar", "frameptr_zp", "func_flags", "function_sections",
         "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split",
         "dbg_type", "dbg_var", "global", "import", "incbin", "init", "loc", "local", "long", "noopt_start", "noopt_end", "org",

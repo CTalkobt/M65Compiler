@@ -311,6 +311,7 @@ void CodegenStage::generateAssembly() {
             std::ostringstream ss;
             IRCodeGen codegen(ss);
             codegen.setFunctionSections(functionSections_);
+            codegen.setDiv1Fix(div1Fix_);
             codegen.setF32PtrCall(objectOnly_ && optOn("FloatCopyCall"));
             if (round == 3)   // (it did not settle: everything, for the functions in question)
                 for (auto& o : clobberOverrides) o.second = {0x0F, 0x0F};

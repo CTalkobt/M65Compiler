@@ -7,6 +7,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 The release after v1.5.0. It includes the changes of 1.5.1, an internal version that was never released (its
 section is below, under v1.7.0's heading).
 
+### Changed: the check for a run-time divisor of 1 in 32-bit division is off by default; `-fdiv1-fix` (#795)
+
+- The MEGA65's hardware divider gives one less than the quotient for a divisor of 1 and a dividend over
+  `$88000000`, in every core to date (mega65-core #987) and in xemu. Since 1.5.1, every 32-bit `/` and `%` with a
+  divisor known only at run time checked for 1 (+31 bytes in a typical program's `__divu32` / `__modu32`, more where
+  ca45 expands them inline). That check is now opt-in: `cc45 -fdiv1-fix` (ca45 `.div1_fix`; the library's new
+  `__divs32_fix`, `__divu32_fix`, `__mods32_fix`, `__modu32_fix` in `stdlib_asm/div32_fix.s45`). A constant divisor
+  of 1 stays exact (cc45 reads the dividend). Without the switch, a divisor of 1 at run time with a dividend over
+  `$88000000` gives the divider's result: a known issue, in cc45.md's Known Limitations and the troubleshooting guide.
+- Tests: `test_div1_default_xemu.c` (the default: constant 1 exact, run-time 1 below `$88000000` exact);
+  `test_divmod_sweep_xemu.c` built with `-fdiv1-fix`.
+
 ### Library: `scanf`: `%[`, `%c`, `%n` and the integer prefixes linked only when used (351 bytes less)
 
 - **Split out of the `scanf` engine:** `%[set]` (`stdlib_asm/scanf_set.s45`, with its 32-byte set), `%c` (`scanf_c.s45`), `%n` (`scanf_n.s45`), and the prefixes of `%i %o %x %X %p` (`0x`, `$`, a leading 0: `scanf_prefix.s45`). Each is now a hook with a weak stub in `scanf_core.s45`, whose helpers became global procs (`___sc_*`).
