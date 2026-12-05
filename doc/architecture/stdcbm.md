@@ -123,7 +123,7 @@ void print_at(char col, char row, char *msg) {
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `cbm_rdtim` | `unsigned long cbm_rdtim(void)` | KERNAL RDTIM (`$FFDE`): the MEGA65's returns the CIA 1 time of day in packed BCD (Y hours, X minutes, A seconds, Z tenths; the C64's jiffy count is not on the machine). Returned as `0xHHMMSSTT`: hours `$00`-`$23`, minutes and seconds `$00`-`$59`, tenths `$00`-`$09` (12:34:56.7 is `0x12345607`; #742, it was an `int` of hours and minutes). For frames use `clock()` (`<time.h>`) |
+| `cbm_rdtim` | `unsigned long cbm_rdtim(void)` | KERNAL RDTIM (`$FFDE`): the MEGA65's returns the CIA 1 time of day in packed BCD (Y hours, X minutes, A seconds, Z tenths; the C64's jiffy count is not on the machine). Returned as `0xHHMMSSTT`: hours `$00`-`$23`, minutes and seconds `$00`-`$59`, tenths `$00`-`$09` (12:34:56.7 is `0x12345607`; #742, it was an `int` of hours and minutes). The KERNAL turns the CIA's 12-hour clock into 24 hours by adding 12 for PM, so its 12 o'clock hours come out as `$24` (12 PM) and `$12` (12 AM); `cbm_rdtim` corrects them to `$12` and `$00` (#908; no other hour gives those values). For frames use `clock()` (`<time.h>`) |
 
 ## Serial Bus (IEC)
 

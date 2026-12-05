@@ -23,14 +23,15 @@ assembler, not to this path.
 `src/main/IROptimizer.cpp` after IR generation (`-O1` and up), in this order:
 `inferPurity` (which functions are `const` / pure), `optimizeLoopUnroll`
 (from `-O4`), `optimizeConstArgs`, `optimizeParamNarrowing`, `optimizeStrengthReduction`,
-`optimizeAlgebraic`, `optimizeTypeNarrowing`, `optimizeBranchFold`, `optimizeCSE`,
+`optimizeAlgebraic`, `optimizeTypeNarrowing`, `optimizeBranchFold`,
+`optimizeConstVariables` (under `algebraic-simplify`), `optimizeCSE`,
 `optimizeShareDivMod`, `optimizeLICM`, `optimizeLoopStrengthReduction`,
 `optimizeCopyChains`, then `optimizeTypeNarrowing`, `optimizeCopyChains`,
 `optimizeAddrElemFusion`, `optimizeStrengthReduction` and `optimizeAlgebraic`
 again; `removeDeadTemps`; the leaf-function pointer allocation
 (`leafPointerParamsToZp`); `optimizePostIncrementSink`; the late folds
-(`foldElemIndexOffset`, `foldGlobalOffsetAccess`, `foldFarOffset`,
-`foldNegOffset`, `orderCommutativeOperands`) and last `optimizeBlockReorder`.
+(`foldElemIndexOffset`, `foldGlobalOffsetAccess`, `forwardGlobalStores`,
+`foldFarOffset`, `foldNegOffset`, `orderCommutativeOperands`) and last `optimizeBlockReorder`.
 Loop rotation follows in `CodegenStage::generateAssembly`. The catalog's
 passes are switchable with `-f[no-]<name>` and per function with
 `#pragma cc45 optimize(...)` (`ir::passEnabled`, `Function::optOverrides`); see
@@ -100,7 +101,7 @@ Printed names are those of `ir::opName()`.
 | Moves | `copy` |
 | Control flow | `br`, `br_cond`, `br_indirect` (computed goto), `switch`, `ret` (`RET` and `RET_VOID`, the latter printed `ret void`) |
 | Calls | `call`, `call_void`, `call_indirect` |
-| Float (CBM 40-bit) | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FCMP`, `FNEG`, `FTOI`, `ITOF`, `FCONST` — all printed as `unknown` (missing from `opName`). IRCodeGen lowers the arithmetic and comparisons to runtime calls: `__float_add` … (the BASIC 65 ROM's routines, `lib/src/float_rom.s45`, reached through `__float_romcall`, #614), or `__ffast_add` … (RAM routines, `stdlib_asm/float_fast.s45`) with `-ffast-float=1` / `-Ospeed` (`Module::fastFloat`) |
+| Float (CBM 40-bit) | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FCMP`, `FNEG`, `FTOI`, `ITOF`, `FCONST` — all printed as `unknown` (missing from `opName`). IRCodeGen lowers the arithmetic and comparisons to runtime calls: `__float_add` … (the BASIC 65 ROM's routines, `lib/src/float_rom.s45`, reached through `__float_romcall`, #614), or `__ffast_add` … (RAM routines, `stdlib_asm/float_fast.s45`) with `-ffast-float=1` / `-Ospeed` (`Module::fastFloat`). basic45 `--compile` (`BasicCompiler.cpp`) builds them too |
 | Special | `asm` (inline asm), `va_start`, `trampoline`, `vec_bin` (GCC vector ops), `cpu_reg_read`/`cpu_reg_write`, `cpu_flag_read`/`cpu_flag_write` (`__cpu`/`__flags`), `get_fp`, `phi`, `nop` |
 
 Defined but never produced by IRBuilder: `switch` (switch statements are lowered
@@ -241,26 +242,26 @@ unsigned char get(void) {
 ```
 fn _get() -> i8 [fastcall] {
 @entry:
-  %0 = load i32 @_fp ; farnear.c:5
+  %0 = load i32 @_fp ; farnear.c:4
   nop void _
   %2 = const i8 1
-  far_store i8 %2, %0 ; farnear.c:5
-  %3 = load i8 @_np ; farnear.c:6
+  far_store i8 %2, %0 ; farnear.c:4
+  %3 = load i8 @_np ; farnear.c:5
   nop void _
   %5 = const i8 2
-  near_store i8 %5, %3 ; farnear.c:6
-  %6 = load i32 @_fp ; farnear.c:7
+  near_store i8 %5, %3 ; farnear.c:5
+  %6 = load i32 @_fp ; farnear.c:6
   nop void _
   nop void _
   nop void _
-  %10 = far_load i8 %6 +3 ; farnear.c:7
-  %11 = load i8 @_np ; farnear.c:7
-  %12 = near_load i8 %11 ; farnear.c:7
+  %10 = far_load i8 %6 +3 ; farnear.c:6
+  %11 = load i8 @_np ; farnear.c:6
+  %12 = near_load i8 %11 ; farnear.c:6
   nop void _
   nop void _
-  %15 = add i8 %12, %10 ; farnear.c:7
+  %15 = add i8 %12, %10 ; farnear.c:6
   nop i8 _
-  ret %15 ; farnear.c:7
+  ret %15 ; farnear.c:6
 }
 ```
 
@@ -284,10 +285,10 @@ void add(void) { c = a + b; }
 ```
 fn _add() -> void [fastcall] {
 @entry:
-  %1 = addr_local %0 ; vec.c:5
-  vec_bin @_a, @_b, %1, 0, 2, 4, 0, 1 ; vec.c:5
-  %2 = addr_local %0 ; vec.c:5
-  call_void @_memcpy(@_c, %2, 8) ; vec.c:5
+  %1 = addr_local %0 ; vec.c:4
+  vec_bin @_a, @_b, %1, 0, 2, 4, 0, 1 ; vec.c:4
+  %2 = addr_local %0 ; vec.c:4
+  call_void @_memcpy(@_c, %2, 8) ; vec.c:4
   ret void
 }
 ```
@@ -314,30 +315,30 @@ int outer(int k) {
 ```
 fn _apply(ptr f, i16 v) -> i16 [fastcall] {
 @entry:
-  %2 = call_indirect %0(%1) -> i16 ; tramp.c:1
-  ret %2 ; tramp.c:1
+  %2 = call_indirect %0(%1) -> i16 ; tramp.c:0
+  ret %2 ; tramp.c:0
 }
 
 fn _outer(i16 k) -> i16 [fastcall] {
 @entry:
-  %2 = get_fp ; tramp.c:5
-  %3 = trampoline target=@_outer_add, link=%2, buf=%1 ; tramp.c:5
+  %2 = get_fp ; tramp.c:4
+  %3 = trampoline target=@_outer_add, link=%2, buf=%1 ; tramp.c:4
   nop void _
-  nop ptr _ ; tramp.c:5
-  %6 = const i16 1 ; tramp.c:5
-  %8 = call_indirect %3(%6) -> i16 ; tramp.c:1
-  nop i16 _ ; tramp.c:1
+  nop ptr _ ; tramp.c:4
+  %6 = const i16 1 ; tramp.c:4
+  %8 = call_indirect %3(%6) -> i16 ; tramp.c:0
+  nop i16 _ ; tramp.c:0
 @inline_end0:
-  ret %8 ; tramp.c:5
+  ret %8 ; tramp.c:4
 }
 
 fn _outer_add(i16 x) -> i16 [fastcall] {
 @entry:
-  %1 = load_zp @__static_chain ; tramp.c:4
-  %2 = addr_uplevel levels=1, target=_outer(v0) ; tramp.c:4
-  %3 = load i16 %2 ; tramp.c:4
-  %4 = add i16 %3, %0 ; tramp.c:4
-  ret %4 ; tramp.c:4
+  %1 = load_zp @__static_chain ; tramp.c:3
+  %2 = addr_uplevel levels=1, target=_outer(v0) ; tramp.c:3
+  %3 = load i16 %2 ; tramp.c:3
+  %4 = add i16 %3, %0 ; tramp.c:3
+  ret %4 ; tramp.c:3
 }
 ```
 
@@ -363,7 +364,7 @@ vreg 0.
 | `isRecurse` | `#pragma cc45 recurse` | opts the function out of SAC |
 | `isFar`, `bank`, `section` | `__far`, `__bank(n)`, `__section("NAME")` | the text sub-segment the code is emitted in (`far`, `far.n`, `sect.NAME`) |
 | `noOptimize`, `optOverrides`, `argLists` | `#pragma cc45 optimize(off)` / `optimize(...)`, `-fzp-args` | no IR pass and `.noopt_start`/`.noopt_end`; per-function pass switches; the SAC entry copies parameters through `__zp_args` / `__sac_args` lists |
-| `restrictVregs`, `memoryVregs`, `volatileVregs`, `registerVregs` | `restrict` parameters; volatile / address-taken variables (`volatileVregs`: those declared `volatile`, every read a read, #659); `register` | what the passes may assume, and where IRCodeGen places the vreg |
+| `restrictVregs`, `memoryVregs`, `volatileVregs`, `plainPtrVregs`, `registerVregs` | `restrict` parameters; volatile / address-taken variables (`volatileVregs`: those declared `volatile`, every read a read, #659); pointers to a non-`volatile` target (store-to-load forwarding, #825); `register` | what the passes may assume, and where IRCodeGen places the vreg |
 | `ptrSig`, `isMethod` | the parameter slots (`IRBuilder::ptrSigKey`); a struct method | ln45's call-graph markers (`cc45.fsig.<f>.<sig>`); emitted weak |
 | `isNested`, `staticLinkVreg` | GCC nested functions | static chain |
 | `align`, `retAddrSlot`, `addressTakenLabels` | `aligned(N)`, `__builtin_return_address`, `&&label` | — |

@@ -824,7 +824,7 @@ Integer code is some 38 times as fast. Float arithmetic gains less: through the 
 operation calls it with `JSRFAR` (and once more to round the result), so a loop of floats only is 1.3 times as
 fast; the RAM routines of `--speed` make it about three times as fast, a float operation still being hundreds
 of cycles. The compiled program is about five times the size of the tokenized one, six with `--speed`
-(`test_basic_compile_xemu.bas`: 2,956 bytes → 14,068, `--speed` 17,907; with `--checks --line-numbers` 15,051 and 18,963):
+(`test_basic_compile_xemu.bas`: 2,956 bytes → 13,953, `--speed` 17,656; with `--checks --line-numbers` 14,999 and 18,773):
 integers in 16 bits when their bounds allow, float constants as data and floats read and written in
 place (cc45's code generator), `__bas_line` stored only where a line that can raise an error is entered,
 `NEXT` one call (`__bas_next`: a FOR's entry holds its step code's address), conditions of comparisons
@@ -856,7 +856,7 @@ basic45 --compile --checks --line-numbers avg.bas -o avg.prg   # the checks, and
 basic45 --compile avg.bas -o avg.prg                           # neither
 ```
 
-With both options the program (4261 bytes) reports the three errors and their lines, as the interpreter does:
+With both options the program (4240 bytes) reports the three errors and their lines, as the interpreter does:
 
 ```
 ERROR 18 IN LINE 40
@@ -864,7 +864,7 @@ ERROR 20 IN LINE 50
 ERROR 14 IN LINE 60
 ```
 
-Without them (4139 bytes) basic45 warns when compiling, since the program has a `TRAP`:
+Without them (4132 bytes) basic45 warns when compiling, since the program has a `TRAP`:
 
 ```
 avg.bas:1:1: (line 10): warning: without --checks only the errors of files, the disk and memory reach TRAP's handler
@@ -899,9 +899,9 @@ were linked. Its parts, each cut short here:
 ```
 Memory Layout
 -------------
-  TEXT   $200D - $32B4  (4776 bytes)
-  DATA   $32B5 - $32D1  (29 bytes)
-  BSS    $32D2 - $36FF  (1070 bytes)
+  TEXT   $200D - $32AD  (4769 bytes)
+  DATA   $32AE - $32CA  (29 bytes)
+  BSS    $32CB - $36FF  (1077 bytes)
 
 Discarded Library Members (nothing live references them)
 --------------------------
@@ -917,8 +917,8 @@ Discarded Sections (60, 3270 bytes of text and data)
 Object Files
 ------------
   /tmp/basic45_compile_1939179/prog.o45
-    TEXT  $2168 - $233A  (467 bytes)
-    DATA  $32B5 - $32CF  (27 bytes)
+    TEXT  $216B - $2333  (457 bytes)
+    DATA  $32AE - $32C8  (27 bytes)
   …
 
 Call Graph

@@ -162,7 +162,7 @@ tools](getting-started-tools.md#disk-images-disk45)) adds data files to the imag
 
 A `.prg` from a disk, or saved from BASIC, becomes source with `--decompile`, as above. A program for another
 Commodore BASIC is converted to BASIC 65 with `--convert`: `basic7` (the C128), `basic35` (the C16 and Plus/4),
-`simons` (Simons' BASIC on the C64), `basic8`; from its `.prg` or a text listing:
+`simons` (Simons' BASIC and TSB on the C64), `tsbneo`, `basic8`; from its `.prg` or a text listing:
 
 `c128.txt`:
 
@@ -218,6 +218,8 @@ With `LIMIT` at 5000, the interpreter takes 4.6 seconds on xemu, the compiled pr
 - `--checks` compiles the interpreter's checks of the program's values (`?ILLEGAL QUANTITY`, subscripts, `RETURN`
   without `GOSUB`...); without it, a compiled program takes them as tested. `--line-numbers` keeps the line
   numbers for error messages (` IN 110`) and `EL`.
+- `--bank=N` keeps the compiled program's arrays and string variables in bank 1, 4 or 5, so they do not take
+  bank 0's memory.
 - `proc name compiled` compiles one procedure and leaves the rest interpreted
   ([Compiled Procs](../bin/basic45.md#compiled-procs-proc--compiled)).
 - Most of BASIC 65 compiles; what does not (`MERGE` and the other statements that change the program's text) is

@@ -9,7 +9,7 @@ This document describes the configuration files and environment variables the to
 | `cc45` | `~/.config/m65/cc45.conf` | Command-line arguments, whitespace-separated, quotes allowed |
 | `cp45` | `~/.config/m65/cp45.conf` | Same as cc45 (`cp45` is `cc45` under another name; the file is chosen by the program name) |
 | `ca45` | `~/.config/m65/ca45.conf`, then `./.ca45rc` | One command-line argument per line |
-| `asmCvt45` | `.asmCvt45rc` in the current directory or the nearest parent directory | INI sections with `key = value` (see [asmCvt45](asmCvt45.md#configuration-file-asmcvt45rc)) |
+| `asmCvt45` | `.asmCvt45rc` (or its old name `.cvtasmrc`) in the current directory or the nearest parent directory | INI sections with `key = value` (see [asmCvt45](asmCvt45.md#configuration-file-asmcvt45rc)) |
 | `cl45` | `~/.config/m65/cc45-lint.yml`, then the first `.cc45-lint.yml` from the source file's directory upward | YAML subset (see [cl45](cl45.md#configuration-cc45-lintyml)); also `~/.config/m65/cl45.conf` (cc45's options, as `cc45.conf`: cl45 is cc45) |
 | `al45` | `~/.config/m65/cc45-lint.yml`, then the first `.cc45-lint.yml` from the source file's directory upward | YAML subset (see [al45](al45.md#configuration-cc45-lintyml)); also `~/.config/m65/ca45.conf` and `./.ca45rc` (al45 is ca45) |
 | `af45` | `~/.config/m65/cc45-lint.yml`, then the first `.cc45-lint.yml` from the file's directory upward (`--config=FILE` instead) | The style rules' `options` (see [af45](af45.md#options)); the rest is al45's |
@@ -83,6 +83,7 @@ For the options cc45 accepts see [cc45](cc45.md) (`cc45 -?`). Besides the `-O` l
 | `FCmpOpt` | Float compare optimisation |
 | `TSXRedundant` | Remove redundant TSX |
 | `QuadMove` | Four byte loads/stores (`sta`/`stx`/`sty`/`stz`, `lda`/`ldx`/`ldy`/`ldz`) → one `stq` / `ldq` |
+| `LoopRegs` | A loop's byte values (cc45's `.loop_vars`) kept in a free X, Y or Z (#827; cc45 `-fno-loop-registers`) |
 
 ca45 also accepts `StrengthReduction`, `AlgebraicSimplify`, `TypeNarrowing`, `BranchFold`, `CSE`, `LICM`, `CopyChains` and `AddrElemFusion`, but they have no effect in the assembler. Unknown names are ignored silently.
 
@@ -102,6 +103,8 @@ See [asmCvt45](asmCvt45.md#configuration-file-asmcvt45rc). `asmCvt45 --init-conf
 | `CC45_OPMARK` | cc45 | Set: a `; @op …` comment before each IR instruction's code in the assembly (see [cc45](cc45.md#environment-variables)) |
 | `TMPDIR` | cc45 | Where cc45 makes its private directory of temporary files (`cc45-XXXXXX`; default `/tmp`) |
 | `HOME` | cc45, cp45, cl45, ca45, al45, af45, disk45, deploy45 | Locates `~/.config/m65/` (ca45 falls back to the password database); disk45: the catalog's default database, `~/.disk45-catalog.db`; deploy45: the mega65-tools programs, looked for in `~/mega65-tools/bin/` and `~/mega65-tools/` after `PATH` |
+
+cc45's options that are environment variables underneath (`CC45_MUL_CALL`, `CC45_NO_ZP_LOCALS`, `CC45_ZP_LOCALS_MAX`, `CC45_ZP_PLAN`) and the debugging switches (`CC45_NO_*`, `CA45_NO_*`, `AL45_DUMP`, `DBG45_XEMU`, `BASIC45_KEEP_TMP`, …) are listed in [cc45](cc45.md#environment-variables).
 
 ## Creating, Checking and Disabling a Configuration
 

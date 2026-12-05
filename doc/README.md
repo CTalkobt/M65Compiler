@@ -61,7 +61,7 @@ Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md]
 - [Optimizations](architecture/optimizations.md)
 - [45GS02 opcodes](architecture/opcodes.md)
 - [Standard library](architecture/stdlib.md) and [CBM KERNAL interface](architecture/stdcbm.md)
-- [Striped arrays](architecture/striped-arrays.md)
+- [Striped arrays](architecture/striped-arrays.md) (a design: `__striped` is reserved and has no effect)
 - [Cross-module optimization](architecture/cross-module-optimization.md) and [link-time ZP calling](architecture/link-time-zp-calling.md) (a design proposal, not implemented)
 - [Linters](architecture/lint.md) — the design of al45 and cl45 and their shared core
 - [asmCvt45 conversion guide](architecture/asmCvt45-guide.md) — what each assembler dialect keeps, translates and loses
@@ -75,6 +75,7 @@ Run from the project root:
 
 ```bash
 make                 # all tools (bin/) and the libraries (lib/build/c45.lib, c45_zp.lib, c45_stack.lib)
+make check-deps      # what the build and the tests need, what is there, the install command for this distribution
 make test            # documentation check, unit/validation tests and the examples
 make test-xemu       # the runtime tests in xemu-xmega65 (src/test/test_xemu.sh)
 make install         # PREFIX=/usr/local by default
@@ -82,7 +83,7 @@ make install_local   # same with PREFIX=~/.local
 make man             # man pages from doc/bin/*.md (needs pandoc)
 ```
 
-`make install` puts the tools in `PREFIX/bin` (`cp45` and `cl45` as symlinks to `cc45`, `al45` and `af45` to `ca45`), the three libraries (with the `crt0*.o45` startup objects and `lib/symbols/*.sym`) in `PREFIX/lib/cc45` and the headers in `PREFIX/include/cc45`. `make test-xemu` needs `xemu-xmega65` on the `PATH`; the steps of `make test` that run programs (`test_stdlib_new.sh`, `test_examples.sh`) use it when it is there and are skipped without it.
+`make install` puts the tools in `PREFIX/bin` (`cp45` and `cl45` as symlinks to `cc45`, `al45` and `af45` to `ca45`), the three libraries (with the `crt0*.o45` startup objects, `tuneplay.o45` and `lib/symbols/*.sym`) in `PREFIX/lib/cc45`, the headers in `PREFIX/include/cc45`, the man pages when `make man` has made them, and ca45's C++ library (`PREFIX/lib/libca45.a`, `PREFIX/include/ca45/ca45.hpp`; when GNU objcopy can build it). `make test-xemu` needs `xemu-xmega65` on the `PATH`; the steps of `make test` that run programs (`test_stdlib_new.sh`, `test_examples.sh`) use it when it is there and are skipped without it.
 
 ---
 

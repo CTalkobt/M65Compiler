@@ -13,7 +13,7 @@ with `./bin/cc45` (see [Checking it yourself](#checking-it-yourself)).
   1. **cc45 front end / IR builder**: AST constant folding, function inlining,
      removal of unused `static` functions, devirtualization, SAC.
   2. **cc45 IR passes** (`src/main/IROptimizer.cpp`, run by `CodegenStage::optimizeIR`):
-     purity inference, parameter narrowing, strength reduction, algebraic
+     purity inference, constant arguments, parameter narrowing, strength reduction, algebraic
      simplification, type narrowing, branch folding, CSE, loop-invariant code
      motion, loop strength reduction, copy propagation, address fusion,
      post-increment sinking, block reordering, then loop rotation in code
@@ -610,12 +610,12 @@ wins (and with both, cc45 warns and ignores `always_inline`). A recursive
 `static` function are inlined, the function body is removed.
 
 Inlining can make the program larger or smaller. One-step PRG sizes (bytes;
-toolchain of 2026-11-22, `HOME` without a cc45.conf):
+toolchain of 2026-12-05, `HOME` without a cc45.conf):
 
 | File | `-O0` | `-O1` (IR passes) | `-O2` (IR passes + inlining) |
 |---|---|---|---|
-| `src/test-resources/test_phase91_validation.c` | 491 | 457 | 456 |
-| `src/test-resources/test_phase91_tuning.c` | 763 | 756 | 690 |
+| `src/test-resources/test_phase91_validation.c` | 486 | 458 | 457 |
+| `src/test-resources/test_phase91_tuning.c` | 766 | 759 | 693 |
 
 Use `-O1`, `-fno-inline-small-functions` or `-fmax-inline-ir-size=0` when
 inlining costs space (`-O2 -fmax-inline-ir-size=0` produced output identical
@@ -652,11 +652,12 @@ The pragma forms accept `max_inline_ir_size(N)` and `max_inline_ir_size N`
 ## Assembler optimizer (ca45)
 
 `cc45 -c` and the one-step build write the assembly to a temporary file and run
-`ca45 temp.s45 -c -o out.o45` without any optimization option, so ca45 uses
-`-O2`. `cc45 -S` output is **before** this pass.
+`ca45 temp.s45 -c -o out.o45` without an `-O` option (only the `-P` options of
+the [switches](#optimization-switches) given), so ca45 uses `-O2`. `cc45 -S` output is **before** this pass.
 
 ca45 levels: `-O0` disables all passes; `-O1`, `-O2` and `-O3` enable the same
-set (`OptimizationFlags::fromLevel` only distinguishes level 0). Individual
+set (`OptimizationFlags::fromLevel` only distinguishes level 0; the pointer
+field caching pass below runs from `-O2`). Individual
 passes: `-P<Name>` / `-PNo<Name>` (case-sensitive, applied in command-line
 order after `-O`). `-Roptimizer` prints every change
 (`opt: file:line: [tag] ...`).
@@ -683,8 +684,9 @@ order after `-O`). `-Roptimizer` prints every change
 | `LoopRegs` | `loop-regs` | A loop's byte values in X / Y / Z (#827): cc45 (`IRCodeGen::planLoopRegisters`) finds each innermost natural loop with no call or inline asm (`ir::naturalLoops`: dominator-based, a rotated loop's header is its test) and names its byte values in the register pool, counters (stepped by a constant and compared) first (`.loop_vars`), tagging each block with its loop (`.loop N`); ca45 (`promoteLoopRegisters`, after Pass 2b) picks for each the register the loop's code leaves alone and nothing reads after the loop, rewrites its accesses (`lda` → `txa`, `sta` → `tax`, `inc` → `inx`, an index load `ldy b` dropped when every `,y` read finds Y holding b), loads it at the loop's entries where the loop reads it (`ld<R> #v` when it was just set from a constant) and stores it at the exits (once at an exit target only the loop reaches), and drops a `t<R>a` where A holds the register already. The register is picked once the loop's code exists, so the code generator needs no knowledge of it. c-bench-64 `crc8`: the crc in X, the bit counter in Y, 2.3 s → 1.8 s; the library 215 bytes smaller (on at `-Os` too); cc45 `-fno-loop-registers`, ca45 `-PNoLoopRegs`, `CC45_NO_LOOP_REGS=1` (no tags), `CA45_NO_LOOP_REGS=1`. Test `test_loop_regs_xemu.c`, `test_assembler.sh` |
 | `StrengthReduction`, `AlgebraicSimplify`, `TypeNarrowing`, `BranchFold`, `CSE`, `LICM`, `CopyChains`, `AddrElemFusion` | — | Accepted, **no effect** (IR-level flags; ca45 has no IR) |
 
-At `-O2` and above ca45 also runs the field-striped array passes
-(`fieldStripedOpt`, `fieldDeadCode`, `variableSizeOpt`); they have no `-P` names.
+At `-O2` and above ca45 also runs the variable-size field pointer caching
+pass (`variableSizeOpt`, Phase 96.4, on the metadata directives of such
+arrays); it has no `-P` name.
 
 cc45 has no option for the ca45 level, but the ca45 it runs reads ca45's own
 configuration: `CA45_OPTIMIZE=0 cc45 -c x.c -o x.o45` assembles without the
@@ -712,7 +714,7 @@ implemented:
 | `inline-small-functions` | IRBuilder inlining (`-fno-` also overrides `-finline-functions`) | `-O2` |
 | `devirtualization` | IRBuilder | `-O0` |
 | `builtin` | IRBuilder: the string builtins (`strlen`, `strcmp`, `strncmp`, `strcpy`, `stridx` of literals; the table above); `-fno-builtin` turns them off | `-O0` |
-| `loop-idioms` | IRBuilder (`IRBuilderLoopIdiom.cpp`, #323): copy and fill loops of arrays as calls of `memmove` / `memset`; see [cc45.md](../bin/cc45.md). With `--future`, cc45 also prints *"optimization 'loop-idioms' is not implemented yet"*, although the switch works | off at every level: only with `-floop-idioms` |
+| `loop-idioms` | IRBuilder (`IRBuilderLoopIdiom.cpp`, #323): copy and fill loops of arrays as calls of `memmove` / `memset`; see [cc45.md](../bin/cc45.md) | off at every level: only with `-floop-idioms` |
 | `sac-slot-sharing` | Code generation: SAC locals never live together share storage ([IR passes](#ir-passes)); file-wide only | `-O1` |
 | `zp-args` | Code generation (#359): a SAC function's entry from another file copies its parameters into its storage through `__zp_args` / `__sac_args` and a list (3 bytes a parameter) instead of `lda` / `sta` (which is about 300 cycles a call faster); also per function by pragma (`optimize(no-zp-args)`) | `-O1`, off from `-O3` / `-Ospeed` |
 | `float-copy-call` | Code generation (#485): a file with at least 14 copies of a float between places outside the base page (`__float_a`, `__float_b`, variables, constants) makes them `jsr __f32cpy` with the two addresses after it (`lib/stdlib_asm/f32cpy.s45`, 54 bytes, linked once; 7 bytes a copy, not an 11-byte loop; about 140 cycles a copy more; when they save more than their 90 bytes, a copy into `__float_a` / `__float_b` or out of `__float_a` is `jsr __f32lda` / `__f32ldb` / `__f32sta` with the one other address, 5 bytes, and one into `__float_a` right before one into `__float_b` is `jsr __f32ldab` with both sources, 7 bytes for the two; `CC45_NO_F32LD=1` keeps `__f32cpy`); a float read through a pointer into `__float_a` / written from it is `jsr __f32ldp` / `__f32stp` with the pointer in A/X (3 bytes, not the 14 of `sta`/`stx` and the loop), each when two or more of its kind in the file have the pointer just computed (six stores in all also do), then for every one of that kind (`CC45_NO_F32PTR=1` keeps the loops) | `-O1`, off from `-O3` / `-Ospeed` |
