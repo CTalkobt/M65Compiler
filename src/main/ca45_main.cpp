@@ -105,6 +105,7 @@ static void printHelpLint() {
                  "  --suggest-clobbers  Each proc's .reg_clobbers / .flag_clobbers as its code has them\n"
                  "  -I -D --cpu         As ca45\n"
                  "  -v ... -vvvv        Log to stderr\n"
+                 "  -?, -h, --help      This help; -V, --version: the version\n"
                  "Exit status 1 when a finding is an error. See doc/bin/al45.md.\n";
 }
 
@@ -124,7 +125,7 @@ static void printHelpGeneral() {
     std::cout << "  Env:     CA45_OPTIMIZE, CA45_WARNINGS environment variables\n";
     std::cout << "  CLI:     Command-line arguments (highest priority)\n";
     std::cout << "  Format:  One option per line, comments start with #\n\n";
-    std::cout << "Environment variables (Phase 4.3):\n";
+    std::cout << "Environment variables:\n";
     std::cout << "  CA45_OPTIMIZE=<level>  Set optimization level (0, 1, 2, 3)\n";
     std::cout << "  CA45_WARNINGS=<list>   Warning flags separated by commas or colons (overflow,underflow)\n";
     std::cout << "  CC45_INCLUDE=<paths>   Colon-separated include search paths\n\n";
