@@ -15,8 +15,13 @@
  *   hw_debug_print      the text (PETSCII to ASCII, '\n' as CR LF) to the
  *                       serial monitor's UART, a hypervisor trap ($D643) a
  *                       character; the characters sent (0 while off)
- *   hw_get_cycles       the CPU's cycle counter ($D7E4-$D7E7, MATH:ITERCNT;
- *                       xemu does not emulate it: $FFFFFFFF)
+ *   hw_get_cycles       ticks of BASIC 65's TI counter: CIA 2's timers A
+ *                       and B as one 32-bit count at phi2, about 0.98 MHz
+ *                       (2^20 / 1.066890 a second on a PAL machine, 2^20 /
+ *                       1.057777 NTSC), since reset or CLR TI; started if
+ *                       stopped (so CIA 2's timers are not the program's).
+ *                       The MEGA65 has no 32-bit CPU cycle counter: for
+ *                       microseconds, <time.h>'s clock_us()
  *   hw_set_breakpoint,  0: the MEGA65's breakpoints are the serial
  *   hw_clear_breakpoint monitor's, set from the computer it is connected to
  *                       (dbg45, m65 -b)
@@ -62,8 +67,8 @@ void hw_debug_enable(int enable);
 /* Print to the serial monitor's UART: the characters sent */
 int hw_debug_print(const char *message);
 
-/* The CPU's cycle counter */
-unsigned long hw_get_cycles(void);
+/* Ticks of BASIC 65's TI counter (CIA 2's timers, about 0.98 MHz) */
+__fastcall__ unsigned long hw_get_cycles(void);
 
 /* Hardware breakpoints: 0 (the serial monitor's only) */
 int hw_set_breakpoint(unsigned int address);

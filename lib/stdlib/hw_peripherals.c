@@ -71,16 +71,7 @@ int hw_debug_print(const char *message) {
     return n;
 }
 
-unsigned long hw_get_cycles(void) {
-    unsigned long a, b;
-    /* (the low byte read last; the high bytes again if they moved on) */
-    do {
-        a = (unsigned long)REG(0xD7E7) << 24 | (unsigned long)REG(0xD7E6) << 16 | (unsigned long)REG(0xD7E5) << 8;
-        a |= REG(0xD7E4);
-        b = (unsigned long)REG(0xD7E7) << 24 | (unsigned long)REG(0xD7E6) << 16 | (unsigned long)REG(0xD7E5) << 8;
-    } while ((a & 0xFFFFFF00UL) != b);
-    return a;
-}
+/* (hw_get_cycles: stdlib_asm/hw_cycles.s45) */
 
 int hw_set_breakpoint(unsigned int address) {
     (void)address;

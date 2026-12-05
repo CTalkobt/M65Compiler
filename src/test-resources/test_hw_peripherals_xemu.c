@@ -10,8 +10,10 @@
  *       $D030 bit 0), the hot register bit as it was; 7: 0
  *   [2] hw_debug_print: the characters sent ('\n' two); off: 0; on again
  *   [3] hw_sleep(100): 5 frames (PAL) gone; hw_wake, battery -1,
- *       breakpoints 0, hw_get_cycles moved on across it (xemu: $FFFFFFFF,
- *       no counter)
+ *       breakpoints 0; hw_get_cycles (BASIC 65's TI counter, CIA 2's
+ *       timers at ~0.98 MHz, #983): 100 ms of ticks across it (as the
+ *       frames say), never back over 2000 reads, timers stopped by the
+ *       program started again
  *   [4] hw_get_sysinfo: the parts above, ram_size 384, + 8192 with attic
  *       RAM (xemu has it), the attic byte probed left as it was
  *   [5] input_joyport_detect: ports 1 and 2 empty (xemu: no paddles, no
@@ -33,7 +35,8 @@ int main(void) {
     mega65_sysinfo_t si;
     unsigned char hot = REG(0xD05D) & 0x80, a0 = 0x3C, a1;
     clock_t t0;
-    unsigned long c0, c1;
+    unsigned long c0, c1, f0, f1;
+    unsigned int i;
     int ok;
     /* xemu ($D632-$D635 "Xemu"): its own values too; a MEGA65's are its own (#954) */
     int xemu = REG(0xD632) == 0x58 && REG(0xD633) == 0x65 && REG(0xD634) == 0x6D && REG(0xD635) == 0x75;
@@ -66,8 +69,25 @@ int main(void) {
     ok = (unsigned long)(clock() - t0) >= 5 && (unsigned long)(clock() - t0) <= 7;
     hw_wake();
     ok = ok && hw_battery_percent() == -1 && hw_set_breakpoint(0x2000) == 0 && hw_clear_breakpoint(0x2000) == 0;
-    /* the cycle counter: moved on (a MEGA65), or xemu's $FFFFFFFF (not emulated) */
-    ok = ok && (xemu ? c0 == 0xFFFFFFFFUL && c1 == 0xFFFFFFFFUL : c1 != c0);
+    /* the ticks: about 0.98 a microsecond, so the frames' time (19661 ticks
+       a frame on a PAL machine, 16521 NTSC), give or take a frame (the
+       frames are counted whole) and 5% */
+    f0 = (unsigned long)(clock() - t0);
+    f1 = CLOCKS_PER_SEC == 50 ? 19661UL : 16521UL;
+    f0 = (f0 - 1) * f1;
+    f1 = f0 + 2 * f1;
+    f0 -= f0 / 20;
+    f1 += f1 / 20;
+    ok = ok && c1 - c0 >= f0 && c1 - c0 <= f1;
+    /* (each read after the last: a torn read would go back) */
+    for (i = 0, c0 = hw_get_cycles(); ok && i < 2000; i++, c0 = c1) ok = (c1 = hw_get_cycles()) >= c0;
+    /* timers stopped: started again, moving on */
+    REG(0xDD0E) &= 0xFE;
+    REG(0xDD0F) &= 0xFE;
+    c0 = hw_get_cycles();
+    ok = ok && (REG(0xDD0E) & 1) && (REG(0xDD0F) & 0x41) == 0x41;
+    hw_sleep(20);
+    ok = ok && hw_get_cycles() > c0;
     OUT[3] = ok;
 
     dma_copy_far(0x8000000UL, (unsigned long)(unsigned int)&a0, 1);
