@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: pointers to pointers through a typedef, and far pointers to pointers (#990)
+
+- `typedef char *cp; cp *x;` was compiled as a `char *x` (the typedef's pointer level dropped when the declarator
+  had a `*` of its own): `x[i]` read one byte at a 1-byte stride, `sizeof(*x)` was 1. A far or near pointer to
+  pointers can now be declared, `char * __far *pp` (`__far` after a `*`, before only parsed in no position) or
+  `cp __far *pp`: `pp[i]` is a 2-byte pointer, `pp[i][k]` indexes it, `pp[i] += n` / `++` move it. Test
+  `test_far_ptrptr_xemu.c`.
+
 ### Added: any type through a far or near pointer, and in `__bank(n)` variables (#988)
 
 - Floats (`float` / `double`), whole structs and unions (`s = *p`, `*p = s`, `p[1] = p[0]`, passed by value,
