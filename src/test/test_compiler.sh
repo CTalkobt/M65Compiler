@@ -175,6 +175,24 @@ else
     echo "SUCCESS: -I flag (no space)"
 fi
 
+echo "Testing that -I is searched before the library's headers (#977)..."
+# a -I directory's string.h stands for the library's; CC45_INCLUDE after -I;
+# without either, the library's
+rm -rf build/test/inc977 && mkdir -p build/test/inc977/a build/test/inc977/b
+printf '#define WHICH 1\n' > build/test/inc977/a/string.h
+printf '#define WHICH 2\n' > build/test/inc977/b/string.h
+printf '#include <string.h>\n#ifdef WHICH\nint which = WHICH;\n#else\nint which = 0;\n#endif\n' > build/test/inc977/t.c
+w_i=$(./bin/cp45 -Ibuild/test/inc977/a build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+w_env=$(CC45_INCLUDE=build/test/inc977/b ./bin/cp45 build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+w_both=$(CC45_INCLUDE=build/test/inc977/b ./bin/cp45 -Ibuild/test/inc977/a build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+w_none=$(./bin/cp45 build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+if [ "$w_i" = "which = 1" ] && [ "$w_env" = "which = 2" ] && [ "$w_both" = "which = 1" ] && [ "$w_none" = "which = 0" ]; then
+    echo "SUCCESS: -I, then CC45_INCLUDE, then the library's headers"
+else
+    echo "FAIL: include search order (-I: '$w_i', CC45_INCLUDE: '$w_env', both: '$w_both', neither: '$w_none')"
+    failed=$((failed + 1))
+fi
+
 echo "Testing arithmetic on a struct with no operator..."
 printf 'struct S { int a; };\nint f(struct S x, struct S y) { struct S z; z = x / y; return z.a; }\n' > build/test/test_struct_op.c
 out=$($CC -c build/test/test_struct_op.c -o build/test/test_struct_op.o45 2>&1)
@@ -345,7 +363,8 @@ fi
 
 # The __bit type (#73; the runtime test is test_bit_type_xemu.c): two flags
 # share one byte; a flag set / cleared is tsb / trb (lda #1 first), a __zp
-# one smb / rmb, a lone __zp flag tested bbs on the variable; the errors:
+# one smb / rmb, a lone __zp flag tested bbs / bbr on the variable (bbr to
+# the false block when the true one follows); the errors:
 # extern __bit, its address, ++, an initial value that is not constant
 printf '__bit ready, busy;\n__zp __bit zr;\nunsigned char h;\nvoid set(void) { ready = 1; busy = 0; zr = 1; }\nvoid clr(void) { zr = 0; }\nvoid t(void) { if (zr) h = 1; }\n' > build/test/test_bitty.c
 bt_ok=1
@@ -357,7 +376,7 @@ if (cd $SD && ../../../bin/cc45 -O2 -c ../test_bitty.c -o ../test_bitty.o45 --sa
     SET=$(sed -n '/proc _set/,/endproc/p' "$T" | grep -E '^\s+(lda|tsb|trb|smb|rmb|sta|ora|and)' | tr -s ' \n' ' ')
     case "$SET" in *"lda #1 tsb ___bitvars0 lda #2 trb ___bitvars0 smb0 \$"*) ;; *) bt_ok=0 ;; esac
     sed -n '/proc _clr/,/endproc/p' "$T" | grep -q 'rmb0 \$' || bt_ok=0
-    sed -n '/proc _t$/,/endproc/p' "$T" | grep -qE 'bbs0 \$[0-9A-F]+, ' || bt_ok=0
+    sed -n '/proc _t$/,/endproc/p' "$T" | grep -qE 'bb[sr]0 \$[0-9A-F]+, ' || bt_ok=0
     ./bin/nm45 build/test/test_bitty.o45 | grep -qE ' _ready$| _busy$' && bt_ok=0
     rm -f "$T"
 else
@@ -496,7 +515,7 @@ else
 fi
 
 # __zp __bit flags tested several times in a function that leaves them
-# alone: bbs on the byte itself, no load of it (a copy)
+# alone: bbs / bbr on the byte itself, no load of it (a copy)
 printf '__zp __bit zr, zb;\nunsigned char h;\nvoid t(void) { if (zr) h = 1; if (zr) h = 2; if (!zb) h = 3; }\n' > build/test/test_zpalias.c
 # (in a directory of its own: other scripts may compile in build/test meanwhile)
 SD=build/test/zpalias.d
@@ -505,7 +524,7 @@ if (cd $SD && ../../../bin/cc45 -O2 -c ../test_zpalias.c -o ../test_zpalias.o45 
     T=$(ls -t $SD/temp_*.s45 | head -1)
     ZA=$(sed -n '/proc _t$/,/endproc/p' "$T")
     rm -f "$T"
-    if [ "$(grep -cE '^\s+bbs[01] \$' <<< "$ZA")" = 3 ] && ! grep -qE '^\s+lda \$[0-9A-F]{2}$' <<< "$ZA"; then
+    if [ "$(grep -cE '^\s+bb[sr][01] \$' <<< "$ZA")" = 3 ] && ! grep -qE '^\s+lda \$[0-9A-F]{2}$' <<< "$ZA"; then
         echo "SUCCESS: __zp __bit tests bbs on the byte (no copy)"
     else
         echo "FAIL: __zp __bit tests ($(tr '\n' ' ' <<< "$ZA"))"

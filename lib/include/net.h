@@ -169,6 +169,17 @@ typedef struct {
 #define NET_KEYBOARD (-2)
 #define NET_FOREVER  0xFFFFU
 __fastcall__ signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout);
+
+/* Multicast (#887): the host joins a group (224.0.0.0-239.255.255.255,
+ * network order: inet_addr("239.1.2.3")); a datagram sent to it is taken by
+ * the UDP socket bound to its port, as any other. Up to 4 groups at once;
+ * IGMPv2 reports and leaves for the routers and switches (RFC 2236). Sending
+ * to a group (sendto a multicast address) needs this part linked too:
+ * a program that only sends calls net_join once (or names net_join). 0, or
+ * -1 with errno EINVAL (not a multicast address; net_leave: not joined),
+ * ENOMEM (4 joined). E.g. mDNS: net_join(inet_addr("224.0.0.251")), port 5353. */
+__fastcall__ signed int net_join(in_addr_t group);
+__fastcall__ signed int net_leave(in_addr_t group);
 /* An option (#885): SOL_SOCKET's SO_KEEPALIVE only (*(int *)optval nonzero
  * on, 0 off): a TCP connection the peer has been silent on for 60 s is
  * probed every 10 s and dropped after 5 unanswered (ETIMEDOUT); a listener's

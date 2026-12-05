@@ -10,6 +10,148 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **cc45:** scans the `scanf` family's literal format strings, as it does `printf`'s, and links each hook a format uses. A format that isn't a literal, or a `scanf` function used as a value, links them all.
 - **Size:** `sscanf(s, "%d %s", ...)` is 351 bytes smaller (2344 → 1993 bytes), plus 33 bytes less BSS.
 
+### Fixed: `--help` text out of date in six tools (#978)
+
+- deploy45: `.g71` among the u64's disk images. disk45: `-v` is the version only as the only argument.
+- tune45: the `trace` command and `--frames`, `--seek`, `--check`/`--count`, `--ask`, `--all`, import's `--voices`.
+- asmCvt45: `--metrics`, `--parallel`, `--threads`, `--clear-cache`, `--init-config`, `--show-config`, `-h`/`-?`/`-V`.
+- al45: `-?`/`-h`/`--help`, `-V`/`--version`. ca45: "Environment variables" without the stale "(Phase 4.3)".
+- The manuals already described them (checked in the doc audit, #976).
+
+### Fixed: cc45/cp45 search the `-I` directories before the library's headers (#977)
+
+- The order was `CC45_INCLUDE`, the library's headers, then `-I`, so a program could not stand its own header for a
+  library one. It is now GCC's: the including file's directory, `-I` (in order), `CC45_INCLUDE` (as `CPATH`), the
+  library's headers. `test_compiler.sh` checks it; cc45.md, cp45.md and stdlib.md describe it.
+
+### Tests: `test_audio_xemu.c` masks the audio DMA's read-only `sample_valid` bit (#971)
+
+- Bit 2 of a channel's control register (`$D720` + 16 × ch) is `audio_dma_sample_valid` (mega65-core
+  `gs4510.vhdl`): set once the channel's DMA has fetched a sample, kept through stop, re-enable and reset, 0 only
+  from power-on; not in the MEGA65 Book's table; 0 in xemu. Check [6] compared the whole register, so on a MEGA65 it
+  failed once any sample had played since power-on. It now masks the bit; `<audio_digi.h>` and stdlib.md describe
+  it; `src/test/hw/digi_hw.c` shows the registers raw.
+
+### Fixed: ca45: jump threading dropped a label only a `bbs` / `bbr` named (#972)
+
+- The JmpBra pass's last step drops an RTS after an unconditional jump, with its labels, when nothing names them. It
+  looked for the labels in operands and directive arguments, not in a `bbs` / `bbr`'s target (kept apart, in
+  `bitBranchTarget`): the label and the RTS went, and the `bbs` branched past its function's end, into the next
+  one's data. `test_tgi_bitplane_xemu.c` (stack convention) has such a far `bbs7` since #958, so on a MEGA65 it hung
+  at that branch (in xemu the bytes there happened to do no harm).
+- `test_assembler.sh`: every label a `bbs` / `bbr` in that test names is kept.
+
+### Tests: the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`, #782)
+
+- (crt0's `___exit_hook` lines laid out as af45 wants; the getting-started guide's program is 3 bytes longer with
+  the hook's `jsr`: 2265 bytes.)
+
+- `make test-xemu`'s tests run one at a time on a MEGA65 and checked as xemu's are: the cases from `test_xemu.sh`'s
+  new list mode (`XEMU_CASE_LIST`), each test linked with `xemu_hw/hw_save.s45`, crt0's new weak `___exit_hook`
+  (called by `__exit` with the status in A:X; empty by default), which sends the results to the PC as one UDP
+  datagram; `etherload -5 -r` to run each; 60 s for an answer. `src/test/hw/README.md` describes it.
+- `run_hw.sh` and `run_xemu_hw.sh` give etherload 30 s (`ETHERLOAD_TIMEOUT`); `run_hw.sh` waits `HW_TIMEOUT` (60 s).
+- The first full run found #949-#957 and #960, all fixed.
+
+### Fixed: cc45: a cast of an integer to a wide integer type read memory at the integer's value (#960)
+
+- `(__int128)0`, `(long long)k` and the like (an explicit cast to an `<intwide.h>` type) took the integer as the
+  struct's address: `(__int128)0` copied the 16 bytes at `$0000`, zero in xemu but not on a MEGA65 (the cause of
+  `test_wide_shiftdiv`'s [2] failing on hardware; the 64-bit operations themselves were right). The cast now converts
+  the integer as an initialization (`__int128 z = k;`) does, sign-filled when it is signed.
+- `test_wide_shiftdiv_xemu.c` [4]: the casts, as arguments and in comparisons, with `$0002`-`$000F` set to `$FF`;
+  `src/test/hw/wide64_hw.c` runs the test on a MEGA65.
+
+### Tests: `test_input_xemu.c`'s modifier keys pressed a frame before the key (#956)
+
+- On a MEGA65 a modifier (`$D616`) and a key (`$D615`) pressed at the same moment are sometimes scanned key first,
+  so LSHIFT+DOWN gave cursor down and LSHIFT+F1 gave F1 (`src/test/hw/input_hw.c`; xemu takes both together). The
+  keys themselves come one per tap, with no repeats. The test presses the modifier a frame earlier; [1] and [2]
+  start from an empty queue, so keys left behind by one failed check no longer fail the next.
+
+### Tests: `test_hw_raster_xemu.c`'s frame by the video standard, xemu's or a MEGA65's (#955)
+
+- Check [0] wanted the raster's lines 0-311 (xemu's PAL frame). A MEGA65's, measured
+  (`src/test/hw/raster_hw.c`): PAL 0-312, NTSC 6-261 (xemu: 0-262). The check takes the standard's range
+  (`$D06F` bit 7), xemu's or the hardware's; `<hw_raster.h>` gives the measured ranges.
+
+### Tests: `test_romram_xemu.c` checks the ROM area's protection by its writes (#951)
+
+- On a MEGA65 `$D67D` reads `$00` outside the hypervisor, whatever the protection (xemu shows bit 2), so checks
+  [1], [3] and [4], which wanted the bit set, failed there. The protection itself works on the hardware, for DMA and
+  CPU writes alike (`src/test/hw/romram_hw.c`). The test now checks that a write is ignored or takes, as
+  `romram_enable` does; stdlib.md says so.
+
+### Tests: `test_basic_ti_xemu.c` on a MEGA65: the ROM's divide, the video standard's switch (#957)
+
+- Check [0] compared basic45 `--compile`'s TI conversion (`__bas_tconv`: the count's exponent - 20, times the scale)
+  with the former C (`/ 1048576.0`, through BASIC 65's FDIV) byte for byte. FDIV uses the hardware divider, which a
+  real MEGA65 rounds differently from xemu (`b65.src` notes it at `fdivt`): on hardware 23 of 116 results were 1-2
+  units off in the mantissa's last byte. The conversion was right (exact); the check now allows 2 units.
+- The second pass flips `$D06F` bit 7 for the other standard's scale: on a MEGA65 that switches the video standard,
+  so the test waits until the bit reads back and a frame after (and when it puts it back).
+- `src/test/hw/basic_ti_hw.c`: the check on a MEGA65, each difference logged (`run_hw.sh`).
+
+### Tests: `test_hw_peripherals_xemu.c` checks against the hardware, on any machine (#954)
+
+- It expected xemu's revision (R3), no SDRAM, its missing cycle counter and attic RAM. Now: the revision `$D629`'s,
+  SDRAM exactly on an R6, the cycle counter moved on across `hw_sleep` (or xemu's `$FFFFFFFF`), `hw_get_sysinfo` as
+  the calls say, 384 KB (+ 8 MB with attic RAM); xemu's own values still when its ID reads "Xemu".
+
+### Tests: `test_mega65_version_xemu.c` checks against the registers, on any machine (#953)
+
+- It expected xemu's model (R3) and firmware ID ("Xemu"); on a MEGA65 the model and ID are the machine's own. Now the
+  revision must be one the library names, the firmware ID the registers' `$D632`-`$D635`, the printed line the one
+  for them; xemu's values are still required when the ID reads "Xemu".
+
+### cc45: `&&` / `||` used as values branch like conditions; booleans and sign tests shorter (library 514 bytes smaller)
+
+- **`&&` / `||` used as a value** (`ok = a || b && c`): the chain now branches as an `if` condition does (`emitConditionBranches`), and only its two ends set the 0/1 result. Before, each operand was made into a 0/1 byte and branched on (`IRBuilder.cpp`). A last operand that's already 0/1 now costs a few bytes more (#932).
+- **A comparison stored as an 8-bit 0/1 value** no longer sets the high byte (`ldx #0`). The branching form sets it once, after the join, when it's needed (`IRCodeGen.cpp`).
+- **`x < 0` / `x >= 0` on a signed value** whose top byte is in the base page, branched on directly: `bbs7` / `bbr7` on the byte, with no load. A `bbs` / `bbr` test whose true block comes next branches to the false one instead (one instruction, no `bra`).
+- **Fixed: the dead base-page store pass** (`pruneDeadPoolStores`) read the comma in `bbs` / `bbr`'s `$30, label` as indexed addressing and gave up on the whole function. It also counted them as reading 8 bytes. `bbs`, `bbr`, `smb` and `rmb` now read one byte, so functions that test `__zp __bit` variables keep their dead-store removal.
+- **Fixed: `sext` of a byte to a pointer** emitted no extension, leaving a stale X as the high byte (a ternary of a comparison and a pointer used as a condition; #952).
+- **Size:** the C library's code is 514 bytes smaller (153686 → 153172; 39 files smaller, 4 larger by 2-4 bytes).
+
+### Tests: `test_stack16_xemu.c` checks the stack's width by what a push does (#949)
+
+- Check [1] read the E flag from `PHP`'s bit 5, which a real 45GS02 always pushes as 1 (xemu pushes E): it failed
+  on a MEGA65 with the 16-bit stack working. It now sets SPL to `$00`, pushes and reads SPH: one lower is the 16-bit
+  stack, unchanged an 8-bit one (wrapped in its page). The expected bytes are the same.
+
+### ca45: `bbs` / `bbr` out of range assembled as a long branch, no longer wrapped (#948)
+
+- `bbs0`–`bbs7` / `bbr0`–`bbr7` have only an 8-bit offset. A target further away used to assemble silently with the offset wrapped, so the branch went to the wrong place.
+- **Now:** it's the opposite test skipping 3 bytes, then a 16-bit `bra` to the target (6 bytes), like the other long branches. A near one stays 3 bytes.
+- **Who it affects:** cc45 emits `bbs` / `bbr` for `__bit` and single-bit tests, and ca45's optimizer makes them from `bit` / `bvs`, so a program could break after an unrelated change moved its code.
+- Test: `test_assembler.sh` (`test_bbs_range.s45`).
+
+### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
+
+- Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
+  xemu's RAM, zero at boot; a MEGA65's keeps what an earlier program left (`01` from another test). `main` now clears
+  it first.
+
+### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
+
+- **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
+  archives too). ca45 on a 13,600-line file the compiler wrote: 102 s before, 15 s now; its output byte for byte
+  the same, and the 532 library objects the `-O2` tools build identical to the `-O0` tools'.
+
+- **`-MD` / `-MF <file>`** for cc45, cp45 and ca45 (GCC's form): a make dependency file listing the output's source and
+  every file it read (`#include`, `#embed`; ca45's `.include` and `.incbin` too), with an empty rule for each.
+- **`lib/Makefile`:** each object depends on its own `.d` file instead of every header in `lib/include` (changing
+  `net.h` rebuilt all ~400 objects), and on a hash of cc45 / ca45 (`build/cc45.sum`), so a tool relinked unchanged
+  rebuilds nothing.
+- **`make lib`** runs the library's make a job per core unless the outer make has `-j` (it was serial).
+- **`make test`** runs the examples at the same time as the test steps (each parallel), their output after.
+- `src/test/test_depfile.sh`.
+
+### ca45: a `.zar` block's bytes relocated in `bbs` / `bbr` operands (#935)
+
+- In `bbs` / `bbr`'s `$84, label`, ca45 took the branch target, a relocatable label, as part of the byte's operand. It then left the byte unrelocated (as an operand naming a symbol is), so `bbr7 $84` tested a fixed `$84` wherever ln45 placed the function's base-page block. The operand scan now stops at the comma.
+- `smb` / `rmb` were already right. Test: `test_assembler.sh` (`test_zar_bitops.s45`).
+
 ### <net.h>: net_select, waiting on several sockets and the keyboard (#886)
 
 - `net_select(fds, n, timeout)` (`stdlib_asm/net_select.s45`, as `poll()`): `net_pollfd_t` entries (`fd`, `events`
@@ -19,6 +161,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the timeout.
 - `test_net_select_xemu.c` (both conventions); `src/test/hw/select_hw.c` on a MEGA65 with the new
   `src/test/hw/run_hw.sh` (any `net_log` test program: built, the helper started, sent with etherload, logged).
+
+### <net.h>: multicast and IGMPv2: net_join / net_leave (#887)
+
+- `net_join(group)` / `net_leave(group)` (`stdlib_asm/net_mcast.s45`, linked only when called): up to 4 groups for
+  the host; while joined the controller takes multicast frames and datagrams for the group reach the UDP socket
+  bound to their port; sending to a group goes to its multicast MAC. IGMPv2 reports on joining and to queries, a
+  leave to 224.0.0.2 on leaving. The core's part is three weak hooks and the multicast MAC check (about 35 bytes).
+- `test_net_mcast_xemu.c` (both conventions); on a MEGA65 `src/test/hw/mcast_hw.c`: a group's datagram from the PC,
+  and an mDNS responder for `mega65.local` that the PC's avahi resolves.
 
 ### Library: an SSH session and its terminal in one program (`SSH_LOW_RAM`, `vt_screen`)
 

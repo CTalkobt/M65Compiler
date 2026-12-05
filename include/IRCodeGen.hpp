@@ -627,6 +627,7 @@ private:
         // For BBS/BBR single-bit branch optimization
         std::string bbsZpAddr;  // non-empty = use BBS/BBR instead of flags
         int bbsBitN = -1;       // bit number (0-7)
+        bool bbsClear = false;  // true when the bit is clear (bbr), not set
         // a branch on a flag (#820): 'N' (bmi / bpl) or 'V' (bvs / bvc), true
         // when it is set (flagSet) or clear; 0 = the op's carry / zero branch
         char flagBranch = 0;

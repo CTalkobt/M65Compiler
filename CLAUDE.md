@@ -258,10 +258,13 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools;
 - `make check-deps` — what the build and the tests need, what is there, and the install command for this
   distribution (`src/deps/check_deps.sh`; the packages are `src/deps/deps_table.sh`'s, which
   `test_distro_builds.sh` installs and README.md repeats: change them there)
-- `make lib` — build the standard libraries (lib/build/)
+- `make lib` — build the standard libraries (lib/build/), a job per core (`LIB_MAKE`: `-j$(nproc)` unless the outer make
+  has `-j`); an object is rebuilt when a file it read changes (cc45 / ca45 `-MD`, `-include build/*.d`) or when cc45 /
+  ca45 changed what they are (`build/cc45.sum`, `ca45.sum`: hashes, rewritten only when they differ), not for every
+  header
 - `make test` — compiler/assembler unit tests, validation units and examples: the steps of
-  `src/test/test_steps.txt` in parallel (`run_parallel.sh`, `TEST_JOBS`), then the examples
-  (parallel too, `EXAMPLE_JOBS`); about 6 minutes
+  `src/test/test_steps.txt` in parallel (`run_parallel.sh`, `TEST_JOBS`) and at the same time the examples
+  (parallel too, `EXAMPLE_JOBS`; their output after the steps', from `build/test/examples.log`)
 - `make test-xemu` — the runtime tests in xemu (`test_xemu.sh`, parallel runs: `XEMU_JOBS`)
 - `make test-validation` — `bin/test_validation`, the C++ validation tests in one program (#96): a
   category per `src/test/test_validation_<x>.cpp` (and `test_segment_emission`, `test_move_fill`; `alloc`: the allocators on their own, #248),
@@ -278,8 +281,8 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools;
 - `bench-optimizer` (a size benchmark) still uses mmemu — **runtime tests are run on xemu-xmega65, never mmemu**.
 
 The tools find headers and libraries relative to their own location, in the
-build tree and in an installed one: headers `CC45_INCLUDE`, then
-`bin/../lib/include` or `bin/../include/cc45`; libraries (cc45, ln45 `-l`)
+build tree and in an installed one: headers `-I`, then `CC45_INCLUDE`, then
+`bin/../lib/include` or `bin/../include/cc45` (#977); libraries (cc45, ln45 `-l`)
 `bin/../lib/build` or `bin/../lib/cc45` (ln45 after `CC45_LIB` and `-L`).
 `src/test/test_install.sh` (`make test`) installs into `build/tmp` and builds with it.
 
@@ -291,7 +294,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1330 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1332 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -311,6 +314,10 @@ explicit `-O<n>` in ad-hoc test commands too.
   (`long long` bitfields, `-finstrument-functions`) are skipped with their
   reason from `src/test/known_ignore/gte.txt`.
 - `bash src/test/test_cc_interop.sh` — calling-convention interop (13 checks).
+- **On a real MEGA65** (optional, #782): `src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs `make test-xemu`'s cases on
+  a MEGA65 over Ethernet (etherload; each test's results sent back by UDP from crt0's `___exit_hook`) and checks them
+  as xemu's; `src/test/hw/README.md`. A MEGA65 differs from xemu: RAM not zero at boot, PHP pushes bit 5 as 1,
+  `$D67D` reads `$00`, the raster's frame, the hardware divider's rounding, the audio DMA's `sample_valid` bit.
 - **xemu runs**: `timeout 15 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem out.mem -prg file.prg`.
   xemu exits at BASIC's `READY.`; the exit status is at `$FD/$FE` in the dump
   (0 = pass; `$FFFE` after `abort()`; `$FFFF` = `__exit` never reached).
@@ -326,7 +333,7 @@ explicit `-O<n>` in ad-hoc test commands too.
 Only these read configuration (`doc/bin/CONFIGURATION.md`):
 - cc45/cp45: `~/.config/m65/cc45.conf` / `cp45.conf` (options before the command line; `#` comment lines)
 - ca45: `~/.config/m65/ca45.conf`, `./.ca45rc`, `CA45_OPTIMIZE`, `CA45_WARNINGS`
-- asmCvt45: `.asmCvt45rc`
+- asmCvt45: `.asmCvt45rc` (or its old name `.cvtasmrc`)
 - al45 and cl45: `~/.config/m65/cc45-lint.yml`, then `.cc45-lint.yml` searched upward from the source
 
 ln45, ar45, nm45, objdump45, disk45, tune45 and deploy45 have no config files (deploy45: `M65_HOST`,
@@ -408,7 +415,8 @@ totals code bytes by IR operation).
    `__mainargs` gives 0/NULL; when `main` takes parameters cc45 links
    `stdlib_asm/mainargs.s45`, which parses the BASIC line at `$0200`
    (`RUN ["NAME"] : [REM] a, b`; keywords need `:REM`).
-5. `__exit` (from `main`'s return or `exit()`): B = 0, status → `$FD/$FE`
+5. `__exit` (from `main`'s return or `exit()`): crt0's weak `___exit_hook` (status in A:X; empty unless a
+   hardware test run links `src/test/hw/xemu_hw/hw_save.s45`, #782), B = 0, status → `$FD/$FE`
    (`$FFFE` after `abort()`), restore the caller's stack and flags, `rts`.
    A BASIC caller reads `PEEK(253)+256*PEEK(254)`.
 

@@ -316,6 +316,59 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing .zar addresses in bbs / bbr / smb / rmb (#935)..."
+# bbr7 $84, @x: the branch target no part of the byte's operand, the byte
+# relocated like sta / smb / rmb's
+$AS -c src/test-resources/test_zar_bitops.s45 -o build/test/test_zar_bitops.o45 >/dev/null 2>&1
+ZR=$(./bin/nm45 -r build/test/test_zar_bitops.o45 2>&1)
+if [ "$(grep -c 'R_LOWX *EXTERN *f__zar' <<< "$ZR")" = 5 ] && grep -q '^ *0005 ' <<< "$ZR" && grep -q '^ *000C ' <<< "$ZR"; then
+    echo "SUCCESS: .zar bytes relocated in bbs / bbr / smb / rmb"
+    passed=$((passed + 1))
+else
+    echo "FAIL: .zar in bbs / bbr ($(tr '\n' ';' <<< "$ZR"))"
+    failed=$((failed + 1))
+fi
+
+echo "Testing bbs / bbr out of range (#948)..."
+# a far target: the opposite test (bbs <-> bbr) skipping 3 bytes, then a
+# 16-bit bra to it; a near one stays bbs; no wrapped 8-bit offset
+$AS -c src/test-resources/test_bbs_range.s45 -o build/test/test_bbs_range.o45 >/dev/null 2>&1
+BR=$(./bin/objdump45 -d build/test/test_bbs_range.o45 2>&1)
+if grep -qE '0000:\s+7f 30 03\s+bbr7' <<< "$BR" && grep -qE '0003:\s+83 d2 00\s+bra\s+\$00d7' <<< "$BR" &&
+   grep -qE 'af 31 03\s+bbs2' <<< "$BR" && grep -qE '83 2d ff\s+bra\s+\$0000' <<< "$BR" &&
+   grep -qE '8f 32 fd\s+bbs0' <<< "$BR"; then
+    echo "SUCCESS: bbs / bbr out of range: the opposite test over a 16-bit bra"
+    passed=$((passed + 1))
+else
+    echo "FAIL: bbs / bbr out of range ($(grep -E 'bb[rs]|bra' <<< "$BR" | tr -s ' \t' ' ' | tr '\n' ';'))"
+    failed=$((failed + 1))
+fi
+
+echo "Testing that jump threading keeps a label only a bbs / bbr names (Issue #972)..."
+# test_tgi_bitplane_xemu.c (stack convention) has a far bbs7 to the label
+# before its function's RTS: jump threading took the label for unused (it
+# looked in operands, not a bbs's target), dropped it and the RTS, and the
+# bbs went past the function's end. Every label a bbs / bbr names is kept.
+BL=build/test/test_bbs_label
+rm -rf "$BL" && mkdir -p "$BL"
+if (cd "$BL" && ../../../bin/cc45 -O2 -c -fno-zpcall --save-temps ../../../src/test-resources/test_tgi_bitplane_xemu.c -o t.o45 >/dev/null 2>&1) &&
+   $AS -O2 -c "$BL"/temp_*.s45 -o "$BL/t2.o45" -L "$BL/t2.lst" >/dev/null 2>&1; then
+    missing=""
+    for l in $(grep -oE 'bb[rs][0-7] +\$[0-9A-Fa-f]+, *@[A-Za-z0-9_]+' "$BL"/temp_*.s45 | grep -oE '@[A-Za-z0-9_]+$' | sort -u); do
+        grep -qE "^[0-9a-f]+: +$l:" "$BL/t2.lst" || missing="$missing $l"
+    done
+    if [ -z "$missing" ]; then
+        echo "SUCCESS: every label a bbs / bbr names is kept"
+        passed=$((passed + 1))
+    else
+        echo "FAIL: labels a bbs / bbr names were dropped:$missing"
+        failed=$((failed + 1))
+    fi
+else
+    echo "FAIL: test_tgi_bitplane_xemu.c did not compile / assemble for the bbs label check"
+    failed=$((failed + 1))
+fi
+
 echo "Testing TailDedup with data after a jsr (Issue #796)..."
 # two tails differing only in the .word after their jsr stay apart; tails
 # without data merge

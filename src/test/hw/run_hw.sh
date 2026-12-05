@@ -3,7 +3,9 @@
 # net_log and ends with "--END--") run on a real MEGA65 from the PC:
 # built with the PC's address (-DPC_IP), net_hw_peer.py started (unless
 # something already has UDP 4567), the program sent with etherload -5 -r,
-# the peer's output followed to --END-- (or 120 s) and printed.
+# the peer's output followed to --END-- (or HW_TIMEOUT seconds, 60) and
+# printed. etherload is given ETHERLOAD_TIMEOUT seconds (30): a MEGA65 that
+# does not answer fails the run instead of hanging it.
 #
 #   src/test/hw/run_hw.sh src/test/hw/select_hw.c [cc45 options...]
 set -u
@@ -11,6 +13,8 @@ SRC=${1:?a test program to run}
 shift
 cd "$(dirname "$0")/../../.."
 ETHERLOAD=${ETHERLOAD:-$HOME/.local/bin/etherload}
+HW_TIMEOUT=${HW_TIMEOUT:-60}
+ETHERLOAD_TIMEOUT=${ETHERLOAD_TIMEOUT:-30}
 NAME=$(basename "$SRC" .c)
 OUT=${OUT:-build/hw/$NAME}
 mkdir -p "$OUT"
@@ -28,9 +32,10 @@ else
     PEER_PID=$!
     for _ in $(seq 50); do grep -q "UDP 6666 ready" "$OUT/peer.log" && break; sleep 0.1; done
 fi
-"$ETHERLOAD" -5 -r "$OUT/$NAME.prg" || { echo "etherload failed"; exit 2; }
-end=$((SECONDS + 120))
+timeout "$ETHERLOAD_TIMEOUT" "$ETHERLOAD" -5 -r "$OUT/$NAME.prg" ||
+    { echo "etherload failed (or no answer in $ETHERLOAD_TIMEOUT s)"; exit 2; }
+end=$((SECONDS + HW_TIMEOUT))
 while [ $SECONDS -lt $end ] && ! grep -q -- "--END--" "$OUT/peer.log"; do sleep 1; done
-grep -q -- "--END--" "$OUT/peer.log" || echo "(no --END-- within 120 s)"
+grep -q -- "--END--" "$OUT/peer.log" || echo "(no --END-- within $HW_TIMEOUT s: timed out)"
 echo "---- peer log ($OUT/peer.log) ----"
 grep -v "ready" "$OUT/peer.log"

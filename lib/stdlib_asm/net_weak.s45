@@ -20,6 +20,9 @@
 ;   __net_tcp_ooo_put, __net_tcp_ooo_take, __net_tcp_simul: nothing (a
 ;       segment ahead dropped, a SYN in SYN_SENT passed over), and
 ;       __net_tcp_simul_ack: C set, without NET_TCP_FULL (net_tcp_full.s45, #885)
+;   __net_mc_member: C clear (no group joined), __net_mc_mac: C clear (a
+;       group unreachable), __net_igmp_in: dropped, without net_mcast.s45
+;       (net_join / net_leave, #887)
 ;   and the socket calls' TCP part (net_sock.s45), without net_tcp.s45:
 ;   unsigned char __net_tcp_open(signed int s)    0 (socket: EPROTONOSUPPORT)
 ;   signed int __net_tcp_connect(s), __net_tcp_send(s, buf, len),
@@ -37,6 +40,8 @@ cc45.icallinfo = 1
 .global _net_tap_rx, _net_tap_tx
 .weak ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
 .global ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
+.weak ___net_mc_member, ___net_mc_mac, ___net_igmp_in
+.global ___net_mc_member, ___net_mc_mac, ___net_igmp_in
 .weak ___net_ka_heard, ___net_ka_tick
 .global ___net_ka_heard, ___net_ka_tick
 .weak ___net_tcp_ooo_put, ___net_tcp_ooo_take, ___net_tcp_simul, ___net_tcp_simul_ack
@@ -53,6 +58,30 @@ proc ___net_udp_in
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     .zp_uses $10, $11, $12, $13, $14, $15
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_mc_member
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_mc_mac
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    clc
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_igmp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     rts
     .func_flags zp_call, leaf
 endproc

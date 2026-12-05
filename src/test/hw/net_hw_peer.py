@@ -16,7 +16,8 @@ back until the MEGA65 closes. TCP 4570: read only after 5 s (a zero window,
 tcp_persist_hw.c), then checked. D5 08 hi lo: a connection to the sender's
 port hi*256+lo, 32000 bytes of (k * 13 + 7) & 255 sent, then closed
 (tcp885_hw.c's out-of-order download, #885; the PC connects out, so no
-firewall port is needed). D5 07 hi lo:
+firewall port is needed). D5 09: "mcast-hello" sent to 239.255.0.1:4602 (mcast_hw.c,
+#887); D5 0A: getent hosts mega65.local run (mDNS through avahi) and logged. D5 07 hi lo:
 a connection from our port 4572 to the sender's port hi*256+lo at once (the
 MEGA65 connects to 4572 at the same time: a simultaneous open, #885), then
 an echo. UDP 6666: <net.h>'s net_log lines (as netconsole's), written out.
@@ -88,6 +89,10 @@ def udp_loop():
                 for n in range(count):
                     us.sendto(bytes([0xD5, 0x06, n >> 8, n & 255]) +
                               bytes((n + k) & 255 for k in range(4, size)), (addr[0], port))
+            elif d[1] == 0x09:                     # a datagram to a group (mcast_hw.c)
+                threading.Thread(target=to_group, daemon=True).start()
+            elif d[1] == 0x0A:                     # resolve mega65.local (mcast_hw.c)
+                threading.Thread(target=resolve_mdns, daemon=True).start()
             elif d[1] == 0x08 and len(d) >= 4:     # a download (tcp885_hw.c)
                 port = d[2] * 256 + d[3]
                 threading.Thread(target=download, args=(addr, port), daemon=True).start()
@@ -160,6 +165,27 @@ def simultaneous(addr, port):
         return
     log("simultaneous open: established")
     tcp_client(c, (addr[0], port))
+
+
+def to_group():
+    """D5 09 (mcast_hw.c, #887): "mcast-hello" to 239.255.0.1:4602, TTL 1."""
+    time.sleep(0.2)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+    s.sendto(b"mcast-hello", ("239.255.0.1", 4602))
+    s.close()
+    log("sent mcast-hello to 239.255.0.1:4602")
+
+
+def resolve_mdns():
+    """D5 0A (mcast_hw.c, #887): getent hosts mega65.local (avahi: mDNS)."""
+    import subprocess
+    time.sleep(0.5)
+    try:
+        r = subprocess.run(["getent", "hosts", "mega65.local"], capture_output=True, text=True, timeout=8)
+        log(f"getent hosts mega65.local: exit {r.returncode}: {r.stdout.strip() or '(nothing)'}")
+    except Exception as e:
+        log(f"getent hosts mega65.local: {e}")
 
 
 def download(addr, port):

@@ -336,6 +336,10 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                             for (int t = stmt->instr.operandTokenIndex; t >= 0 && t < (int)parser->tokens.size() && !rel; ++t) {
                                 const auto& tok = parser->tokens[t];
                                 if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE) break;
+                                // (bbs / bbr: "$84, label": the branch target
+                                // is no part of the byte's operand, #935)
+                                if (tok.type == AssemblerTokenType::COMMA &&
+                                    stmt->instr.mode == AddressingMode::BASE_PAGE_RELATIVE) break;
                                 if (tok.type == AssemblerTokenType::IDENTIFIER &&
                                     parser->isRelocatableSymbolIn(tok.value, stmt->scopePrefix) &&
                                     !parser->isZpSegmentSymbolIn(tok.value, stmt->scopePrefix))
@@ -401,8 +405,6 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                             uint8_t op = AssemblerOpcodeDatabase::getOpcode(stmt->instr.mnemonic, resolvedMode);
                             if (sym && sym->segment == "zp" && parser->isZpSegmentSymbolIn(stmt->instr.operand, stmt->scopePrefix))
                                 e.recordSymbolRelocLo(stmt->instr.operand, 0);
-                            e.emitByte(op);
-                            e.emitByte(e.zarOperand((uint8_t)v));
                             int32_t off;
                             if (stmt->hasBranchOffset) {
                                 off = stmt->resolvedBranchOffset;
@@ -411,7 +413,20 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                                 parser->bitBranchTargetValue(stmt->instr.bitBranchTarget, stmt->scopePrefix, t, stmt->instr.bitBranchTokenIndex);
                                 off = (int32_t)t - (int32_t)(stmt->address + 3);
                             }
-                            e.emitByte((uint8_t)off);
+                            if (stmt->size == 6) {
+                                // out of range (#948): the opposite test (bbs <-> bbr)
+                                // past a 16-bit bra to the target (its offset from
+                                // its own last byte, as for the other long branches)
+                                e.emitByte((uint8_t)(op ^ 0x80));
+                                e.emitByte(e.zarOperand((uint8_t)v));
+                                e.emitByte(3);
+                                e.emitInstruction("bra", AddressingMode::RELATIVE16, (uint32_t)(uint16_t)(int16_t)(off - 2), true);
+                                e.machineState().invalidateAll();
+                            } else {
+                                e.emitByte(op);
+                                e.emitByte(e.zarOperand((uint8_t)v));
+                                e.emitByte((uint8_t)off);
+                            }
                         } else if (stmt->instr.mnemonic == "rtn") {
                             uint32_t v = 0;
                             if (stmt->instr.operandTokenIndex != -1) {

@@ -20,6 +20,17 @@ To see where the bytes go by IR operation, `src/test/opsize.py <tree> <out.json>
 
 Individual optimizations can be switched on and off with `-f<name>` / `-fno-<name>` or `#pragma cc45 optimize(...)`; see [optimizations.md](optimizations.md).
 
+## Measurements (2026-12-05)
+
+Toolchain: `cc45 v1.5.1.dev`, libraries in `lib/build/` at that revision, `HOME` without a cc45.conf. Same programs and flags as the table below.
+
+| Source | default | `-O0` | `-O1` | `-O2` | `-O3` | `-fno-staticalloc` | `-fno-zpcall` | `-fno-zpcall -fno-staticalloc` |
+|--------|--------:|------:|------:|------:|------:|-------------------:|--------------:|-------------------------------:|
+| `fib.c` (below) | 388 | 396 | 388 | 388 | 388 | 388 | 486 | 448 |
+| `src/test-resources/bench_optimizer.c` | 885 | 1107 | 856 | 885 | 885 | 974 | 885 | 974 |
+
+`-O1` and up are now smaller than `-O0` (the IR passes); `-O2`'s inlining still costs `bench_optimizer.c` 29 bytes against `-O1`. The observations below are those of 2026-10-11.
+
 ## Measurements (2026-10-11)
 
 Toolchain: `cc45 v1.0.4 (41998c22)`, libraries in `lib/build/` at that revision. Sizes are `.prg` file sizes in bytes from `bin/cc45 <flags> <src> -o out.prg`.

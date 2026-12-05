@@ -24,7 +24,7 @@ Byte loops over `(zp),y`; when `Y` wraps the pointer's high byte is incremented,
 
 ### rand / srand — `rand.s45`
 
-Until `srand`: two reads of the hardware RNG (`$D7EF`), each after waiting for `$D7FE` bit 7 to clear; bit 15 is cleared. After `srand`: C's reference generator, `next * 1103515245` by the hardware multiplier (the low 32 bits of the product) `+ 12345`, result bits 16–30 (114 bytes; the C version was 336).
+Until `srand`: two reads of the hardware RNG (`$D7EF`), each after waiting for `$D7FE` bit 7 to clear; bit 15 is cleared. After `srand`: C's reference generator, `next * 1103515245` by the hardware multiplier (the low 32 bits of the product) `+ 12345`, result bits 16–30 (143 bytes; the C version was 336).
 
 ### clock — `clock.s45`
 
@@ -32,7 +32,7 @@ Reads the KERNAL's 24-bit frame counter (`$110C`–`$110E`) until no byte change
 
 ### strtoul / strtol — `strtoul.s45`
 
-A digit loop with the product `result * base` from the hardware multiplier (32 × 32 bits: any bit above the low 32, or a carry adding the digit, is an overflow); `strtol` checks its sign, calls `strtoul` and limits the range. 677 bytes for both (the C versions were 1733).
+A digit loop with the product `result * base` from the hardware multiplier (32 × 32 bits: any bit above the low 32, or a carry adding the digit, is an overflow); `strtol` checks its sign, calls `strtoul` and limits the range. 708 bytes for both (the C versions were 1733).
 
 ### strtok / strtok_r — `strtok.s45`
 
@@ -42,7 +42,7 @@ One routine: `strtok` passes its static save pointer to `strtok_r` (136 bytes; 5
 
 - Not recursive: median of three (element 0, the middle and the last) as the pivot, the smaller part of each partition sorted next and the larger one on a 16-entry stack (enough for any 16-bit count), insertion sort for 8 elements or fewer. An element's address is `base + index * size` by the hardware multiplier; the swap is a byte loop over `(zp),y`.
 - The comparison function is called through `__sort_cmp` (`stdlib/qsort.c`), compiled in each library's calling convention: it calls the program's function through the pointer in that convention (ln45 bridges the assembly's call of `__sort_cmp` in `c45_stack.lib`, not a call through a pointer). The comparator may change any zero-page byte, so the state is in BSS: `qsort` is not reentrant (a comparator must not call `qsort` or `bsearch`).
-- 1.2 KB with the C part (the C versions were 2.2 KB); 20 sorts of 300 ints: 58 → 49 frames (the comparator calls dominate).
+- 1.3 KB with the C part (the C versions were 2.2 KB); 20 sorts of 300 ints: 58 → 49 frames (the comparator calls dominate).
 
 ### itoa / ltoa / utoa
 
@@ -68,7 +68,7 @@ The digits gathered as a whole number (up to 10 significant digits, the rest onl
 
 ### printf family — `stdlib_asm/__vformat.s45`
 
-One formatter for all `printf`/`sprintf`/`snprintf`/`fprintf` variants, writing through a per-call `put` callback (`__fastcall__`). It is hand-written assembly (1.8 KB; the C version compiled to 5.5 KB) with its state in BSS. Integer digits come from the `__fmt_utoa`/`__fmt_ultoa` hooks, linked only as the program's format strings need them; float formatting (`printf_float.c`/`sprintf_float.c`) is only linked when a float is passed to a variadic call. A `sprintf` of `%d` links about 3.3 KB instead of 7 KB.
+One formatter for all `printf`/`sprintf`/`snprintf`/`fprintf` variants, writing through a per-call `put` callback (`__fastcall__`). It is hand-written assembly (1.7 KB; the C version compiled to 5.5 KB) with its state in BSS. Integer digits come from the `__fmt_utoa`/`__fmt_ultoa` hooks, linked only as the program's format strings need them; float formatting (`printf_float.c`/`sprintf_float.c`) is only linked when a float is passed to a variadic call. A program whose one call is a `sprintf` of `%d` is about 2.6 KB (2026-12-05; was 7 KB).
 
 ## Open Work
 

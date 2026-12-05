@@ -26,7 +26,7 @@ cc45 or ln45 produces.**
 
 Optimizations that really cross function boundaries are done **inside one
 translation unit** by cc45 (inlining, removal of unused `static` functions,
-devirtualization, purity inference, parameter narrowing — see
+devirtualization, purity inference, constant arguments, parameter narrowing — see
 `optimizations.md`). At link time ln45 does calling-convention bridge thunks
 and SAC safety checks (see `calling-conventions.md`), and it does use its
 whole-program call graph (calls and tail calls, #615) for three things that
@@ -105,7 +105,7 @@ ln45: No dispatcher assembly to emit
 
 | Claim | Actual |
 |---|---|
-| "19% code reduction on `test_phase91_validation.c`", "11.8% on `test_phase91_tuning.c`" | One-step PRG sizes with the toolchain of 2026-11-22: validation 491 bytes at `-O0`, 457 at `-O1`, 456 at `-O2`; tuning 763 at `-O0`, 756 at `-O1`, 690 at `-O2`. The differences come from the ordinary IR passes and inlining within the file (`optimizations.md`), not from any of the code described here |
+| "19% code reduction on `test_phase91_validation.c`", "11.8% on `test_phase91_tuning.c`" | One-step PRG sizes with the toolchain of 2026-12-05: validation 486 bytes at `-O0`, 458 at `-O1`, 457 at `-O2`; tuning 766 at `-O0`, 759 at `-O1`, 693 at `-O2`. The differences come from the ordinary IR passes and inlining within the file (`optimizations.md`), not from any of the code described here |
 | Three-tier inlining heuristics (single caller < 20 bytes, leaf < 10, tiny with ≤ 3 call sites) | Exists only in the unlinked `IPOAnalyzer`. cc45 inlining uses statement count (≤ 20) and IR instruction count (≤ `max_inline_ir_size`, default 11), see `optimizations.md` |
 | Specialized variants such as `_compute_spec_5_3` and dispatcher stubs | Never generated |
 | Cross-module dead-code elimination | Not by this code. cc45 removes unused `static` functions within one file; ln45 pulls library members on demand and drops the sections nothing live reaches (the library is built with `-ffunction-sections`; `--no-gc` keeps them), and with `cc45 -ffunction-sections` (`ln45 --gc-inputs`, which a one-step build then passes) the unreached functions of the program's own objects too ([ln45](../bin/ln45.md#dropping-unused-code---gc-inputs--u---print-gc)). Without it a linked object stays whole (ln45 warns `unused global symbol`) |

@@ -126,11 +126,17 @@ static void showUsage(const char* progName) {
     std::cerr << "  -o <file>      Output file or directory (for multiple files, treated as directory)\n";
     std::cerr << "  --validate     Verify round-trip conversion (A → target → A)\n";
     std::cerr << "  --stats        Show detailed conversion statistics and loss analysis\n";
-    std::cerr << "  -l             List supported formats and exit\n";
+    std::cerr << "  -l, --list-formats  List supported formats and exit\n";
+    std::cerr << "  --metrics      Print the performance summary (time, files, include-cache hits)\n";
+    std::cerr << "  --parallel     Convert several files in parallel\n";
+    std::cerr << "  --threads <n>  Worker threads for --parallel (0 = number of cores)\n";
+    std::cerr << "  --clear-cache  Clear the include-file cache before the batch\n";
+    std::cerr << "  --init-config  Write a default .asmCvt45rc in the current directory and exit\n";
+    std::cerr << "  --show-config  Print the configuration in effect and exit\n";
     std::cerr << "  -v ... -vvvv   Log to stderr ([asmCvt45:INFO] ...): each file's formats, parse and\n"
               << "                 write steps, the summary; -v0 off\n";
-    std::cerr << "  --help         Show this help message\n";
-    std::cerr << "  --version      Show version information\n";
+    std::cerr << "  -h, -?, --help Show this help message\n";
+    std::cerr << "  -V, --version  Show version information\n";
     std::cerr << "\nBatch conversion:\n";
     std::cerr << "  " << progName << " -f ca65 -t acme *.s65        Convert all .s65 files to .a65\n";
     std::cerr << "  " << progName << " -t oscar -o output/ *.asm   Convert files to oscar format in output dir\n";

@@ -49,6 +49,7 @@
 #include "HookIntegration.hpp"
 #include "AdaptiveLearnerIntegration.hpp"
 #include "TemplateOptimizationSystem.hpp"
+#include "DepFile.hpp"
 
 class ASTPrinter : public ASTVisitor {
 public:
@@ -452,10 +453,13 @@ int main(int argc, char** argv) {
         clint::registerRules(lintEngine);
         lintCtx.engine = &lintEngine;
     }
-    std::vector<std::string> includePaths;
+    std::vector<std::string> includePaths;   // CC45_INCLUDE, then the library's headers
+    std::vector<std::string> userIncludes;   // -I, searched before those (#977)
     std::string systemInclude;      // the library's headers (cl45: not the project's code)
     std::map<std::string, std::string> symbols;
     bool outputFileSet = false;
+    bool depFile = false;            // -MD: a make dependency file
+    std::string depFilePath;         // -MF FILE (else the output's name with .d)
 
     // Add paths from CC45_INCLUDE environment variable
     if (const char* envInc = std::getenv("CC45_INCLUDE")) {
@@ -544,6 +548,8 @@ int main(int argc, char** argv) {
             std::cout << "                 internals (-vvv), tokens (-vvvv); ca45/ln45 run at the same level; -v0 off" << std::endl;
             std::cout << "  -I<path>       Include path" << std::endl;
             std::cout << "  -D<name>=<val> Define symbol" << std::endl;
+            std::cout << "  -MD            Also write a make dependency file: the output, the source and every file it" << std::endl;
+            std::cout << "                 #include's or #embed's (named as the output, .d; -MF <file> another name)" << std::endl;
             std::cout << "  -V, --version  Print the version" << std::endl;
             if (programName != "cp45") {
                 std::cout << "  -fzpcall       ZP parameter calling convention (default)" << std::endl;
@@ -600,6 +606,10 @@ int main(int argc, char** argv) {
         } else if (arg == "-o" && i + 1 < allArgs.size()) {
             config.outputFile = allArgs[++i];
             outputFileSet = true;
+        } else if (arg == "-MD") {
+            depFile = true;
+        } else if (arg == "-MF" && i + 1 < allArgs.size()) {
+            depFilePath = allArgs[++i];
         } else if (arg == "-fzpcall") {
             config.zpCallMode = true;
         } else if (arg == "-fno-zpcall") {
@@ -757,9 +767,9 @@ int main(int argc, char** argv) {
         } else if (Logger::parseFlag(arg, config.verboseLevel)) {
             // -v ... -vvvv (cumulative), -v0: Logger.hpp
         } else if (arg == "-I" && i + 1 < allArgs.size()) {
-            includePaths.push_back(allArgs[++i]);
+            userIncludes.push_back(allArgs[++i]);
         } else if (arg.substr(0, 2) == "-I") {
-            includePaths.push_back(arg.substr(2));
+            userIncludes.push_back(arg.substr(2));
         } else if (arg.substr(0, 2) == "-D") {
             // -DNAME[=V], or -D NAME[=V] as GCC takes it (#723: -D alone
             // defined an empty name and NAME became the input file)
@@ -841,9 +851,8 @@ int main(int argc, char** argv) {
             lintEngine.listRules(std::cout);
             return 0;
         }
-        // (the system headers; not includePaths.back(), which is the last -I
-        // directory when there is one: a project header there was dropped
-        // and the system headers reported)
+        // (the system headers by name: the search list holds the -I
+        // directories too, a project's headers)
         lintCtx.systemDirs.push_back(systemInclude);
         // (and a CC45_INCLUDE directory that holds the library's headers: a
         // copy of them, as in the Docker image, is not the project's code; #630)
@@ -880,8 +889,12 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Set compilation config
-    config.includePaths = includePaths;
+    // Set compilation config. The search order (after the including file's
+    // directory), as GCC's: -I, then CC45_INCLUDE (as CPATH), then the
+    // library's headers, so a program's -I header can stand for one of the
+    // library's (#977; -I came last)
+    config.includePaths = userIncludes;
+    config.includePaths.insert(config.includePaths.end(), includePaths.begin(), includePaths.end());
     config.symbols = symbols;
 
     // Use CompilationPipeline to compile
@@ -896,6 +909,23 @@ int main(int argc, char** argv) {
     if (lintMode) {
         lintEngine.write(std::cout, lintFormat, "cl45");
         return lintEngine.anyError() ? 1 : 0;
+    }
+    if (depFile) {
+        // the target: the output (cp45 to standard output: the source's name with .i)
+        std::string target = result.outputFile.empty() ? config.outputFile : result.outputFile;
+        if (target.empty() || target == "-") {
+            target = config.inputFile;
+            size_t dot = target.rfind('.'), sl = target.find_last_of('/');
+            if (dot != std::string::npos && (sl == std::string::npos || dot > sl)) target = target.substr(0, dot);
+            target += ".i";
+        }
+        std::vector<std::string> deps{config.inputFile};
+        deps.insert(deps.end(), result.dependencies.begin(), result.dependencies.end());
+        std::string err;
+        if (!depfile::write(depFilePath.empty() ? depfile::defaultPath(target) : depFilePath, target, deps, err)) {
+            std::cerr << Logger::tool() << ": error: " << err << std::endl;
+            return 1;
+        }
     }
 
     LOG_INFO(Logger::tool(), "Compilation successful: " << result.outputFile);
