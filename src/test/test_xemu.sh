@@ -709,6 +709,9 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # any type through a far pointer (#988): floats, structs copied in and
     # out (a DMA job above 8 bytes), bit-fields, pointers changed in place
     xemu_case "FAIL: test_far_any_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_any_xemu.c" "build/test/test_far_any_${fpname}_xemu.prg" "$fpflags" -- "test_far_any_$fpname" "build/test/test_far_any_${fpname}_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+    # far and near pointers to pointers (#990): cp __far *pp, char * __far *q,
+    # and cp *x with a typedef'd pointer
+    xemu_case "FAIL: test_far_ptrptr_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_ptrptr_xemu.c" "build/test/test_far_ptrptr_${fpname}_xemu.prg" "$fpflags" -- "test_far_ptrptr_$fpname" "build/test/test_far_ptrptr_${fpname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
     # far accesses at constant offsets (#348): Z from the offset, p + $xx00
     # shared, x + c stored as added, a game's map accessors in attic RAM
     xemu_case "FAIL: test_far_offsets_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_offsets_xemu.c" "build/test/test_far_offsets_${fpname}_xemu.prg" "$fpflags" -- "test_far_offsets_$fpname" "build/test/test_far_offsets_${fpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"

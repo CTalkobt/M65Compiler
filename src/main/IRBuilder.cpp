@@ -883,7 +883,10 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
         if (tn.empty()) tn = "int";
         Expression* root = aa->arrayExpr.get();
         int depth = 1;
+        // (stopping at a far object, p[i] of a T * __far *p: what it holds
+        // is indexed as a pointer, #990)
         while (auto* inner = dynamic_cast<ArrayAccess*>(root)) {
+            if (FarElem fe; farUsed_ && farLvalue(inner, fe, nullptr)) break;
             root = inner->arrayExpr.get();
             depth++;
         }
@@ -9920,7 +9923,10 @@ void IRBuilder::visit(ArrayAccess& node) {
     std::vector<ir::Operand> rtDims;  // run-time strides (see below)
     Expression* root = node.arrayExpr.get();
     int depth = 1;
+    // (stopping at a far object, p[i] of a T * __far *p: what it holds
+    // is indexed as a pointer, #990)
     while (auto* inner = dynamic_cast<ArrayAccess*>(root)) {
+        if (FarElem fe; farUsed_ && farLvalue(inner, fe, nullptr)) break;
         root = inner->arrayExpr.get();
         depth++;
     }
