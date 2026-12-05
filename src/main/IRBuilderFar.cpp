@@ -14,8 +14,9 @@
 #include "IRBuilder.hpp"
 #include "Diagnostic.hpp"
 
-static std::string farPtrName(const std::string& type, bool isSigned, bool near = false) {
-    return std::string(near ? "__nearp " : "__farp ") + (isSigned ? "signed " : "") + type;
+static std::string farPtrName(const std::string& type, bool isSigned, bool near = false, int ptrLevel = 0) {
+    return std::string(near ? "__nearp " : "__farp ") + (isSigned ? "signed " : "") + type +
+           (ptrLevel ? " " + std::string(ptrLevel, '*') : "");
 }
 
 // The far or near pointer type of a value ("" for another type)
@@ -34,6 +35,12 @@ IRBuilder::FarElem IRBuilder::farPointeeOf(const std::string& farType) {
     el.type = farPointee(farType, &el.isSigned);
     el.near = isNearPointerType(farType);
     el.dims = farArrayDims(el.type);
+    // a pointer pointee, "__farp T *" (#990): its levels
+    while (!el.type.empty() && el.type.back() == '*') {
+        el.ptrLevel++;
+        el.type.pop_back();
+        while (!el.type.empty() && el.type.back() == ' ') el.type.pop_back();
+    }
     return el;
 }
 
@@ -228,9 +235,9 @@ bool IRBuilder::farExprTypeInfo(Expression* e, IRTypeInfo& out) {
         return true;
     }
     if (auto* u = dynamic_cast<UnaryOperation*>(e); u && u->op == "&" && farLvalue(u->operand.get(), el, nullptr) &&
-        el.ptrLevel == 0) {
-        if (el.near) out = {ir::Type::I8, farPtrName(el.type, el.isSigned, true), false, ir::Type::VOID, 1};
-        else out = {ir::Type::I32, farPtrName(el.type, el.isSigned), false, ir::Type::VOID, 4};
+        (el.ptrLevel == 0 || el.dims.empty())) {
+        if (el.near) out = {ir::Type::I8, farPtrName(el.type, el.isSigned, true, el.ptrLevel), false, ir::Type::VOID, 1};
+        else out = {ir::Type::I32, farPtrName(el.type, el.isSigned, false, el.ptrLevel), false, ir::Type::VOID, 4};
         return true;
     }
     return false;
@@ -607,7 +614,7 @@ bool IRBuilder::emitFarAssign(Assignment& node) {
 // The hidden far pointer to a far lvalue (made once per operation)
 std::unique_ptr<Expression> IRBuilder::farTempRefOnce(const ir::Operand& a, const FarElem& el, ASTNode& at) {
     if (farTempName_.empty()) {
-        auto r = farTempRef(a, el.near ? ir::Type::I8 : ir::Type::I32, farPtrName(el.type, el.isSigned, el.near), 0, false, at);
+        auto r = farTempRef(a, el.near ? ir::Type::I8 : ir::Type::I32, farPtrName(el.type, el.isSigned, el.near, el.ptrLevel), 0, false, at);
         farTempName_ = static_cast<VariableReference*>(r.get())->name;
         return r;
     }

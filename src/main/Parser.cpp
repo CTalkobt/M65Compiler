@@ -618,6 +618,9 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
             while (look < tokens.size()) {
                 if (tokens[look].type == TokenType::STAR) {
                     look++;
+                } else if ((tokens[look].type == TokenType::FAR || tokens[look].type == TokenType::NEAR) &&
+                           tokens[look - 1].type == TokenType::STAR) {   // T * __far *p (#990)
+                    look++;
                 } else if (tokens[look].type == TokenType::FASTCALL) {   // void __fastcall__ f(...)
                     isFC = true;
                     look++;
@@ -1464,6 +1467,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             int pSpace = 0;
             std::vector<int> pTypedefDims;   // a typedef'd array type (typedef T pair[2])
             int pTypeStars = 0;              // the '*'s parseTypeSpecifier took
+            int pTsInner = 0;                // the far pointer's pointee's own levels (#990)
 
             {
                 auto ts = parseTypeSpecifier();
@@ -1473,6 +1477,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                     pType = ts.name;
                     pIsSigned = ts.isSigned;
                     pBasePtrLevel = ts.pointerLevel;
+                    pTsInner = farInnerOf(ts);
                     pPlain = !ts.fromTypedef && !ts.isUnsigned && !ts.isSigned &&
                              (ts.name == "char" || ts.name == "short" || ts.name == "int" || ts.name == "long");
                     pBaseRestrict = ts.lastStarRestrict && ts.starsParsed > 0;
@@ -1599,7 +1604,15 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                 continue;
             }
 
-            while (match(TokenType::STAR)) pPtrLevel++;
+            int pInner = pTsInner;   // the far pointer's pointee's own levels (#990)
+            while (match(TokenType::STAR)) {
+                pPtrLevel++;
+                // T * __far *p: the next '*' is the far one
+                if (peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
+                    pSpace = advance().type == TokenType::FAR ? 3 : 4;
+                    pInner = pPtrLevel;
+                }
+            }
             // pair *p (typedef T pair[N]): a pointer to the array, not the
             // decayed T ** (#347); without '*' the array parameter decays to a
             // pointer to its rows
@@ -1684,7 +1697,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             // Skip __attribute__ after array params
             while (tryParseAttribute()) {}
 
-            if (farPointer(pType, pPtrLevel, pSpace, pIsSigned) && pPtrLevel == 0) {
+            if (farPointer(pType, pPtrLevel, pSpace, pIsSigned, pInner) && pPtrLevel == 0) {
                 pIsConst = pIsPointerConst;   // (T __far *const p)
                 pIsVolatile = pIsPointerConst = false;
             }
@@ -2610,6 +2623,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
     int basePtrLevel = 0;
     int addressSpace = 0;  // Phase 97: Track address space qualifier
     std::vector<int> typedefArrayDims;
+    int tsFarInner = -1;   // the type's own pointer levels (#990)
     if (match(TokenType::TYPEOF)) {
         // typeof(expr) or typeof(type) — resolve to type name
         expect(TokenType::OPEN_PAREN, "Expected '(' after typeof");
@@ -2642,6 +2656,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             plainInt = !ts.fromTypedef && !ts.isUnsigned && !ts.isSigned &&
                        (ts.name == "char" || ts.name == "short" || ts.name == "int" || ts.name == "long");
             addressSpace = ts.addressSpace;  // Phase 97: Extract address space
+            tsFarInner = ts.pointerLevel - ts.starsParsed;   // (the typedef's levels; stars are re-read below)
             typedefArrayDims = ts.arrayDims;
             // Rewind past any stars (and their trailing qualifiers) consumed by
             // parseTypeSpecifier, so the existing star/pointer-const handling code
@@ -2655,7 +2670,9 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
                 while (p > preTypePos) {
                     TokenType tt = tokens[p - 1].type;
                     if (tt == TokenType::STAR || tt == TokenType::CONST ||
-                        tt == TokenType::VOLATILE || tt == TokenType::RESTRICT) {
+                        tt == TokenType::VOLATILE || tt == TokenType::RESTRICT ||
+                        ((tt == TokenType::FAR || tt == TokenType::NEAR) && p - 1 > preTypePos &&
+                         tokens[p - 2].type == TokenType::STAR)) {   // (T * __far *p, #990)
                         if (tt == TokenType::STAR) foundStar = true;
                         p--;
                     } else {
@@ -2675,7 +2692,9 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
                         if (tokens[i].type == TokenType::CONST) isConst = true;
                         if (tokens[i].type == TokenType::VOLATILE) isVolatile = true;
                     }
-                    basePtrLevel = 0; // stars will be re-counted below
+                    // stars will be re-counted below; a typedef's own levels
+                    // stay (cp *x with typedef char *cp: a char **, #990)
+                    basePtrLevel = ts.pointerLevel - ts.starsParsed;
                     // a function pointer's typedef before them (fp *p): a pointer to the
                     // 2-byte function pointer; a function type's (fn *p) takes its first
                     // star as the function pointer itself (#402)
@@ -2759,6 +2778,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
     bool ptrVolatile = false;
     unsigned constStars = 0;    // bit j: const after the j-th '*' (from 1)
     int stars = 0;
+    int farInner = tsFarInner >= 0 ? tsFarInner : basePtrLevel;   // the far pointer's pointee's own levels (a typedef's, #990)
     while (true) {
         if (tryParseAttribute() || match(TokenType::EXTENSION)) {
             continue;
@@ -2770,9 +2790,14 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             // the pointers p points to are const, not p, #334)
             isPointerConst = false;
             ptrVolatile = false;
-            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
+            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
+                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
                 if (match(TokenType::CONST)) { isPointerConst = true; constStars |= 1u << stars; }
                 else if (match(TokenType::VOLATILE)) ptrVolatile = true;
+                // T * __far *p: the next '*' is the far one, the levels
+                // so far its pointee's (#990)
+                else if (match(TokenType::FAR)) { addressSpace = 3; farInner = ptrLevel; }
+                else if (match(TokenType::NEAR)) { addressSpace = 4; farInner = ptrLevel; }
                 else match(TokenType::RESTRICT);
             }
             continue;
@@ -2949,7 +2974,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
     }
     // T __far *p: a far pointer (#68)
     bool declSigned = isSigned;
-    bool farPtr = farPointer(declType, ptrLevel, addressSpace, declSigned);
+    bool farPtr = farPointer(declType, ptrLevel, addressSpace, declSigned, farInner);
     auto decl = setPos(std::make_unique<VariableDeclaration>(declType, name, ptrLevel), typeToken);
     hideEnumConstant(name);
     if (!rowDims.empty()) decl->ptrArrayDims = rowDims;
@@ -3054,13 +3079,17 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             bool extraPtrConst = false, extraPtrVolatile = false;
             unsigned extraConstStars = 0;
             int extraStars = 0;
+            int extraInner = basePtrLevel, extraStarSpace = 0;   // (T * __far *b, #990)
             while (match(TokenType::STAR)) {
                 extraPtr++;
                 extraStars++;
                 extraPtrConst = extraPtrVolatile = false;
-                while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
+                while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
+                       peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
                     if (match(TokenType::CONST)) { extraPtrConst = true; extraConstStars |= 1u << extraStars; }
                     else if (match(TokenType::VOLATILE)) extraPtrVolatile = true;
+                    else if (match(TokenType::FAR)) { extraStarSpace = 3; extraInner = extraPtr; }
+                    else if (match(TokenType::NEAR)) { extraStarSpace = 4; extraInner = extraPtr; }
                     else match(TokenType::RESTRICT);
                 }
             }
@@ -3086,10 +3115,10 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
             }
             // Append typedef array dimensions
             extraDims.insert(extraDims.end(), typedefArrayDims.begin(), typedefArrayDims.end());
-            int extraSpace = addressSpace;
+            int extraSpace = extraStarSpace ? extraStarSpace : addressSpace;
             std::string extraType = type;
             bool extraSigned = isSigned;
-            bool extraFar = farPointer(extraType, extraPtr, extraSpace, extraSigned);
+            bool extraFar = farPointer(extraType, extraPtr, extraSpace, extraSigned, extraInner);
             declTypes_[extraName] = {extraType, extraPtr, extraSigned, extraDims};
             auto extraDecl = setPos(std::make_unique<VariableDeclaration>(extraType, extraName, extraPtr), typeToken);
             hideEnumConstant(extraName);
@@ -3368,9 +3397,10 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         std::shared_ptr<FuncPtrSignature> memberFpSig;   // a typedef'd function pointer type
         int mSpace = 0;   // (3: __far, T __far *m a far pointer)
         // a member's type: T __far * a far pointer (#68)
+        int mInner = 0;   // the far pointer's pointee's own levels (#990)
         auto memberType = [&](StructMember& m, int level) {
             std::string t = type; int sp = mSpace; bool sg = mIsSigned;
-            farPointer(t, level, sp, sg);
+            farPointer(t, level, sp, sg, mInner);
             m.type = t; m.pointerLevel = level; m.isSigned = sg;
         };
         if (peek().type == TokenType::ATTRIBUTE) {
@@ -3387,6 +3417,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             mIsSigned = ts.isSigned;
             mSpace = ts.addressSpace;
             basePtrLevel = ts.pointerLevel;
+            mInner = farInnerOf(ts);
             typedefArrayDims = ts.arrayDims;
             memberTypedefVla = ts.vlaDimVars;
             memberFpSig = ts.funcPtrSig;
@@ -3414,6 +3445,9 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
                 for (;;) {
                     if (match(TokenType::CONST)) { isConst = true; continue; }
                     if (match(TokenType::VOLATILE)) { isVolatile = true; continue; }
+                    // T * __far *m (#990)
+                    if (match(TokenType::FAR)) { mSpace = 3; mInner = level; continue; }
+                    if (match(TokenType::NEAR)) { mSpace = 4; mInner = level; continue; }
                     if (match(TokenType::RESTRICT) || tryParseAttribute() ||
                         match(TokenType::EXTENSION)) continue;
                     break;
@@ -3882,7 +3916,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
                     if (!stars) node->arrayDims = odt.arrayDims;
                 } else {
                     ts.pointerLevel += stars;
-                    { int sp = ts.addressSpace; farPointer(ts.name, ts.pointerLevel, sp, ts.isSigned); }
+                    { int sp = ts.addressSpace; farPointer(ts.name, ts.pointerLevel, sp, ts.isSigned, farInnerOf(ts)); }
                     node = std::make_unique<SizeofExpression>(ts.name, ts.pointerLevel);
                     if (!stars) node->arrayDims = ts.arrayDims;
                 }
@@ -3922,7 +3956,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
                     expect(TokenType::CLOSE_SQUARE, "Expected ']'");
                 }
                 expect(TokenType::CLOSE_PAREN, "Expected ')' after type in sizeof");
-                { int sp = ts.addressSpace; farPointer(ts.name, ts.pointerLevel, sp, ts.isSigned); }
+                { int sp = ts.addressSpace; farPointer(ts.name, ts.pointerLevel, sp, ts.isSigned, farInnerOf(ts)); }
                 auto node = std::make_unique<SizeofExpression>(ts.name, ts.pointerLevel);
                 node->arrayDims = ts.arrayDims;
                 node->declDims = declDims;
@@ -4004,7 +4038,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
                 if (ts.addressSpace == 3 || ts.addressSpace == 4) castType = farArrayType(castType, ts.arrayDims);
                 else { castType = "void"; castSigned = false; }
             }
-            { int sp = ts.addressSpace; farPointer(castType, castPtrLevel, sp, castSigned); }
+            { int sp = ts.addressSpace; farPointer(castType, castPtrLevel, sp, castSigned, rowCast ? 0 : farInnerOf(ts)); }
             // (T (*)[N]), (T (__far *)[N]): a pointer to an array, likewise
             if (!rowCast && peek().type == TokenType::OPEN_PAREN && pos + 3 < tokens.size()) {
                 size_t q = pos + 1;
@@ -4831,12 +4865,17 @@ Parser::TypeSpec Parser::parseTypeSpecifier() {
 // the other levels are plain pointers (T __far **pp: a pointer to one). A
 // signed T is "__farp signed T"; the far pointer itself is unsigned.
 // __near (addressSpace 4) likewise: "__nearp T", a base-page offset.
-bool Parser::farPointer(std::string& type, int& ptrLevel, int& addressSpace, bool& isSigned) {
+// A pointee that is itself a pointer (inner levels: a typedef's, or the
+// '*'s before __far in T * __far *p) is named with them: "__farp T *"
+// (#990).
+bool Parser::farPointer(std::string& type, int& ptrLevel, int& addressSpace, bool& isSigned, int inner) {
     if ((addressSpace != 3 && addressSpace != 4) || ptrLevel < 1 || isFarPointerType(type) || isNearPointerType(type))
         return false;
-    type = std::string(addressSpace == 4 ? "__nearp " : "__farp ") + (isSigned ? "signed " : "") + type;
+    if (inner < 0 || inner >= ptrLevel) inner = 0;
+    type = std::string(addressSpace == 4 ? "__nearp " : "__farp ") + (isSigned ? "signed " : "") + type +
+           (inner ? " " + std::string(inner, '*') : "");
     isSigned = false;
-    ptrLevel--;
+    ptrLevel -= inner + 1;
     addressSpace = 0;
     return true;
 }
@@ -5021,10 +5060,18 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         ts.lastStarConst = false;
         ts.lastStarRestrict = false;
         ts.lastStarVolatile = false;
-        while (match(TokenType::CONST) || match(TokenType::VOLATILE) || match(TokenType::RESTRICT)) {
+        while (match(TokenType::CONST) || match(TokenType::VOLATILE) || match(TokenType::RESTRICT) ||
+               match(TokenType::FAR) || match(TokenType::NEAR)) {
             if (tokens[pos-1].type == TokenType::CONST) { ts.isConst = true; ts.lastStarConst = true; }
             if (tokens[pos-1].type == TokenType::RESTRICT) ts.lastStarRestrict = true;
             if (tokens[pos-1].type == TokenType::VOLATILE) ts.lastStarVolatile = true;
+            // T * __far *: the next '*' is the far one, the levels so far
+            // its pointee's (#990)
+            if (tokens[pos-1].type == TokenType::FAR || tokens[pos-1].type == TokenType::NEAR) {
+                ts.addressSpace = tokens[pos-1].type == TokenType::FAR ? 3 : 4;
+                ts.farAfterType = true;   // (a far pointer, not a __far function)
+                ts.farInner = ts.pointerLevel;
+            }
         }
     }
     // A pointer to a typedef'd function pointer (fp *p, #402): a pointer to a
@@ -5354,6 +5401,7 @@ bool Parser::tryParseAttribute() {
 void Parser::parseTypedef() {
     bool tdVolatile = false;
     int tdSpace = 0;   // (3: __far)
+    int tdInner = 0;   // the far pointer's pointee's own levels (#990)
     std::string baseType;
     bool isSigned = false;
     int basePtrLevel = 0;
@@ -5367,6 +5415,7 @@ void Parser::parseTypedef() {
         baseType = ts.name;
         isSigned = ts.isSigned;
         basePtrLevel = ts.pointerLevel;
+        tdInner = farInnerOf(ts);
         typedefArrayDims = ts.arrayDims;
         tdSpace = ts.addressSpace;
         tdVolatile = ts.isVolatile;
@@ -5452,7 +5501,7 @@ void Parser::parseTypedef() {
     // Skip __attribute__ after alias: typedef int T __attribute__((unused));
     while (tryParseAttribute()) {}
 
-    farPointer(declBase, ptrLevel, tdSpace, declSigned);   // typedef T __far *name
+    farPointer(declBase, ptrLevel, tdSpace, declSigned, tdInner);   // typedef T __far *name
     applyVectorMode(declBase, ptrLevel, declSigned);
     TypeAlias ta{declBase, ptrLevel, declSigned, false, nullptr, arrayDims};
     ta.isVolatile = tdVolatile;
@@ -6541,7 +6590,9 @@ bool Parser::isFunctionDeclaration() {
         // Skip any pointers, qualifiers, and attributes interleaved (and the
         // rest of a multi-word type: unsigned long int, long long, long double)
         while (look < tokens.size()) {
-            if (tokens[look].type == TokenType::STAR || tokens[look].type == TokenType::FASTCALL) {
+            if (tokens[look].type == TokenType::STAR || tokens[look].type == TokenType::FASTCALL ||
+                ((tokens[look].type == TokenType::FAR || tokens[look].type == TokenType::NEAR) &&
+                 tokens[look - 1].type == TokenType::STAR)) {   // (T * __far *p, #990)
                 look++;
             } else if (t != TokenType::IDENTIFIER && t != TokenType::STRUCT && t != TokenType::UNION &&
                        t != TokenType::ENUM &&

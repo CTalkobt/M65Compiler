@@ -222,6 +222,7 @@ private:
         int addressSpace = 0;   // Phase 97: AddressSpace (0=DEFAULT, 1=ZP, 2=ABS, 3=FAR)
         bool farAfterType = false;  // __far after the base type (T __far *: a far pointer)
         int starsParsed = 0;    // '*'s after the type consumed here
+        int farInner = -1;      // T * __far *: the levels before the far '*' (#990; -1: none)
         bool lastStarConst = false; // a const after the last of them (T *const)
         bool lastStarRestrict = false; // a restrict after the last of them (T *restrict)
         bool lastStarVolatile = false; // a volatile after the last of them (T *volatile)
@@ -229,7 +230,11 @@ private:
     std::unique_ptr<Expression> parseCommaExpression();   // expression , expression ...
     TypeSpec parseTypeSpecifier();    // consume type keywords + qualifiers, return TypeSpec
     TypeSpec parseTypeSpecifierRaw(); // parseTypeSpecifier without the signedness default
-    static bool farPointer(std::string& type, int& ptrLevel, int& addressSpace, bool& isSigned);  // T __far * (#68)
+    static int farInnerOf(const TypeSpec& ts) {   // a far pointer's pointee's own levels (#990)
+        return ts.farInner >= 0 ? ts.farInner : ts.pointerLevel - ts.starsParsed;
+    }
+    static bool farPointer(std::string& type, int& ptrLevel, int& addressSpace, bool& isSigned,
+                           int inner = 0);  // T __far * (#68); inner: T's own pointer levels (#990)
     bool isTypeStartToken() const;   // peek: does current token start a type?
     bool isTypeStartAt(size_t look) const; // lookahead version
 

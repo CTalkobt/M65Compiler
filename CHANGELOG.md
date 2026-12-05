@@ -14,6 +14,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   hid a stale comparison before one (`cmpq` / `stq` / `bpl` / `neg.32`).
 - `opcodes.md`: xemu now sets N / Z after `stq` as a MEGA65 does.
 
+### Fixed: a parameter or local named as an earlier global array was indexed with the array's type (#992)
+
+- With `static signed int p[4];` above `void f(unsigned char *p) { p[1] = x; }`, `p[1]` took the global's element
+  type and dimensions: a 16-bit store at `p + 2`. The global's dimensions and pointee type are now looked up only
+  when no local or parameter has the name. Test `test_shadow_array_xemu.c`.
+
+### Fixed: pointers to pointers through a typedef, and far pointers to pointers (#990)
+
+- `typedef char *cp; cp *x;` was compiled as a `char *x` (the typedef's pointer level dropped when the declarator
+  had a `*` of its own): `x[i]` read one byte at a 1-byte stride, `sizeof(*x)` was 1. A far or near pointer to
+  pointers can now be declared, `char * __far *pp` (`__far` after a `*`, before only parsed in no position) or
+  `cp __far *pp`: `pp[i]` is a 2-byte pointer, `pp[i][k]` indexes it, `pp[i] += n` / `++` move it. Test
+  `test_far_ptrptr_xemu.c`.
+
 ### Fixed: a 1-byte struct or union was stored as 2 bytes (#991)
 
 - `*p = s`, `s = *p` and the other moves of a 1-byte struct or union (`struct { char a; }`) read and wrote 16 bits,
