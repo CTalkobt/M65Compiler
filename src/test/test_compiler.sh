@@ -1544,6 +1544,20 @@ else
     failed=$((failed + 1))
 fi
 
+# Float constant expressions folded (#1002): (real)(1.0 / 4096.0) and
+# (real)(1.0 / 16) one constant, as (real)0.0625 is: no __float_div, no
+# __float_utof, one __float_mul each
+printf 'typedef float real;\nreal r, s;\nvoid g(void) { r = s * (real)(1.0 / 4096.0); }\nvoid h(void) { r = s * (real)(1.0 / 16); }\nvoid k(void) { r = s * (real)0.0625; }\nint n(void) { return (int)(7.5 * 2); }\n' > build/test/test_float_fold.c
+if ./bin/cc45 -O2 -S build/test/test_float_fold.c -o build/test/test_float_fold.s45 2>/dev/null &&
+   ! grep -qE 'jsr __float_(div|utof|ftol|ftoi)' build/test/test_float_fold.s45 &&
+   [ "$(grep -c 'jsr __float_mul' build/test/test_float_fold.s45)" = 3 ]; then
+    echo "SUCCESS: float constant expressions folded (#1002)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: float constant expressions not folded (#1002)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

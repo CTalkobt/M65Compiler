@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Optimization: float constant expressions folded (#1002)
+
+- A float constant expression was computed at run time: `s * (real)(1.0 / 4096.0)` called `__float_div` then
+  `__float_mul`, `(real)(1.0 / 16)` `__float_utof` too (astrocrash: 23 of them). The AST folder now folds
+  `+ - * /` and the comparisons of two constants one of which is a float (an integer one converted), a cast of a
+  float constant to a float or an integer type (truncated) and a negated float constant, as it did integer ones:
+  each is one constant (`__fk`). Computed as a double, then the 5-byte float. Tests: `test_float_fold_xemu.c`
+  (both conventions), `test_compiler.sh`.
+
 ### Optimization: float copies with a base-page side as calls (#1003)
 
 - `float-copy-call` (#485) made calls only of float copies between places outside the base page; one with a side in

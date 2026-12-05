@@ -5,6 +5,7 @@
 #include "AddressTemplateDetector.hpp"
 #include "Diagnostic.hpp"
 #include "ConstEval.hpp"
+#include <cmath>
 #include <memory>
 #include <functional>
 #include <map>
@@ -210,6 +211,22 @@ public:
             lastExpr = copyPos(std::make_unique<BinaryOperation>(node.op, std::move(left), std::move(right)), node);
             return;
         }
+        // a float constant expression (#1002): + - * / and the comparisons of
+        // two literals, one a float (an integer one converted), computed as a
+        // double and then a float constant, as the C front end may do
+        auto* leftF = dynamic_cast<FloatLiteral*>(left.get());
+        auto* rightF = dynamic_cast<FloatLiteral*>(right.get());
+        if ((leftF || rightF) && (leftF || (leftLit && !leftLit->isLongLong)) &&
+            (rightF || (rightLit && !rightLit->isLongLong))) {
+            ConstValue r;
+            ConstValue lv = leftF ? ConstValue::ofFloat(leftF->value) : ConstValue::ofLiteral(*leftLit);
+            ConstValue rv = rightF ? ConstValue::ofFloat(rightF->value) : ConstValue::ofLiteral(*rightLit);
+            if (ConstEval::binary(node.op, lv, rv, r) && std::isfinite(r.asDouble())) {
+                if (r.isFloat()) lastExpr = copyPos(std::make_unique<FloatLiteral>(r.fvalue), node);
+                else lastExpr = copyPos(r.toLiteral(), node);
+                return;
+            }
+        }
         if (leftLit && rightLit) {
             // (the rules: ConstEval::binary)
             ConstValue r;
@@ -261,7 +278,9 @@ public:
         auto* lit = dynamic_cast<IntegerLiteral*>(operand.get());
 
         ConstValue r;
-        if (lit && lit->isLongLong && (node.op == "-" || node.op == "~")) {
+        if (auto* fl = dynamic_cast<FloatLiteral*>(operand.get()); fl && node.op == "-") {
+            lastExpr = copyPos(std::make_unique<FloatLiteral>(-fl->value), node);   // (#1002)
+        } else if (lit && lit->isLongLong && (node.op == "-" || node.op == "~")) {
             // (64 bits: -4102790424LL)
             auto f = std::make_unique<IntegerLiteral>(node.op == "-" ? (int64_t)(0 - (uint64_t)lit->value) : ~lit->value);
             f->castType = lit->castType;
@@ -357,10 +376,18 @@ public:
         auto operand = fold(std::move(node.expression));
         // (the rules: ConstEval::cast; a cast to a float type gives a FloatLiteral)
         auto* lit = dynamic_cast<IntegerLiteral*>(operand.get());
+        auto* flit = dynamic_cast<FloatLiteral*>(operand.get());
         ConstValue r;
         if (lit && ConstEval::cast(node.targetType, node.pointerLevel, node.isSigned, ConstValue::ofLiteral(*lit), r)) {
             if (r.isFloat()) lastExpr = copyPos(std::make_unique<FloatLiteral>(r.fvalue), node);
             else lastExpr = copyPos(r.toLiteral(), node);
+        } else if (flit && ConstEval::isFloatType(node.targetType, node.pointerLevel)) {
+            // (real)(1.0 / 4096.0): still the constant (#1002; a float type is
+            // a float type here, all 5 bytes)
+            lastExpr = copyPos(std::make_unique<FloatLiteral>(flit->value), node);
+        } else if (flit && node.pointerLevel == 0 && std::fabs(flit->value) < 2147483648.0 &&
+                   ConstEval::cast(node.targetType, 0, node.isSigned, ConstValue::ofFloat(flit->value), r) && r.isInt()) {
+            lastExpr = copyPos(r.toLiteral(), node);   // ((int)(7.5 * 2): 15, the value truncated)
         } else {
             lastExpr = copyPos(std::make_unique<CastExpression>(node.targetType, node.pointerLevel, node.isSigned, std::move(operand)), node);
         }
