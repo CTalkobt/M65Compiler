@@ -12,6 +12,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `cp __far *pp`: `pp[i]` is a 2-byte pointer, `pp[i][k]` indexes it, `pp[i] += n` / `++` move it. Test
   `test_far_ptrptr_xemu.c`.
 
+### Fixed: a 1-byte struct or union was stored as 2 bytes (#991)
+
+- `*p = s`, `s = *p` and the other moves of a 1-byte struct or union (`struct { char a; }`) read and wrote 16 bits,
+  overwriting the byte after the object. It is now held and moved as one byte. Test `test_struct1_xemu.c`.
+
 ### Added: any type through a far or near pointer, and in `__bank(n)` variables (#988)
 
 - Floats (`float` / `double`), whole structs and unions (`s = *p`, `*p = s`, `p[1] = p[0]`, passed by value,
