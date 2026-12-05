@@ -4,6 +4,85 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: cc45: a cast of an integer to a wide integer type read memory at the integer's value (#960)
+
+- `(__int128)0`, `(long long)k` and the like (an explicit cast to an `<intwide.h>` type) took the integer as the
+  struct's address: `(__int128)0` copied the 16 bytes at `$0000`, zero in xemu but not on a MEGA65 (the cause of
+  `test_wide_shiftdiv`'s [2] failing on hardware; the 64-bit operations themselves were right). The cast now converts
+  the integer as an initialization (`__int128 z = k;`) does, sign-filled when it is signed.
+- `test_wide_shiftdiv_xemu.c` [4]: the casts, as arguments and in comparisons, with `$0002`-`$000F` set to `$FF`;
+  `src/test/hw/wide64_hw.c` runs the test on a MEGA65.
+
+### Tests: `test_input_xemu.c`'s modifier keys pressed a frame before the key (#956)
+
+- On a MEGA65 a modifier (`$D616`) and a key (`$D615`) pressed at the same moment are sometimes scanned key first,
+  so LSHIFT+DOWN gave cursor down and LSHIFT+F1 gave F1 (`src/test/hw/input_hw.c`; xemu takes both together). The
+  keys themselves come one per tap, with no repeats. The test presses the modifier a frame earlier; [1] and [2]
+  start from an empty queue, so keys left behind by one failed check no longer fail the next.
+
+### Tests: `test_hw_raster_xemu.c`'s frame by the video standard, xemu's or a MEGA65's (#955)
+
+- Check [0] wanted the raster's lines 0-311 (xemu's PAL frame). A MEGA65's, measured
+  (`src/test/hw/raster_hw.c`): PAL 0-312, NTSC 6-261 (xemu: 0-262). The check takes the standard's range
+  (`$D06F` bit 7), xemu's or the hardware's; `<hw_raster.h>` gives the measured ranges.
+
+### Tests: `test_romram_xemu.c` checks the ROM area's protection by its writes (#951)
+
+- On a MEGA65 `$D67D` reads `$00` outside the hypervisor, whatever the protection (xemu shows bit 2), so checks
+  [1], [3] and [4], which wanted the bit set, failed there. The protection itself works on the hardware, for DMA and
+  CPU writes alike (`src/test/hw/romram_hw.c`). The test now checks that a write is ignored or takes, as
+  `romram_enable` does; stdlib.md says so.
+
+### Tests: `test_basic_ti_xemu.c` on a MEGA65: the ROM's divide, the video standard's switch (#957)
+
+- Check [0] compared basic45 `--compile`'s TI conversion (`__bas_tconv`: the count's exponent - 20, times the scale)
+  with the former C (`/ 1048576.0`, through BASIC 65's FDIV) byte for byte. FDIV uses the hardware divider, which a
+  real MEGA65 rounds differently from xemu (`b65.src` notes it at `fdivt`): on hardware 23 of 116 results were 1-2
+  units off in the mantissa's last byte. The conversion was right (exact); the check now allows 2 units.
+- The second pass flips `$D06F` bit 7 for the other standard's scale: on a MEGA65 that switches the video standard,
+  so the test waits until the bit reads back and a frame after (and when it puts it back).
+- `src/test/hw/basic_ti_hw.c`: the check on a MEGA65, each difference logged (`run_hw.sh`).
+
+### Tests: `test_hw_peripherals_xemu.c` checks against the hardware, on any machine (#954)
+
+- It expected xemu's revision (R3), no SDRAM, its missing cycle counter and attic RAM. Now: the revision `$D629`'s,
+  SDRAM exactly on an R6, the cycle counter moved on across `hw_sleep` (or xemu's `$FFFFFFFF`), `hw_get_sysinfo` as
+  the calls say, 384 KB (+ 8 MB with attic RAM); xemu's own values still when its ID reads "Xemu".
+
+### Tests: `test_mega65_version_xemu.c` checks against the registers, on any machine (#953)
+
+- It expected xemu's model (R3) and firmware ID ("Xemu"); on a MEGA65 the model and ID are the machine's own. Now the
+  revision must be one the library names, the firmware ID the registers' `$D632`-`$D635`, the printed line the one
+  for them; xemu's values are still required when the ID reads "Xemu".
+
+### cc45: `&&` / `||` used as values branch like conditions; booleans and sign tests shorter (library 514 bytes smaller)
+
+- **`&&` / `||` used as a value** (`ok = a || b && c`): the chain now branches as an `if` condition does (`emitConditionBranches`), and only its two ends set the 0/1 result. Before, each operand was made into a 0/1 byte and branched on (`IRBuilder.cpp`). A last operand that's already 0/1 now costs a few bytes more (#932).
+- **A comparison stored as an 8-bit 0/1 value** no longer sets the high byte (`ldx #0`). The branching form sets it once, after the join, when it's needed (`IRCodeGen.cpp`).
+- **`x < 0` / `x >= 0` on a signed value** whose top byte is in the base page, branched on directly: `bbs7` / `bbr7` on the byte, with no load. A `bbs` / `bbr` test whose true block comes next branches to the false one instead (one instruction, no `bra`).
+- **Fixed: the dead base-page store pass** (`pruneDeadPoolStores`) read the comma in `bbs` / `bbr`'s `$30, label` as indexed addressing and gave up on the whole function. It also counted them as reading 8 bytes. `bbs`, `bbr`, `smb` and `rmb` now read one byte, so functions that test `__zp __bit` variables keep their dead-store removal.
+- **Fixed: `sext` of a byte to a pointer** emitted no extension, leaving a stale X as the high byte (a ternary of a comparison and a pointer used as a condition; #952).
+- **Size:** the C library's code is 514 bytes smaller (153686 → 153172; 39 files smaller, 4 larger by 2-4 bytes).
+
+### Tests: `test_stack16_xemu.c` checks the stack's width by what a push does (#949)
+
+- Check [1] read the E flag from `PHP`'s bit 5, which a real 45GS02 always pushes as 1 (xemu pushes E): it failed
+  on a MEGA65 with the 16-bit stack working. It now sets SPL to `$00`, pushes and reads SPH: one lower is the 16-bit
+  stack, unchanged an 8-bit one (wrapped in its page). The expected bytes are the same.
+
+### ca45: `bbs` / `bbr` out of range assembled as a long branch, no longer wrapped (#948)
+
+- `bbs0`–`bbs7` / `bbr0`–`bbr7` have only an 8-bit offset. A target further away used to assemble silently with the offset wrapped, so the branch went to the wrong place.
+- **Now:** it's the opposite test skipping 3 bytes, then a 16-bit `bra` to the target (6 bytes), like the other long branches. A near one stays 3 bytes.
+- **Who it affects:** cc45 emits `bbs` / `bbr` for `__bit` and single-bit tests, and ca45's optimizer makes them from `bit` / `bvs`, so a program could break after an unrelated change moved its code.
+- Test: `test_assembler.sh` (`test_bbs_range.s45`).
+
+### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
+
+- Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
+  xemu's RAM, zero at boot; a MEGA65's keeps what an earlier program left (`01` from another test). `main` now clears
+  it first.
+
 ### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
 
 - **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release

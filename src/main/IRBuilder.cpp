@@ -6831,91 +6831,35 @@ void IRBuilder::visit(BinaryOperation& node) {
         return;
     }
 
-    // Short-circuit evaluation for && and ||
-    // C guarantees left-to-right evaluation with short-circuit.
-    // Emit: evaluate LHS → branch on result → evaluate RHS → merge
+    // Short-circuit evaluation for && and || used as a value: the whole
+    // chain branches as an if/while condition does (emitConditionBranches,
+    // left to right, each operand tested where it is computed), and only its
+    // two ends set the 0/1 result. (Each && / || used to make its operands'
+    // 0/1 values and branch on those.)
     if (node.op == "&&" || node.op == "||") {
-        std::string mergeLabel = newLabel("sc_merge");
-        std::string shortLabel = newLabel("sc_short");
-
-        // Evaluate LHS
-        node.left->accept(*this);
-        auto lhs = lastValue_;
-
-        // Branch: for &&, skip RHS if LHS is false; for ||, skip if true
-        // BR_COND: src1=condition, dest=true label, src2=false label
-        {
-            ir::Inst br;
-            br.op = ir::Op::BR_COND;
-            br.src1 = lhs;
-            if (node.op == "&&") {
-                // LHS true → continue to RHS (merge), LHS false → short-circuit
-                br.dest = ir::Operand::label(mergeLabel);
-                br.src2 = ir::Operand::label(shortLabel);
-            } else {
-                // LHS true → short-circuit, LHS false → continue to RHS (merge)
-                br.dest = ir::Operand::label(shortLabel);
-                br.src2 = ir::Operand::label(mergeLabel);
-            }
-            br.loc = loc(node);
-            emit(br);
-        }
-
-        // Both paths write one result vreg, normalized to 0/1
+        std::string trueLabel = newLabel("sc_true");
+        std::string falseLabel = newLabel("sc_false");
+        std::string doneLabel = newLabel("sc_done");
         auto result = allocVreg(ir::Type::I8);
         boolVregs_.insert({currentFunc_, result.vregId});
 
-        // RHS evaluation block (merge)
-        startBlock(mergeLabel);
-        node.right->accept(*this);
-        auto rhs = lastValue_;
-        {
-            ir::Inst set;
-            if (isBooleanValue(rhs)) {
-                set.op = ir::Op::COPY;
-                set.src1 = rhs;
-            } else {
-                set.op = ir::Op::CMP_NE;
-                set.src1 = rhs;
-                set.src2 = ir::Operand::imm(0, rhs.type);
-            }
-            set.dest = result;
-            set.resultType = ir::Type::I8;
-            set.loc = loc(node);
-            emit(set);
-        }
+        emitConditionBranches(&node, trueLabel, falseLabel, loc(node));
 
-        // Jump to done
-        std::string doneLabel = newLabel("sc_done");
-        {
-            ir::Inst br;
-            br.op = ir::Op::BR;
-            br.src1 = ir::Operand::label(doneLabel);
-            br.loc = loc(node);
-            emit(br);
-        }
-
-        // Short-circuit block: result is 0 for &&, 1 for ||
-        startBlock(shortLabel);
-        {
+        for (int v = 1; v >= 0; v--) {
+            startBlock(v ? trueLabel : falseLabel);
             ir::Inst c;
             c.op = ir::Op::CONST;
             c.dest = result;
             c.resultType = ir::Type::I8;
-            c.src1 = ir::Operand::imm(node.op == "&&" ? 0 : 1, ir::Type::I8);
+            c.src1 = ir::Operand::imm(v, ir::Type::I8);
             c.loc = loc(node);
             emit(c);
-        }
-        {
             ir::Inst br;
             br.op = ir::Op::BR;
             br.src1 = ir::Operand::label(doneLabel);
             br.loc = loc(node);
             emit(br);
         }
-
-        // if/while conditions don't come through here; emitConditionBranches
-        // branches on && / || directly.
         startBlock(doneLabel);
         lastValue_ = result;
         return;
@@ -7760,6 +7704,20 @@ void IRBuilder::visit(UnaryOperation& node) {
 
 void IRBuilder::visit(CastExpression& node) {
     if (farUsed_ && emitNearCast(node)) return;
+    // (wide)integer: the integer converted, as `__int128 z = k;` converts it
+    // (the integer was taken as the struct's address: (__int128)0 copied the
+    // bytes at $0000, which a MEGA65 does not keep zero, #960)
+    if (node.pointerLevel == 0) {
+        std::string wn = getAggregateName(node.targetType);
+        if (wn.rfind("struct ", 0) == 0) wn = wn.substr(7);
+        if (wn.rfind("__int", 0) == 0 && structs_.count(wn) && wideKindOf(node.expression.get()).empty()) {
+            toWide(node.expression, wn, false);
+            if (!wideKindOf(node.expression.get()).empty()) {
+                node.expression->accept(*this);
+                return;
+            }
+        }
+    }
     // (__fixed8_8)x, (int)fx, (float)fx: fixed point (IRBuilderFixed.cpp)
     if (node.pointerLevel == 0 && !computeAddressOnly_ && !isBoolType(node.targetType)) {
         int to = fixedFracOf(node.targetType);

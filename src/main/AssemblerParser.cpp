@@ -2778,6 +2778,21 @@ int AssemblerParser::calculateInstructionSize(const Instruction& instr, uint32_t
         return 3;
     }
 
+    // bbs / bbr: an 8-bit offset only (no 16-bit form): out of range, the
+    // opposite test over a 16-bit bra (6 bytes, #948)
+    if (resolvedMode == AddressingMode::BASE_PAGE_RELATIVE && !instr.bitBranchTarget.empty()) {
+        uint32_t t = 0;
+        try {
+            if (!bitBranchTargetValue(instr.bitBranchTarget, scopePrefix, t, instr.bitBranchTokenIndex)) return 6;
+        } catch (...) { return 6; }
+        int32_t diff = (int32_t)t - (int32_t)(currentAddr + 3);
+        if (diff >= -128 && diff <= 127) return 3;
+        // (a forward target measured while this one is 6 bytes is 3 nearer
+        // once it is not)
+        if (stmt && stmt->size == 6 && diff >= 128 && diff <= 130) return 3;
+        return 6;
+    }
+
     if (instr.mnemonic == "bsr") return 3;
 
     if (instr.mnemonic == "rtn") {
