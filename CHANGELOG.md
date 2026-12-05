@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `scanf`: `%[`, `%c`, `%n` and the integer prefixes linked only when used (351 bytes less)
+
+- **Split out of the `scanf` engine:** `%[set]` (`stdlib_asm/scanf_set.s45`, with its 32-byte set), `%c` (`scanf_c.s45`), `%n` (`scanf_n.s45`), and the prefixes of `%i %o %x %X %p` (`0x`, `$`, a leading 0: `scanf_prefix.s45`). Each is now a hook with a weak stub in `scanf_core.s45`, whose helpers became global procs (`___sc_*`).
+- **cc45:** scans the `scanf` family's literal format strings, as it does `printf`'s, and links each hook a format uses. A format that isn't a literal, or a `scanf` function used as a value, links them all.
+- **Size:** `sscanf(s, "%d %s", ...)` is 351 bytes smaller (2344 → 1993 bytes), plus 33 bytes less BSS.
+
 ### Fixed: `--help` text out of date in six tools (#978)
 
 - deploy45: `.g71` among the u64's disk images. disk45: `-v` is the version only as the only argument.
