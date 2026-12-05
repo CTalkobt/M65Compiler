@@ -208,6 +208,7 @@ bool IRBuilder::farLvalue(Expression* e, FarElem& el, ir::Operand* addr) {
         el.isSigned = mi->isSigned;
         el.dims = mi->arrayDims;
         el.bitWidth = mi->bitWidth;
+        el.bitOffset = mi->bitOffset;
         el.near = near;
         if (addr) *addr = farOffset(ba, ir::Operand::imm(off + mi->offset, near ? ir::Type::I8 : ir::Type::I32), false,
                                     *e, near);
@@ -241,39 +242,207 @@ bool IRBuilder::farError(ASTNode& at, const std::string& msg) {
     return true;
 }
 
+// The IR type a far object's value is moved in (a bit-field: its storage
+// unit's; a struct or union: none, it is copied byte by byte)
+ir::Type IRBuilder::farMoveType(const FarElem& el) {
+    if (el.ptrLevel) return ir::Type::PTR;
+    if (farAggregate(el.type, 0, el.dims.size())) return ir::Type::VOID;
+    return mapType(el.type, 0);
+}
+
+// The value of the scalar far object at a (an integer, pointer, float or
+// bit-field; #988)
+ir::Operand IRBuilder::farLoadValue(const FarElem& el, const ir::Operand& a, ASTNode& at) {
+    ir::Type t = farMoveType(el);
+    auto d = allocVreg(t);
+    ir::Inst ld;
+    ld.op = el.near ? ir::Op::NEAR_LOAD : ir::Op::FAR_LOAD;
+    ld.dest = d;
+    ld.resultType = t;
+    ld.src1 = a;
+    ld.loc = loc(at);
+    emit(ld);
+    if (!el.bitWidth) return d;
+    // a bit-field: taken out of its unit, a signed one sign-extended
+    auto x = allocVreg(t);
+    ir::Inst bf;
+    bf.op = ir::Op::BFEXT;
+    bf.dest = x;
+    bf.resultType = t;
+    bf.src1 = d;
+    bf.args.push_back(ir::Operand::imm(el.bitOffset, ir::Type::I8));
+    bf.args.push_back(ir::Operand::imm(el.bitWidth, ir::Type::I8));
+    bf.loc = loc(at);
+    emit(bf);
+    int unitBits = 8 * ir::typeSize(t);
+    if (!el.isSigned || el.bitWidth >= unitBits) return x;
+    ir::Operand sh = ir::Operand::imm(unitBits - el.bitWidth, ir::Type::I8);
+    auto up = allocVreg(t), down = allocVreg(t);
+    ir::Inst shl;
+    shl.op = ir::Op::SHL; shl.dest = up; shl.resultType = t; shl.src1 = x; shl.src2 = sh; shl.loc = loc(at);
+    emit(shl);
+    ir::Inst asr;
+    asr.op = ir::Op::ASR; asr.dest = down; asr.resultType = t; asr.src1 = up; asr.src2 = sh; asr.loc = loc(at);
+    emit(asr);
+    return down;
+}
+
+// v stored into the scalar far object at a (a bit-field: merged into its
+// unit, the unit read and written back)
+void IRBuilder::farStoreValue(const FarElem& el, const ir::Operand& a, ir::Operand v, ASTNode& at) {
+    ir::Type t = farMoveType(el);
+    v = emitCast(v, t, el.isSigned);
+    auto bin = [&](ir::Op op, const ir::Operand& x, const ir::Operand& y) {
+        auto r = allocVreg(t);
+        ir::Inst i;
+        i.op = op; i.dest = r; i.resultType = t; i.src1 = x; i.src2 = y; i.loc = loc(at);
+        emit(i);
+        return r;
+    };
+    if (el.bitWidth) {
+        int unitBits = 8 * ir::typeSize(t);
+        uint64_t mask = el.bitWidth >= 64 ? ~0ull : (1ull << el.bitWidth) - 1;
+        uint64_t unitMask = unitBits >= 64 ? ~0ull : (1ull << unitBits) - 1;
+        uint64_t keep = ~(mask << el.bitOffset) & unitMask;
+        auto u = allocVreg(t);
+        ir::Inst ld;
+        ld.op = el.near ? ir::Op::NEAR_LOAD : ir::Op::FAR_LOAD;
+        ld.dest = u; ld.resultType = t; ld.src1 = a; ld.loc = loc(at);
+        emit(ld);
+        ir::Operand f = bin(ir::Op::AND, v, ir::Operand::imm((int64_t)mask, t));
+        if (el.bitOffset) f = bin(ir::Op::SHL, f, ir::Operand::imm(el.bitOffset, ir::Type::I8));
+        v = bin(ir::Op::OR, bin(ir::Op::AND, u, ir::Operand::imm((int64_t)keep, t)), f);
+    }
+    ir::Inst st;
+    st.op = el.near ? ir::Op::NEAR_STORE : ir::Op::FAR_STORE;
+    st.resultType = t;
+    st.src1 = v;
+    st.src2 = a;
+    st.loc = loc(at);
+    emit(st);
+}
+
+// size bytes between near memory at p (a 16-bit address) and the far (or
+// near) object at a; toFar: from p to a. Up to 8 bytes moved by loads and
+// stores, more by a DMA job (__dma_copy_far) or, for a near object, memcpy
+void IRBuilder::farCopy(const ir::Operand& p, const ir::Operand& a, bool toFar, int size, bool near, ASTNode& at) {
+    ir::SourceLoc sl = loc(at);
+    // (a global's or a buffer's address in a vreg)
+    ir::Operand np = p;
+    if (np.kind == ir::OperandKind::GLOBAL) {
+        auto r = allocVreg(ir::Type::PTR);
+        ir::Inst ag;
+        ag.op = ir::Op::ADDR_GLOBAL; ag.dest = r; ag.resultType = ir::Type::PTR; ag.src1 = np; ag.loc = sl;
+        emit(ag);
+        np = r;
+    } else if (np.isVreg() && np.type != ir::Type::PTR && currentFunc_ && currentFunc_->memoryVregs.count(np.vregId)) {
+        auto r = allocVreg(ir::Type::PTR);
+        ir::Inst al;
+        al.op = ir::Op::ADDR_LOCAL; al.dest = r; al.resultType = ir::Type::PTR;
+        al.src1 = ir::Operand::vreg(np.vregId, ir::Type::PTR); al.loc = sl;
+        emit(al);
+        np = r;
+    }
+    if (near) {
+        auto q = allocVreg(ir::Type::PTR);
+        ir::Inst na;
+        na.op = ir::Op::NEAR_ADDR; na.dest = q; na.resultType = ir::Type::PTR; na.src1 = a; na.loc = sl;
+        emit(na);
+        if (toFar) emitBlockCopy(q, np, size, sl);
+        else emitBlockCopy(np, q, size, sl);
+        return;
+    }
+    if (size <= 8) {
+        for (int off = 0; off < size;) {
+            int n = size - off >= 4 ? 4 : size - off >= 2 ? 2 : 1;
+            ir::Type t = n == 4 ? ir::Type::I32 : n == 2 ? ir::Type::I16 : ir::Type::I8;
+            ir::Operand pp = emitPtrOffset(np, off, sl);
+            ir::Operand fa = farOffset(a, ir::Operand::imm(off, ir::Type::I32), false, at);
+            auto v = allocVreg(t);
+            ir::Inst ld, st;
+            ld.op = toFar ? ir::Op::LOAD : ir::Op::FAR_LOAD;
+            ld.dest = v; ld.resultType = t; ld.src1 = toFar ? pp : fa; ld.loc = sl;
+            emit(ld);
+            st.op = toFar ? ir::Op::FAR_STORE : ir::Op::STORE;
+            st.resultType = t; st.src1 = v; st.src2 = toFar ? fa : pp; st.loc = sl;
+            emit(st);
+            off += n;
+        }
+        return;
+    }
+    ir::Operand p32 = emitCast(np, ir::Type::I32, false);   // (bank 0)
+    farDmaCopy(toFar ? a : p32, toFar ? p32 : a, size, at);
+}
+
+// a DMA job copying size bytes between two 28-bit addresses
+void IRBuilder::farDmaCopy(const ir::Operand& dst, const ir::Operand& src, int size, ASTNode& at) {
+    ir::Inst call;
+    call.op = ir::Op::CALL_VOID;
+    call.resultType = ir::Type::VOID;
+    call.src1 = ir::Operand::global("___dma_copy_far");
+    call.args = {dst, src, ir::Operand::imm(size, ir::Type::I16)};
+    call.callConv = ir::CallConv::ZP;   // (__fastcall__ in both libraries)
+    call.loc = loc(at);
+    emit(call);
+    calledFunctions_.insert("___dma_copy_far");
+}
+
+// A hidden local of a far object's type (a bit-field: its own type)
+std::string IRBuilder::farHiddenLocal(const FarElem& el, ASTNode& at) {
+    std::string name = "__fobj" + std::to_string(vecTempCount_++);
+    auto decl = std::make_unique<VariableDeclaration>(el.type, name, el.ptrLevel);
+    decl->isSigned = el.isSigned;
+    decl->line = at.line; decl->column = at.column; decl->sourceFile = at.sourceFile;
+    bool saved = computeAddressOnly_;
+    computeAddressOnly_ = false;
+    decl->accept(*this);
+    computeAddressOnly_ = saved;
+    return name;
+}
+
+std::unique_ptr<Expression> IRBuilder::farRef(const std::string& name, ASTNode& at) {
+    auto r = std::make_unique<VariableReference>(name);
+    r->line = at.line; r->column = at.column; r->sourceFile = at.sourceFile;
+    return r;
+}
+
+// A struct or union reached through a far pointer, copied into a hidden
+// local: its name
+std::string IRBuilder::farAggregateIn(const FarElem& el, const ir::Operand& a, ASTNode& at) {
+    std::string tmp = farHiddenLocal(el, at);
+    auto ref = farRef(tmp, at);
+    farCopy(emitAddressOf(ref.get()), a, false, farElemSize(el), el.near, at);
+    return tmp;
+}
+
 // The value of a far lvalue (*p, p[i], p->m) or of &lvalue: true when e is one
 bool IRBuilder::emitFarRead(Expression& e) {
     FarElem el;
     if (auto* u = dynamic_cast<UnaryOperation*>(&e); u && u->op == "&") {
         if (!farLvalue(u->operand.get(), el, nullptr)) return false;
+        if (el.bitWidth) return farError(e, "the address of a bit-field cannot be taken");
         ir::Operand a;
         farLvalue(u->operand.get(), el, &a);
         lastValue_ = a;
         return true;
     }
     if (!farLvalue(&e, el, nullptr)) return false;
-    if (el.bitWidth) return farError(e, "a bit-field through a far pointer is not supported");
-    if (farAggregate(el.type, el.ptrLevel, el.dims.size())) return farError(e, "a struct or union through a far pointer is not copied: use its members");
     ir::Operand a;
     farLvalue(&e, el, &a);
     if (!el.dims.empty()) {
         lastValue_ = a;   // (an array: its address; its rows' for T[R][C])
         return true;
     }
+    if (farAggregate(el.type, el.ptrLevel, el.dims.size())) {
+        // a struct or union: its copy's value (or address) as the program
+        // reads it (#988)
+        auto ref = farRef(farAggregateIn(el, a, e), e);
+        ref->accept(*this);
+        return true;
+    }
     if (computeAddressOnly_)
         return farError(e, "an object reached through a far pointer has no near address");
-    IRTypeInfo ti = farElemInfo(el);
-    if (ti.type != ir::Type::I8 && ti.type != ir::Type::I16 && ti.type != ir::Type::I32 && ti.type != ir::Type::PTR)
-        return farError(e, "only integers and pointers can be read through a far pointer (not '" + el.type + "')");
-    auto d = allocVreg(ti.type);
-    ir::Inst ld;
-    ld.op = el.near ? ir::Op::NEAR_LOAD : ir::Op::FAR_LOAD;
-    ld.dest = d;
-    ld.resultType = ti.type;
-    ld.src1 = a;
-    ld.loc = loc(e);
-    emit(ld);
-    lastValue_ = d;
+    lastValue_ = farLoadValue(el, a, e);
     return true;
 }
 
@@ -283,6 +452,54 @@ std::unique_ptr<Expression> IRBuilder::farTempRef(const ir::Operand& v, ir::Type
     auto r = std::make_unique<VariableReference>(vecTemp(v, t, typeName, ptrLevel, sg));
     r->line = at.line; r->column = at.column; r->sourceFile = at.sourceFile;
     return r;
+}
+
+// target op= v, ++target, target++ for a far object kept in a hidden local
+// while it changes (a pointer, a bit-field, a struct with operator
+// methods): read into the local, the operation on it, written back. op: the
+// assignment operator, or "++" / "--" / "++_POST" / "--_POST"; value: v
+// (nullptr for ++/--)
+void IRBuilder::farUpdate(const FarElem& el, const ir::Operand& a, const std::string& op,
+                          std::unique_ptr<Expression>& value, ASTNode& at) {
+    std::string tmp = farHiddenLocal(el, at);
+    bool agg = farAggregate(el.type, el.ptrLevel, el.dims.size());
+    if (agg) {
+        auto r = farRef(tmp, at);
+        farCopy(emitAddressOf(r.get()), a, false, farElemSize(el), el.near, at);
+    } else {
+        ir::Operand v = farLoadValue(el, a, at);
+        ir::Inst st;
+        st.op = ir::Op::STORE;
+        st.resultType = locals_[tmp].type;
+        st.src1 = emitCast(v, locals_[tmp].type, el.isSigned);
+        st.src2 = locals_[tmp];
+        st.loc = loc(at);
+        emit(st);
+    }
+    ir::Operand result;
+    if (value) {
+        Assignment as(farRef(tmp, at), std::move(value), op);
+        as.line = at.line; as.column = at.column; as.sourceFile = at.sourceFile;
+        as.accept(*this);
+        value = std::move(as.expression);   // (the AST stays whole)
+    } else {
+        UnaryOperation u(op, farRef(tmp, at));
+        u.line = at.line; u.column = at.column; u.sourceFile = at.sourceFile;
+        u.accept(*this);
+    }
+    result = lastValue_;
+    if (agg) {
+        auto r = farRef(tmp, at);
+        farCopy(emitAddressOf(r.get()), a, true, farElemSize(el), el.near, at);
+    } else {
+        auto r = farRef(tmp, at);
+        bool saved = computeAddressOnly_;
+        computeAddressOnly_ = false;
+        r->accept(*this);
+        computeAddressOnly_ = saved;
+        farStoreValue(el, a, lastValue_, at);
+    }
+    lastValue_ = result;
 }
 
 // target = v / target op= v with target a far lvalue: true when it is one
@@ -302,15 +519,16 @@ bool IRBuilder::emitFarAssign(Assignment& node) {
         }
         return false;
     }
-    if (el.bitWidth) return farError(node, "a bit-field through a far pointer is not supported");
-    if (farAggregate(el.type, el.ptrLevel, el.dims.size())) return farError(node, "a struct or union through a far pointer is not copied: use its members");
-    IRTypeInfo ti = farElemInfo(el);
-    if (!el.dims.empty() || (ti.type != ir::Type::I8 && ti.type != ir::Type::I16 && ti.type != ir::Type::I32 &&
-                             ti.type != ir::Type::PTR))
-        return farError(node, "only integers and pointers can be written through a far pointer (not '" + el.type + "')");
+    if (!el.dims.empty()) return farError(node, "an array cannot be assigned");
+    bool agg = farAggregate(el.type, el.ptrLevel, el.dims.size());
+    if (node.op != "=" && (agg || el.ptrLevel || el.bitWidth)) {
+        ir::Operand a;
+        farLvalue(target, el, &a);
+        farUpdate(el, a, node.op, node.expression, node);
+        return true;
+    }
     if (node.op != "=") {
         // target op= v: *t = *t op v, t the address
-        if (el.ptrLevel) return farError(node, "'" + node.op + "' on a pointer reached through a far pointer is not supported");
         ir::Operand a;
         farLvalue(target, el, &a);
         auto deref = [&]() {
@@ -331,23 +549,57 @@ bool IRBuilder::emitFarAssign(Assignment& node) {
     }
     ir::Operand a;
     farLvalue(target, el, &a);
+    bool saved = computeAddressOnly_;
+    computeAddressOnly_ = false;
+    if (agg) {
+        // a struct or union (#988): from another far one by a DMA job (or
+        // loads and stores), else the value assigned to a hidden local and
+        // that copied out
+        int size = farElemSize(el);
+        FarElem src;
+        if (!el.near && farLvalue(node.expression.get(), src, nullptr) && !src.near && src.dims.empty() &&
+            farAggregate(src.type, src.ptrLevel, 0) && farElemSize(src) == size) {
+            ir::Operand sa;
+            farLvalue(node.expression.get(), src, &sa);
+            if (size > 8) farDmaCopy(a, sa, size, node);
+            else
+                for (int off = 0; off < size;) {
+                    int n = size - off >= 4 ? 4 : size - off >= 2 ? 2 : 1;
+                    ir::Type t = n == 4 ? ir::Type::I32 : n == 2 ? ir::Type::I16 : ir::Type::I8;
+                    auto v = allocVreg(t);
+                    ir::Inst ld, st;
+                    ld.op = ir::Op::FAR_LOAD; ld.dest = v; ld.resultType = t; ld.loc = loc(node);
+                    ld.src1 = farOffset(sa, ir::Operand::imm(off, ir::Type::I32), false, node);
+                    emit(ld);
+                    st.op = ir::Op::FAR_STORE; st.resultType = t; st.src1 = v; st.loc = loc(node);
+                    st.src2 = farOffset(a, ir::Operand::imm(off, ir::Type::I32), false, node);
+                    emit(st);
+                    off += n;
+                }
+            computeAddressOnly_ = saved;
+            lastValue_ = a;
+            return true;
+        }
+        std::string tmp = farHiddenLocal(el, node);
+        Assignment as(farRef(tmp, node), std::move(node.expression), "=");
+        as.line = node.line; as.column = node.column; as.sourceFile = node.sourceFile;
+        as.accept(*this);
+        node.expression = std::move(as.expression);   // (the AST stays whole)
+        auto r = farRef(tmp, node);
+        farCopy(emitAddressOf(r.get()), a, true, size, el.near, node);
+        r->accept(*this);
+        computeAddressOnly_ = saved;
+        return true;
+    }
     // the value converted as a cast to the object's type does it (_Bool 0/1,
     // fixed point scaled)
     CastExpression conv(el.type, el.ptrLevel, el.isSigned, std::move(node.expression));
     conv.line = node.line; conv.column = node.column; conv.sourceFile = node.sourceFile;
-    bool saved = computeAddressOnly_;
-    computeAddressOnly_ = false;
     conv.accept(*this);
     computeAddressOnly_ = saved;
     node.expression = std::move(conv.expression);   // (the AST stays whole)
-    ir::Operand v = emitCast(lastValue_, ti.type, el.isSigned);
-    ir::Inst st;
-    st.op = el.near ? ir::Op::NEAR_STORE : ir::Op::FAR_STORE;
-    st.resultType = ti.type;
-    st.src1 = v;
-    st.src2 = a;
-    st.loc = loc(node);
-    emit(st);
+    ir::Operand v = emitCast(lastValue_, farMoveType(el), el.isSigned);
+    farStoreValue(el, a, v, node);
     lastValue_ = v;
     return true;
 }
@@ -375,10 +627,14 @@ bool IRBuilder::emitFarIncDec(UnaryOperation& node) {
     if (!lv && ft.empty()) return false;
     std::unique_ptr<Expression> place, place2;   // the operand, twice
     if (lv) {
-        if (el.ptrLevel || !el.dims.empty() || el.bitWidth)
-            return farError(node, "++/-- of this object through a far pointer is not supported");
+        if (!el.dims.empty()) return farError(node, "an array cannot be incremented or decremented");
         ir::Operand a;
         farLvalue(target, el, &a);
+        if (el.ptrLevel || el.bitWidth || farAggregate(el.type, el.ptrLevel, 0)) {
+            std::unique_ptr<Expression> none;
+            farUpdate(el, a, node.op, none, node);
+            return true;
+        }
         farTempName_.clear();
         place = std::make_unique<UnaryOperation>("*", farTempRefOnce(a, el, node));
         place2 = std::make_unique<UnaryOperation>("*", farTempRefOnce(a, el, node));

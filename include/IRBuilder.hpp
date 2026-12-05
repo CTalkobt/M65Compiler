@@ -584,6 +584,7 @@ private:
         bool isSigned = false;
         std::vector<int> dims;   // an array member
         int bitWidth = 0;
+        int bitOffset = 0;
         bool near = false;       // reached through a near pointer (base page)
     };
     bool farUsed_ = false;            // a far pointer type was seen (mapType)
@@ -608,6 +609,16 @@ private:
     bool farExprTypeInfo(Expression* e, IRTypeInfo& out);
     bool farError(ASTNode& at, const std::string& msg);
     bool emitFarRead(Expression& e);
+    ir::Type farMoveType(const FarElem& el);
+    ir::Operand farLoadValue(const FarElem& el, const ir::Operand& a, ASTNode& at);
+    void farStoreValue(const FarElem& el, const ir::Operand& a, ir::Operand v, ASTNode& at);
+    void farCopy(const ir::Operand& p, const ir::Operand& a, bool toFar, int size, bool near, ASTNode& at);
+    void farDmaCopy(const ir::Operand& dst, const ir::Operand& src, int size, ASTNode& at);
+    std::string farHiddenLocal(const FarElem& el, ASTNode& at);
+    std::unique_ptr<Expression> farRef(const std::string& name, ASTNode& at);
+    std::string farAggregateIn(const FarElem& el, const ir::Operand& a, ASTNode& at);
+    void farUpdate(const FarElem& el, const ir::Operand& a, const std::string& op,
+                   std::unique_ptr<Expression>& value, ASTNode& at);
     std::unique_ptr<Expression> farTempRef(const ir::Operand& v, ir::Type t, const std::string& typeName,
                                            int ptrLevel, bool sg, ASTNode& at);
     std::unique_ptr<Expression> farTempRefOnce(const ir::Operand& a, const FarElem& el, ASTNode& at);
