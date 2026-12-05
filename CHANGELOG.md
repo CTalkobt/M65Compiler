@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: cc45: a cast of an integer to a wide integer type read memory at the integer's value (#960)
+
+- `(__int128)0`, `(long long)k` and the like (an explicit cast to an `<intwide.h>` type) took the integer as the
+  struct's address: `(__int128)0` copied the 16 bytes at `$0000`, zero in xemu but not on a MEGA65 (the cause of
+  `test_wide_shiftdiv`'s [2] failing on hardware; the 64-bit operations themselves were right). The cast now converts
+  the integer as an initialization (`__int128 z = k;`) does, sign-filled when it is signed.
+- `test_wide_shiftdiv_xemu.c` [4]: the casts, as arguments and in comparisons, with `$0002`-`$000F` set to `$FF`;
+  `src/test/hw/wide64_hw.c` runs the test on a MEGA65.
+
 ### Tests: `test_stack16_xemu.c` checks the stack's width by what a push does (#949)
 
 - Check [1] read the E flag from `PHP`'s bit 5, which a real 45GS02 always pushes as 1 (xemu pushes E): it failed

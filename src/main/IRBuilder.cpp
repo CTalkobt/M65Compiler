@@ -7760,6 +7760,20 @@ void IRBuilder::visit(UnaryOperation& node) {
 
 void IRBuilder::visit(CastExpression& node) {
     if (farUsed_ && emitNearCast(node)) return;
+    // (wide)integer: the integer converted, as `__int128 z = k;` converts it
+    // (the integer was taken as the struct's address: (__int128)0 copied the
+    // bytes at $0000, which a MEGA65 does not keep zero, #960)
+    if (node.pointerLevel == 0) {
+        std::string wn = getAggregateName(node.targetType);
+        if (wn.rfind("struct ", 0) == 0) wn = wn.substr(7);
+        if (wn.rfind("__int", 0) == 0 && structs_.count(wn) && wideKindOf(node.expression.get()).empty()) {
+            toWide(node.expression, wn, false);
+            if (!wideKindOf(node.expression.get()).empty()) {
+                node.expression->accept(*this);
+                return;
+            }
+        }
+    }
     // (__fixed8_8)x, (int)fx, (float)fx: fixed point (IRBuilderFixed.cpp)
     if (node.pointerLevel == 0 && !computeAddressOnly_ && !isBoolType(node.targetType)) {
         int to = fixedFracOf(node.targetType);
