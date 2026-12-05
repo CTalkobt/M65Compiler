@@ -4,6 +4,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: a 1-byte struct or union was stored as 2 bytes (#991)
+
+- `*p = s`, `s = *p` and the other moves of a 1-byte struct or union (`struct { char a; }`) read and wrote 16 bits,
+  overwriting the byte after the object. It is now held and moved as one byte. Test `test_struct1_xemu.c`.
+
 ## [v1.7.0] - 2026-12-05
 
 The release after v1.5.0. It includes the changes of 1.5.1, an internal version that was never released (its

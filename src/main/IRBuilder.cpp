@@ -479,6 +479,9 @@ ir::Type IRBuilder::mapType(const std::string& typeName, int ptrLevel) {
 
     // Check for 4-byte structs/unions
     if (getTypeSize(typeName, 0) == 4) return ir::Type::I32;
+    // a 1-byte struct or union: one byte (a 16-bit access reached the
+    // byte after it, #991)
+    if (TypeSystem::isAggregate(typeName) && getTypeSize(typeName, 0) == 1) return ir::Type::I8;
 
     return ir::Type::I16;
 }
