@@ -52,6 +52,14 @@ private:
     
     std::vector<std::string> includePaths;
     std::set<std::string> includedFiles; // To prevent infinite recursion
+public:
+    // every file read: #include's and #embed's, in order (-MD's dependency file)
+    std::vector<std::string> dependencies;
+private:
+    std::set<std::string> dependencySet_;
+    void noteDependency(const std::string& path) {
+        if (dependencySet_.insert(path).second) dependencies.push_back(path);
+    }
     std::set<std::string> onceFiles;     // To support #includeonce
     std::string preprocDate;
     std::string preprocTime;

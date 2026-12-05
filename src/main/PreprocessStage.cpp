@@ -15,6 +15,7 @@ Stage::Result PreprocessStage::execute() {
         Preprocessor preprocessor(true);
         preprocessedSource_ = preprocessor.process(sourceRaw_, symbols_, includePaths_, inputFile_);
         lintPragmas_ = preprocessor.lintPragmas;
+        dependencies_ = preprocessor.dependencies;
 
         // Write output if specified
         if (!outputFile_.empty()) {

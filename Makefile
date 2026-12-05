@@ -20,7 +20,7 @@ OBJCOPY ?= objcopy
 # with GNU objcopy on an ELF object: without one (macOS, #502) it is not
 # built or installed, and test_validation links libca45-int.a instead
 HAVE_LIBCA45 ?= $(shell [ "$$(uname -s)" != Darwin ] && $(OBJCOPY) --version 2>/dev/null | grep -q GNU && echo 1)
-CXXFLAGS = -std=c++17 -Wall -Wextra -Iinclude -MMD -MP -DGIT_HASH='"$(GIT_HASH)"' $(EXTRA_CXXFLAGS)
+CXXFLAGS = -std=c++17 -O2 -Wall -Wextra -Iinclude -MMD -MP -DGIT_HASH='"$(GIT_HASH)"' $(EXTRA_CXXFLAGS)
 
 # ----------------------------------------------------------------------------
 # What the machine has (#619). Required: the C++17 compiler. Optional, the
@@ -371,9 +371,13 @@ $(OBJ_DIR)/GzipHelper.o $(OBJ_DIR)/ZipArchive.o: $(OBJ_DIR)/disk45.config
 all: $(CC_TARGET) $(CA_TARGET) $(CP_TARGET) $(AL_TARGET) $(AF_TARGET) $(CL_TARGET) $(NM_TARGET) $(PACK_TARGET) $(FONT_TARGET) $(LN_TARGET) \
      $(AR_TARGET) $(OD_TARGET) $(DISK_TARGET) $(ASMCVT45_TARGET) $(BASIC_TARGET) $(TUNE_TARGET) $(DBG45_TARGET) $(DEPLOY_TARGET) stdlib | $(LIB_DIR)/lib45-audio.a $(LIB_DIR)/lib45-phases.a
 
+# The library's make: in parallel, a job per core, unless this make has -j
+# (then it shares this one's jobs); ~400 objects one at a time took minutes
+LIB_MAKE = $(MAKE) -C lib $(if $(filter -j% --jobserver%,$(MAKEFLAGS)),,-j$(shell nproc 2>/dev/null || echo 2))
+
 # Rebuild stdlib whenever cc45 or ca45 changes
 stdlib: $(CC_TARGET) $(CA_TARGET) $(AR_TARGET)
-	$(MAKE) -C lib
+	$(LIB_MAKE)
 
 man: $(MAN_DIR)/cc45.1 $(MAN_DIR)/ca45.1 $(MAN_DIR)/cp45.1 $(MAN_DIR)/ln45.1 $(MAN_DIR)/nm45.1 $(MAN_DIR)/ar45.1 $(MAN_DIR)/objdump45.1 \
      $(MAN_DIR)/disk45.1 $(MAN_DIR)/basic45.1 $(MAN_DIR)/asmCvt45.1 $(MAN_DIR)/tune45.1 $(MAN_DIR)/dbg45.1 $(MAN_DIR)/pack45.1 \
@@ -744,17 +748,23 @@ parallel-build:
 	$(MAKE) -j8 all
 
 lib: all
-	@$(MAKE) -C lib
+	@$(LIB_MAKE)
 
 clean: lib45-clean
 	rm -rf $(OBJ_DIR) $(BIN_DIR) build
 	@$(MAKE) -C bug clean
 	@$(MAKE) -C lib clean
 
+# the steps and the examples at the same time (each parallel itself: the
+# examples use the cores the steps' last, longest ones leave idle); the
+# examples' output after the steps'
 test: all lib $(BIN_DIR)/test_o45 $(BIN_DIR)/test_ast_walker $(BIN_DIR)/test_const_eval $(BIN_DIR)/test_validation
-	@bash src/test/run_parallel.sh src/test/test_steps.txt
-	@echo "Running example tests..."
-	@bash src/test/test_examples.sh
+	@mkdir -p build/test
+	@bash src/test/test_examples.sh > build/test/examples.log 2>&1 & ex=$$!; \
+	 bash src/test/run_parallel.sh src/test/test_steps.txt; steps=$$?; \
+	 wait $$ex; examples=$$?; \
+	 echo "Running example tests..."; cat build/test/examples.log; \
+	 [ $$steps -eq 0 ] && [ $$examples -eq 0 ]
 
 # the runtime tests in xemu (parallel runs: XEMU_JOBS)
 test-xemu: all lib

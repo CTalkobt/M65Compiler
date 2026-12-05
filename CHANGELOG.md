@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
+
+- **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
+  archives too). ca45 on a 13,600-line file the compiler wrote: 102 s before, 15 s now; its output byte for byte
+  the same, and the 532 library objects the `-O2` tools build identical to the `-O0` tools'.
+
+- **`-MD` / `-MF <file>`** for cc45, cp45 and ca45 (GCC's form): a make dependency file listing the output's source and
+  every file it read (`#include`, `#embed`; ca45's `.include` and `.incbin` too), with an empty rule for each.
+- **`lib/Makefile`:** each object depends on its own `.d` file instead of every header in `lib/include` (changing
+  `net.h` rebuilt all ~400 objects), and on a hash of cc45 / ca45 (`build/cc45.sum`), so a tool relinked unchanged
+  rebuilds nothing.
+- **`make lib`** runs the library's make a job per core unless the outer make has `-j` (it was serial).
+- **`make test`** runs the examples at the same time as the test steps (each parallel), their output after.
+- `src/test/test_depfile.sh`.
+
 ### ca45: a `.zar` block's bytes relocated in `bbs` / `bbr` operands (#935)
 
 - In `bbs` / `bbr`'s `$84, label`, ca45 took the branch target, a relocatable label, as part of the byte's operand. It then left the byte unrelocated (as an operand naming a symbol is), so `bbr7 $84` tested a fixed `$84` wherever ln45 placed the function's base-page block. The operand scan now stops at the comma.
