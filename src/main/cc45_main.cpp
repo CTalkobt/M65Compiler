@@ -565,6 +565,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -fno-staticalloc  Parameters and locals of every function in a stack frame" << std::endl;
                 std::cout << "  -foverlay=NAME Code of this file in the overlay NAME (#pragma cc45 overlay(NAME))" << std::endl;
                 std::cout << "  -ffunction-sections  A section per function and variable, so ln45 drops what is not reached" << std::endl;
+                std::cout << "  -fdiv1-fix     32-bit / and % check a run-time divisor of 1 (the MEGA65's divider is one low" << std::endl;
+                std::cout << "                 then for a dividend over $88000000, mega65-core #987); off by default" << std::endl;
                 std::cout << "  -fno-zp-locals  No base-page blocks ($80-$F1) for pointer variables of functions" << std::endl;
                 std::cout << "                 that make calls (for call chains that do not fit there)" << std::endl;
                 std::cout << "  -fzp-locals-max=N  Bytes of such a block (default 16; 0 = none)" << std::endl;
@@ -638,6 +640,10 @@ int main(int argc, char** argv) {
             config.functionSections = true;
         } else if (arg == "-fno-function-sections") {
             config.functionSections = false;
+        } else if (arg == "-fdiv1-fix") {
+            config.div1Fix = true;       // (#795: the core's divider and a divisor of 1)
+        } else if (arg == "-fno-div1-fix") {
+            config.div1Fix = false;
         } else if (arg.rfind("-foverlay=", 0) == 0) {
             config.overlayName = arg.substr(10);
             bool ok = !config.overlayName.empty();

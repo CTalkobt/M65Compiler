@@ -4277,11 +4277,21 @@ for dmmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_divmod_xemu.c $dmname (compilation/linking failed)" "src/test-resources/test_divmod_xemu.c" "build/test/test_divmod_${dmname}_xemu.prg" "$dmflags" -- "test_divmod_$dmname" "build/test/test_divmod_${dmname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
-# Test: / and % over tables of values against a division written in C (#794, #795)
-for dsmode in "zp|" "stack|-fno-zpcall"; do
+# Test: / and % over tables of values against a division written in C (#794, #795;
+# with -fdiv1-fix: a run-time divisor of 1 is checked, the MEGA65's divider being
+# one low then for a dividend over $88000000, which xemu models)
+for dsmode in "zp|-fdiv1-fix" "stack|-fno-zpcall -fdiv1-fix"; do
     IFS='|' read -r dsname dsflags <<< "$dsmode"
     echo "Testing test_divmod_sweep_xemu.c ($dsname)..."
     xemu_case "FAIL: test_divmod_sweep_xemu.c $dsname (compilation/linking failed)" "src/test-resources/test_divmod_sweep_xemu.c" "build/test/test_divmod_sweep_${dsname}_xemu.prg" "$dsflags" -- "test_divmod_sweep_$dsname" "build/test/test_divmod_sweep_${dsname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
+# Test: 32-bit / and % by 1 without -fdiv1-fix (the default, #795): a constant
+# divisor is exact; a run-time one the divider's (right below $88000000)
+for d1mode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r d1name d1flags <<< "$d1mode"
+    echo "Testing test_div1_default_xemu.c ($d1name)..."
+    xemu_case "FAIL: test_div1_default_xemu.c $d1name (compilation/linking failed)" "src/test-resources/test_div1_default_xemu.c" "build/test/test_div1_default_${d1name}_xemu.prg" "$d1flags" -- "test_div1_default_$d1name" "build/test/test_div1_default_${d1name}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
 # Test: signed compares with 0 as a sign test

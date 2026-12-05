@@ -473,6 +473,10 @@ text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_syst
   `#include`, `.org` expressions, the simulated ops (`test_ca45_simops_xemu.s45`).
 - **cc45**: none known (2026-10-12).
 - **ln45**: none known (2026-10-12).
+- **The MEGA65's hardware divider** (mega65-core #987, every core to date; xemu models it): one low for
+  a divisor of 1 and a dividend over `$88000000`. cc45 reads the dividend for a constant 1; a run-time 1
+  is checked only with `-fdiv1-fix` (ca45 `.div1_fix`, the library's `__divu32_fix` …), off by default
+  (#795; `test_div1_default_xemu.c`, `test_divmod_sweep_xemu.c` with the switch).
 - **basic45**: fixed (2026-10-12): line links, numbering, labels, operator tokens,
   escapes, `--minify` (`test_basic45_xemu.bas`); see its Known Problems for
   the placeholder options.

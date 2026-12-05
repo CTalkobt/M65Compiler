@@ -91,6 +91,7 @@ public:
                                  // iteration redirected the earlier jumps to it)
     bool warnOverflow = false;   // Warn on immediate/address value overflows (default: off)
     bool functionSections = false; // .function_sections / -ffunction-sections: write a section table
+    bool div1Fix = false;          // .div1_fix: run-time 32-bit div/mod check a divisor of 1 (the core's divider, #795)
     bool warnUnderflow = false;  // Warn on negative values (underflows) (default: off)
     // The CPU the code is for (#384): ca45 --cpu, a .cpu directive. On the
     // 6502 (6510) only its instructions, none of the optimizer's 45GS02 ones

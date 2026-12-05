@@ -81,10 +81,12 @@ static void quadLoadAbs(M65Emitter& e, uint16_t a) { e.emitByte(0x42); e.emitByt
 // dividend over $88000000 ($FFFFFFFF / 1 = $FFFFFFFE, #795; all 2^32
 // dividends checked against xemu's model); other divisors give the truncated
 // quotient (none wrong in 200 million random 32-bit divisions, all of 2). Divided by 1 the quotient is the
-// dividend, still in DIV_ARG1. divisor: its value when constant, else -1.
-static void quadLoadQuotient(M65Emitter& e, int64_t divisor) {
+// dividend, still in DIV_ARG1. divisor: its value when constant, else -1. A constant 1 is always read
+// from DIV_ARG1; a divisor known only at run time is checked for 1 only with fix (.div1_fix, cc45
+// -fdiv1-fix): off by default, the divider's result as it is (a known issue of the core, mega65-core #987)
+static void quadLoadQuotient(M65Emitter& e, int64_t divisor, bool fix) {
     if (divisor == 1) { quadLoadAbs(e, m65::DIV_ARG1); return; }
-    if (divisor >= 0) { quadLoadAbs(e, m65::DIV_RES); return; }
+    if (divisor >= 0 || !fix) { quadLoadAbs(e, m65::DIV_RES); return; }
     e.lda_abs(m65::DIV_ARG2 + 3); e.ora_abs(m65::DIV_ARG2 + 2); e.ora_abs(m65::DIV_ARG2 + 1);
     auto notOne1 = e.emitBranchPlaceholder(0xD0);          // BNE
     e.lda_abs(m65::DIV_ARG2); e.cmp_imm(1);
@@ -244,7 +246,7 @@ void AssemblerSimulatedOps::emitDivCode(AssemblerParser* parser, M65Emitter& e, 
     if (bytes == 4) {
         if (saveDividendZp >= 0)
             for (int i = 0; i < 4; i++) { e.lda_abs(m65::MULT_ARG1 + i); e.sta_zp((uint8_t)(saveDividendZp + i)); }
-        quadLoadQuotient(e, isImmediate && srcAst->isConstant(parser) ? (int64_t)(uint32_t)srcAst->getValue(parser) : -1);
+        quadLoadQuotient(e, isImmediate && srcAst->isConstant(parser) ? (int64_t)(uint32_t)srcAst->getValue(parser) : -1, parser->div1Fix);
         if (!regs) quadStoreMem(parser, e, dest, scopePrefix);
     } else if (dest == ".A" || dest == ".AX" || dest == ".AXY" || dest == ".AXYZ" || dest == ".Q") {
         if (bytes >= 4) e.ldz_addr(m65::DIV_RES + 3);
@@ -1852,7 +1854,7 @@ void AssemblerSimulatedOps::emitSignedMathOp32(AssemblerParser* parser, M65Emitt
         e.ldx_addr(m65::MULT_RES + 1);
         e.lda_addr(m65::MULT_RES);
     } else if (op == 1) {
-        quadLoadQuotient(e, divisorAbs);
+        quadLoadQuotient(e, divisorAbs, parser->div1Fix);
     } else {
         // Remainder = dividend - quotient * divisor (no hardware remainder register)
         // Save dividend to ZP scratch (4 bytes: scratchZP_ .. scratchZP_+3)
@@ -1862,7 +1864,7 @@ void AssemblerSimulatedOps::emitSignedMathOp32(AssemblerParser* parser, M65Emitt
             e.sta_zp(zps + i);
         }
         // Write quotient to MULT_ARG1
-        quadLoadQuotient(e, divisorAbs);
+        quadLoadQuotient(e, divisorAbs, parser->div1Fix);
         quadStoreAbs(e, m65::MULT_ARG1);
         // Product = quotient * divisor at MULT_RES (combinational, instant)
         // Remainder = dividend - product (32-bit subtraction)

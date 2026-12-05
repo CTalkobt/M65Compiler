@@ -2998,6 +2998,11 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
     emit("__zp_scratch3 = " + hex8(zeroPageStart_ + 4));
     emit("__zp_scratch4 = " + hex8(zeroPageStart_ + 6));
     emit("cc45.zeroPageStart = " + hex8(zeroPageStart_));
+    // -fdiv1-fix (#795): the file's 32-bit div / mod check a divisor known only
+    // at run time for 1 (the MEGA65's divider is one low then for a dividend
+    // over $88000000, mega65-core #987); its calls of the library's routines
+    // go to those that do (__divu32_fix ..., div32_fix.s45)
+    if (div1Fix_) emit(".div1_fix");
     if (relocMode) {
         // Compilation mode marker: the linker knows calls between objects of the
         // same mode already use the callee's convention (no thunk needed)
@@ -8342,6 +8347,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 loadOperand(inst.src1);
                 if (!is32 && inst.src1.isVreg() && alloc_.getAlloc(inst.src1.vregId).type == ir::Type::I8) emit("ldx #0");
                 std::string fnName = std::string("__") + (div ? "div" : "mod") + (sg ? "s" : "u") + (is32 ? "32" : "16");
+                if (is32 && div1Fix_) fnName += "_fix";   // (the library's with the check for 1, #795)
                 emit(".extern " + fnName);
                 emit("jsr " + fnName);
                 ms_.invalidateAll();
