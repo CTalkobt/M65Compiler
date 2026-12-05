@@ -548,8 +548,9 @@ crt0 (`lib/crt0.s45`) runs these steps:
    with `__bss_fill` (0; cc45 `-fbss-fill=V`, ln45 `--bss-fill=V`) by a DMA
    fill job, then calls `__zp_init` (the initial values of `__zp`
    variables; weak, from ln45).
-7. Calls `_init_features` (weak `rts`), then `__ovl_init` (loads the code
-   overlays; weak).
+7. Calls `_init_features` (weak `rts`; `crt0_mega65.o45`, named on the
+   command line, has one that sets 40 MHz, #741), then `__ovl_init` (loads
+   the code overlays; weak).
 8. Calls `___mainargs`, which returns a pointer to argc and argv, and then
    `main`: the two words are written to `$10-$13` and also pushed, so both
    conventions see them. crt0's weak default gives argc = 0 and argv =
@@ -564,10 +565,12 @@ convention).
 
 `__exit` then:
 
-- calls the weak exit hooks `__ovl_exit` (mapped overlays: the ROM's map
-  back), `__romram_exit` (`rom_ram.h`: the ROM area write-protected again)
-  and `__irqhook_exit` (basic45 `--compile`'s interrupt hook out), each an
-  `rts` unless linked;
+- calls the weak exit hooks `___exit_hook` (with the status in A:X, which it
+  keeps; a program's own, or `src/test/hw/xemu_hw/hw_save.s45` when
+  `run_xemu_hw.sh` runs a test on a MEGA65, #782), `__ovl_exit` (mapped
+  overlays: the ROM's map back), `__romram_exit` (`rom_ram.h`: the ROM area
+  write-protected again) and `__irqhook_exit` (basic45 `--compile`'s
+  interrupt hook out), each an `rts` unless linked;
 - sets B back to 0;
 - stores A:X as the exit status at `$FD/$FE` (`abort()` stores `$FFFE`);
 - restores the caller's 8-bit stack and flags;
@@ -718,26 +721,27 @@ int main(void) { return triple(2) + fp(1) == 9 ? 0 : 1; }
 $ cc45 -O2 -c farfn.c -o farfn.o45
 $ ln45 -basic -M farfn.map -o farfn.prg farfn.o45 lib/build/c45.lib
 Code overlays: farfn.ov1 (11 bytes; loaded as FARFN.OV1), described in farfn.ovd
-Linked 1 object to farfn.prg (1590 bytes)
+Linked 1 object to farfn.prg (1593 bytes)
 Map file: farfn.map
 $ grep '_triple ' farfn.map
   $0003  cc45.sacsize._triple           farfn.o45
-  $2587  _triple                        farfn.o45  [uses:- clob:- rel:- regs:AXY]  [stub: overlay far1, $6000]
-    $6000  _triple                        bank 5 $0000   farfn.o45  (stub $2587)
+  $258A  _triple                        farfn.o45  [uses:- clob:- rel:- regs:AXY]  [stub: overlay far1, $6000]
+    $6000  _triple                        bank 5 $0000   farfn.o45  (stub $258A)
   _triple -> __mul16y
   call graph: address of _triple used, parameters s2
+  _triple at $2638 len 3, bytes of its own: active at the same time as _main
 $ objdump45 -d farfn.prg
     ...
-    212f:	20 87 25    	jsr	$2587	; <_triple>
+    2132:	20 8a 25    	jsr	$258a	; <_triple>
     ...
-00002587 <_triple>:
-    2587:	20 d4 21    	jsr	$21d4	; <__ovl_calli>
-    258a:	01 00       	ora	($00,x)
-    258c:	60          	rts
+0000258a <_triple>:
+    258a:	20 d7 21    	jsr	$21d7	; <__ovl_calli>
+    258d:	01 00       	ora	($00,x)
+    258f:	60          	rts
 ```
 
 The stub's last three bytes are its data, disassembled as code: id `01`,
-the address `$6000`. `fp`'s initial value is `$2587`, the stub. The program
+the address `$6000`. `fp`'s initial value is `$258A`, the stub. The program
 exits 0 in xemu with `FARFN.OV1` on its `-8` disk. Limits: no
 `__interrupt` handler may be, or reach, an overlay function (the runtime is
 not reentrant: a link error); calls through overlays nest 32 deep by

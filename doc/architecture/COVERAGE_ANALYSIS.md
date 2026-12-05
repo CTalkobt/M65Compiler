@@ -10,8 +10,8 @@ make coverage
 
 The `coverage` target (top-level `Makefile`):
 
-1. `coverage-build`: `make clean`, then rebuilds `all lib` with `EXTRA_CXXFLAGS=--coverage`;
-2. runs `make test` with the instrumented binaries (failures do not stop the report);
+1. `coverage-build`: `make clean`, then rebuilds `all lib` with `EXTRA_CXXFLAGS=--coverage` (added to the usual `-O2`: the tools are built optimized, #947, so gcov counts the lines of optimized code);
+2. runs `make test` with the instrumented binaries (its steps and the examples, run side by side; failures do not stop the report);
 3. `coverage-report`: `gcovr --root . --filter 'src/main/' --exclude '.*_main\.cpp'` writes `build/coverage/index.html` (per-file HTML) and `build/coverage/summary.txt`, and prints a summary. Without `gcovr` (`pip install gcovr`) it falls back to raw `gcov` output for the first files.
 
 `make coverage-clean` removes `build/coverage/` and the `.gcda`/`.gcno` files. `make test` does not include the xemu runtime tests (`make test-xemu`, `src/test/test_xemu.sh`): run that with the instrumented binaries too, before `make coverage-report`, to count the code only they exercise. The steps of `make test` that run programs (`test_stdlib_new.sh`, `test_examples.sh`) are skipped without `xemu-xmega65` on the `PATH`.
@@ -22,7 +22,7 @@ What is and is not measured:
 
 ## Historical Snapshot (2026-07-17)
 
-The figures below are from a gcov run on 2026-07-17. They have **not** been reproduced against the current tree — the sources have grown considerably since (for example, on 2026-11-18 `IRBuilder.cpp` is ~11,600 lines, `O45Linker.cpp` ~4,700, `IRCodeGen.cpp` ~11,250) — so treat them only as a rough baseline and rerun `make coverage` for current numbers. The "Lines" column is the number of instrumented lines gcov reported at the time.
+The figures below are from a gcov run on 2026-07-17. They have **not** been reproduced against the current tree — the sources have grown considerably since (for example, on 2026-12-05 `IRBuilder.cpp` is ~12,150 lines, `O45Linker.cpp` ~4,950, `IRCodeGen.cpp` ~11,800) — so treat them only as a rough baseline and rerun `make coverage` for current numbers. The "Lines" column is the number of instrumented lines gcov reported at the time.
 
 | Component | Line coverage | Lines |
 |-----------|---------------|-------|

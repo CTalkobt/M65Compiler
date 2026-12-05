@@ -6,9 +6,10 @@ Supported inputs:
 - **`.o45`** — relocatable objects (`ca45 -c`, `cc45 -c`): header, sections, symbols, relocations, contents, disassembly.
 - **`.prg`** — 2-byte load address + image: header summary, hex dump, disassembly (BASIC `SYS` stub recognised, `ln45 -M` map used for symbols), BASIC listing.
 - **raw binaries** — `.bin` extension or any file with `-b`: header summary, hex dump, disassembly.
+- **`.ovd`, `.ov1`** — ln45's code overlay files, the description and the code (see [ln45 Code Overlays](ln45.md#code-overlays)); either one, with the other next to it: one section per overlay at the address it runs at (VMA) and where it is kept in far memory (LMA); `-f`, `-h`, `-t`, `-s` and `-d` (with the overlays' symbols as labels).
+- **`.lib`** — ar45 archives, each member, in `--html`, `--tree` and `--json` only (see [Format Detection](#format-detection)).
 
 The disassembly shows the 45GS02's 32-bit instructions as such: `NEG NEG` ($42 $42) before an instruction with a Q form is `ldq`, `stq`, `adcq`, `sbcq`, `andq`, `orq`, `eorq`, `cmpq`, `bitq`, `aslq`, `lsrq`, `rolq`, `rorq`, `asrq`, `inq` or `deq` (the MEGA65 Book's names), in the modes the book lists for it; `NEG NEG` before the instruction in another mode (`lda $1234,x`) stays `neg`, `neg` and the instruction.
-- **`.ovd`, `.ov1`** — ln45's code overlay files, the description and the code (see [ln45 Code Overlays](ln45.md#code-overlays)); either one, with the other next to it: one section per overlay at the address it runs at (VMA) and where it is kept in far memory (LMA); `-f`, `-h`, `-t`, `-s` and `-d` (with the overlays' symbols as labels).
 
 ## Usage
 
@@ -110,7 +111,7 @@ SYMBOL TABLE (math.o45):
          U __bp_prog
 00000101 W __sp_base
 ...
-00000000 T _add  [zp_call leaf static_alloc uses:- clobbers:- releases:- regs:AX flags:CNZV]
+00000000 T _add  [zp_call leaf static_alloc uses:- clobbers:- releases:- regs:AXY flags:CNZV]
 00000000 B _add__ar
 00000000 B _add__param_a
 ```
@@ -396,15 +397,15 @@ util.o45  (object, o45-32, 45GS02)
     $0101  ABS   __sp_base [weak]
     …
     $0000  TEXT  _twice
-      Convention: zp_call leaf static_alloc  regs:AX flags:CNZV
+      Convention: zp_call leaf static_alloc  regs:AXY flags:CNZV
       Parameters: 2 bytes, frame 0
       Base page: uses -, clobbers -, releases -
     $0001  BSS   _twice__ar
     …
   Functions (3)
-    _thrice                     zp_call leaf static_alloc  regs:AX flags:CNZV
-    _twice                      zp_call leaf static_alloc  regs:AX flags:CNZV
-    _unused_helper              zp_call leaf static_alloc  regs:AX flags:CNZV
+    _thrice                     zp_call leaf static_alloc  regs:AXY flags:CNZV
+    _twice                      zp_call leaf static_alloc  regs:AXY flags:CNZV
+    _unused_helper              zp_call leaf static_alloc  regs:AXY flags:CNZV
   Relocations (0)
   Checks (0 warnings, 0 notes)
   Disassembly: TEXT  (45gs02, 58 bytes at $0000)
@@ -571,7 +572,7 @@ Disassembly of section code (program.prg):
 
 0000200d <__init>:
     200d:	a9 00       	lda	#$00
-    200f:	8d f8 20    	sta	$20f8	; <__bc_mode>
+    200f:	8d fe 20    	sta	$20fe	; <__bc_mode>
 
 00002012 <__start>:
     2012:	ba          	tsx

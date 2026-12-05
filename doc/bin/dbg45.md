@@ -90,18 +90,18 @@ after the prompt; at a terminal it is what you type):
 
 ```
 (dbg45) break sum
-Breakpoint 1 at $2127: sum
+Breakpoint 1 at $212a: sum
 (dbg45) info breakpoints
-1   sum at $2127
+1   sum at $212a
 (dbg45) run
 
-Breakpoint 1, sum (p=0x2b4b, n=2) at sum.c:6
+Breakpoint 1, sum (p=0x2a2f, n=2) at sum.c:6
 6	    int total = 0;
 (dbg45) bt
-#0  sum (p=0x2b4b, n=2) at sum.c:6
+#0  sum (p=0x2a2f, n=2) at sum.c:6
 #1  main () at sum.c:14
 (dbg45) info args
-p = 0x2b4b
+p = 0x2a2f
 n = 2
 (dbg45) print *p
 *p = {x = 1, y = 2}
@@ -115,7 +115,7 @@ p[1].y = 5
 total = 0
 i = 0
 (dbg45) finish
-Run till exit from sum (p=0x2b4b, n=2) at sum.c:8
+Run till exit from sum (p=0x2a2f, n=2) at sum.c:8
 main () at sum.c:14
 14	    int t = sum(pts, 2);
 (dbg45) list

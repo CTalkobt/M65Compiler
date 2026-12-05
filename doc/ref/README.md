@@ -12,7 +12,7 @@ Frame-pointer, frame-layout, bitfield and calling-convention code-size work prop
 ## Release Management
 **File:** [`RELEASE-STEPS.md`](RELEASE-STEPS.md)
 
-Checklist for preparing and publishing a release: version bump, clean build, the test suites, documentation, install smoke test, examples, Docker images, the tag, and the GitHub release with the prebuilt archives the Release workflow attaches (`src/release/package.sh`, `.github/workflows/release.yml`).
+Checklist for preparing and publishing a release: version bump, clean build, the test suites, documentation, install smoke test, examples, Docker images, the tag, and the GitHub release with the prebuilt archives the Release workflow attaches (`src/release/package.sh`, `.github/workflows/release.yml`), which also pushes the Docker images to ghcr.io; optionally the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`).
 
 ## Historical Work
 
@@ -20,4 +20,4 @@ Checklist for preparing and publishing a release: version bump, clean build, the
 
 ## Status
 
-The suite version is `SUITE_VERSION` in `include/Version.hpp` (currently `1.5.1.dev`, after the v1.5.0 release; `cc45 --version` prints it with the git hash).
+The suite version is `SUITE_VERSION` in `include/Version.hpp` (currently `1.5.1.dev`; `cc45 --version` prints it with the git hash). The last tagged release is v1.5.0; CHANGELOG.md also has a `[v1.5.1] - 2026-11-28` section, which has no tag or GitHub release.

@@ -147,7 +147,7 @@ show_timing_breakdown = false
 Defined in `include/AsmIR.hpp`.
 
 - **Statement types**: `INSTRUCTION`, `DIRECTIVE`, `LABEL`, `COMMENT`, `BLANK`.
-- **Addressing modes**: `IMPLIED`, `IMMEDIATE`, `ZERO_PAGE`, `ZERO_PAGE_X`, `ZERO_PAGE_Y`, `ABSOLUTE`, `ABSOLUTE_X`, `ABSOLUTE_Y`, `INDIRECT`, `INDIRECT_X`, `INDIRECT_Y`, `STACK_RELATIVE`, `FRAME_RELATIVE`, `INDEXED_PAIR` (45GS02 `$addr,XY`).
+- **Addressing modes**: `IMPLIED`, `IMMEDIATE`, `ZERO_PAGE`, `ZERO_PAGE_X`, `ZERO_PAGE_Y`, `ABSOLUTE`, `ABSOLUTE_X`, `ABSOLUTE_Y`, `INDIRECT`, `INDIRECT_X`, `INDIRECT_Y`, `STACK_RELATIVE`, `FRAME_RELATIVE`, `INDEXED_PAIR` (45GS02 `$addr,XY`), `RAW` (an operand kept as written: 45GS02-only syntax, ca45's simulated instructions).
 - **Directive types**: `BYTE_DATA`, `WORD_DATA`, `LONG_DATA`, `FILL`, `ALIGN`, `ORG`, `SEGMENT`, `GLOBAL`, `EXTERN`, `WEAK`, `CONST`, `CPU`, `FUNCTION`, `ZP_USES`, `ZP_CLOBBERS`, `REG_CLOBBERS`, `FLAG_CLOBBERS`, `LOC`, `OTHER`.
 
 The ca45 parser runs the real ca45 preprocessor and parser (`Preprocessor`, `AssemblerLexer`, `AssemblerParser::pass1`), so macros and conditionals are expanded and the IR holds the expanded statements. The other parsers are hand-written for their syntax.
@@ -239,8 +239,9 @@ Warnings (unknown directives, constructs kept as written) always go to stderr; `
 Parse errors are printed per file and the file counts as failed:
 
 ```
+$ printf 'main:\n    lda ($20\n' > bad.s45
 $ asmCvt45 bad.s45
-  Parse error: :2:1: error: Error parsing instruction 'lda': :2:11: error: Expected )
+  Parse error: :2:13: error: Expected )
 ```
 
 Other errors: `Error: Could not auto-detect input format for 'X'. Specify with -f <format>`, `Error: Unsupported input format 'X'` / `Unsupported target format 'X'`, `Unknown option: X`.

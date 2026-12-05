@@ -23,14 +23,14 @@ The instructions `ca45` assembles for the 45GS02, with the encodings from its op
 | `(bp,SP),Y` (stack-relative indirect) | `lda ($12,sp),y` | 1 |
 | `(abs)` / `(abs,X)` | `jmp ($1234)`, `jsr ($1234,x)` | 2 |
 | `rel` / `rel16` | `bne label` | 1 / 2 |
-| `bp,rel` | `bbr3 $12, label` | 2 (base page, 8-bit offset) |
+| `bp,rel` | `bbr3 $12, label` | 2 (base page, 8-bit offset; out of range: 5, see *Branches*) |
 
 - **Base page.** `bp` modes address the 256-byte page selected by the B register (`TAB`), not necessarily page 0.
-- **Size selection.** For `addr`, `addr,X` and `addr,Y`, ca45 uses the base-page form when the operand value is below `$100`, the instruction has that form, and the operand is not a relocatable (`.bss`, `.extern`) symbol; otherwise it uses the absolute form. `jmp`/`jsr` are always absolute, and their parenthesised operands are always `(abs)`/`(abs,X)`.
+- **Size selection.** For `addr`, `addr,X` and `addr,Y`, ca45 uses the base-page form when the operand value is below `$100`, the instruction has that form, and the operand is not a relocatable (`.bss`, `.extern`) symbol (a label of the `zp` segment keeps the base-page form, relocated by ln45); otherwise it uses the absolute form. `jmp`/`jsr` are always absolute, and their parenthesised operands are always `(abs)`/`(abs,X)`.
 - **No base-page form.** When a value below `$100` has to be assembled absolute (`ldz $12`, `ldz $12,x`, `lda $12,y`, `sta $12,y`, `phw $12`, …) ca45 warns `'ldz $12' has no base-page mode: assembled as absolute $0012, which ignores the base page register`.
 - **No plain `(bp)`.** The 45GS02 has no unindexed `(bp)` mode; `lda ($12)` is rejected — write `lda ($12),z` with Z = 0. (On a Quad instruction `(bp)` and `[bp]` are taken as `(bp),z` and `[bp],z`.)
 - **Forcing a mode.** A suffix on the mnemonic chooses the mode whatever the operand's value: `lda.abs $12` → `AD 12 00`, `lda.zp label`; also `.imm .ind .xind .indy .indz .accum`/`.a`. An address written with leading zeros (`$0012`, 3 or more hex digits) is absolute too.
-- **Branches.** `BCC BCS BEQ BNE BMI BPL BVC BVS BRA` are assembled in the 8-bit form when the target is within −128…127 of the next instruction and in the 16-bit form otherwise (re-evaluated until addresses settle). `BSR` only has the 16-bit form. The offset of a 16-bit branch is relative to the instruction address + 2.
+- **Branches.** `BCC BCS BEQ BNE BMI BPL BVC BVS BRA` are assembled in the 8-bit form when the target is within −128…127 of the next instruction and in the 16-bit form otherwise (re-evaluated until addresses settle). `BSR` only has the 16-bit form. The offset of a 16-bit branch is relative to the instruction address + 2. `BBR`/`BBS` have only the 8-bit offset: a target out of its range is assembled as the opposite test (`BBS` ↔ `BBR`, opcode `^ $80`) skipping 3 bytes, then a 16-bit `BRA` to the target (6 bytes: `bbs3 $20, far` → `3F 20 03 83 lo hi`; #948). With `--cpu 6502` a branch out of 8-bit range is an error.
 - **Instruction size** = 1 opcode byte + operand bytes, + 1 for `[bp],Z` (`EOM`), + 2 for Quad instructions (`$42 $42`).
 - **Mode errors.** An unsupported mode is reported with the list of valid ones, e.g. `'asl' does not support addressing mode '#imm'; supported modes: A, zp, zp,X, abs, abs,X`.
 

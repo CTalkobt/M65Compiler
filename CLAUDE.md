@@ -314,6 +314,10 @@ explicit `-O<n>` in ad-hoc test commands too.
   (`long long` bitfields, `-finstrument-functions`) are skipped with their
   reason from `src/test/known_ignore/gte.txt`.
 - `bash src/test/test_cc_interop.sh` — calling-convention interop (13 checks).
+- **On a real MEGA65** (optional, #782): `src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs `make test-xemu`'s cases on
+  a MEGA65 over Ethernet (etherload; each test's results sent back by UDP from crt0's `___exit_hook`) and checks them
+  as xemu's; `src/test/hw/README.md`. A MEGA65 differs from xemu: RAM not zero at boot, PHP pushes bit 5 as 1,
+  `$D67D` reads `$00`, the raster's frame, the hardware divider's rounding, the audio DMA's `sample_valid` bit.
 - **xemu runs**: `timeout 15 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem out.mem -prg file.prg`.
   xemu exits at BASIC's `READY.`; the exit status is at `$FD/$FE` in the dump
   (0 = pass; `$FFFE` after `abort()`; `$FFFF` = `__exit` never reached).
@@ -329,7 +333,7 @@ explicit `-O<n>` in ad-hoc test commands too.
 Only these read configuration (`doc/bin/CONFIGURATION.md`):
 - cc45/cp45: `~/.config/m65/cc45.conf` / `cp45.conf` (options before the command line; `#` comment lines)
 - ca45: `~/.config/m65/ca45.conf`, `./.ca45rc`, `CA45_OPTIMIZE`, `CA45_WARNINGS`
-- asmCvt45: `.asmCvt45rc`
+- asmCvt45: `.asmCvt45rc` (or its old name `.cvtasmrc`)
 - al45 and cl45: `~/.config/m65/cc45-lint.yml`, then `.cc45-lint.yml` searched upward from the source
 
 ln45, ar45, nm45, objdump45, disk45, tune45 and deploy45 have no config files (deploy45: `M65_HOST`,
@@ -411,7 +415,8 @@ totals code bytes by IR operation).
    `__mainargs` gives 0/NULL; when `main` takes parameters cc45 links
    `stdlib_asm/mainargs.s45`, which parses the BASIC line at `$0200`
    (`RUN ["NAME"] : [REM] a, b`; keywords need `:REM`).
-5. `__exit` (from `main`'s return or `exit()`): B = 0, status → `$FD/$FE`
+5. `__exit` (from `main`'s return or `exit()`): crt0's weak `___exit_hook` (status in A:X; empty unless a
+   hardware test run links `src/test/hw/xemu_hw/hw_save.s45`, #782), B = 0, status → `$FD/$FE`
    (`$FFFE` after `abort()`), restore the caller's stack and flags, `rts`.
    A BASIC caller reads `PEEK(253)+256*PEEK(254)`.
 
