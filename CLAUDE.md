@@ -239,7 +239,7 @@ src/test/            test drivers (test_xemu.sh, test_cc_interop.sh, run_gte_all
 doc/bin/             one reference page per tool
 doc/architecture/    reference docs; doc/archive and doc/architecture/bug are history
 doc/examples/        the examples with screenshots (examples/capture_screens.py)
-doc/guide/           the getting-started tutorials (C, basic45, the other tools; run by src/test/test_guides.py)
+doc/guide/           the getting-started tutorials (C, basic45, the other tools, networking; run by src/test/test_guides.py)
 ```
 
 ## Build System
