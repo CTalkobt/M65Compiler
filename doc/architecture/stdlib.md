@@ -1118,7 +1118,7 @@ Test: `test_hw_io_xemu.c`, on a scratch SD card image test_xemu.sh makes (never 
 
 ### rom_ram.h
 
-Unused parts of the ROM area ($20000-$3FFFF of chip RAM) as RAM (#339). In C65 mode the C64 BASIC and KERNAL images there are never used: 16 KB for characters, samples, DMA buffers. The hypervisor write-protects the area (CPU and DMA writes are ignored): its memory trap, `$D641`, lifts the protection (`A = $02`) or sets it again (`A = $00`); `$D67D` bit 2 shows it.
+Unused parts of the ROM area ($20000-$3FFFF of chip RAM) as RAM (#339). In C65 mode the C64 BASIC and KERNAL images there are never used: 16 KB for characters, samples, DMA buffers. The hypervisor write-protects the area (CPU and DMA writes are ignored): its memory trap, `$D641`, lifts the protection (`A = $02`) or sets it again (`A = $00`). `$D67D` bit 2 holds it, but a MEGA65 reads that register as `$00` outside the hypervisor (xemu shows the bit): `romram_enable` checks that a write takes instead (#951).
 
 | Name | Description |
 |------|-------------|

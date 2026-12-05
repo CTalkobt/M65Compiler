@@ -34,9 +34,15 @@ static void frames(unsigned char n) {
 /* the virtual key register's code: row * 8 + column (KEY_ is column * 8 + row) */
 #define VK(k) ((unsigned char)((((k) & 7) << 3) | ((k) >> 3)))
 
-/* press (with an optional held modifier) and release */
+/* press (with an optional held modifier) and release. The modifier goes
+   down a frame before the key: a MEGA65's keyboard scanner, pressed both
+   at once, sometimes sees the key first (an unshifted key); xemu takes
+   both together (#956) */
 static void tap2(unsigned char mod, unsigned char key) {
-    if (mod != 0xFF) REG(0xD616) = VK(mod);
+    if (mod != 0xFF) {
+        REG(0xD616) = VK(mod);
+        frames(1);
+    }
     REG(0xD615) = VK(key);
     frames(3);
     REG(0xD615) = 0x7F;
@@ -59,6 +65,7 @@ static int t_special(void) {
     static const unsigned char keys[] = { KEY_RETURN, KEY_DELETE, KEY_HOME, KEY_DOWN, KEY_RIGHT, KEY_F1, KEY_STOP, KEY_POUND };
     static const unsigned char want[] = { CH_RETURN, CH_DELETE, CH_HOME, CH_CURSOR_DOWN, CH_CURSOR_RIGHT, CH_F1, CH_STOP, 0x5C };
     unsigned char i, ok = 1;
+    input_flush();      /* (each check from an empty queue: one's keys left by a failure not the next's) */
     for (i = 0; i < sizeof keys; i++) {
         tap(keys[i]);
         if (input_key() != want[i]) ok = 0;
@@ -72,7 +79,9 @@ static int t_special(void) {
 }
 
 static int t_waiting(void) {
-    int ok = !input_waiting();
+    int ok;
+    input_flush();
+    ok = !input_waiting();
     tap(KEY_X);
     ok = ok && input_waiting();
     tap(KEY_Y);
