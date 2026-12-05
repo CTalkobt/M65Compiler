@@ -58,7 +58,7 @@ Exported as `memcpy_optimized` (not declared in any header). For `n > 4` with bo
 
 The digits gathered as a whole number (up to 10 significant digits, the rest only moving the exponent), then scaled at the end by powers of ten from a table of 10^0–10^9 (multiplied or divided in steps of up to 10^9), so short decimals are exact (0.25 is 25 / 100).
 
-### Float math — `float_rom_fns.c`, `floatmath.c`, `src/float_rom.s45`
+### Float math — `float_rom_fns.c`, `floatmath.c`, `stdlib_asm/float_rom.s45`
 
 - `sinf`, `cosf`, `tanf`, `atanf`, `logf`, `expf`, `sqrtf`, `fabsf` copy the argument into `__float_a` and call the BASIC 65 ROM routine through `float_rom.s45` (which switches to base page 0 around the ROM call); there are no tables or series in the library.
 - Every ROM routine is entered through `__float_romcall` (`stdlib_asm/float_map.s45`, #614): the library's own map switch (`$4000-$7FFF` to the ROM, the map at `$011C` put back afterwards), about 110 cycles a call against 260 through the KERNAL's JSRFAR.

@@ -32,12 +32,12 @@ cc45.icallinfo = 1
 
 ; KERNAL far-call entry
 JSRFAR      = $FF6E
-BASIC_BANK  = $03      ; BASIC ROM bank (C65 bank 3)
+BASIC_BANK  = $03           ; BASIC ROM bank (C65 bank 3)
 
 ; BASIC 65 jump table addresses
 BJT_AYINT   = $7F00
 BJT_GIVAYF  = $7F03
-BJT_FOUT    = $7F06      ; FAC -> text at $0100 (as STR$/PRINT); returns A/Y = end of text
+BJT_FOUT    = $7F06         ; FAC -> text at $0100 (as STR$/PRINT); returns A/Y = end of text
 BJT_FADDT   = $7F1B
 BJT_FSUBT   = $7F15
 BJT_FMULTT  = $7F21
@@ -89,13 +89,13 @@ ARG_SI = $6F
     .split "__jsrfar_basic"
 .global __jsrfar_basic
 __jsrfar_basic:
-    sta $04             ; PCL
-    stx $03             ; PCH
+    sta $04                 ; PCL
+    stx $03                 ; PCH
     lda #BASIC_BANK
-    sta $02             ; Bank
+    sta $02                 ; Bank
     lda #0
-    sta $09             ; Z = 0 on entry: BASIC 65 routines assume it (e.g. tza)
-    jsr JSRFAR
+    sta $09                 ; Z = 0 on entry: BASIC 65 routines assume it (e.g. tza)
+    jsr JSRFAR              ; NOLINT(mega65-rom-call-bp): the callers switch with __bp_rom
     rts
 
 ; ===========================================================================
@@ -118,8 +118,8 @@ __float_load_fac:
     sta FAC_EX
     iny
     lda ($02),y
-    sta FAC_SI          ; sign = bit 7
-    ora #$80            ; hidden 1 bit
+    sta FAC_SI              ; sign = bit 7
+    ora #$80                ; hidden 1 bit
     sta FAC_M4
     iny
     lda ($02),y
@@ -131,7 +131,7 @@ __float_load_fac:
     lda ($02),y
     sta FAC_M1
     lda #0
-    sta FAC_OV          ; rounding byte
+    sta FAC_OV              ; rounding byte
     rts
 
 ; Load 5-byte float from memory (AX = pointer) into ARG
@@ -176,7 +176,7 @@ __float_store_fac:
     lda FAC_EX
     sta ($02),y
     iny
-    lda FAC_SI          ; sign bit replaces the hidden 1 bit of the MSB
+    lda FAC_SI              ; sign bit replaces the hidden 1 bit of the MSB
     and #$80
     sta $04
     lda FAC_M4
@@ -448,15 +448,15 @@ __float_cmp:
     jsr __float_romcall
     ; FAC = a - b. Check sign.
     lda FAC_EX
-    beq @zero           ; exponent 0 = value is 0 (equal)
+    beq @zero               ; exponent 0 = value is 0 (equal)
     bbs7 FAC_SI, @negative  ; sign is bit 7 (the other bits are mantissa leftovers)
-    lda #$01            ; positive: a > b
+    lda #$01                ; positive: a > b
     jmp __bp_prog
 @negative:
-    lda #$FF            ; negative: a < b
+    lda #$FF                ; negative: a < b
     jmp __bp_prog
 @zero:
-    lda #$00            ; equal
+    lda #$00                ; equal
     jmp __bp_prog
 
 ; ===========================================================================
@@ -466,7 +466,7 @@ __float_cmp:
 ; ===========================================================================
     .split "__float_eq"
 .global __float_eq
-__float_eq:            ; a = b
+__float_eq:                 ; a = b
     jsr __float_cmp
     cmp #1
     lda #0
@@ -477,7 +477,7 @@ __float_eq:            ; a = b
 
     .split "__float_ne"
 .global __float_ne
-__float_ne:            ; a <> b
+__float_ne:                 ; a <> b
     jsr __float_cmp
     cmp #1
     lda #0
@@ -487,7 +487,7 @@ __float_ne:            ; a <> b
 
     .split "__float_lt"
 .global __float_lt
-__float_lt:            ; a < b
+__float_lt:                 ; a < b
     jsr __float_cmp
     asl a
     lda #0
@@ -497,7 +497,7 @@ __float_lt:            ; a < b
 
     .split "__float_ge"
 .global __float_ge
-__float_ge:            ; a >= b
+__float_ge:                 ; a >= b
     jsr __float_cmp
     asl a
     lda #0
@@ -508,7 +508,7 @@ __float_ge:            ; a >= b
 
     .split "__float_gt"
 .global __float_gt
-__float_gt:            ; a > b
+__float_gt:                 ; a > b
     jsr __float_cmp
     dec a
     cmp #1
@@ -520,7 +520,7 @@ __float_gt:            ; a > b
 
     .split "__float_le"
 .global __float_le
-__float_le:            ; a <= b
+__float_le:                 ; a <= b
     jsr __float_cmp
     dec a
     cmp #1
@@ -849,7 +849,7 @@ __float_fout:
     jsr __float_romcall
     ldx #0
 @copy:
-    lda $0100,x
+    lda $0100,x             ; NOLINT(mega65-page1-stack): FOUT's text, not the stack
     sta __float_str,x
     beq @done
     inx

@@ -436,7 +436,7 @@ void show(unsigned char c) {
 `<cbm.h>` wrappers are such calls; the syntax is in
 [cc45.md](../bin/cc45.md#calling-an-address-__jsr-__jsr_raw-__jmp).
 
-The float runtime (`lib/src/float_rom.s45`) brackets its ROM calls the same
+The float runtime (`lib/stdlib_asm/float_rom.s45`) brackets its ROM calls the same
 way, but reaches the BASIC 65 ROM's float routines through the library's own
 map switch, `__float_romcall` (`lib/stdlib_asm/float_map.s45`, #614), not the
 KERNAL's JSRFAR: it maps `$4000-$7FFF` to the ROM for the call and puts the
