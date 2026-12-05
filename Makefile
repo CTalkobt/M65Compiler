@@ -682,7 +682,7 @@ $(LIB_DIR):
 # ============================================================================
 
 .PHONY: libca45 lib45-libraries lib45-sizes lib45-clean show-lib-deps parallel-build
-.PHONY: all clean test man test-regression stdlib bench
+.PHONY: all clean test man test-regression stdlib bench bench-optimizer bench-stdlib
 .PHONY: lib install install_local uninstall
 .PHONY: lint-lib check-deps FORCE
 .PHONY: uninstall_local cppcheck coverage coverage-build coverage-clean
@@ -877,8 +877,13 @@ test-failures: all lib
 test-regression: all lib
 	@bash src/test/test_regression.sh
 
-bench-optimizer: all
+# the optimizer's effect on code size, the results checked in xemu (#982)
+bench-optimizer: all lib
 	@bash src/test/bench_optimizer.sh
+
+# the library's critical-path functions timed in xemu with clock_us() (#982)
+bench-stdlib: all lib
+	@bash src/test/bench_stdlib.sh
 
 # The 6502 C compiler benchmarks (c-bench-64, downloaded into build/bench/)
 # in xemu, beside the other compilers' published results (#129);

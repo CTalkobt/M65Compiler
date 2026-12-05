@@ -1,92 +1,75 @@
 #!/bin/bash
-# bench_optimizer.sh — Compare cc45 optimizer impact on code size and correctness
+# bench_optimizer.sh — the optimizer's effect on code size, and the results
+# checked in xemu (make bench-optimizer)
 #
-# Compiles bench_optimizer.c with and without optimizations, compares binary sizes,
-# and verifies runtime correctness via mmemu-cli.
+# Builds src/test-resources/bench_optimizer.c at -O2 and at -O0: the
+# standalone assembly's instruction lines and the programs' sizes (one-step
+# builds, the library linked). Then runs both in xemu-xmega65 (#982: never
+# mmemu) and checks the 16 result bytes at $C0C0 and the exit status at
+# $FD/$FE, as test_xemu.sh does. Exit status 1 when a build or a check
+# failed; without xemu the runs are skipped.
+cd "$(dirname "$0")/../.." || exit 1
 
-CC="bin/cc45 -O2"
-AS=bin/ca45
-MMEMU=mmemu-cli
+CC=bin/cc45
 SRC=src/test-resources/bench_optimizer.c
 BUILD=build/bench
+XEMU=${XEMU:-xemu-xmega65}
+# LICM 00 02 2B, strength reduction 90 0C 04, type narrowing 0A 15 04,
+# algebraic 2A 00 2A, branch folding 42 43, array loop 26, the marker AA
+EXPECTED="00 02 2b 90 0c 04 0a 15 04 2a 00 2a 42 43 26 aa"
 
 mkdir -p $BUILD
+fail=0
 
 echo "==================================================================="
 echo "  cc45 Optimizer Benchmark"
 echo "==================================================================="
 echo ""
 
-# Compile with optimizations (default)
-echo "Compiling with optimizations..."
-$CC $SRC -o $BUILD/bench_opt.s 2>/dev/null
-$AS $BUILD/bench_opt.s -o $BUILD/bench_opt.prg 2>/dev/null
-OPT_SIZE=$(wc -c < $BUILD/bench_opt.prg)
-
-# Compile without optimizations
-echo "Compiling without optimizations (-O0)..."
-$CC -O0 $SRC -o $BUILD/bench_noopt.s 2>/dev/null
-$AS $BUILD/bench_noopt.s -o $BUILD/bench_noopt.prg 2>/dev/null
-NOOPT_SIZE=$(wc -c < $BUILD/bench_noopt.prg)
-
-# Calculate savings
+for lv in 2 0; do
+    echo "Compiling at -O$lv..."
+    $CC -O$lv -S $SRC -o $BUILD/bench_O$lv.s45 2>/dev/null &&
+        $CC -O$lv $SRC -o $BUILD/bench_O$lv.prg 2>/dev/null || { echo "FAIL: -O$lv does not build"; exit 1; }
+done
+OPT_SIZE=$(wc -c < $BUILD/bench_O2.prg)
+NOOPT_SIZE=$(wc -c < $BUILD/bench_O0.prg)
 SAVED=$((NOOPT_SIZE - OPT_SIZE))
-if [ "$NOOPT_SIZE" -gt 0 ]; then
-    PCT=$((SAVED * 100 / NOOPT_SIZE))
+PCT=$((SAVED * 100 / NOOPT_SIZE))
+
+echo ""
+echo "=== Program Size (the library linked) ==="
+echo "  -O0: $NOOPT_SIZE bytes"
+echo "  -O2: $OPT_SIZE bytes"
+echo "  Savings: $SAVED bytes ($PCT%)"
+echo ""
+echo "=== Assembly Instruction Lines (standalone -S) ==="
+echo "  -O0: $(grep -cE '^\s+[a-z]{3}' $BUILD/bench_O0.s45) lines"
+echo "  -O2: $(grep -cE '^\s+[a-z]{3}' $BUILD/bench_O2.s45) lines"
+echo ""
+
+if command -v $XEMU &>/dev/null; then
+    echo "=== Runtime Verification (xemu) ==="
+    for lv in 2 0; do
+        mem=$BUILD/bench_O$lv.mem
+        rm -f $mem
+        timeout 30 $XEMU -headless -besure -sleepless -prgmode 65 -prgexit \
+            -dumpmem $mem -prg $BUILD/bench_O$lv.prg >/dev/null 2>&1
+        if [ ! -s $mem ]; then
+            echo "  -O$lv: FAIL (no memory dump: xemu did not finish)"; fail=1; continue
+        fi
+        got=$(od -An -tx1 -j $((0xC0C0)) -N 16 $mem | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
+        status=$(od -An -tu2 --endian=little -j $((0xFD)) -N 2 $mem | tr -d ' ')
+        # (a program that never ran also leaves 0 at $FD/$FE: crt0's return
+        # address from main at $BFF0-$BFFF says it did)
+        ran=$(od -An -tx1 -j $((0xBFF0)) -N 16 $mem | tr -d ' 0\n')
+        if [ "$got" = "$EXPECTED" ] && [ "$status" = 0 ] && [ -n "$ran" ]; then
+            echo "  -O$lv: PASS ($got)"
+        else
+            echo "  -O$lv: FAIL (results $got, exit status $status$([ -n "$ran" ] || echo ", never ran"))"; fail=1
+        fi
+    done
 else
-    PCT=0
-fi
-
-echo ""
-echo "=== Code Size Comparison ==="
-echo "  Without optimizations: $NOOPT_SIZE bytes"
-echo "  With optimizations:    $OPT_SIZE bytes"
-echo "  Savings:               $SAVED bytes ($PCT%)"
-echo ""
-
-# Assembly line counts
-OPT_LINES=$(grep -c '^\s*[a-z]' $BUILD/bench_opt.s 2>/dev/null || echo 0)
-NOOPT_LINES=$(grep -c '^\s*[a-z]' $BUILD/bench_noopt.s 2>/dev/null || echo 0)
-echo "=== Assembly Lines ==="
-echo "  Without optimizations: $NOOPT_LINES lines"
-echo "  With optimizations:    $OPT_LINES lines"
-echo ""
-
-# Verify runtime correctness (if mmemu-cli available)
-if command -v $MMEMU &>/dev/null; then
-    echo "=== Runtime Verification (mmemu-cli) ==="
-
-    # Run optimized version
-    OPT_OUTPUT=$(echo -e "load $BUILD/bench_opt.prg\nsetpc \$2000\nstep 10000000\nm \$4000 16\nq" | $MMEMU -m rawMega65 2>/dev/null | grep "4000:")
-
-    # Run unoptimized version
-    NOOPT_OUTPUT=$(echo -e "load $BUILD/bench_noopt.prg\nsetpc \$2000\nstep 10000000\nm \$4000 16\nq" | $MMEMU -m rawMega65 2>/dev/null | grep "4000:")
-
-    echo "  Optimized:   $OPT_OUTPUT"
-    echo "  Unoptimized: $NOOPT_OUTPUT"
-
-    # Expected: 00 02 2B 90 0C 04 0A 15 04 2A 00 2A 42 43 26 AA
-    EXPECTED="4000: 00 02 2B 90 0C 04 0A 15 04 2A 00 2A 42 43 26 AA"
-
-    if echo "$OPT_OUTPUT" | grep -qi "00 02 2B"; then
-        echo "  Optimized:   PASS (correct results)"
-    else
-        echo "  Optimized:   FAIL"
-    fi
-
-    if echo "$NOOPT_OUTPUT" | grep -qi "00 02 2B"; then
-        echo "  Unoptimized: PASS (correct results)"
-    else
-        echo "  Unoptimized: FAIL"
-    fi
-
-    if [ "$OPT_OUTPUT" = "$NOOPT_OUTPUT" ]; then
-        echo "  Match:       PASS (identical output)"
-    else
-        echo "  Match:       Results differ (optimizer changed behavior)"
-    fi
-else
-    echo "(mmemu-cli not found — skipping runtime verification)"
+    echo "($XEMU not found: the runtime verification skipped)"
 fi
 
 echo ""
@@ -100,3 +83,4 @@ echo "  6. LICM (#130) — loop-invariant hoisting"
 echo "  7. COPY Chain Elimination (#136)"
 echo "  8. ADDR_ELEM Fusion (#139)"
 echo ""
+exit $fail

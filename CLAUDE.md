@@ -276,7 +276,9 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools,
   (Linux x86_64 and arm64, macOS arm64) and attaches the archives and `SHA256SUMS` to the tag's release (a draft when
   new); by hand (`workflow_dispatch`) it only builds
 - `make bench` — the 6502 C compiler benchmarks (c-bench-64, downloaded into `build/bench/`) in xemu, beside cc65's, llvm-mos's, Oscar64's… published results (`src/bench/run_bench.py`, `BENCH_ARGS`; `doc/architecture/benchmarks.md`, #129)
-- `bench-optimizer` (a size benchmark) still uses mmemu — **runtime tests are run on xemu-xmega65, never mmemu**.
+- `make bench-optimizer` — code size at `-O2` and `-O0`, both programs' results checked in xemu; `make bench-stdlib` — the
+  library's critical-path functions timed in xemu with `clock_us()` (`bench_stdlib_critical.c`; #982). **Runtime tests are
+  run on xemu-xmega65, never mmemu.**
 
 The tools find headers and libraries relative to their own location, in the
 build tree and in an installed one: headers `-I`, then `CC45_INCLUDE`, then
