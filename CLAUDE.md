@@ -281,8 +281,8 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools;
 - `bench-optimizer` (a size benchmark) still uses mmemu — **runtime tests are run on xemu-xmega65, never mmemu**.
 
 The tools find headers and libraries relative to their own location, in the
-build tree and in an installed one: headers `CC45_INCLUDE`, then
-`bin/../lib/include` or `bin/../include/cc45`; libraries (cc45, ln45 `-l`)
+build tree and in an installed one: headers `-I`, then `CC45_INCLUDE`, then
+`bin/../lib/include` or `bin/../include/cc45` (#977); libraries (cc45, ln45 `-l`)
 `bin/../lib/build` or `bin/../lib/cc45` (ln45 after `CC45_LIB` and `-L`).
 `src/test/test_install.sh` (`make test`) installs into `build/tmp` and builds with it.
 

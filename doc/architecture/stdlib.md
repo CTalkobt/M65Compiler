@@ -29,7 +29,7 @@ Linking is selective: only the archive members that resolve a referenced symbol 
 
 ### Using the library
 
-`cc45` searches `CC45_INCLUDE` (colon-separated) for `<...>` headers, then `<dir of cc45>/../lib/include` (in the build tree that is `lib/include/`; installed, `<dir of cc45>/../include/cc45`), and the `-I` paths. A one-step build links the right archive automatically — `c45.lib` or, with `-fno-zpcall`, `c45_stack.lib` — from `<dir of cc45>/../lib/build/` or `<dir of cc45>/../lib/cc45/`:
+`cc45` searches the `-I` paths for `<...>` headers, then `CC45_INCLUDE` (colon-separated), then `<dir of cc45>/../lib/include` (in the build tree that is `lib/include/`; installed, `<dir of cc45>/../include/cc45`): a program's header of a library header's name stands for it (#977). A one-step build links the right archive automatically — `c45.lib` or, with `-fno-zpcall`, `c45_stack.lib` — from `<dir of cc45>/../lib/build/` or `<dir of cc45>/../lib/cc45/`:
 
 ```bash
 cc45 prog.c -o prog.prg                 # compile, assemble, link with c45.lib

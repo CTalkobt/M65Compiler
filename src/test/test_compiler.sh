@@ -175,6 +175,24 @@ else
     echo "SUCCESS: -I flag (no space)"
 fi
 
+echo "Testing that -I is searched before the library's headers (#977)..."
+# a -I directory's string.h stands for the library's; CC45_INCLUDE after -I;
+# without either, the library's
+rm -rf build/test/inc977 && mkdir -p build/test/inc977/a build/test/inc977/b
+printf '#define WHICH 1\n' > build/test/inc977/a/string.h
+printf '#define WHICH 2\n' > build/test/inc977/b/string.h
+printf '#include <string.h>\n#ifdef WHICH\nint which = WHICH;\n#else\nint which = 0;\n#endif\n' > build/test/inc977/t.c
+w_i=$(./bin/cp45 -Ibuild/test/inc977/a build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+w_env=$(CC45_INCLUDE=build/test/inc977/b ./bin/cp45 build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+w_both=$(CC45_INCLUDE=build/test/inc977/b ./bin/cp45 -Ibuild/test/inc977/a build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+w_none=$(./bin/cp45 build/test/inc977/t.c 2>/dev/null | grep -o 'which = [0-9]')
+if [ "$w_i" = "which = 1" ] && [ "$w_env" = "which = 2" ] && [ "$w_both" = "which = 1" ] && [ "$w_none" = "which = 0" ]; then
+    echo "SUCCESS: -I, then CC45_INCLUDE, then the library's headers"
+else
+    echo "FAIL: include search order (-I: '$w_i', CC45_INCLUDE: '$w_env', both: '$w_both', neither: '$w_none')"
+    failed=$((failed + 1))
+fi
+
 echo "Testing arithmetic on a struct with no operator..."
 printf 'struct S { int a; };\nint f(struct S x, struct S y) { struct S z; z = x / y; return z.a; }\n' > build/test/test_struct_op.c
 out=$($CC -c build/test/test_struct_op.c -o build/test/test_struct_op.o45 2>&1)
