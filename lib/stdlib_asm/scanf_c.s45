@@ -1,0 +1,41 @@
+; scanf_c.s45 — the scanf engine's %c: width characters (1 without one), no
+; terminator
+;
+; ___sc_char: the characters into the next argument (none when suppressed);
+; C set when the input ended first. scanf_core.s45 has a weak one that
+; fails; cc45 links this one (___scan_c_linked) when a format string has
+; %c, or when a format is not a literal.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___sc_char, ___scan_c_linked
+.extern sc_n, ___sc_destarg, ___sc_n_lt_width, ___sc_peek, ___sc_put, ___sc_next, ___sc_ninc
+
+.segment "code"
+___scan_c_linked:
+
+proc ___sc_char
+    .func_flags zp_call
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    jsr ___sc_destarg
+    lda #0
+    sta sc_n
+    sta sc_n+1
+@loop:
+    jsr ___sc_n_lt_width
+    bcs @end
+    jsr ___sc_peek
+    bcs @short
+    jsr ___sc_put
+    jsr ___sc_next
+    jsr ___sc_ninc
+    bra @loop
+@end:
+    clc
+@short:
+    rts
+endproc

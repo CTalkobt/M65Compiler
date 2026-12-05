@@ -1,0 +1,143 @@
+; scanf_set.s45 — the scanf engine's %[set] and %[^set]
+;
+; ___sc_setbuild (sc_fmt after the '['): the set's 256 bits from the format
+; ('^' first: the characters not in it; ']' first: one of them; a-z: a
+; range, not before ']' or the end), the format past the closing ']'.
+; ___sc_inset: A, a character: C set when it ends the field (not in the
+; set, or in it for ^). scanf_core.s45 has weak ones (the conversion
+; fails); cc45 links these (___scan_set_linked) when a format string has
+; %[, or when a format is not a literal.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___sc_setbuild, ___sc_inset, ___scan_set_linked
+.extern sc_t, sc_hi, ___sc_fy, ___sc_finc
+
+.segment "bss"
+sc_set:     .res 32
+sc_setneg:  .res 1
+
+.segment "data"
+sc_bits:    .byte 1, 2, 4, 8, 16, 32, 64, 128
+
+.segment "code"
+___scan_set_linked:
+
+proc ___sc_setbuild
+    .func_flags zp_call
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    ; the set: 256 bits
+    lda #0
+    sta sc_setneg
+    ldx #31
+@clr:
+    sta sc_set,x
+    dex
+    bpl @clr
+    ldy #0
+    jsr ___sc_fy
+    cmp #$5E                ; '^'
+    bne @first
+    inc sc_setneg
+    jsr ___sc_finc
+@first:
+    ldy #0
+    jsr ___sc_fy
+    cmp #$5D                ; ']' first: one of the set
+    bne @members
+    jsr sc_setbit
+    jsr ___sc_finc
+@members:
+    ldy #0
+    jsr ___sc_fy
+    beq @setend
+    cmp #$5D
+    beq @setclose
+    sta sc_t                ; lo
+    sta sc_hi               ; hi
+    ldy #1
+    jsr ___sc_fy
+    cmp #$2D                ; a range lo-hi (not before ']' or the end)
+    bne @range
+    ldy #2
+    jsr ___sc_fy
+    beq @range
+    cmp #$5D
+    beq @range
+    sta sc_hi
+    jsr ___sc_finc
+    jsr ___sc_finc
+@range:
+    lda sc_t
+    cmp sc_hi
+    beq @rlast
+    bcs @rnext              ; lo > hi: nothing
+@rloop:
+    lda sc_t
+    jsr sc_setbit
+    lda sc_t
+    cmp sc_hi
+    beq @rnext
+    inc sc_t
+    bra @rloop
+@rlast:
+    jsr sc_setbit
+@rnext:
+    jsr ___sc_finc
+    bra @members
+@setclose:
+    jsr ___sc_finc
+@setend:
+    rts
+endproc
+
+; A's bit set in the set
+proc sc_setbit
+    .func_flags zp_call
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+
+    pha
+    lsr a
+    lsr a
+    lsr a
+    tax
+    pla
+    and #7
+    tay
+    lda sc_set,x
+    ora sc_bits,y
+    sta sc_set,x
+    rts
+endproc
+
+proc ___sc_inset
+    .func_flags zp_call
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+
+    pha
+    lsr a
+    lsr a
+    lsr a
+    tax
+    pla
+    and #7
+    tay
+    lda sc_set,x
+    and sc_bits,y
+    beq @notin
+    lda #1
+@notin:
+    cmp sc_setneg           ; (the same as ^: the field ends)
+    beq @ends
+    clc
+    rts
+@ends:
+    sec
+    rts
+endproc

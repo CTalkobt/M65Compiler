@@ -286,6 +286,7 @@ private:
     // printf-family calls: the conversion hooks their format strings need
     void noteFormatNeeds(FunctionCall& call);
     void needAllFormats();
+    void needAllScanFormats();
     std::set<std::string> stackCalledFunctions_;  // stack-mode: callees called with the stack convention
     static bool isLibraryZpRoutine(const std::string& fname);
     static std::set<std::string> libraryZpRoutines_;   // (setLibraryZpRoutines)

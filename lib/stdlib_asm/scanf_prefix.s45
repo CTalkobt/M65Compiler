@@ -1,0 +1,70 @@
+; scanf_prefix.s45 — the scanf engine's integer prefixes
+;
+; ___sc_prefix (after the sign, sc_base 0 for %i, 8 %o, 16 %x / %p): for
+; base 16 a '$' (CBM's hex) or "0x" / "0X" skipped; for %i a leading "0x"
+; makes it 16, a leading 0 8, else 10 (scanf_core.s45's digits). A leading
+; 0 counts as a digit (sc_got). scanf_core.s45 has a weak one that skips
+; nothing; cc45 links this one (___scan_prefix_linked) when a format string
+; has %i, %o, %x, %X or %p, or when a format is not a literal.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___sc_prefix, ___scan_prefix_linked
+.extern sc_base, sc_got, ___sc_wz, ___sc_peek, ___sc_next, ___sc_wdec
+
+.segment "code"
+___scan_prefix_linked:
+
+proc ___sc_prefix
+    .func_flags zp_call
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+
+    jsr ___sc_wz
+    beq @done
+    lda sc_base
+    cmp #16
+    bne @zero
+    jsr ___sc_peek
+    cmp #$24                ; '$'
+    bne @zero
+    jsr ___sc_next
+    jmp ___sc_wdec
+@zero:
+    lda sc_base
+    beq @zero2
+    cmp #16
+    bne @done
+@zero2:
+    jsr ___sc_peek
+    cmp #$30                ; '0'
+    bne @done
+    jsr ___sc_next
+    jsr ___sc_wdec
+    lda #1
+    sta sc_got
+    jsr ___sc_wz
+    beq @oct
+    jsr ___sc_peek
+    cmp #$58                ; 'x' in any encoding
+    beq @hex
+    cmp #$78
+    beq @hex
+    cmp #$D8
+    bne @oct
+@hex:
+    jsr ___sc_next
+    jsr ___sc_wdec
+    lda #16
+    sta sc_base
+    rts
+@oct:
+    lda sc_base
+    bne @done
+    lda #8
+    sta sc_base
+@done:
+    rts
+endproc
