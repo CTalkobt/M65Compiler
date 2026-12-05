@@ -1,0 +1,56 @@
+; hw_cycles.s45 — hw_get_cycles() (<hw_peripherals.h>, #983)
+;
+; The MEGA65 has no free-running 32-bit CPU cycle counter: $D7E4-$D7E7 is
+; the math unit's iteration counter (MATH:ITERCNT), which moves only while
+; the math unit works, and $D7F0 counts the 40.5 MHz clock in 8 bits (a
+; wrap every 6.3 us). The counter that does run is BASIC 65's TI: CIA 2's
+; timers A and B as one 32-bit count down, A counting phi2 (about 0.98 MHz
+; on a PAL machine, 2^20 / 1.066890), B counting A's underflows. The ROM
+; starts it at reset (b65.src Clear_TI) and CLR TI / basic45's __bas_ticlr
+; set it back to $FFFFFFFF; hw_get_cycles gives the ticks since then,
+; $FFFFFFFF - the count, as BASIC's Get_TI_CIA does before scaling to
+; seconds. Timers that do not run are started (as Get_TI_CIA does), so a
+; program that takes CIA 2's timers for itself loses them here.
+;
+;   unsigned long hw_get_cycles(void)    the ticks, in A/X/Y/Z
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _hw_get_cycles
+
+CIA2_TALO = $DD04           ; timer A, then B (4 bytes, low first)
+CIA2_CRA  = $DD0E
+CIA2_CRB  = $DD0F
+VIC_PAL   = $D06F           ; bit 7: NTSC
+
+.segment "code"
+
+proc _hw_get_cycles
+    .func_flags zp_call
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ; the timers counting phi2 (A) and A's underflows (B), started (bit 0;
+    ; bit 7: the TOD clock at 50 Hz on a PAL machine, as the ROM sets it)
+    lda VIC_PAL
+    and #$80
+    eor #$80
+    ora #$41
+    sta CIA2_CRA
+    lda #$41
+    sta CIA2_CRB
+    ; not while timer A is about to underflow (its bits 7 and 6 clear): B
+    ; and A's high byte would move on during the read
+@wait:
+    lda CIA2_TALO
+    and #$C0
+    beq @wait
+    lda #$FF                ; $FFFFFFFF - the 4 bytes, read at once
+    tax
+    tay
+    taz
+    sec
+    sbcq CIA2_TALO
+    rts
+endproc

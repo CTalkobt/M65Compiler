@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: `hw_get_cycles()` counts: BASIC 65's TI counter (#983)
+
+- `<hw_peripherals.h>`'s `hw_get_cycles()` read `$D7E4`-`$D7E7`, which is the math unit's iteration counter
+  (`MATH:ITERCNT`), not a cycle counter: it moved only while the math unit worked (on a MEGA65 it could read the
+  same across a 100 ms sleep), and xemu gave `$FFFFFFFF`. The MEGA65 has no 32-bit CPU cycle counter; it now
+  returns the ticks of the counter BASIC 65's `TI` reads, CIA 2's timers A and B chained (phi2, about 0.98 MHz),
+  started by the ROM at reset, read as the ROM does (`stdlib_asm/hw_cycles.s45`; timers that do not run are
+  started). Test: `test_hw_peripherals_xemu.c` [3] (the ticks against the frames across `hw_sleep(100)`, 2000
+  reads that never go back, stopped timers started again).
+
 ### Library: `lib/src/` removed; the float runtime is `stdlib_asm/float_rom.s45` (#981)
 
 - `lib/src/` held 14 files of which the library built one, `float_rom.s45`. It is now
