@@ -6,6 +6,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ### Tests: the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`, #782)
 
+- (crt0's `___exit_hook` lines laid out as af45 wants; the getting-started guide's program is 3 bytes longer with
+  the hook's `jsr`: 2265 bytes.)
+
 - `make test-xemu`'s tests run one at a time on a MEGA65 and checked as xemu's are: the cases from `test_xemu.sh`'s
   new list mode (`XEMU_CASE_LIST`), each test linked with `xemu_hw/hw_save.s45`, crt0's new weak `___exit_hook`
   (called by `__exit` with the status in A:X; empty by default), which sends the results to the PC as one UDP

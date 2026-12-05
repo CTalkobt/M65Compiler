@@ -31,7 +31,7 @@ cc45.icallinfo = 1
 .weak __ovl_exit
 .weak __romram_exit
 .weak __irqhook_exit
-.weak ___exit_hook        ; (a hardware test run's: run_xemu_hw.sh's hw_save.s45, #782)
+.weak ___exit_hook          ; (a hardware test run's: run_xemu_hw.sh's hw_save.s45, #782)
 .weak __ovl_jsave
 .weak __ovl_dma_fix
 .weak __dma_job
