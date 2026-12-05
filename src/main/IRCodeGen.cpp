@@ -9651,6 +9651,25 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // (p[c]: Z starts at the byte offset, foldFarOffset, #348)
             int off = inst.elemOffset;
             auto z = [&](int k) { return "ldz #" + std::to_string(off + k); };
+            if (inst.resultType == ir::Type::F32) {
+                // a float (#988): its 5 bytes to or from the value's place
+                // (emitF32Byte: ldy for a stack frame, Z kept)
+                const ir::Operand& fv = inst.op == ir::Op::FAR_LOAD ? inst.dest : inst.src1;
+                if (!fv.isVreg()) throw std::runtime_error("IRCodeGen: far float access of a non-vreg value");
+                farAddPending_ = nullptr;
+                for (int k = 0; k < 5; k++) {
+                    if (inst.op == ir::Op::FAR_LOAD) {
+                        emit(z(k)); emit("lda [" + bp + "],z");
+                        emitF32Byte("sta", fv.vregId, k);
+                    } else {
+                        emitF32Byte("lda", fv.vregId, k);
+                        emit(z(k)); emit("sta [" + bp + "],z");
+                    }
+                }
+                ms_.invalidateAll();
+                storeCache_.vreg = UINT32_MAX;
+                break;
+            }
             if (inst.op == ir::Op::FAR_LOAD) {
                 if (size == 1) { emit(z(0)); emit("lda [" + bp + "],z"); emit("ldx #0"); }
                 else if (size == 2) {
@@ -9736,6 +9755,19 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 else { loadOperandA(off); emit("tax"); }
             };
             auto at = [](int k) { return "$" + hex8((uint8_t)k) + ",x"; };
+            if (inst.resultType == ir::Type::F32) {
+                // a float (#988): its 5 bytes (emitF32Byte keeps X)
+                const ir::Operand& fv = inst.op == ir::Op::NEAR_LOAD ? inst.dest : inst.src1;
+                if (!fv.isVreg()) throw std::runtime_error("IRCodeGen: near float access of a non-vreg value");
+                loadX();
+                for (int k = 0; k < 5; k++) {
+                    if (inst.op == ir::Op::NEAR_LOAD) { emit("lda " + at(k)); emitF32Byte("sta", fv.vregId, k); }
+                    else { emitF32Byte("lda", fv.vregId, k); emit("sta " + at(k)); }
+                }
+                ms_.invalidateAll();
+                storeCache_.vreg = UINT32_MAX;
+                break;
+            }
             if (inst.op == ir::Op::NEAR_LOAD) {
                 loadX();
                 if (size == 1) { emit("lda " + at(0)); emit("ldx #0"); }
