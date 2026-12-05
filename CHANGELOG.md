@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_hw_raster_xemu.c`'s frame by the video standard, xemu's or a MEGA65's (#955)
+
+- Check [0] wanted the raster's lines 0-311 (xemu's PAL frame). A MEGA65's, measured
+  (`src/test/hw/raster_hw.c`): PAL 0-312, NTSC 6-261 (xemu: 0-262). The check takes the standard's range
+  (`$D06F` bit 7), xemu's or the hardware's; `<hw_raster.h>` gives the measured ranges.
+
 ### Tests: `test_romram_xemu.c` checks the ROM area's protection by its writes (#951)
 
 - On a MEGA65 `$D67D` reads `$00` outside the hypervisor, whatever the protection (xemu shows bit 2), so checks
