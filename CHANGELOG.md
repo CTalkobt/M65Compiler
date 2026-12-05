@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_hw_peripherals_xemu.c` checks against the hardware, on any machine (#954)
+
+- It expected xemu's revision (R3), no SDRAM, its missing cycle counter and attic RAM. Now: the revision `$D629`'s,
+  SDRAM exactly on an R6, the cycle counter moved on across `hw_sleep` (or xemu's `$FFFFFFFF`), `hw_get_sysinfo` as
+  the calls say, 384 KB (+ 8 MB with attic RAM); xemu's own values still when its ID reads "Xemu".
+
 ### Tests: `test_mega65_version_xemu.c` checks against the registers, on any machine (#953)
 
 - It expected xemu's model (R3) and firmware ID ("Xemu"); on a MEGA65 the model and ID are the machine's own. Now the
