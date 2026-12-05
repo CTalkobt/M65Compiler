@@ -10937,7 +10937,10 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // (a byte: A only; sxt.8 sets X, #826)
             if (inst.src1.type == ir::Type::I8) loadOperandA(inst.src1);
             else loadOperand(inst.src1);
-            if (inst.src1.type == ir::Type::I8 && inst.resultType == ir::Type::I16) {
+            // (a pointer is a word too: a 0/1 or a byte widened to one, as by a
+            // ternary whose arms are a comparison and a pointer)
+            if (inst.src1.type == ir::Type::I8 &&
+                (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR)) {
                 emit("sxt.8");
             } else if (inst.src1.type == ir::Type::I8 && inst.resultType == ir::Type::I32) {
                 emit("sxt.8");   // byte -> word, then word -> long

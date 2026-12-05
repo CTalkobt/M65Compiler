@@ -10,6 +10,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **A comparison stored as an 8-bit 0/1 value** no longer sets the high byte (`ldx #0`). The branching form sets it once, after the join, when it's needed (`IRCodeGen.cpp`).
 - **`x < 0` / `x >= 0` on a signed value** whose top byte is in the base page, branched on directly: `bbs7` / `bbr7` on the byte, with no load. A `bbs` / `bbr` test whose true block comes next branches to the false one instead (one instruction, no `bra`).
 - **Fixed: the dead base-page store pass** (`pruneDeadPoolStores`) read the comma in `bbs` / `bbr`'s `$30, label` as indexed addressing and gave up on the whole function. It also counted them as reading 8 bytes. `bbs`, `bbr`, `smb` and `rmb` now read one byte, so functions that test `__zp __bit` variables keep their dead-store removal.
+- **Fixed: `sext` of a byte to a pointer** emitted no extension, leaving a stale X as the high byte (a ternary of a comparison and a pointer used as a condition; #952).
 - **Size:** the C library's code is 514 bytes smaller (153686 → 153172; 39 files smaller, 4 larger by 2-4 bytes).
 
 ### ca45: `bbs` / `bbr` out of range assembled as a long branch, no longer wrapped (#948)
