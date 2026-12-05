@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: a parameter or local named as an earlier global array was indexed with the array's type (#992)
+
+- With `static signed int p[4];` above `void f(unsigned char *p) { p[1] = x; }`, `p[1]` took the global's element
+  type and dimensions: a 16-bit store at `p + 2`. The global's dimensions and pointee type are now looked up only
+  when no local or parameter has the name. Test `test_shadow_array_xemu.c`.
+
 ## [v1.7.0] - 2026-12-05
 
 The release after v1.5.0. It includes the changes of 1.5.1, an internal version that was never released (its

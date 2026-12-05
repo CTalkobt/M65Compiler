@@ -758,7 +758,8 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             return r;
         }
 
-        auto gait = globalArrayDims_.find(ref->name);
+        // (a local or parameter of the name hides the global, #992)
+        auto gait = locals_.count(ref->name) ? globalArrayDims_.end() : globalArrayDims_.find(ref->name);
         if (gait != globalArrayDims_.end() && !gait->second.empty()) {
             std::string tn = globalTypeNames_[ref->name];
             int totalSize = getTypeSize(tn, globalPtrLevel_.count(ref->name) ? globalPtrLevel_[ref->name] : 0);
@@ -896,7 +897,7 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
                 isSigned = localSigned_[ref->name];
                 tn = localPointedToTypeName_[ref->name];
             } else {
-                auto gpit = globalPointedToType_.find(ref->name);
+                auto gpit = locals_.count(ref->name) ? globalPointedToType_.end() : globalPointedToType_.find(ref->name);   // (#992)
                 if (gpit != globalPointedToType_.end()) {
                     baseType = gpit->second;
                     auto gsit = globalSigned_.find(ref->name);
@@ -922,7 +923,7 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             else if (paramArrayDims_.count(ref->name)) dims = paramArrayDims_[ref->name];
             else {
                 auto gait = globalArrayDims_.find(ref->name);
-                if (gait != globalArrayDims_.end()) dims = gait->second;
+                if (gait != globalArrayDims_.end() && !locals_.count(ref->name)) dims = gait->second;   // (#992)
             }
 
             // With pointers involved: the element is the declared type at
@@ -1067,7 +1068,7 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
                     int sz = tn.empty() ? ir::typeSize(pit->second) : getTypeSize(tn, 0);
                     return {pit->second, tn, localSigned_[ref->name], ir::Type::VOID, sz};
                 }
-                auto gpit = globalPointedToType_.find(ref->name);
+                auto gpit = locals_.count(ref->name) ? globalPointedToType_.end() : globalPointedToType_.find(ref->name);   // (#992)
                 if (gpit != globalPointedToType_.end()) {
                     std::string tn = globalTypeNames_.count(ref->name) ? globalTypeNames_[ref->name] : "";
                     auto gsit = globalSigned_.find(ref->name);
@@ -9930,7 +9931,7 @@ void IRBuilder::visit(ArrayAccess& node) {
         if (pit != localPointedToType_.end()) {
             baseType = pit->second;
         } else {
-            auto gpit = globalPointedToType_.find(ref->name);
+            auto gpit = locals_.count(ref->name) ? globalPointedToType_.end() : globalPointedToType_.find(ref->name);
             if (gpit != globalPointedToType_.end()) baseType = gpit->second;
             else {
                 auto tit = localTypes_.find(ref->name);
@@ -9947,7 +9948,7 @@ void IRBuilder::visit(ArrayAccess& node) {
         else if (paramArrayDims_.count(ref->name)) dims = paramArrayDims_[ref->name];  // int a[][M]
         else {
             auto gait = globalArrayDims_.find(ref->name);
-            if (gait != globalArrayDims_.end()) dims = gait->second;
+            if (gait != globalArrayDims_.end() && !locals_.count(ref->name)) dims = gait->second;   // (#992)
         }
 
         // Indexing past the array dimensions goes through pointer elements:
@@ -10121,7 +10122,7 @@ void IRBuilder::visit(ArrayAccess& node) {
         else if (paramArrayDims_.count(ref->name)) dims = paramArrayDims_[ref->name];
         else {
             auto git = globalArrayDims_.find(ref->name);
-            if (git != globalArrayDims_.end()) dims = git->second;
+            if (git != globalArrayDims_.end() && !locals_.count(ref->name)) dims = git->second;   // (#992)
         }
         if (depth < (int)dims.size()) isFinal = false;
     } else if (auto* ma = dynamic_cast<MemberAccess*>(root)) {

@@ -694,6 +694,13 @@ else
     failed=$((failed + 1))
 fi
 
+# Test: a parameter or local named as an earlier global array is indexed
+# with its own type (#992)
+for shmode in "stack|-fno-zpcall" "zp|"; do
+    IFS='|' read -r shname shflags <<< "$shmode"
+    xemu_case "FAIL: test_shadow_array_xemu.c $shname (compilation/linking failed)" "src/test-resources/test_shadow_array_xemu.c" "build/test/test_shadow_array_${shname}_xemu.prg" "$shflags" -- "test_shadow_array_$shname" "build/test/test_shadow_array_${shname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: far pointers (#68): T __far *p reads and writes bank 4 and bank 0
 # through 32-bit indirect addressing; members, arithmetic, initializers,
 # parameters and returns, both conventions
