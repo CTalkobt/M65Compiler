@@ -4,7 +4,8 @@
  *   [0] listen; a SYN: a SYN-ACK (our MSS, its sequence + 1), after ARP
  *   [1] its ACK: accept, with its address and port
  *   [2] data both ways (recv; send: the segment, its sequence, its ACK)
- *   [3] its FIN: recv's 0; closesocket: our FIN; its ACK: the slot back
+ *   [3] its FIN: recv's 0; closesocket: our FIN; its ACK: the slot back;
+ *       a UDP socket binds the listener's port, another TCP socket does not
  *   [4] a segment for no connection: a RST (ACK its sequence + 1)
  *   [5] a RST at the wrong sequence: a challenge ACK, the connection kept;
  *       data far outside the window: an ACK, nothing taken
@@ -80,6 +81,19 @@ int main(void) {
     }
     ok = ok && i == NET_MAX_SOCKETS - 1 && errno == EMFILE;
     while (i) closesocket(s[--i]);
+    {                                   /* TCP's ports and UDP's are apart */
+        struct sockaddr_in b;
+        signed int t;
+        memset(&b, 0, sizeof b);
+        b.sin_family = AF_INET;
+        b.sin_port = htons(2323);
+        t = socket(AF_INET, SOCK_DGRAM, 0);
+        ok = ok && t >= 0 && bind(t, (struct sockaddr *)&b, sizeof b) == 0;
+        closesocket(t);
+        t = socket(AF_INET, SOCK_STREAM, 0);
+        ok = ok && t >= 0 && bind(t, (struct sockaddr *)&b, sizeof b) < 0 && errno == EADDRINUSE;
+        closesocket(t);
+    }
     RESULT(3) = ok ? 4 : 0;
 
     /* [4] */

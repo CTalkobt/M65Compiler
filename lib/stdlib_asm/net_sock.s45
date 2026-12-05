@@ -95,6 +95,7 @@ ___nr_ptr:  .res 2          ;   the bank-0 buffer,
 ___nr_n:    .res 2          ;   the bytes
 __nr_first: .res 2
 __ns_s:     .res 1          ; the socket
+__ns_ptype: .res 1          ; __ns_port_used: only sockets of this type (0: any)
 __ns_buf:   .res 2          ; a call's buffer, length, address
 __ns_len:   .res 2
 __ns_addr:  .res 2
@@ -460,7 +461,7 @@ proc __ns_base
 endproc
 
 ; C set when port $08/$09 (network order) is a socket's (not a listener's
-; connection, not closed)
+; connection, not closed) of type __ns_ptype (0: of any type)
 proc __ns_port_used
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -468,6 +469,12 @@ proc __ns_port_used
 @sock:
     lda ___sk_type,x
     beq @next
+    ldy __ns_ptype
+    beq @any
+    tya
+    cmp ___sk_type,x
+    bne @next
+@any:
     lda ___sk_parent,x
     cmp #$FF
     bne @next
@@ -504,6 +511,8 @@ proc ___net_ephemeral
     lda #>49152
     sta __ns_next+1
 @check:
+    lda #0                  ; (an ephemeral port: free for both types)
+    sta __ns_ptype
     jsr __ns_port_used
     bcs @try
     lda $08
@@ -1052,6 +1061,8 @@ proc _bind
     cmp ___sk_port,x
     beq @same
 @check:
+    ldy ___sk_type,x        ; (TCP's ports and UDP's are apart, as POSIX's)
+    sty __ns_ptype
     jsr __ns_port_used
     bcc @same
     lda #EADDRINUSE
