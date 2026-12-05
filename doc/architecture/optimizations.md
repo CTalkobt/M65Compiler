@@ -33,7 +33,7 @@ with `./bin/cc45` (see [Checking it yourself](#checking-it-yourself)).
 
 | Stage | What it does | Controlled by |
 |---|---|---|
-| AST constant folding (`ConstantFolder`) | Folds constant sub-expressions (`2 * 4` → `8`). Variables are never replaced by their initial values | Always on, at every `-O` level (`constant-folding`) |
+| AST constant folding (`ConstantFolder`) | Folds constant sub-expressions (`2 * 4` → `8`), float ones too (#1002): `+ - * /` and the comparisons of two constants one of which is a float (an integer one converted), a cast of a float constant to a float type or to an integer one (truncated), a negated float constant: `(real)(1.0 / 4096.0)` is one constant, computed as a double, then the 5-byte float (as the ROM computes it at run time the last bit may differ). Variables are never replaced by their initial values | Always on, at every `-O` level (`constant-folding`) |
 | Inlining (`IRBuilder`) | Expands calls to inline candidates at the call site | `-O2`+, `-finline-functions`, `-f[no-]inline-small-functions`, `inline`, attributes, size limit (below) |
 | printf format strings (`IRBuilder::noteFormatNeeds`) | The formatter's integer digit hooks are linked only as the literal formats of `printf`-family calls need them (`%d` → 16-bit, `%ld` → 32-bit, a non-literal format → 32-bit, which serves both), through `.ref` from the calling function; see stdlib.md | Always on |
 | `printf` of plain text (`IRBuilder::simplifyPrintfCall`) | A `printf("text")` statement without `%` becomes `puts("text")` (text ending in `\n`) or `putstr("text")`, so the formatter is not linked | Always on, when `<stdio.h>` declares the replacement and the unit does not define `printf` |
