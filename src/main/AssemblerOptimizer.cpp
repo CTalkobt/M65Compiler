@@ -1155,6 +1155,10 @@ bool AssemblerOptimizer::optimizeInternal(
             for (const auto& u : st) {
                 if (u->deleted) continue;
                 if (u->instr.operand.find(local) != std::string::npos) return true;
+                // (bbs / bbr keep their target apart from the operand: their
+                // label and the RTS were dropped, the branch left aimed past
+                // the proc's end, #972)
+                if (u->instr.bitBranchTarget.find(local) != std::string::npos) return true;
                 for (const auto& a : u->dir.arguments)
                     if (a.find(local) != std::string::npos) return true;
             }

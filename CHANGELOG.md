@@ -12,7 +12,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   failed once any sample had played since power-on. It now masks the bit; `<audio_digi.h>` and stdlib.md describe
   it; `src/test/hw/digi_hw.c` shows the registers raw.
 
+### Fixed: ca45: jump threading dropped a label only a `bbs` / `bbr` named (#972)
+
+- The JmpBra pass's last step drops an RTS after an unconditional jump, with its labels, when nothing names them. It
+  looked for the labels in operands and directive arguments, not in a `bbs` / `bbr`'s target (kept apart, in
+  `bitBranchTarget`): the label and the RTS went, and the `bbs` branched past its function's end, into the next
+  one's data. `test_tgi_bitplane_xemu.c` (stack convention) has such a far `bbs7` since #958, so on a MEGA65 it hung
+  at that branch (in xemu the bytes there happened to do no harm).
+- `test_assembler.sh`: every label a `bbs` / `bbr` in that test names is kept.
+
 ### Tests: the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`, #782)
+
+- (crt0's `___exit_hook` lines laid out as af45 wants; the getting-started guide's program is 3 bytes longer with
+  the hook's `jsr`: 2265 bytes.)
 
 - `make test-xemu`'s tests run one at a time on a MEGA65 and checked as xemu's are: the cases from `test_xemu.sh`'s
   new list mode (`XEMU_CASE_LIST`), each test linked with `xemu_hw/hw_save.s45`, crt0's new weak `___exit_hook`
