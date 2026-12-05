@@ -18,12 +18,6 @@ CRT_OBJECTS = $(patsubst %.s45,$(BUILD)/%.o45,$(CRT_SOURCES))
 CRT_ZP_SOURCES = crt0_zp.s45 crt0_mega65_zp.s45 crt_heap_zp.s45 crt_bssinit_zp.s45 sac_debug.s45
 CRT_ZP_OBJECTS = $(patsubst %.s45,$(BUILD)/%.o45,$(CRT_ZP_SOURCES))
 
-# Float ROM runtime (shared between stack and ZP conventions)
-# Only include float_rom.s45 (direct ZP access — faster).
-# float_rom_indirect.s45 is an alternative that uses MOVFM/MOVMF (not needed).
-FLOAT_ROM_SOURCES = src/float_rom.s45
-FLOAT_ROM_OBJECTS = $(patsubst src/%.s45,$(BUILD)/%.o45,$(FLOAT_ROM_SOURCES))
-
 # Stdlib modules. The C sources (stdlib/) are compiled once per calling
 # convention; the hand-written assembly (stdlib_asm/) uses the ZP convention
 # and is shared by both libraries — stack-convention callers reach it through
@@ -33,7 +27,7 @@ STDLIB_ASM_NAMES = $(basename $(notdir $(STDLIB_ASM_SOURCES)))
 STDLIB_C_SOURCES = $(filter-out $(addprefix stdlib/,$(addsuffix .c,$(STDLIB_ASM_NAMES))),$(sort $(wildcard stdlib/*.c)))
 STDLIB_ASM_OBJECTS = $(patsubst stdlib_asm/%.s45,$(BUILD)/asm_%.o45,$(STDLIB_ASM_SOURCES))
 STDLIB_OBJECTS = $(patsubst stdlib/%.c,$(BUILD)/%.o45,$(STDLIB_C_SOURCES)) \
-                 $(STDLIB_ASM_OBJECTS) $(FLOAT_ROM_OBJECTS)
+                 $(STDLIB_ASM_OBJECTS)
 STDLIB_ZP_OBJECTS = $(patsubst stdlib/%.c,$(BUILD)/zp_%.o45,$(STDLIB_C_SOURCES)) \
                     $(STDLIB_ASM_OBJECTS)
 
@@ -68,9 +62,6 @@ $(BUILD)/%.o45: %.s45 $(ASM_TOOL_DEPS) | $(BUILD)
 	$(CA45) -c -MD $< -o $@
 
 # a section per proc / .split: ln45 drops the routines a program does not reach
-$(BUILD)/%.o45: src/%.s45 $(ASM_TOOL_DEPS) | $(BUILD)
-	$(CA45) -c -MD -ffunction-sections $< -o $@
-
 $(BUILD)/asm_%.o45: stdlib_asm/%.s45 $(ASM_TOOL_DEPS) | $(BUILD)
 	$(CA45) -c -MD -ffunction-sections $< -o $@
 
@@ -84,9 +75,9 @@ $(BUILD)/c45_stack.lib: $(CRT_OBJECTS) $(STDLIB_OBJECTS) | $(BUILD)
 	rm -f $@
 	$(AR45) c $@ $(CRT_OBJECTS) $(STDLIB_OBJECTS)
 
-$(BUILD)/c45.lib: $(CRT_ZP_OBJECTS) $(STDLIB_ZP_OBJECTS) $(FLOAT_ROM_OBJECTS) | $(BUILD)
+$(BUILD)/c45.lib: $(CRT_ZP_OBJECTS) $(STDLIB_ZP_OBJECTS) | $(BUILD)
 	rm -f $@
-	$(AR45) c $@ $(CRT_ZP_OBJECTS) $(STDLIB_ZP_OBJECTS) $(FLOAT_ROM_OBJECTS)
+	$(AR45) c $@ $(CRT_ZP_OBJECTS) $(STDLIB_ZP_OBJECTS)
 
 $(BUILD)/c45_zp.lib: $(BUILD)/c45.lib
 	cp $< $@

@@ -230,8 +230,6 @@ lib/include/         C headers (stdio.h, stdlib.h, stdint.h, intwide.h, mega65.h
 lib/stdlib/*.c       C part of the standard library (built into c45.lib/c45_stack.lib)
 lib/stdlib_asm/*.s45 hand-written asm part of the library (malloc, string…)
 lib/crt0*.s45        startup code (crt0_zp / crt0 = ZP / stack), crt_bssinit.s45 (never linked)
-lib/src/             not built by lib/Makefile (except float_rom.s45); many of
-                     its sources do not compile
 lib/build/           c45.lib (ZP), c45_zp.lib (copy), c45_stack.lib, crt0*.o45
 src/test-resources/  test programs (*_xemu.c runtime tests, gte/ GCC torture tests)
 src/test/            test drivers (test_xemu.sh, test_cc_interop.sh, run_gte_all.sh,

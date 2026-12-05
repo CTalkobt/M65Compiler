@@ -101,7 +101,7 @@ Printed names are those of `ir::opName()`.
 | Moves | `copy` |
 | Control flow | `br`, `br_cond`, `br_indirect` (computed goto), `switch`, `ret` (`RET` and `RET_VOID`, the latter printed `ret void`) |
 | Calls | `call`, `call_void`, `call_indirect` |
-| Float (CBM 40-bit) | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FCMP`, `FNEG`, `FTOI`, `ITOF`, `FCONST` — all printed as `unknown` (missing from `opName`). IRCodeGen lowers the arithmetic and comparisons to runtime calls: `__float_add` … (the BASIC 65 ROM's routines, `lib/src/float_rom.s45`, reached through `__float_romcall`, #614), or `__ffast_add` … (RAM routines, `stdlib_asm/float_fast.s45`) with `-ffast-float=1` / `-Ospeed` (`Module::fastFloat`). basic45 `--compile` (`BasicCompiler.cpp`) builds them too |
+| Float (CBM 40-bit) | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FCMP`, `FNEG`, `FTOI`, `ITOF`, `FCONST` — all printed as `unknown` (missing from `opName`). IRCodeGen lowers the arithmetic and comparisons to runtime calls: `__float_add` … (the BASIC 65 ROM's routines, `lib/stdlib_asm/float_rom.s45`, reached through `__float_romcall`, #614), or `__ffast_add` … (RAM routines, `stdlib_asm/float_fast.s45`) with `-ffast-float=1` / `-Ospeed` (`Module::fastFloat`). basic45 `--compile` (`BasicCompiler.cpp`) builds them too |
 | Special | `asm` (inline asm), `va_start`, `trampoline`, `vec_bin` (GCC vector ops), `cpu_reg_read`/`cpu_reg_write`, `cpu_flag_read`/`cpu_flag_write` (`__cpu`/`__flags`), `get_fp`, `phi`, `nop` |
 
 Defined but never produced by IRBuilder: `switch` (switch statements are lowered

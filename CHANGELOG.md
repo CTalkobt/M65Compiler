@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: `lib/src/` removed; the float runtime is `stdlib_asm/float_rom.s45` (#981)
+
+- `lib/src/` held 14 files of which the library built one, `float_rom.s45`. It is now
+  `lib/stdlib_asm/float_rom.s45` (the same object, laid out as af45 does, lint-clean). The 13 others (the
+  `idiom_*.s45` routines, `float_rom_indirect.s45`, `intwide_rt.s45`, old copies of `dma_controller.c`,
+  `far_malloc.c`, `far_ops.c`, `stdlib_overloads.c`, and `joystick.c`, `test_joystick.c`, `sprites.c`) and
+  `lib/stdlib/malloc_opt_hints.md` are removed, and `test_phase108_validation.s` (a stray compiler output at the top of
+  the tree, calling `__idiom_sum16`) with its source `src/test-resources/test_phase108_validation.c`, which no test ran. `doc/archive/lib-src-removed.md` lists them and how to read them
+  from git history.
+
 ### Fixed: al45: `mega65-flag-stale` on an arithmetic result's flags after a `stq` (#984)
 
 - A branch on the N / Z of an arithmetic result (`sbcq`, `adcq`, `adc`, `sbc`, `and`, the shifts, `inc`, `inq`,
