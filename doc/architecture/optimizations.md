@@ -575,9 +575,9 @@ Each catalog optimization has a level from which it is on
 | `-O4` … `-O9` | 4–9 | `-O3` and loop interchange and loop unrolling. Identical output for all of them (the catalog entries for higher levels are not implemented) |
 | `-Os`, `-Osize` | 2 | `-O2` with `-fmul-call` (multiplications as library calls) and `-fno-rotate-loops` (unless `-frotate-loops`) |
 | `-Ospeed` | 3 | `-O3` and `-ffast-float=1` (float `+ - * /` and comparisons by the RAM routines of `float_fast.s45`, `__ffast_add` …, about twice as fast as the ROM's and about 1 KB; `-ffast-float=0` / `-fno-fast-float` keeps the ROM's, `__float_add` …, which the library calls through its own map switch `__float_romcall`, #614) |
-| `-O` (no digit), any other `-O<text>` | 0 | **Same as `-O0`** (not `-O2`) |
+| `-O` (no digit), any other `-O<text>` | 0 | **Same as `-O0`** (not `-O2`), with a warning (#1004): `unknown optimization level '-Ospace' (using -O0; did you mean -Os?)`; other compilers' spellings get a suggestion (`-Ospace`, `-Osmall`, `-Oz` → `-Os`; `-Ofast` → `-Ospeed`; `-Og` → `-O1`); `-O` alone: `'-O' without a level is -O0 here (gcc and clang take it as -O1)` |
 
-Only the first digit counts (`-O10` is `-O1`). The level is **not** passed on to
+Only the first digit counts (`-O10` is `-O1`, with a warning naming the level used). The level is **not** passed on to
 ca45, and does not turn constant folding, dead static removal,
 devirtualization or SAC on or off.
 

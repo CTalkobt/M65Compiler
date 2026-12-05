@@ -1,3 +1,4 @@
+#include "OptLevelHint.hpp"
 #include <iostream>
 #include "Logger.hpp"
 #include <functional>
@@ -380,6 +381,12 @@ static Options parseArgs(int argc, char* argv[]) {
         } else if (arg == "--speed" || arg == "-Ospeed") {
             opts.speed = true;
             opts.optLevel = 3;
+        } else if (arg.compare(0, 2, "-O") == 0) {
+            // (another -O: ignored, said so, #1004)
+            std::string hint = optLevelSuggestion(arg.substr(2), false);
+            std::cerr << "basic45: warning: unknown optimization level '" << arg << "' ignored ("
+                      << (hint.empty() ? std::string("--compile takes -O0 to -O4, -Ospeed") : "did you mean " + hint + "?")
+                      << ")" << std::endl;
         } else if (arg.rfind("--convert=", 0) == 0 || (arg == "--convert" && i + 1 < argc)) {
             opts.convert = arg == "--convert" ? argv[++i] : arg.substr(10);
             if (opts.convert != "basic7" && opts.convert != "basic35" && opts.convert != "simons" && opts.convert != "tsbneo" && opts.convert != "basic8") {

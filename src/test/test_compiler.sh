@@ -1504,6 +1504,28 @@ else
     failed=$((failed + 1))
 fi
 
+# An unknown -O level: compiled at -O0 with a warning that says so, and the
+# level meant for another compiler's spelling (#1004); the known ones silent
+olvl_ok=1
+printf 'int main(void) { return 0; }\n' > build/test/test_olevel.c
+for c in "-Ospace|using -O0; did you mean -Os?" "-Oz|did you mean -Os?" "-Ofast|did you mean -Ospeed?" \
+         "-Og|did you mean -O1?" "-O|without a level is -O0" "-O2x|(using -O2)" "-Oxyz|the levels: -O0 to -O9"; do
+    ./bin/cc45 "${c%%|*}" -c build/test/test_olevel.c -o build/test/test_olevel.o45 2>&1 | grep -qF "${c##*|}" ||
+        { echo "  no warning for ${c%%|*}"; olvl_ok=0; }
+done
+for o in -O0 -O2 -O9 -Os -Osize -Ospeed; do
+    [ -z "$(./bin/cc45 $o -c build/test/test_olevel.c -o build/test/test_olevel.o45 2>&1)" ] || { echo "  $o warned"; olvl_ok=0; }
+done
+printf '10 PRINT 1\n' > build/test/test_olevel.bas
+./bin/basic45 -Ofast build/test/test_olevel.bas -o build/test/test_olevel.prg 2>&1 | grep -qF "did you mean -Ospeed?" || olvl_ok=0
+if [ $olvl_ok = 1 ]; then
+    echo "SUCCESS: an unknown -O level is warned about (#1004)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: unknown -O level warnings (#1004)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

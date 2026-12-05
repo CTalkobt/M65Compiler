@@ -1,3 +1,4 @@
+#include "OptLevelHint.hpp"
 #include "Lint.hpp"
 #include "CLint.hpp"
 #include "CompilerLog.hpp"
@@ -757,6 +758,9 @@ int main(int argc, char** argv) {
             std::string levelStr = arg.substr(2);
             if (!levelStr.empty() && levelStr[0] >= '0' && levelStr[0] <= '9') {
                 config.optimizationLevel = levelStr[0] - '0';
+                if (levelStr.size() > 1)   // (-O2x, -O10: the first digit, #1004)
+                    std::cerr << programName << ": warning: unknown optimization level '" << arg << "' (using -O"
+                              << levelStr[0] << ")" << std::endl;
             } else if (levelStr == "s" || levelStr == "size") {
                 // -Os: -O2, and code size over speed (multiplies as calls, no
                 // loop rotation unless -frotate-loops)
@@ -768,7 +772,18 @@ int main(int argc, char** argv) {
                 config.optimizationLevel = 3;
                 ospeedFastFloat = true;
             } else {
+                // -O alone, or a level of another compiler's: -O0, said so
+                // (it turned every optimization off silently, #1004)
                 config.optimizationLevel = 0;
+                std::string hint = optLevelSuggestion(levelStr);
+                if (levelStr.empty())
+                    std::cerr << programName << ": warning: '-O' without a level is -O0 here (gcc and clang take it as -O1)"
+                              << std::endl;
+                else
+                    std::cerr << programName << ": warning: unknown optimization level '" << arg << "' (using -O0"
+                              << (hint.empty() ? std::string("; the levels: -O0 to -O9, -Os, -Osize, -Ospeed")
+                                               : "; did you mean " + hint + "?")
+                              << ")" << std::endl;
             }
         } else if (Logger::parseFlag(arg, config.verboseLevel)) {
             // -v ... -vvvv (cumulative), -v0: Logger.hpp
