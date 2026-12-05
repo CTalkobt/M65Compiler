@@ -479,6 +479,9 @@ ir::Type IRBuilder::mapType(const std::string& typeName, int ptrLevel) {
 
     // Check for 4-byte structs/unions
     if (getTypeSize(typeName, 0) == 4) return ir::Type::I32;
+    // a 1-byte struct or union: one byte (a 16-bit access reached the
+    // byte after it, #991)
+    if (TypeSystem::isAggregate(typeName) && getTypeSize(typeName, 0) == 1) return ir::Type::I8;
 
     return ir::Type::I16;
 }
@@ -881,7 +884,10 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
         if (tn.empty()) tn = "int";
         Expression* root = aa->arrayExpr.get();
         int depth = 1;
+        // (stopping at a far object, p[i] of a T * __far *p: what it holds
+        // is indexed as a pointer, #990)
         while (auto* inner = dynamic_cast<ArrayAccess*>(root)) {
+            if (FarElem fe; farUsed_ && farLvalue(inner, fe, nullptr)) break;
             root = inner->arrayExpr.get();
             depth++;
         }
@@ -9918,7 +9924,10 @@ void IRBuilder::visit(ArrayAccess& node) {
     std::vector<ir::Operand> rtDims;  // run-time strides (see below)
     Expression* root = node.arrayExpr.get();
     int depth = 1;
+    // (stopping at a far object, p[i] of a T * __far *p: what it holds
+    // is indexed as a pointer, #990)
     while (auto* inner = dynamic_cast<ArrayAccess*>(root)) {
+        if (FarElem fe; farUsed_ && farLvalue(inner, fe, nullptr)) break;
         root = inner->arrayExpr.get();
         depth++;
     }
