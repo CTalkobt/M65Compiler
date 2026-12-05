@@ -28,6 +28,7 @@
 #include "AsmLint.hpp"
 #include "AsmStyle.hpp"
 #include "Lint.hpp"
+#include "DepFile.hpp"
 
 // Phase 4.1: Load configuration from config file
 static std::vector<std::string> loadConfigFile(const std::string& configPath) {
@@ -209,6 +210,9 @@ static void printHelpPreprocessor() {
     std::cout << "                     Hex values: -DADDR=$2000, binary: -DMASK=%11110000\n\n";
     std::cout << "  -D<name>           Define a symbol with value 1\n";
     std::cout << "                     Example: ca45 -DDEBUG_MODE input.s45\n\n";
+    std::cout << "  -MD                Also write a make dependency file: the output, the source and every file\n";
+    std::cout << "                     it #include's / .include's or .binary's (named as the output, .d;\n";
+    std::cout << "                     -MF <file> another name)\n\n";
     std::cout << "  -I<path>           Add include search path\n";
     std::cout << "                     Searched in order for .include directives\n";
     std::cout << "                     Example: ca45 -Ilib/ -Iinclude/ input.s45\n";
@@ -459,6 +463,8 @@ int main(int argc, char** argv) {
     if (lintMode) asmlint::registerRules(lintEngine);
     std::string input_file;
     std::string output_file;
+    bool depFile = false;            // -MD: a make dependency file
+    std::string depFilePath;         // -MF FILE (else the output's name with .d)
     std::string listing_file;
     bool outputSet = false;
     bool relocMode = false;
@@ -584,6 +590,10 @@ int main(int argc, char** argv) {
             lintExplain = arg.substr(10);
         } else if (arg == "-c") {
             relocMode = true;
+        } else if (arg == "-MD") {
+            depFile = true;
+        } else if (arg == "-MF" && i + 1 < (int)allArgs.size()) {
+            depFilePath = allArgs[++i];
         } else if (arg == "-ffunction-sections") {
             functionSections = true;
         } else if (arg == "-o" && i + 1 < (int)allArgs.size()) {
@@ -829,6 +839,18 @@ int main(int argc, char** argv) {
             LOG_TRACE("ca45", "Token: " << token.typeToString() << " (" << token.value << ") at " << token.line << ":" << token.column);
 
     AssemblerParser parser(tokens, predefinedSymbols); if (functionSections) parser.functionSections = true;
+    // -MD: the output's dependencies (the source, its includes, the binary files)
+    auto writeDeps = [&]() -> bool {
+        if (!depFile) return true;
+        std::vector<std::string> deps{input_file};
+        deps.insert(deps.end(), preprocessor.dependencies.begin(), preprocessor.dependencies.end());
+        deps.insert(deps.end(), parser.binaryFiles.begin(), parser.binaryFiles.end());
+        std::string err;
+        if (depfile::write(depFilePath.empty() ? depfile::defaultPath(output_file) : depFilePath, output_file, deps, err))
+            return true;
+        std::cerr << "ca45: error: " << err << std::endl;
+        return false;
+    };
     parser.cpu6502 = cpu6502;
     parser.setSourceFile(input_file);
     parser.setTokenFiles(tokenFiles);
@@ -928,6 +950,7 @@ int main(int argc, char** argv) {
                 std::ofstream out(output_file, std::ios::binary);
                 out.write(reinterpret_cast<const char*>(o45.data()), o45.size());
                 std::cout << "Object file: " << output_file << " (" << o45.size() << " bytes)" << std::endl;
+                if (!writeDeps()) return 1;
                 if (!listing_file.empty()) {
                     writeListing(listing_file, parser, input_file);
                     std::cout << "Listing generated to " << listing_file << std::endl;
@@ -994,6 +1017,7 @@ int main(int argc, char** argv) {
                 std::ofstream out(output_file, std::ios::binary);
                 out.write(reinterpret_cast<const char*>(binary.data()), binary.size());
                 std::cout << "Assembled to " << output_file << " (" << binary.size() << " bytes)" << std::endl;
+                if (!writeDeps()) return 1;
                 if (!listing_file.empty()) {
                     writeListing(listing_file, parser, input_file);
                     std::cout << "Listing generated to " << listing_file << std::endl;

@@ -49,6 +49,7 @@
 #include "HookIntegration.hpp"
 #include "AdaptiveLearnerIntegration.hpp"
 #include "TemplateOptimizationSystem.hpp"
+#include "DepFile.hpp"
 
 class ASTPrinter : public ASTVisitor {
 public:
@@ -456,6 +457,8 @@ int main(int argc, char** argv) {
     std::string systemInclude;      // the library's headers (cl45: not the project's code)
     std::map<std::string, std::string> symbols;
     bool outputFileSet = false;
+    bool depFile = false;            // -MD: a make dependency file
+    std::string depFilePath;         // -MF FILE (else the output's name with .d)
 
     // Add paths from CC45_INCLUDE environment variable
     if (const char* envInc = std::getenv("CC45_INCLUDE")) {
@@ -544,6 +547,8 @@ int main(int argc, char** argv) {
             std::cout << "                 internals (-vvv), tokens (-vvvv); ca45/ln45 run at the same level; -v0 off" << std::endl;
             std::cout << "  -I<path>       Include path" << std::endl;
             std::cout << "  -D<name>=<val> Define symbol" << std::endl;
+            std::cout << "  -MD            Also write a make dependency file: the output, the source and every file it" << std::endl;
+            std::cout << "                 #include's or #embed's (named as the output, .d; -MF <file> another name)" << std::endl;
             std::cout << "  -V, --version  Print the version" << std::endl;
             if (programName != "cp45") {
                 std::cout << "  -fzpcall       ZP parameter calling convention (default)" << std::endl;
@@ -600,6 +605,10 @@ int main(int argc, char** argv) {
         } else if (arg == "-o" && i + 1 < allArgs.size()) {
             config.outputFile = allArgs[++i];
             outputFileSet = true;
+        } else if (arg == "-MD") {
+            depFile = true;
+        } else if (arg == "-MF" && i + 1 < allArgs.size()) {
+            depFilePath = allArgs[++i];
         } else if (arg == "-fzpcall") {
             config.zpCallMode = true;
         } else if (arg == "-fno-zpcall") {
@@ -896,6 +905,23 @@ int main(int argc, char** argv) {
     if (lintMode) {
         lintEngine.write(std::cout, lintFormat, "cl45");
         return lintEngine.anyError() ? 1 : 0;
+    }
+    if (depFile) {
+        // the target: the output (cp45 to standard output: the source's name with .i)
+        std::string target = result.outputFile.empty() ? config.outputFile : result.outputFile;
+        if (target.empty() || target == "-") {
+            target = config.inputFile;
+            size_t dot = target.rfind('.'), sl = target.find_last_of('/');
+            if (dot != std::string::npos && (sl == std::string::npos || dot > sl)) target = target.substr(0, dot);
+            target += ".i";
+        }
+        std::vector<std::string> deps{config.inputFile};
+        deps.insert(deps.end(), result.dependencies.begin(), result.dependencies.end());
+        std::string err;
+        if (!depfile::write(depFilePath.empty() ? depfile::defaultPath(target) : depFilePath, target, deps, err)) {
+            std::cerr << Logger::tool() << ": error: " << err << std::endl;
+            return 1;
+        }
     }
 
     LOG_INFO(Logger::tool(), "Compilation successful: " << result.outputFile);

@@ -176,6 +176,7 @@ CompilationResult CompilationPipeline::compile() {
             return result;
         }
         std::string preprocessedSource = preprocessStage.getPreprocessedSource();
+        result.dependencies = preprocessStage.getDependencies();
         if (config_.lint) {
             std::vector<clint::Context::Pragma> ps;
             for (const auto& lp : preprocessStage.getLintPragmas()) ps.push_back({lp.file, lp.line, lp.id, lp.restore});

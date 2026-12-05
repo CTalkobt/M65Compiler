@@ -258,10 +258,13 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools;
 - `make check-deps` — what the build and the tests need, what is there, and the install command for this
   distribution (`src/deps/check_deps.sh`; the packages are `src/deps/deps_table.sh`'s, which
   `test_distro_builds.sh` installs and README.md repeats: change them there)
-- `make lib` — build the standard libraries (lib/build/)
+- `make lib` — build the standard libraries (lib/build/), a job per core (`LIB_MAKE`: `-j$(nproc)` unless the outer make
+  has `-j`); an object is rebuilt when a file it read changes (cc45 / ca45 `-MD`, `-include build/*.d`) or when cc45 /
+  ca45 changed what they are (`build/cc45.sum`, `ca45.sum`: hashes, rewritten only when they differ), not for every
+  header
 - `make test` — compiler/assembler unit tests, validation units and examples: the steps of
-  `src/test/test_steps.txt` in parallel (`run_parallel.sh`, `TEST_JOBS`), then the examples
-  (parallel too, `EXAMPLE_JOBS`); about 6 minutes
+  `src/test/test_steps.txt` in parallel (`run_parallel.sh`, `TEST_JOBS`) and at the same time the examples
+  (parallel too, `EXAMPLE_JOBS`; their output after the steps', from `build/test/examples.log`)
 - `make test-xemu` — the runtime tests in xemu (`test_xemu.sh`, parallel runs: `XEMU_JOBS`)
 - `make test-validation` — `bin/test_validation`, the C++ validation tests in one program (#96): a
   category per `src/test/test_validation_<x>.cpp` (and `test_segment_emission`, `test_move_fill`; `alloc`: the allocators on their own, #248),
