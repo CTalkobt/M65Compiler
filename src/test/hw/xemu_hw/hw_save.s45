@@ -1,16 +1,23 @@
 ; hw_save.s45 — linked into a runtime test when run_xemu_hw.sh runs it on a
 ; MEGA65 (#782): crt0's ___exit_hook (weak, empty in crt0), called by __exit
-; with the exit status in A:X, saves what test_xemu.sh reads from xemu's
-; memory dump before etherload's receiver (ETHLOAD.M65, in the RAM under
-; $C000) overwrites part of it. Assembled for each test with
-;     -DADDR=<the results' address> -DLEN=<their bytes, 1-256>
-; Saved at $1C7E (BASIC 65's program area, $1600-$1FFF, which etherload
-; leaves alone; fetch_hw.prg sends it to the PC and clears the mark):
-;     $1C7E-$1C7F  "SV": saved (a test that never gets to __exit has none)
-;     $1C80-$1C81  the exit status (A:X)
-;     $1C82-$1C91  $BFF0-$BFFF: crt0's return address from main
-;     $1C92-...    ADDR, LEN bytes: the results (by DMA, from the RAM: the
-;                  ROM over $C000-$CFFF does not matter)
+; with the exit status in A:X, sends the PC what test_xemu.sh reads from
+; xemu's memory dump, as one UDP datagram, the moment the test has ended (the
+; PC waits for it, up to a minute, then runs the next test). Assembled for
+; each test with
+;     -DADDR=<the results' address> -DLEN=<their bytes, 1-256> -DSEQ=<the test's number>
+; and with -I the directory of run_xemu_hw.sh's hdr.inc: the frame's Ethernet,
+; IP and UDP headers (the PC's MAC, our address and the PC's, port 4591 to
+; 4590, the lengths, the IP header's checksum; the UDP checksum 0), all
+; known before the test runs but for our MAC, copied from $D6E9-$D6EE.
+; The datagram (__hs_pl):
+;     +0  SEQ (2)    +2  "SV"    +4  the exit status (A:X)
+;     +6  $BFF0-$BFFF (16): crt0's return address from main
+;     +22 ADDR, LEN bytes: the results (by DMA, from the RAM: the ROM over
+;         $C000-$CFFF does not matter)
+; The frame goes as the library's driver sends one (hw_eth_send_packet):
+; the controller running ($D6E0 = $03), the transmitter idle (bit 7), the
+; frame by DMA to the window at $FFDE800, its length to $D6E2/$D6E3, $01 to
+; $D6E4; twice (one may be lost). About 200 bytes.
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
@@ -18,49 +25,93 @@ cc45.icallinfo = 1
 
 .global ___exit_hook
 
-BUF = $1C80
+PL_LEN = 22 + LEN
+FRAME_LEN0 = 42 + PL_LEN
+FRAME_LEN = FRAME_LEN0 + (FRAME_LEN0 & 1)   ; (even: the controller's length)
 
 .segment "code"
 
 proc ___exit_hook
     .reg_clobbers Y
     .flag_clobbers C, N, Z, V
-    sta BUF                 ; the status
-    stx BUF+1
+    sta __hs_pl+4           ; the status
+    stx __hs_pl+5
     pha
     phx
     phz
     ldx #15                 ; $BFF0-$BFFF
 @stack:
     lda $BFF0,x
-    sta BUF+2,x
+    sta __hs_pl+6,x
     dex
     bpl @stack
+    ldx #5                  ; our MAC
+@mac:
+    lda $D6E9,x
+    sta __hs_frame+6,x
+    dex
+    bpl @mac
     php
     sei
-    lda #0                  ; the results: a DMA job in bank 0
+    lda #0                  ; the DMA jobs: bank 0, megabyte 0
     sta $D702
     sta $D704
-    lda #>__hs_job
+    lda #>__hs_job_results  ; the results into the datagram
     sta $D701
-    lda #<__hs_job
+    lda #<__hs_job_results
     sta $D705
+    lda #$03                ; the controller running
+    sta $D6E0
+    ldz #2                  ; (twice)
+@send:
+    ldx #0                  ; the transmitter idle (a while at most)
+    ldy #0
+@idle:
+    bit $D6E0
+    bmi @ready
+    dey
+    bne @idle
+    dex
+    bne @idle
+@ready:
+    lda #>__hs_job_tx       ; the frame to the transmit buffer
+    sta $D701
+    lda #<__hs_job_tx
+    sta $D705
+    lda #<FRAME_LEN
+    sta $D6E2
+    lda #>FRAME_LEN
+    sta $D6E3
+    lda #$01
+    sta $D6E4
+    dez
+    bne @send
     plp
-    lda #$53                ; "SV"
-    sta BUF-2
-    lda #$56
-    sta BUF-1
     plz
     plx
     pla
     rts
 endproc
 
-; an F018B job (as ovl.s45's): megabytes 0, copy, length, source, destination
-__hs_job:
+; F018B jobs (as ovl.s45's): the source's and destination's megabytes, copy,
+; length, source, destination
+__hs_job_results:
     .byte $0B, $80, 0, $81, 0, $00
     .byte 0
     .byte <LEN, >LEN
     .byte <ADDR, >ADDR, 0
-    .byte <(BUF+18), >(BUF+18), 0
+    .byte <(__hs_pl+22), >(__hs_pl+22), 0
     .byte 0, 0, 0
+__hs_job_tx:
+    .byte $0B, $80, 0, $81, $FF, $00
+    .byte 0
+    .byte <FRAME_LEN, >FRAME_LEN
+    .byte <__hs_frame, >__hs_frame, 0
+    .byte $00, $E8, $0D     ; $FFDE800: the frame window
+    .byte 0, 0, 0
+
+__hs_frame:
+#include "hdr.inc"
+__hs_pl:
+    .byte <SEQ, >SEQ, $53, $56, 0, 0
+    .res 16 + LEN + 1
