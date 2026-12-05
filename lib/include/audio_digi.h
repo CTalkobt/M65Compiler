@@ -11,6 +11,13 @@
  *   while (digi_playing(0)) ;
  *
  * Samples are 8-bit unsigned unless the flags say otherwise.
+ *
+ * A channel's control register's bit 2 ($D720 + 16 * ch) is a read-only
+ * status flag the MEGA65 Book does not document (mega65-core gs4510.vhdl's
+ * audio_dma_sample_valid): 1 once the channel's DMA has fetched a sample,
+ * kept through stop, re-enable and reset (0 only from power-on; xemu: 0).
+ * digi_playing looks at bits 7 (enabled) and 3 (stopped) only; a program
+ * reading the register must mask bit 2 out (#971).
  */
 #pragma once
 

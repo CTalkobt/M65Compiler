@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_audio_xemu.c` masks the audio DMA's read-only `sample_valid` bit (#971)
+
+- Bit 2 of a channel's control register (`$D720` + 16 × ch) is `audio_dma_sample_valid` (mega65-core
+  `gs4510.vhdl`): set once the channel's DMA has fetched a sample, kept through stop, re-enable and reset, 0 only
+  from power-on; not in the MEGA65 Book's table; 0 in xemu. Check [6] compared the whole register, so on a MEGA65 it
+  failed once any sample had played since power-on. It now masks the bit; `<audio_digi.h>` and stdlib.md describe
+  it; `src/test/hw/digi_hw.c` shows the registers raw.
+
 ### Fixed: ca45: jump threading dropped a label only a `bbs` / `bbr` named (#972)
 
 - The JmpBra pass's last step drops an RTS after an unconditional jump, with its labels, when nothing names them. It

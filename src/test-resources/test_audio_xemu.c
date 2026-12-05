@@ -139,6 +139,11 @@ static int t_volume(void) {
 
 static unsigned char samples[256];
 
+/* a channel's control register without bit 2: the read-only sample_valid
+   flag (mega65-core gs4510.vhdl's audio_dma_sample_valid; not in the Book),
+   1 on a MEGA65 once any sample was fetched since power-on, 0 in xemu (#971) */
+#define CTL(a) (REG(a) & (unsigned char)~0x04)
+
 static int t_digi(void) {
     int ok;
     unsigned int i;
@@ -147,7 +152,7 @@ static int t_digi(void) {
     ok = REG(0xD711) == 0x80 && digi_rate_to_reg(8000) == 3314 && digi_rate_to_reg(44100) == 18268 &&
          !digi_playing(0);
     digi_play(1, samples, 200, 8000, 200, DIGI_LOOP);
-    ok = ok && REG(0xD730) == (0x80 | 0x40 | 0x20 | 2) && digi_playing(1) &&
+    ok = ok && CTL(0xD730) == (0x80 | 0x40 | 0x20 | 2) && digi_playing(1) &&
          REG(0xD731) == (unsigned char)(unsigned int)samples && REG(0xD733) == 0 &&
          REG(0xD734) == (3314 & 0xFF) && REG(0xD735) == (3314 >> 8) && REG(0xD736) == 0 &&
          REG(0xD737) == (unsigned char)((unsigned int)samples + 200) &&
@@ -158,7 +163,7 @@ static int t_digi(void) {
          REG(0xD735) == (6628 >> 8);
     ok = ok && (digi_position(1) & 0xFF0000UL) == 0;
     digi_play_far(2, 0x40000UL, 100, 11025, 255, DIGI_SIGNED | DIGI_16BIT);
-    ok = ok && REG(0xD740) == (0x80 | 3) && REG(0xD743) == 4 && REG(0xD747) == 100 && REG(0xD748) == 0;
+    ok = ok && CTL(0xD740) == (0x80 | 3) && REG(0xD743) == 4 && REG(0xD747) == 100 && REG(0xD748) == 0;
     digi_stop(1);
     ok = ok && !digi_playing(1) && digi_playing(2);
     digi_done();
