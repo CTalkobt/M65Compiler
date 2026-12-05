@@ -268,6 +268,7 @@ CompilationResult CompilationPipeline::compile() {
         codegenStage.setStackTop(config_.stackTop);
         codegenStage.setUnpackSites(unpackSites);
         codegenStage.setFunctionSections(config_.functionSections);
+        codegenStage.setDiv1Fix(config_.div1Fix);
         codegenStage.setBssFill(config_.bssFill);
         codegenStage.setFastFloat(config_.fastFloat == 1);
         codegenStage.setStackSize(config_.stackSize);

@@ -67,6 +67,7 @@ public:
     // the pack45 streams the file unpacks (#666): put in the IR module
     void setUnpackSites(std::vector<unpackfmt::Site> s) { unpackSites_ = std::move(s); }
     void setFunctionSections(bool on) { functionSections_ = on; }
+    void setDiv1Fix(bool on) { div1Fix_ = on; }
     bool errorsPrinted() const { return errorsPrinted_; }
     void setBssFill(int v) { bssFill_ = v; }
     void setFastFloat(bool on) { fastFloat_ = on; }   // -ffast-float: Module::fastFloat
@@ -101,6 +102,7 @@ private:
     int stackTop_ = -1;
     std::vector<unpackfmt::Site> unpackSites_;
     bool functionSections_ = false;
+    bool div1Fix_ = false;
     bool errorsPrinted_ = false;
     int bssFill_ = -1;
     bool fastFloat_ = false;

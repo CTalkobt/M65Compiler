@@ -70,6 +70,7 @@ public:
 
     // Phase 91.3: Set functions to skip during code generation (dead code elimination)
     void setFunctionSections(bool on) { functionSections_ = on; }
+    void setDiv1Fix(bool on) { div1Fix_ = on; }   // -fdiv1-fix (#795)
     // floats through pointers by __f32ldp / __f32stp calls (-ffloat-copy-call, objects only)
     void setF32PtrCall(bool on) { f32PtrCall_ = on; }
     // the float copy loops between places outside the base page as calls of
@@ -244,6 +245,7 @@ private:
     // -ffunction-sections: each variable, string and SAC block is a .split
     // section too (ca45 makes each function one), so ln45 can drop them
     bool functionSections_ = false;
+    bool div1Fix_ = false;
     std::string textSeg_ = "code";     // the text segment of the function being emitted ("far": __far)
     void emitSplit(const std::string& name) {
         if (functionSections_ && relocMode_) emit(".split \"" + name + "\"");

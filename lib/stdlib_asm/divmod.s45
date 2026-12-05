@@ -67,6 +67,10 @@ __modu16:
     mod.16 .AX, __zp_scratch2
     rts
 
+; The 32-bit routines leave out the check for a divisor of 1 (#795: the
+; MEGA65's divider is one low then for a dividend over $88000000, a known
+; issue of the core, mega65-core #987); div32_fix.s45's __divs32_fix ... have
+; it, and cc45 -fdiv1-fix calls them
     .split "__divs32"
 .global __divs32
 __divs32:
