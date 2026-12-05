@@ -12,6 +12,16 @@ STDLIB_STACK="lib/build/c45_stack.lib" # -fno-zpcall
 XEMU="xemu-xmega65"
 mkdir -p build/test
 
+# XEMU_CASE_LIST=FILE (src/test/hw/run_xemu_hw.sh, #782): the cases listed,
+# not run: each xemu_case's arguments (X), compile_link_test's (C; it still
+# builds) and run_xemu_test's (R), one per line, fields split by \x1f; xemu
+# itself not run (the special-purpose sections' checks then fail: ignored)
+case_list() { local t="$1"; shift; { printf '%s' "$t"; printf '\x1f%s' "$@"; printf '\n'; } >> "$XEMU_CASE_LIST"; }
+if [ -n "${XEMU_CASE_LIST:-}" ]; then
+    : > "$XEMU_CASE_LIST"
+    XEMU=true
+fi
+
 # ── xemu-xmega65 availability check ──────────────────────────────────────
 if ! command -v "$XEMU" &>/dev/null; then
     echo ""
@@ -155,6 +165,7 @@ xemu_pool() {
 }
 
 run_xemu_test() {
+    if [ -n "${XEMU_CASE_LIST:-}" ]; then case_list R "$@"; return 0; fi
     local name="$1"
     local prg_file="$2"
     local mem_addr="$3"
@@ -206,6 +217,7 @@ run_xemu_test() {
 # block: compile_link_test, then run_xemu_test, else a FAIL line)
 # Usage: xemu_case "fail message" <compile_link_test args...> -- <run_xemu_test args...>
 xemu_case() {
+    if [ -n "${XEMU_CASE_LIST:-}" ]; then case_list X "$@"; return 0; fi
     local failmsg="$1"; shift
     local cargs=() rargs=()
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do cargs+=("$1"); shift; done
@@ -244,6 +256,7 @@ xemu_case() {
 
 # Helper: compile and link test
 compile_link_test() {
+    [ -n "${XEMU_CASE_LIST:-}" ] && case_list C "$@"
     local src="$1"
     local prg_out="$2"
     local flags="${3:-}"
@@ -278,7 +291,7 @@ compile_link_test() {
 # dbg45's tests (see "Test: dbg45" below), in the background from the start
 DBG_DIR=build/test/dbg45_bg
 rm -rf "$DBG_DIR"; mkdir -p "$DBG_DIR"
-(
+[ -n "${XEMU_CASE_LIST:-}" ] || (
     xemu_pref "$DBG_DIR/pref"
     export XEMU_PREF_DIR="$PWD/$DBG_DIR/pref"
     for dbmode in "zp|" "stack|-fno-zpcall"; do

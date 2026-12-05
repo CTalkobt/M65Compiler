@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: the runtime tests on a real MEGA65 (`src/test/hw/run_xemu_hw.sh`, #782)
+
+- `make test-xemu`'s tests run one at a time on a MEGA65 and checked as xemu's are: the cases from `test_xemu.sh`'s
+  new list mode (`XEMU_CASE_LIST`), each test linked with `xemu_hw/hw_save.s45`, crt0's new weak `___exit_hook`
+  (called by `__exit` with the status in A:X; empty by default), which sends the results to the PC as one UDP
+  datagram; `etherload -5 -r` to run each; 60 s for an answer. `src/test/hw/README.md` describes it.
+- `run_hw.sh` and `run_xemu_hw.sh` give etherload 30 s (`ETHERLOAD_TIMEOUT`); `run_hw.sh` waits `HW_TIMEOUT` (60 s).
+- The first full run found #949-#957 and #960, all fixed.
+
 ### Fixed: cc45: a cast of an integer to a wide integer type read memory at the integer's value (#960)
 
 - `(__int128)0`, `(long long)k` and the like (an explicit cast to an `<intwide.h>` type) took the integer as the

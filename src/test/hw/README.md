@@ -39,6 +39,32 @@ is not a failure.
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |
+| `romram_hw.c` | `<rom_ram.h>`'s protection (#951): whether DMA and CPU writes to `$2A000` take, at start, after `romram_enable`, after `romram_protect`, and what `$D67D` reads (`$00` in every state outside the hypervisor). |
+| `raster_hw.c` | The raster (#955): `hw_raster_get_line`'s range in PAL and NTSC (a MEGA65: 0-312 and 6-261; xemu 0-311 and 0-262), `wait_line`, `in_vblank`, `get_x`. |
+| `input_hw.c` | Keys pressed through the virtual key registers from the program's start (#956): each key `input_key` gives and its frame; a modifier written with its key is sometimes scanned after it. |
+| `basic_ti_hw.c` | basic45's TI conversion against BASIC 65's FDIV in both standards (#957): the results 1-2 units apart (the hardware divider rounds differently from xemu). |
+| `wide64_hw.c` | `test_wide_shiftdiv_xemu.c` run as it is, its result bytes sent to the PC (#960); the pattern for running any `*_xemu.c` test by hand: its results read by DMA, under the ROM at `$C000`. |
+
+## The runtime tests on a MEGA65 (`run_xemu_hw.sh`, #782)
+
+`src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs `make test-xemu`'s tests on the MEGA65, one at a time, checked as
+xemu's are:
+- The list comes from `test_xemu.sh` itself (`XEMU_CASE_LIST`: each case as the script expands it, the loops'
+  variants too, nothing run; about 2 minutes); `HW_REUSE_LIST=1` takes the last one.
+- Each test is built as `test_xemu.sh` builds it, plus `xemu_hw/hw_save.s45`: crt0's weak `___exit_hook`, which at
+  the test's exit sends the PC its exit status, `$BFF0`-`$BFFF` and its results as one UDP datagram (port 4590),
+  straight through the Ethernet controller (`xemu_hw/hdr.py` makes its headers; `xemu_hw/recv.py` receives it).
+- `etherload -5 -r` resets the MEGA65 and runs the test (up to 3 tries of `ETHERLOAD_TIMEOUT`, 30 s); the next test
+  starts as soon as the datagram comes, or after `HW_TIMEOUT` (60 s) from the load: "timed out".
+- A case that gives xemu a disk or typed keys is skipped (SKIP), as is one whose program `test_xemu.sh` builds
+  its own way. Results: `build/hw/xemu_hw/results.txt`; exit status 1 when one failed.
+- Environment: `PC_IP`, `PC_MAC` (else the route out's), `HW_SRC_IP` (the datagram's source, `<PC net>.253`).
+
+What a MEGA65 does differently from xemu, found by the first full run (2026-12-04; 924 passed, 21 failed, 317
+skipped; all since fixed): RAM is not zero at boot (#950); PHP pushes bit 5 as 1 (#949); `$D67D` reads `$00`
+(#951); the version and peripheral registers are the machine's (#953, #954); the raster's frame (#955); a modifier
+key and its key pressed together (#956); the hardware divider's rounding (#957); and the bytes at `$0000`, which
+`(__int128)0` read (a cc45 bug, #960).
 
 **Examples that need the hardware** (a network, a server, a joystick…) are not run by `make test`: building them
 there is enough, so that they keep compiling and fitting bank 0; they need not have an automatic test. Where one can
