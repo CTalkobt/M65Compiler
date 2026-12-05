@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Changed: an unknown `-O` level is warned about (#1004)
+
+- cc45 (and cl45) compiled at `-O0` without a word for an `-O` it did not know: `-Ospace` (meant as `-Os`) made a
+  program 31% larger. It still means `-O0`, now with a warning naming the level used and, for another compiler's
+  spelling, the one meant: `cc45: warning: unknown optimization level '-Ospace' (using -O0; did you mean -Os?)`
+  (`-Ospace`, `-Osmall`, `-Oz` → `-Os`; `-Ofast` → `-Ospeed`; `-Og` → `-O1`). `-O` alone (`-O0` here, `-O1` in gcc
+  and clang) and extra characters after the digit (`-O2x`, `-O10`) are warned about too. basic45 ignored any other
+  `-O` silently: now with a warning. Test: `test_compiler.sh`.
+
 ### Tests: `make bench-optimizer` checks its results in xemu; `make bench-stdlib` (#982)
 
 - `make bench-optimizer` checked `bench_optimizer.c`'s results with mmemu (skipped without it), the last use of
