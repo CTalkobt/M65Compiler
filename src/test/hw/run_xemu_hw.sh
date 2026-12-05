@@ -4,9 +4,11 @@
 #
 #   src/test/hw/run_xemu_hw.sh [NAME_REGEX]
 #
-# The tests: test_xemu.sh's self-contained xemu_case lines (those without
-# shell variables), whose names match NAME_REGEX (all without one). Each is
-# compiled and linked as test_xemu.sh does it, with one object more:
+# The tests: test_xemu.sh's, from its list mode (XEMU_CASE_LIST: every
+# xemu_case as the script expands it, loops included, and each run_xemu_test
+# whose program compile_link_test built), whose names match NAME_REGEX (all
+# without one); a run_xemu_test of a program the script builds its own way is
+# skipped (SKIP). Each is compiled and linked as test_xemu.sh does it, with one object more:
 # src/test/hw/xemu_hw/hw_save.s45 (assembled with the test's results
 # address and length, its number and hdr.py's headers), crt0's ___exit_hook,
 # which at the test's exit sends the PC the exit status, $BFF0-$BFFF and the
@@ -88,9 +90,15 @@ xemu_case() {
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do cargs+=("$1"); shift; done
     shift
     rargs=("$@")
-    local name="${rargs[0]}" addr="${rargs[2]}" n="${rargs[3]}" expected="${rargs[4]}"
+    hw_run "${rargs[0]}" "${rargs[2]}" "${rargs[3]}" "${rargs[4]}" "${rargs[*]:5}" \
+           "${cargs[0]}" "${cargs[2]:-}" "${cargs[3]:-}"
+}
+
+# one test on the MEGA65: hw_run name addr bytes expected "xemu args" src flags extra
+hw_run() {
+    local name="$1" addr="$2" n="$3" expected="$4" xargs="$5" src="$6" flags="$7" extra="$8"
     [[ "$name" =~ $FILTER ]] || return 0
-    if [ ${#rargs[@]} -gt 5 ]; then report SKIP "$name" "xemu arguments: ${rargs[*]:5}"; return 0; fi
+    if [ -n "$xargs" ]; then report SKIP "$name" "xemu arguments: $xargs"; return 0; fi
     if [ "$n" -gt 256 ]; then report SKIP "$name" "$n bytes"; return 0; fi
     local d="$OUT/$name"
     mkdir -p "$d"
@@ -99,7 +107,7 @@ xemu_case() {
         { report FAIL "$name" "hdr.py failed"; return 0; }
     $AS -c -I"$d" "-DADDR=\$$addr" "-DLEN=$n" "-DSEQ=$seq" "$HWDIR/hw_save.s45" -o "$d/hw_save.o45" > "$d/hw_save.log" 2>&1 ||
         { report FAIL "$name" "hw_save.s45 did not assemble"; return 0; }
-    hw_build "${cargs[0]}" "$d/prog.prg" "${cargs[2]:-}" "${cargs[3]:-}" "$d/hw_save.o45" ||
+    hw_build "$src" "$d/prog.prg" "$flags" "$extra" "$d/hw_save.o45" ||
         { report FAIL "$name" "compilation/linking failed"; return 0; }
     local t0=$SECONDS try rp
     rm -f "$d/saved.bin"
@@ -149,7 +157,29 @@ EOF
     report "${verdict%% *}" "$name" "$( [ "${verdict#* }" != "$verdict" ] && echo "${verdict#* }")$( [ "${verdict%% *}" = PASS ] && echo "$((SECONDS - t0)) s")"
 }
 
-mapfile -t cases < <(grep -E '^xemu_case "' src/test/test_xemu.sh | grep -v '\$')
-for line in "${cases[@]}"; do eval "$line"; done
+# The cases: test_xemu.sh in its list mode (XEMU_CASE_LIST: each xemu_case's,
+# compile_link_test's and run_xemu_test's arguments, expanded, none run; it
+# builds what the cases need, about 2 minutes). HW_REUSE_LIST=1: the last list.
+LIST="$OUT/cases.lst"
+if [ "${HW_REUSE_LIST:-0}" != 1 ] || [ ! -s "$LIST" ]; then
+    echo "Listing test_xemu.sh's cases..."
+    XEMU_CASE_LIST="$PWD/$LIST" bash src/test/test_xemu.sh > "$OUT/list.log" 2>&1
+fi
+declare -A csrc cflags cextra    # a program's compile_link_test arguments, by its path
+mapfile -t lines < "$LIST"
+for line in "${lines[@]}"; do
+    IFS=$'\x1f' read -r -a f <<< "$line"
+    case "${f[0]}" in
+        X) xemu_case "${f[@]:1}" ;;
+        C) csrc["${f[2]}"]="${f[1]}"; cflags["${f[2]}"]="${f[3]:-}"; cextra["${f[2]}"]="${f[4]:-}" ;;
+        R) # run_xemu_test name prg addr bytes expected [xemu args]: its program's build, if listed
+            if [ -n "${csrc[${f[2]}]:-}" ]; then
+                hw_run "${f[1]}" "${f[3]}" "${f[4]}" "${f[5]}" "${f[*]:6}" \
+                       "${csrc[${f[2]}]}" "${cflags[${f[2]}]}" "${cextra[${f[2]}]}"
+            elif [[ "${f[1]}" =~ $FILTER ]]; then
+                report SKIP "${f[1]}" "a program test_xemu.sh builds its own way"
+            fi ;;
+    esac
+done
 echo "Hardware: $passed passed, $failed failed, $skipped skipped (results: $RESULTS)"
 [ $failed -eq 0 ]
