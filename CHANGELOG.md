@@ -10,6 +10,25 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   revision must be one the library names, the firmware ID the registers' `$D632`-`$D635`, the printed line the one
   for them; xemu's values are still required when the ID reads "Xemu".
 
+### Tests: `test_stack16_xemu.c` checks the stack's width by what a push does (#949)
+
+- Check [1] read the E flag from `PHP`'s bit 5, which a real 45GS02 always pushes as 1 (xemu pushes E): it failed
+  on a MEGA65 with the 16-bit stack working. It now sets SPL to `$00`, pushes and reads SPH: one lower is the 16-bit
+  stack, unchanged an 8-bit one (wrapped in its page). The expected bytes are the same.
+
+### ca45: `bbs` / `bbr` out of range assembled as a long branch, no longer wrapped (#948)
+
+- `bbs0`–`bbs7` / `bbr0`–`bbr7` have only an 8-bit offset. A target further away used to assemble silently with the offset wrapped, so the branch went to the wrong place.
+- **Now:** it's the opposite test skipping 3 bytes, then a 16-bit `bra` to the target (6 bytes), like the other long branches. A near one stays 3 bytes.
+- **Who it affects:** cc45 emits `bbs` / `bbr` for `__bit` and single-bit tests, and ca45's optimizer makes them from `bit` / `bvs`, so a program could break after an unrelated change moved its code.
+- Test: `test_assembler.sh` (`test_bbs_range.s45`).
+
+### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
+
+- Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
+  xemu's RAM, zero at boot; a MEGA65's keeps what an earlier program left (`01` from another test). `main` now clears
+  it first.
+
 ### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
 
 - **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
