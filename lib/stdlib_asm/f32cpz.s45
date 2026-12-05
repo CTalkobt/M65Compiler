@@ -1,0 +1,135 @@
+; f32cpz.s45 — a float's 5 bytes copied by a call, one side in the base page (#1003)
+;
+; cc45 copies a float with a loop (11 bytes: ldx #4 / lda src,x / sta dst,x /
+; dex / bpl). f32cpy.s45's calls name two absolute addresses; these name a
+; base-page side by its one byte (ca45's .bpbyte: relocated into a function's
+; base-page block as an instruction's operand is), so the copy is a call of 4
+; to 6 bytes. cc45 uses them when a file has enough such copies to pay for
+; this code (linked once):
+;
+;     jsr __f32ldaz / .bpbyte zp, 5           zp -> __float_a
+;     jsr __f32ldbz / .bpbyte zp, 5           zp -> __float_b
+;     jsr __f32staz / .bpbyte zp, 5           __float_a -> zp
+;     jsr __f32stbz / .bpbyte zp, 5           __float_b -> zp
+;     jsr __f32cpzz / .bpbyte zs, 5 / .bpbyte zd, 5      zs -> zd
+;     jsr __f32cpwz / .word src / .bpbyte zd, 5          src -> zd
+;     jsr __f32cpzw / .bpbyte zs, 5 / .word dst          zs -> dst
+;
+; A base-page byte is in the base page in use (B: the program's, or an
+; __interrupt handler's). Each returns after its list; A, X and the flags
+; clobbered (as by the loop, and C and V), Y and Z kept; $F6-$FB used
+; (library temps).
+
+    .cpu 45gs02
+
+; no calls through pointers here (ln45's call graph, see O45Linker)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+list    = $F6               ; the return address (the list - 1)
+src     = $F8               ; the source's address
+dst     = $FA               ; the destination's (src + 2: X-indexed)
+
+.extern __float_a
+.extern __float_b
+
+    .split "__f32cpz"
+.global __f32ldaz
+.global __f32ldbz
+.global __f32staz
+.global __f32stbz
+.global __f32cpzz
+.global __f32cpwz
+.global __f32cpzw
+; A: the form, the source's kind in bits 0-1 and the destination's in bits
+; 2-3: 0 __float_a, 1 __float_b, 2 a base-page byte in the list, 3 a word
+__f32ldaz:
+    lda #$02
+    bra f32z_go
+__f32ldbz:
+    lda #$06
+    bra f32z_go
+__f32staz:
+    lda #$08
+    bra f32z_go
+__f32stbz:
+    lda #$09
+    bra f32z_go
+__f32cpzz:
+    lda #$0A
+    bra f32z_go
+__f32cpwz:
+    lda #$0B
+    bra f32z_go
+__f32cpzw:
+    lda #$0E
+f32z_go:
+    tax
+    pla
+    sta list
+    pla
+    sta list+1
+    phy
+    phx                     ; (the form)
+    ldy #0                  ; the list's bytes read
+    txa
+    and #3
+    ldx #0
+    jsr f32z_opnd           ; the source
+    pla
+    lsr
+    lsr
+    ldx #2
+    jsr f32z_opnd           ; the destination
+    tya                     ; return after the list
+    clc
+    adc list
+    sta list
+    bcc f32z_copy
+    inc list+1
+f32z_copy:
+    ldy #4
+f32z_byte:
+    lda (src),y
+    sta (dst),y
+    dey
+    bpl f32z_byte
+    ply
+    lda list+1
+    pha
+    lda list
+    pha
+    rts
+
+; the address of a kind (A) into src (X = 0) or dst (X = 2); Y: the list's
+; bytes read so far, advanced past the operand
+f32z_opnd:
+    cmp #2
+    bcs f32z_list
+    cmp #1
+    beq f32z_fb
+    lda #<__float_a
+    sta src,x
+    lda #>__float_a
+    sta src+1,x
+    rts
+f32z_fb:
+    lda #<__float_b
+    sta src,x
+    lda #>__float_b
+    sta src+1,x
+    rts
+f32z_list:
+    cmp #3                  ; C: a word
+    iny
+    lda (list),y
+    sta src,x
+    bcs f32z_word
+    tba                     ; a base-page byte: in B's page
+    sta src+1,x
+    rts
+f32z_word:
+    iny
+    lda (list),y
+    sta src+1,x
+    rts

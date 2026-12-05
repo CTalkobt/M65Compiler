@@ -112,7 +112,8 @@ void OptimizationCatalog::initializeCatalog() {
         "FloatCopyCall", "Float Copy Calls",
         "A file with many copies of a float between places outside the base page makes them calls of "
         "__f32cpy with the two addresses after the jsr (7 bytes, not an 11-byte loop; about 140 cycles "
-        "a copy more): on at -O1, -O2 and -Os, off from -O3 / -Ospeed (#485)",
+        "a copy more; those with a base-page side __f32ldaz ... with it as one byte, 4 to 6 bytes, #1003): "
+        "on at -O1, -O2 and -Os, off from -O3 / -Ospeed (#485)",
         OptimizationCategory::SPACE, 1, 3, "-ffloat-copy-call", false, 2
     });
 

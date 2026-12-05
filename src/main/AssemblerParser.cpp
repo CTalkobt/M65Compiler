@@ -1611,7 +1611,7 @@ void AssemblerParser::pass1() {
             }
             else {
                 stmt->dir.tokenIndex = (int)pos;
-                if (stmt->dir.name == "word" || stmt->dir.name == "byte" ||
+                if (stmt->dir.name == "word" || stmt->dir.name == "byte" || stmt->dir.name == "bpbyte" ||
                     stmt->dir.name == "dword" || stmt->dir.name == "long" || stmt->dir.name == "float") {
                     // Each comma-separated argument is one expression (lbl+1, 5-1, -1;
                     // for .float the text of -1.5 or 1.0e20)
@@ -2844,7 +2844,7 @@ int AssemblerParser::calculateInstructionSize(const Instruction& instr, uint32_t
 // with a warning, once per name and line
 void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
     static const std::set<std::string> known = {
-        "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpindex", "bptop", "bss", "byte", "cleanup", "code", "const",
+        "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpbyte", "bpindex", "bptop", "bss", "byte", "cleanup", "code", "const",
         "cpu", "data", "div1_fix", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
         "fixed_prefix_size", "flag_clobbers", "float", "frame_size", "zar", "frameptr_zp", "func_flags", "function_sections",
         "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split",
@@ -2888,6 +2888,7 @@ void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
 
 int AssemblerParser::calculateDirectiveSize(const Directive& dir, uint32_t currentAddr, const Statement* stmt) {
     if (dir.name == "byte") return (int)dir.arguments.size();
+    if (dir.name == "bpbyte") return 1;
     if (dir.name == "word") return (int)dir.arguments.size() * 2;
     if (dir.name == "dword" || dir.name == "long") return (int)dir.arguments.size() * 4;
     if (dir.name == "float") return (int)dir.arguments.size() * 5;

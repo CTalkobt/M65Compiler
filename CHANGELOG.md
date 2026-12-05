@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Optimization: float copies with a base-page side as calls (#1003)
+
+- `float-copy-call` (#485) made calls only of float copies between places outside the base page; one with a side in
+  the base page (a register-pool temporary, a function's base-page block), most of them in float code, stayed an
+  11-byte loop (astrocrash: 1,359 of them, 6.4% of its code). A file whose such copies save more than the helpers'
+  125 bytes now calls `lib/stdlib_asm/f32cpz.s45`: `__f32ldaz` / `__f32ldbz` / `__f32staz` / `__f32stbz` (to and
+  from `__float_a` / `__float_b`), `__f32cpzz`, `__f32cpwz`, `__f32cpzw`, the base-page address one byte after the
+  `jsr` (4 to 6 bytes; about 150 cycles a copy more). astrocrash's overlay code is 6.8 KB smaller (195,119 →
+  188,330 bytes). `CC45_NO_F32CPZ=1` keeps the loops.
+- ca45: `.bpbyte addr[, n]`, a base-page address as a byte of data, relocated into a function's base-page block
+  and counted in `cc45.bptop` as an operand reaching `n` bytes is.
+- Tests: `test_f32cpz_xemu.c` (both conventions, and with the calls off; each helper also called by hand),
+  `test_compiler.sh` (`.bpbyte`).
+
 ### Changed: an unknown `-O` level is warned about (#1004)
 
 - cc45 (and cl45) compiled at `-O0` without a word for an `-O` it did not know: `-Ospace` (meant as `-Os`) made a

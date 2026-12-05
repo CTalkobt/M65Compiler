@@ -1526,6 +1526,24 @@ else
     failed=$((failed + 1))
 fi
 
+# ca45 .bpbyte (#1003): a base-page address as a byte, counted in cc45.bptop
+# as an operand reaching N bytes; a symbol of another segment refused
+bpb_ok=1
+printf '    .cpu 45gs02\nproc _t\n    jsr _t\n    .bpbyte $34, 5\n    rts\nendproc\n' > build/test/test_bpbyte.s45
+./bin/ca45 -c build/test/test_bpbyte.s45 -o build/test/test_bpbyte.o45 >/dev/null 2>&1 &&
+    ./bin/nm45 build/test/test_bpbyte.o45 | grep -q '^00000039 . cc45.bptop' || { echo "  .bpbyte \$34, 5: cc45.bptop not \$39"; bpb_ok=0; }
+od -An -tx1 build/test/test_bpbyte.o45 | tr -d '\n' | grep -q '20 00 00 34 60' || { echo "  .bpbyte: the byte not \$34"; bpb_ok=0; }
+printf '    .cpu 45gs02\n    .extern ext\nproc _t\n    jsr _t\n    .bpbyte ext\n    rts\nendproc\n' > build/test/test_bpbyte2.s45
+./bin/ca45 -c build/test/test_bpbyte2.s45 -o build/test/test_bpbyte2.o45 2>&1 | grep -q 'needs a constant base-page address' ||
+    { echo "  .bpbyte ext: no error"; bpb_ok=0; }
+if [ $bpb_ok = 1 ]; then
+    echo "SUCCESS: ca45 .bpbyte (#1003)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: ca45 .bpbyte (#1003)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
