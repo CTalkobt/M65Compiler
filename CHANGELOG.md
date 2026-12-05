@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
+
+- Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
+  xemu's RAM, zero at boot; a MEGA65's keeps what an earlier program left (`01` from another test). `main` now clears
+  it first.
+
 ### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
 
 - **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
