@@ -2,6 +2,8 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
+## [Unreleased]
+
 ## [v1.7.0] - 2026-12-05
 
 The release after v1.5.0. It includes the changes of 1.5.1, an internal version that was never released (its
