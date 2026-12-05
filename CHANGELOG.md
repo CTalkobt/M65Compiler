@@ -4,6 +4,30 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Added: any type through a far or near pointer, and in `__bank(n)` variables (#988)
+
+- Floats (`float` / `double`), whole structs and unions (`s = *p`, `*p = s`, `p[1] = p[0]`, passed by value,
+  returned; `long long`), and bit-fields are now read and written through `T __far *p` / `T __near *p` and in
+  `__bank(n)` objects, with `=`, `op=`, `++`/`--`, as integers already were; before, each was an error ("only
+  integers and pointers can be read through a far pointer", "a struct or union through a far pointer is not
+  copied", "a bit-field through a far pointer is not supported"). A float is its 5 bytes moved with `[bp],z`; a
+  struct up to 8 bytes is moved by loads and stores, a larger one by a DMA job (`__dma_copy_far`); `op=` / `++` of
+  a pointer, a bit-field or a struct reached that way work on a hidden copy written back. Test
+  `test_far_any_xemu.c`.
+
+### Added: a networking tutorial, `doc/guide/networking.md`
+
+- `<net.h>` from the start: the network up by DHCP, a TCP echo server for one client, then one for several clients
+  and UDP with `net_select` (the keyboard stops it), a client (DNS, `connect`, ASCII and PETSCII text), the memory
+  the stack takes (`NET_SOCKETS`, the frame buffers, `net_irq`) and the network examples (ping, traceroute,
+  ntptime, wget, weather, https_get, sshterm). Its programs are built by `make test` (`test_guides.py`).
+
+### Fixed: `bind` refused a TCP and a UDP socket on the same port
+
+- `<net.h>`'s `bind` failed with `EADDRINUSE` when a socket of the other type held the port (a TCP listener and a
+  UDP socket both on port 7); TCP's ports and UDP's are now apart, as in POSIX (`stdlib_asm/net_sock.s45`). A port
+  `bind` or `connect` chooses (49152 up) is still one neither type uses. `test_tcp_listen_xemu.c` checks it.
+
 ## [v1.7.0] - 2026-12-05
 
 The release after v1.5.0. It includes the changes of 1.5.1, an internal version that was never released (its

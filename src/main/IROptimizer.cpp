@@ -5687,7 +5687,8 @@ void foldFarOffset(Module& mod) {
                 if (use.op != Op::FAR_LOAD && use.op != Op::FAR_STORE) continue;
                 Operand& addr = use.op == Op::FAR_LOAD ? use.src1 : use.src2;
                 if (!addr.isVreg() || defCount[addr.vregId] != 1) continue;
-                int size = use.resultType == Type::I8 ? 1 : use.resultType == Type::I32 ? 4 : 2;
+                int size = use.resultType == Type::I8 ? 1 : use.resultType == Type::I32 ? 4 :
+                           use.resultType == Type::F32 ? 5 : 2;
                 // the address's definition, earlier in this block
                 size_t di = ui;
                 for (size_t k = 0; k < ui; k++)
