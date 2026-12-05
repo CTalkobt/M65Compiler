@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_basic_ti_xemu.c` on a MEGA65: the ROM's divide, the video standard's switch (#957)
+
+- Check [0] compared basic45 `--compile`'s TI conversion (`__bas_tconv`: the count's exponent - 20, times the scale)
+  with the former C (`/ 1048576.0`, through BASIC 65's FDIV) byte for byte. FDIV uses the hardware divider, which a
+  real MEGA65 rounds differently from xemu (`b65.src` notes it at `fdivt`): on hardware 23 of 116 results were 1-2
+  units off in the mantissa's last byte. The conversion was right (exact); the check now allows 2 units.
+- The second pass flips `$D06F` bit 7 for the other standard's scale: on a MEGA65 that switches the video standard,
+  so the test waits until the bit reads back and a frame after (and when it puts it back).
+- `src/test/hw/basic_ti_hw.c`: the check on a MEGA65, each difference logged (`run_hw.sh`).
+
 ### Tests: `test_hw_peripherals_xemu.c` checks against the hardware, on any machine (#954)
 
 - It expected xemu's revision (R3), no SDRAM, its missing cycle counter and attic RAM. Now: the revision `$D629`'s,
