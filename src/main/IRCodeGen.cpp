@@ -2206,6 +2206,16 @@ void IRCodeGen::loadVregA(uint32_t vregId) {
     }
 }
 
+// a base-page address as directByte gives it ("$xx"): bbs / bbr can test
+// it (a function's base-page block too: ca45 relocates bbs / bbr's byte,
+// #935)
+static bool isBasePageAddr(const std::string& a) {
+    if (a.size() < 2 || a.size() > 3 || a[0] != '$') return false;
+    for (size_t i = 1; i < a.size(); i++)
+        if (!std::isxdigit((unsigned char)a[i])) return false;
+    return true;
+}
+
 void IRCodeGen::storeVreg(uint32_t vregId) {
     // a 16-bit ZP value whose bytes are equal is stored from A twice: X is
     // then not known to hold the high byte
@@ -4132,7 +4142,12 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
     };
     static const std::set<std::string> byteOps = {
         "lda", "ldx", "ldy", "ldz", "adc", "sbc", "cmp", "cpx", "cpy", "cpz", "and", "ora", "eor",
-        "bit", "inc", "dec", "asl", "lsr", "rol", "ror", "asr", "tsb", "trb"};
+        "bit", "inc", "dec", "asl", "lsr", "rol", "ror", "asr", "tsb", "trb",
+        // (one bit of one byte: a sign test or __bit, not 8 bytes from it)
+        "bbr0", "bbr1", "bbr2", "bbr3", "bbr4", "bbr5", "bbr6", "bbr7",
+        "bbs0", "bbs1", "bbs2", "bbs3", "bbs4", "bbs5", "bbs6", "bbs7",
+        "rmb0", "rmb1", "rmb2", "rmb3", "rmb4", "rmb5", "rmb6", "rmb7",
+        "smb0", "smb1", "smb2", "smb3", "smb4", "smb5", "smb6", "smb7"};
     static const std::set<std::string> wordOps = {"inw", "dew", "asw", "row"};
     // a plain store's address and width (0: not one)
     auto plainStore = [&](const Line& ln, int& addr) -> int {
@@ -4158,7 +4173,9 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
             if (v < 0) continue;
             // indexed ($30,x: a copy loop over a float) or its address taken
             // (#$30, #<$30): bytes reached that the operand does not name
-            bool indexed = !indirect && end < ln.operand.size() && ln.operand[end] == ',';
+            // (bbs / bbr: "$30, label": the comma ends the byte, no index)
+            bool bitBranch = ln.mn.size() == 4 && (ln.mn.compare(0, 3, "bbs") == 0 || ln.mn.compare(0, 3, "bbr") == 0);
+            bool indexed = !indirect && !bitBranch && end < ln.operand.size() && ln.operand[end] == ',';
             size_t h = ln.operand.find_last_not_of("<> ", i ? i - 1 : 0);
             bool immediate = i > 0 && h != std::string::npos && ln.operand[h] == '#';
             if (indexed && bpIndex > 0 && !immediate && ln.mn != ".") {
@@ -8356,6 +8373,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             bool fuseNext = nextBranchesOn(inst);
             char signFlag = 0;
             bool signFlagSet = true;
+            std::string signBbs;    // a base-page byte whose bit 7 is the sign
             if (inst.src2.isVreg() && zextAlias_.count(inst.src2.vregId)) {
                 // a zero-extended byte (not emitted): the high byte against 0
                 std::string b = directByte(inst.src2, 0);
@@ -8450,7 +8468,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             if (signTest) {
                 int top = inst.src1.type == ir::Type::I32 ? 3 : 1;
                 std::string hb = inst.src1.isVreg() && !justStored(inst.src1.vregId) ? directByte(inst.src1, top) : "";
-                if (!hb.empty() && hb[0] != '#') {
+                if (fuseNext && isBasePageAddr(hb)) {
+                    // the top byte in the base page: bbs7 / bbr7 on it, no load
+                    signBbs = hb;
+                    signFlagSet = inst.op == ir::Op::CMP_LT;
+                } else if (!hb.empty() && hb[0] != '#') {
                     emit("lda " + hb, irDesc("sign test"));
                 } else {
                     loadOperand(inst.src1);
@@ -8503,7 +8525,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     // less from N xor V; <= / > as >= / < of the swapped pair
                     ir::Op op = inst.op;
                     std::string rhs2 = src2IsConst ? "#" + std::to_string((int)(src2ConstVal & 0xFF)) : src2;
-                    if (src2IsConst && (src2ConstVal & 0xFF) == 0 && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE)) {
+                    std::string sb = fuseNext && inst.src1.isVreg() && !justStored(inst.src1.vregId)
+                                         ? directByte(inst.src1, 0) : "";
+                    if (src2IsConst && (src2ConstVal & 0xFF) == 0 && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE) &&
+                        isBasePageAddr(sb)) {
+                        signBbs = sb;       // bbs7 / bbr7 on the byte, no load
+                        signFlagSet = op == ir::Op::CMP_LT;
+                    } else if (src2IsConst && (src2ConstVal & 0xFF) == 0 && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE)) {
                         loadOperandA(inst.src1);
                         if (fuseNext) {
                             if (flagReg_ != 'A' || staleFlags_) emit("cmp #0");
@@ -8583,12 +8611,27 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // Check if this CMP result is consumed solely by the next BR_COND.
             // If so, skip boolean materialization and let BR_COND use flags directly.
             bool canFuse = fuseNext;   // (the same test: signFlag relies on it)
+            // the 0/1 result's high byte (X = 0) only when it can be read as
+            // a word: not for an 8-bit vreg kept in the base page or memory
+            // (storeVreg stores A alone; a widening sets X itself), which
+            // also leaves Z (and N) describing the stored byte
+            auto boolNeedsXFn = [&]() {
+                if (!inst.dest.isVreg()) return true;
+                auto da = alloc_.getAlloc(inst.dest.vregId);
+                return !(da.type == ir::Type::I8 &&
+                         (da.loc == VRegAllocator::IN_ZP || da.loc == VRegAllocator::IN_FRAME));
+            };
 
             if (canFuse) {
                 // Record for the following BR_COND to use
                 lastCmp_ = {cmpOp, inst.dest.vregId, true};
                 lastCmp_.flagBranch = signFlag;
                 lastCmp_.flagSet = signFlagSet;
+                if (!signBbs.empty()) {
+                    lastCmp_.bbsZpAddr = signBbs;
+                    lastCmp_.bbsBitN = 7;
+                    lastCmp_.bbsClear = !signFlagSet;
+                }
                 // Don't materialize boolean — BR_COND will branch on flags.
                 // NOTE: For I16 CMP_EQ/CMP_NE against 0, the compare code above
                 // (ora __zp_scratch) already set Z correctly. For other comparisons,
@@ -8600,7 +8643,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 emit("lda #0");
                 emit("rol", "C (not less)");
                 if (cmpOp == ir::Op::CMP_LT || cmpOp == ir::Op::CMP_LTU) emit("eor #1");
-                emit("ldx #0");
+                if (boolNeedsXFn()) emit("ldx #0");
                 if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
             } else if (cmpOp == ir::Op::CMP_EQ || cmpOp == ir::Op::CMP_NE) {
                 // the result is Z (bit 1 of the status byte), without branches
@@ -8610,8 +8653,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 emit("lsr", "Z (equal)");
                 emit("and #1");
                 if (cmpOp == ir::Op::CMP_NE) emit("eor #1");
-                emit("ldx #0");
                 ms_.invalidateAll();
+                if (boolNeedsXFn()) emit("ldx #0");
                 if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
             } else {
                 lastCmp_.valid = false;
@@ -8657,12 +8700,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
                 emitLabel(setLabel);
                 emit("lda #1");
-                emit("ldx #0");
                 emit("bra " + doneLabel);
                 emitLabel(zeroLabel);
                 emit("lda #0");
-                emit("ldx #0");
                 emitLabel(doneLabel);
+                if (boolNeedsXFn()) emit("ldx #0");
                 if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
             }
             break;
@@ -10231,15 +10273,28 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 // BBS/BBR single-bit test: branch directly on ZP bit, no register usage
                 if (!lastCmp_.bbsZpAddr.empty() && lastCmp_.bbsBitN >= 0) {
                     std::string bitStr = std::to_string(lastCmp_.bbsBitN);
-                    // CMP_NE means "bit set = true", so bbs = true target, bbr = false target
-                    emit("bbs" + bitStr + " " + lastCmp_.bbsZpAddr + ", " + trueTarget,
-                         "single-bit test: bit " + bitStr);
-                    if (!falseFallsThrough && !falseTarget.empty()) {
-                        emit("bra " + falseTarget);
+                    // true when the bit is set (bbs), or clear (bbsClear: bbr);
+                    // a true block that follows: the other one to the false
+                    // block instead
+                    bool trueFallsThrough = inst.dest.kind == ir::OperandKind::LABEL &&
+                                            inst.dest.name == nextBlockLabel_;
+                    const char* toTrue = lastCmp_.bbsClear ? "bbr" : "bbs";
+                    const char* toFalse = lastCmp_.bbsClear ? "bbs" : "bbr";
+                    if (trueFallsThrough && !falseTarget.empty()) {
+                        emit(std::string(toFalse) + bitStr + " " + lastCmp_.bbsZpAddr + ", " + falseTarget,
+                             "single-bit test: bit " + bitStr);
+                    } else {
+                        emit(std::string(toTrue) + bitStr + " " + lastCmp_.bbsZpAddr + ", " + trueTarget,
+                             "single-bit test: bit " + bitStr);
+                        if (!falseFallsThrough && !falseTarget.empty()) {
+                            emit("bra " + falseTarget);
+                        }
                     }
                     lastCmp_.valid = false;
                     lastCmp_.bbsZpAddr.clear();
                     lastCmp_.bbsBitN = -1;
+                    lastCmp_.bbsClear = false;
+                    lastCmp_.flagBranch = 0;
                     break;
                 }
 
@@ -10882,7 +10937,10 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // (a byte: A only; sxt.8 sets X, #826)
             if (inst.src1.type == ir::Type::I8) loadOperandA(inst.src1);
             else loadOperand(inst.src1);
-            if (inst.src1.type == ir::Type::I8 && inst.resultType == ir::Type::I16) {
+            // (a pointer is a word too: a 0/1 or a byte widened to one, as by a
+            // ternary whose arms are a comparison and a pointer)
+            if (inst.src1.type == ir::Type::I8 &&
+                (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR)) {
                 emit("sxt.8");
             } else if (inst.src1.type == ir::Type::I8 && inst.resultType == ir::Type::I32) {
                 emit("sxt.8");   // byte -> word, then word -> long

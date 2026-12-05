@@ -29,7 +29,9 @@
  * program's own __interrupt function at $4000-$7FFF must not run then either.
  *
  * Lines are the VIC-II's: 0-311 (PAL) or 0-262 (NTSC); the 25 text rows of
- * the standard screen are lines 51-250. hw_raster_disable / _enable turn the
+ * the standard screen are lines 51-250. (A MEGA65's frame, measured: PAL
+ * 0-312, NTSC 6-261; xemu's 0-311 and 0-262. A line the machine's frame
+ * does not have never comes: its function is never called. #955) hw_raster_disable / _enable turn the
  * program's lines off and on (the KERNAL's keeps running: masking the raster
  * interrupt would stop the keyboard and clock()).
  *
