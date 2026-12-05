@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_mega65_version_xemu.c` checks against the registers, on any machine (#953)
+
+- It expected xemu's model (R3) and firmware ID ("Xemu"); on a MEGA65 the model and ID are the machine's own. Now the
+  revision must be one the library names, the firmware ID the registers' `$D632`-`$D635`, the printed line the one
+  for them; xemu's values are still required when the ID reads "Xemu".
+
 ### cc45: `&&` / `||` used as values branch like conditions; booleans and sign tests shorter (library 514 bytes smaller)
 
 - **`&&` / `||` used as a value** (`ok = a || b && c`): the chain now branches as an `if` condition does (`emitConditionBranches`), and only its two ends set the 0/1 result. Before, each operand was made into a 0/1 byte and branched on (`IRBuilder.cpp`). A last operand that's already 0/1 now costs a few bytes more (#932).
