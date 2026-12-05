@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_mega65_version_xemu.c` checks against the registers, on any machine (#953)
+
+- It expected xemu's model (R3) and firmware ID ("Xemu"); on a MEGA65 the model and ID are the machine's own. Now the
+  revision must be one the library names, the firmware ID the registers' `$D632`-`$D635`, the printed line the one
+  for them; xemu's values are still required when the ID reads "Xemu".
+
 ### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
 
 - **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
