@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: `--help` text out of date in six tools (#978)
+
+- deploy45: `.g71` among the u64's disk images. disk45: `-v` is the version only as the only argument.
+- tune45: the `trace` command and `--frames`, `--seek`, `--check`/`--count`, `--ask`, `--all`, import's `--voices`.
+- asmCvt45: `--metrics`, `--parallel`, `--threads`, `--clear-cache`, `--init-config`, `--show-config`, `-h`/`-?`/`-V`.
+- al45: `-?`/`-h`/`--help`, `-V`/`--version`. ca45: "Environment variables" without the stale "(Phase 4.3)".
+- The manuals already described them (checked in the doc audit, #976).
+
 ### Fixed: cc45/cp45 search the `-I` directories before the library's headers (#977)
 
 - The order was `CC45_INCLUDE`, the library's headers, then `-I`, so a program could not stand its own header for a

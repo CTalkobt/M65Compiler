@@ -122,7 +122,7 @@ static void usage() {
               << "\n"
               << "Options (anywhere): -v ... -vvvv  log to stderr ([disk45:INFO] ...): the images\n"
               << "  opened and written (-v), partitions and archive members (-vv); -v0 off.\n"
-              << "  A lone -v as the first argument is --version.\n"
+              << "  -v alone (the only argument) is --version.\n"
               << "  --tap-timing=c64|vic20|c16  decode TAP images with that machine's pulse ratios\n"
               << "  (default: the TAP header's platform)\n"
               << "\n"
