@@ -1,7 +1,8 @@
 /* test_hw_raster_xemu.c — <hw_raster.h> (#645): raster interrupts and timing
  *
  * Results at $C0C0 (01 = pass):
- *   [0] without the handler: hw_raster_get_line's range over a frame,
+ *   [0] without the handler: hw_raster_get_line's range over a frame (the
+ *       standard's: xemu's or a MEGA65's, which differ, #955),
  *       wait_line (the line reached), in_vblank (at 100 no, after
  *       wait_vblank yes), get_x in range
  *   [1] hw_raster_init (the vector the library's), two __interrupt
@@ -76,7 +77,10 @@ int main(void) {
         if (l < lo) lo = l;
         if (l > hi) hi = l;
     }
-    ok = lo == 0 && hi >= 300 && hi <= 311;
+    /* the frame's lines, by the standard ($D06F bit 7): PAL 0-311 (xemu) or
+       0-312 (a MEGA65); NTSC 0-262 (xemu) or 6-261 (a MEGA65), #955 */
+    if (REG(0xD06F) & 0x80) ok = lo <= 6 && hi >= 261 && hi <= 262;
+    else ok = lo == 0 && hi >= 311 && hi <= 312;
     hw_raster_wait_line(100);
     l = hw_raster_get_line();
     ok = ok && (l == 100 || l == 101) && !hw_raster_in_vblank();

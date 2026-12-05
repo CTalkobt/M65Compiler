@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_hw_raster_xemu.c`'s frame by the video standard, xemu's or a MEGA65's (#955)
+
+- Check [0] wanted the raster's lines 0-311 (xemu's PAL frame). A MEGA65's, measured
+  (`src/test/hw/raster_hw.c`): PAL 0-312, NTSC 6-261 (xemu: 0-262). The check takes the standard's range
+  (`$D06F` bit 7), xemu's or the hardware's; `<hw_raster.h>` gives the measured ranges.
+
 ### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
 
 - Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
