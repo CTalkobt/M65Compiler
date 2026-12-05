@@ -172,6 +172,23 @@ bool effects(const std::string& m, AM mode, Fx& f) {
     return false;
 }
 
+// The simulated negations of registers (neg.16 / neg.32 / not.16 / not.32,
+// no operand): what their expansions do. They read no flag (neg's adc chain
+// starts with its own sec / clc), so a branch's flags before one are not
+// taken as read after it (#984). The other simulated ops stay barriers.
+bool negNotEffects(const AssemblerParser::Statement& s, Fx& f) {
+    using T = AssemblerParser::Statement;
+    bool neg = s.type == T::NEG16 || s.type == T::NEG_S16 || s.type == T::NEG32 || s.type == T::NEG_S32;
+    bool wide = s.type == T::NEG32 || s.type == T::NEG_S32 || s.type == T::NOT32;
+    if (!neg && s.type != T::NOT16 && s.type != T::NOT32) return false;
+    if (s.instr.operand.find_first_not_of(" \t") != std::string::npos) return false;   // (on memory)
+    unsigned r = wide ? (unsigned)REGS : (unsigned)(A | X);
+    f.rd |= r;
+    f.kill |= r | NZ | (neg ? FC | FV : 0u);
+    f.may |= f.kill;
+    return true;
+}
+
 struct Node {
     int stmt = -1;               // index into p.statements
     Fx fx;
@@ -264,7 +281,7 @@ void runFlow(lint::Engine& e, AssemblerParser& p, const std::string& mainFile,
                 n.m = lower(s.instr.mnemonic);
                 n.mode = assembledMode(s, n.m);
                 if (!effects(n.m, n.mode, n.fx)) { n.fx = Fx(); n.fx.kind = Fx::Barrier; }
-            } else {
+            } else if (!negNotEffects(s, n.fx)) {
                 n.fx.kind = Fx::Barrier;
             }
             if (n.fx.kind == Fx::Barrier) {
@@ -468,7 +485,39 @@ void runFlow(lint::Engine& e, AssemblerParser& p, const std::string& mainFile,
     // ---- mega65-flag-stale (straight-line) ----
     for (size_t i = 0; i < N.size(); i++) {
         const Node& c = N[i];
-        if (c.patched || !(c.m == "cmp" || c.m == "cpx" || c.m == "cpy" || c.m == "cpz" || c.m == "cmpq")) continue;
+        if (c.patched) continue;
+        bool compare = c.m == "cmp" || c.m == "cpx" || c.m == "cpy" || c.m == "cpz" || c.m == "cmpq";
+        // An arithmetic result's N and Z, taken over by a stq (which sets
+        // them from A alone, the low byte; C and V stay) before a branch
+        // reads them (#984: sbcq / stq / bpl). Another instruction that sets
+        // N and Z after one (an lda) is the writer's own choice.
+        static const std::set<std::string> arith = {
+            "adc", "sbc", "and", "ora", "eor", "asl", "lsr", "asr", "rol", "ror", "inc", "dec", "neg",
+            "adcq", "sbcq", "andq", "oraq", "eorq", "aslq", "lsrq", "asrq", "rolq", "rorq", "inq", "deq", "negq"};
+        if (!compare && !arith.count(c.m)) continue;
+        if (!compare) {
+            unsigned own = NZ;                 // the result's N / Z nothing has set since
+            std::map<unsigned, int> last;      // flag -> the last node that set it again
+            for (size_t j = i + 1; j < N.size(); j++) {
+                const Node& n = N[j];
+                if (!n.fallsIn || n.labeled) break;
+                if (n.fx.kind == Fx::Barrier || n.patched || n.fx.kind == Fx::Call) break;
+                if (n.fx.kind == Fx::Ret || n.fx.kind == Fx::Jump) break;
+                if (n.fx.kind == Fx::Cond) {
+                    unsigned f = n.fx.rd & NZ;
+                    if (f && !(own & f) && last.count(f) && N[last[f]].m == "stq")
+                        e.report("mega65-flag-stale", fileOf(*S[n.stmt]), line(n), 1,
+                                 "'" + n.m + "' tests the flags of '" + text(N[last[f]]) + "' (line " +
+                                 std::to_string(line(N[last[f]])) + ": N and Z of A, the low byte), not of '" + text(c) +
+                                 "' (line " + std::to_string(line(c)) + ")");
+                    break;
+                }
+                if (n.fx.rd & NZ) break;       // (php: the flags are kept; or read here)
+                for (unsigned f : {(unsigned)FN, (unsigned)FZ})
+                    if (n.fx.kill & f) { last[f] = (int)j; own &= ~f; }
+            }
+            continue;
+        }
         unsigned pending = NZ | FC;        // the comparison's flags nothing has set since
         std::map<unsigned, int> killer;    // flag -> the node that set it again
         for (size_t j = i + 1; j < N.size() && pending; j++) {
