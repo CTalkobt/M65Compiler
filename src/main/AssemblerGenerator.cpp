@@ -734,6 +734,30 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                         // Parameters use static AR buffer instead of stack
                         e.setSACMode(true);
                     }
+                    else if (stmt->dir.name == "bpbyte") {
+                        // .bpbyte ADDR[, N] (#1003): a base-page address as a
+                        // byte of data (the list after a jsr), relocated and
+                        // counted (cc45.bptop) as an instruction's base-page
+                        // operand reaching N bytes from it (default 1)
+                        if (stmt->dir.arguments.empty() || stmt->dir.arguments.size() > 2 ||
+                            stmt->dir.argTokenIndices.size() != stmt->dir.arguments.size())
+                            throw std::runtime_error(".bpbyte needs a base-page address and, optionally, the bytes it reaches");
+                        for (int ti : stmt->dir.argTokenIndices)
+                            for (int t = ti; t < (int)parser->tokens.size(); ++t) {
+                                const auto& tok = parser->tokens[t];
+                                if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE ||
+                                    tok.type == AssemblerTokenType::COMMA) break;
+                                if (tok.type == AssemblerTokenType::IDENTIFIER &&
+                                    (parser->isExternSymbol(tok.value) || parser->isRelocatableSymbolIn(tok.value, stmt->scopePrefix)))
+                                    throw std::runtime_error(".bpbyte needs a constant base-page address, not '" + tok.value + "'");
+                            }
+                        uint32_t v = parser->evaluateExpressionAt(stmt->dir.argTokenIndices[0], stmt->scopePrefix);
+                        int w = stmt->dir.arguments.size() > 1
+                            ? (int)parser->evaluateExpressionAt(stmt->dir.argTokenIndices[1], stmt->scopePrefix) : 1;
+                        if (v > 0xFF) throw std::runtime_error(".bpbyte: the address is not a base-page one ($00-$FF)");
+                        if (w < 1 || w > 0x100) throw std::runtime_error(".bpbyte: the bytes it reaches must be 1-256");
+                        e.emitByte(e.zarOperand((uint8_t)v, w));
+                    }
                     else if (stmt->dir.name == "byte") {
                         // a number, or any expression ('A', 5-1, <label, -1)
                         for (size_t ai = 0; ai < stmt->dir.arguments.size(); ++ai) {

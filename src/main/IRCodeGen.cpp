@@ -1069,8 +1069,21 @@ std::string IRCodeGen::callF32Copies(const std::string& text) {
         return !base.empty() && base[0] != '$' && base.find("zar") == std::string::npos &&
                base.find_first_of(" ()[]#") == std::string::npos;
     };
+    // a base-page operand "$xx,x" (#1003): one of the register pool or a
+    // function's base-page block (ca45 relocates it: .bpbyte)
+    auto bpOp = [](const std::string& op, std::string& base) {
+        if (op.size() < 4 || op.size() > 5 || op[0] != '$' || op.compare(op.size() - 2, 2, ",x") != 0) return false;
+        base = op.substr(0, op.size() - 2);
+        return base.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
+    };
     struct Site { size_t at; std::string src, dst; };
     std::vector<Site> sites;
+    // the copies with a base-page side (#1003): __f32cpz's forms; k the form
+    struct BpSite { size_t at; std::string src, dst; int k; };
+    std::vector<BpSite> bpSites;
+    static const char* const bpName[] = {"__f32ldaz", "__f32ldbz", "__f32staz", "__f32stbz", "__f32cpzz", "__f32cpwz", "__f32cpzw"};
+    static const int bpSaves[] = {7, 7, 7, 7, 6, 5, 5};   // (the loop 11 bytes; the call 4, 4, 4, 4, 5, 6, 6)
+    int bpSaved = 0;
     for (size_t i = 0; i + 7 < ln.size(); i++) {
         if (body(ln[i]) != "ldx #4") continue;
         std::string lbl = body(ln[i + 1]);
@@ -1080,12 +1093,23 @@ std::string IRCodeGen::callF32Copies(const std::string& text) {
             body(ln[i + 5]) != ".bpindex 0" || body(ln[i + 6]) != "dex" ||
             body(ln[i + 7]) != "bpl " + lbl.substr(0, lbl.size() - 1))
             continue;
-        if (!absOp(a.substr(4), src) || !absOp(b.substr(4), dst)) continue;
-        sites.push_back({i, src, dst});
+        bool sa = absOp(a.substr(4), src), da = absOp(b.substr(4), dst);
+        if (sa && da) { sites.push_back({i, src, dst}); i += 7; continue; }
+        bool sz = !sa && bpOp(a.substr(4), src), dz = !da && bpOp(b.substr(4), dst);
+        if (!(sz || sa) || !(dz || da)) continue;
+        int k = sz && dz ? 4
+              : sz ? (dst == "__float_a" ? 0 : dst == "__float_b" ? 1 : 6)
+              : (src == "__float_a" ? 2 : src == "__float_b" ? 3 : 5);
+        bpSites.push_back({i, src, dst, k});
+        bpSaved += bpSaves[k];
         i += 7;
     }
+    // (__f32cpz is 125 bytes, linked once: used when the file's copies save more)
+    static const bool noBp = getenv("CC45_NO_F32CPZ") != nullptr;
+    if (bpSaved <= 125 || noBp) bpSites.clear();
     // (__f32cpy is 54 bytes; a call saves 4: 7 bytes, the loop 11)
-    if (sites.size() < 14) return text;
+    if (sites.size() < 14) sites.clear();
+    if (sites.empty() && bpSites.empty()) return text;
     // the short forms (__f32ld, about 90 bytes, linked once): a copy into
     // __float_a / __float_b or out of __float_a names one address (5 bytes);
     // one into __float_a right before one into __float_b (whose source is not
@@ -1106,9 +1130,24 @@ std::string IRCodeGen::callF32Copies(const std::string& text) {
     static const bool noShort = getenv("CC45_NO_F32LD") != nullptr;
     if (saved < 90 || noShort) std::fill(form.begin(), form.end(), 0);
     std::string out;
-    size_t next = 0;
-    bool ext = false, extLd = false;
+    size_t next = 0, nextBp = 0;
+    bool ext = false, extLd = false, extBp = false;
     for (size_t i = 0; i < ln.size(); i++) {
+        if (nextBp < bpSites.size() && bpSites[nextBp].at == i) {
+            const BpSite& c = bpSites[nextBp];
+            if (!extBp) {
+                for (const char* n : bpName) out += std::string("    .extern ") + n + "\n";
+                extBp = true;
+            }
+            out += std::string("    jsr ") + bpName[c.k] + "\n";
+            if (c.k == 0 || c.k == 1 || c.k == 4 || c.k == 6) out += "    .bpbyte " + c.src + ", 5\n";
+            if (c.k == 5) out += "    .word " + c.src + "\n";
+            if (c.k >= 2 && c.k <= 5) out += "    .bpbyte " + c.dst + ", 5\n";
+            if (c.k == 6) out += "    .word " + c.dst + "\n";
+            i += 7;
+            nextBp++;
+            continue;
+        }
         if (next < sites.size() && sites[next].at == i) {
             const Site& c = sites[next];
             int f = form[next];
