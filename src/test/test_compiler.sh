@@ -1482,6 +1482,28 @@ else
     failed=$((failed + 1))
 fi
 
+# & of a value that is not an lvalue is an error (#986: it compiled to a
+# wrong pointer); lvalues, [] / unary *, functions and compound literals are not
+addr_ok=1
+addr_pre='float g(int i); int gi(void); void h(float *p); void hi(int *p); int a, b;'
+for bad in 'h(&g(1));' 'hi(&gi());' 'hi(&(a + b));' 'hi(&(a = 3));' 'hi(&a++);' 'hi(&--a);' 'hi(&-a);' \
+           'hi(&(a ? a : b));' 'hi(&(int)b);' 'hi(&(a, b));'; do
+    printf '%s void t(void) { %s }\n' "$addr_pre" "$bad" > build/test/test_addr_bad.c
+    if ./bin/cc45 -O2 -c build/test/test_addr_bad.c -o build/test/test_addr_bad.o45 > build/test/test_addr_bad.log 2>&1 ||
+       ! grep -qF "lvalue required as unary '&' operand" build/test/test_addr_bad.log; then
+        echo "  accepted: $bad"; addr_ok=0
+    fi
+done
+printf '%s\nstruct S { int m; } s, *ps; int arr[4]; void (*fp)(int *);\nvoid t(void) { hi(&a); hi(&arr[1]); hi(&*&b); hi(&s.m); hi(&ps->m); hi(&(a)); fp = &hi; h(&(float){ 1.5 }); hi(&*(int *)0x1000); }\n' "$addr_pre" > build/test/test_addr_ok.c
+./bin/cc45 -O2 -c build/test/test_addr_ok.c -o build/test/test_addr_ok.o45 || addr_ok=0
+if [ $addr_ok = 1 ]; then
+    echo "SUCCESS: & of a non-lvalue is an error (#986)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: & of a non-lvalue (#986)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

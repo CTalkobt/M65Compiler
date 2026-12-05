@@ -4171,6 +4171,19 @@ std::unique_ptr<Expression> Parser::parseUnary() {
         if (dynamic_cast<BitSelect*>(operand.get())) {
             throw std::runtime_error(formatDiagnostic(opToken.sourceFile, opToken.line, opToken.column, Severity::Error, "Cannot take address of __bit/__bits"));
         }
+        // C11 6.5.3.2p1: an lvalue, a function designator, or the result of
+        // [] or unary *. A value (a call's result, arithmetic, an assignment,
+        // ++ / --, a cast, ?:) has no address (#986: it compiled to a wrong
+        // pointer). A compound literal is an lvalue: &(T){ v }.
+        {
+            Expression* o = operand.get();
+            auto* u = dynamic_cast<UnaryOperation*>(o);
+            if (dynamic_cast<FunctionCall*>(o) || dynamic_cast<BinaryOperation*>(o) || dynamic_cast<Assignment*>(o) ||
+                dynamic_cast<ConditionalExpression*>(o) || dynamic_cast<CastExpression*>(o) ||
+                dynamic_cast<IntegerLiteral*>(o) || dynamic_cast<FloatLiteral*>(o) || (u && u->op != "*"))
+                throw std::runtime_error(formatDiagnostic(opToken.sourceFile, opToken.line, opToken.column, Severity::Error,
+                                                          "lvalue required as unary '&' operand"));
+        }
         return setPos(std::make_unique<UnaryOperation>(op, std::move(operand)), opToken);
     }
 

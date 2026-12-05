@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: `&` of a value that is not an lvalue is an error (#986)
+
+- `&g(1)`, `&gi()`, `&(a + b)`, `&(a = 3)`, `&a++`, `&-a`, `&(T)x`, `&(c ? a : b)` compiled without a word to a
+  pointer that was not an address (a float call's result converted to an integer, the sum of two addresses, `a`
+  incremented as an address). They are now the error `lvalue required as unary '&' operand`, as C11 6.5.3.2 wants
+  (gcc and clang say the same). A compound literal is an lvalue: `&(float){ g(1) }` is the way to a temporary's
+  address. Test: `test_compiler.sh`.
+
 ### Fixed: a parameter or local named as an earlier global array was indexed with the array's type (#992)
 
 - With `static signed int p[4];` above `void f(unsigned char *p) { p[1] = x; }`, `p[1]` took the global's element
