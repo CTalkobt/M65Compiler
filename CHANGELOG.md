@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: `bbs` / `bbr` out of range assembled as a long branch, no longer wrapped (#948)
+
+- `bbs0`–`bbs7` / `bbr0`–`bbr7` have only an 8-bit offset. A target further away used to assemble silently with the offset wrapped, so the branch went to the wrong place.
+- **Now:** it's the opposite test skipping 3 bytes, then a 16-bit `bra` to the target (6 bytes), like the other long branches. A near one stays 3 bytes.
+- **Who it affects:** cc45 emits `bbs` / `bbr` for `__bit` and single-bit tests, and ca45's optimizer makes them from `bit` / `bvs`, so a program could break after an unrelated change moved its code.
+- Test: `test_assembler.sh` (`test_bbs_range.s45`).
+
 ### Tests: `test_builtin_trap_xemu.c` clears the byte it checks (#950)
 
 - Result byte [4] is written only by code that must not run after `__builtin_trap()`, so its expected `00` came from
