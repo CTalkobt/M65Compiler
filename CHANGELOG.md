@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_input_xemu.c`'s modifier keys pressed a frame before the key (#956)
+
+- On a MEGA65 a modifier (`$D616`) and a key (`$D615`) pressed at the same moment are sometimes scanned key first,
+  so LSHIFT+DOWN gave cursor down and LSHIFT+F1 gave F1 (`src/test/hw/input_hw.c`; xemu takes both together). The
+  keys themselves come one per tap, with no repeats. The test presses the modifier a frame earlier; [1] and [2]
+  start from an empty queue, so keys left behind by one failed check no longer fail the next.
+
 ### Tests: `test_hw_raster_xemu.c`'s frame by the video standard, xemu's or a MEGA65's (#955)
 
 - Check [0] wanted the raster's lines 0-311 (xemu's PAL frame). A MEGA65's, measured
