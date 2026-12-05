@@ -5,7 +5,14 @@
  *
  * Results at $C0C0 (0 = pass each):
  *   [0] the count's conversion to seconds (__bas_tconv: the same counts,
- *       PAL and NTSC): the floats' differences
+ *       PAL and NTSC): the floats' differences. For the other standard's
+ *       scale $D06F bit 7 is flipped: on a MEGA65 that switches the video
+ *       standard and the bit reads back as written only some time after (in
+ *       xemu at once), so the test waits for it and a frame after, and again
+ *       when it puts it back; a switch that never shows: that pass is not
+ *       made; the floats compared but for the mantissa's last 2 units (the
+ *       reference's division by the ROM's FDIV, whose hardware divider a
+ *       MEGA65 rounds differently from xemu, #957)
  *   [1] TI read between two readings of the reference's: out of order
  *   [2] CLR TI: the control registers and the timers after it
  *   [3] TI$: differences from the reference's (read before and after it)
@@ -94,6 +101,42 @@ static void ref_sleep(void) {
 }
 
 /* --- the checks --- */
+#define RASTER (*(volatile unsigned char *)0xD012)
+
+/* a frame gone: the raster through line 0 */
+static void a_frame(void) {
+    while (RASTER == 0) {}
+    while (RASTER != 0) {}
+}
+
+/* $D06F bit 7 written as v and waited for: 1 when it reads back so (within
+   about 5 frames; a frame more after it, the switch settled) */
+static unsigned char set_standard(unsigned char v) {
+    unsigned char f;
+    VIC_PAL = (VIC_PAL & 0x7F) | v;
+    for (f = 0; f < 5; f++) {
+        if ((VIC_PAL & 0x80) == v) {
+            a_frame();
+            return 1;
+        }
+        a_frame();
+    }
+    return 0;
+}
+
+/* two CBM floats the same but for the mantissa's last 2 units: the reference
+   divides by 2^20 with the ROM's FDIV, which uses the hardware divider, and a
+   real MEGA65 rounds its result differently from xemu (b65.src says so at
+   fdivt): 1-2 units off in the last byte for some counts, where the
+   assembly's exponent - 20 is exact (#957) */
+static unsigned char near(const unsigned char *a, const unsigned char *b) {
+    unsigned long ma, mb;
+    if (a[0] != b[0] || ((a[1] ^ b[1]) & 0x80)) return 0;      /* exponent, sign */
+    ma = (unsigned long)(a[1] & 0x7F) << 24 | (unsigned long)a[2] << 16 | (unsigned)a[3] << 8 | a[4];
+    mb = (unsigned long)(b[1] & 0x7F) << 24 | (unsigned long)b[2] << 16 | (unsigned)b[3] << 8 | b[4];
+    return ma > mb ? ma - mb <= 2 : mb - ma <= 2;
+}
+
 static unsigned char conv_bad(void) {
     static const unsigned long fixed[] = {
         0, 1, 2, 3, 255, 256, 65535, 65536, 0x7FFFF, 0x80000, 0xFFFFF, 0x100000, 0x100001,
@@ -102,7 +145,8 @@ static unsigned char conv_bad(void) {
     unsigned long seed = 12345, n;
     unsigned char bad = 0, i, k, pal = VIC_PAL, x[5];
     for (k = 0; k < 2; k++) {
-        if (k) VIC_PAL = pal ^ 0x80;    /* the other standard's scale */
+        /* the other standard's scale: the switch waited for; never: not tried */
+        if (k && !set_standard((pal ^ 0x80) & 0x80)) break;
         for (i = 0; i < sizeof fixed / sizeof fixed[0] + 40; i++) {
             if (i < sizeof fixed / sizeof fixed[0]) n = fixed[i];
             else { seed = seed * 1103515245UL + 12345; n = seed >> (i & 15); }
@@ -112,9 +156,10 @@ static unsigned char conv_bad(void) {
             memcpy(x, _float_a, 5);
             memset(_float_a, 0xEE, 5);
             ref_conv(n);
-            if (memcmp(x, _float_a, 5)) bad++;
+            if (!near(x, _float_a)) bad++;
         }
     }
+    if ((VIC_PAL & 0x80) != (pal & 0x80)) set_standard(pal & 0x80);   /* (back, settled) */
     VIC_PAL = pal;
     return bad;
 }
