@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: `test_stack16_xemu.c` checks the stack's width by what a push does (#949)
+
+- Check [1] read the E flag from `PHP`'s bit 5, which a real 45GS02 always pushes as 1 (xemu pushes E): it failed
+  on a MEGA65 with the 16-bit stack working. It now sets SPL to `$00`, pushes and reads SPH: one lower is the 16-bit
+  stack, unchanged an 8-bit one (wrapped in its page). The expected bytes are the same.
+
 ### Build and tests faster: the tools built with -O2, `-MD` dependency files, a parallel library build, the examples beside the test steps
 
 - **The tools are built with `-O2`** (`CXXFLAGS` had no optimization level, so g++'s `-O0`: every tool, release
