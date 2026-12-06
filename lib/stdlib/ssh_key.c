@@ -3,7 +3,7 @@
  * ssh_key_generate: 32 bytes from crypto_random (the seed), the public key
  * from it (ed25519_public). ssh_key_public_line: "ssh-ed25519 <base64 of
  * the key's blob> comment", the line authorized_keys and known_hosts take.
- * ssh_key_format / ssh_key_parse: the private key file, OpenSSH's
+ * ssh_key_format: the private key file (read by ssh_key_parse, ssh_keyparse.c), OpenSSH's
  * "openssh-key-v1" (PROTOCOL.key) unencrypted, in base64 between its
  * BEGIN / END lines (70 characters a line, as ssh-keygen writes it).
  * Text is ASCII; the comment is cc45's string (PETSCII), its letters
@@ -154,98 +154,4 @@ signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, cons
     out[i + 34] = 0;
     memset(bin, 0, sizeof bin);        /* the seed */
     return i + 34;
-}
-
-static int b64val(unsigned char c) {
-    if (c >= 0x41 && c <= 0x5A) return c - 0x41;
-    if (c >= 0x61 && c <= 0x7A) return c - 0x61 + 26;
-    if (c >= 0x30 && c <= 0x39) return c - 0x30 + 52;
-    if (c == 0x2B) return 62;
-    if (c == 0x2F) return 63;
-    return -1;
-}
-
-/* the string at *pp (its 4-byte length, below 64 KB) within end: its
- * address, its length in *len; NULL past the end */
-static unsigned char *getstr(unsigned char **pp, unsigned char *lim, unsigned int *len) {
-    unsigned char *p = *pp;
-    unsigned int n;
-    if (lim - p < 4 || p[0] || p[1]) return 0;
-    n = (p[2] << 8) | p[3];
-    p += 4;
-    if (lim - p < n) return 0;
-    *pp = p + n;
-    *len = n;
-    return p;
-}
-
-signed int ssh_key_parse(ssh_key_t *k, char *text, unsigned int len, char *comment, unsigned int csize) {
-    unsigned char *t = (unsigned char *)text, *lim = t + len, *o, *p, *s, *priv;
-    unsigned long v = 0;
-    unsigned char nb = 0;
-    unsigned int n, i;
-    int c;
-    /* the BEGIN line */
-    for (;;) {
-        if (lim - t < 35) goto bad;
-        if (!memcmp(t, begin, 35)) break;
-        t++;
-    }
-    t += 35;
-    o = (unsigned char *)text;          /* decoded in place, behind t */
-    for (; t < lim && *t != 0x2D; t++) {    /* to the END line's '-' */
-        if (*t == 0x3D) continue;         /* '=' */
-        c = b64val(*t);
-        if (c < 0) {
-            if (*t <= 0x20) continue;     /* line ends, spaces */
-            goto bad;
-        }
-        v = (v << 6) | c;
-        if (++nb == 4) {
-            *o++ = (unsigned char)(v >> 16);
-            *o++ = (unsigned char)(v >> 8);
-            *o++ = (unsigned char)v;
-            nb = 0;
-        }
-    }
-    if (nb == 3) {
-        *o++ = (unsigned char)(v >> 10);
-        *o++ = (unsigned char)(v >> 2);
-    } else if (nb == 2)
-        *o++ = (unsigned char)(v >> 4);
-    lim = o;
-    p = (unsigned char *)text;
-    if (lim - p < 15 || memcmp(p, magic, 15)) goto bad;
-    p += 15;
-    if (!(s = getstr(&p, lim, &n))) goto bad;      /* cipher */
-    if (n != 4 || memcmp(s, none, 4)) goto unsup;   /* a passphrase: #941 */
-    if (!getstr(&p, lim, &n) || !getstr(&p, lim, &n)) goto bad;  /* KDF, options */
-    if (lim - p < 4 || p[0] | p[1] | p[2] || p[3] != 1) goto bad;  /* one key */
-    p += 4;
-    if (!getstr(&p, lim, &n)) goto bad;            /* the public key's blob */
-    if (!(priv = getstr(&p, lim, &n))) goto bad;
-    lim = priv + n;
-    p = priv + 8;
-    if (n < 8 || memcmp(priv, priv + 4, 4)) goto bad;  /* check words */
-    if (!(s = getstr(&p, lim, &n))) goto bad;
-    if (n != 11 || memcmp(s, ktype, 11)) goto unsup;
-    if (!(s = getstr(&p, lim, &n)) || n != 32) goto bad;
-    memcpy(k->pub, s, 32);
-    if (!(s = getstr(&p, lim, &n)) || n != 64 || memcmp(s + 32, k->pub, 32)) goto bad;
-    memcpy(k->seed, s, 32);
-    if (!(s = getstr(&p, lim, &n))) goto bad;
-    if (comment && csize) {
-        for (i = 0; i < n && i + 1 < csize; i++) comment[i] = __ssh_petscii(s[i]);
-        comment[i] = 0;
-    }
-    memset(text, 0, len);                   /* the seed */
-    return 0;
-unsup:
-    memset(text, 0, len);
-    errno = EOPNOTSUPP;
-    return -1;
-bad:
-    memset(text, 0, len);
-    errno = EINVAL;
-    return -1;
 }

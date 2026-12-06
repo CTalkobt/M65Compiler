@@ -46,6 +46,8 @@ cc45.icallinfo = 1
 
 .global _ssh_connect, _ssh_fingerprint, _ssh_auth_password, _ssh_shell
 .global _ssh_window
+; for ssh_pubkey.s45 (ssh_auth_publickey, #939)
+.global ___ss_auth_start, ___ss_auth_finish, ___ss_wb, ___ss_ret_fail
 .global _ssh_send, _ssh_recv, _ssh_close
 .extern ___ssh_ram, ___ssh_io_send, ___ssh_io_recv, ___dma_copy_far, _far_malloc, _far_free, _errno
 .extern _chacha20, _poly1305_init, _poly1305_update, _poly1305_finish, _poly1305
@@ -190,6 +192,8 @@ __o_SENT = __o_NEED + 2
 __o_RET = __o_SENT + 2
 SSH_SIZE = __o_RET + 2
 .assert SSH_SIZE == 1201, "ssh_core_ram.s45 and <ssh.h> SSH_LOW_RAM have 1201 bytes for it"
+; ssh_pubkey.s45 uses these (the session ID, the payload, a scratch area free after the key exchange)
+.assert __o_CUR + S_SID == 172 && __o_WB == 495 && __o_WN == 777 && __o_HC == 783 && __o_T32 == 1018, "ssh_pubkey.s45's offsets"
 ; the caller's ssh_t, while a call runs
 #define CUR ___ssh_ram+__o_CUR
 ; the caller's pointer to it
@@ -2261,9 +2265,13 @@ proc _ssh_fingerprint
     .func_flags zp_call
 endproc
 
-; ssh_t *c $10, const char *user $12, const char *password $14
-proc _ssh_auth_password
-    .zp_uses $10, $11, $12, $13, $14, $15
+; an authentication request begun (RFC 4252 5): ssh_t *c $10, the user
+; $12; the payload "50, user, ssh-connection" at WB + 5 (the method's part
+; follows). C set when not connected (errno ENOTCONN; the caller's end is
+; ___ss_ret_fail). For _ssh_auth_password and ssh_pubkey.s45's
+; _ssh_auth_publickey.
+proc ___ss_auth_start
+    .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     lda $10
@@ -2274,16 +2282,11 @@ proc _ssh_auth_password
     sta P
     lda $13
     sta P+1
-    lda $14
-    sta P2
-    lda $15
-    sta P2+1
     jsr __ss_in
     lda CUR+S_STATE
     bne @connected
     lda #ENOTCONN
-    jsr __ss_fail
-    jmp __ss_ret_fail
+    jmp __ss_fail
 @connected:
     lda #M_AUTH_REQUEST
     jsr __ss_begin
@@ -2295,16 +2298,16 @@ proc _ssh_auth_password
     lda #<N_CONN
     ldx #>N_CONN
     jsr __ss_wstr
-    lda #<N_PW
-    ldx #>N_PW
-    jsr __ss_wstr
-    lda #0
-    jsr __ss_wb
-    lda P2
-    sta $0C
-    lda P2+1
-    sta $0D
-    jsr __ss_wpet
+    clc
+    rts
+    .func_flags zp_call
+endproc
+
+; the request at WB sent, WB cleared (a password), the answer waited for:
+; A/X 0 (logged in: state 2) or -1 (EACCES refused, EPROTO, the socket's)
+proc ___ss_auth_finish
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     jsr __ss_send_pkt
     php
     lda #0                  ; (the password gone)
@@ -2341,6 +2344,49 @@ proc _ssh_auth_password
     jsr __ss_fail
 @fail:
     jmp __ss_ret_fail
+    .func_flags zp_call
+endproc
+
+; a byte (A) added to the payload, for ssh_pubkey.s45
+proc ___ss_wb
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp __ss_wb
+    .func_flags zp_call
+endproc
+
+; A/X = -1 after CUR is copied back, for ssh_pubkey.s45
+proc ___ss_ret_fail
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp __ss_ret_fail
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10, const char *user $12, const char *password $14
+proc _ssh_auth_password
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $14
+    sta P2
+    lda $15
+    sta P2+1
+    jsr ___ss_auth_start
+    bcc @begun
+    jmp __ss_ret_fail
+@begun:
+    lda #<N_PW
+    ldx #>N_PW
+    jsr __ss_wstr
+    lda #0
+    jsr __ss_wb
+    lda P2
+    sta $0C
+    lda P2+1
+    sta $0D
+    jsr __ss_wpet
+    jmp ___ss_auth_finish
     .func_flags zp_call
 endproc
 

@@ -119,6 +119,16 @@ __fastcall__ signed int ssh_send(ssh_t *c, const void *buf, unsigned int len);
 __fastcall__ signed int ssh_recv(ssh_t *c, void *buf, unsigned int len);
 __fastcall__ signed int ssh_close(ssh_t *c);
 
+/* Logging in with a key (#939, RFC 4252 7): ssh_auth_publickey(&c, user,
+ * &key) after ssh_connect, as ssh_auth_password (and after a refused one on
+ * the same connection): the request signed with the key (ed25519_sign,
+ * about 3 s) and sent at once. 0, or -1: EACCES (the server does not take
+ * the key: another method may follow), EMSGSIZE (a user name over 56
+ * characters), ENOTCONN, EPROTO, the socket's. The key is an ssh_key_t
+ * (below; ssh_key_load reads a file); the server has its public line in
+ * ~/.ssh/authorized_keys. stdlib_asm/ssh_pubkey.s45, linked only when used
+ * (with ed25519_sign.s45); declared after ssh_key_t. */
+
 /* Ed25519 key pairs in OpenSSH's forms (#938): for logging in with a key
  * and for ssh-keygen / ssh-copy-id's work on the MEGA65.
  *   ssh_key_generate(&k)       a new key: 32 random bytes (crypto_random),
@@ -140,26 +150,31 @@ __fastcall__ signed int ssh_close(ssh_t *c);
  *                              0, or -1 EINVAL (not the format) or
  *                              EOPNOTSUPP (a passphrase, #941, or another
  *                              key type); the key's comment into comment
- *                              (csize bytes, may be NULL). text is decoded
- *                              in place and cleared.
+ *                              (csize bytes, may be NULL). text is cleared
+ *                              after.
  * and on a drive, sequential files of these texts:
  *   ssh_key_save(&k, comment, "id_ed25519", 8)       the private key
  *   ssh_key_save_public(k.pub, comment, "id_ed25519.pub", 8)  its line
  *   ssh_key_load(&k, comment, csize, "id_ed25519", 8)
  *                              0, or -1: EIO (a drive error), ENOENT (no
- *                              such file), EMSGSIZE (a file over 640
- *                              bytes), ssh_key_parse's errors
+ *                              such file), ssh_key_parse's errors (the
+ *                              file read 64 bytes at a time: any length)
  * File names are written in lower case (cc45's PETSCII: "id_ed25519" is the
  * DOS's ID_ED25519). A file is replaced when it exists ("@0:"). The text is ASCII, so the files
  * copy to and from a PC as they are (disk45 extract / add); the comment is
  * cc45's string, its letters converted as the user name's above. The seed
- * is the secret: the library clears its copies (ssh_key_save's and
- * ssh_key_load's 640-byte buffer, ssh_key_format's). C: stdlib/ssh_key.c,
- * ssh_keyfile.c (with <stdio.h>'s cbm_open_ext, cbm_read, cbm_write). */
+ * is the secret: the library clears its copies (ssh_key_save's 640-byte
+ * buffer, ssh_key_format's, ssh_key_load's 64 bytes). Reading is
+ * stdlib_asm/ssh_keyrd.s45 (#1019: the text decoded and checked as it comes,
+ * the key's fixed bytes compared, about 1 KB), with stdlib/ssh_keyparse.c,
+ * ssh_keyload.c, ssh_keyopen.c (<stdio.h>'s cbm_open_ext, cbm_read): a
+ * program that only reads a key does not link the writing (stdlib/ssh_key.c,
+ * ssh_keyfile.c, 5.5 KB). */
 typedef struct {
     unsigned char seed[32];             /* the private key */
     unsigned char pub[32];              /* its public key */
 } ssh_key_t;
+__fastcall__ signed int ssh_auth_publickey(ssh_t *c, const char *user, const ssh_key_t *key);
 void ssh_key_generate(ssh_key_t *k);
 signed int ssh_key_public_line(char *out, unsigned int size, const unsigned char pub[32], const char *comment);
 signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, const char *comment);

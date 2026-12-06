@@ -7,7 +7,8 @@
  *   [0] PCKEY loads: its seed, public key and comment
  *   [1] its public key line is ssh-keygen's .pub line
  *   [2] ENCKEY: EOPNOTSUPP; a missing file ENOENT; a changed text EINVAL
- *   [3] ssh_key_format's text parses back to the key (and its comment)
+ *   [3] ssh_key_format's text parses back to the key (and its comment); a
+ *       comment cut to csize, a text cut short (EINVAL), CR LF line ends
  *   [4] a key saved (MYKEY, MYKEY.PUB) loads back; test_xemu.sh then checks
  *       MYKEY with the PC's ssh-keygen -y against MYKEY.PUB
  *   [5] ssh_key_generate: the public key is ed25519_public's of the seed
@@ -26,11 +27,12 @@ static const unsigned char pc_pub[32] = {0xe6, 0x41, 0x50, 0x66, 0xb8, 0xe2, 0x5
 static const char pc_line[] = a"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZBUGa44lfavoyB2EHMi+m8naTJBBKljBiTsZrlZ6FC pc@host";
 
 static ssh_key_t k, k2;
-static char text[640], comment[40];
+static char text[1024], comment[40];
 
 int main(void) {
     unsigned char i, r[6];
     signed int n;
+    unsigned int j, m;
     for (i = 0; i < 7; i++) OUT[i] = 0;   /* (read back as ROM: r[] keeps them) */
 
     n = ssh_key_load(&k, comment, sizeof comment, "pckey", 8);
@@ -52,6 +54,21 @@ int main(void) {
     memset(&k2, 0, sizeof k2);
     r[3] = n > 0 && ssh_key_parse(&k2, text, n, comment, sizeof comment) == 0 &&
              !memcmp(&k, &k2, sizeof k) && !strcmp(comment, "MEGA65 Key");
+    /* (#1019) the comment cut to its buffer; the text cut short; a CR LF
+     * text */
+    n = ssh_key_format(text, sizeof text, &k, "MEGA65 Key");
+    r[3] = r[3] && ssh_key_parse(&k2, text, n, comment, 5) == 0 && !strcmp(comment, "MEGA");
+    n = ssh_key_format(text, sizeof text, &k, "MEGA65 Key");
+    r[3] = r[3] && ssh_key_parse(&k2, text, n - 40, comment, sizeof comment) == -1 && errno == EINVAL &&
+           !comment[0] && !k2.seed[0] && !memcmp(k2.seed, k2.seed + 1, 31);
+    n = ssh_key_format(text, 500, &k, "MEGA65 Key");
+    for (j = 0, m = 0; j < (unsigned int)n; j++) {  /* the LFs made CR LF, in text + 500 */
+        if (text[j] == 0x0A) text[500 + m++] = 0x0D;
+        text[500 + m++] = text[j];
+    }
+    memset(&k2, 0, sizeof k2);
+    r[3] = r[3] && n > 0 && m < 524 && ssh_key_parse(&k2, text + 500, m, comment, sizeof comment) == 0 &&
+           !memcmp(&k, &k2, sizeof k);
 
     memset(&k2, 0, sizeof k2);
     r[4] = ssh_key_save(&k, "mega65@home", "mykey", 8) == 0 &&
