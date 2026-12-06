@@ -17,7 +17,9 @@
 // function, or data in the code, has every slot live; a slot whose address
 // is taken (#_f__local_N) or that is named outside its function keeps its
 // own storage; a function that calls setjmp is left alone (longjmp returns
-// into it). A slot read before any write is live from the entry: slots live
+// into it), and one that calls itself in static allocation (#1013: it saves
+// its block by offset around the self-calls).
+// A slot read before any write is live from the entry: slots live
 // together at the entry are kept apart.
 #include "SacSlotShare.hpp"
 #include <algorithm>
@@ -131,7 +133,16 @@ std::string shareSacSlots(const std::string& text) {
     std::map<size_t, std::vector<std::string>> rewrite;   // block's first line -> new lines
     std::set<size_t> drop;
     std::map<std::string, std::pair<size_t, int>> sizeLine;  // cc45.sacsize.<f> line, bytes saved
+    // a function that calls itself in static allocation (#1013): its saves
+    // and copies around the self-calls address its block by offset
+    // (<f>__ar+n,x), which this pass does not see: left as it is
+    std::set<std::string> selfRec;
+    for (const auto& l : lines) {
+        std::string c = trim(code(l));
+        if (c.rfind("cc45.selfrec.", 0) == 0) selfRec.insert(trim(c.substr(13, c.find('=') - 13)));
+    }
     for (auto& [fnName, f] : fns) {
+        if (selfRec.count(fnName)) continue;
         // the slots one after another (nothing between them: an .align keeps the function as it is)
         std::vector<size_t> at;
         for (auto& [id, s] : f.slots) at.push_back(s.line);
