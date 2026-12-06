@@ -1663,6 +1663,26 @@ else
     failed=$((failed + 1))
 fi
 
+# Namespaces (#813): members mangled a__b__x (equal names in two namespaces
+# link together); a::b::f defined out of its namespace; errors: a member not
+# declared, ::x where a local x hides the file's, an unclosed namespace
+printf 'namespace a { int f(void); }\nnamespace b { int f(void) { return 2; } }\nint a::f(void) { return 1; }\nint g(void) { return a::f() + b::f(); }\n' > build/test/test_ns.c
+printf 'namespace a { int x; }\nint g(void) { return a::y; }\n' > build/test/test_ns_undecl.c
+printf 'int v;\nint g(void) { int v = 1; return ::v; }\n' > build/test/test_ns_hide.c
+printf 'namespace a { int x;\n' > build/test/test_ns_open.c
+ns_err() { ! ./bin/cc45 -O2 -c "build/test/$1.c" -o "build/test/$1.o45" > "build/test/$1.err" 2>&1 && grep -q "$2" "build/test/$1.err"; }
+if ./bin/cc45 -O2 -c build/test/test_ns.c -o build/test/test_ns.o45 2>/dev/null &&
+   ./bin/nm45 build/test/test_ns.o45 | grep -q ' T _a__f$' && ./bin/nm45 build/test/test_ns.o45 | grep -q ' T _b__f$' &&
+   ns_err test_ns_undecl "'a::y' is not declared" &&
+   ns_err test_ns_hide "where a local 'v' hides it" &&
+   ns_err test_ns_open "at the end of namespace 'a'"; then
+    echo "SUCCESS: namespaces: mangled members, out-of-namespace definitions, errors (#813)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: namespaces (#813)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
 # through another file

@@ -5383,6 +5383,13 @@ for abmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_andor_bool_xemu.c $abname (compilation/linking failed)" "src/test-resources/test_andor_bool_xemu.c" "build/test/test_andor_bool_${abname}_xemu.prg" "$abflags" -- "test_andor_bool_$abname" "build/test/test_andor_bool_${abname}_xemu.prg" "C0C0" 21 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: namespaces (#813); both conventions
+for nsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r nsname nsflags <<< "$nsmode"
+    echo "Testing test_namespace_xemu.c ($nsname)..."
+    xemu_case "FAIL: test_namespace_xemu.c $nsname (compilation/linking failed)" "src/test-resources/test_namespace_xemu.c" "build/test/test_namespace_${nsname}_xemu.prg" "$nsflags" -- "test_namespace_$nsname" "build/test/test_namespace_${nsname}_xemu.prg" "C0C0" 15 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: dma_fill / dma_copy (the fill value goes in the list's source low byte)
 echo "Testing test_dma_xemu.c (DMA fill and copy)..."
 xemu_case "FAIL: test_dma_xemu.c (compilation/linking failed)" "src/test-resources/test_dma_xemu.c" "build/test/test_dma_xemu.prg" -- "test_dma" "build/test/test_dma_xemu.prg" "C0C0" 3 "01 01 AA"

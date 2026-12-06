@@ -301,6 +301,18 @@ private:
     bool nextBlockIsFunctionBody_ = false;
     void declareLocal(const std::string& name, const LocalDecl& d);
     void declareLocals(Statement* st);   // a declaration or a group of them
+    // Namespaces (#813): the one the parser is in, the segments each
+    // 'namespace' opened, the namespaces seen ("a", "a::b") and the members
+    // ("a::b::x" -> "a__b__x")
+    std::vector<std::string> nsPath_;
+    std::vector<int> nsOpen_;
+    std::set<std::string> nsKnown_;
+    std::map<std::string, std::string> nsMembers_;
+    std::string nsJoin(size_t n, const std::string& sep) const;
+    bool isLocalName(const std::string& name) const;
+    std::string nsLookup(const std::string& qual) const;
+    bool isNamespace(const std::string& qual) const;
+    void nsDeclaration();
     struct EnumScope {
         Parser& p;
         explicit EnumScope(Parser& parser) : p(parser) {

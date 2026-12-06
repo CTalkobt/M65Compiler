@@ -41,6 +41,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - An assembly function declared to return `_Bool` must return 0 or 1.
 - Test `test_andor_bool_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
 
+### cc45: namespaces (#813)
+
+- `namespace snd { ... }` at file scope (reopened, nested, `namespace a::b`): its functions and variables are the
+  symbols `snd__name`, named `snd::name` (`a::b::f()`, `::x` the file's) and found by their plain names inside it,
+  the enclosing namespaces and then the file. Types and enum constants stay the file's; `using namespace` and an
+  unnamed namespace are errors.
+- Test `test_namespace_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:
