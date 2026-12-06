@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<mega65.h>`: `MEGA65_RAM_C000`, `$C000`-`$CFFF` as the program's RAM (#1020)
+
+- `MEGA65_RAM_C000;` at file scope gives a C program the 4 KB at `$C000`-`$CFFF`, which read as ROM in C65 mode:
+  crt0 maps the ROM out at the start and in again at exit (`stdlib_asm/ram_c000.s45`), ln45 lets the program reach
+  `$CFFF` and moves the default stack top to `$CFFF`, and the KERNAL calls through `__rom_call` (file I/O,
+  `cbm_k_*`, `__jsr` to the ROM) map the ROM in for the routine only (`__romc_gate`). `cbm_read` / `cbm_write`'s
+  loops call the KERNAL through the gate, so buffers may be up there too.
+- Not while it is out: the RESTORE key, the bell, `BRK` into the monitor, `__basic_call`.
+- Test `test_ram_c000_xemu.c` (both conventions and the 8-bit stack).
+
 ### `<ssh.h>`: logging in with a key, `ssh_auth_publickey` (#939)
 - `ssh_auth_publickey(&c, user, &key)` logs in with an Ed25519 `ssh_key_t` (RFC 4252 7, RFC 8709): the request is
   signed (`ed25519_sign`, #938) and sent at once; 0, or -1 `EACCES` when the server refuses the key (another key or

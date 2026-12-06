@@ -207,7 +207,8 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
 ### CPU Stack
 
 16-bit CPU stack by default: crt0 does `CLE` and sets SP to `__stack_top`
-(`$BFFF`; bank 0 `$C000`–`$CFFF` reads as ROM in C65 mode). `-fno-stack16` /
+(`$BFFF`; bank 0 `$C000`–`$CFFF` reads as ROM in C65 mode; `<mega65.h>`'s `MEGA65_RAM_C000` maps it out: the
+program may reach `$CFFF`, the stack top is `$CFFF`, ROM calls through `__rom_call` map it in, `ram_c000.s45`, #1020). `-fno-stack16` /
 `#pragma cc45 no_stack16` keep the 8-bit page-1 stack (the main module then
 defines `__stack_top = 0`); `-fstack-top=ADDR` / `#pragma cc45 stack_top(ADDR)`
 move the top. Hand-written asm must read the stack through a pointer
@@ -297,7 +298,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1364 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1367 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test

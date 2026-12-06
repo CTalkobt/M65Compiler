@@ -1282,6 +1282,17 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
             }
         }
     }
+    // <mega65.h>'s MEGA65_RAM_C000 (ram_c000.s45, #1020): $C000-$CFFF is the
+    // program's RAM, so bank 0's RAM ends at $D000 and the default stack
+    // top ($BFFF) moves to its top
+    if (ramC000()) {
+        ramTop_ = std::max<uint32_t>(ramTop_, 0xD000);
+        auto st = globalSymbols_.find("__stack_top");
+        if (st != globalSymbols_.end() && st->second == 0xBFFF) {
+            st->second = 0xCFFF;
+            symbolSource_["__stack_top"] = "<linker: MEGA65_RAM_C000>";
+        }
+    }
     // The byte crt0 fills BSS with: --bss-fill (default 0), unless an object
     // defines it (cc45 -fbss-fill=V in the module defining main)
     if (!globalSymbols_.count("__bss_fill")) {
@@ -3491,6 +3502,14 @@ void O45Linker::copySectionCode() {
         std::copy(sectCode_[k].begin(), sectCode_[k].end(), mergedText_.begin() + sectCodeImage_[k]);
 }
 
+// A linked object defines ___ram_c000 (<mega65.h>'s MEGA65_RAM_C000)
+bool O45Linker::ramC000() const {
+    for (const auto& input : objects_)
+        for (const auto& exp : input.obj.exports)
+            if (exp.name == "___ram_c000") return true;
+    return false;
+}
+
 // The region: the largest overlay, page-aligned, right below the stack's
 // share (__stack_size below __stack_top; $C000 with the 8-bit stack)
 bool O45Linker::placeOverlayRegion(std::string& errorMsg) {
@@ -3529,8 +3548,13 @@ bool O45Linker::placeOverlayRegion(std::string& errorMsg) {
     // program leaves all the RAM above it, as the 8-bit stack does)
     if (stackPage_ == STACK_PAGE_BASIC) top = 0;
     else if (stackPage_ >= 0) { top = (uint32_t)stackPage_ * 0x100 + 0xFF; size = 0x100; }
-    uint32_t end = top ? (top + 1 > size ? top + 1 - size : 0) : 0xC000;
-    if (stackPage_ >= 0 && top < textBase_) end = 0xC000;
+    uint32_t ramEnd = 0xC000;
+    if (ramC000()) {   // (MEGA65_RAM_C000: as resolveSymbols places the stack)
+        ramEnd = 0xD000;
+        if (top == 0xBFFF) top = 0xCFFF;
+    }
+    uint32_t end = top ? (top + 1 > size ? top + 1 - size : 0) : ramEnd;
+    if (stackPage_ >= 0 && top < textBase_) end = ramEnd;
     if (ovlMap_) {
         // whole 8 KB blocks of the map's lower half ending at $8000: $6000
         // or $4000 (the upper half keeps the KERNAL mapped at $E000, and

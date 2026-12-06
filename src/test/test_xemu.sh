@@ -1905,6 +1905,22 @@ for fimode in "stack|-fno-zpcall" "zp|"; do
     fi
 done
 
+# Test: <mega65.h>'s MEGA65_RAM_C000 (#1020): a section's data, a function
+# and the stack at $C000-$CFFF, a file written from there and read back
+# (the KERNAL's disk code in the ROM mapped out); both conventions, the
+# 8-bit stack
+for rcmode in "zp|" "stack|-fno-zpcall" "stack8|-DSTACK8"; do
+    IFS='|' read -r rcname rcflags <<< "$rcmode"
+    echo "Testing test_ram_c000_xemu.c ($rcname)..."
+    rm -f "build/test/test_ram_c000_${rcname}.d81"
+    if ./bin/disk45 create "build/test/test_ram_c000_${rcname}.d81" -n "RAMC000" >/dev/null 2>&1; then
+        xemu_case "FAIL: test_ram_c000_xemu.c $rcname (compilation/linking failed)" "src/test-resources/test_ram_c000_xemu.c" "build/test/test_ram_c000_${rcname}_xemu.prg" "$rcflags" -- "test_ram_c000_$rcname" "build/test/test_ram_c000_${rcname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA" -8 "$PWD/build/test/test_ram_c000_${rcname}.d81"
+    else
+        echo "FAIL: test_ram_c000_xemu.c $rcname (its disk: disk45 failed)"
+        failed=$((failed + 1))
+    fi
+done
+
 # Test: a switch's last case running off its end inside a loop (the branch to
 # the switch's end was dropped once branch folding removed its block)
 for swmode in "stack|-fno-zpcall" "zp|"; do

@@ -363,6 +363,9 @@ public:
     // below the program
     static constexpr int STACK_PAGE_NONE = -1, STACK_PAGE_BASIC = -2;
     void setStackPage(int page, uint32_t ramTop) { stackPage_ = page; ramTop_ = ramTop; }
+    // a linked object defines ___ram_c000 (<mega65.h>'s MEGA65_RAM_C000:
+    // RAM at $C000-$CFFF, #1020)
+    bool ramC000() const;
     int stackPage() const { return stackPage_; }
     // the stack's share chosen (--stack-size, or an object's __stack_size:
     // cc45 -fstack-size / #pragma cc45 stack_size), not the default (#467)

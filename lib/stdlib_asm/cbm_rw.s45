@@ -23,7 +23,21 @@
 cc45.icallinfo = 1
 
 .global _cbm_read, _cbm_write
-.extern __rom_call, ___cbm_target, ___cbm_read_stdin
+.extern __rom_call, ___cbm_target, ___cbm_read_stdin, __rc_kgate, __rc_ktgt
+
+; The loops below run as __rom_call's routine; each KERNAL routine they call
+; goes through rom_call.s45's __rc_kgate (a JMP; with <mega65.h>'s
+; MEGA65_RAM_C000 it maps the ROM at $C000-$CFFF in for the routine only, so
+; the loops, their bytes and the buffer may be in the RAM there, #1020)
+.macro kcall addr
+    pha
+    lda #<(addr)
+    sta __rc_ktgt
+    lda #>(addr)
+    sta __rc_ktgt + 1
+    pla
+    jsr __rc_kgate
+.endmacro
 .extern ___lfn_eof, ___lfn_pos, ___lfn_wrote
 
 K_CHKIN  = $FFC6
@@ -201,15 +215,15 @@ proc rd_loop
     lda rw_ptr + 1
     sta rd_sta + 2
     ldx rw_fd
-    jsr K_CHKIN             ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
+    kcall K_CHKIN
     bcs @err
 @next:
     lda rw_left
     ora rw_left + 1
     beq @end
-    jsr K_CHRIN             ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
+    kcall K_CHRIN
     sta rw_c
-    jsr K_READST            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
+    kcall K_READST
     sta rw_st
     and #ST_BAD
     bne @err
@@ -227,11 +241,13 @@ rd_sta:
     lda #1
     sta ___lfn_eof,x
 @end:
-    jmp K_CLRCHN
+    kcall K_CLRCHN
+    rts
 @err:
     lda #1
     sta rw_err
-    jmp K_CLRCHN
+    kcall K_CLRCHN
+    rts
 endproc
 
 proc wr_loop
@@ -244,7 +260,7 @@ proc wr_loop
     lda rw_ptr + 1
     sta wr_lda + 2
     ldx rw_fd
-    jsr K_CHKOUT            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
+    kcall K_CHKOUT
     bcs @err
 @next:
     lda rw_left
@@ -252,8 +268,8 @@ proc wr_loop
     beq @end
 wr_lda:
     lda $FFFF               ; (patched: the buffer)
-    jsr K_CHROUT            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
-    jsr K_READST            ; NOLINT(mega65-rom-call-bp): run by __rom_call (B = 0)
+    kcall K_CHROUT
+    kcall K_READST
     and #ST_BAD
     bne @err
     inc wr_lda + 1
@@ -263,11 +279,13 @@ wr_lda:
     jsr rw_step
     bra @next
 @end:
-    jmp K_CLRCHN
+    kcall K_CLRCHN
+    rts
 @err:
     lda #1
     sta rw_err
-    jmp K_CLRCHN
+    kcall K_CLRCHN
+    rts
 endproc
 
 ; a byte moved: rw_count + 1, rw_left - 1
