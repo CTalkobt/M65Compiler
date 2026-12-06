@@ -1751,6 +1751,36 @@ else
     failed=$((failed + 1))
 fi
 
+# Character encodings as types (#778): one encoding converted to another is
+# an error (argument, initializer, assignment, return, pointer comparison, a
+# struct member); casts and plain char are accepted
+enc_t() { printf '#include <stdio.h>\n%s\n' "$2" > "build/test/test_enc_$1.c"; }
+enc_t arg  '__screen char row[4]; void f(void) { puts(row); }'
+enc_t init 'void f(void) { __screen char c = p'"'"'A'"'"'; (void)c; }'
+enc_t asg  '__petscii char *p; void f(void) { p = s"AB"; }'
+enc_t ret  '__ascii char *f(void) { return p"X"; }'
+enc_t cmp  '__ascii char *a; __screen char *b; int f(void) { return a == b; }'
+enc_t mem  'struct L { __petscii char *t; }; void f(void) { struct L l; l.t = a"x"; }'
+enc_t td   'typedef __screen char scr_t; scr_t *q; void f(void) { q = p"Z"; }'
+enc_t bad  '__screen int n;'
+enc_t ok   '__screen char row[4]; char plain[4]; __petscii char *p; void f(void) { puts((char *)row); puts("x"); p = plain; plain[0] = row[0]; p = (__petscii char *)row; puts(p"Y"); }'
+enc_err() { ! ./bin/cc45 -O2 -c "build/test/test_enc_$1.c" -o "build/test/test_enc_$1.o45" > "build/test/test_enc_$1.err" 2>&1 && grep -q "$2" "build/test/test_enc_$1.err"; }
+if enc_err arg "'__screen' characters where '__petscii' ones are expected (argument 1 of 'puts')" &&
+   enc_err init "'__petscii' characters where '__screen' ones are expected (initializing 'c')" &&
+   enc_err asg "'__screen' characters where '__petscii' ones are expected (assigning)" &&
+   enc_err ret "'__petscii' characters where '__ascii' ones are expected (the result of 'f')" &&
+   enc_err cmp "comparing a '__ascii' pointer with a '__screen' one" &&
+   enc_err mem "'__ascii' characters where '__petscii' ones are expected (assigning)" &&
+   enc_err td "'__petscii' characters where '__screen' ones are expected (assigning)" &&
+   enc_err bad "qualify a character type, not 'int'" &&
+   ./bin/cc45 -O2 -c build/test/test_enc_ok.c -o build/test/test_enc_ok.o45 2>/dev/null; then
+    echo "SUCCESS: character encodings as types: conversions refused, casts and plain char accepted (#778)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: character encodings as types (#778)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
 # through another file

@@ -1491,6 +1491,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     bool isFar = false;
     bool farReturn = false;   // T __far *f(): returns a far pointer (#68)
     bool nearReturn = false;  // T __near *f(): returns a near pointer
+    int retEncoding = -1;
     std::string returnType;
     bool isSigned = false;
     int basePtrLevel = 0;
@@ -1505,6 +1506,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         returnType = "void";   // a constructor (#814): its name next
     } else {
         auto ts = parseTypeSpecifier();
+        retEncoding = ts.encoding;   // (#778)
         // (__far among the type's qualifiers: of the function; after the
         // type of a pointer it returns, T __far *f(): a far pointer)
         if (ts.valid && ts.addressSpace == 3 && !ts.farAfterType) isFar = true;
@@ -1630,9 +1632,11 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             std::vector<int> pTypedefDims;   // a typedef'd array type (typedef T pair[2])
             int pTypeStars = 0;              // the '*'s parseTypeSpecifier took
             int pTsInner = 0;                // the far pointer's pointee's own levels (#990)
+            int pEncoding = -1;              // (#778)
 
             {
                 auto ts = parseTypeSpecifier();
+                pEncoding = ts.encoding;
                 if (ts.valid) {
                     paramTypes = true;
                     pSpace = ts.addressSpace;
@@ -1865,6 +1869,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             }
             params.push_back({pType, pPtrLevel, pIsSigned, pName, pIsVolatile, pIsConst, pIsPointerConst, false, nullptr});
             params.back().isPlainUnsigned = pPlain && pPtrLevel == 0;
+            params.back().encoding = pEncoding;
             params.back().isMaybeUnused = pendingUnused_;   // (#803)
             pendingUnused_ = false;
             params.back().isRestrict = (pRestrict || (pBaseRestrict && pPtrLevel == pBasePtrLevel)) && pPtrLevel > 0;
@@ -2004,6 +2009,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         if (nearReturn) { int sp = 4; farPointer(returnType, returnPtrLevel, sp, isSigned); }
         auto func = setPos(std::make_unique<FunctionDeclaration>(protoName, returnType), startToken);
         func->returnPointerLevel = returnPtrLevel;
+        func->returnEncoding = retEncoding;
         func->isSigned = isSigned;
         funcReturns_[protoName] = funcReturns_[name] = {returnType, returnPtrLevel, isSigned};
         func->parameters = std::move(params);
@@ -2045,6 +2051,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     if (nearReturn) { int sp = 4; farPointer(returnType, returnPtrLevel, sp, isSigned); }
     auto func = setPos(std::make_unique<FunctionDeclaration>(fullName, returnType), startToken);
     func->returnPointerLevel = returnPtrLevel;
+    func->returnEncoding = retEncoding;
     func->isSigned = isSigned;
     funcReturns_[fullName] = funcReturns_[name] = {returnType, returnPtrLevel, isSigned};
     func->parameters = std::move(params);
@@ -3046,7 +3053,25 @@ std::unique_ptr<Expression> Parser::parseCommaExpression() {
     return expr;
 }
 
+// The declarations' character encoding (#778): the type's, read in
+// parseVariableDeclarationImpl, set on each declarator
 std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, bool isConst, bool isStatic, bool isRegister, bool isStriped) {
+    int saved = varDeclEncoding_;
+    varDeclEncoding_ = -1;
+    auto st = parseVariableDeclarationImpl(isVolatile, isConst, isStatic, isRegister, isStriped);
+    if (varDeclEncoding_ >= 0) {
+        std::function<void(Statement*)> set = [&](Statement* s) {
+            if (auto* vd = dynamic_cast<VariableDeclaration*>(s)) vd->encoding = varDeclEncoding_;
+            else if (auto* cs = dynamic_cast<CompoundStatement*>(s); cs && cs->isDeclGroup)
+                for (auto& x : cs->statements) set(x.get());
+        };
+        set(st.get());
+    }
+    varDeclEncoding_ = saved;
+    return st;
+}
+
+std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile, bool isConst, bool isStatic, bool isRegister, bool isStriped) {
     int constexprSign = -1;
     const bool isConstexpr = declIsConstexpr(pos, constexprSign);   // (#804)
     std::unique_ptr<Expression> alignmentExpr = nullptr;
@@ -3104,6 +3129,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
         // (stars and pointer-const are handled separately below for variable declarations)
         size_t preTypePos = pos;
         auto ts = parseTypeSpecifier();
+        varDeclEncoding_ = ts.encoding;
         if (ts.valid) {
             type = ts.name;
             isSigned = ts.isSigned;
@@ -3876,6 +3902,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         // #840). A pointer a typedef made: volatile when the typedef was
         // (whichever level it qualified)
         bool mIsVolatile = false;
+        int mEncoding = -1;   // (#778)
         bool baseVolatileOf = false;   // (the base type's: before the type, or the typedef's)
         while (match(TokenType::VOLATILE) || match(TokenType::CONST) || match(TokenType::RESTRICT)) {
             if (tokens[pos-1].type == TokenType::CONST) mIsConst = true;
@@ -3917,6 +3944,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             memberFpSig = ts.funcPtrSig;
             if (ts.isConst) mIsConst = true;
             if (ts.isVolatile) mIsVolatile = true;
+            mEncoding = ts.encoding;
             baseVolatileOf = mIsVolatile;
             // with '*'s in the declarator, only a const after the last one
             // makes the member itself const (and volatile, #840)
@@ -3955,6 +3983,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             int bw = parseBitfieldWidth(type, "", true);
             StructMember sm;
             sm.type = type; sm.pointerLevel = ptrLevel; sm.isSigned = mIsSigned; sm.isVolatile = mIsVolatile;
+            sm.encoding = mEncoding;
             sm.name = "__unnamed_bf_" + std::to_string(def->members.size());
             sm.bitWidth = bw;
             while (tryParseAttribute()) {}
@@ -4059,6 +4088,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         StructMember sm;
         memberType(sm, ptrLevel);
         sm.name = memberName; sm.isConst = mIsConst; sm.isVolatile = mIsVolatile; sm.alignment = takePendingAlign();
+        sm.encoding = mEncoding;
         takePendingSection(false);
         sm.alignmentExpr = std::move(mAlignmentExpr); sm.isAnonymous = false;
         sm.arrayDims = memberArrayDims; sm.bitWidth = memberBitWidth;
@@ -4113,6 +4143,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             StructMember esm;
             memberType(esm, extraPtr);
             esm.name = extraName; esm.isConst = extraConst; esm.isVolatile = extraVolatile;
+            esm.encoding = mEncoding;
             esm.arrayDims = extraDims; esm.bitWidth = extraBitWidth;
             if (type == "__bit" && extraPtr == 0 && extraDims.empty() && esm.bitWidth == 0) esm.bitWidth = 1;
             esm.isFlexible = extraFlex;
@@ -4516,6 +4547,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
         int castPtrLevel = 0;
         std::vector<int> castArrayDims;
         bool castVolatile = false, castConst = false;
+        int castEncoding = -1;   // (#778)
 
         if (isTypeStartToken()) {
             auto ts = parseTypeSpecifier();
@@ -4525,6 +4557,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
             // (a typedef's qualifiers are not kept: cl45 takes its pointee as volatile)
             castVolatile = ts.isVolatile || ts.fromTypedef;
             castConst = ts.isConst;
+            castEncoding = ts.encoding;
             // (pair __far *) with typedef T pair[N]: a far pointer to the
             // array (#347); (pair *): a pointer to it, cast as void * (a
             // cast keeps no row: assign it to a pair *p to index it)
@@ -4643,6 +4676,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
             castPtrLevel += (int)castArrayDims.size();  // a cast to an array type decays
             auto castNode = std::make_unique<CastExpression>(castType, castPtrLevel, castSigned, std::move(operand));
             castNode->isVolatile = castVolatile;
+            castNode->encoding = castEncoding;
             return setPos(std::move(castNode), startToken);
         } else {
             pos = savedPos; // backtrack, let parsePrimary handle it as parenthesized expr
@@ -5138,6 +5172,7 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
         // from $80 up when plain char is signed ('S' is $D3: -45)
         if (litToken.charConst && val >= 0x80 && val <= 0xFF && signedDefault && !unsignedChar) val -= 0x100;
         auto lit = std::make_unique<IntegerLiteral>(val);
+        if (litToken.charConst) lit->encoding = litToken.strEncoding;   // p'x' s'x' a'x' (#778)
         lit->isLongLong = longs >= 2;
         if (isUnsigned && !isLong && (uint64_t)val > 0xFFFF) isLong = true; // 0x80000001U
         if (isLong) {
@@ -5397,7 +5432,8 @@ bool Parser::isTypeStartToken() const {
 bool Parser::isTypeStartAt(size_t look) const {
     if (look >= tokens.size()) return false;
     TokenType t = tokens[look].type;
-    return t == TokenType::INT || t == TokenType::CHAR || t == TokenType::LONG ||
+    return isEncodingAt(look) ||
+           t == TokenType::INT || t == TokenType::CHAR || t == TokenType::LONG ||
            t == TokenType::SHORT || t == TokenType::VOID || t == TokenType::BOOL ||
            t == TokenType::FLOAT || t == TokenType::DOUBLE || t == TokenType::COMPLEX ||
            t == TokenType::SIGNED || t == TokenType::UNSIGNED ||
@@ -5411,6 +5447,19 @@ bool Parser::isTypeStartAt(size_t look) const {
 
 Parser::TypeSpec Parser::parseTypeSpecifier() {
     TypeSpec ts = parseTypeSpecifierRaw();
+    // its encoding (#778): written before or after the type, or the typedef's
+    const Token& at = tokens[pos > 0 ? pos - 1 : 0];
+    while (isEncodingAt(pos)) tryParseAttribute();
+    if (pendingEncoding_ >= 0) {
+        if (ts.encoding >= 0 && ts.encoding != pendingEncoding_)
+            throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error,
+                "a character type has one encoding (the typedef's is another)"));
+        ts.encoding = pendingEncoding_;
+        pendingEncoding_ = -1;
+    }
+    if (ts.valid && ts.encoding >= 0 && ts.name != "char")
+        throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error,
+            "'__petscii', '__ascii' and '__screen' qualify a character type, not '" + ts.name + "'"));
     // Plain integer types follow the active default (cc45: unsigned)
     if (ts.valid && !ts.fromTypedef && !ts.isSigned && !ts.isUnsigned &&
         (ts.name == "char" || ts.name == "int" || ts.name == "long"))
@@ -5486,7 +5535,9 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         else if (match(TokenType::INT)) ts.name = "int";
         else if (match(TokenType::CHAR)) ts.name = "char";
         else if (peek().type == TokenType::IDENTIFIER && isTypedef(peek().value)) {
-            ts.name = typedefOf(advance().value).baseType;
+            TypeAlias ta = typedefOf(advance().value);
+            ts.name = ta.baseType;
+            ts.encoding = ta.encoding;   // (#778)
             ts.fromTypedef = true;
         }
         else ts.name = "int"; // bare 'unsigned'
@@ -5574,6 +5625,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         ts.isSigned = ta.isSigned;
         ts.fromTypedef = true;
         if (ta.isVolatile) ts.isVolatile = true;   // (typedef volatile T V; #825)
+        ts.encoding = ta.encoding;                 // (#778)
         ts.pointerLevel = ta.pointerLevel;
         ts.arrayDims = ta.arrayDims;
         ts.vlaDimVars = ta.vlaDimVars;
@@ -5773,7 +5825,21 @@ std::string Parser::takePendingSection(bool variable) {
     return n;
 }
 
+int Parser::encodingOf(const std::string& w) {
+    return w == "__petscii" ? 0 : w == "__ascii" ? 1 : w == "__screen" ? 2 : -1;
+}
+
 bool Parser::tryParseAttribute() {
+    // __petscii / __ascii / __screen (#778): the character type's encoding
+    if (isEncodingAt(pos)) {
+        const Token& t = advance();
+        int e = encodingOf(t.value);
+        if (pendingEncoding_ >= 0 && pendingEncoding_ != e)
+            throw std::runtime_error(formatDiagnostic(t.sourceFile, t.line, t.column, Severity::Error,
+                "a character type has one encoding ('" + t.value + "' after another)"));
+        pendingEncoding_ = e;
+        return true;
+    }
     if (!match(TokenType::ATTRIBUTE)) return false;
 
     // Expect (( ... ))
@@ -5958,6 +6024,7 @@ bool Parser::tryParseAttribute() {
 
 void Parser::parseTypedef() {
     bool tdVolatile = false;
+    int tdEncoding = -1;   // (#778)
     int tdSpace = 0;   // (3: __far)
     int tdInner = 0;   // the far pointer's pointee's own levels (#990)
     std::string baseType;
@@ -5977,6 +6044,7 @@ void Parser::parseTypedef() {
         typedefArrayDims = ts.arrayDims;
         tdSpace = ts.addressSpace;
         tdVolatile = ts.isVolatile;
+        tdEncoding = ts.encoding;
     }
     // Skip __attribute__ after type: typedef short __attribute__((...)) T;
     while (tryParseAttribute()) {}
@@ -6063,6 +6131,7 @@ void Parser::parseTypedef() {
     applyVectorMode(declBase, ptrLevel, declSigned);
     TypeAlias ta{declBase, ptrLevel, declSigned, false, nullptr, arrayDims};
     ta.isVolatile = tdVolatile;
+    ta.encoding = tdEncoding;
     bool anyVla = false;
     for (const auto& v : vlaDimVars) if (!v.empty()) anyVla = true;
     if (anyVla) {

@@ -48,6 +48,8 @@ public:
     bool castIsSigned = false;
     bool isLongLong = false;   // an LL suffix: a long long (64 bits) when the value needs them
     bool isNullptr = false;    // nullptr (C23, #799): (void *)0 that converts to no integer without a cast
+    // a character constant's encoding by its prefix (#778): 0 p'x', 1 a'x' / @'x', 2 s'x'; -1 none
+    int encoding = -1;
     IntegerLiteral(int64_t v) : value(v) {}
     void accept(ASTVisitor& visitor) override;
 };
@@ -210,6 +212,7 @@ public:
     int pointerLevel;
     bool isSigned = false;
     bool isVolatile = false;    // (volatile T *): what the pointer reaches is volatile (cl45)
+    int encoding = -1;          // (__petscii char *) ... (#778); -1 a plain char
     std::unique_ptr<Expression> expression;
     CastExpression(const std::string& t, int p, bool s, std::unique_ptr<Expression> e)
         : targetType(t), pointerLevel(p), isSigned(s), expression(std::move(e)) {}
@@ -249,6 +252,9 @@ public:
     bool isPlainUnsigned = false;
     std::string name;
     bool isVolatile = false;
+    // the encoding of its characters (#778): __petscii 0, __ascii 1, __screen 2,
+    // -1 a plain char (or not a character type); any pointer level
+    int encoding = -1;
     bool pointeeVolatile = false;   // volatile T *p: what p points to is volatile (cl45)
     bool isConst = false;        // const on the base type (pointed-to data is const)
     bool isPointerConst = false; // const on the pointer itself (pointer variable is const)
@@ -487,6 +493,7 @@ struct StructMember {
     std::string name;
     bool isConst = false;
     bool isVolatile = false;    // volatile anywhere in its type (volatile int x, int *volatile p; #825)
+    int encoding = -1;          // __petscii / __ascii / __screen (#778)
     int alignment = 0;
     std::unique_ptr<Expression> alignmentExpr;
     bool isAnonymous = false;
@@ -548,6 +555,7 @@ struct Parameter {
     // a plain char/short/int/long (unsigned only by cc45's default; cl45's mega65-signedness)
     bool isPlainUnsigned = false;
     bool isMaybeUnused = false;   // [[maybe_unused]] / __attribute__((unused)) (#803)
+    int encoding = -1;            // __petscii / __ascii / __screen (#778)
 };
 
 class FunctionDeclaration : public Statement {
@@ -555,6 +563,7 @@ public:
     std::string name;
     std::string returnType;
     int returnPointerLevel = 0;
+    int returnEncoding = -1;      // __petscii / __ascii / __screen char result (#778)
     bool isSigned = false;
     std::vector<Parameter> parameters;
     std::unique_ptr<CompoundStatement> body;
