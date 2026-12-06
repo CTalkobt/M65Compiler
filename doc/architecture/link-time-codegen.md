@@ -102,11 +102,10 @@ them.
 3. **Stale plan.** A plan that left functions unplanned, i.e. objects compiled with a plan but with candidates
    (`cc45.zc.*`) for functions not marked `cc45.zpplanned`, gets a `-v` note only. It costs bytes, not correctness.
 
-`-Wno-zp-plan` turns the warnings off.
-
 ### A1's documentation and test
 
-- `ln45.md` gets the new warnings and `-Wno-zp-plan`.
+- `ln45.md` gets the new warnings (no switch to turn them off: each names a real mismatch, fixed by making the plan
+  from the link or by LTO).
 - `cc45.md` gets `-fzp-plan`'s records.
 - `test_linker.sh`: two programs sharing an object; a plan made from one of them, used in the other, wraps a function
   there, and A1's warning names it. A plan made from the same link gives no warning.
