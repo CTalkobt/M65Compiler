@@ -64,6 +64,7 @@ Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md]
 - [Standard library](architecture/stdlib.md) and [CBM KERNAL interface](architecture/stdcbm.md)
 - [Striped arrays](architecture/striped-arrays.md) (`__striped`: an array of structs kept as one byte plane per byte of the element)
 - [Cross-module optimization](architecture/cross-module-optimization.md) and [link-time ZP calling](architecture/link-time-zp-calling.md) (a design proposal, not implemented)
+- [Link-time code generation and the base-page plan](architecture/link-time-codegen.md) (#1026: the plan's stopgaps and LTO; a design for review, not implemented)
 - [Linters](architecture/lint.md) — the design of al45 and cl45 and their shared core
 - [asmCvt45 conversion guide](architecture/asmCvt45-guide.md) — what each assembler dialect keeps, translates and loses
 - [Benchmarks](architecture/benchmarks.md) — `make bench`: the 6502 C compiler benchmarks in xemu, beside the other compilers' published results
