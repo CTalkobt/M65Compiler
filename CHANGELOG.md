@@ -16,6 +16,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `__ovl_munmap`), so a far call made from code under the window returns into it. Other programs leave the
   overlay mapped, as before.
 - Test `src/test-resources/under/` (`test_xemu.sh`, both conventions).
+
 ### cc45: subscript of a value neither array nor pointer is an error (#1033)
 
 - `x[i]` where neither operand is an array or a pointer (`int k; k[1]`, or a local hiding a global array of the
