@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: a base-page plan that does not fit the link is named (#1026)
+
+- A two-pass base-page plan (`--zp-plan-out`, `cc45 -fzp-plan`) fits the link it was made from. Used for another
+  program (astrocrash's m65keys and m65bench builds with the main program's plan), its blocks can be wrapped there,
+  silently until now. cc45 records the plan an object was compiled with and the functions it planned; ln45 warns,
+  naming the planned functions it had to wrap, and when objects were compiled with different plans.
+- The design of link-time code generation, which replaces the plan: `doc/architecture/link-time-codegen.md`.
+
 ### ca45: the optimizer's time (#946)
 
 - A 14,000-line file cc45 writes (`basic_gfx.c`) assembles in 0.7 s instead of 16 s, and `make lib` takes 7 s instead

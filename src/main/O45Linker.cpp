@@ -3179,6 +3179,24 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
     std::vector<std::pair<std::string, uint32_t>> blocks = zarOrder(sizes, reach);
     const uint32_t area = ZAR_HI - zarLo_ - zpVarTotal_;   // (the __zp variables are above)
     if (!zpPlanOut_.empty()) buildZpPlan(reach, area);
+    // cc45 -fzp-plan's records (#1026): the plan each object was compiled
+    // with (cc45.zpplan.<hash>) and the functions whose blocks are the plan's
+    // (cc45.zpplanned.<f>). A plan fits the link it was made from; in another
+    // one its blocks may not fit, and ln45 says so, naming them
+    std::set<std::string> planned;
+    std::map<std::string, std::string> planObject;   // plan hash -> an object compiled with it
+    for (const auto& input : objects_)
+        for (const auto& exp : input.obj.exports) {
+            if (exp.name.rfind("cc45.zpplanned.", 0) == 0) planned.insert(exp.name.substr(15));
+            else if (exp.name.rfind("cc45.zpplan.", 0) == 0) planObject.emplace(exp.name.substr(12), input.filename);
+        }
+    if (planObject.size() > 1 && warnStream_) {
+        *warnStream_ << "ln45: warning: objects compiled with different base-page plans (cc45 -fzp-plan):";
+        int n = 0;
+        for (const auto& [h, file] : planObject) *warnStream_ << (n++ ? ", " : " ") << file;
+        *warnStream_ << std::endl;
+    }
+    std::set<std::string> planMiss;   // planned functions involved in a wrapper
     for (const auto& [f, len] : blocks) {
         std::vector<std::pair<uint32_t, uint32_t>> busy;
         for (const auto& [g, at] : zarOffset_)
@@ -3207,7 +3225,9 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
                 bool gInside = reach[f].count(g) || unsafe.count(f) || unsafe.count(g);
                 if (fInside && zarWrapped_.insert(f).second) wrapped += (wrapped.empty() ? "" : ", ") + f;
                 if (gInside && zarWrapped_.insert(g).second) wrapped += (wrapped.empty() ? "" : ", ") + g;
+                if (planned.count(g)) planMiss.insert(g);
             }
+            if (planned.count(f)) planMiss.insert(f);
             if (warnStream_)
                 *warnStream_ << "ln45: warning: base-page storage: " << f << " needs " << len
                              << " bytes of the base page that functions active together with it use; calls to "
@@ -3224,6 +3244,16 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
             mapBasePage_.push_back(l.str());
             Logger::stream(LogLevel::DEBUG) << l.str() << "\n";
         }
+    }
+    if (!planMiss.empty() && warnStream_) {
+        *warnStream_ << "ln45: warning: the base-page plan (cc45 -fzp-plan) does not fit this link: the blocks of ";
+        int n = 0;
+        for (const auto& f : planMiss) {
+            if (n == 4) { *warnStream_ << " (and " << planMiss.size() - 4 << " more)"; break; }
+            *warnStream_ << (n++ ? ", " : "") << f;
+        }
+        *warnStream_ << " are the plan's and share bytes with functions active together with them; make the plan "
+                        "from this link (ln45 --zp-plan-out)" << std::endl;
     }
     ln45info() << "base-page blocks: " << blocks.size() << " functions, " << zarTotal_ << " bytes in "
                << zarUsed_ << "\n";

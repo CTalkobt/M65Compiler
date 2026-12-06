@@ -177,6 +177,8 @@ std::string IRCodeGen::elemYOperand(const ElemY& e) {
 // CC45_ZP_PLAN; #304): "fn <function> <storage symbol>..." lines, every
 // function ln45 planned (perhaps with none). Read once; a file that cannot be
 // read is a warning (the local rule then)
+static uint32_t zpPlanHash_ = 0;
+uint32_t IRCodeGen::zpPlanHash() { zpPlan(); return zpPlanHash_; }
 const std::map<std::string, std::set<std::string>>& IRCodeGen::zpPlan() {
     static std::map<std::string, std::set<std::string>> plan;
     static bool loaded = false;
@@ -189,13 +191,16 @@ const std::map<std::string, std::set<std::string>>& IRCodeGen::zpPlan() {
         std::cerr << "cc45: warning: cannot read the base-page plan '" << path << "' (-fzp-plan): ignored" << std::endl;
         return plan;
     }
+    uint32_t h = 2166136261u;
     for (std::string line; std::getline(in, line); ) {
+        for (unsigned char c : line + "\n") h = (h ^ c) * 16777619u;
         std::istringstream ls(line);
         std::string kw, fnName, sym;
         if (!(ls >> kw >> fnName) || kw != "fn") continue;
         auto& vars = plan[fnName];
         while (ls >> sym) vars.insert(sym);
     }
+    zpPlanHash_ = h;
     return plan;
 }
 
@@ -3667,6 +3672,14 @@ void IRCodeGen::emitGlobals(const ir::Module& mod, bool relocMode) {
 
     // Emit .global directives for non-static globals and functions
     if (relocMode) {
+        // compiled with ln45's base-page plan (-fzp-plan): which one, so ln45
+        // sees objects compiled with different plans (#1026)
+        if (!zpPlan().empty()) {
+            char hx[9];
+            snprintf(hx, sizeof hx, "%08x", zpPlanHash());
+            emit(std::string(".weak cc45.zpplan.") + hx);
+            emit(std::string("cc45.zpplan.") + hx + " = 1");
+        }
         // __section variables: ln45 defines their symbols (an object's part
         // of a section: cc45.sectsize.NAME bytes; its address from
         // cc45.section.NAME or ln45 --section; each variable's offset in the
@@ -4969,7 +4982,13 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             const std::set<std::string>* planned = nullptr;
             if (const auto& plan = zpPlan(); !plan.empty()) {
                 auto it = plan.find(fn.name);
-                if (it != plan.end()) planned = &it->second;
+                if (it != plan.end()) {
+                    planned = &it->second;
+                    // (for ln45: its block is the plan's, which may not fit
+                    // another link than the plan's, #1026)
+                    emit((fn.isWeak ? ".weak cc45.zpplanned." : ".global cc45.zpplanned.") + fn.name);
+                    emit("cc45.zpplanned." + fn.name + " = 1");
+                }
             }
             // (its storage symbol: sacSymbol's, but currentFn_ is not set yet)
             auto symOf = [&](uint32_t v) {
