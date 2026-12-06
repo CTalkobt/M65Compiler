@@ -1781,6 +1781,34 @@ else
     failed=$((failed + 1))
 fi
 
+# Packed BCD (#771): constants encoded when compiled (a static one in its
+# bytes), + - calls the decimal-mode routines; errors: a digit count, a
+# constant that does not fit, * & -, a BCD value to an integer without a
+# cast, a run-time integer in an operation
+bcd_t() { printf '#include <bcd.h>\n%s\n' "$2" > "build/test/test_bcd_$1.c"; }
+bcd_t ok   '__bcd(4) s = 1250; bcd16_t f(bcd16_t a) { return a + 1; }'
+bcd_t dig  '__bcd(3) x;'
+bcd_t fit  '__bcd(4) x = 12345;'
+bcd_t mul  'bcd16_t s; void f(void) { s = s * 2; }'
+bcd_t neg  'bcd16_t s; void f(void) { s = -s; }'
+bcd_t conv 'bcd16_t s; int f(void) { int n = s; return n; }'
+bcd_t mix  'bcd16_t s; unsigned n; void f(void) { s = s + n; }'
+bcd_err() { ! ./bin/cc45 -O2 -c "build/test/test_bcd_$1.c" -o "build/test/test_bcd_$1.o45" > "build/test/test_bcd_$1.err" 2>&1 && grep -q "$2" "build/test/test_bcd_$1.err"; }
+if ./bin/cc45 -O2 -S build/test/test_bcd_ok.c -o build/test/test_bcd_ok.s45 2>/dev/null &&
+   grep -q '\$50, \$12\|\$1250\|4688' build/test/test_bcd_ok.s45 && grep -q '___bcd_add16' build/test/test_bcd_ok.s45 &&
+   bcd_err dig '__bcd(D): D decimal digits, 2, 4 or 8' &&
+   bcd_err fit '12345 does not fit __bcd(4) (0 to 9999)' &&
+   bcd_err mul "operator '\*' on '__bcd(4)'" &&
+   bcd_err neg "operator '-' on '__bcd(4)'" &&
+   bcd_err conv "a '__bcd(4)' value converted to 'int' without a cast" &&
+   bcd_err mix "an integer with a '__bcd(4)' value"; then
+    echo "SUCCESS: packed BCD: constants encoded, decimal-mode +, errors (#771)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: packed BCD (#771)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
 # through another file

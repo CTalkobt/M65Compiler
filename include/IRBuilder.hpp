@@ -120,6 +120,15 @@ public:
     ir::Operand fixedTo(ir::Operand raw, int code, ir::Type t, bool isSigned, const ir::SourceLoc& sl);
     bool emitFixedBinary(BinaryOperation& node);
     void fixedConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr);
+    // BCD (#771, IRBuilderFixed.cpp)
+    int bcdDigits(Expression* e);
+    bool bcdConstRaw(Expression* e, int digits, int64_t& raw);
+    void bcdCall(const char* fn, Expression& at, std::vector<std::unique_ptr<Expression>*> args);
+    ir::Operand bcdValue(Expression* e, int digits);
+    bool emitBcdBinary(BinaryOperation& node);
+    bool emitBcdCast(CastExpression& node);
+    bool emitBcdUnary(UnaryOperation& node);
+    void bcdConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr);
     const FunctionDeclaration* returningFunction();         // the function (or the inlined one) a return is of
     bool returnsBool();                                     // the function (or the inlined one) returns _Bool
     std::map<std::string, std::vector<bool>> functionParamBool_;   // its _Bool parameters
@@ -579,6 +588,7 @@ private:
     std::set<const void*> lintSeen_;   // nodes already judged (a function can be lowered twice)
     bool signedDefault_ = false;       // the function being built was parsed under signed_default (#612)
     static IRTypeInfo fixedInfo(int code);   // a fixed-point type's (IRBuilderFixed.cpp)
+    static IRTypeInfo bcdInfo(int digits);   // a BCD type's (#771)
     // Far pointers (#68, IRBuilderFar.cpp): what a far pointer reaches
     struct FarElem {
         std::string type;

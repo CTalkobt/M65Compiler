@@ -1046,6 +1046,10 @@ std::string Preprocessor::process(const std::string& source,
     if (isCompiler && code.find("fixed.h") == std::string::npos && code.find("__fixed") != std::string::npos &&
         !findIncludeFile("fixed.h", getDirectory(currentFile)).empty())
         prefix += "#include <fixed.h>\n";
+    // __bcd(D) (#771): <bcd.h>, the conversions' and arithmetic's routines
+    if (isCompiler && code.find("bcd.h") == std::string::npos && code.find("__bcd") != std::string::npos &&
+        !findIncludeFile("bcd.h", getDirectory(currentFile)).empty())
+        prefix += "#include <bcd.h>\n";
     if (!prefix.empty())
         return processInternal(prefix + "#line 1 \"" + currentFile + "\"\n" + source, currentFile, 0);
     return processInternal(source, currentFile, 0);

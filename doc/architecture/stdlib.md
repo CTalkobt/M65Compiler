@@ -99,6 +99,7 @@ The C99 prototypes take `restrict` where the standard has it (`<string.h>`: `mem
 | `event_system.h` | publish / subscribe events, deferred queue ([§12](#12-other-library-backed-headers)) | library (`stdlib/event_system.c`) |
 | `mem_pool.h` | fixed-size object pools, linear arenas, a pool per type ([§12](#12-other-library-backed-headers)) | library (`stdlib/mem_pool.c`) |
 | `fixed.h` | the run time and macros of `__fixed(I, F)` ([§5](#fixedh)) | library (`stdlib_asm/fixed.s45`); included automatically |
+| `bcd.h` | the run time and names of `__bcd(D)` ([§5](#bcdh)) | library (`stdlib_asm/bcd_arith.s45`, `stdlib/bcd.c`); included automatically |
 | `audio_tune.h` | the tune (song) player ([§12](#12-other-library-backed-headers)) | library (`stdlib_asm/tune.s45`, `tune_code.s45`) |
 | `sincos.h`, `sincos16.h` | integer sine tables ([§14](#14-headers-without-a-library-implementation)) | header only (`static` tables and code) |
 | `overlay.h` | `__ovl_current` (the code overlay in the region), `__ovl_region`: in a program with code overlays (the runtime `stdlib_asm/ovl.s45`, and `ovl_load.s45`, `ovl_map.s45`, `ovl_jmp.s45` when needed, #689; [ln45: Code Overlays](../bin/ln45.md#code-overlays)) | library / ln45 |
@@ -207,6 +208,20 @@ The fixed-point types `__fixed(I, F)` (`__fixed8_8`, `__fixed16_16`) are cc45's 
 | `signed long __fx32_mul(signed long a, signed long b, unsigned char f)`, `__fx32_div` | *asm* (`stdlib_asm/fixed.s45`). The integers of two 32-bit fixed values of `f` fraction bits: `(a * b) >> f` and `(a << f) / b`, truncated toward 0. The magnitudes go through the hardware multiplier ($D770 × $D774 → $D778, ready at once) and divider (the 32.32 quotient at $D768, after its busy bit at $D70F); 5 bytes of the 64-bit result from byte f / 8 (32 - f for the quotient), shifted the rest. cc45 calls them for `*` and `/` |
 | `fixedToFloat(v)`, `fixedToInt(v)` | Macros: any fixed value as a `float` (`printf("%f", fixedToFloat(x))`) or a `signed long`, the fraction dropped toward 0 |
 | `toFloat8_8(v)`, `toFloat16_16(v)`, `toInt8_8(v)`, `toInt16_16(v)` | Macros: the same, v converted to `__fixed8_8` / `__fixed16_16` first |
+
+### bcd.h
+
+The packed-BCD types `__bcd(D)` are cc45's own ([cc45.md](../bin/cc45.md#bcd-__bcdd)); the header comes with them
+(included automatically when a file names `__bcd`):
+
+| Name | Description |
+|------|-------------|
+| `bcd8_t`, `bcd16_t`, `bcd32_t` | `__bcd(2)`, `__bcd(4)`, `__bcd(8)` |
+| `__bcd_add8(a, b)`, `__bcd_sub8`, `__bcd_add16`, `__bcd_sub16`, `__bcd_add32`, `__bcd_sub32` | *asm* (`stdlib_asm/bcd_arith.s45`). a + b, a - b of the BCD bytes in decimal mode, inside `php; sei; sed; … plp`, wrapping at 10^D. cc45 calls them for `+ - += -= ++ --` |
+| `unsigned int __bin2bcd16(unsigned int v)`, `unsigned long __bin2bcd32(unsigned long v)` | `stdlib/bcd.c`. v's decimal digits as BCD bytes (modulo 10^4 / 10^8). cc45 calls them to convert an integer |
+| `unsigned int __bcd2bin16(unsigned int v)`, `unsigned long __bcd2bin32(unsigned long v)` | The value of BCD bytes. cc45 calls them for a cast to an integer |
+| `char *bcd_str(char *buf, bcd32_t v, unsigned char digits)` | The lowest `digits` (1-8) digits as PETSCII text, leading zeros kept, then a 0; returns `buf` |
+| `bcd_digit(v, n)` | Macro (`__bcd_digit`): digit n of v, 0 the lowest |
 
 ## 6. Character Utilities (`ctype.h`)
 

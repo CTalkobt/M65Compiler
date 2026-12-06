@@ -291,3 +291,235 @@ void IRBuilder::fixedConvertTo(std::unique_ptr<Expression>& e, const std::string
     e = std::make_unique<CastExpression>(targetType, 0, true, std::move(e));
     e->line = line; e->column = col; e->sourceFile = file;
 }
+
+// ---------------------------------------------------------------------------
+// BCD (#771): __bcd(D), D packed decimal digits (2, 4, 8: I8, I16, I32),
+// unsigned, the low digits first. Integer constants are encoded when
+// compiled; a run-time integer converts by __bin2bcd16/32, a BCD value to an
+// integer only by a cast (__bcd2bin16/32); + - (and += -= ++ --) call
+// <bcd.h>'s decimal-mode routines; comparisons are the bytes' (unsigned,
+// right for packed BCD); other operators are errors.
+
+static std::string bcdShown(int d) { return "__bcd(" + std::to_string(d) + ")"; }
+
+static ir::Type bcdIrType(int d) { return d == 2 ? ir::Type::I8 : d == 4 ? ir::Type::I16 : ir::Type::I32; }
+
+IRBuilder::IRTypeInfo IRBuilder::bcdInfo(int d) {
+    return {bcdIrType(d), "__bcd" + std::to_string(d), false, ir::Type::VOID, d / 2};
+}
+
+int IRBuilder::bcdDigits(Expression* e) {
+    if (!e) return 0;
+    IRTypeInfo ti = getExprTypeInfo(e);
+    if (ti.type == ir::Type::PTR) return 0;
+    return bcdTypeDigits(ti.typeName);
+}
+
+// a constant (not a BCD value) encoded in d digits: raw; an error for a
+// negative one or one of more digits (reported at e)
+bool IRBuilder::bcdConstRaw(Expression* e, int d, int64_t& raw) {
+    if (bcdDigits(e)) return false;
+    int64_t c;
+    if (!evalConstInt(e, c)) return false;
+    int64_t lim = d == 2 ? 100 : d == 4 ? 10000 : 100000000;
+    if (c < 0 || c >= lim) {
+        errors_.push_back(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error,
+            std::to_string(c) + " does not fit " + bcdShown(d) + " (0 to " + std::to_string(lim - 1) + ")"));
+        c = 0;
+    }
+    raw = 0;
+    for (int s = 0; c; s += 4, c /= 10) raw |= (int64_t)(c % 10) << s;
+    return true;
+}
+
+// fn(args...) called with the AST's expressions: its value in lastValue_
+// (the expressions moved back after)
+void IRBuilder::bcdCall(const char* fn, Expression& at, std::vector<std::unique_ptr<Expression>*> args) {
+    FunctionCall call(fn);
+    call.line = at.line; call.column = at.column; call.sourceFile = at.sourceFile;
+    for (auto* a : args) call.arguments.push_back(std::move(*a));
+    visit(call);
+    for (size_t i = 0; i < args.size(); i++) *args[i] = std::move(call.arguments[i]);
+}
+
+// e as a d-digit BCD value: a constant encoded, a BCD value widened or narrowed
+ir::Operand IRBuilder::bcdValue(Expression* e, int d) {
+    int64_t raw;
+    if (bcdConstRaw(e, d, raw)) return ir::Operand::imm(raw, bcdIrType(d));
+    e->accept(*this);
+    return emitCast(lastValue_, bcdIrType(d), false);
+}
+
+bool IRBuilder::emitBcdBinary(BinaryOperation& node) {
+    const std::string& op = node.op;
+    int dl = bcdDigits(node.left.get()), dr = bcdDigits(node.right.get());
+    if (!dl && !dr) return false;
+    IRTypeInfo li = getExprTypeInfo(node.left.get()), ri = getExprTypeInfo(node.right.get());
+    if (li.type == ir::Type::PTR || ri.type == ir::Type::PTR) return false;
+    if (op == "&&" || op == "||" || op == ",") return false;
+    bool arith = op == "+" || op == "-";
+    bool cmp = op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!=";
+    int d = std::max(dl, dr);
+    ir::Type t = bcdIrType(d);
+    if (!arith && !cmp) {
+        errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+            "operator '" + op + "' on '" + bcdShown(d) + "' (BCD values have + - and comparisons)"));
+        lastValue_ = ir::Operand::imm(0, t);
+        return true;
+    }
+    // the other operand: a BCD value or an integer constant
+    for (Expression* e : {node.left.get(), node.right.get()}) {
+        int64_t c;
+        if (bcdDigits(e) || evalConstInt(e, c)) continue;
+        errors_.push_back(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error,
+            "an integer with a '" + bcdShown(d) + "' value: convert it first ((" + bcdShown(d) + ")n)"));
+        lastValue_ = ir::Operand::imm(0, t);
+        return true;
+    }
+    ir::SourceLoc sl = loc(node);
+    if (cmp) {
+        ir::Operand a = bcdValue(node.left.get(), d), b = bcdValue(node.right.get(), d);
+        ir::Op c = op == "<" ? ir::Op::CMP_LTU : op == ">" ? ir::Op::CMP_GTU : op == "<=" ? ir::Op::CMP_LEU
+                 : op == ">=" ? ir::Op::CMP_GEU : op == "==" ? ir::Op::CMP_EQ : ir::Op::CMP_NE;
+        lastValue_ = fixedOp(c, a, b, ir::Type::I8, sl);
+        lastValueSigned_ = false;
+        return true;
+    }
+    std::string fn = std::string(op == "+" ? "__bcd_add" : "__bcd_sub") + std::to_string(d * 4);
+    if (!functionReturnTypes_.count(fn)) {
+        errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+            fn + " is not declared (#include <bcd.h>)"));
+        lastValue_ = ir::Operand::imm(0, t);
+        return true;
+    }
+    // the operands as the type: casts (a constant encoded, a BCD value widened)
+    std::string tn = "__bcd" + std::to_string(d);
+    auto wrap = [&](std::unique_ptr<Expression>& e) {
+        auto c = std::make_unique<CastExpression>(tn, 0, false, std::move(e));
+        c->line = node.line; c->column = node.column; c->sourceFile = node.sourceFile;
+        e = std::move(c);
+    };
+    wrap(node.left);
+    wrap(node.right);
+    bcdCall(fn.c_str(), node, {&node.left, &node.right});
+    node.left = std::move(static_cast<CastExpression*>(node.left.get())->expression);
+    node.right = std::move(static_cast<CastExpression*>(node.right.get())->expression);
+    lastValue_ = emitCast(lastValue_, t, false);
+    lastValueSigned_ = false;
+    return true;
+}
+
+// (T)e with T or e BCD; false: neither
+bool IRBuilder::emitBcdCast(CastExpression& node) {
+    int to = bcdTypeDigits(node.targetType), from = bcdDigits(node.expression.get());
+    if (!to && !from) return false;
+    if (!to && isBoolType(node.targetType)) return false;   // ((_Bool)v: not zero)
+    IRTypeInfo ti = getExprTypeInfo(node.expression.get());
+    if (ti.type == ir::Type::PTR || structOf(node.targetType) || structOf(ti.typeName)) return false;
+    ir::SourceLoc sl = loc(node);
+    if (to) {
+        ir::Type t = bcdIrType(to);
+        if (from) {   // another BCD width: zero digits added, or the high ones dropped
+            node.expression->accept(*this);
+            lastValue_ = emitCast(lastValue_, t, false);
+        } else if (int64_t raw; bcdConstRaw(node.expression.get(), to, raw)) {
+            lastValue_ = ir::Operand::imm(raw, t);
+        } else if (ti.type == ir::Type::F32) {
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                "a float converted to '" + bcdShown(to) + "': convert it to an integer first"));
+            lastValue_ = ir::Operand::imm(0, t);
+        } else {
+            // a run-time integer: its decimal digits (modulo 10^4 / 10^8)
+            bool wide = to == 8 || ti.type == ir::Type::I32;
+            const char* fn = wide ? "__bin2bcd32" : "__bin2bcd16";
+            auto c = std::make_unique<CastExpression>(wide ? "long" : "int", 0, false, std::move(node.expression));
+            c->line = node.line; c->column = node.column; c->sourceFile = node.sourceFile;
+            node.expression = std::move(c);
+            bcdCall(fn, node, {&node.expression});
+            node.expression = std::move(static_cast<CastExpression*>(node.expression.get())->expression);
+            lastValue_ = emitCast(lastValue_, t, false);
+        }
+        lastValueSigned_ = false;
+        return true;
+    }
+    // a BCD value to an integer or a float: its value
+    ir::Type t = mapType(node.targetType, 0);
+    if (t != ir::Type::I8 && t != ir::Type::I16 && t != ir::Type::I32 && t != ir::Type::F32) return false;
+    bcdCall(from == 8 ? "__bcd2bin32" : "__bcd2bin16", node, {&node.expression});
+    lastValue_ = emitCast(lastValue_, t, false);
+    lastValueSigned_ = node.isSigned;
+    (void)sl;
+    return true;
+}
+
+// ++ -- on a BCD lvalue (x = x + 1; the old value for a postfix one), - and
+// ~ errors; false: not a BCD operand
+bool IRBuilder::emitBcdUnary(UnaryOperation& node) {
+    int d = bcdDigits(node.operand.get());
+    if (!d) return false;
+    const std::string& op = node.op;
+    if (op == "-" || op == "~") {
+        errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+            "operator '" + op + "' on '" + bcdShown(d) + "' (BCD values have + - and comparisons)"));
+        lastValue_ = ir::Operand::imm(0, bcdIrType(d));
+        return true;
+    }
+    bool post = op == "++_POST" || op == "--_POST";
+    if (op != "++" && op != "--" && !post) return false;
+    auto target = cloneSimpleExpr(node.operand.get());
+    auto source = cloneSimpleExpr(node.operand.get());
+    if (!target || !source) {
+        errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+            "'" + op.substr(0, 2) + "' on a BCD lvalue with side effects: write x = x + 1"));
+        lastValue_ = ir::Operand::imm(0, bcdIrType(d));
+        return true;
+    }
+    ir::Operand old;
+    if (post) {
+        node.operand->accept(*this);
+        old = allocVreg(bcdIrType(d));
+        ir::Inst cp;
+        cp.op = ir::Op::COPY;
+        cp.dest = old;
+        cp.resultType = bcdIrType(d);
+        cp.src1 = emitCast(lastValue_, bcdIrType(d), false);
+        cp.loc = loc(node);
+        emit(cp);
+    }
+    auto one = std::make_unique<IntegerLiteral>(1);
+    auto bin = std::make_unique<BinaryOperation>(op[0] == '+' ? "+" : "-", std::move(source), std::move(one));
+    Assignment as(std::move(target), std::move(bin));
+    for (Expression* x : {(Expression*)&as, as.target.get(), as.expression.get(),
+                          static_cast<BinaryOperation*>(as.expression.get())->left.get(),
+                          static_cast<BinaryOperation*>(as.expression.get())->right.get()}) {
+        x->line = node.line; x->column = node.column; x->sourceFile = node.sourceFile;
+    }
+    visit(as);
+    if (post) lastValue_ = old;
+    lastValueSigned_ = false;
+    return true;
+}
+
+// e converted for a target of type targetType: wrapped in a cast when a
+// BCD target takes another value; a BCD value to another type is an error
+// (a cast says it is meant)
+void IRBuilder::bcdConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr) {
+    if (!e || ptr) return;
+    int to = bcdTypeDigits(targetType), from = bcdDigits(e.get());
+    if (to == from) return;
+    if (dynamic_cast<InitializerList*>(e.get())) return;
+    IRTypeInfo ti = getExprTypeInfo(e.get());
+    if (ti.type == ir::Type::PTR || structOf(ti.typeName) || structOf(targetType)) return;
+    if (!to) {
+        if (isBoolType(targetType)) return;
+        if (!enumClassReported_.insert(e.get()).second) return;
+        errors_.push_back(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error,
+            "a '" + bcdShown(from) + "' value converted to '" + (targetType.empty() ? "int" : targetType) +
+            "' without a cast: write (" + (targetType.empty() ? "int" : targetType) + ")v for its value"));
+        return;
+    }
+    int line = e->line, col = e->column;
+    std::string file = e->sourceFile;
+    e = std::make_unique<CastExpression>(targetType, 0, false, std::move(e));
+    e->line = line; e->column = col; e->sourceFile = file;
+}

@@ -102,6 +102,24 @@ Parser::Parser(const std::vector<Token>& tokens) : tokens(tokens), pos(0) {
         t[i].value = name;
         t.erase(t.begin() + (long)i + 1, t.begin() + (long)i + 6);
     }
+    // BCD (#771): __bcd(D) is the type __bcdD, D packed decimal digits (2, 4
+    // or 8), unsigned; IRBuilder encodes constants and adds in decimal mode
+    for (size_t i = 0; i + 3 < this->tokens.size(); i++) {
+        auto& t = this->tokens;
+        if (t[i].type != TokenType::IDENTIFIER || t[i].value != "__bcd" || t[i + 1].type != TokenType::OPEN_PAREN)
+            continue;
+        long d = -1;
+        if (t[i + 2].type == TokenType::INTEGER_LITERAL && t[i + 3].type == TokenType::CLOSE_PAREN) {
+            try { d = std::stol(t[i + 2].value, nullptr, 0); } catch (...) {}
+        }
+        if (d != 2 && d != 4 && d != 8)
+            throw std::runtime_error(formatDiagnostic(t[i].sourceFile, t[i].line, t[i].column, Severity::Error,
+                "__bcd(D): D decimal digits, 2, 4 or 8 (1, 2 or 4 bytes)"));
+        std::string name = "__bcd" + std::to_string(d);
+        typedefs[name] = TypeAlias{name, 0, false};
+        t[i].value = name;
+        t.erase(t.begin() + (long)i + 1, t.begin() + (long)i + 4);
+    }
     for (size_t i = 0; i + 1 < this->tokens.size(); i++)
         if (this->tokens[i].type == TokenType::IDENTIFIER && this->tokens[i].value == "__bit" &&
             this->tokens[i + 1].type == TokenType::OPEN_PAREN)
@@ -6464,6 +6482,7 @@ int Parser::scalarTypeSize(const std::string& type, int ptrLevel) {
     if (t == "char" || t == "_Bool" || t == "bool" || t == "__bit") return 1;
     if (t == "short" || t == "int" || t == "unsigned" || t == "signed" || t == "short int") return 2;
     if (int fb = fixedTypeBits(t)) return fb / 8;
+    if (int bd = bcdTypeDigits(t)) return bd / 2;
     if (isFarPointerType(t)) return 4;
     if (isNearPointerType(t)) return 1;
     if (t == "long" || t == "long int") return 4;
