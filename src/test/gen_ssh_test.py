@@ -1,5 +1,8 @@
 # test_ssh_xemu.c's data: the server's bytes and what the client must send
-import hashlib, struct
+# (argument "pubkey": -DPUBKEY's, #939: two ssh_auth_publickey calls, the
+# first key refused, the second taken, in place of the password)
+import hashlib, struct, sys
+PUBKEY = len(sys.argv) > 1 and sys.argv[1] == "pubkey"
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
@@ -73,6 +76,8 @@ S_out += srv.pkt(bytes([2]) + string(b"padding"))       # an ignore
 mac_at = len(S_out) + 6                                # a byte of the next packet
 S_out += srv.pkt(bytes([6]) + string(b"ssh-userauth"))
 S_out += srv.pkt(bytes([53]) + string(b"Welcome to the test\r\n") + string(b""))
+if PUBKEY:
+    S_out += srv.pkt(bytes([51]) + string(b"publickey,password") + b"\0")
 S_out += srv.pkt(bytes([52]))
 S_out += srv.pkt(bytes([80]) + string(b"hostkeys-00@openssh.com") + b"\0" + string(b"x"))
 S_out += srv.pkt(bytes([91]) + u32(0) + u32(7) + u32(2000) + u32(32768))
@@ -96,13 +101,25 @@ C += cli.pkt(bytes([30]) + string(Q_C), 3)
 C += cli.pkt(bytes([21]), 4)
 cli.seq = 0; cli.key = kc
 C += cli.pkt(bytes([5]) + string(b"ssh-userauth"), 5)
-C += cli.pkt(bytes([50]) + string(b"tester") + string(b"ssh-connection") + string(b"password") + b"\0" + string(b"Secret1"), 6)
-C += cli.pkt(bytes([90]) + string(b"session") + u32(0) + u32(32768) + u32(32768), 7)
-C += cli.pkt(bytes([98]) + u32(7) + string(b"pty-req") + b"\1" + string(b"vt100") + u32(80) + u32(25) + u32(0) + u32(0) + string(b"\0"), 8)
-C += cli.pkt(bytes([98]) + u32(7) + string(b"shell") + b"\1", 9)
-C += cli.pkt(bytes([94]) + u32(7) + string(b"ls\r"), 10)
-C += cli.pkt(bytes([97]) + u32(7), 11)
-C += cli.pkt(bytes([1]) + u32(11) + string(b"bye") + string(b""), 12)
+keys = [Ed25519PrivateKey.from_private_bytes(bytes(range(100, 132))), Ed25519PrivateKey.from_private_bytes(bytes(range(200, 232)))]
+k0 = 6
+if PUBKEY:
+    for kk in keys:
+        kp = kk.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        req = bytes([50]) + string(b"tester") + string(b"ssh-connection") + string(b"publickey") + b"\1" \
+            + string(b"ssh-ed25519") + string(string(b"ssh-ed25519") + string(kp))
+        sig = kk.sign(string(H) + req)          # (H: the session ID)
+        C += cli.pkt(req + string(string(b"ssh-ed25519") + string(sig)), k0)
+        k0 += 1
+else:
+    C += cli.pkt(bytes([50]) + string(b"tester") + string(b"ssh-connection") + string(b"password") + b"\0" + string(b"Secret1"), k0)
+    k0 += 1
+C += cli.pkt(bytes([90]) + string(b"session") + u32(0) + u32(32768) + u32(32768), k0)
+C += cli.pkt(bytes([98]) + u32(7) + string(b"pty-req") + b"\1" + string(b"vt100") + u32(80) + u32(25) + u32(0) + u32(0) + string(b"\0"), k0 + 1)
+C += cli.pkt(bytes([98]) + u32(7) + string(b"shell") + b"\1", k0 + 2)
+C += cli.pkt(bytes([94]) + u32(7) + string(b"ls\r"), k0 + 3)
+C += cli.pkt(bytes([97]) + u32(7), k0 + 4)
+C += cli.pkt(bytes([1]) + u32(11) + string(b"bye") + string(b""), k0 + 5)
 
 def arr(name, b):
     lines = []
@@ -114,4 +131,8 @@ print(arr("fingerprint", hashlib.sha256(K_S).digest()))
 print(arr("client_sha", hashlib.sha256(C).digest()))
 print(arr("data_sha", hashlib.sha256(data).digest()))
 print("#define DATA_LEN %d" % len(data))
+if PUBKEY:
+    for i, kk in enumerate(keys):
+        print(arr("key%d" % i, kk.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
+                  + kk.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)))
 print("#define SIG_AT %d\n#define MAC_AT %d\n#define CLIENT_LEN %d" % (sig_at, mac_at, len(C)))

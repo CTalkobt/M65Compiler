@@ -4,6 +4,26 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<ssh.h>`: logging in with a key, `ssh_auth_publickey` (#939)
+- `ssh_auth_publickey(&c, user, &key)` logs in with an Ed25519 `ssh_key_t` (RFC 4252 7, RFC 8709): the request is
+  signed (`ed25519_sign`, #938) and sent at once; 0, or -1 `EACCES` when the server refuses the key (another key or
+  the password may follow on the same connection). `stdlib_asm/ssh_pubkey.s45`, linked only when used, so that a
+  program logging in with a password does not link the signing. ssh_core's password request is now built from the
+  shared `___ss_auth_start` / `___ss_auth_finish`.
+- `test_ssh_xemu.c -DPUBKEY` (zp, stack, `SSH_LOW_RAM`): a key refused, a second taken, every byte the client sends
+  checked (`gen_ssh_test.py pubkey`).
+- On a MEGA65 against OpenSSH (`src/test/hw/sshkey_hw.c`, `examples/c/sshterm`'s container, whose
+  `authorized_keys` now has a test key): an unknown key refused, the known one logged in in about 5.7 s.
+
+### `<ssh.h>`: the private key reader in assembly (#1019)
+- `ssh_key_parse` and `ssh_key_load` decode and check the key file's text as it comes
+  (`stdlib_asm/ssh_keyrd.s45`, about 950 bytes, in place of 4.6 KB of C): the fixed bytes of an unencrypted
+  Ed25519 `openssh-key-v1` compared as they are decoded, the key and seed kept, the comment converted into the
+  caller's buffer. `ssh_key_load` reads the file 64 bytes at a time (no 640-byte buffer, no size limit:
+  `EMSGSIZE` is gone) and is a member of its own, apart from the writing (`ssh_key_save` …), so a program that only
+  reads a key links about 2 KB less. The same errors as before (`EINVAL`, `EOPNOTSUPP`).
+- `test_ssh_key_xemu.c`: a comment cut to its buffer, a text cut short, CR LF line ends.
+
 ### Fixed: a function that calls itself in static allocation could save the wrong bytes (#1013)
 
 - The self-call saves of #1013 step 1 address the function's static block by offset (`<f>__ar+n,x`). The slot

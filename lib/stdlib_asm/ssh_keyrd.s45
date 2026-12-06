@@ -1,0 +1,570 @@
+; ssh_keyrd.s45 — <ssh.h>'s private key reader (#1019): OpenSSH's
+; "openssh-key-v1" unencrypted Ed25519 key, decoded as its text comes, so
+; that a file is read without a buffer for all of it (ssh_key_load reads
+; it a few bytes at a time) and ssh_key_parse takes text in memory:
+;
+;   __ssh_kd_begin(ssh_key_t *k, char *comment, unsigned int csize)
+;   __ssh_kd_feed(const char *text, unsigned int n)   (any number of calls)
+;   signed int __ssh_kd_end(void)                     0, or -1 and errno
+;
+; The text: anything, the line "-----BEGIN OPENSSH PRIVATE KEY-----", base64
+; (line ends, spaces and '=' passed over) to the END line's first '-',
+; anything after. The bytes: such a key has everything up to its comment at
+; fixed offsets (PROTOCOL.key): "openssh-key-v1\0", string "none" (the
+; cipher), string "none" (the KDF), string "" (its options), uint32 1 (one
+; key), string the public key's blob (51: string "ssh-ed25519", string the
+; 32-byte key) at 39, string the private part at 94: two equal check words,
+; string "ssh-ed25519", string the key, string seed || key (64), string
+; the comment at 225, padding. Each fixed byte is compared as it comes; the
+; key (62-93) kept, the same 32 bytes wanted at 125 and 193, the seed
+; (161-192) kept; the comment converted to PETSCII (its letters) into the
+; caller's buffer, as much as csize - 1 takes, ended by a 0.
+;
+; Errors (the first kept): EOPNOTSUPP when the cipher is not "none" (a
+; passphrase, #941) or the key is not ssh-ed25519; EINVAL otherwise (no
+; BEGIN line, a character not of base64, a byte not as the format has it,
+; the text ending before the comment's end). After an error the seed is
+; cleared and the comment is "". The decoder's bits are cleared at the end.
+; One key at a time (the state is BSS).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___ssh_kd_begin, ___ssh_kd_feed, ___ssh_kd_end
+.extern _errno
+
+EINVAL = 3
+EOPNOTSUPP = 25
+
+.segment "data"
+; "-----BEGIN OPENSSH PRIVATE KEY-----", ASCII
+BEGIN:      .byte $2D, $2D, $2D, $2D, $2D, $42, $45, $47, $49, $4E, $20
+            .byte $4F, $50, $45, $4E, $53, $53, $48, $20
+            .byte $50, $52, $49, $56, $41, $54, $45, $20
+            .byte $4B, $45, $59, $2D, $2D, $2D, $2D, $2D
+BLEN = 35
+; the fixed bytes: 0-61, 106-124, 157-160
+T0:         .byte $6F, $70, $65, $6E, $73, $73, $68, $2D, $6B, $65, $79, $2D, $76, $31, 0
+            .byte 0, 0, 0, 4, $6E, $6F, $6E, $65    ; 15 cipher
+            .byte 0, 0, 0, 4, $6E, $6F, $6E, $65    ; 23 KDF
+            .byte 0, 0, 0, 0                        ; 31 its options
+            .byte 0, 0, 0, 1                        ; 35 keys
+            .byte 0, 0, 0, 51                       ; 39 the public blob
+            .byte 0, 0, 0, 11
+            .byte $73, $73, $68, $2D, $65, $64, $32, $35, $35, $31, $39
+            .byte 0, 0, 0, 32                       ; 58 (the key at 62)
+T1:         .byte 0, 0, 0, 11                       ; 106
+            .byte $73, $73, $68, $2D, $65, $64, $32, $35, $35, $31, $39
+            .byte 0, 0, 0, 32                       ; 121 (the key at 125)
+T2:         .byte 0, 0, 0, 64                       ; 157 (seed at 161, key at 193)
+
+.segment "bss"
+KP:         .res 2          ; the key
+CP:         .res 2          ; the comment
+CSZ:        .res 2          ; its size
+POS:        .res 2          ; the bytes decoded
+BI:         .res 1          ; BEGIN's characters matched; BLEN: base64; BLEN+1: after it
+V:          .res 3          ; the last 24 bits
+NB:         .res 1          ; characters in V (0-3)
+ERR:        .res 1          ; the first error
+CHK:        .res 4          ; the first check word
+PLEN:       .res 2          ; the private part's length (high, low)
+CLEN:       .res 2          ; the comment's (high, low)
+BYTE:       .res 1          ; the byte decoded
+LEFT:       .res 2          ; feed's characters
+
+.segment "code"
+
+; ssh_key_t *k $10, char *comment $12, unsigned int csize $14
+proc ___ssh_kd_begin
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #LEFT+1-KP
+    lda #0
+@clr:
+    sta KP,x
+    dex
+    bpl @clr
+    lda $10
+    sta KP
+    lda $11
+    sta KP+1
+    lda $12
+    sta CP
+    lda $13
+    sta CP+1
+    lda $14
+    sta CSZ
+    lda $15
+    sta CSZ+1
+    rts
+    .func_flags zp_call
+endproc
+
+; const char *text $10, unsigned int n $12
+proc ___ssh_kd_feed
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta $08
+    lda $11
+    sta $09
+    lda $12
+    sta LEFT
+    lda $13
+    sta LEFT+1
+@next:
+    lda LEFT
+    ora LEFT+1
+    beq @done
+    ldy #0
+    lda ($08),y
+    jsr __kd_char
+    inw $08
+    lda LEFT
+    bne @lo
+    dec LEFT+1
+@lo:
+    dec LEFT
+    bra @next
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; A: a character of the text
+proc __kd_char
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx BI
+    cpx #BLEN
+    beq @b64
+    bcs @rts                ; after the END line's '-'
+    cmp BEGIN,x
+    bne @miss
+    inc BI
+@rts:
+    rts
+@miss:                      ; from the start again (a '-' may start it)
+    ldx #0
+    cmp #$2D
+    bne @set
+    ldx #1
+    lda BI
+    cmp #5                  ; "------B": still 5
+    bne @set
+    ldx #5
+@set:
+    stx BI
+    rts
+@b64:
+    cmp #$2D                ; the END line
+    bne @notend
+    inc BI
+    rts
+@notend:
+    cmp #$3D                ; '='
+    beq @rts
+    jsr __kd_val
+    bcc @val
+    cmp #$21                ; line ends, spaces
+    bcc @rts
+    lda #EINVAL
+    jmp __kd_err
+@val:
+    jsr __kd_shift
+    inc NB
+    lda NB
+    cmp #4
+    bne @rts
+    lda #0
+    sta NB
+    lda V
+    jsr __kd_byte
+    lda V+1
+    jsr __kd_byte
+    lda V+2
+    jmp __kd_byte
+endproc
+
+; A: base64's value of A (C clear), or C set and A as it was
+proc __kd_val
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    cmp #$2B                ; '+'
+    bne @n1
+    lda #62
+    clc
+    rts
+@n1:
+    cmp #$2F                ; '/'
+    bne @n2
+    lda #63
+    clc
+    rts
+@n2:
+    cmp #$30
+    bcc @no
+    cmp #$3A
+    bcs @n3
+    adc #52-$30             ; (C clear)
+    rts
+@n3:
+    cmp #$41
+    bcc @no
+    cmp #$5B
+    bcs @n4
+    sbc #$41-1              ; (C clear: borrow 1)
+    clc
+    rts
+@n4:
+    cmp #$61
+    bcc @no
+    cmp #$7B
+    bcs @no
+    sbc #$61-26-1
+    clc
+    rts
+@no:
+    sec
+    rts
+endproc
+
+; V = V << 6 | A (0-63)
+proc __kd_shift
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    asl a
+    asl a
+    ldx #6
+@bit:
+    asl a
+    rol V+2
+    rol V+1
+    rol V
+    dex
+    bne @bit
+    rts
+endproc
+
+; the first error (A) kept
+proc __kd_err
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx ERR
+    bne @kept
+    sta ERR
+@kept:
+    rts
+endproc
+
+; ($0C) = KP; Y: the offset (seed 0, key 32)
+proc __kd_kp
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda KP
+    sta $0C
+    lda KP+1
+    sta $0D
+    rts
+endproc
+
+; A: the byte at POS, checked or kept
+proc __kd_byte
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta BYTE
+    lda POS+1
+    beq @low
+    jmp @comment
+@low:
+    ldx POS
+    cpx #62
+    bcs @g62
+    lda T0,x
+    bra @cmp
+@g62:
+    cpx #94
+    bcs @g94
+    txa                     ; the key: kept
+    adc #32-62              ; (C clear)
+    bra @keep
+@g94:
+    cpx #98
+    bcs @g98
+    cpx #96                 ; the private part's length: below 64 KB
+    bcc @zero
+    lda BYTE
+    sta PLEN-96,x
+    jmp @next
+@g98:
+    cpx #102
+    bcs @g102
+    lda BYTE
+    sta CHK-98,x
+    jmp @next
+@g102:
+    cpx #106
+    bcs @g106
+    lda CHK-102,x
+    bra @cmp
+@g106:
+    cpx #125
+    bcs @g125
+    lda T1-106,x
+    bra @cmp
+@g125:
+    cpx #157
+    bcs @g157
+    txa
+    sbc #125-32-1           ; (C clear: borrow 1) the key again
+    bra @same
+@g157:
+    cpx #161
+    bcs @g161
+    lda T2-157,x
+    bra @cmp
+@g161:
+    cpx #193
+    bcs @g193
+    txa
+    sbc #161-1              ; (C clear) the seed: kept
+    bra @keep
+@g193:
+    cpx #225
+    bcs @g225
+    txa
+    sbc #193-32-1           ; (C clear) the key again
+    bra @same
+@g225:
+    cpx #229
+    bcs @comment
+    cpx #227                ; the comment's length: below 64 KB
+    bcc @zero
+    lda BYTE
+    sta CLEN-227,x
+    bra @next
+@zero:
+    lda #0
+@cmp:                       ; A: the byte wanted
+    cmp BYTE
+    beq @next
+    ; which error: the cipher (15-22), the public blob's type (39-61), the private key's (106-124)
+    lda #EOPNOTSUPP
+    cpx #15
+    bcc @inval
+    cpx #23
+    bcc @err
+    cpx #39
+    bcc @inval
+    cpx #62
+    bcc @err
+    cpx #106
+    bcc @inval
+    cpx #125
+    bcc @err
+@inval:
+    lda #EINVAL
+@err:
+    jsr __kd_err
+    bra @next
+@same:                      ; A: the offset in k of the byte wanted
+    tay
+    jsr __kd_kp
+    lda ($0C),y
+    bra @cmp
+@keep:                      ; A: the offset in k
+    tay
+    jsr __kd_kp
+    lda BYTE
+    sta ($0C),y
+    bra @next
+@comment:                   ; POS - 229: the comment's, then the padding
+    lda POS
+    sec
+    sbc #229
+    sta $0C
+    lda POS+1
+    sbc #0
+    sta $0D
+    lda $0C                 ; within the comment
+    cmp CLEN+1
+    lda $0D
+    sbc CLEN
+    bcs @next
+    lda $0C                 ; and its buffer: + 1 < CSZ
+    clc
+    adc #1
+    tax
+    lda $0D
+    adc #0
+    tay
+    cpx CSZ
+    tya
+    sbc CSZ+1
+    bcs @next
+    lda CP
+    ora CP+1
+    beq @next
+    lda $0C
+    clc
+    adc CP
+    sta $0C
+    lda $0D
+    adc CP+1
+    sta $0D
+    lda BYTE                ; to PETSCII: small letters $41-, capitals $C1-
+    cmp #$61
+    bcc @caps
+    cmp #$7B
+    bcs @put
+    sbc #$20-1              ; (C clear: borrow)
+    bra @put
+@caps:
+    cmp #$41
+    bcc @put
+    cmp #$5B
+    bcs @put
+    ora #$80
+@put:
+    ldy #0
+    sta ($0C),y
+@next:
+    inc POS
+    bne @rts
+    inc POS+1
+@rts:
+    rts
+endproc
+
+; 0, or -1 and errno
+proc ___ssh_kd_end
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda BI
+    cmp #BLEN
+    bcs @begun
+    lda #EINVAL
+    jsr __kd_err
+@begun:
+    lda NB                  ; the last characters: 3 make 2 bytes, 2 one
+    cmp #2
+    bcc @whole
+    pha
+    lda #0
+    jsr __kd_shift
+    pla
+    cmp #3
+    beq @two
+    lda #0
+    jsr __kd_shift
+    lda V
+    jsr __kd_byte
+    bra @whole
+@two:
+    lda V
+    jsr __kd_byte
+    lda V+1
+    jsr __kd_byte
+@whole:
+    ; the private part within what came: 98 + PLEN <= POS
+    lda PLEN+1
+    clc
+    adc #98
+    sta $0C
+    lda PLEN
+    adc #0
+    sta $0D
+    bcs @short
+    lda POS
+    cmp $0C
+    lda POS+1
+    sbc $0D
+    bcc @short
+    ; the comment within it: 131 + CLEN <= PLEN
+    lda CLEN+1
+    clc
+    adc #131
+    sta $0C
+    lda CLEN
+    adc #0
+    sta $0D
+    bcs @short
+    lda PLEN+1
+    cmp $0C
+    lda PLEN
+    sbc $0D
+    bcc @short
+    lda POS+1               ; (and all of the header: POS >= 229)
+    bne @ok
+    lda POS
+    cmp #229
+    bcs @ok
+@short:
+    lda #EINVAL
+    jsr __kd_err
+@ok:
+    lda #0
+    sta V
+    sta V+1
+    sta V+2
+    sta BYTE
+    ; the comment's end: at min(CLEN, CSZ - 1), or 0 after an error
+    lda CP
+    ora CP+1
+    beq @nocom
+    lda CSZ
+    ora CSZ+1
+    beq @nocom
+    lda CSZ
+    sec
+    sbc #1
+    tax
+    lda CSZ+1
+    sbc #0
+    tay                     ; Y:X = CSZ - 1
+    cpx CLEN+1
+    sbc CLEN
+    bcc @csz
+    ldx CLEN+1
+    ldy CLEN
+@csz:
+    lda ERR
+    beq @at
+    ldx #0
+    ldy #0
+@at:
+    txa
+    clc
+    adc CP
+    sta $0C
+    tya
+    adc CP+1
+    sta $0D
+    lda #0
+    tay
+    sta ($0C),y
+@nocom:
+    lda ERR
+    bne @fail
+    tax
+    rts
+@fail:
+    sta _errno
+    lda #0
+    sta _errno+1
+    jsr __kd_kp             ; the seed cleared
+    ldy #31
+    lda #0
+@seed:
+    sta ($0C),y
+    dey
+    bpl @seed
+    lda #$FF
+    tax
+    rts
+    .func_flags zp_call
+endproc

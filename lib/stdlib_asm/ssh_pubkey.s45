@@ -1,0 +1,191 @@
+; ssh_pubkey.s45 — <ssh.h>'s ssh_auth_publickey (#939): logging in with an
+; Ed25519 key (RFC 4252 7, RFC 8709)
+;
+;   signed int ssh_auth_publickey(ssh_t *c, const char *user, const ssh_key_t *key)
+;
+; The request is sent signed at once (no query first): byte 50, string
+; user, string "ssh-connection", string "publickey", TRUE, string
+; "ssh-ed25519", string the key's blob, string the signature's blob; the
+; signature (ed25519_sign) is of string session ID || the request before
+; it. The answer is ssh_core.s45's (___ss_auth_finish): 0, or -1 EACCES
+; when the server refuses the key (another method may follow). A member of
+; its own, so that a program logging in with a password does not link the
+; signing (ed25519_sign.s45).
+;
+; ssh_core.s45's work area is used at its offsets (asserted there): the
+; session ID in CUR, the payload at WB, and the message signed built in HC
+; (the exchange hash's context, free once the keys are made).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _ssh_auth_publickey
+.extern ___ssh_ram, ___ss_auth_start, ___ss_auth_finish, ___ss_wb, ___ss_ret_fail, _ed25519_sign, _errno
+
+EMSGSIZE = 16
+
+#define SID ___ssh_ram+172
+#define WB ___ssh_ram+495
+#define WN ___ssh_ram+777
+#define MSG ___ssh_ram+783
+MSGMAX = 235                ; HC to T32
+
+.segment "data"
+N_PK:       .byte 0, 0, 0, 9
+            .ascii "publickey"
+            .byte 1
+            .byte 0, 0, 0, 11       ; the algorithm
+            .ascii "ssh-ed25519"
+; the key's blob: string "ssh-ed25519", then the key's 32 bytes
+            .byte 0, 0, 0, 51
+            .byte 0, 0, 0, 11
+            .ascii "ssh-ed25519"
+            .byte 0, 0, 0, 32
+N_ALG_END:
+; the signature's blob's start (its 64 bytes follow)
+N_SIG:      .byte 0, 0, 0, 83, 0, 0, 0, 11
+            .ascii "ssh-ed25519"
+            .byte 0, 0, 0, 64
+N_SIG_END:
+
+.segment "bss"
+KEYP:       .res 2          ; the key
+MLEN:       .res 1          ; the message's length
+
+.segment "code"
+
+; X bytes from N_PK + Y added
+proc __pk_put
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@byte:
+    lda N_PK,y
+    phx
+    phy
+    jsr ___ss_wb
+    ply
+    plx
+    iny
+    dex
+    bne @byte
+    rts
+endproc
+
+; ssh_t *c $10, const char *user $12, const ssh_key_t *key $14
+proc _ssh_auth_publickey
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $14
+    sta KEYP
+    lda $15
+    sta KEYP+1
+    jsr ___ss_auth_start
+    bcc @begun
+    jmp ___ss_ret_fail
+@begun:
+    ; "publickey", TRUE, "ssh-ed25519", the key's blob
+    ldx #N_ALG_END-N_PK
+    ldy #0
+    jsr __pk_put
+    lda KEYP
+    sta $0C
+    lda KEYP+1
+    sta $0D
+    ldy #32
+@pub:
+    phy
+    lda ($0C),y             ; (seed 0-31, pub 32-63)
+    jsr ___ss_wb
+    ply
+    iny
+    cpy #64
+    bne @pub
+    ; the message: string session ID, then the payload so far
+    lda WN
+    clc
+    adc #36
+    bcs @long
+    cmp #MSGMAX+1
+    bcc @fits
+@long:
+    lda #EMSGSIZE
+    sta _errno
+    lda #0
+    sta _errno+1
+    jmp ___ss_ret_fail
+@fits:
+    sta MLEN
+    lda #0
+    sta MSG
+    sta MSG+1
+    sta MSG+2
+    lda #32
+    sta MSG+3
+    ldx #31
+@sid:
+    lda SID,x
+    sta MSG+4,x
+    dex
+    bpl @sid
+    ldx #0
+@pl:
+    cpx WN
+    beq @copied
+    lda WB+5,x
+    sta MSG+36,x
+    inx
+    bra @pl
+@copied:
+    ; the signature's blob, its 64 bytes left for ed25519_sign
+    ldx #N_SIG_END-N_SIG
+    ldy #N_SIG-N_PK
+    jsr __pk_put
+    ldx #64
+@zero:
+    phx
+    lda #0
+    jsr ___ss_wb
+    plx
+    dex
+    bne @zero
+    ; ed25519_sign(WB + 5 + WN - 64, MSG, MLEN, key, key + 32)
+    lda WN                  ; (WN stays at 250 when the payload overflowed:
+    sec                     ; the signature then lands inside it, and
+    sbc #64                 ; ___ss_auth_finish's send refuses it, EMSGSIZE)
+    clc
+    adc #<(WB+5)
+    sta $10
+    lda #>(WB+5)
+    adc #0
+    sta $11
+    lda #<MSG
+    sta $12
+    lda #>MSG
+    sta $13
+    lda MLEN
+    sta $14
+    lda #0
+    sta $15
+    lda KEYP
+    sta $16
+    clc
+    adc #32
+    sta $18
+    lda KEYP+1
+    sta $17
+    adc #0
+    sta $19
+    jsr _ed25519_sign
+    ldx #MSGMAX-1           ; (the message cleared)
+    lda #0
+@clr:
+    sta MSG,x
+    dex
+    bne @clr
+    sta MSG
+    jmp ___ss_auth_finish
+    .func_flags zp_call
+endproc

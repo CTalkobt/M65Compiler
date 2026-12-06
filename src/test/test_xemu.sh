@@ -3482,6 +3482,15 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_ssh_xemu.c -DLOW $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_low_${sshname}_xemu.prg" "-DLOW $sshflags" -- "test_ssh_low_$sshname" "build/test/test_ssh_low_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: the same logging in with ssh_auth_publickey (#939): a key refused,
+# another taken, the signed requests checked byte for byte (and with
+# SSH_LOW_RAM, the message signed built in the client's low work area)
+for shmode in "zp|" "stack|-fno-zpcall" "low|-DLOW"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c -DPUBKEY ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c -DPUBKEY $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_pk_${sshname}_xemu.prg" "-DPUBKEY $sshflags" -- "test_ssh_pk_$sshname" "build/test/test_ssh_pk_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do
