@@ -1531,6 +1531,35 @@ else
     failed=$((failed + 1))
 fi
 
+# __striped arrays (#767): an element has no address; only one-dimensional
+# arrays of static storage, at most 256 elements; the planes indexed with X
+st_ok=1
+st_pre='#include <string.h>
+struct M { unsigned char x; unsigned int hp; }; struct F { unsigned int b : 3; };
+__striped struct M mob[4]; __striped unsigned int w[3]; __striped struct F fl[2];'
+st_err() { printf '%s\n%s\n' "$st_pre" "$1" > build/test/test_striped_bad.c
+           ./bin/cc45 -O2 -c build/test/test_striped_bad.c -o build/test/test_striped_bad.o45 2>&1; }
+st_err 'void t(void) { struct M *p = &mob[1]; (void)p; }' | grep -qF "an element of a __striped array has no address" || { echo "  &a[i] accepted"; st_ok=0; }
+st_err 'void t(void) { unsigned char *r = &mob[2].x; (void)r; }' | grep -qF "an element of a __striped array has no address" || { echo "  &a[i].m accepted"; st_ok=0; }
+st_err 'void t(void) { memset(mob, 0, sizeof mob); }' | grep -qF "a __striped array has no address: index it" || { echo "  the array as a pointer accepted"; st_ok=0; }
+st_err 'void t(void) { __striped int loc[4]; loc[0] = 1; }' | grep -qF "only an array of static storage can be striped" || { echo "  a local accepted"; st_ok=0; }
+st_err 'void t(void) { fl[1].b = 2; }' | grep -qF "a bit-field in a __striped array's element is not supported" || { echo "  a bit-field accepted"; st_ok=0; }
+st_err '__striped int big[300];' | grep -qF "at most 256 elements (300)" || { echo "  300 elements accepted"; st_ok=0; }
+st_err '__striped int two[2][3];' | grep -qF "only a one-dimensional array can be striped" || { echo "  two dimensions accepted"; st_ok=0; }
+st_err '__striped const char *names[2] = {"a", "b"};' | grep -qF "an initializer with addresses or strings cannot be striped" || { echo "  strings accepted"; st_ok=0; }
+# an extern one: the planes, and sizeof unchanged
+printf 'struct M { unsigned char x; unsigned int hp; };\nextern __striped struct M mob[4];\nunsigned int g(unsigned char i) { return mob[i].hp; }\nunsigned int s(void) { return sizeof mob + sizeof mob[0]; }\n' > build/test/test_striped_ext.c
+./bin/cc45 -O2 -S build/test/test_striped_ext.c -o build/test/test_striped_ext.s45 &&
+    grep -q 'lda _mob+4,x' build/test/test_striped_ext.s45 && grep -q 'lda _mob+8,x' build/test/test_striped_ext.s45 &&
+    grep -qE '#15|#\$0F|#<15' build/test/test_striped_ext.s45 || { echo "  extern: planes or sizeof"; st_ok=0; }
+if [ $st_ok = 1 ]; then
+    echo "SUCCESS: __striped arrays: planes, errors (#767)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: __striped arrays (#767)"
+    failed=$((failed + 1))
+fi
+
 # An unknown -O level: compiled at -O0 with a warning that says so, and the
 # level meant for another compiler's spelling (#1004); the known ones silent
 olvl_ok=1
