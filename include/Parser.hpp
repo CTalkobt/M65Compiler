@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 #include <memory>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -303,6 +304,19 @@ private:
     void declareLocals(Statement* st);   // a declaration or a group of them
     std::unique_ptr<Statement> parseRangeFor(const Token& startToken);   // for (decl : a) (#809)
     int rangeForCount_ = 0;
+    // Constructors (#814): the struct tags that have one, and their
+    // parameters (without 'this'); while one is parsed, its struct and the
+    // struct's parent
+    std::map<std::string, int> ctorParams_;
+    std::string ctorParse_, ctorBase_;
+    int ctorTemp_ = 0;
+    std::string ctorTagOf(const std::string& typeName);
+    bool argTokens(size_t i, std::vector<Token>& args, size_t& after);
+    std::vector<Token> ctorCallTokens(const std::string& tag, const std::vector<Token>& obj,
+                                      const std::vector<Token>& args, const Token& at);
+    std::unique_ptr<Statement> tryCtorDeclaration(bool fileScope);
+    void parseFrom(std::vector<Token> toks, const Token& at, const std::function<void()>& fn);
+    static Token synthToken(const Token& at, TokenType type, const std::string& value);
     struct EnumScope {
         Parser& p;
         explicit EnumScope(Parser& parser) : p(parser) {

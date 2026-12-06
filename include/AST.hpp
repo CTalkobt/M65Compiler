@@ -589,6 +589,7 @@ public:
 
     // Struct method support (Phase 2/3 OOP)
     bool isMethod = false;
+    bool isConstructor = false;   // a struct's constructor, <Struct>__ctor (#814)
     std::string methodStructName; // "Point" for struct Point methods
     bool isVirtual = false;       // Phase 3: virtual method (dispatched via vtable)
     bool isFinal = false;         // Phase 4: method cannot be overridden → direct call
