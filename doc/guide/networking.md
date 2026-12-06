@@ -406,6 +406,8 @@ with it:
 |---------|---------------|
 | [ping](../../examples/c/ping/ping.c) | `net_ping`: ICMP echo timed in microseconds, as the `ping` command; DNS |
 | [traceroute](../../examples/c/traceroute/traceroute.c) | `net_ping_ttl`: the routers on the way to a host, from their ICMP errors |
+| [chat](../../examples/c/chat/chat.c) | UDP both ways: `sendto` / `recvfrom`, the keyboard and the socket in one loop with `net_select` |
+| [fortune](../../examples/c/fortune/fortune.c) | A TCP server for telnet: `listen` / `accept`, several connections at once with `net_select` |
 | [ntptime](../../examples/c/ntptime/ntptime.c) | `net_sntp`: the time from an NTP server, the RTC set from it (as `ntpdate`), with a time zone |
 | [wget](../../examples/c/wget/wget.c) | `<http.h>`: a page over HTTP or HTTPS, redirects and chunked transfers, saved to a file on the disk |
 | [weather](../../examples/c/weather/weather.c) | `<http.h>`: a line of plain HTTP from wttr.in |
