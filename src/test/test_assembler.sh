@@ -352,9 +352,9 @@ echo "Testing that jump threading keeps a label only a bbs / bbr names (Issue #9
 BL=build/test/test_bbs_label
 rm -rf "$BL" && mkdir -p "$BL"
 if (cd "$BL" && ../../../bin/cc45 -O2 -c -fno-zpcall --save-temps ../../../src/test-resources/test_tgi_bitplane_xemu.c -o t.o45 >/dev/null 2>&1) &&
-   $AS -O2 -c "$BL"/temp_*.s45 -o "$BL/t2.o45" -L "$BL/t2.lst" >/dev/null 2>&1; then
+   $AS -O2 -c $(ls "$BL"/temp_*.s45 | grep -v '\.trial') -o "$BL/t2.o45" -L "$BL/t2.lst" >/dev/null 2>&1; then
     missing=""
-    for l in $(grep -oE 'bb[rs][0-7] +\$[0-9A-Fa-f]+, *@[A-Za-z0-9_]+' "$BL"/temp_*.s45 | grep -oE '@[A-Za-z0-9_]+$' | sort -u); do
+    for l in $(grep -oE 'bb[rs][0-7] +\$[0-9A-Fa-f]+, *@[A-Za-z0-9_]+' $(ls "$BL"/temp_*.s45 | grep -v '\.trial') | grep -oE '@[A-Za-z0-9_]+$' | sort -u); do
         grep -qE "^[0-9a-f]+: +$l:" "$BL/t2.lst" || missing="$missing $l"
     done
     if [ -z "$missing" ]; then
@@ -2489,6 +2489,29 @@ if ./bin/ca45 -c $T912/m.s45 -o $T912/m.o45 >/dev/null 2>$T912/m.err &&
     echo "SUCCESS: a symbol named as a mnemonic is a symbol in an operand (#912)"
 else
     echo "FAIL: a symbol named as a mnemonic is a symbol in an operand (#912): $(cat $T912/m.err) $(./bin/objdump45 -d $T912/m.o45 2>&1 | grep -E 'ldq|adcq|sta|lda|jsr|plx|pha' | tr '\n' ';')"
+    failed=$((failed + 1))
+fi
+
+# Pass 2 settles (#946): a name defined twice (E = 8 ... E = 4: each part of
+# the file its own value), a loop whose label is its only reset point
+# (hw_raster.s45) and the library's two that ran to the 100-iteration limit
+# (silently, until it warned): no warning, the right bytes
+T946=build/test/settle946
+rm -rf $T946; mkdir -p $T946
+printf '.segment "code"\nE = 8\n    lda $10\n    sta $1000+E\nE = 4\n    sta $1000+E\n    rts\n' > $T946/eq.s45
+s946_ok=1
+./bin/ca45 -c $T946/eq.s45 -o $T946/eq.o45 > $T946/eq.err 2>&1 || s946_ok=0
+grep -q "did not settle" $T946/eq.err && s946_ok=0
+./bin/objdump45 -d $T946/eq.o45 2>/dev/null | grep -q "8d 08 10" || s946_ok=0
+./bin/objdump45 -d $T946/eq.o45 2>/dev/null | grep -q "8d 04 10" || s946_ok=0
+for f in hw_raster basic_gfxa; do
+    ./bin/ca45 -c -ffunction-sections lib/stdlib_asm/$f.s45 -o $T946/$f.o45 > $T946/$f.err 2>&1 || s946_ok=0
+    grep -q "did not settle" $T946/$f.err && s946_ok=0
+done
+if [ $s946_ok = 1 ]; then
+    echo "SUCCESS: pass 2 settles: a name defined twice, a loop label its own reset point (#946)"
+else
+    echo "FAIL: pass 2 settles (#946): $(cat $T946/*.err | grep -v '^Object' | head -3)"
     failed=$((failed + 1))
 fi
 

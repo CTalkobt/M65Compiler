@@ -3085,6 +3085,11 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
     do {
         if (++pass2Iterations > maxPass2Iterations) {
             errors.push_back("Error: pass2 failed to converge after " + std::to_string(maxPass2Iterations) + " iterations (possible duplicate labels or size oscillation)");
+            // (ca45's command line never printed the error: the output is the
+            // last iteration's. A warning, so a file that does not settle is
+            // seen, not only slow, #946)
+            addWarning(currentSourceFile_ + ": warning: pass 2 did not settle in " + std::to_string(maxPass2Iterations) +
+                       " iterations (an address, a size or the optimizer's work still changing); the output is the last one's");
             break;
         }
         overallChanged = false;
@@ -3171,11 +3176,18 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
             if (s->type == Statement::DIRECTIVE && s->dir.name == "equ") {
                 try {
                     uint32_t newVal = evaluateExpressionAt(s->dir.tokenIndex, s->scopePrefix);
+                    // (settled when this definition gives what it gave last
+                    // time: a name defined twice, E_DX = 8 ... E_DX = 4, has
+                    // the other's value in the table here each time, #946)
+                    bool moved = s->dir.equSeen ? s->dir.equLast != newVal
+                                                : symbolTable[s->dir.varName].value != newVal;
+                    s->dir.equSeen = true;
+                    s->dir.equLast = newVal;
                     if (symbolTable[s->dir.varName].value != newVal) {
                         symbolTable[s->dir.varName].value = newVal;
                         symbolTable[s->dir.varName].initialValue = newVal;
-                        addressRecalculationMadeChanges = true;
                     }
+                    if (moved) addressRecalculationMadeChanges = true;
                     if (setEquateSegment(s->dir.varName, s->dir.tokenIndex, s->scopePrefix, false))
                         addressRecalculationMadeChanges = true;
                 } catch (...) {}

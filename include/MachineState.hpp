@@ -41,6 +41,7 @@ struct ValueInfo {
     RelocByte relocByte = RELOC_LO; // for RELOC_CONST: lo or hi byte
     int64_t relocFull = 0;      // for RELOC_CONST: the whole assembly-time value
                                 // (a high byte's relocation needs its low byte)
+    // (a field added here goes in MachineState::invalidateAllMem's fresh() too)
 
     bool isUnknown() const { return kind == UNKNOWN; }
     bool isConst() const { return kind == CONSTANT; }
@@ -355,9 +356,16 @@ struct MachineState {
 
     // Invalidate all memory state.
     void invalidateAllMem() {
+        // (only the entries that are not already a fresh unknown: most are,
+        // and the assignment costs, a string among the fields; #946)
+        auto fresh = [](const ValueInfo& v) {
+            return v.kind == ValueInfo::UNKNOWN && v.constVal == 0 && v.mirrorReg == 0 && v.mirrorAddr == 0 &&
+                   v.rangeLo == 0 && v.rangeHi == 0 && v.relocSymbol.empty() && v.relocByte == ValueInfo::RELOC_LO &&
+                   v.relocFull == 0;
+        };
         for (int i = 0; i < 256; i++) {
-            zpMem[i] = ValueInfo::unknown();
-            stackMem[i] = ValueInfo::unknown();
+            if (!fresh(zpMem[i])) zpMem[i] = ValueInfo::unknown();
+            if (!fresh(stackMem[i])) stackMem[i] = ValueInfo::unknown();
         }
         for (auto& e : memCache) e.valid = false;
         memAge_ = 0;

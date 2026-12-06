@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: the optimizer's time (#946)
+
+- A 14,000-line file cc45 writes (`basic_gfx.c`) assembles in 0.7 s instead of 16 s, and `make lib` takes 7 s instead
+  of 51 s; every object is the same, byte for byte (the library's 558 objects, the xemu tests' 726 programs).
+  - Pass 2 went on to its limit of 100 iterations on many files, the optimizer asking for one more sweep for the
+    registers at a backward branch it could never take (no reset point before the branch, or the loop's label
+    itself the reset point). It asks now only for one the next sweep takes.
+  - A name defined twice (`E_DX = 8` ... `E_DX = 4`, `basic_gfxa.s45`) looked changed in every iteration: each
+    definition is now compared with its own value the iteration before.
+  - Two searches of the whole file per local label (whether anything names it) are now one pass over the file.
+  - `MachineState::invalidateAllMem` resets only the entries that are not already unknown.
+- A file that still does not settle in 100 iterations gets a warning (*pass 2 did not settle*); ca45's command line
+  printed nothing before.
+- cc45 `--save-temps` (also GCC's `-save-temps`) keeps the loop-rotation trials' assemblies too,
+  `temp_<pid>.trial<N>.s45`.
+
 ### examples: sshterm's password with a capital letter (#914)
 
 - sshterm turned the typed user and password into ASCII, but `<ssh.h>` sends cc45's (PETSCII) strings' letters as

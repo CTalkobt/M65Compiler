@@ -596,7 +596,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -Ralloc        Where each parameter, local and temporary is placed, and why (stderr; with -S also as comments)" << std::endl;
                 std::cout << "  --pragma <p>   Accepted, no effect (as --emit-ir)" << std::endl;
                 std::cout << "  --prg-base <a> PRG load address (hex)" << std::endl;
-                std::cout << "  --save-temps   Keep intermediate files" << std::endl;
+                std::cout << "  --save-temps   Keep the assembly given to ca45 (temp_<pid>.s45) and the loop-rotation trials' (temp_<pid>.trialN.s45)" << std::endl;
             }
             std::cout << "Configuration: See ~/.config/m65/" << programName << ".conf or doc/bin/CONFIGURATION.md" << std::endl;
             return 0;
@@ -606,7 +606,7 @@ int main(int argc, char** argv) {
             config.assemblyOnly = true;
         } else if (arg == "-E") {
             config.preprocessOnly = true;
-        } else if (arg == "--save-temps") {
+        } else if (arg == "--save-temps" || arg == "-save-temps") {   // (GCC's spelling too)
             config.saveTemps = true;
         } else if (arg == "-o" && i + 1 < allArgs.size()) {
             config.outputFile = allArgs[++i];

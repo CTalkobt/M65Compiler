@@ -372,7 +372,7 @@ bt_ok=1
 SD=build/test/bitty.d
 rm -rf $SD; mkdir -p $SD
 if (cd $SD && ../../../bin/cc45 -O2 -c ../test_bitty.c -o ../test_bitty.o45 --save-temps >/dev/null 2>&1); then
-    T=$(ls -t $SD/temp_*.s45 | head -1)
+    T=$(ls -t $SD/temp_*.s45 | grep -v '\.trial' | head -1)
     SET=$(sed -n '/proc _set/,/endproc/p' "$T" | grep -E '^\s+(lda|tsb|trb|smb|rmb|sta|ora|and)' | tr -s ' \n' ' ')
     case "$SET" in *"lda #1 tsb ___bitvars0 lda #2 trb ___bitvars0 smb0 \$"*) ;; *) bt_ok=0 ;; esac
     sed -n '/proc _clr/,/endproc/p' "$T" | grep -q 'rmb0 \$' || bt_ok=0
@@ -521,7 +521,7 @@ printf '__zp __bit zr, zb;\nunsigned char h;\nvoid t(void) { if (zr) h = 1; if (
 SD=build/test/zpalias.d
 rm -rf $SD; mkdir -p $SD
 if (cd $SD && ../../../bin/cc45 -O2 -c ../test_zpalias.c -o ../test_zpalias.o45 --save-temps >/dev/null 2>&1); then
-    T=$(ls -t $SD/temp_*.s45 | head -1)
+    T=$(ls -t $SD/temp_*.s45 | grep -v '\.trial' | head -1)
     ZA=$(sed -n '/proc _t$/,/endproc/p' "$T")
     rm -f "$T"
     if [ "$(grep -cE '^\s+bb[sr][01] \$' <<< "$ZA")" = 3 ] && ! grep -qE '^\s+lda \$[0-9A-F]{2}$' <<< "$ZA"; then
@@ -1392,7 +1392,11 @@ fi
 mkdir -p build/test_cc45_kill/tmp
 rm -rf build/test_cc45_kill/tmp/* build/test_cc45_kill/w
 mkdir -p build/test_cc45_kill/w
-cp src/test-resources/test_tgi_xemu.c build/test_cc45_kill/w/big.c
+# (a file whose trial assemblies take a second or more: test_tgi_xemu.c's
+# took under 0.1 s once ca45 stopped sweeping to its limit, #946)
+for i in $(seq 1 600); do
+    echo "unsigned char f$i(unsigned char *p, unsigned char n) { unsigned char i, s = 0; for (i = 0; i < n; i++) s += p[i] ^ i; return s; }"
+done > build/test_cc45_kill/w/big.c
 kd=$(cd build/test_cc45_kill && pwd)
 # the ca45s running on its temp files (from /proc: no ps in minimal systems)
 count_ca45s() {
@@ -1528,6 +1532,28 @@ if [ $sub_ok = 1 ]; then
     passed=$((passed + 1))
 else
     echo "FAIL: subscript of a value neither array nor pointer (#1033)"
+    failed=$((failed + 1))
+fi
+
+# --save-temps / -save-temps (#946): the assembly given to ca45 and each
+# loop-rotation trial's kept in the current directory, each assembling with
+# ca45 -c (a directory of its own: the names have cc45's pid)
+stdir=build/test/save_temps
+rm -rf $stdir; mkdir -p $stdir
+printf 'unsigned char a[10];\nvoid f(void) { unsigned char i; for (i = 0; i < 10; i++) a[i] = i; }\n' > $stdir/t.c
+st_ok=1
+(cd $stdir && ../../../bin/cc45 -O2 -save-temps -c t.c -o t.o45 > out.txt 2>&1) || st_ok=0
+ls $stdir/temp_*.s45 >/dev/null 2>&1 || st_ok=0
+ls $stdir/temp_*.trial0.s45 >/dev/null 2>&1 || st_ok=0
+for f in $stdir/temp_*.s45; do
+    [ -f "$f" ] && ./bin/ca45 -c "$f" -o "$f.o45" >/dev/null 2>&1 || st_ok=0
+done
+grep -q "kept temp_.*\.trial0\.s45" $stdir/out.txt || st_ok=0
+if [ $st_ok = 1 ]; then
+    echo "SUCCESS: -save-temps keeps the assembly and the loop-rotation trials' (#946)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: -save-temps (#946)"
     failed=$((failed + 1))
 fi
 
