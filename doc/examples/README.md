@@ -661,16 +661,19 @@ without a URL only.
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/sshterm) —
 An SSH terminal: `<ssh.h>` and `<vt100.h>` in one program in bank 0, no
 overlays. `RUN "SSHTERM"` asks for the host (`a.b.c.d[:port]`), user and
-password, shows the server's host key (SHA-256, hex), logs in and opens a
+a private key's file on drive 8 (Ed25519, OpenSSH's format, no passphrase),
+shows the server's host key (SHA-256, hex), logs in with the key (or a
+password: without a key, or when the server refuses it) and opens a
 shell as an xterm of 80 x 25: vi, less, top, colours; the cursor keys,
 F1-F4, RUN/STOP and CTRL+letter go to the shell. To fit, it puts the
 client's work areas in BASIC's memory (`SSH_LOW_RAM`), the screen in bank 5
-(`vt_screen`) and its own buffers at `$1AA0` and `$1D00`, so it resets the
+(`vt_screen`), its own buffers at `$1AA0` and `$1D00` and code up to `$CFFF`
+(`MEGA65_RAM_C000`), so it resets the
 MEGA65 at the end instead of returning to BASIC; host names are not looked
 up (DNS would not fit). `make test` only builds it (it needs a network and
 a server); `demo.sh` (`make demo`) checks it on a MEGA65 unattended: OpenSSH
-in a container on the PC, the `-DDEMO` build sent with etherload, the window
-sizes, the `ls --color` and vi screens and the exit status reported to the
+in a container on the PC, the `-DDEMO` build sent with etherload, a key
+login, the window sizes, the `ls --color` and vi screens and the exit status reported to the
 PC and checked. Checked on a MEGA65, interactively and by the demo.
 
 ### weather
