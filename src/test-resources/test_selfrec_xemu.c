@@ -13,10 +13,13 @@
  * kept across, a branch on the result; 8: called from a loop whose counter
  * is a local of the same function (the loop's values kept across); 9: calls
  * of functions returning a float (a slot whose address the call gets for its
- * result) before and after the self-call, fabs() among them.
+ * result) before and after the self-call, fabs() among them; 10: temporaries
+ * in static slots before the self-call and a value kept across it (the slots
+ * would share storage: a function that calls itself keeps its block as laid
+ * out, its saves address it by offset).
  * Each check writes its number at $C0C0 + i; $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A AA
  */
 
 #include <math.h>
@@ -190,6 +193,28 @@ static u32 hsum_loop(u8 i) {
     return r;
 }
 
+/* 10 */
+u8 nx[8];
+static u32 ext(u32 a) { return a + 1; }
+u32 sh(u8 i) {
+    u32 t1 = ext(i), t2;
+    u32 keep;
+    t2 = ext(t1 * 3);
+    keep = t2 + t1 + 1000;
+    if (nx[i]) keep += sh(nx[i]);
+    return keep;
+}
+static u32 sh_loop(u8 i) {
+    u32 s = 0;
+    for (;;) {
+        u32 t1 = i + 1, t2 = t1 * 3 + 1;
+        s += t2 + t1 + 1000;
+        if (!nx[i]) break;
+        i = nx[i];
+    }
+    return s;
+}
+
 static void setup(void) {
     u8 i;
     for (i = 0; i < 16; i++) {
@@ -254,6 +279,12 @@ int main(void) {
     for (i = 0; i < 12; i++) if (hsum(i) != hsum_loop(i)) ok = 0;
     if (ok && hsum(3) > hsum(1)) RESULT(8) = 0x09;
 
-    RESULT(9) = 0xAA;
+    for (i = 0; i < 7; i++) nx[i] = i + 1;
+    nx[7] = 0;
+    ok = 1;
+    for (i = 0; i < 8; i++) if (sh(i) != sh_loop(i)) ok = 0;
+    if (ok) RESULT(9) = 0x0A;
+
+    RESULT(10) = 0xAA;
     return 0;
 }

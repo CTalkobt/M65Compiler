@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed: a function that calls itself in static allocation could save the wrong bytes (#1013)
+
+- The self-call saves of #1013 step 1 address the function's static block by offset (`<f>__ar+n,x`). The slot
+  sharing pass (#324, `SacSlotShare`), run later over the assembly, does not see those references and could give
+  slots of such a function one storage, moving the others: the saves then pushed and pulled the wrong bytes, and a
+  value kept across the self-call came back wrong (a function with temporaries in static slots before the call).
+  A function marked `cc45.selfrec.<f>` is now left as it is by that pass (a few bytes of RAM more, the same code).
+  Test: `test_selfrec_xemu.c` check 10, `test_compiler.sh`.
+
 ### Examples: chat (UDP) and fortune (a TCP server) (#890)
 
 - `examples/c/chat`: UDP messages between the MEGA65 and a PC (`nc -u`), the keyboard and the socket served in one

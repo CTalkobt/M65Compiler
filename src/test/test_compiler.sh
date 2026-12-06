@@ -1642,6 +1642,20 @@ else
     failed=$((failed + 1))
 fi
 
+# A function that calls itself in static allocation keeps its block as laid
+# out (its saves address it by offset): no slot sharing (#1013, #324)
+printf 'typedef unsigned char u8; typedef unsigned long u32;\nu8 nx[8];\nu32 ext(u32 a);\nu32 sh(u8 i) { u32 t1 = ext(i), t2, keep; t2 = ext(t1 * 3); keep = t2 + t1 + 1000; if (nx[i]) keep += sh(nx[i]); return keep; }\nu32 flat(u8 i) { u32 t1 = ext(i), t2, keep; t2 = ext(t1 * 3); keep = t2 + t1 + 1000; if (nx[i]) keep += ext(nx[i]); return keep; }\n' > build/test/test_selfrec_share.c
+if ./bin/cc45 -O2 -fno-zp-locals -Ralloc -c build/test/test_selfrec_share.c -o build/test/test_selfrec_share.o45 > build/test/test_selfrec_share.txt 2>&1 &&
+   grep '^_sh:' build/test/test_selfrec_share.txt | grep -q 'static allocation' &&
+   ! grep '^_sh:' build/test/test_selfrec_share.txt | grep -q 'before sharing' &&
+   grep '^_flat:' build/test/test_selfrec_share.txt | grep -q 'before sharing'; then
+    echo "SUCCESS: a self-recursive function's static block is not shared (#1013)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: a self-recursive function's static block was shared (#1013): $(grep -E '^_(sh|flat):' build/test/test_selfrec_share.txt)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
