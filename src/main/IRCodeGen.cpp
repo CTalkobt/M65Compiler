@@ -2833,6 +2833,7 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
         // nested functions; nor aligned variables (the block's layout).
         // ln45 accepts the self-call of one marked cc45.selfrec.<f>
         selfRecSac_.clear();
+        selfRecBuf_.clear();
         if (staticAllocMode && !getenv("CC45_NO_SELFREC_SAC"))
             for (const auto& fn : mod.functions) {
                 if (!recursiveFunctions_.count(fn.name) || !calls[fn.name].count(fn.name)) continue;
@@ -2842,12 +2843,13 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                     continue;
                 // (a named variable's slot is a memory vreg: an array or a
                 // struct, wider than a scalar, is not taken)
-                bool agg = false;
+                // (step 2: unless it is a local the self-call gets a copy
+                // of, below)
+                std::set<uint32_t> aggs;
                 for (const auto& [v, n] : fn.vregSizes) {
                     auto t = fn.vregTypes.find(v);
-                    if (t == fn.vregTypes.end() || ir::typeSize(t->second) != n) agg = true;
+                    if (t == fn.vregTypes.end() || ir::typeSize(t->second) != n) aggs.insert(v);
                 }
-                if (agg) continue;
                 bool ok = true;
                 // (the address of a hidden buffer a call returns its float to
                 // (sretBufVregs), passed only as the first argument of a call
@@ -2870,8 +2872,108 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                         for (const auto& ph : in.phiIncoming) use(ph.first, false);
                         if (in.op == ir::Op::STORE && in.dest.isVreg()) use(in.dest, false);
                     }
+                // (#1013 step 2: the address of a local given to a self-call,
+                // otherwise only read and written through: the call gets a
+                // buffer of its own, the local copied in and back. Not with
+                // another pointer given to a self-call: what the buffers'
+                // saving restores could be what it wrote through that one)
+                std::map<uint32_t, uint32_t> addrOf;   // ADDR_LOCAL vreg -> local
+                for (const auto& blk : fn.blocks)
+                    for (const auto& in : blk.insts)
+                        if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && in.src1.isVreg())
+                            addrOf[in.dest.vregId] = in.src1.vregId;
+                // (and pointers made from one, an element's: addr_elem, add,
+                // sub; used only to load and store through, an array of the
+                // function's own indexed: the address of the local itself,
+                // which is copied in and back around the self-call)
+                std::map<uint32_t, uint32_t> derivedFrom;   // a derived pointer -> the address it comes from
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (const auto& blk : fn.blocks)
+                        for (const auto& in : blk.insts) {
+                            if (!(in.op == ir::Op::ADDR_ELEM || in.op == ir::Op::ADD || in.op == ir::Op::SUB) ||
+                                !in.dest.isVreg() || !in.src1.isVreg() || derivedFrom.count(in.dest.vregId) ||
+                                addrOf.count(in.dest.vregId))
+                                continue;
+                            uint32_t root = 0;
+                            if (addrOf.count(in.src1.vregId)) root = in.src1.vregId;
+                            else if (derivedFrom.count(in.src1.vregId)) root = derivedFrom[in.src1.vregId];
+                            else continue;
+                            derivedFrom[in.dest.vregId] = root;
+                            grew = true;
+                        }
+                }
+                std::map<uint32_t, bool> toSelf, badUse;
                 for (const auto& blk : fn.blocks)
                     for (const auto& in : blk.insts) {
+                        bool self = (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                                    in.src1.kind == ir::OperandKind::GLOBAL && in.src1.name == fn.name;
+                        auto rootOf = [&](const ir::Operand& o) -> int64_t {
+                            if (!o.isVreg()) return -1;
+                            if (addrOf.count(o.vregId)) return o.vregId;
+                            auto d = derivedFrom.find(o.vregId);
+                            return d == derivedFrom.end() ? -1 : (int64_t)d->second;
+                        };
+                        // (an address, or a pointer made from one, used as the
+                        // base of another: fine, that one is checked)
+                        bool derives = (in.op == ir::Op::ADDR_ELEM || in.op == ir::Op::ADD || in.op == ir::Op::SUB) &&
+                                       in.dest.isVreg() && derivedFrom.count(in.dest.vregId);
+                        if (derives) {
+                            if (rootOf(in.src2) >= 0) badUse[(uint32_t)rootOf(in.src2)] = true;
+                            for (const auto& a : in.args) if (rootOf(a) >= 0) badUse[(uint32_t)rootOf(a)] = true;
+                            continue;
+                        }
+                        auto chk = [&](const ir::Operand& o, bool fine) {
+                            int64_t r = rootOf(o);
+                            if (r < 0) return;
+                            // (a derived pointer: only loaded and stored through)
+                            if (!addrOf.count(o.vregId) && !(fine && (in.op == ir::Op::LOAD || in.op == ir::Op::STORE)))
+                                badUse[(uint32_t)r] = true;
+                            else if (!fine) badUse[(uint32_t)r] = true;
+                        };
+                        if (self) {
+                            for (const auto& a : in.args) {
+                                if (a.isVreg() && addrOf.count(a.vregId)) toSelf[a.vregId] = true;
+                                else if (rootOf(a) >= 0) badUse[(uint32_t)rootOf(a)] = true;
+                            }
+                            chk(in.src2, false);
+                            continue;
+                        }
+                        bool sretCall = (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                                        in.src1.kind == ir::OperandKind::GLOBAL;
+                        chk(in.src1, in.op == ir::Op::LOAD && in.args.empty());
+                        chk(in.src2, in.op == ir::Op::STORE && !(in.src1.isVreg() && in.src2.isVreg() &&
+                                                                 in.src1.vregId == in.src2.vregId));
+                        for (size_t k = 0; k < in.args.size(); k++)
+                            chk(in.args[k], sretCall && k == 0 && in.args[k].isVreg() && addrOf.count(in.args[k].vregId) &&
+                                            fn.sretBufVregs.count(addrOf.at(in.args[k].vregId)) &&
+                                            !toSelf.count(in.args[k].vregId));
+                        for (const auto& ph : in.phiIncoming) chk(ph.first, false);
+                        if (in.op == ir::Op::STORE && in.dest.isVreg()) chk(in.dest, false);
+                    }
+                std::set<uint32_t> bufs;
+                for (const auto& [a, yes] : toSelf)
+                    if (!badUse.count(a)) bufs.insert(addrOf[a]);
+                // (a local some address of which is not fine: no copy)
+                for (const auto& [a, l] : addrOf)
+                    if (badUse.count(a)) bufs.erase(l);
+                // (an array or a struct: only one the self-call gets a copy of)
+                for (uint32_t v : aggs)
+                    if (!bufs.count(v)) ok = false;
+                if (!bufs.empty())
+                    for (const auto& blk : fn.blocks)
+                        for (const auto& in : blk.insts)
+                            if ((in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                                in.src1.kind == ir::OperandKind::GLOBAL && in.src1.name == fn.name)
+                                for (const auto& a : in.args)
+                                    if (!(a.isVreg() && toSelf.count(a.vregId) && !badUse.count(a.vregId)) &&
+                                        (a.type == ir::Type::PTR || (a.isVreg() && addrOf.count(a.vregId))))
+                                        ok = false;
+                for (const auto& blk : fn.blocks)
+                    for (const auto& in : blk.insts) {
+                        if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && in.src1.isVreg() &&
+                            bufs.count(in.src1.vregId) && !badUse.count(in.dest.vregId))
+                            continue;
                         if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && resultSlotAddrs.count(in.dest.vregId) &&
                             !otherUses.count(in.dest.vregId) && in.src1.isVreg() &&
                             fn.sretBufVregs.count(in.src1.vregId))
@@ -2892,7 +2994,10 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                     auto it = calls.find(f);
                     if (it != calls.end()) work.insert(work.end(), it->second.begin(), it->second.end());
                 }
-                if (ok) selfRecSac_.insert(fn.name);
+                if (ok) {
+                    selfRecSac_.insert(fn.name);
+                    if (!bufs.empty()) selfRecBuf_[fn.name] = bufs;
+                }
             }
     }
 
@@ -4736,7 +4841,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     in.op == ir::Op::ASM_INLINE)
                     leaf = false;
         bool willSac = staticAllocMode_ && !fn.isRecurse && !fn.isInterrupt && !fn.isNaked &&
-                       !callsRuntimeAlloca(fn) && !recursiveFunctions_.count(fn.name);
+                       !callsRuntimeAlloca(fn) &&
+                       (!recursiveFunctions_.count(fn.name) || selfRecSac_.count(fn.name));
         int zarMax = ZAR_MAX;
         if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) zarMax = std::max(0, std::min(atoi(m), ZAR_END - ZAR_START));
         // (the candidates are recorded for ln45 --zp-plan-out whatever the
@@ -5779,6 +5885,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // keep them apart.
         int sacBlockSize = 0;
         sacOff_.clear();
+        selfAddrOf_.clear();
         bool sacBlockAligned = false;
         bool sacMovable = false;
         {
@@ -5887,6 +5994,16 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 sacBlockSize += varSize;
             }
         }
+        srtOff_.clear();
+        if (auto sb = selfRecBuf_.find(fn.name); sb != selfRecBuf_.end())
+            for (uint32_t l : sb->second) {
+                auto o = sacOff_.find(l);
+                if (o == sacOff_.end()) continue;   // (a parameter given the constant of every call)
+                emitLabel(fn.name + "__srt_" + std::to_string(l));
+                emit(".res " + std::to_string(o->second.second), "a self-call's copy of the local (#1013)");
+                srtOff_[l] = {sacBlockSize, o->second.second};
+                sacBlockSize += o->second.second;
+            }
         if (fn.isVariadic) {
             emitLabel(fn.name + "__va");
             emit(".res 2", "address of the first ... argument (the entry thunk)");
@@ -6915,11 +7032,43 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
     for (const auto& b : currentFn_->blocks)
         for (const auto& in : b.insts) { if (&in == &inst) ci = k; k++; }
     if (ci < 0) throw std::runtime_error("IRCodeGen: a self-call not in its function");
+    // (step 2) the arguments that are addresses of locals: the call is given
+    // each local's buffer, the local copied in before and back after
+    ir::Inst call = inst;
+    std::vector<std::pair<uint32_t, std::pair<int, int>>> copies;   // (local, (its offset, buffer's offset)), size
+    std::vector<int> copySize;
+    std::set<uint32_t> copied;
+    auto sb = selfRecBuf_.find(currentFn_->name);
+    if (sb != selfRecBuf_.end()) {
+        if (selfAddrOf_.empty())
+            for (const auto& b : currentFn_->blocks)
+                for (const auto& in : b.insts)
+                    if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && in.src1.isVreg())
+                        selfAddrOf_[in.dest.vregId] = in.src1.vregId;
+        for (auto& a : call.args) {
+            if (!a.isVreg()) continue;
+            auto l = selfAddrOf_.find(a.vregId);
+            if (l == selfAddrOf_.end() || !sb->second.count(l->second)) continue;
+            auto t = srtOff_.find(l->second);
+            auto o = sacOff_.find(l->second);
+            if (t == srtOff_.end() || o == sacOff_.end())
+                throw std::runtime_error("IRCodeGen: " + currentFn_->name + ": no copy of a local for a self-call");
+            a = ir::Operand::global(currentFn_->name + "__srt_" + std::to_string(l->second));
+            if (copied.insert(l->second).second) {
+                copies.push_back({l->second, {o->second.first, t->second.first}});
+                copySize.push_back(std::min(o->second.second, t->second.second));
+            }
+        }
+    }
     std::vector<std::pair<int, int>> slots;   // (offset in <fn>__ar, size)
     std::vector<std::string> zp;              // (a byte elsewhere: the base page)
+    // (every buffer: what an outer call was given may be one, read and
+    // written through a pointer parameter after this call)
+    for (const auto& [l, t] : srtOff_) slots.push_back(t);
     for (const auto& r : alloc_.liveRanges()) {
         if (!(r.firstDef < ci && r.lastUse > ci)) continue;
         if (inst.dest.isVreg() && r.vregId == inst.dest.vregId) continue;
+        if (copied.count(r.vregId)) continue;   // (its value after the call: the buffer's)
         if (!alloc_.hasAlloc(r.vregId)) continue;
         auto a = alloc_.getAlloc(r.vregId);
         if (a.loc == VRegAllocator::IN_FRAME) {
@@ -6965,11 +7114,45 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
         emit("bpl " + l);
     }
     for (int b = (int)zp.size() - 1; b >= 0; b--) { emit("lda " + zp[b]); emit("pha"); }
+    auto copy = [&](int from, int to, int n) {
+        if (n <= 2) {
+            for (int b = 0; b < n; b++) { emit("lda " + at(from + b)); emit("sta " + at(to + b)); }
+            return;
+        }
+        std::string l = "@__src_" + std::to_string(labelCounter_++);
+        emit("ldx #" + std::to_string(n - 1));
+        emitLabel(l);
+        emit("lda " + at(from) + ",x");
+        emit("sta " + at(to) + ",x");
+        emit("dex");
+        emit("bpl " + l);
+    };
+    // (side by side in both places: one copy)
+    {
+        std::vector<std::pair<std::pair<int, int>, int>> m;   // ((local's offset, buffer's), size)
+        for (size_t k = 0; k < copies.size(); k++) m.push_back({copies[k].second, copySize[k]});
+        std::sort(m.begin(), m.end());
+        std::vector<std::pair<std::pair<int, int>, int>> merged;
+        for (const auto& c : m) {
+            if (!merged.empty() && merged.back().first.first + merged.back().second == c.first.first &&
+                merged.back().first.second + merged.back().second == c.first.second)
+                merged.back().second += c.second;
+            else merged.push_back(c);
+        }
+        copies.clear();
+        copySize.clear();
+        for (const auto& c : merged) { copies.push_back({0, c.first}); copySize.push_back(c.second); }
+    }
+    for (size_t k = 0; k < copies.size(); k++) copy(copies[k].second.first, copies[k].second.second, copySize[k]);
     ms_.invalidateAll();
     lastCmp_.valid = false;
     inSelfCall_ = true;
-    emitInst(inst);
+    emitInst(call);
     inSelfCall_ = false;
+    if (!copies.empty()) {
+        ms_.invalidateAll();
+        for (size_t k = 0; k < copies.size(); k++) copy(copies[k].second.second, copies[k].second.first, copySize[k]);
+    }
     for (const auto& z : zp) { emit("pla"); emit("sta " + z); }
     for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
         auto [o, n] = *it;
@@ -10300,6 +10483,22 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::ADDR_LOCAL: {
+            // (an address only a self-call is given, which gets the local's
+            // buffer instead: emitSelfCall, #1013)
+            if (inst.dest.isVreg() && currentFn_ && selfRecBuf_.count(currentFn_->name) && currentFunctionUseSAC_ &&
+                inst.src1.isVreg() && selfRecBuf_[currentFn_->name].count(inst.src1.vregId)) {
+                bool onlySelf = true;
+                for (const auto& b : currentFn_->blocks)
+                    for (const auto& in : b.insts) {
+                        bool self = (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                                    in.src1.kind == ir::OperandKind::GLOBAL && in.src1.name == currentFn_->name;
+                        auto is = [&](const ir::Operand& o) { return o.isVreg() && o.vregId == inst.dest.vregId; };
+                        if (is(in.src1) || is(in.src2) || (in.op == ir::Op::STORE && is(in.dest))) onlySelf = false;
+                        for (const auto& a : in.args) if (is(a) && !self) onlySelf = false;
+                        for (const auto& ph : in.phiIncoming) if (is(ph.first)) onlySelf = false;
+                    }
+                if (onlySelf) break;
+            }
             // Helper: emit address of a SAC static storage symbol for a vreg
             auto emitSACAddr = [&](uint32_t vregId) {
                 std::string storageSymbol;

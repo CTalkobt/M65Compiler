@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### A function that calls itself keeps static allocation when it gives its self-call the addresses of its locals (#1013, step 2)
+
+- `void hpos(u8 i, s32 *x, s32 *y, s32 *z) { s32 rx, ry, rz; ... hpos(p, &rx, &ry, &rz); *x = rx + ... }` kept a
+  stack frame (an address of its own locals taken). A local whose address the function only gives to its self-call
+  and reads and writes through now gets a second static buffer (`<f>__srt_<id>`): the local is copied into it before
+  the call and back after, the call given the buffer. Every buffer is saved around every self-call too (a pointer
+  parameter of an outer call may point into one). Not with another pointer given to the self-call. Such a function's
+  most used variables can be in its base-page block, as other SAC functions'. A function returning a float that calls
+  itself (`fdepth`) keeps static allocation too, and so do local arrays and structs given to the self-call and
+  indexed after it (astrocrash's `sim_state`: `st(oprim[i], pp, vp)`, then `pp[k]`); an array also given to another
+  function, stored, or given as `&a[1]` keeps the frame. `hpos` (astrocrash's shape): 1,300 bytes of code with a frame, 702.
+  Test: `test_selfrec_xemu.c` checks 11 and 12 (depths 0-3, both conventions), `test_compiler.sh`.
+
 ### `<mega65.h>`: `MEGA65_RAM_C000`, `$C000`-`$CFFF` as the program's RAM (#1020)
 
 - `MEGA65_RAM_C000;` at file scope gives a C program the 4 KB at `$C000`-`$CFFF`, which read as ROM in C65 mode:
