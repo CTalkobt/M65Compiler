@@ -11,11 +11,15 @@
  * one by one into its own slots they would read each other); 5: a call of
  * another function between; 6: depth 40 (sum 1..40); 7: an int and a char
  * kept across, a branch on the result; 8: called from a loop whose counter
- * is a local of the same function (the loop's values kept across).
+ * is a local of the same function (the loop's values kept across); 9: calls
+ * of functions returning a float (a slot whose address the call gets for its
+ * result) before and after the self-call, fabs() among them.
  * Each check writes its number at $C0C0 + i; $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 AA
  */
+
+#include <math.h>
 
 #pragma cc45 signed_default
 
@@ -167,6 +171,25 @@ static u32 lsum_loop(u8 d) {
     return v;
 }
 
+/* 9 */
+static real half(real x) { return x * (real)0.5; }
+u32 hsum(u8 i) {
+    real h = half(oa[i]);
+    u32 r = 0;
+    if (oprim[i]) r = hsum(oprim[i]);
+    h = h + fabs(oe[i] - (real)1.0);
+    return r + (u32)(h * (real)100.0);
+}
+static u32 hsum_loop(u8 i) {
+    u32 r = 0;
+    for (;;) {
+        r += (u32)((half(oa[i]) + fabs(oe[i] - (real)1.0)) * (real)100.0);
+        if (!oprim[i]) break;
+        i = oprim[i];
+    }
+    return r;
+}
+
 static void setup(void) {
     u8 i;
     for (i = 0; i < 16; i++) {
@@ -227,6 +250,10 @@ int main(void) {
     for (i = 0; i < 5; i++) if (lsum(i) != lsum_loop(i)) ok = 0;
     if (ok) RESULT(7) = 0x08;
 
-    RESULT(8) = 0xAA;
+    ok = 1;
+    for (i = 0; i < 12; i++) if (hsum(i) != hsum_loop(i)) ok = 0;
+    if (ok && hsum(3) > hsum(1)) RESULT(8) = 0x09;
+
+    RESULT(9) = 0xAA;
     return 0;
 }

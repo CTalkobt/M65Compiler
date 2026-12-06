@@ -232,8 +232,8 @@ macro `__CC45_STATIC_ALLOC__` is 1 when SAC is on.
 A function uses SAC unless one of these applies:
 
 - it calls itself directly and either takes the address of one of its own
-  parameters or locals (an array, `&x`, a float or struct result kept
-  through its address), calls through a pointer, has inline asm or nested
+  parameters or locals (an array, `&x`, its own float result kept through
+  its address: `real f(...)` calling itself), calls through a pointer, has inline asm or nested
   functions, or is also on a cycle with other functions. It falls back to a
   stack frame with a warning `recursive function uses a stack frame instead
   of static allocation`. Put `#pragma cc45 recurse` before the function to
@@ -244,7 +244,10 @@ A function uses SAC unless one of these applies:
   that are still needed after the call: the parameters and locals live across
   it, a run of three or more bytes side by side by a loop. It pushes them
   before the call's arguments are stored into its own parameter slots, and
-  pulls them back after the result is stored. In the stack convention, a
+  pulls them back after the result is stored. The slot a call of another
+  function returns a float to (its address the call's first argument, read
+  after it: `sqrt(x)`, `fabs(x)`, a `real g(real)`) does not count as an
+  address taken. In the stack convention, a
   self-call whose argument reads another of its parameters (`f(b, a)`) pushes
   its arguments for the entry thunk instead of storing them one by one. The
   function exports `cc45.selfrec.<f>`, and ln45 then accepts its calls of

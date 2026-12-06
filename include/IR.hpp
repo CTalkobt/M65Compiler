@@ -294,6 +294,7 @@ struct Function {
     std::vector<std::string> localNamesOrder; // preserves declaration order of local variables
     std::set<uint32_t> memoryVregs;    // vRegs that MUST be in memory (e.g. volatile or address-taken)
     std::set<uint32_t> volatileVregs;  // those of them declared volatile: every read is a read (#659)
+    std::set<uint32_t> sretBufVregs;   // hidden buffers a called function returns a float / struct to (#1013)
     // pointer variables (T *p, T not volatile nor a struct with a volatile
     // member) whose target a load can be forwarded from a store (#825)
     std::set<uint32_t> plainPtrVregs;

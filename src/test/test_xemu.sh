@@ -733,7 +733,7 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     xemu_case "FAIL: test_far_float_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_float_xemu.c" "build/test/test_far_float_${fpname}_xemu.prg" "$fpflags" -- "test_far_float_$fpname" "build/test/test_far_float_${fpname}_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
     # functions that call themselves in static allocation: the bytes still
     # needed pushed around each self-call (#1013)
-    xemu_case "FAIL: test_selfrec_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_selfrec_xemu.c" "build/test/test_selfrec_${fpname}_xemu.prg" "$fpflags" -- "test_selfrec_$fpname" "build/test/test_selfrec_${fpname}_xemu.prg" "C0C0" 9 "01 02 03 04 05 06 07 08 AA"
+    xemu_case "FAIL: test_selfrec_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_selfrec_xemu.c" "build/test/test_selfrec_${fpname}_xemu.prg" "$fpflags" -- "test_selfrec_$fpname" "build/test/test_selfrec_${fpname}_xemu.prg" "C0C0" 10 "01 02 03 04 05 06 07 08 09 AA"
     # far and near pointers to pointers (#990): cp __far *pp, char * __far *q,
     # and cp *x with a typedef'd pointer
     xemu_case "FAIL: test_far_ptrptr_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_ptrptr_xemu.c" "build/test/test_far_ptrptr_${fpname}_xemu.prg" "$fpflags" -- "test_far_ptrptr_$fpname" "build/test/test_far_ptrptr_${fpname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"

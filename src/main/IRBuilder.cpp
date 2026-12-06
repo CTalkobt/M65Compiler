@@ -4251,6 +4251,7 @@ ir::Operand IRBuilder::sretCallBuffer(const std::string& fname, ir::Operand& buf
     buf = allocVreg(sretFloat_.count(fname) ? ir::Type::F32 : ir::Type::I16);
     currentFunc_->vregSizes[buf.vregId] = sretSize_[fname];
     currentFunc_->memoryVregs.insert(buf.vregId);
+    currentFunc_->sretBufVregs.insert(buf.vregId);
     ir::Operand addr = allocVreg(ir::Type::PTR);
     ir::Inst a;
     a.op = ir::Op::ADDR_LOCAL;

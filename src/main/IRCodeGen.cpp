@@ -2849,11 +2849,37 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                 }
                 if (agg) continue;
                 bool ok = true;
+                // (the address of a hidden buffer a call returns its float to
+                // (sretBufVregs), passed only as the first argument of a call
+                // of another function and read through: written by that
+                // function and read after it, never passed to the function
+                // itself; not an address of a variable of the program's)
+                std::map<uint32_t, int> otherUses;   // (uses that are neither)
+                std::set<uint32_t> resultSlotAddrs;
                 for (const auto& blk : fn.blocks)
-                    for (const auto& in : blk.insts)
+                    for (const auto& in : blk.insts) {
+                        bool sretCall = (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                                        in.src1.kind == ir::OperandKind::GLOBAL && in.src1.name != fn.name;
+                        bool readThrough = in.op == ir::Op::LOAD && in.args.empty();
+                        auto use = [&](const ir::Operand& o, bool fine) { if (o.isVreg() && !fine) otherUses[o.vregId]++; };
+                        use(in.src1, readThrough); use(in.src2, false);
+                        for (size_t k = 0; k < in.args.size(); k++) {
+                            use(in.args[k], sretCall && k == 0);
+                            if (sretCall && k == 0 && in.args[k].isVreg()) resultSlotAddrs.insert(in.args[k].vregId);
+                        }
+                        for (const auto& ph : in.phiIncoming) use(ph.first, false);
+                        if (in.op == ir::Op::STORE && in.dest.isVreg()) use(in.dest, false);
+                    }
+                for (const auto& blk : fn.blocks)
+                    for (const auto& in : blk.insts) {
+                        if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && resultSlotAddrs.count(in.dest.vregId) &&
+                            !otherUses.count(in.dest.vregId) && in.src1.isVreg() &&
+                            fn.sretBufVregs.count(in.src1.vregId))
+                            continue;
                         if (in.op == ir::Op::CALL_INDIRECT || in.op == ir::Op::ASM_INLINE ||
                             in.op == ir::Op::ADDR_LOCAL || in.op == ir::Op::TRAMPOLINE || in.op == ir::Op::VA_START)
                             ok = false;
+                    }
                 // (reached again only through itself: no other function on a
                 // cycle with it)
                 std::set<std::string> seen;

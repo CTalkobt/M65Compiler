@@ -7,7 +7,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 ### A function that calls itself keeps static allocation (#1013, step 1)
 
 - A function whose only cycle is a direct call of itself, taking no address of its own parameters or locals
-  (no arrays, `&x`, float or struct results kept through an address), with no call through a pointer, inline asm
+  (no arrays, `&x`, its own float result kept through an address; calls of other functions returning floats, such as
+  `sqrt` or `fabs`, are fine), with no call through a pointer, inline asm
   or nested functions, now uses static allocation instead of a stack frame (with the warning "recursive function
   uses a stack frame"). Before each self-call it pushes the bytes of its static block still needed after the call
   (a loop for each run of three or more), and pulls them back after storing the result. In the stack convention a
@@ -18,7 +19,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   its callers.
 - astrocrash's shapes (-O2): `vmax_x` 1,055 → 332 bytes (305 without the self-call), `rrange` 1,643 → 509 (447).
   Test: `test_selfrec_xemu.c` (both conventions: results at depths 0–3 and 40 against loops, swapped parameters, a
-  float kept across, a call of another function between, a loop around the self-call).
+  float kept across, a call of another function between, a loop around the self-call, calls of functions returning
+  floats before and after the self-call).
 
 ### Optimization: a float read or written through a far pointer by a loop (#1010)
 
