@@ -694,3 +694,23 @@ struct eth_regs {
 #define VREG_CTRL_A      (*(volatile unsigned char *)0xD030)
 #define VREG_CTRL_B      (*(volatile unsigned char *)0xD031)
 #define VREG_CTRL_C      (*(volatile unsigned char *)0xD054)
+/* ===== $C000-$CFFF as RAM (#1020) =====
+ *
+ * In C65 mode $C000-$CFFF reads as ROM ($D030 bit 5: the KERNAL's serial
+ * bus and DOS code), so a program ends below $C000. Naming
+ * MEGA65_RAM_C000; once at file scope (any one file of the program) gives
+ * it those 4 KB as well:
+ *   - crt0 maps the ROM out at the start and back in at exit (so BASIC has
+ *     it again after the program);
+ *   - ln45 lets the program, its data and BSS reach $CFFF, and the default
+ *     CPU stack top moves from $BFFF to $CFFF (the heap's end moves with it);
+ *   - every ROM call through __rom_call (<cbm.h>'s file I/O, stdio's files,
+ *     cbm_k_*, __jsr to a ROM address) maps the ROM in for the routine and out
+ *     again; the KERNAL's interrupt handler, keyboard, screen output and
+ *     clock are at $E000-$FFFF and need nothing.
+ * Not available while it is mapped out: the RESTORE key (the NMI only
+ * returns), the bell (CHR$(7): the KERNAL's beep is in that ROM), BRK into
+ * the monitor, and __basic_call. A program's own call of a ROM routine in
+ * $C000-$CFFF (jsr $Cxxx in inline asm) must set VREG_CTRL_A's bit 5 around
+ * it. */
+#define MEGA65_RAM_C000 __asm__(".extern ___ram_c000")

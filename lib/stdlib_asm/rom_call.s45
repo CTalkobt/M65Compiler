@@ -11,6 +11,10 @@ cc45.icall.__rom_call = 1
 
 .global __rom_call, __rom_calli, __rc_isr_save, __rc_isr_restore
 .extern ___cbm_target, __stack_top, __saved_spl, __saved_sph, __bp_rom, __bp_prog
+; the call itself goes through __romc_gate, the routine's address in
+; __romc_tgt: here a JMP to it (weak), ram_c000.s45's (MEGA65_RAM_C000) maps
+; the ROM at $C000-$CFFF in around it
+.weak __romc_gate, __romc_tgt
 
 .segment "code"
 ; __rom_calli — __rom_call of the routine whose address is the word after
@@ -69,9 +73,9 @@ __rom_call:
     pla
     sta __re_p              ; the caller's flags
     lda ___cbm_target
-    sta __rc_jsr + 1
+    sta __romc_tgt
     lda ___cbm_target + 1
-    sta __rc_jsr + 2
+    sta __romc_tgt + 1
     lda #>__stack_top
     beq __rc_call8          ; already on the 8-bit page-1 stack
     sei
@@ -93,8 +97,7 @@ __rom_call:
     ldx __re_x
     ldy __re_y
     plp                     ; the caller's I and C
-__rc_jsr:
-    jsr $FFFF               ; (patched above)
+    jsr __romc_gate         ; (the routine: __romc_tgt, set above)
     php
     sta __re_a
     stx __re_x
@@ -122,10 +125,14 @@ __rc_call8:
     ldy __re_y
     plp
     jsr __bp_rom
-    jsr __rc_jsr8
+    jsr __romc_gate
     jmp __bp_prog
-__rc_jsr8:
-    jmp (__rc_jsr + 1)
+
+; the default gate: a JMP to the routine
+__romc_gate:
+    .byte $4C               ; jmp
+__romc_tgt:
+    .word 0
 
 .segment "data"
 __re_a:   .byte 0

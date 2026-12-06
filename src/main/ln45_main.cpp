@@ -589,6 +589,7 @@ int main(int argc, char** argv) {
     // base page): make sure there is room
     {
         const auto& syms = linker.getSymbolMap();
+        if (linker.ramC000()) ramTop = std::max<uint32_t>(ramTop, 0xD000);   // (MEGA65_RAM_C000, #1020)
         auto st = syms.find("__stack_top");
         auto zp = syms.find("__zp_page");
         uint32_t end = 0;
