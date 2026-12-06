@@ -410,6 +410,7 @@ private:
         bool isSigned = false;
         bool isConst = false;
         bool isVolatile = false;   // (#825)
+        int encoding = -1;         // (#778)
         int offset = 0;
         int size = 0;
         std::vector<int> arrayDims;
@@ -669,6 +670,13 @@ private:
     void enumClassCheck(Expression* e, const std::string& targetType, int ptr, bool funcPtr = false);
     void enumClassOpCheck(Expression& node, const std::string& op, Expression* a, Expression* b);
     std::set<const void*> enumClassReported_;
+    // Character encodings (#778): a local's or parameter's, a global's (0
+    // __petscii, 1 __ascii, 2 __screen; -1 or absent a plain char)
+    std::map<std::string, int> localEnc_, globalEnc_;
+    int exprEncoding(Expression* e);
+    // e converted to a type of encoding 'to': an error when both are known and differ
+    void encodingCheck(Expression* e, int to, const std::string& what);
+    void encodingCmpCheck(Expression& node, Expression* a, Expression* b);
     void markStaticLinkProvider();
     // GCC vectors (struct __vec_<T>_<s|u>_<n> { T e[n]; })
     std::string vecOfType(const std::string& typeName, int ptrLevel);

@@ -29,6 +29,7 @@ public:
         // volatile anywhere in it (typedef volatile T V, typedef volatile T *VP): a
         // variable or pointer target of the type is volatile (#825)
         bool isVolatile = false;
+        int encoding = -1;             // typedef __screen char scr_t; (#778)
     };
 
     Parser(const std::vector<Token>& tokens);
@@ -79,6 +80,15 @@ private:
     std::unique_ptr<CompoundStatement> parseCompoundStatement();
     std::unique_ptr<Statement> parseStatement();
     std::unique_ptr<Statement> parseVariableDeclaration(bool isVolatile, bool isConst = false, bool isStatic = false, bool isRegister = false, bool isStriped = false);
+    std::unique_ptr<Statement> parseVariableDeclarationImpl(bool isVolatile, bool isConst, bool isStatic, bool isRegister, bool isStriped);
+    // Character encodings (#778): one read by tryParseAttribute, waiting for
+    // parseTypeSpecifier; the type parseVariableDeclaration read
+    int pendingEncoding_ = -1;
+    int varDeclEncoding_ = -1;
+    static int encodingOf(const std::string& word);   // __petscii 0, __ascii 1, __screen 2, else -1
+    bool isEncodingAt(size_t i) const {
+        return i < tokens.size() && tokens[i].type == TokenType::ATTRIBUTE && encodingOf(tokens[i].value) >= 0;
+    }
     std::unique_ptr<StaticAssert> parseStaticAssert();
     std::unique_ptr<EnumDefinition> parseEnumDefinition();
     std::unique_ptr<StructDefinition> parseStructDefinition(bool isUnion = false);
@@ -221,6 +231,7 @@ private:
         bool fnPtrAlias = false;  // a function pointer's typedef (typedef int (*fp)(int))
         bool fnTypeAlias = false; // a function type's typedef (typedef int fn(int))
         int addressSpace = 0;   // Phase 97: AddressSpace (0=DEFAULT, 1=ZP, 2=ABS, 3=FAR)
+        int encoding = -1;      // __petscii 0, __ascii 1, __screen 2 (#778)
         bool farAfterType = false;  // __far after the base type (T __far *: a far pointer)
         int starsParsed = 0;    // '*'s after the type consumed here
         int farInner = -1;      // T * __far *: the levels before the far '*' (#990; -1: none)

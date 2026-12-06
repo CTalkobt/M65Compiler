@@ -15,13 +15,13 @@
 
 __fastcall__ int getchar(void);
 __fastcall__ int putchar(int c);
-__fastcall__ int puts(char *s);
+__fastcall__ int puts(__petscii char *s);
 /* puts without the newline (also __builtin_putstr); cc45 compiles
  * printf("text") -- no %, result unused -- as putstr("text") */
 __fastcall__ int putstr(const char *s);
 int sprintf(char *restrict buf, char *restrict fmt, ...);
 int snprintf(char *restrict buf, size_t size, char *restrict fmt, ...);
-int printf(char *restrict fmt, ...);
+int printf(__petscii char *restrict fmt, ...);
 int sscanf(const char *restrict str, const char *restrict fmt, ...);
 int vsscanf(const char *restrict str, const char *restrict fmt, va_list ap);
 int vsprintf(char *restrict buf, char *restrict fmt, va_list ap);
@@ -125,7 +125,7 @@ extern FILE *stderr;
 #define _IONBF      2                /* unbuffered */
 
 /* Stream file operations */
-__fastcall__ FILE *fopen(const char *restrict filename, const char *restrict mode);
+__fastcall__ FILE *fopen(const __petscii char *restrict filename, const char *restrict mode);
 FILE *freopen(const char *restrict filename, const char *restrict mode, FILE *restrict stream);
 __fastcall__ int fclose(FILE *stream);
 int fflush(FILE *stream);
@@ -235,7 +235,7 @@ typedef signed int fd_t;             /* File descriptor (logical file number 3-1
 #define CBM_FILE_NEWFILE    0x10     /* Bit 4: New file entry indicator (future use) */
 
 /* File handle operations */
-fd_t cbm_open(unsigned char device, const char *filename, unsigned char type);
+fd_t cbm_open(unsigned char device, const __petscii char *filename, unsigned char type);
 __fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary);
 __fastcall__ signed int cbm_close(fd_t fd);
 /* The drive's status number (its command channel 15): 0 OK, 1 files

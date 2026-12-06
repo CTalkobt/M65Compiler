@@ -2424,6 +2424,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         // For pointers: const int *p → isConst=true, pointed-to is read-only, pointer itself is writable
         //               int * const p → isPointerConst=true, pointer is read-only
         localConst_[p.name] = (p.pointerLevel == 0 && p.isConst) || p.isPointerConst;
+        localEnc_[p.name] = p.encoding;   // (#778)
         localPointsToConst_[p.name] = p.isConst && p.pointerLevel > 0;
         if (p.pointerLevel > 0) {
             // For pointer-to-pointer (char **), pointedToType is PTR (not the base type).
@@ -4419,6 +4420,7 @@ void IRBuilder::resetFunctionLocalState() {
     locals_.clear();
     localTypes_.clear();
     localTypeNames_.clear();
+    localEnc_.clear();
     localSigned_.clear();
     localPlainUnsigned_.clear();
     localConst_.clear();
@@ -4481,7 +4483,7 @@ std::vector<std::function<void()>> IRBuilder::saveShadowed(Statement* decls, boo
         save(localPlainUnsigned_); save(localConst_); save(localPointsToConst_); save(localRegister_);
         save(localPointedToType_); save(localPointedToTypeName_); save(localConstPtrValue_);
         save(localArrayDims_); save(localPtrLevel_); save(paramArrayDims_); save(paramVlaDims_);
-        save(vlaSizeVars_); save(localDeclLocs_); save(vmVars_);
+        save(vlaSizeVars_); save(localDeclLocs_); save(vmVars_); save(localEnc_);
         bool up = uplevelNames_.count(n) > 0;
         r.push_back([this, n, up]() { if (up) uplevelNames_.insert(n); else uplevelNames_.erase(n); });
         bool agg = aggCopyParams_.count(n) > 0;
@@ -4680,6 +4682,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         nullptrCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
     if (node.initializer && node.arrayDims.empty())
         enumClassCheck(node.initializer.get(), node.type, node.pointerLevel, node.isFunctionPointer);
+    if (node.initializer) encodingCheck(node.initializer.get(), node.encoding, "initializing '" + node.name + "'");   // (#778)
     // a near pointer initializing a pointer or far pointer: its address (#68)
     if (node.initializer && node.arrayDims.empty() && currentFunc_ && !node.isStatic &&
         !dynamic_cast<InitializerList*>(node.initializer.get()))
@@ -4924,6 +4927,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
             if (!node.arrayDims.empty()) globalArrayDims_[node.name] = node.arrayDims;
             globalTypes_[node.name] = t;
             globalTypeNames_[node.name] = node.type;
+            globalEnc_[node.name] = node.encoding;   // (#778)
             // T (*p)[M] is indexed like an int a[][M] parameter: its
             // elements are Ts
             globalPtrLevel_[node.name] = node.pointerLevel - (node.ptrArrayDims.empty() ? 0 : 1);
@@ -5216,6 +5220,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         localSigned_[node.name] = node.isSigned;
         localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name);
         localConst_[node.name] = node.isConst && node.pointerLevel == 0;
+        localEnc_[node.name] = node.encoding;   // (#778)
         localPointsToConst_[node.name] = node.isConst && node.pointerLevel > 0;
         localDeclLocs_[node.name] = declLoc(node);
         if (node.pointerLevel > 0) {
@@ -5263,6 +5268,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
     localSigned_[node.name] = node.isSigned;
     localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name);
     localConst_[node.name] = node.isConst && node.pointerLevel == 0;
+    localEnc_[node.name] = node.encoding;   // (#778)
     localPointsToConst_[node.name] = node.isConst && node.pointerLevel > 0;
     if (node.pointerLevel > 0) {
         localPointedToType_[node.name] = mapType(node.type, node.pointerLevel - 1);
@@ -5949,6 +5955,7 @@ void IRBuilder::visit(Assignment& node) {
             }
         }
     }
+    if (node.op == "=") encodingCheck(node.expression.get(), exprEncoding(node.target.get()), "assigning");   // (#778)
     if (!TypeSystem::enums().empty()) {
         if (node.op == "=") {
             IRTypeInfo tt = getExprTypeInfo(node.target.get());
@@ -6891,6 +6898,8 @@ void IRBuilder::emitVectorShuffle(FunctionCall& node) {
 
 void IRBuilder::visit(BinaryOperation& node) {
     if (node.op != ",") enumClassOpCheck(node, node.op, node.left.get(), node.right.get());
+    if (node.op == "==" || node.op == "!=" || node.op == "<" || node.op == ">" || node.op == "<=" || node.op == ">=")
+        encodingCmpCheck(node, node.left.get(), node.right.get());   // (#778)
     if (farUsed_ && emitFarArith(node)) return;
     // strcmp(x, "lit") == 0 / != 0 as a value: byte compares (#78)
     if (node.op == "==" || node.op == "!=") {
@@ -8048,6 +8057,8 @@ void IRBuilder::visit(FunctionCall& node) {
                 nearConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nullptrCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
                 enumClassCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
+                encodingCheck(node.arguments[i].get(), par.encoding,
+                              "argument " + std::to_string(i + 1) + " of '" + declaredName + "'");   // (#778)
                 if (par.pointerLevel) continue;
                 std::string wn = getAggregateName(par.type);
                 if (wn.rfind("struct ", 0) == 0) wn = wn.substr(7);
@@ -8906,6 +8917,7 @@ normal_call:
             auto savedLocalConstPtrValue = localConstPtrValue_;
             auto savedLocalArrayDims = localArrayDims_;
             auto savedLocalPtrLevel = localPtrLevel_;
+            auto savedLocalEnc = localEnc_;   // (#778)
             auto savedParamArrayDims = paramArrayDims_;
             auto savedParamVlaDims = paramVlaDims_;
             // The inlined body sees its own parameters and locals and the
@@ -8915,6 +8927,7 @@ normal_call:
             // function is inlined into its parent, whose locals it does use.
             if (!inlineFunc->isNested) {
             locals_.clear();
+            localEnc_.clear();
             localTypes_.clear();
             localSigned_.clear();
             localConst_.clear();
@@ -8979,6 +8992,7 @@ normal_call:
                 }
                 localSigned_[p.name] = p.isSigned;
                 localConst_[p.name] = (p.pointerLevel == 0 && p.isConst);
+                localEnc_[p.name] = p.encoding;   // (#778)
                 if (p.pointerLevel > 0) {
                     if (p.pointerLevel > 1) {
                         localPointedToType_[p.name] = ir::Type::PTR;
@@ -9061,6 +9075,7 @@ normal_call:
             localConstPtrValue_ = savedLocalConstPtrValue;
             localArrayDims_ = savedLocalArrayDims;
             localPtrLevel_ = savedLocalPtrLevel;
+            localEnc_ = savedLocalEnc;
             paramArrayDims_ = savedParamArrayDims;
             paramVlaDims_ = savedParamVlaDims;
 
@@ -9355,6 +9370,7 @@ void IRBuilder::visit(ReturnStatement& node) {
         nearConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nullptrCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
         enumClassCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
+        encodingCheck(node.expression.get(), rf->returnEncoding, "the result of '" + rf->name + "'");   // (#778)
         // a wide integer result (long long, __int128) from an integer: its
         // value converted, sign-extended for a signed one (it copied the
         // integer's bytes and the 8 that followed; ~a complemented &a)
@@ -11450,6 +11466,7 @@ void IRBuilder::visit(StructDefinition& node) {
         mi.isSigned = m.isSigned;
         mi.isConst = m.isConst;
         mi.isVolatile = m.isVolatile;
+        mi.encoding = m.encoding;
         mi.arrayDims = m.arrayDims;
         mi.bitWidth = m.bitWidth;
         mi.funcPtrSig = m.funcPtrSig;
