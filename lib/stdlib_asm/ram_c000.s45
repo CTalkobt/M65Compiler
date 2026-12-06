@@ -27,7 +27,8 @@
 ; places with crt0's at the start of the program: below $C000, so it runs
 ; while the ROM is mapped in, and so are the bytes it keeps.
 
-.global ___ram_c000, __ramc_init, __ramc_exit, __romc_gate, __romc_tgt
+.global ___ram_c000, __ramc_init, __ramc_exit, __romc_gate
+.extern __rc_ktgt           ; (rom_call.s45's: the routine's address)
 
 ___ram_c000 = 1             ; (what MEGA65_RAM_C000 names; ln45 looks for it)
 
@@ -73,7 +74,7 @@ __ramc_nmi:
     pla
     rti
 
-; __rom_call's call: the routine at __romc_tgt; a ROM routine ($C000 up)
+; __rom_call's call: the routine at __rc_ktgt; a ROM routine ($C000 up)
 ; with the ROM mapped in, and out again after it (A, X, Y, Z and the flags
 ; passed both ways). The library's own code __rom_call runs (cbm_rw.s45's
 ; loops) stays as it is, the ROM out: it reads the program's bytes, and
@@ -81,16 +82,14 @@ __ramc_nmi:
 __romc_gate:
     php
     pha
-    lda __romc_tgt + 1
+    lda __rc_ktgt + 1
     cmp #$C0
     bcc __romc_plain
     lda #ROMC
     tsb $D030
     pla
     plp
-    .byte $20               ; jsr
-__romc_tgt:
-    .word 0
+    jsr __romc_plain + 2    ; (the JMP below)
     php
     pha
     lda #ROMC
@@ -101,7 +100,7 @@ __romc_tgt:
 __romc_plain:
     pla
     plp
-    jmp (__romc_tgt)
+    jmp (__rc_ktgt)
 
 __ramc_nmiv:
     .word 0                 ; the KERNAL's NMI vector, kept
