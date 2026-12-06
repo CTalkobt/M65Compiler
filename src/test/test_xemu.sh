@@ -1977,8 +1977,13 @@ done
 # Test: the forth example's test script with the stack convention and no
 # static allocation: ca45's tail-dedup reused a label name in a later
 # optimizer round, so exec()'s epilogue jumped into fail()'s code
-echo "Testing examples/c/forth (stack, -fno-staticalloc)..."
-xemu_case "FAIL: examples/c/forth stack/no-SAC (compilation/linking failed)" "examples/c/forth/main.c" "build/test/test_forth_stack_nosac_xemu.prg" "-fno-zpcall -fno-staticalloc -DFORTH_TEST" -- "test_forth_stack_nosac" "build/test/test_forth_stack_nosac_xemu.prg" "C0C0" 22 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+# (examples/ is a git submodule, #934: skipped when it is not checked out)
+if [ -f examples/c/forth/main.c ]; then
+    echo "Testing examples/c/forth (stack, -fno-staticalloc)..."
+    xemu_case "FAIL: examples/c/forth stack/no-SAC (compilation/linking failed)" "examples/c/forth/main.c" "build/test/test_forth_stack_nosac_xemu.prg" "-fno-zpcall -fno-staticalloc -DFORTH_TEST" -- "test_forth_stack_nosac" "build/test/test_forth_stack_nosac_xemu.prg" "C0C0" 22 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+else
+    echo "SKIP: examples/c/forth (examples/ is empty: git submodule update --init examples)"
+fi
 
 # Test: <float.h> constants (exact bytes, epsilon, underflow), complex * and
 # / of two complex values, __real__/__imag__, operators on temporaries

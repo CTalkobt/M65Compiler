@@ -293,7 +293,7 @@ commit, and fetches its files only when asked. What to run:
 |---|---|
 | A new clone | `git clone --recurse-submodules https://github.com/CTalkobt/M65Compiler.git` |
 | A clone made without `--recurse-submodules` (`third_party/zlib` is empty) | `git submodule update --init` |
-| An existing clone, the first `git pull` after zlib became a submodule | `git submodule update --init` (once) |
+| An existing clone, the first `git pull` after zlib (or `examples/`, #934) became a submodule | `git submodule update --init` (once) |
 | After a `git pull` that moves the pin to a newer zlib (`git status` shows `third_party/zlib` as modified) | `git submodule update` |
 | To have every later `git pull` do that by itself | `git config submodule.recurse true` (once per clone) |
 | To see which zlib a build will use, and whether the submodule is at the pinned commit | `make check-deps` |
@@ -322,6 +322,16 @@ FUSE 3, no zlib package), Debian 13 again with `SYSTEM_ZLIB=1` (`debian13-syszli
 
 If the build fails with a newer compiler (for example `'int64_t' does not name a type`), please open an issue
 with the compiler's version (`g++ --version`) and the first error.
+
+### The examples: a submodule too
+
+`examples/` is the git submodule [m65compiler-examples](https://github.com/CTalkobt/m65compiler-examples) (#934),
+pinned to the commit this tree's compiler and library build and test: `git clone --recurse-submodules` fetches it
+with zlib, `git submodule update --init examples` in a clone made without (and `git submodule update` after a pull
+that moves its pin, as for zlib). The compiler does not need it: without it `make test` skips the examples (and
+says so). Its Makefiles use this tree's `bin/` and `lib/`, or, in a clone of that repository alone, an installed
+toolchain on `PATH`. A change to an example is made in that repository, then the pin here moved to it
+(`git -C examples pull`, then commit `examples`).
 
 ## Installation
 

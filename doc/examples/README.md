@@ -1,11 +1,13 @@
 # Examples
 
-The programs in [`examples/`](https://github.com/CTalkobt/M65Compiler/tree/main/examples),
+The programs in [`examples/`](https://github.com/CTalkobt/m65compiler-examples)
+(a repository of their own, this tree's git submodule `examples/`: `git submodule
+update --init examples` in a clone made without `--recurse-submodules`, #934),
 each with what it shows and its screen 2.5 seconds after it starts (xemu-xmega65,
 real speed; sprite_demo's after 18 seconds, fonts' after 8). Build them all with
 `make -C examples` (or `make` in one example's directory; most have `make run`
 to start xemu). The pictures are made by
-[`examples/capture_screens.py`](https://github.com/CTalkobt/M65Compiler/blob/main/examples/capture_screens.py)
+[`examples/capture_screens.py`](https://github.com/CTalkobt/m65compiler-examples/blob/main/capture_screens.py)
 (run from the project root after building the examples).
 
 The MEGA65's own boot screen and `READY.` prompt show in the pictures of the
@@ -13,17 +15,17 @@ programs that print text and return to BASIC.
 
 ## The examples disks
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/disk) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/disk) —
 `make -C examples/disk` builds every example and puts them on two D81 disk
 images with [disk45](../bin/disk45.md) (`create`, an `add` for each program,
 `validate` and `list`): `examples/disk/games.d81`, "CC45 GAMES" (invaders,
 rogue, hanger and Glam Lambs with its music and pictures), and `examples/disk/demos.d81`,
 "CC45 DEMOS" (the rest, with the code overlays the overlay examples load).
 Each disk's programs, their names on it and their lines in the menu are in
-[`games.txt`](https://github.com/CTalkobt/M65Compiler/blob/main/examples/disk/games.txt)
-and [`demos.txt`](https://github.com/CTalkobt/M65Compiler/blob/main/examples/disk/demos.txt).
+[`games.txt`](https://github.com/CTalkobt/m65compiler-examples/blob/main/disk/games.txt)
+and [`demos.txt`](https://github.com/CTalkobt/m65compiler-examples/blob/main/disk/demos.txt).
 The menu,
-[`menu.bas`](https://github.com/CTalkobt/M65Compiler/blob/main/examples/disk/menu.bas),
+[`menu.bas`](https://github.com/CTalkobt/m65compiler-examples/blob/main/disk/menu.bas),
 is a BASIC 65 program written in [basic45](../bin/basic45.md)'s source form
 (labels, no line numbers); the Makefile makes each disk's from it with
 `#include` and the disk's title and programs as `DATA`. It is saved as
@@ -43,7 +45,7 @@ mount one.
 
 ### invaders
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/invaders) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/invaders) —
 A Space Invaders game. The game objects are structs with single inheritance
 and virtual `update()`/`draw()`, positions an operator-overloaded `Vec2`. The
 character set is copied to bank 4 with `dma_copy_far` and redefined (aliens,
@@ -64,7 +66,7 @@ error leaves it at 0; the attract mode's score does not count).
 
 ### mandelbrot
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/mandelbrot) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/mandelbrot) —
 A Mandelbrot set viewer: the VIC-IV's full-colour character mode as a
 320x192 bitmap (a byte per pixel in bank 4), the iteration in 45GS02
 assembly (the 32-bit Q register and the hardware multiplier, 4.28 fixed
@@ -79,7 +81,7 @@ Z/X zoom, `?` shows the keys.
 
 ### musicgen
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/musicgen) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/musicgen) —
 A random music generator in seven styles (pop, rock, blues, jazz,
 classical, ambient, chiptune): Markov chord tables with fixed cadences, AABA
 or 12-bar blues form, melodies built from a motif with chord tones on the
@@ -92,7 +94,7 @@ and checks them against the chords and scales.
 
 ### calc_graph
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/calc_graph) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/calc_graph) —
 A scientific calculator that plots. An expression (+ - * / ^, parentheses,
 implicit multiplication like `2x` or `3sin(x)`, `x`, `pi`, `e`, `ans`, sin cos
 tan atn sqrt log exp abs int) is compiled to bytecode by a shunting-yard
@@ -113,7 +115,7 @@ split.)
 
 ### rtc_clock
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/rtc_clock) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/rtc_clock) —
 The real-time clock in big digits (a 5x7 font drawn with reverse spaces),
 the weekday and date, a bar of the seconds and a stopwatch counted in video
 frames. The RTC's BCD registers at `$FFD7110`-`$FFD7116` lie outside the
@@ -126,7 +128,7 @@ apart, and checks the values.
 
 ### sample_player
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/sample_player) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/sample_player) —
 A drum machine on the audio DMA (`<audio_digi.h>`). It needs no sample
 files: at start it synthesizes a kick (a falling sine sweep), a snare (a
 sine under noise), a hi-hat (high-passed noise) and a one-cycle sine tone
@@ -142,7 +144,7 @@ data and the registers.
 
 ### keyboard_viewer
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/keyboard_viewer) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/keyboard_viewer) —
 The MEGA65 keyboard drawn with conio; every frame each key of the 8x8
 matrix is read with `<input.h>`'s `input_pressed()` (several at once, SHIFT and CTRL too)
 and a held key shows reversed in yellow. Below, conio's `kbhit()` and the
@@ -154,7 +156,7 @@ in a windowed xemu or on a MEGA65. RUN/STOP quits.
 
 ### rogue
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/rogue) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/rogue) —
 A mini rogue-like: each level is a new random dungeon (a 3x3 grid of rooms,
 some only a corridor crossing, joined along a random spanning tree plus a
 few extra corridors), rooms light up when entered and what you have seen
@@ -171,7 +173,7 @@ move, `>` goes down. `make check` tests levels from fixed seeds
 
 ### hanger
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/hanger) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/hanger) —
 Hangman with a different victim each level: a human, a cat, a duck, a
 giraffe, an elephant and an octopus (6 to 9 parts: the 6th to 9th wrong letter hangs it). Each
 wrong letter adds a part, and a hanged animal's eyes are crossed out. One
@@ -200,7 +202,7 @@ version that plays by itself (`DEMO_LEVEL=n` starts at level n).
 
 ### fcm_graphics
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/fcm_graphics) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/fcm_graphics) —
 The VIC-IV's full-colour characters: 64 bytes each, a byte a pixel, every
 pixel a palette entry (`$00` the screen's background, `$FF` the character's
 colour). `<conio.h>`'s full-colour mode (`fcm_enable`) uses them to give each
@@ -220,7 +222,7 @@ runs 100 frames, then reads cells back and reports on the screen.
 
 ### fonts
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/fonts) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/fonts) —
 [font45](../bin/font45.md) and `<font.h>`: the Makefile converts one TrueType
 font (Russo One, SIL Open Font License) three ways and makes a segment
 display's font, and the program shows all four on conio's full-colour screen
@@ -243,7 +245,7 @@ bytes back and reports.
 
 ### tgi_demo
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/tgi_demo) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/tgi_demo) —
 cc65's TGI (`<tgi.h>`) on the MEGA65, written as a cc65 TGI program is: the
 driver installed (`tgi_install(tgi_static_stddrv)`), `tgi_init`, then only
 `tgi_*` calls, so it ports to and from the other TGI platforms unchanged; the
@@ -278,7 +280,7 @@ frames each, then reports on the text screen; `tgi_demo640.prg` is the
 
 ### tgi_images
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/tgi_images) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/tgi_images) —
 `<tgi.h>`'s images (a cc45 extension, after BGI's `getimage` / `putimage`;
 #756). An image is a rectangle of pixels in vertical stripes, pixel (x, y)
 of a w x h image at `data + x * h + y`: the layout of the draw page's own
@@ -298,7 +300,7 @@ then reports on the text screen.
 
 ### bob_demo
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/bob_demo) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/bob_demo) —
 `<bob.h>`'s software sprites ("bobs", #756). Ten balls bounce over a picture
 on the 320x200 TGI screen: bobs of a set on `bob_blit`, drawn into the page
 by DMA (`tgi_putimage`, a job a column, colour 0 transparent), each one's
@@ -316,7 +318,7 @@ text screen.
 
 ### bob_rrb
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/bob_rrb) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/bob_rrb) —
 `<bob.h>`'s software sprites on the raster rewrite buffer (`bob_rrb`, #756).
 Thirty spinning balls bounce over a picture on the 320x200 TGI screen without
 being drawn into it: each is a GOTOX token and a character per column in
@@ -333,7 +335,7 @@ left only unused tokens, and reports on the text screen.
 
 ### particles
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/particles) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/particles) —
 `<particle.h>`'s emitters (#757) on the 320x200 full-colour TGI screen, at 50
 frames a second. A fire burns at the bottom (the `particle_fire` preset: three
 particles a frame, white to yellow, orange, red and grey over their lives) and
@@ -353,7 +355,7 @@ picture came back as it was, and reports on the text screen.
 
 ### comets
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/comets) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/comets) —
 `<particle.h>`'s emitters (#757) with `<bob.h>`'s software sprites (#756) on the
 320x200 full-colour TGI screen, at 50 frames a second. Five balls bounce over a
 picture: bobs on `bob_blit`, each one's background saved (`BOB_ERASE_SAVE`).
@@ -372,7 +374,7 @@ balls blew up, and reports on the text screen.
 
 ### map_decode
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/map_decode) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/map_decode) —
 what the 45GS02 sees in its 64 KB for a memory configuration you set up,
 drawn with TGI. The MEGA65 banks memory four ways, in order of priority (the
 MEGA65 Book, "CPU Memory Banking"): the C64's `$01` port (BASIC, KERNAL,
@@ -410,7 +412,7 @@ typed), then checks the values, the screen and the pages each key opens (5 check
 
 ### glamlambs
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/glamlambs) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/glamlambs) —
 Glam Lambs, a sheep makeover game by Kimberly Taylor. Catch an adult sheep in
 full fleece, carry it to the salon and style it: wool dye, lipstick,
 eyelashes, eyeshadow, rosy cheeks, headwear (a bow, a dotty bow, a flower, a
@@ -487,7 +489,7 @@ on the PC.
 
 ### tunes
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/tunes) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/tunes) —
 The pfest game's music (its `music.txt`: 12 tunes on three voices, 2.8 KB)
 played by the library's tune player, `<audio_tune.h>`. `tune45 convert`
 turns the text into `music.c` and `music.h` as part of the build. The music
@@ -506,7 +508,7 @@ plays from the interrupt for 150 frames and reports.
 
 ### drums
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/drums) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/drums) —
 A SID band and a sampled drum kit, both from one `music.txt` played by the
 library's tune player (`<audio_tune.h>`): a bass through the filter, a lead
 with a wave table, arpeggio chords, and two digi voices (`d1:`, `d2:`) on the
@@ -524,7 +526,7 @@ plays the music on the PC (`tune45 play`); `make check` builds
 
 ### forth
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/forth) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/forth) —
 A tiny Forth: a calculator you can program. Numbers go on a 16-bit stack,
 words act on it (`2 3 + 4 * .` prints 20); `: sq dup * ;` defines a new word,
 with `if`/`else`/`then`, `do`/`loop`/`i`, `begin`/`until`, variables and
@@ -538,7 +540,7 @@ start; type more at the keyboard, BYE or RUN/STOP returns to BASIC.
 
 ### far_scroller
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/far_scroller) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/far_scroller) —
 A 400x25 landscape map allocated with `far_malloc` in bank 4, outside the
 program's 64 KB, scrolled with one `dma_copy_far` per row each frame (the sky
 at half speed: parallax); colours written straight into colour RAM at
@@ -548,7 +550,7 @@ at half speed: parallax); colours written straight into colour RAM at
 
 ### text_scroller
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/text_scroller) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/text_scroller) —
 A horizontal text scroller in C and assembly (arguments through shared
 variables, so both calling conventions work), with a bouncing ball (hardware
 sprite 0 through `<sprites.h>`) that passes in front of and behind the
@@ -558,7 +560,7 @@ reverse-video message.
 
 ### sprite_demo
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/sprite_demo) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/sprite_demo) —
 "The Farmer and the Fish", a short and silly movie: the VIC-IV's 8 hardware
 sprites through `<sprites.h>` over a TGI picture drawn once. The lake ripples
 by changing its 16 water colours every few frames; the sky follows the time
@@ -581,7 +583,7 @@ plays it once and reports.
 
 ### game_of_life
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/game_of_life) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/game_of_life) —
 Conway's Game of Life on the 80x25 text screen: 2D arrays, signed neighbour
 offsets, direct screen RAM writes.
 
@@ -591,7 +593,7 @@ offsets, direct screen RAM writes.
 
 ### palette_fade
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/palette_fade) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/palette_fade) —
 C and assembly together: an assembly routine scales the VIC-IV palette's R/G/B
 values by a fade level the C code steps up and down (shown mid-fade).
 
@@ -599,7 +601,7 @@ values by a fade level the C code steps up and down (shown mid-fade).
 
 ### vic4_colors
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/vic4_colors) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/vic4_colors) —
 A volatile struct overlaid on the border and background colour registers
 (`$D020`/`$D021`), stepped through a few colours (shown part way), ending on
 white with black text.
@@ -608,7 +610,7 @@ white with black text.
 
 ### bitfield_registers
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/bitfield_registers) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/bitfield_registers) —
 VIC-III/VIC-IV control registers (`$D031`, `$D054`) as bitfield structs: reads
 and changes single bits by name, enables sprites, writes characters with
 VIC-III attributes.
@@ -617,7 +619,7 @@ VIC-III attributes.
 
 ### memset_screen
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/memset_screen) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/memset_screen) —
 Fills screen RAM with each character code 0-255 in turn with `memset`.
 
 ![memset_screen](images/memset_screen.png)
@@ -626,7 +628,7 @@ Fills screen RAM with each character code 0-255 in turn with `memset`.
 
 ### https_get
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/https_get) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/https_get) —
 A page over HTTPS: `RUN "HTTPSGET" : REM EXAMPLE.COM/` (the host and path
 from the BASIC line). DHCP, DNS, a TCP connection to port 443, the TLS 1.3
 handshake (`<tls.h>`, about 3.5 s), an HTTP/1.0 GET, and the response
@@ -640,7 +642,7 @@ line to a PC (UDP 6666) too. Checked on a MEGA65 against example.com;
 
 ### wget
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/wget) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/wget) —
 A page over HTTP or HTTPS with `<http.h>`: `RUN "WGET" : REM EXAMPLE.COM/`,
 `RUN "WGET" : REM HTTPS://EXAMPLE.COM/`, or with a file name after a comma
 (`... : REM HTTPS://EXAMPLE.COM/, PAGE`) to save the page into a sequential
@@ -658,7 +660,7 @@ without a URL only.
 
 ### sshterm
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/sshterm) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/sshterm) —
 An SSH terminal: `<ssh.h>` and `<vt100.h>` in one program in bank 0, no
 overlays. `RUN "SSHTERM"` asks for the host (`a.b.c.d[:port]`), user and
 a private key's file on drive 8 (Ed25519, OpenSSH's format, no passphrase),
@@ -678,7 +680,7 @@ PC and checked. Checked on a MEGA65, interactively and by the demo.
 
 ### sshkeys
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/sshkeys) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/sshkeys) —
 SSH keys on the MEGA65: `RUN "SSHKEYGEN"` makes an Ed25519 key pair and
 writes it to drive 8 in OpenSSH's files (`id_ed25519`, `id_ed25519.pub`; no
 passphrase), or shows a key file's public line, with OpenSSH's fingerprint;
@@ -691,7 +693,7 @@ password login, the copy, then a login with the key). Checked on a MEGA65.
 
 ### weather
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/weather) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/weather) —
 The weather in a line from wttr.in over plain HTTP: `RUN "WEATHER" : REM
 LONDON` asks for `http://wttr.in/LONDON?format=3` and shows the answer, its
 weather symbol (an emoji in UTF-8) as words. Without `HTTP_HTTPS` no TLS is
@@ -699,7 +701,7 @@ linked: the program ends at `$7E00`.
 
 ### ping
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ping) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/ping) —
 ICMP echo over the Ethernet port, as the ping command: `RUN "PING" : REM
 WWW.CNN.COM` (or `REM host, count`; `main`'s `argc` / `argv` from the BASIC
 line, the `REM` keeping BASIC from making keywords of the name). It starts
@@ -712,7 +714,7 @@ runs it without a host only (its usage), not on xemu's network.
 
 ### traceroute
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/traceroute) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/traceroute) —
 The routers on the way to a host, as the traceroute command: `RUN "TRACEROUTE" : REM WWW.CNN.COM` (or `REM host,
 hops`). It starts the network (`net_init`, `net_dhcp`), looks the name up (`gethostbyname`), then sends ICMP echo
 requests with a time to live of 1, 2, 3 ... (`net_ping_ttl`): each router where one runs out answers "time exceeded"
@@ -722,7 +724,7 @@ without a host only (its usage).
 
 ### chat
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/chat) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/chat) —
 UDP messages between the MEGA65 and a PC: `RUN "CHAT" : REM 192.168.1.96` (or `REM host, port`; 6000 unless given),
 and `nc -u -p 6000 <mega65> 6000` on the PC. It starts the network (`net_init`, `net_dhcp`), looks the name up
 (`gethostbyname`), binds a UDP socket and serves the keyboard and the network in one loop (`net_select` with
@@ -732,7 +734,7 @@ only (its usage); `make demo` checks it on a MEGA65 (`demo.sh`: UDP both ways wi
 
 ### fortune
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/fortune) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/fortune) —
 A TCP server: `RUN "FORTUNE"` (port 23, or `REM port`), then `telnet <mega65>` on the PC: a fortune, then each line
 typed sent back until `quit`. `socket`, `bind`, `listen`, `accept`; `net_select` waits for the listening socket, up
 to three connections and the keyboard (a fourth is told "Busy": `NET_SOCKETS(5, 1024)`); telnet's options refused
@@ -742,7 +744,7 @@ telnet's negotiation, a fourth refused, the lines echoed, `quit`).
 
 ### ntptime
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ntptime) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/ntptime) —
 The network's time beside the RTC's: `RUN "NTPTIME"` (the NTP server DHCP gave, else pool.ntp.org), `RUN "NTPTIME" :
 REM TIME.GOOGLE.COM`, or `REM POOL.NTP.ORG, -5` with the RTC's time zone (hours from UTC, or `+5:45`). It starts the
 network (`net_init`, `net_dhcp`), asks the server (`net_sntp`), reads the RTC (`clock_gettime`) and shows both and how
@@ -752,14 +754,14 @@ no network.
 
 ### hello_world
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/hello_world) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/hello_world) —
 The smallest program: `puts("hello world")`. Its Makefile compiles with `cc45 -c` and links with `ln45 -basic`; `cc45 -O2 hello.c -o hello.prg` does the same in one step.
 
 ![hello_world](images/hello_world.png)
 
 ### hello_linked
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/hello_linked) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/hello_linked) —
 The same build (`cc45 -c`, then `ln45`) with a few library calls (`itoa`,
 `printf`, `strlen`).
 
@@ -767,7 +769,7 @@ The same build (`cc45 -c`, then `ln45`) with a few library calls (`itoa`,
 
 ### ext_tour
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ext_tour) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/ext_tour) —
 cc45's extensions to C, one per line: each is a short function that uses
 it (struct methods and operators, `break N`, `continue <value>`, `repeat`,
 `__unlikely` / `__builtin_expect`, `__pure`, `__zp`, `__cpu`/`__flags`, `__bit`/`__bits`, `__jsr`, `#pragma section`/`__section`, `__fastcall__`, string
@@ -781,7 +783,7 @@ both in xemu.
 
 ### multi_module
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/multi_module) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/multi_module) —
 A program in three C files with a shared header, compiled separately and
 linked with ln45; prints the results of its vector functions and its own
 checks.
@@ -790,7 +792,7 @@ checks.
 
 ### overlays
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/overlays) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/overlays) —
 Code overlays: three tools (a prime sieve, the Towers of Hanoi, text
 statistics), each a file with `#pragma cc45 overlay(name)`, share one
 region of memory; ln45 writes their code to `OVLDEMO.OV1`, which the
@@ -803,7 +805,7 @@ overlay and back; each section shows which overlay the region holds.
 
 ### mapped_overlays
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/mapped_overlays) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/mapped_overlays) —
 Mapped code overlays (ln45 `--overlay-map`) checked at work. The 45GS02
 runs only what it sees in its 64 KB, so far code means changing what it
 sees. Here three overlays (`red`, `green`, `blue`) stay in bank 5, where
@@ -826,7 +828,7 @@ comments in `main.c` walk through the call path. `make` builds
 
 ### far_functions
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/far_functions) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/far_functions) —
 `__far` functions: their code is kept in bank 5 and mapped into the
 window `$6000`–`$7FFF` when called, with no pragma and no linker option.
 Three files mix resident and far code:
@@ -844,7 +846,7 @@ stubs.
 
 ### unit_convert
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/unit_convert) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/unit_convert) —
 Miles/kilometres conversion in 32-bit fixed point (`long`), with `sprintf` and
 `puts`.
 
@@ -852,7 +854,7 @@ Miles/kilometres conversion in 32-bit fixed point (`long`), with `sprintf` and
 
 ### ctype_demo
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/stdlib/ctype_h) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/stdlib/ctype_h) —
 `<ctype.h>` on PETSCII: classifies a few characters and converts their case.
 
 ![ctype_demo](images/ctype_demo.png)
@@ -861,7 +863,7 @@ Miles/kilometres conversion in 32-bit fixed point (`long`), with `sprintf` and
 
 ### c_routines
 
-[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/basic/c_routines) —
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/basic/c_routines) —
 A BASIC 65 program (basic45 source with labels) that calls C functions:
 `basic45 --link routines.c menu.bas` compiles the C file with cc45 and links it
 after the BASIC program. The picture shows its results and the prompt for the
@@ -878,23 +880,23 @@ check).
 
 | Program | Checks | Source |
 |---------|--------|--------|
-| test_atoi | `atoi` | [stdlib_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/stdlib_h/test_atoi.c) |
-| test_itoa | `itoa` | [stdlib_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/stdlib_h/test_itoa.c) |
-| test_gets | `gets`, `gets_s` (a typed line: the keys preloaded) | [stdlib_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/stdlib_h/test_gets.c) |
-| test_ftoa | `ftoa`, `heapfree` | [stdlib_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/stdlib_h/test_ftoa.c) |
-| test_memops | `memset`, `memcpy`, `memcmp` | [string_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/string_h/test_memops.c) |
-| test_strchr | `strchr`, `strrchr` | [string_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/string_h/test_strchr.c) |
-| test_strcmp | `strcmp` | [string_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/string_h/test_strcmp.c) |
-| test_strcpy | `strcpy` | [string_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/string_h/test_strcpy.c) |
-| test_strlen | `strlen` | [string_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/string_h/test_strlen.c) |
-| test_min_max | `min`, `max` | [math_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/math_h/test_min_max.c) |
-| test_gcd_lcm | `gcd`, `lcm` | [math_h](https://github.com/CTalkobt/M65Compiler/blob/main/examples/c/stdlib/math_h/test_gcd_lcm.c) |
+| test_atoi | `atoi` | [stdlib_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/stdlib_h/test_atoi.c) |
+| test_itoa | `itoa` | [stdlib_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/stdlib_h/test_itoa.c) |
+| test_gets | `gets`, `gets_s` (a typed line: the keys preloaded) | [stdlib_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/stdlib_h/test_gets.c) |
+| test_ftoa | `ftoa`, `heapfree` | [stdlib_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/stdlib_h/test_ftoa.c) |
+| test_memops | `memset`, `memcpy`, `memcmp` | [string_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/string_h/test_memops.c) |
+| test_strchr | `strchr`, `strrchr` | [string_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/string_h/test_strchr.c) |
+| test_strcmp | `strcmp` | [string_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/string_h/test_strcmp.c) |
+| test_strcpy | `strcpy` | [string_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/string_h/test_strcpy.c) |
+| test_strlen | `strlen` | [string_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/string_h/test_strlen.c) |
+| test_min_max | `min`, `max` | [math_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/math_h/test_min_max.c) |
+| test_gcd_lcm | `gcd`, `lcm` | [math_h](https://github.com/CTalkobt/m65compiler-examples/blob/main/c/stdlib/math_h/test_gcd_lcm.c) |
 
 ![test_strlen](images/test_strlen.png)
 
 ## Assembly
 
-[`examples/asm/zpcall_prototype.s45`](https://github.com/CTalkobt/M65Compiler/blob/main/examples/asm/zpcall_prototype.s45)
+[`examples/asm/zpcall_prototype.s45`](https://github.com/CTalkobt/m65compiler-examples/blob/main/asm/zpcall_prototype.s45)
 is a stand-alone assembly prototype of the ZP parameter-block calling
 convention from early in the project (parameters at `$03`-`$12`; cc45's
 convention now uses `$10`-`$2F`, see

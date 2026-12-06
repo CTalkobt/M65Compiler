@@ -95,7 +95,7 @@ $BIN/disk45 create "$TMP/d.d81" -n LOGTEST >/dev/null 2>&1
 other disk45 "list" "\"$TMP/d.d81\""
 other asmCvt45 "-t acme" "\"$TMP/t.s45\""
 other basic45 "src/test-resources/test_basic45_xemu.bas" "-o \"$TMP/b.prg\""
-other tune45 "list" "examples/c/tunes/music.txt"
+other tune45 "list" "src/test-resources/tune/tunes.txt"
 # disk45: a lone -v first is still --version
 if $BIN/disk45 -v | grep -q '^disk45 v'; then ok "disk45 -v (alone) is --version"; else bad "disk45 -v"; fi
 

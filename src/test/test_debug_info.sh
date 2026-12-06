@@ -105,9 +105,19 @@ else
     fail "cc45 --save-temps kept no assembly"
 fi
 
+# the files given that are there, relative to $T (the examples/ ones only when the git
+# submodule examples/ is checked out, #934; a skipped one is said)
+examples_or_skip() {
+    local f
+    for f in "$@"; do
+        if [ -f "$T/$f" ]; then echo "$f"     # (relative to $T, where cc45 runs)
+        else echo "SKIP: $f (examples/ is empty: git submodule update --init examples)" >&2; fi
+    done
+}
+
 # nor without the line info: ca45's passes look past .loc (a larger file:
 # the examples, whose code has many places a .loc line falls in)
-for src in prog.c ../../../examples/c/forth/main.c ../../../examples/c/rogue/main.c; do
+for src in $(examples_or_skip prog.c ../../../examples/c/forth/main.c ../../../examples/c/rogue/main.c); do
     rm -f $T/temp_*.s45
     (cd $T && ../../../bin/cc45 -O2 -I../../../lib/include -I$(dirname $src) -c $src -o l.o45 --save-temps >/dev/null 2>&1)
     asm=$(ls -t $T/temp_*.s45 2>/dev/null | head -1)
@@ -122,7 +132,7 @@ done
 
 # -Rcodegen: why each instruction ("  ; [CONST -> v3(...)]" comments) and
 # the same object (the text passes look past the comments)
-for src in prog.c ../../../examples/c/forth/main.c ../../../examples/c/game_of_life/main.c; do
+for src in $(examples_or_skip prog.c ../../../examples/c/forth/main.c ../../../examples/c/game_of_life/main.c); do
     rm -f $T/temp_*.s45
     (cd $T && ../../../bin/cc45 -O2 -I../../../lib/include -I$(dirname $src) -c $src -o r0.o45 >/dev/null 2>&1 &&
               ../../../bin/cc45 -O2 -Rcodegen -I../../../lib/include -I$(dirname $src) -c $src -o r1.o45 --save-temps >/dev/null 2>&1)

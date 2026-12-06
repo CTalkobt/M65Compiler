@@ -110,7 +110,9 @@ build() {   # build NAME: the log in $work/NAME.log, "ok"/"FAILED" in $work/NAME
             bin/disk45 catalog list 2>&1 | grep -q 'built without SQLite' || { echo 'disk45 catalog: no \"built without SQLite\" message'; exit 1; }
             echo 'disk45 without catalog, as it says' ;;
         esac
-        if [ '${DISTRO_EXAMPLES:-0}' = 1 ]; then
+        if [ '${DISTRO_EXAMPLES:-0}' = 1 ] && [ ! -f examples/tools.mk ]; then
+            echo 'examples/ is empty (the git submodule): not built'
+        elif [ '${DISTRO_EXAMPLES:-0}' = 1 ]; then
             make -C examples all > /tmp/examples.log 2>&1 || { grep -E 'rror' /tmp/examples.log | head -20; tail -5 /tmp/examples.log; echo 'make -C examples all failed'; exit 1; }
             echo 'examples built'
         fi
