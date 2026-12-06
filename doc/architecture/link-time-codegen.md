@@ -1,6 +1,6 @@
 # Link-Time Code Generation and the Base-Page Plan (#1026)
 
-**Status:** Design, reviewed 2026-12-06 (decisions in section 4; one question still open). **Not implemented.**
+**Status:** Design, approved 2026-12-06 (the review's decisions in section 4). **Not implemented.**
 **Issue:** #1026 (from #304's two-pass base-page plan, measured on astrocrash in #1013)
 **Date:** 2026-12-06
 
@@ -249,8 +249,8 @@ generation per module is independent once the program facts are fixed, so ln45 r
      it).
 
    The `cc45.zc.*` records stay, for `--zp-plan-out` in builds without LTO.
-2. **The greedy choice** of `buildZpPlan`, run in memory for exactly this link, with the area and the limit decided in
-   question 4 (section 4).
+2. **The greedy choice** of `buildZpPlan`, run in memory for exactly this link. The area is the only limit: no
+   per-function cap (§4.1).
 3. **Code generation with the choice.** Each module gets its functions' chosen variables through `ProgramFacts`. Its
    code is generated with them, and `computeZarOverlay` places the resulting blocks.
 4. **The area, checked after generation.** The area starts where the register pool the program uses ends
@@ -376,12 +376,12 @@ measurement. B4 to B7 are each a new issue in the v2.0 milestone.
 1. **A2 (one plan for several programs): dropped.** It still needed a first pass per target; LTO replaces it.
 2. **LTO is on by default, except at `-O0`** (§B.7).
 3. **B3 analyses the IR** for its candidates, through a back-end function cc45 shares (§B.6).
-4. **The block size limit under LTO: open.** The choices and their consequences are below.
+4. **No block size limit under LTO**, only the area (§4.1).
 5. **`ProgramFacts`** is a plain data type in `include/ProgramFacts.hpp`, so any tool can include it to dump or inspect
    it; everything done with it (computing the facts, printing them, the IR record's reading and printing) is in the
    back-end library's own functions (`cc45cg::...`), which the tools call (§B.7, *Inspection*).
 
-### 4.1 The open question: `-fzp-locals-max` under LTO
+### 4.1 `-fzp-locals-max` under LTO
 
 Today a block holds at most 16 bytes (the library's 8; `-fzp-locals-max=N`), except under `-fzp-plan`, which has no
 cap: the plan already fits the area. Under LTO the greedy pass chooses every block, and the area `$80`-`$F1` (114
@@ -412,4 +412,8 @@ together. The choices:
 - Costs one more option in the greedy pass and the documentation of a default that differs between LTO and non-LTO
   builds (16 without, none with).
 
-**Recommendation: (c).** It keeps the size gain the plan already showed, and nobody's explicit setting is ignored.
+**Decided: (b).** Every option the greedy pass honours is another state to check in it and another combination to
+test; the area is the limit that matters. `-fzp-locals-max` and `-fno-zp-locals` apply only to builds without LTO.
+cc45 says so once when either is given with LTO on (`cc45: warning: -fzp-locals-max has no effect with LTO (the link
+chooses the blocks); -fno-lto to keep it`), so the setting is not silently lost. A program that needs base-page room
+for its own use declares it (`__zp` variables, ca45 `.segment "zp"`), which the area already leaves out.
