@@ -121,5 +121,29 @@ else
     bad "ln45 -M: base-page sharing: $(sed -n '/^Base Page$/,/^$/p' "$TMP/r.map")"
 fi
 
+# A base-page plan used in another link than its own (#1026): ln45 names the
+# planned functions it had to wrap, and objects compiled with different plans;
+# a program linked with its own plan says nothing of the kind
+W=src/test-resources/zp_plan_warn
+for f in shared p1 p2; do $BIN/cc45 -O2 -c $W/$f.c -o "$TMP/w_$f.o45" >/dev/null 2>&1; done
+$BIN/ln45 -basic --zp-plan-out="$TMP/w1.plan" -o "$TMP/w1.prg" "$TMP/w_p1.o45" "$TMP/w_shared.o45" lib/build/c45.lib >/dev/null 2>&1
+$BIN/ln45 -basic --zp-plan-out="$TMP/w2.plan" -o "$TMP/w2.prg" "$TMP/w_p2.o45" "$TMP/w_shared.o45" lib/build/c45.lib >/dev/null 2>&1
+for f in shared p1 p2; do
+    $BIN/cc45 -O2 -fzp-plan="$TMP/w1.plan" -c $W/$f.c -o "$TMP/w_$f.1.o45" >/dev/null 2>&1
+    $BIN/cc45 -O2 -fzp-plan="$TMP/w2.plan" -c $W/$f.c -o "$TMP/w_$f.2.o45" >/dev/null 2>&1
+done
+$BIN/ln45 -basic -o "$TMP/w.prg" "$TMP/w_p1.1.o45" "$TMP/w_shared.1.o45" lib/build/c45.lib > "$TMP/w_own1.log" 2>&1
+$BIN/ln45 -basic -o "$TMP/w.prg" "$TMP/w_p2.2.o45" "$TMP/w_shared.2.o45" lib/build/c45.lib > "$TMP/w_own2.log" 2>&1
+$BIN/ln45 -basic -o "$TMP/w.prg" "$TMP/w_p2.1.o45" "$TMP/w_shared.1.o45" lib/build/c45.lib > "$TMP/w_other.log" 2>&1
+$BIN/ln45 -basic -o "$TMP/w.prg" "$TMP/w_p2.2.o45" "$TMP/w_shared.1.o45" lib/build/c45.lib > "$TMP/w_mixed.log" 2>&1
+if ! grep -q "warning" "$TMP/w_own1.log" "$TMP/w_own2.log" &&
+   grep -q "the base-page plan (cc45 -fzp-plan) does not fit this link: the blocks of _a, " "$TMP/w_other.log" &&
+   ! grep -q "different base-page plans" "$TMP/w_other.log" &&
+   grep -q "objects compiled with different base-page plans (cc45 -fzp-plan): .*w_p2.2.o45, .*w_shared.1.o45" "$TMP/w_mixed.log"; then
+    ok "ln45: a base-page plan that does not fit the link, and objects compiled with different plans, are named"
+else
+    bad "ln45: base-page plan warnings: $(cat "$TMP"/w_own1.log "$TMP"/w_own2.log "$TMP"/w_other.log "$TMP"/w_mixed.log | grep warning | head -4)"
+fi
+
 echo "allocation report tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

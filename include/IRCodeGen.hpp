@@ -264,6 +264,7 @@ private:
     bool f32AbsBase(uint32_t vregId, std::string& base);
     std::string sacSymbol(uint32_t vregId) const;
     static const std::map<std::string, std::set<std::string>>& zpPlan();
+    static uint32_t zpPlanHash();   // (a hash of the plan file read: cc45.zpplan.<hash>, #1026)
     // Byte k of an operand as an instruction operand that needs no code
     // first (#imm, a constant vreg, ZP, a SAC symbol); "" when it has none
     std::string directByte(const ir::Operand& op, int k) const;
