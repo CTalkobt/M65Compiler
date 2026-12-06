@@ -3340,6 +3340,30 @@ for umode in "zp|$STDLIB|" "stack|$STDLIB_STACK|-fno-zpcall"; do
         failed=$((failed + 1))
     fi
 done
+# The same, a program that fits below the window although ln45's estimate
+# (a stub for every far function, BSS before the SAC overlay) says it does
+# not: the usual layout, no code under the window (astrocrash's regression
+# from #944); N for each convention's window ($6000 / $4000)
+uf=build/test/under_fits_far.c
+{ for i in $(seq 0 299); do echo "__far int f$i(int x) { return x + $i; }"; done
+  echo '__far int fall(int x) {'; for i in $(seq 0 299); do echo "    x = f$i(x);"; done; echo '    return x; }'; } > $uf
+for umode in "zp|$STDLIB||12000" "stack|$STDLIB_STACK|-fno-zpcall|5000"; do
+    IFS='|' read -r uname ulib uflags un <<< "$umode"
+    echo "Testing a program that fits below the mapped window ($uname)..."
+    ud=build/test/under_fits_$uname
+    rm -rf $ud; mkdir -p $ud
+    if $CC $uflags -DN=$un -c src/test-resources/under/fits.c -o $ud/main.o45 >/dev/null 2>&1 &&
+       $CC $uflags -c $uf -o $ud/far.o45 >/dev/null 2>&1 &&
+       $LD -basic -M $ud/fits.map -o $ud/fits.prg $ud/main.o45 $ud/far.o45 $ulib >/dev/null 2>&1 &&
+       ! grep -q '^  UNDER ' $ud/fits.map &&
+       ./bin/disk45 create $ud/fits.d81 -n FITS >/dev/null 2>&1 &&
+       ./bin/disk45 add $ud/fits.d81 $ud/fits.ov1 FITS.OV1 >/dev/null 2>&1; then
+        run_xemu_test "test_under_fits_$uname" "$ud/fits.prg" "C0C0" 2 "01 AA" -8 "$PWD/$ud/fits.d81"
+    else
+        echo "FAIL: a program that fits below the mapped window $uname (build, link, or code under the window)"
+        failed=$((failed + 1))
+    fi
+done
 # The float runtime maps the BASIC ROM at $4000-$7FFF itself for each ROM call
 # and puts the map found back (#614): float calls inside __far functions,
 # which run in a mapped overlay in that window; both conventions, and with
