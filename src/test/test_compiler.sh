@@ -1649,6 +1649,20 @@ else
     failed=$((failed + 1))
 fi
 
+# && / || used as a value whose last operand is a _Bool (a variable, a
+# function's result): that operand copied into the result, only the
+# short-circuit path setting a constant (#932)
+printf 'unsigned char x; _Bool flag;\n_Bool is_set(unsigned char);\n_Bool f(void) { return x && flag; }\n_Bool g(void) { return x || is_set(x); }\n' > build/test/test_andor_copy.c
+if CC45_DUMP_IR=1 ./bin/cc45 -O2 -c build/test/test_andor_copy.c -o build/test/test_andor_copy.o45 2> build/test/test_andor_copy.ir &&
+   [ "$(grep -c 'copy i8' build/test/test_andor_copy.ir)" = 2 ] &&
+   [ "$(grep -c 'const i8' build/test/test_andor_copy.ir)" = 2 ]; then
+    echo "SUCCESS: && / || copy a last operand that is a _Bool (#932)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: && / || with a _Bool last operand still branch to 1 / 0 (#932)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
 # through another file

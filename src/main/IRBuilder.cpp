@@ -2784,6 +2784,25 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     }
 }
 
+// An expression of type _Bool: its value is 0 or 1 already (every store
+// and return into one is made 0/1), so && / || used as a value can copy it
+// (#932). Not a comparison or a !: making their value is branching anyway,
+// so they are branched on as before
+bool IRBuilder::isBoolExpr(Expression* e) {
+    auto isBoolName = [](const std::string& n) { return n == "_Bool" || n == "bool"; };
+    if (auto* call = dynamic_cast<FunctionCall*>(e)) {   // a function returning _Bool
+        auto fit = allFunctions_.find(resolvedFunctionName(call->name));
+        if (fit != allFunctions_.end())
+            return fit->second->returnPointerLevel == 0 && isBoolName(fit->second->returnType);
+        std::string callee;
+        if (auto sig = callSignature(*call, callee))
+            return sig->returnPointerLevel == 0 && isBoolName(sig->returnType);
+        return false;
+    }
+    IRTypeInfo t = getExprTypeInfo(e);
+    return t.type == ir::Type::I8 && (t.typeName == "_Bool" || t.typeName == "bool");
+}
+
 bool IRBuilder::isBooleanValue(const ir::Operand& v) const {
     if (v.isImm()) return v.immVal == 0 || v.immVal == 1;
     if (v.kind != ir::OperandKind::VREG) return false;
@@ -6856,9 +6875,61 @@ void IRBuilder::visit(BinaryOperation& node) {
         auto result = allocVreg(ir::Type::I8);
         boolVregs_.insert({currentFunc_, result.vregId});
 
-        emitConditionBranches(&node, trueLabel, falseLabel, loc(node));
+        // (#932: the chain's last operand already a 0/1 value, a _Bool:
+        // copied into the result on the path that reaches it instead of
+        // branched on to the constants)
+        std::function<void(Expression*)> chain = [&](Expression* e) {
+            if (auto* bin = dynamic_cast<BinaryOperation*>(e); bin && (bin->op == "&&" || bin->op == "||")) {
+                std::string rhsLabel = newLabel(bin->op == "&&" ? "and_rhs" : "or_rhs");
+                if (bin->op == "&&") emitConditionBranches(bin->left.get(), rhsLabel, falseLabel, loc(node));
+                else emitConditionBranches(bin->left.get(), trueLabel, rhsLabel, loc(node));
+                startBlock(rhsLabel);
+                chain(bin->right.get());
+                return;
+            }
+            if (isBoolExpr(e)) {
+                e->accept(*this);
+                ir::Operand v = lastValue_;
+                if (v.type == ir::Type::I8) {
+                    ir::Inst c;
+                    c.op = ir::Op::COPY;
+                    c.dest = result;
+                    c.resultType = ir::Type::I8;
+                    c.src1 = v;
+                    c.loc = loc(node);
+                    emit(c);
+                    ir::Inst br;
+                    br.op = ir::Op::BR;
+                    br.src1 = ir::Operand::label(doneLabel);
+                    br.loc = loc(node);
+                    emit(br);
+                    return;
+                }
+                ir::Inst bc;   // (not one after all: branched on)
+                bc.op = ir::Op::BR_COND;
+                bc.src1 = v;
+                bc.dest = ir::Operand::label(trueLabel);
+                bc.src2 = ir::Operand::label(falseLabel);
+                bc.loc = loc(node);
+                emit(bc);
+                return;
+            }
+            emitConditionBranches(e, trueLabel, falseLabel, loc(node));
+        };
+        chain(&node);
 
+        // (a label nothing branches to: its constant not emitted)
+        auto used = [&](const std::string& l) {
+            for (const auto& b : currentFunc_->blocks)
+                for (const auto& in : b.insts) {
+                    auto is = [&](const ir::Operand& o) { return o.kind == ir::OperandKind::LABEL && o.name == l; };
+                    if (is(in.dest) || is(in.src1) || is(in.src2)) return true;
+                    for (const auto& a : in.args) if (is(a)) return true;
+                }
+            return false;
+        };
         for (int v = 1; v >= 0; v--) {
+            if (!used(v ? trueLabel : falseLabel)) continue;
             startBlock(v ? trueLabel : falseLabel);
             ir::Inst c;
             c.op = ir::Op::CONST;

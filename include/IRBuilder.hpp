@@ -383,6 +383,7 @@ private:
     // was 0/1: x && p took a pointer p as its own truth value)
     std::set<std::pair<const ir::Function*, uint32_t>> boolVregs_;
     bool isBooleanValue(const ir::Operand& v) const;
+    bool isBoolExpr(Expression* e);   // a comparison, !, _Bool (#932)
     std::set<std::string> reportedUnused_;  // location keys of warnings already issued (unused names, x < 0)
     std::set<std::string> externalUsedVars_;
     std::set<std::string> maybeUnused_;   // [[maybe_unused]] names of the function being lowered (#803)

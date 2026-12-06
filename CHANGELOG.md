@@ -33,6 +33,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   same name) compiled to a read of garbage. It is now an error, as in C11 6.5.2.1 and GCC:
   `subscripted value is neither array nor pointer`, naming the global when a local hides one.
 
+### cc45: `&&` / `||` used as a value copy a last operand that is a `_Bool` (#932)
+
+- A `_Bool` variable, element or member, or the result of a function (or function pointer) returning `_Bool`, as
+  the last operand is copied into the result on the path that reaches it, instead of branched on to set 1 or 0:
+  `return x && flag;` 2 bytes smaller, `return x && is_set(y);` 6. A comparison or `!` there is still branched on.
+- An assembly function declared to return `_Bool` must return 0 or 1.
+- Test `test_andor_bool_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:

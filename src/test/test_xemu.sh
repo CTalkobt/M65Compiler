@@ -5376,6 +5376,13 @@ xemu_case "FAIL: test_stackframe_xemu.c (compilation/linking failed)" "src/test-
 echo "Testing test_logical_value_xemu.c (logical operators as values)..."
 xemu_case "FAIL: test_logical_value_xemu.c (compilation/linking failed)" "src/test-resources/test_logical_value_xemu.c" "build/test/test_logical_value_xemu.prg" -- "test_logical_value" "build/test/test_logical_value_xemu.prg" "C0A0" 9 "01 00 01 00 01 00 01 01 AA"
 
+# Test: && / || as values whose last operand is a _Bool, copied (#932); both conventions
+for abmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r abname abflags <<< "$abmode"
+    echo "Testing test_andor_bool_xemu.c ($abname)..."
+    xemu_case "FAIL: test_andor_bool_xemu.c $abname (compilation/linking failed)" "src/test-resources/test_andor_bool_xemu.c" "build/test/test_andor_bool_${abname}_xemu.prg" "$abflags" -- "test_andor_bool_$abname" "build/test/test_andor_bool_${abname}_xemu.prg" "C0C0" 21 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: dma_fill / dma_copy (the fill value goes in the list's source low byte)
 echo "Testing test_dma_xemu.c (DMA fill and copy)..."
 xemu_case "FAIL: test_dma_xemu.c (compilation/linking failed)" "src/test-resources/test_dma_xemu.c" "build/test/test_dma_xemu.prg" -- "test_dma" "build/test/test_dma_xemu.prg" "C0C0" 3 "01 01 AA"
