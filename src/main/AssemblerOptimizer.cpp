@@ -1,3 +1,4 @@
+#include <unordered_set>
 #include "AssemblerOptimizer.hpp"
 #include "AssemblerParser.hpp"
 #include "MachineState.hpp"
@@ -1829,19 +1830,21 @@ bool AssemblerOptimizer::optimizeInternal(
         if (!st->instr.bitBranchTarget.empty()) operandTexts.push_back(st->instr.bitBranchTarget);
         for (const auto& a2 : st->dir.arguments) operandTexts.push_back(a2);
     }
+    // (a local label is named when its text is in an operand, ending a
+    // word there: every such text, from each '@' of an operand to each word
+    // end after it, collected once; #946, it was a search of every operand
+    // per label)
+    std::unordered_set<std::string> namedLocals;
+    for (const auto& t : operandTexts)
+        for (size_t at = t.find('@'); at != std::string::npos; at = t.find('@', at + 1))
+            for (size_t end = at + 1; end <= t.size(); ++end) {
+                bool wordEnd = end >= t.size() || !(std::isalnum((unsigned char)t[end]) || t[end] == '_' || t[end] == '@');
+                if (wordEnd) namedLocals.insert(t.substr(at, end - at));
+            }
     auto referenced = [&](const std::string& label) {
         std::string local = label.substr(label.rfind(':') == std::string::npos ? 0 : label.rfind(':') + 1);
         if (local.empty() || local[0] != '@') return true;
-        for (const auto& t : operandTexts) {
-            size_t at = t.find(local);
-            while (at != std::string::npos) {
-                size_t end = at + local.size();
-                bool wordEnd = end >= t.size() || !(std::isalnum((unsigned char)t[end]) || t[end] == '_' || t[end] == '@');
-                if (wordEnd) return true;
-                at = t.find(local, at + 1);
-            }
-        }
-        return false;
+        return namedLocals.count(local) > 0;
     };
     const AssemblerParser::Statement* prevInstr = nullptr;
 
@@ -1892,8 +1895,10 @@ bool AssemblerOptimizer::optimizeInternal(
         return b->second[0];
     };
     // backward branches whose state this sweep did not have yet (one more
-    // sweep then, even when nothing else changed)
-    std::vector<std::pair<std::string, size_t>> pendingBack;
+    // sweep then, even when nothing else changed): the label's key, the
+    // branch's index and the label's
+    struct PendingBack { std::string l; size_t b, i; };
+    std::vector<PendingBack> pendingBack;
     // A local label only forward branches reach, two or more of them (cc45's
     // "beq @else / bcc @else" of a 16-bit compare): what the registers hold
     // at every one of them, they hold at the label -- the same constant, or
@@ -2426,9 +2431,9 @@ bool AssemblerOptimizer::optimizeInternal(
                         for (size_t k = i + 1; k < b; k++)
                             if (parser->statements[k].get() == snap->second.reset && !parser->statements[k]->deleted) r = k;
                         if (r != SIZE_MAX && fingerprint(r, b) == snap->second.code) { takeRegs(snap->second); took = true; }
-                        else pendingBack.push_back({l, b});
+                        else pendingBack.push_back({l, b, i});
                     } else {
-                        pendingBack.push_back({l, b});
+                        pendingBack.push_back({l, b, i});
                     }
                 }
                 bool merged = false;
@@ -3321,9 +3326,19 @@ bool AssemblerOptimizer::optimizeInternal(
         }
     }
 
-    for (const auto& [l, b] : pendingBack) {
-        auto snap = parser->branchRegs.find(l);
-        if (snap != parser->branchRegs.end() && snap->second.branch == parser->statements[b].get()) changed = true;
+    // (another sweep only for a snapshot the next one takes, as the label
+    // does above: its reset point between the label and the branch, the code
+    // from it to the branch as recorded. One it cannot take (no reset point:
+    // a merge before the branch; the reset point the label itself: nothing
+    // between resets) stays so, and the sweeps went on to pass2's limit, #946)
+    for (const auto& pb : pendingBack) {
+        auto snap = parser->branchRegs.find(pb.l);
+        if (snap == parser->branchRegs.end() || snap->second.branch != parser->statements[pb.b].get() || !snap->second.reset)
+            continue;
+        size_t r = SIZE_MAX;
+        for (size_t k = pb.i + 1; k < pb.b; k++)
+            if (parser->statements[k].get() == snap->second.reset && !parser->statements[k]->deleted) r = k;
+        if (r != SIZE_MAX && fingerprint(r, pb.b) == snap->second.code) changed = true;
     }
 
     // --- Pass 2b: dead LDX #imm (cc45's zero extension of a byte value that is
@@ -3472,31 +3487,53 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (m == "bra" || m == "lbra" || m == "jmp" || m == "rts" || m == "rti" || m == "rtn" || m == "brk")
                     falls[i] = false;
             }
-            // a label: local (@name) and referred to only by those branches
+            // a label: local (@name) and referred to only by those branches.
+            // Any other statement naming it (data, an address taken, a jump
+            // through a table): its paths are not known. Counted for every
+            // label of a scope in one pass over the statements (#946; it was
+            // a pass per label): an instruction names a label when its
+            // operand contains the label's text (so at one of the operand's
+            // '@'s); a directive or data in the scope names every local label
+            auto localOf = [](const std::string& l) {
+                size_t c = l.rfind(':');
+                return c == std::string::npos ? l : l.substr(c + 1);
+            };
+            std::map<std::string, std::map<std::string, size_t>> namedIn;   // scope -> local label -> instructions naming it
+            std::set<std::string> opaqueScope;                               // scopes with data or such a directive
             for (size_t i = 0; i < n; ++i) {
                 auto* t = st[i].get();
                 if (t->deleted || t->label.empty()) continue;
-                std::string l = t->label;
-                size_t c = l.rfind(':');
-                std::string local = c == std::string::npos ? l : l.substr(c + 1);
-                if (local.empty() || local[0] != '@') { unknownFrom[i] = true; continue; }
-                // any other statement naming it (data, an address taken, a
-                // jump through a table): its paths are not known
-                size_t known = from[i].size(), named = 0;
-                for (size_t k = 0; k < n && !unknownFrom[i]; ++k) {
-                    auto* u = st[k].get();
-                    if (u->deleted || u->scopePrefix != t->scopePrefix) continue;
-                    if (u->type == AssemblerParser::Statement::INSTRUCTION) {
-                        if (u->instr.operand.find(local) != std::string::npos) named++;
-                    } else if (u->type != AssemblerParser::Statement::NONE) {
-                        // a directive or data in the same scope: count it as naming every local label
-                        if (u->type != AssemblerParser::Statement::DIRECTIVE || !quietDirs.count(lower(u->dir.name))) {
-                            if (u->type == AssemblerParser::Statement::DIRECTIVE && lower(u->dir.name) == "loc") continue;
-                            unknownFrom[i] = true;
+                std::string local = localOf(t->label);
+                if (!local.empty() && local[0] == '@') namedIn[t->scopePrefix].emplace(local, 0);
+            }
+            for (size_t k = 0; k < n; ++k) {
+                auto* u = st[k].get();
+                if (u->deleted) continue;
+                if (u->type == AssemblerParser::Statement::INSTRUCTION) {
+                    auto sc = namedIn.find(u->scopePrefix);
+                    if (sc == namedIn.end()) continue;
+                    const std::string& op = u->instr.operand;
+                    std::set<std::string> hit;
+                    for (size_t p = op.find('@'); p != std::string::npos; p = op.find('@', p + 1))
+                        for (size_t e = p + 1; e <= op.size(); ++e) {
+                            std::string sub = op.substr(p, e - p);
+                            if (sc->second.count(sub)) hit.insert(sub);
                         }
+                    for (const auto& h : hit) sc->second[h]++;
+                } else if (u->type != AssemblerParser::Statement::NONE) {
+                    if (u->type != AssemblerParser::Statement::DIRECTIVE || !quietDirs.count(lower(u->dir.name))) {
+                        if (u->type == AssemblerParser::Statement::DIRECTIVE && lower(u->dir.name) == "loc") continue;
+                        opaqueScope.insert(u->scopePrefix);
                     }
                 }
-                if (named > known) unknownFrom[i] = true;
+            }
+            for (size_t i = 0; i < n; ++i) {
+                auto* t = st[i].get();
+                if (t->deleted || t->label.empty()) continue;
+                std::string local = localOf(t->label);
+                if (local.empty() || local[0] != '@') { unknownFrom[i] = true; continue; }
+                if (opaqueScope.count(t->scopePrefix) || namedIn[t->scopePrefix][local] > from[i].size())
+                    unknownFrom[i] = true;
             }
             std::vector<NZ> nzOut(n);
             auto meet = [](NZ& a, const NZ& b) {

@@ -38,6 +38,10 @@ struct Directive {
     std::string varName;
     enum VarType { NONE, ASSIGN, INC, DEC } varType = NONE;
     int tokenIndex = -1;
+    // NAME = expr: its value in the last pass-2 iteration (a name defined
+    // twice changes the symbol each time; this one's value is what settles, #946)
+    bool equSeen = false;
+    uint32_t equLast = 0;
     std::vector<int> argTokenIndices;  // token position of each argument (generic directives)
     int valueTokenIndex = -1;          // token after the first top-level comma (.fill/.res/.space value)
 };

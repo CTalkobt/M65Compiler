@@ -327,6 +327,13 @@ CompilationResult CompilationPipeline::compile() {
             out.clear();
             for (size_t k = 0; k < texts.size(); k++) {
                 remove((stems[k] + ".s45").c_str());
+                if (config_.saveTemps) {   // (--save-temps: the trial's assembly kept too, #946)
+                    std::string kept = "temp_" + std::to_string(getpid()) + ".trial" +
+                                       std::to_string(trialCount - texts.size() + k) + ".s45";
+                    std::ofstream kf(kept);
+                    kf << texts[k];
+                    if (kf) std::cerr << "cc45: kept " << kept << std::endl;
+                }
                 std::ifstream in(stems[k] + ".o45", std::ios::binary);
                 std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                 in.close();

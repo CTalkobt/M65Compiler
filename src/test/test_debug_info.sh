@@ -93,7 +93,7 @@ printf '    .code\n    .dbg_var 5\n' > $T/bad.s45
 # (cc45 --save-temps writes temp_<pid>.s45 in the current directory: $T's)
 rm -f $T/temp_*.s45
 (cd $T && ../../../bin/cc45 -O2 -c prog.c -o p1.o45 --save-temps >/dev/null 2>&1)
-asm=$(ls -t $T/temp_*.s45 2>/dev/null | head -1)
+asm=$(ls -t $T/temp_*.s45 2>/dev/null | grep -v '\.trial' | head -1)
 if [ -n "$asm" ]; then
     mv "$asm" $T/p1.s45
     grep -v '\.dbg_' $T/p1.s45 > $T/p0.s45
@@ -120,7 +120,7 @@ examples_or_skip() {
 for src in $(examples_or_skip prog.c ../../../examples/c/forth/main.c ../../../examples/c/rogue/main.c); do
     rm -f $T/temp_*.s45
     (cd $T && ../../../bin/cc45 -O2 -I../../../lib/include -I$(dirname $src) -c $src -o l.o45 --save-temps >/dev/null 2>&1)
-    asm=$(ls -t $T/temp_*.s45 2>/dev/null | head -1)
+    asm=$(ls -t $T/temp_*.s45 2>/dev/null | grep -v '\.trial' | head -1)
     [ -n "$asm" ] || { fail "$src: cc45 --save-temps kept no assembly"; continue; }
     mv "$asm" $T/l1.s45
     grep -v '^[[:space:]]*\.loc[[:space:]]' $T/l1.s45 > $T/l0.s45
@@ -136,7 +136,7 @@ for src in $(examples_or_skip prog.c ../../../examples/c/forth/main.c ../../../e
     rm -f $T/temp_*.s45
     (cd $T && ../../../bin/cc45 -O2 -I../../../lib/include -I$(dirname $src) -c $src -o r0.o45 >/dev/null 2>&1 &&
               ../../../bin/cc45 -O2 -Rcodegen -I../../../lib/include -I$(dirname $src) -c $src -o r1.o45 --save-temps >/dev/null 2>&1)
-    asm=$(ls -t $T/temp_*.s45 2>/dev/null | head -1)
+    asm=$(ls -t $T/temp_*.s45 2>/dev/null | grep -v '\.trial' | head -1)
     if [ -n "$asm" ] && grep -q '  ; \[CONST ' "$asm" && cmp -s $T/r0.o45 $T/r1.o45; then
         pass
     else
