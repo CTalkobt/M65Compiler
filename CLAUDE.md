@@ -266,7 +266,8 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools,
   toolchain on `PATH`. Without the submodule (`examples/tools.mk` missing) `test_examples.sh`, the forth case of
   `test_xemu.sh`, `test_debug_info.sh`'s example files, `check_docs.py`'s links into it and
   `test_distro_builds.sh`'s `DISTRO_EXAMPLES` skip, saying so. A worktree needs `git submodule update --init
-  examples` (`git worktree add` does not check submodules out)
+  examples` (`git worktree add` does not check submodules out). No version of its own: each release `vX.Y.Z` tags
+  the examples' pinned commit `vX.Y.Z` too (`doc/ref/RELEASE-STEPS.md` step 9; `v1.7.0` the first)
 - `make check-deps` — what the build and the tests need, what is there, and the install command for this
   distribution (`src/deps/check_deps.sh`; the packages are `src/deps/deps_table.sh`'s, which
   `test_distro_builds.sh` installs and README.md repeats: change them there)
