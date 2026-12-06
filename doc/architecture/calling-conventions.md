@@ -231,10 +231,26 @@ macro `__CC45_STATIC_ALLOC__` is 1 when SAC is on.
 
 A function uses SAC unless one of these applies:
 
-- it calls itself directly. It falls back to a stack frame with a warning
-  `recursive function uses a stack frame instead of static allocation`. Put
-  `#pragma cc45 recurse` before the function to choose the stack frame
-  silently.
+- it calls itself directly and either takes the address of one of its own
+  parameters or locals (an array, `&x`, a float or struct result kept
+  through its address), calls through a pointer, has inline asm or nested
+  functions, or is also on a cycle with other functions. It falls back to a
+  stack frame with a warning `recursive function uses a stack frame instead
+  of static allocation`. Put `#pragma cc45 recurse` before the function to
+  choose the stack frame silently.
+
+  A function that calls itself without any of these keeps static allocation
+  (#1013). Before each call of itself it pushes the bytes of its static block
+  that are still needed after the call: the parameters and locals live across
+  it, a run of three or more bytes side by side by a loop. It pushes them
+  before the call's arguments are stored into its own parameter slots, and
+  pulls them back after the result is stored. In the stack convention, a
+  self-call whose argument reads another of its parameters (`f(b, a)`) pushes
+  its arguments for the entry thunk instead of storing them one by one. The
+  function exports `cc45.selfrec.<f>`, and ln45 then accepts its calls of
+  itself; any other way back to it is still an error. A function that calls
+  itself is never inlined, into itself or its callers. `CC45_NO_SELFREC_SAC=1`
+  gives such functions a stack frame again. Test: `test_selfrec_xemu.c`.
 - it is on a call cycle with other functions in the same file (mutual
   recursion). This falls back silently.
 - it is `__interrupt` or `__naked`.

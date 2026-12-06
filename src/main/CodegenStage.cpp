@@ -40,7 +40,7 @@ Stage::Result CodegenStage::execute() {
 
         // Phase 7: Generate final assembly IR
         generateAssembly();
-        if (lint_ && irModule_) clint::runFrames(*lint_, *irModule_, frames_);
+        if (lint_ && irModule_) clint::runFrames(*lint_, *irModule_, frames_, selfRec_);
 
         if (verboseLevel_ >= 1) {
             Logger::stream(LogLevel::INFO) << "IR generation complete." << std::endl;
@@ -328,7 +328,7 @@ void CodegenStage::generateAssembly() {
                              false,             // sacDebugMode (code of its own: not by -v)
                              prgBase_);
             out = ss.str();
-            if (lint_) frames_ = codegen.frameSizes();
+            if (lint_) { frames_ = codegen.frameSizes(); selfRec_ = codegen.selfRecSac(); }
             auto fixes = codegen.clobberFixes();
             if (fixes.empty()) break;
             if (getenv("CC45_CLOBBER_TRACE"))

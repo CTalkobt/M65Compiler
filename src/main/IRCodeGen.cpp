@@ -2825,6 +2825,49 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                 if (it != calls.end()) work.insert(work.end(), it->second.begin(), it->second.end());
             }
         }
+        // A function that calls itself directly and is on no other cycle keeps
+        // static allocation: what it still needs after a self-call is pushed
+        // before it and pulled after (#1013). Not with what would let a call
+        // reach it, or its storage, another way: an address of its own
+        // variables (or an array), a call through a pointer, inline asm,
+        // nested functions; nor aligned variables (the block's layout).
+        // ln45 accepts the self-call of one marked cc45.selfrec.<f>
+        selfRecSac_.clear();
+        if (staticAllocMode && !getenv("CC45_NO_SELFREC_SAC"))
+            for (const auto& fn : mod.functions) {
+                if (!recursiveFunctions_.count(fn.name) || !calls[fn.name].count(fn.name)) continue;
+                if (fn.isRecurse || fn.isInterrupt || fn.isNaked || fn.isVariadic || fn.isRegparm || fn.isNested ||
+                    fn.staticLinkVreg != -1 || fn.retAddrSlot >= 0 || callsRuntimeAlloca(fn) ||
+                    !fn.vregAlign.empty() || fn.volatileVregs.size())
+                    continue;
+                // (a named variable's slot is a memory vreg: an array or a
+                // struct, wider than a scalar, is not taken)
+                bool agg = false;
+                for (const auto& [v, n] : fn.vregSizes) {
+                    auto t = fn.vregTypes.find(v);
+                    if (t == fn.vregTypes.end() || ir::typeSize(t->second) != n) agg = true;
+                }
+                if (agg) continue;
+                bool ok = true;
+                for (const auto& blk : fn.blocks)
+                    for (const auto& in : blk.insts)
+                        if (in.op == ir::Op::CALL_INDIRECT || in.op == ir::Op::ASM_INLINE ||
+                            in.op == ir::Op::ADDR_LOCAL || in.op == ir::Op::TRAMPOLINE || in.op == ir::Op::VA_START)
+                            ok = false;
+                // (reached again only through itself: no other function on a
+                // cycle with it)
+                std::set<std::string> seen;
+                std::vector<std::string> work;
+                for (const auto& c : calls[fn.name]) if (c != fn.name) work.push_back(c);
+                while (ok && !work.empty()) {
+                    std::string f = work.back(); work.pop_back();
+                    if (f == fn.name) { ok = false; break; }
+                    if (!seen.insert(f).second) continue;
+                    auto it = calls.find(f);
+                    if (it != calls.end()) work.insert(work.end(), it->second.begin(), it->second.end());
+                }
+                if (ok) selfRecSac_.insert(fn.name);
+            }
     }
 
     // Phase 3: Pre-scan functions to identify which ones use SAC
@@ -2877,8 +2920,10 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
 
             // SAC eligibility: enabled globally, not recursive, not interrupt/naked/variadic
             bool useSAC = !fn.isRecurse && !fn.isInterrupt && !fn.isNaked && !fn.isVariadic &&
-                          !callsRuntimeAlloca(fn) && !recursiveFunctions_.count(fn.name);
-            if (useSAC) {
+                          !callsRuntimeAlloca(fn) &&
+                          (!recursiveFunctions_.count(fn.name) || selfRecSac_.count(fn.name));
+            if (useSAC && selfRecSac_.count(fn.name)) sacFunctions_.insert(fn.name);
+            else if (useSAC) {
                 // Quick self-recursion check
                 bool hasSelfCall = false;
                 for (const auto& blk : fn.blocks) {
@@ -5610,7 +5655,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     bool useSAC = staticAllocMode_ && !fn.isRecurse && !fn.isInterrupt &&
                   !fn.isNaked && !usesAlloca;
     // Mutual recursion within the module (a direct self-call warns below)
-    if (useSAC && recursiveFunctions_.count(fn.name)) {
+    if (useSAC && recursiveFunctions_.count(fn.name) && !selfRecSac_.count(fn.name)) {
         bool selfCall = false;
         for (const auto& blk : fn.blocks)
             for (const auto& inst : blk.insts)
@@ -5624,7 +5669,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
 
     // Compile-time self-recursion check (not authoritative, but good UX)
     // Scan for direct calls to this function name
-    if (useSAC) {
+    if (useSAC && !selfRecSac_.count(fn.name)) {
         bool hasSelfCall = false;
         for (const auto& blk : fn.blocks) {
             for (const auto& inst : blk.insts) {
@@ -5707,6 +5752,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // block's trailing pad is already there) and one ending the block
         // keep them apart.
         int sacBlockSize = 0;
+        sacOff_.clear();
         bool sacBlockAligned = false;
         bool sacMovable = false;
         {
@@ -5779,6 +5825,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             } else {
                 emitLabel(paramSymbol);
                 emit(".res " + std::to_string(ps));
+                sacOff_[(uint32_t)i] = {sacBlockSize, ps};
                 sacBlockSize += ps;
             }
         }
@@ -5810,6 +5857,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 }
                 emitLabel(localSymbol);
                 emit(".res " + std::to_string(varSize));
+                sacOff_[vregId] = {sacBlockSize, varSize};
                 sacBlockSize += varSize;
             }
         }
@@ -5882,6 +5930,11 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             emit(".weak cc45.fsig." + fn.name + "." + fn.ptrSig);
             emit("cc45.fsig." + fn.name + "." + fn.ptrSig + " = 1");
         }
+    }
+    if (currentFunctionUseSAC_ && selfRecSac_.count(fn.name)) {
+        // its self-calls save what they need (#1013): ln45 accepts them
+        emit(std::string(fn.isWeak ? ".weak " : ".global ") + "cc45.selfrec." + fn.name);
+        emit("cc45.selfrec." + fn.name + " = 1");
     }
     if (zarSize_ > 0) {
         // the base-page block: ln45 defines <fn>__zar and places it
@@ -6821,9 +6874,101 @@ bool IRCodeGen::nextBranchesOn(const ir::Inst& inst) const {
     return uses == 1;
 }
 
+// A call of the function itself in one kept in static allocation though it
+// calls itself (selfRecSac_, #1013): the slots of its block still needed
+// after the call (live across it) pushed before it, before its arguments are
+// stored (they go to its own parameter slots), and pulled after its result is
+// stored. Runs of slots side by side: a loop each from three bytes.
+bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
+    if (inSelfCall_ || !currentFunctionUseSAC_ || !currentFn_ || !selfRecSac_.count(currentFn_->name)) return false;
+    if (!(inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) || inst.src1.kind != ir::OperandKind::GLOBAL ||
+        inst.src1.name != currentFn_->name)
+        return false;
+    // (the call's index as the allocator counts: blocks in order)
+    int ci = -1, k = 0;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& in : b.insts) { if (&in == &inst) ci = k; k++; }
+    if (ci < 0) throw std::runtime_error("IRCodeGen: a self-call not in its function");
+    std::vector<std::pair<int, int>> slots;   // (offset in <fn>__ar, size)
+    std::vector<std::string> zp;              // (a byte elsewhere: the base page)
+    for (const auto& r : alloc_.liveRanges()) {
+        if (!(r.firstDef < ci && r.lastUse > ci)) continue;
+        if (inst.dest.isVreg() && r.vregId == inst.dest.vregId) continue;
+        if (!alloc_.hasAlloc(r.vregId)) continue;
+        auto a = alloc_.getAlloc(r.vregId);
+        if (a.loc == VRegAllocator::IN_FRAME) {
+            auto o = sacOff_.find(r.vregId);
+            if (o != sacOff_.end()) { slots.push_back(o->second); continue; }
+            // (a parameter every call gives the same constant: in data, never changed)
+            auto cp = sacConstParams_.find(currentFn_->name);
+            if (r.vregId < currentFn_->paramTypes.size() && cp != sacConstParams_.end() &&
+                cp->second.count((int)r.vregId) && cp->second.at((int)r.vregId).isConstant)
+                continue;
+            throw std::runtime_error("IRCodeGen: " + currentFn_->name + ": a value with no slot across a self-call");
+        }
+        if (a.loc == VRegAllocator::IN_ZP) {
+            int n = currentFn_->vregSizes.count(r.vregId) ? currentFn_->vregSizes.at(r.vregId) : ir::typeSize(a.type);
+            for (int b = 0; b < n; b++) zp.push_back("$" + hex8((uint8_t)(a.offset + b)));
+            continue;
+        }
+        throw std::runtime_error("IRCodeGen: " + currentFn_->name + ": a value in a register across a self-call");
+    }
+    std::sort(slots.begin(), slots.end());
+    std::vector<std::pair<int, int>> runs;
+    for (const auto& [o, n] : slots) {
+        if (!runs.empty() && runs.back().first + runs.back().second >= o)
+            runs.back().second = std::max(runs.back().second, o + n - runs.back().first);
+        else runs.push_back({o, n});
+    }
+    const std::string ar = currentFn_->name + "__ar";
+    auto at = [&](int off) { return off ? ar + "+" + std::to_string(off) : ar; };
+    int nBytes = (int)zp.size();
+    for (const auto& r : runs) nBytes += r.second;
+    if (nBytes) emitComment("self-call: " + std::to_string(nBytes) + " bytes still needed after it saved (#1013)");
+    for (const auto& [o, n] : runs) {
+        if (n <= 2) {
+            for (int b = n - 1; b >= 0; b--) { emit("lda " + at(o + b)); emit("pha"); }
+            continue;
+        }
+        std::string l = "@__srp_" + std::to_string(labelCounter_++);
+        emit("ldx #" + std::to_string(n - 1));
+        emitLabel(l);
+        emit("lda " + at(o) + ",x");
+        emit("pha");
+        emit("dex");
+        emit("bpl " + l);
+    }
+    for (int b = (int)zp.size() - 1; b >= 0; b--) { emit("lda " + zp[b]); emit("pha"); }
+    ms_.invalidateAll();
+    lastCmp_.valid = false;
+    inSelfCall_ = true;
+    emitInst(inst);
+    inSelfCall_ = false;
+    for (const auto& z : zp) { emit("pla"); emit("sta " + z); }
+    for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
+        auto [o, n] = *it;
+        if (n <= 2) {
+            for (int b = 0; b < n; b++) { emit("pla"); emit("sta " + at(o + b)); }
+            continue;
+        }
+        std::string l = "@__srq_" + std::to_string(labelCounter_++);
+        emit("ldx #0");
+        emitLabel(l);
+        emit("pla");
+        emit("sta " + at(o) + ",x");
+        emit("inx");
+        emit("cpx #" + std::to_string(n));
+        emit("bne " + l);
+    }
+    ms_.invalidateAll();
+    lastCmp_.valid = false;
+    return true;
+}
+
 void IRCodeGen::emitInst(const ir::Inst& inst) {
     // a float constant, load or store done in place (planF32Aliases)
     if (!f32Skip_.empty() && f32Skip_.count(&inst)) return;
+    if (emitSelfCall(inst)) return;
     // (measure/opsize: CC45_OPMARK=1 marks each instruction's code, for
     // ca45 --source-map to attribute bytes to IR operations)
     static const bool opmark = getenv("CC45_OPMARK") != nullptr;
@@ -10625,6 +10770,16 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                                    inst.src1.kind == ir::OperandKind::GLOBAL &&
                                    sacFunctions_.count(inst.src1.name) &&
                                    !weakDefaults_.count(inst.src1.name);
+                // a self-call whose argument reads another of its parameters:
+                // stored into the parameter slots one by one, it could read
+                // one already written (#1013): pushed, for the entry thunk
+                if (isCallingSAC && inSelfCall_)
+                    for (int ai = 0; ai < nArgs; ai++) {
+                        const auto& a = inst.args[ai];
+                        if (a.isVreg() && a.vregId < currentFn_->paramTypes.size() && (int)a.vregId != ai &&
+                            !vregConstVal_.count(a.vregId))
+                            isCallingSAC = false;
+                    }
 
                 if ((inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) &&
                     inst.src1.kind == ir::OperandKind::GLOBAL) {
@@ -11057,7 +11212,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
                 // used only by the next instruction, a store into a variable:
                 // the store takes the result from A/X (store forwarding)
-                if (isUsed && (inst.resultType == ir::Type::I8 || inst.resultType == ir::Type::I16 ||
+                if (isUsed && !inSelfCall_ && (inst.resultType == ir::Type::I8 || inst.resultType == ir::Type::I16 ||
                                inst.resultType == ir::Type::PTR)) {
                     const ir::Inst* nx = peekNextInst();
                     if (nx && nx->op == ir::Op::STORE && nx->src1.isVreg() && nx->src1.vregId == inst.dest.vregId &&

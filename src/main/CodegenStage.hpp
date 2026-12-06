@@ -127,6 +127,7 @@ private:
     bool traceIROpt_ = false;
     clint::Context* lint_ = nullptr;
     std::map<std::string, int> frames_;   // (cl45) function -> bytes of its stack frame
+    std::set<std::string> selfRec_;       // (cl45) functions that call themselves kept in static allocation
     bool emitReasons_ = false;
     bool allocReport_ = false;
     SizeTrial sizeTrial_;

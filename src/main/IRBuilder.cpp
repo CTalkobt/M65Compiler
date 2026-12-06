@@ -2337,6 +2337,9 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         warnRecursiveForcedInline(node.name, node);
         inlineCandidates_.erase(node.name);
     }
+    // a function that calls itself is not expanded into its own body (one
+    // more copy of it around the same call) nor into its callers (#1013)
+    else if (fnPtr->originalCallees.count(node.name)) inlineCandidates_.erase(node.name);
 
     // Save current scope if we are nesting
     if (currentFunc_) {

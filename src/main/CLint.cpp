@@ -363,15 +363,6 @@ void callGraphRules(Context& c, const ir::Module& m) {
     for (const auto& f : m.functions)
         if (g.reach(f.name).count(f.name)) cyclic.insert(f.name);
 
-    for (const auto& f : m.functions) {
-        if (!cyclic.count(f.name) || f.isRecurse || !c.staticAlloc || f.isInterrupt || f.isNaked) continue;
-        Where w = declOf(m, f);
-        bool self = g.calls[f.name].count(f.name) > 0;
-        c.report("mega65-recursion-frame", w.file, w.line, w.col,
-                 "'" + cName(f.name) + "' " + (self ? "calls itself" : "is on a call cycle") +
-                 ": it gets a stack frame instead of static allocation (#pragma cc45 recurse before it says so)");
-    }
-
     for (const auto& h : m.functions) {
         if (!h.isInterrupt) continue;
         std::set<std::string> reached = g.reach(h.name);
@@ -507,7 +498,23 @@ void runIR(Context& c, const ir::Module& m, TranslationUnit& unit) {
     unit.accept(sw);
 }
 
-void runFrames(Context& c, const ir::Module& m, const std::map<std::string, int>& frames) {
+void runFrames(Context& c, const ir::Module& m, const std::map<std::string, int>& frames,
+               const std::set<std::string>& selfRec) {
+    // (after code generation: a function that only calls itself may keep
+    // static allocation, #1013)
+    {
+        Graph g(m);
+        for (const auto& f : m.functions) {
+            if (!g.reach(f.name).count(f.name) || f.isRecurse || !c.staticAlloc || f.isInterrupt || f.isNaked ||
+                selfRec.count(f.name))
+                continue;
+            Where w = declOf(m, f);
+            bool self = g.calls[f.name].count(f.name) > 0;
+            c.report("mega65-recursion-frame", w.file, w.line, w.col,
+                     "'" + cName(f.name) + "' " + (self ? "calls itself" : "is on a call cycle") +
+                     ": it gets a stack frame instead of static allocation (#pragma cc45 recurse before it says so)");
+        }
+    }
     int limit = 256;
     try { limit = std::stoi(c.engine->option("mega65-stack-frame-limit", "256")); } catch (...) {}
     for (const auto& f : m.functions) {
