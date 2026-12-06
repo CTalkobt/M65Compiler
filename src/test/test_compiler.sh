@@ -1655,6 +1655,21 @@ else
     failed=$((failed + 1))
 fi
 
+# sim_state's shape: local arrays given to the self-call and indexed after it
+# keep static allocation; an array also given to another function, an
+# element's address given to the self-call, the address stored, or another
+# pointer given to the self-call: a stack frame
+printf 'typedef unsigned char u8;\nu8 oprim[16]; int *gp;\nvoid other(int *q);\nvoid st(u8 i, int *p) { int a[3]; u8 k; for (k = 0; k < 3; k++) p[k] = i + k; if (oprim[i]) { st(oprim[i], a); for (k = 0; k < 3; k++) p[k] += a[k]; } }\nvoid n1(u8 i, int *p) { int a[3]; a[0] = i; other(a); if (oprim[i]) { n1(oprim[i], a); p[0] = a[0]; } }\nvoid n2(u8 i, int *p) { int a[3]; a[1] = i; if (oprim[i]) { n2(oprim[i], &a[1]); p[0] = a[1]; } }\nvoid n3(u8 i, int *p) { int a[3]; gp = a; if (oprim[i]) { n3(oprim[i], a); p[0] = a[0]; } }\nvoid n4(u8 i, int *p) { int a[3]; if (oprim[i]) { n4(oprim[i], p); n4(oprim[i], a); p[0] = a[0]; } }\n' > build/test/test_selfrec_arr.c
+if ./bin/cc45 -O2 -Ralloc -c build/test/test_selfrec_arr.c -o build/test/test_selfrec_arr.o45 > build/test/test_selfrec_arr.txt 2>&1 &&
+   grep '^_st:' build/test/test_selfrec_arr.txt | grep -q 'static allocation' &&
+   [ "$(grep -cE '^_n[1-4]: stack frame \(recursive\)' build/test/test_selfrec_arr.txt)" = 4 ]; then
+    echo "SUCCESS: arrays given to a self-call keep static allocation, escaping ones a frame (#1013)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: arrays given to a self-call (#1013): $(grep -E '^_(st|n[1-4]):' build/test/test_selfrec_arr.txt | tr '\n' ' ')"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation keeps its block as laid
 # out (its saves address it by offset): no slot sharing (#1013, #324)
 printf 'typedef unsigned char u8; typedef unsigned long u32;\nu8 nx[8];\nu32 ext(u32 a);\nu32 sh(u8 i) { u32 t1 = ext(i), t2, keep; t2 = ext(t1 * 3); keep = t2 + t1 + 1000; if (nx[i]) keep += sh(nx[i]); return keep; }\nu32 flat(u8 i) { u32 t1 = ext(i), t2, keep; t2 = ext(t1 * 3); keep = t2 + t1 + 1000; if (nx[i]) keep += ext(nx[i]); return keep; }\n' > build/test/test_selfrec_share.c

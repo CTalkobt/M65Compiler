@@ -12,8 +12,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the call and back after, the call given the buffer. Every buffer is saved around every self-call too (a pointer
   parameter of an outer call may point into one). Not with another pointer given to the self-call. Such a function's
   most used variables can be in its base-page block, as other SAC functions'. A function returning a float that calls
-  itself (`fdepth`) keeps static allocation too. `hpos` (astrocrash's shape): 1,300 bytes of code with a frame, 702.
-  Test: `test_selfrec_xemu.c` check 11 (depths 0-3, both conventions), `test_compiler.sh`.
+  itself (`fdepth`) keeps static allocation too, and so do local arrays and structs given to the self-call and
+  indexed after it (astrocrash's `sim_state`: `st(oprim[i], pp, vp)`, then `pp[k]`); an array also given to another
+  function, stored, or given as `&a[1]` keeps the frame. `hpos` (astrocrash's shape): 1,300 bytes of code with a frame, 702.
+  Test: `test_selfrec_xemu.c` checks 11 and 12 (depths 0-3, both conventions), `test_compiler.sh`.
 
 ### `<mega65.h>`: `MEGA65_RAM_C000`, `$C000`-`$CFFF` as the program's RAM (#1020)
 

@@ -19,10 +19,12 @@
  * out, its saves address it by offset); 11: hpos's shape (#1013 step 2):
  * the addresses of its own locals given to the self-call, which writes
  * through them (each local gets a buffer for the call, copied in and back),
- * at depths 0-3: a buffer given down as a pointer parameter.
+ * at depths 0-3: a buffer given down as a pointer parameter; 12:
+ * sim_state's shape: local arrays given to the self-call and indexed after
+ * it, and a struct given by address, at depths 0-3.
  * Each check writes its number at $C0C0 + i; $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B 0C AA
  */
 
 #include <math.h>
@@ -253,6 +255,39 @@ static void hpos_loop(u8 i, s32 *x, s32 *y) {
     *x = ax; *y = ay;
 }
 
+/* 12 */
+void st(u8 i, real *p, real *v) {
+    real pp[3], vp[3];
+    u8 k;
+    for (k = 0; k < 3; k++) { p[k] = oa[i] * (real)k; v[k] = oa[i] + (real)k; }
+    if (oprim[i]) {
+        st(oprim[i], pp, vp);
+        for (k = 0; k < 3; k++) { p[k] = pp[k] * (real)0.5 + p[k]; v[k] = vp[k] + v[k]; }
+    }
+}
+static void st_loop(u8 i, real *p, real *v) {
+    u8 chain[8], n = 0, k;
+    real ap[3], av[3];
+    while (oprim[i]) { chain[n++] = i; i = oprim[i]; }
+    for (k = 0; k < 3; k++) { ap[k] = oa[i] * (real)k; av[k] = oa[i] + (real)k; }
+    while (n) {
+        i = chain[--n];
+        for (k = 0; k < 3; k++) { ap[k] = ap[k] * (real)0.5 + oa[i] * (real)k; av[k] = av[k] + (oa[i] + (real)k); }
+    }
+    for (k = 0; k < 3; k++) { p[k] = ap[k]; v[k] = av[k]; }
+}
+struct acc { int n; long sum; };
+void sacc(u8 i, struct acc *a) {
+    struct acc t;
+    a->n = 1;
+    a->sum = i;
+    if (oprim[i]) {
+        sacc(oprim[i], &t);
+        a->n += t.n;
+        a->sum += t.sum * 2;
+    }
+}
+
 static void setup(void) {
     u8 i;
     for (i = 0; i < 16; i++) {
@@ -339,6 +374,22 @@ int main(void) {
     }
     if (ok) RESULT(10) = 0x0B;
 
-    RESULT(11) = 0xAA;
+    ok = 1;
+    for (i = 0; i < 12; i++) {
+        real p1[3], v1[3], p2[3], v2[3];
+        u8 k;
+        st(i, p1, v1);
+        st_loop(i, p2, v2);
+        for (k = 0; k < 3; k++) if (p1[k] != p2[k] || v1[k] != v2[k]) ok = 0;
+    }
+    {
+        struct acc a3, a7;
+        sacc(3, &a3);   /* 3 -> 2 -> 1: n 3, sum 3 + 2*(2 + 2*1) = 11 */
+        sacc(7, &a7);   /* 7 -> 6: n 2, sum 7 + 2*6 = 19 */
+        if (a3.n != 3 || a3.sum != 11 || a7.n != 2 || a7.sum != 19) ok = 0;
+    }
+    if (ok) RESULT(11) = 0x0C;
+
+    RESULT(12) = 0xAA;
     return 0;
 }

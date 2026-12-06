@@ -248,7 +248,10 @@ A function uses SAC unless one of these applies:
   function returns a float to (its address the call's first argument, read
   after it: `sqrt(x)`, `fabs(x)`, a `real g(real)`) does not count as an
   address taken. Nor does the address of a local the function only gives to
-  its self-call and reads and writes through (`f(p, &rx, &ry)`, step 2): the
+  its self-call and reads and writes through (`f(p, &rx, &ry)`, step 2), an
+  array or a struct too (`f(p, pp, vp)`, then `pp[k]`: the function's own
+  uses of such a local's address only load and store through it or an
+  element's pointer made from it): the
   call gets a second static buffer of each such local, `<f>__srt_<id>`, the
   local copied into it before the call and back after; every buffer is saved
   around every self-call as well, since a pointer parameter of an outer call

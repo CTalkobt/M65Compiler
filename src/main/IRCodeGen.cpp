@@ -2843,12 +2843,13 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                     continue;
                 // (a named variable's slot is a memory vreg: an array or a
                 // struct, wider than a scalar, is not taken)
-                bool agg = false;
+                // (step 2: unless it is a local the self-call gets a copy
+                // of, below)
+                std::set<uint32_t> aggs;
                 for (const auto& [v, n] : fn.vregSizes) {
                     auto t = fn.vregTypes.find(v);
-                    if (t == fn.vregTypes.end() || ir::typeSize(t->second) != n) agg = true;
+                    if (t == fn.vregTypes.end() || ir::typeSize(t->second) != n) aggs.insert(v);
                 }
-                if (agg) continue;
                 bool ok = true;
                 // (the address of a hidden buffer a call returns its float to
                 // (sretBufVregs), passed only as the first argument of a call
@@ -2881,16 +2882,60 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                     for (const auto& in : blk.insts)
                         if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && in.src1.isVreg())
                             addrOf[in.dest.vregId] = in.src1.vregId;
+                // (and pointers made from one, an element's: addr_elem, add,
+                // sub; used only to load and store through, an array of the
+                // function's own indexed: the address of the local itself,
+                // which is copied in and back around the self-call)
+                std::map<uint32_t, uint32_t> derivedFrom;   // a derived pointer -> the address it comes from
+                for (bool grew = true; grew;) {
+                    grew = false;
+                    for (const auto& blk : fn.blocks)
+                        for (const auto& in : blk.insts) {
+                            if (!(in.op == ir::Op::ADDR_ELEM || in.op == ir::Op::ADD || in.op == ir::Op::SUB) ||
+                                !in.dest.isVreg() || !in.src1.isVreg() || derivedFrom.count(in.dest.vregId) ||
+                                addrOf.count(in.dest.vregId))
+                                continue;
+                            uint32_t root = 0;
+                            if (addrOf.count(in.src1.vregId)) root = in.src1.vregId;
+                            else if (derivedFrom.count(in.src1.vregId)) root = derivedFrom[in.src1.vregId];
+                            else continue;
+                            derivedFrom[in.dest.vregId] = root;
+                            grew = true;
+                        }
+                }
                 std::map<uint32_t, bool> toSelf, badUse;
                 for (const auto& blk : fn.blocks)
                     for (const auto& in : blk.insts) {
                         bool self = (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
                                     in.src1.kind == ir::OperandKind::GLOBAL && in.src1.name == fn.name;
+                        auto rootOf = [&](const ir::Operand& o) -> int64_t {
+                            if (!o.isVreg()) return -1;
+                            if (addrOf.count(o.vregId)) return o.vregId;
+                            auto d = derivedFrom.find(o.vregId);
+                            return d == derivedFrom.end() ? -1 : (int64_t)d->second;
+                        };
+                        // (an address, or a pointer made from one, used as the
+                        // base of another: fine, that one is checked)
+                        bool derives = (in.op == ir::Op::ADDR_ELEM || in.op == ir::Op::ADD || in.op == ir::Op::SUB) &&
+                                       in.dest.isVreg() && derivedFrom.count(in.dest.vregId);
+                        if (derives) {
+                            if (rootOf(in.src2) >= 0) badUse[(uint32_t)rootOf(in.src2)] = true;
+                            for (const auto& a : in.args) if (rootOf(a) >= 0) badUse[(uint32_t)rootOf(a)] = true;
+                            continue;
+                        }
                         auto chk = [&](const ir::Operand& o, bool fine) {
-                            if (o.isVreg() && addrOf.count(o.vregId) && !fine) badUse[o.vregId] = true;
+                            int64_t r = rootOf(o);
+                            if (r < 0) return;
+                            // (a derived pointer: only loaded and stored through)
+                            if (!addrOf.count(o.vregId) && !(fine && (in.op == ir::Op::LOAD || in.op == ir::Op::STORE)))
+                                badUse[(uint32_t)r] = true;
+                            else if (!fine) badUse[(uint32_t)r] = true;
                         };
                         if (self) {
-                            for (const auto& a : in.args) if (a.isVreg() && addrOf.count(a.vregId)) toSelf[a.vregId] = true;
+                            for (const auto& a : in.args) {
+                                if (a.isVreg() && addrOf.count(a.vregId)) toSelf[a.vregId] = true;
+                                else if (rootOf(a) >= 0) badUse[(uint32_t)rootOf(a)] = true;
+                            }
                             chk(in.src2, false);
                             continue;
                         }
@@ -2900,14 +2945,21 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                         chk(in.src2, in.op == ir::Op::STORE && !(in.src1.isVreg() && in.src2.isVreg() &&
                                                                  in.src1.vregId == in.src2.vregId));
                         for (size_t k = 0; k < in.args.size(); k++)
-                            chk(in.args[k], sretCall && k == 0 && in.args[k].isVreg() &&
-                                            fn.sretBufVregs.count(addrOf[in.args[k].vregId]) && !toSelf.count(in.args[k].vregId));
+                            chk(in.args[k], sretCall && k == 0 && in.args[k].isVreg() && addrOf.count(in.args[k].vregId) &&
+                                            fn.sretBufVregs.count(addrOf.at(in.args[k].vregId)) &&
+                                            !toSelf.count(in.args[k].vregId));
                         for (const auto& ph : in.phiIncoming) chk(ph.first, false);
                         if (in.op == ir::Op::STORE && in.dest.isVreg()) chk(in.dest, false);
                     }
                 std::set<uint32_t> bufs;
                 for (const auto& [a, yes] : toSelf)
                     if (!badUse.count(a)) bufs.insert(addrOf[a]);
+                // (a local some address of which is not fine: no copy)
+                for (const auto& [a, l] : addrOf)
+                    if (badUse.count(a)) bufs.erase(l);
+                // (an array or a struct: only one the self-call gets a copy of)
+                for (uint32_t v : aggs)
+                    if (!bufs.count(v)) ok = false;
                 if (!bufs.empty())
                     for (const auto& blk : fn.blocks)
                         for (const auto& in : blk.insts)
@@ -2920,7 +2972,7 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
                 for (const auto& blk : fn.blocks)
                     for (const auto& in : blk.insts) {
                         if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && in.src1.isVreg() &&
-                            toSelf.count(in.dest.vregId) && !badUse.count(in.dest.vregId))
+                            bufs.count(in.src1.vregId) && !badUse.count(in.dest.vregId))
                             continue;
                         if (in.op == ir::Op::ADDR_LOCAL && in.dest.isVreg() && resultSlotAddrs.count(in.dest.vregId) &&
                             !otherUses.count(in.dest.vregId) && in.src1.isVreg() &&
