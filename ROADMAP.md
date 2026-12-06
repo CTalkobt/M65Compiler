@@ -1,12 +1,11 @@
 # M65 Compiler Suite Roadmap: v1.0 → v2.0
 
-> **Deprecated (2026-11-24).** This file is no longer maintained. The plan is the
-> GitHub issues and their milestones: [v1.5](https://github.com/CTalkobt/M65Compiler/milestone/5)
-> (the release in preparation), `v1.7.0`, `v2.0`, `v2.2` and `Future` (not assigned to a release)
-> — [all milestones](https://github.com/CTalkobt/M65Compiler/milestones). What each release
-> contains is CHANGELOG.md. Every item below that was still open has an issue, named where it is.
+> **Deprecated (2026-11-24).** This file is no longer maintained and is kept as it was then. The plan is the
+> GitHub issues and their milestones — [all milestones](https://github.com/CTalkobt/M65Compiler/milestones)
+> (`Future`: not assigned to a release). What each release contains is CHANGELOG.md. Every item below that was
+> still open has an issue, named where it is.
 
-**Current Status:** v1.5.1 released (2026-11-28), fixes to v1.5.0
+**Status when frozen:** v1.5.0 released; 1.5.1 was an internal version, never released (its changes are in v1.7.0)
 **Last Updated:** 2026-11-24
 **Maintainer:** Craig Taylor (CTalkobt)
 

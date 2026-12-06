@@ -71,7 +71,7 @@ parser.
 | IR type (`ir::Type`) | Printed | C types (`IRBuilder::mapType`) | Size |
 |----------|---------|-------------------------------|------|
 | `VOID` | `void` | `void` | 0 |
-| `I8`   | `i8`   | `char`, `unsigned char`, `_Bool`, near pointers (`T __near *`); also the result of comparisons | 1 |
+| `I8`   | `i8`   | `char`, `unsigned char`, `_Bool`, near pointers (`T __near *`), 1-byte structs and unions (#991); also the result of comparisons | 1 |
 | `I16`  | `i16`  | `int`, `short`, enums, 16-bit `__fixed` and everything not listed elsewhere | 2 |
 | `I32`  | `i32`  | `long`, far pointers (`T __far *`), 32-bit `__fixed`, 4-byte structs/unions, `__int(17..32)` | 4 |
 | `PTR`  | `ptr`  | any (ordinary, 16-bit) pointer | 2 |

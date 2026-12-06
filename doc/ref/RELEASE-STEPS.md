@@ -64,7 +64,7 @@ installed-toolchain test `test_install.sh`, …) and, at the same time, the exam
 programs (`test_stdlib_new.sh`, `test_examples.sh`, the tutorials' screens) are skipped without `xemu-xmega65` on the `PATH`, so run
 the release's tests on a machine that has it.
 
-**Gate: all tests pass**: `make test`; `make test-xemu` (1332 tests; its last line `Xemu Test Results: N
+**Gate: all tests pass**: `make test`; `make test-xemu` (1367 tests; its last line `Xemu Test Results: N
 passed, 0 failed`); the GCC torture tests (551 with each convention, none failing:
 `src/test/known_failures/gte.txt` is empty); the interop script (13 checks).
 

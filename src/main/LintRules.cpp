@@ -196,9 +196,11 @@ void registerRules(lint::Engine& e) {
     e.add({"mega65-recursion-frame", L::Info, "all",
            "A function on a call cycle: it gets a stack frame instead of static allocation",
            "cc45 keeps the parameters and locals of a function that cannot be active twice in static\n"
-           "storage, which is smaller and faster than a stack frame. A function that calls itself, directly\n"
-           "or through others of the file, cannot. #pragma cc45 recurse before it says the recursion is\n"
-           "meant (and silences this)."});
+           "storage, which is smaller and faster than a stack frame. A function on a call cycle with other\n"
+           "functions of the file cannot. One that only calls itself keeps static allocation (#1013) unless\n"
+           "it takes an address of its own variables other than for its self-call, calls through a pointer,\n"
+           "has inline asm, nested functions, a volatile or aligned variable, or is variadic or __regparm.\n"
+           "#pragma cc45 recurse before it says the recursion is meant (and silences this)."});
     e.add({"mega65-sac-interrupt", L::Warning, "cc45",
            "A static-allocation function reachable from an __interrupt handler of the same file",
            "A function with static allocation has one copy of its parameters and locals. Called from an\n"

@@ -232,9 +232,11 @@ macro `__CC45_STATIC_ALLOC__` is 1 when SAC is on.
 A function uses SAC unless one of these applies:
 
 - it calls itself directly and either takes the address of one of its own
-  parameters or locals (an array, `&x`, its own float result kept through
-  its address: `real f(...)` calling itself), calls through a pointer, has inline asm or nested
-  functions, or is also on a cycle with other functions. It falls back to a
+  parameters or locals for anything but its self-call (an array also given
+  to another function, `&x` stored or passed elsewhere, `&a[1]` given to the
+  self-call), calls through a pointer, has inline asm or nested functions,
+  is variadic or `__regparm`, has a `volatile` or `_Alignas` variable, or is
+  also on a cycle with other functions. It falls back to a
   stack frame with a warning `recursive function uses a stack frame instead
   of static allocation`. Put `#pragma cc45 recurse` before the function to
   choose the stack frame silently.

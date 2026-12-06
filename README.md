@@ -1,4 +1,4 @@
-# Mega65 C Compiler Suite v1.7.0
+# Mega65 C Compiler Suite v1.8.0
 
 Source, issues and releases: <https://github.com/CTalkobt/M65Compiler>
 
@@ -39,7 +39,7 @@ The compilation process follows a multi-pass pipeline (`cc45 file.c -o file.prg`
   `[bp],z`, the movable base page, the 16-bit stack, DMA for copies and fills; not 6502 code with a 45GS02
   label on it.
 - **Fast calls by default**: arguments in the base page (the ZP convention), and static storage instead of a
-  stack frame for every function that is not recursive (SAC), with ln45 overlaying the storage of functions
+  stack frame for every function not on a call cycle, and for most that only call themselves (SAC), with ln45 overlaying the storage of functions
   never active at once; the stack convention for the rest, and ln45 bridging calls between the two
   ([calling conventions](doc/architecture/calling-conventions.md)).
 - **A program that leaves the machine alone**: it runs in a base page of its own, so the ROM's page 0 is
@@ -135,7 +135,7 @@ wherever the flag is among the arguments. The reference pages are in [doc/bin/](
 
 ## Download
 
-Each release from the next one on has prebuilt archives on its
+Each release from v1.7.0 on has prebuilt archives on its
 [release page](https://github.com/CTalkobt/M65Compiler/releases) (with a `SHA256SUMS` file):
 
 | Archive | For |
@@ -331,8 +331,9 @@ with zlib, `git submodule update --init examples` in a clone made without (and `
 that moves its pin, as for zlib). The compiler does not need it: without it `make test` skips the examples (and
 says so). Its Makefiles use this tree's `bin/` and `lib/`, or, in a clone of that repository alone, an installed
 toolchain on `PATH`. A change to an example is made in that repository, then the pin here moved to it
-(`git -C examples pull`, then commit `examples`). The examples carry this tree's version: each release `vX.Y.Z`
-is a tag `vX.Y.Z` there too, the examples built and tested with it (build that tag with an installed release).
+(`git -C examples pull origin main`, or `git -C examples checkout <commit>`, then commit `examples`). The examples
+carry this tree's version: each release `vX.Y.Z` is a tag `vX.Y.Z` there too, the examples built and tested with it
+(build that tag with an installed release).
 
 ## Installation
 
@@ -370,7 +371,7 @@ with others, set `CC45_INCLUDE` and `CC45_LIB`.
 
 ## Documentation
 New to the suite? Start with a tutorial: [C with cc45](doc/guide/getting-started-c.md),
-[BASIC with basic45](doc/guide/getting-started-basic45.md) or [the other tools](doc/guide/getting-started-tools.md).
+[BASIC with basic45](doc/guide/getting-started-basic45.md) or [the other tools](doc/guide/getting-started-tools.md); networking: [doc/guide/networking.md](doc/guide/networking.md).
 When something goes wrong: [troubleshooting](doc/guide/troubleshooting.md). The terms the pages use:
 [glossary](doc/guide/glossary.md). Editors (the language server, the VS Code extension and its debugger):
 [doc/guide/ide.md](doc/guide/ide.md). The C library, header by header: [doc/architecture/stdlib.md](doc/architecture/stdlib.md)
