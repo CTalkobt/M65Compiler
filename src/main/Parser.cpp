@@ -175,6 +175,132 @@ const Token& Parser::expect(TokenType type, const std::string& message) {
     throw std::runtime_error(formatDiagnostic(peek().sourceFile, peek().line, peek().column, Severity::Error, msg));
 }
 
+// Namespaces (#813). The functions and variables declared in
+// 'namespace a { namespace b { ... } }' (or 'namespace a::b') are a__b__name:
+// a declaration's names are renamed in its tokens before it is parsed, and
+// a name in an expression (parsePrimary) is looked up in the namespace it is
+// in, then the enclosing ones, then the file's; 'a::b::x' from there too,
+// '::x' the file's. Types and enum constants declared in one stay the file's.
+std::string Parser::nsJoin(size_t n, const std::string& sep) const {
+    std::string r;
+    for (size_t i = 0; i < n && i < nsPath_.size(); i++) r += (i ? sep : "") + nsPath_[i];
+    return r;
+}
+
+bool Parser::isLocalName(const std::string& name) const {
+    for (const auto& sc : localScopes_)
+        if (sc.names.count(name)) return true;
+    return false;
+}
+
+// a__b__x for the member x of a::b ("a::b::x"), "" when there is none,
+// looked up from the namespace the parser is in outwards
+std::string Parser::nsLookup(const std::string& qual) const {
+    for (size_t k = nsPath_.size() + 1; k-- > 0;) {
+        std::string base = nsJoin(k, "::");
+        auto it = nsMembers_.find(base.empty() ? qual : base + "::" + qual);
+        if (it != nsMembers_.end()) return it->second;
+    }
+    return "";
+}
+
+bool Parser::isNamespace(const std::string& qual) const {
+    for (size_t k = nsPath_.size() + 1; k-- > 0;) {
+        std::string base = nsJoin(k, "::");
+        if (nsKnown_.count(base.empty() ? qual : base + "::" + qual)) return true;
+    }
+    return false;
+}
+
+// A file-scope declaration from pos (to its ';' or a function's body):
+// a::b::f written out of its namespace becomes the one token a__b__f; in a
+// namespace, its declarators' names are renamed and become members
+void Parser::nsDeclaration() {
+    if (nsKnown_.empty()) return;
+    auto close = [&](size_t i) {   // the index after the group opened at i
+        int d = 0;
+        for (size_t k = i; k < tokens.size(); k++) {
+            TokenType t = tokens[k].type;
+            if (t == TokenType::END_OF_FILE) return k;
+            if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE || t == TokenType::OPEN_BRACE) d++;
+            else if ((t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE || t == TokenType::CLOSE_BRACE) && --d == 0)
+                return k + 1;
+        }
+        return tokens.size();
+    };
+    // a::b::f (a definition of a member out of its namespace): one token
+    for (size_t i = pos; i + 2 < tokens.size(); i++) {
+        TokenType t = tokens[i].type;
+        if (t == TokenType::SEMICOLON || t == TokenType::OPEN_BRACE || t == TokenType::EQUALS || t == TokenType::END_OF_FILE) break;
+        if (t != TokenType::IDENTIFIER || tokens[i + 1].type != TokenType::SCOPE_RESOLUTION || !isNamespace(tokens[i].value))
+            continue;
+        std::string qual = tokens[i].value;
+        size_t j = i + 1;
+        while (j + 1 < tokens.size() && tokens[j].type == TokenType::SCOPE_RESOLUTION && tokens[j + 1].type == TokenType::IDENTIFIER) {
+            qual += "::" + tokens[j + 1].value;
+            j += 2;
+        }
+        std::string m = nsLookup(qual);
+        if (m.empty())
+            throw std::runtime_error(formatDiagnostic(tokens[i].sourceFile, tokens[i].line, tokens[i].column, Severity::Error,
+                "'" + qual + "' is not declared in its namespace (declare it there first)"));
+        tokens[i].value = m;
+        tokens.erase(tokens.begin() + i + 1, tokens.begin() + j);
+    }
+    if (nsPath_.empty()) return;
+    if (tokens[pos].type == TokenType::TYPEDEF ||                                   // (types stay the file's)
+        (tokens[pos].type == TokenType::IDENTIFIER && tokens[pos].value == "using")) return;
+    static const std::set<std::string> notNames = {"__attribute__", "__attribute", "__declspec", "asm", "__asm__", "__asm"};
+    std::string prefix = nsJoin(nsPath_.size(), "__") + "__";
+    std::string key = nsJoin(nsPath_.size(), "::") + "::";
+    auto declare = [&](Token& t) {
+        if (t.value.rfind(prefix, 0) == 0 && nsMembers_.count(key + t.value.substr(prefix.size()))) return;   // (renamed)
+        nsMembers_[key + t.value] = prefix + t.value;
+        t.value = prefix + t.value;
+    };
+    for (size_t i = pos; i < tokens.size();) {
+        TokenType t = tokens[i].type;
+        if (t == TokenType::END_OF_FILE || t == TokenType::SEMICOLON) break;
+        if (t == TokenType::OPEN_BRACE) {
+            if (i > pos && tokens[i - 1].type == TokenType::CLOSE_PAREN) break;   // a function's body
+            i = close(i);                                                      // a struct's members
+            continue;
+        }
+        if (t == TokenType::EQUALS) {   // an initializer: to the next declarator
+            size_t k = i + 1;
+            while (k < tokens.size() && tokens[k].type != TokenType::COMMA && tokens[k].type != TokenType::SEMICOLON &&
+                   tokens[k].type != TokenType::END_OF_FILE) {
+                TokenType u = tokens[k].type;
+                k = (u == TokenType::OPEN_PAREN || u == TokenType::OPEN_SQUARE || u == TokenType::OPEN_BRACE) ? close(k) : k + 1;
+            }
+            i = k;
+            continue;
+        }
+        if (t == TokenType::OPEN_PAREN) {
+            // (*name)(...): a function pointer's declarator
+            size_t k = i + 1;
+            if (k < tokens.size() && tokens[k].type == TokenType::STAR) {
+                while (k < tokens.size() && (tokens[k].type == TokenType::STAR || tokens[k].type == TokenType::CONST ||
+                                             tokens[k].type == TokenType::VOLATILE)) k++;
+                if (k < tokens.size() && tokens[k].type == TokenType::IDENTIFIER) declare(tokens[k]);
+            }
+            i = close(i);
+            continue;
+        }
+        if (t == TokenType::OPEN_SQUARE) { i = close(i); continue; }
+        if (t == TokenType::IDENTIFIER && i + 1 < tokens.size() && !notNames.count(tokens[i].value) &&
+            !(typedefs.count(tokens[i].value) && tokens[i + 1].type == TokenType::OPEN_PAREN)) {   // (u8 (*f)(void))
+            TokenType prev = i > pos ? tokens[i - 1].type : TokenType::SEMICOLON;
+            TokenType next = tokens[i + 1].type;
+            bool tag = prev == TokenType::STRUCT || prev == TokenType::UNION || prev == TokenType::ENUM;
+            if (!tag && (next == TokenType::OPEN_PAREN || next == TokenType::OPEN_SQUARE || next == TokenType::EQUALS ||
+                         next == TokenType::COMMA || next == TokenType::SEMICOLON))
+                declare(tokens[i]);
+        }
+        i++;
+    }
+}
+
 std::unique_ptr<TranslationUnit> Parser::parse() {
     auto unit = setPos(std::make_unique<TranslationUnit>(), tokens[0]);
     while (peek().type != TokenType::END_OF_FILE) {
@@ -186,7 +312,37 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
         while (match(TokenType::EXTENSION) || tryParseAttribute()) {}
         // Skip stray semicolons at top level (e.g., }; after function)
         if (match(TokenType::SEMICOLON)) continue;
+        // namespace a { / namespace a::b { ... } (#813)
+        if (peek().type == TokenType::IDENTIFIER && peek().value == "namespace" && pos + 1 < tokens.size() &&
+            (tokens[pos + 1].type == TokenType::IDENTIFIER || tokens[pos + 1].type == TokenType::OPEN_BRACE)) {
+            const Token& kw = advance();
+            if (peek().type == TokenType::OPEN_BRACE)
+                throw std::runtime_error(formatDiagnostic(kw.sourceFile, kw.line, kw.column, Severity::Error,
+                    "a namespace without a name is not supported (use static)"));
+            int n = 0;
+            do {
+                nsPath_.push_back(expect(TokenType::IDENTIFIER, "Expected a namespace name").value);
+                nsKnown_.insert(nsJoin(nsPath_.size(), "::"));
+                n++;
+            } while (match(TokenType::SCOPE_RESOLUTION));
+            if (peek().type == TokenType::EQUALS)
+                throw std::runtime_error(formatDiagnostic(kw.sourceFile, kw.line, kw.column, Severity::Error,
+                    "a namespace alias is not supported"));
+            expect(TokenType::OPEN_BRACE, "Expected '{' after the namespace's name");
+            nsOpen_.push_back(n);
+            continue;
+        }
+        if (!nsOpen_.empty() && match(TokenType::CLOSE_BRACE)) {
+            for (int k = 0; k < nsOpen_.back(); k++) nsPath_.pop_back();
+            nsOpen_.pop_back();
+            continue;
+        }
+        if (peek().type == TokenType::IDENTIFIER && peek().value == "using" && pos + 1 < tokens.size() &&
+            tokens[pos + 1].type == TokenType::IDENTIFIER && tokens[pos + 1].value == "namespace")
+            throw std::runtime_error(formatDiagnostic(peek().sourceFile, peek().line, peek().column, Severity::Error,
+                "'using namespace' is not supported: name the members as ns::name"));
         if (!ctorParams_.empty()) tryCtorDeclaration(true);   // (an error: #814)
+        nsDeclaration();
         rewriteUsingAlias();
         rewriteAuto();
         if (match(TokenType::TYPEDEF)) {
@@ -877,6 +1033,9 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
         unit->topLevelDecls.insert(unit->topLevelDecls.begin(), std::make_move_iterator(decls.begin()),
                                    std::make_move_iterator(decls.end()));
     }
+    if (!nsOpen_.empty())
+        throw std::runtime_error(formatDiagnostic(peek().sourceFile, peek().line, peek().column, Severity::Error,
+            "expected '}' at the end of namespace '" + nsJoin(nsPath_.size(), "::") + "'"));
     return unit;
 }
 
@@ -4792,9 +4951,35 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
         t.push_back(synthToken(at, TokenType::CLOSE_BRACE, "}"));
         t.push_back(synthToken(at, TokenType::CLOSE_PAREN, ")"));
         parseFrom(t, at, [&]() { expr = parseUnary(); });
-    } else if (peek().type == TokenType::IDENTIFIER) {
+    } else if (peek().type == TokenType::IDENTIFIER ||
+               (peek().type == TokenType::SCOPE_RESOLUTION && pos + 1 < tokens.size() &&
+                tokens[pos + 1].type == TokenType::IDENTIFIER)) {
+        // ::x: the file's x, not a namespace's (#813)
+        bool fileScopeName = match(TokenType::SCOPE_RESOLUTION);
         const Token& nameToken = advance();
         std::string name = nameToken.value;
+        if (fileScopeName && isLocalName(name))   // (the IRBuilder looks names up locals first)
+            throw std::runtime_error(formatDiagnostic(nameToken.sourceFile, nameToken.line, nameToken.column, Severity::Error,
+                "'::" + name + "' cannot name the file's '" + name + "' where a local '" + name + "' hides it (rename the local)"));
+        // a namespace's member (#813): a::b::x, or x in a namespace
+        if (!nsKnown_.empty() && !fileScopeName) {
+            if (peek().type == TokenType::SCOPE_RESOLUTION && isNamespace(name)) {
+                std::string qual = name;
+                while (peek().type == TokenType::SCOPE_RESOLUTION && pos + 1 < tokens.size() &&
+                       tokens[pos + 1].type == TokenType::IDENTIFIER && isNamespace(qual)) {
+                    advance();
+                    qual += "::" + advance().value;
+                }
+                std::string m = nsLookup(qual);
+                if (m.empty())
+                    throw std::runtime_error(formatDiagnostic(nameToken.sourceFile, nameToken.line, nameToken.column,
+                        Severity::Error, "'" + qual + "' is not declared"));
+                name = m;
+            } else if (!nsPath_.empty() && !isLocalName(name)) {
+                std::string m = nsLookup(name);
+                if (!m.empty()) name = m;
+            }
+        }
 
         // Resolve nested function name
         std::string actualName = name;
