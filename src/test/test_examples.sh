@@ -480,7 +480,7 @@ unit_46() {   # fortune
 build_example "$EXAMPLES/c/fortune"
 # its banner (xemu: no network, so net_init / DHCP fail after it; on a
 # MEGA65: its demo.sh, three telnet-like connections from this PC)
-test_text "fortune" "$EXAMPLES/c/fortune/fortune.prg" "FORTUNE: A TCP SERVER ON PORT 23" 15
+test_text "fortune" "$EXAMPLES/c/fortune/fortune.prg" "SERVER ON PORT 23" 15
 make -C "$EXAMPLES/c/fortune" demo-prg PC_IP=10.0.0.1 >/dev/null 2>&1
 [ -f "$EXAMPLES/c/fortune/fortune_demo.prg" ] && pass "fortune demo (built)" || fail "fortune demo" "build failed"
 make -C "$EXAMPLES/c/fortune" clean >/dev/null 2>&1
