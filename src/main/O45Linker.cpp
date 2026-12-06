@@ -1087,7 +1087,12 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
         }
         std::vector<bool> eligible(resident.size(), false);
         uint32_t eligibleBytes = 0;
-        if (winLo && need > winLo) {
+        bool wantUnder = winLo && need > winLo;
+        if (wantUnder && underMode_ == UNDER_NEVER) {
+            underWanted_ = true;
+            wantUnder = false;
+        }
+        if (wantUnder) {
             // Reachability by unit: an object's text sections (functions,
             // with -ffunction-sections and in assembly procs) or, outside
             // them, the rest of a chunk; a chunk may go under the window
@@ -2121,6 +2126,36 @@ bool O45Linker::applyRelocations(std::string& errorMsg) {
 // --- Main link entry point ---
 
 std::vector<uint8_t> O45Linker::link(std::string& errorMsg, bool isPrg) {
+    // (#944) the program as it is first; code under the
+    // window only when that does not fit and the estimate wanted it (the
+    // estimate is an upper bound: BSS shrinks once the SAC storage of
+    // functions never active together is overlaid, and not every overlay
+    // function gets a stub)
+    // (mapped overlays are known only once the libraries are resolved:
+    // __far code turns them on)
+    if (underMode_ != UNDER_AUTO) return linkOnce(errorMsg, isPrg);
+    O45Linker under = *this;
+    std::ostream* warn = warnStream_;
+    std::ostringstream held;
+    if (warn) warnStream_ = &held;   // (null: no warnings)
+    underMode_ = UNDER_NEVER;
+    auto out = linkOnce(errorMsg, isPrg);
+    warnStream_ = warn;
+    if (!out.empty() || !underWanted_) {
+        if (warn) *warn << held.str();
+        return out;
+    }
+    std::string plainErr = errorMsg;
+    *this = std::move(under);
+    underMode_ = UNDER_ALLOWED;
+    out = linkOnce(errorMsg, isPrg);
+    if (out.empty())
+        errorMsg = plainErr + "; and with the code that never runs while an overlay is mapped under the window "
+                   "(the data and BSS then above it): " + errorMsg;
+    return out;
+}
+
+std::vector<uint8_t> O45Linker::linkOnce(std::string& errorMsg, bool isPrg) {
     if (objects_.empty()) {
         errorMsg = "no input objects";
         return {};

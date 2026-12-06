@@ -37,6 +37,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `__ovl_munmap`), so a far call made from code under the window returns into it. Other programs leave the
   overlay mapped, as before.
 - Test `src/test-resources/under/` (`test_xemu.sh`, both conventions).
+- Fixed: a program that fits below the window got this layout anyway, its data and BSS above `$8000` (onto a
+  `#pragma section` there: *"section HI ($8000-$BE15) overlaps the program"*), because ln45's estimate of the
+  program's end counted a stub for every overlay function and BSS before the SAC overlay. ln45 now links the program
+  as usual first and lays it out around the window only when that does not fit. Test `under/fits.c`.
 
 ### cc45: subscript of a value neither array nor pointer is an error (#1033)
 

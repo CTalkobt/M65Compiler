@@ -553,6 +553,14 @@ private:
 
     // Warning stream (nullptr to suppress)
     std::ostream* warnStream_ = &std::cerr;
+    // Code under the mapped overlays' window (#944): link() lays the program
+    // out as it is first (UNDER_NEVER); only when that fails and the window
+    // estimate wanted it (underWanted_) is it linked again, from a copy taken
+    // before, with code under the window (UNDER_ALLOWED)
+    enum UnderMode { UNDER_AUTO, UNDER_NEVER, UNDER_ALLOWED };
+    UnderMode underMode_ = UNDER_AUTO;
+    bool underWanted_ = false;
+    std::vector<uint8_t> linkOnce(std::string& errorMsg, bool isPrg);
     std::set<std::string> zarUnsizedWarned_;
     std::set<std::string> unusedWarned_;       // 'unused global symbol' reported once each (#732)   // <f>__zar without cc45.zarsize.<f> warned about (#716)
     bool warnOverride_ = true;
