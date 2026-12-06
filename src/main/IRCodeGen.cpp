@@ -836,6 +836,42 @@ void IRCodeGen::planF32Aliases(const ir::Function& fn) {
                 }
                 continue;
             }
+            // a float read through a far pointer (a __bank array's element)
+            // straight into __float_a / __float_b (the next float operation's
+            // operand) or the variable the next instruction stores it to; the
+            // integer code between (the next element's address) writes neither
+            // (#1010)
+            if (in.op == ir::Op::FAR_LOAD && in.resultType == ir::Type::F32 && uses[v] == 1) {
+                if (k + 1 < is.size()) {
+                    const ir::Inst& st = is[k + 1];
+                    if (st.op == ir::Op::STORE && st.resultType == ir::Type::F32 && st.src1.isVreg() &&
+                        st.src1.vregId == v && st.src2.kind == ir::OperandKind::GLOBAL && st.args.empty()) {
+                        f32Alias_[v] = st.src2.name;
+                        f32Skip_.insert(&st);
+                        continue;
+                    }
+                }
+                for (size_t j = k + 1; j < is.size(); j++) {
+                    const ir::Inst& u = is[j];
+                    bool s1 = u.src1.isVreg() && u.src1.vregId == v, s2 = u.src2.isVreg() && u.src2.vregId == v;
+                    if (s1 || s2) {
+                        bool two = u.op == ir::Op::FADD || u.op == ir::Op::FSUB || u.op == ir::Op::FMUL ||
+                                   u.op == ir::Op::FDIV || u.op == ir::Op::FCMP;
+                        if (two && s1 != s2) f32Alias_[v] = s1 ? "__float_a" : "__float_b";
+                        else if ((u.op == ir::Op::FNEG || u.op == ir::Op::FTOI) && s1) f32Alias_[v] = "__float_a";
+                        break;
+                    }
+                    // (between: loads, far loads, constants, and integer
+                    // arithmetic; nothing that calls, stores or works on floats)
+                    bool intOp = u.resultType != ir::Type::F32 && u.args.empty() &&
+                        (u.op == ir::Op::ADD || u.op == ir::Op::SUB || u.op == ir::Op::MUL || u.op == ir::Op::SHL || u.op == ir::Op::LSL || u.op == ir::Op::LSR || u.op == ir::Op::ASR ||
+                         u.op == ir::Op::SHR || u.op == ir::Op::AND || u.op == ir::Op::OR || u.op == ir::Op::XOR ||
+                         u.op == ir::Op::ZEXT || u.op == ir::Op::SEXT || u.op == ir::Op::TRUNC || u.op == ir::Op::COPY);
+                    if (u.op != ir::Op::LOAD && u.op != ir::Op::FAR_LOAD && u.op != ir::Op::FCONST &&
+                        u.op != ir::Op::CONST && u.op != ir::Op::ADDR_GLOBAL && u.op != ir::Op::NOP && !intOp) break;
+                }
+                continue;
+            }
             if ((in.op == ir::Op::FADD || in.op == ir::Op::FSUB || in.op == ir::Op::FMUL || in.op == ir::Op::FDIV ||
                  in.op == ir::Op::FNEG || (in.op == ir::Op::ITOF && in.resultType == ir::Type::F32)) &&
                 uses[v] > 1 && k + 1 < is.size()) {
@@ -9703,6 +9739,27 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 const ir::Operand& fv = inst.op == ir::Op::FAR_LOAD ? inst.dest : inst.src1;
                 if (!fv.isVreg()) throw std::runtime_error("IRCodeGen: far float access of a non-vreg value");
                 farAddPending_ = nullptr;
+                // its place an address (__float_a / __float_b, a base-page
+                // one, a static one): a loop, 12-13 bytes, not the 35 of five
+                // ldz / lda / sta (#1010)
+                std::string base;
+                if (off + 4 <= 255 && f32AbsBase(fv.vregId, base)) {
+                    bool bpb = base[0] == '$';
+                    std::string lbl = "@__ffar_" + std::to_string(labelCounter_++);
+                    emit("ldx #4");
+                    emit("ldz #" + std::to_string(off + 4));
+                    emit(lbl + ":");
+                    if (bpb) emit(".bpindex 5", "(the base-page bytes the copy reaches: ln45's cc45.bptop)");
+                    if (inst.op == ir::Op::FAR_LOAD) { emit("lda [" + bp + "],z"); emit("sta " + base + ",x"); }
+                    else { emit("lda " + base + ",x"); emit("sta [" + bp + "],z"); }
+                    if (bpb) emit(".bpindex 0");
+                    emit("dez");
+                    emit("dex");
+                    emit("bpl " + lbl);
+                    ms_.invalidateAll();
+                    storeCache_.vreg = UINT32_MAX;
+                    break;
+                }
                 for (int k = 0; k < 5; k++) {
                     if (inst.op == ir::Op::FAR_LOAD) {
                         emit(z(k)); emit("lda [" + bp + "],z");
