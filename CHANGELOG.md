@@ -52,6 +52,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - An assembly function declared to return `_Bool` must return 0 or 1.
 - Test `test_andor_bool_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
 
+### cc45: range-based `for` over arrays (#809)
+
+- `for (T v : a)` runs over the elements of an array whose size is known (a global, local, member or row): `v` each
+  element by value, or, with `T` a pointer to the element's type, a pointer to each one (`for (u8 *p : buf) *p = 0;`).
+  It is an index loop over `sizeof a / sizeof a[0]` elements (a byte index up to 255), as large as that loop written
+  out. A pointer or an array parameter is an error.
+- `sizeof (x)[0]` (and `sizeof (p)->m`) is `sizeof ((x)[0])` as in C; it was a syntax error.
+- Test `test_range_for_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:
