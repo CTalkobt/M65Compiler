@@ -1546,11 +1546,11 @@ fi
 
 # Float constant expressions folded (#1002): (real)(1.0 / 4096.0) and
 # (real)(1.0 / 16) one constant, as (real)0.0625 is: no __float_div, no
-# __float_utof, one __float_mul each
+# __float_utof, one multiply each (__f32scale: powers of two, #1011)
 printf 'typedef float real;\nreal r, s;\nvoid g(void) { r = s * (real)(1.0 / 4096.0); }\nvoid h(void) { r = s * (real)(1.0 / 16); }\nvoid k(void) { r = s * (real)0.0625; }\nint n(void) { return (int)(7.5 * 2); }\n' > build/test/test_float_fold.c
 if ./bin/cc45 -O2 -S build/test/test_float_fold.c -o build/test/test_float_fold.s45 2>/dev/null &&
    ! grep -qE 'jsr __float_(div|utof|ftol|ftoi)' build/test/test_float_fold.s45 &&
-   [ "$(grep -c 'jsr __float_mul' build/test/test_float_fold.s45)" = 3 ]; then
+   [ "$(grep -cE 'jsr __(float_mul|f32scale)' build/test/test_float_fold.s45)" = 3 ]; then
     echo "SUCCESS: float constant expressions folded (#1002)"
     passed=$((passed + 1))
 else
@@ -1592,6 +1592,19 @@ if ./bin/ca45 -c build/test/test_stqldq.s45 -o build/test/test_stqldq.o45 >/dev/
     passed=$((passed + 1))
 else
     echo "FAIL: ca45 stq X / ldq X reload (#1012)"
+    failed=$((failed + 1))
+fi
+
+# A float times / divided by a constant power of two: its exponent adjusted
+# (__f32scale, #1011), no __float_div / __float_mul
+printf '#pragma cc45 signed_default\ntypedef float real;\nreal pow2_div(long x) { return (real)x / (real)8388608.0; }\nreal pow2_mul(long x) { return (real)x * (real)(1.0 / 8388608.0); }\nreal pow2_lmul(real x) { return (real)65536.0 * x; }\n' > build/test/test_f32scale.c
+if ./bin/cc45 -O2 -S build/test/test_f32scale.c -o build/test/test_f32scale.s45 2>/dev/null &&
+   ! grep -qE 'jsr __float_(div|mul)' build/test/test_f32scale.s45 &&
+   [ "$(grep -c 'jsr __f32scale' build/test/test_f32scale.s45)" = 3 ]; then
+    echo "SUCCESS: float * / by a power of two as __f32scale (#1011)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: float * / by a power of two (#1011)"
     failed=$((failed + 1))
 fi
 

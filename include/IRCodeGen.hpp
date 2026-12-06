@@ -650,6 +650,9 @@ private:
     // operation's result stored once right after it: the vreg is that symbol;
     // the instructions in f32Skip_ emit nothing
     std::map<uint32_t, std::string> f32Alias_;
+    // a vreg whose only definition is a float constant 2^k (|k| <= 127): k;
+    // x * 2^k and x / 2^k adjust x's exponent (__f32scale, #1011)
+    std::map<uint32_t, int> f32Pow2_;
     std::set<const ir::Inst*> f32Skip_;
     // an FCMP whose result only the next comparison with a constant reads,
     // turned into a boolean (0/1): the routine (__float_eq ... __float_ge)
