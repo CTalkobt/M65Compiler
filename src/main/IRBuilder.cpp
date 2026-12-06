@@ -9857,6 +9857,48 @@ void IRBuilder::visit(ArrayAccess& node) {
         // (known to be a void *: a variable's, or a cast's, also one of a
         // constant folded into a literal)
         Expression* be = aPtr || !iPtr ? node.arrayExpr.get() : node.indexExpr.get();
+        // x[i] with neither operand an array or a pointer (a local int
+        // hiding a global array, #1033): an error, as C11 6.5.2.1 has it.
+        // Said only of what is surely neither: a variable declared a plain
+        // integer or float, or an integer literal
+        auto scalarVar = [&](Expression* e) {
+            auto* ref = dynamic_cast<VariableReference*>(e);
+            if (!ref || uplevelNames_.count(ref->name)) return false;
+            const std::string& n = ref->name;
+            bool local = locals_.count(n) > 0;
+            if (local ? (localArrayDims_.count(n) || paramArrayDims_.count(n) || localPointedToType_.count(n))
+                      : (globalArrayDims_.count(n) || globalPointedToType_.count(n)))
+                return false;
+            const auto& types = local ? localTypes_ : globalTypes_;
+            const auto& levels = local ? localPtrLevel_ : globalPtrLevel_;
+            const auto& names = local ? localTypeNames_ : globalTypeNames_;
+            auto t = types.find(n);
+            auto l = levels.find(n);
+            auto tn = names.find(n);
+            if (t == types.end() || l == levels.end() || l->second != 0 || tn == names.end()) return false;
+            if (tn->second.rfind("__farp", 0) == 0 || tn->second.rfind("__nearp", 0) == 0) return false;
+            if (structs_.count(getAggregateName(tn->second))) return false;   // (a struct: a vector, operator[])
+            return t->second == ir::Type::I8 || t->second == ir::Type::I16 || t->second == ir::Type::I32 ||
+                   t->second == ir::Type::F32;
+        };
+        auto notPtr = [&](Expression* e) {
+            if (auto* lit = dynamic_cast<IntegerLiteral*>(e)) return lit->castPointerLevel == 0;
+            return scalarVar(e);
+        };
+        if (!aPtr && !iPtr && ((scalarVar(node.arrayExpr.get()) && notPtr(node.indexExpr.get())) ||
+                               (scalarVar(node.indexExpr.get()) && notPtr(node.arrayExpr.get())) ||
+                               (scalarVar(node.arrayExpr.get()) && ii.type != ir::Type::PTR && ii.ptrDepth == 0 &&
+                                !dynamic_cast<VariableReference*>(node.indexExpr.get())))) {
+            auto* ref = dynamic_cast<VariableReference*>(node.arrayExpr.get());
+            if (!ref || !scalarVar(ref)) ref = dynamic_cast<VariableReference*>(node.indexExpr.get());
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                std::string("subscripted value is neither array nor pointer") +
+                (ref && locals_.count(ref->name) && globalArrayDims_.count(ref->name)
+                     ? " (the local '" + ref->name + "' hides the global array '" + ref->name + "')"
+                     : std::string())));
+            lastValue_ = ir::Operand::imm(0, ir::Type::I16);
+            return;
+        }
         bool known = bi.ptrDepth == 1 || dynamic_cast<CastExpression*>(be) || dynamic_cast<IntegerLiteral*>(be);
         if (known && bi.type == ir::Type::PTR && bi.typeName == "void" && bi.pointedToType == ir::Type::VOID) {
             errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,

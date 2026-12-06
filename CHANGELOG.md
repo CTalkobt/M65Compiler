@@ -17,6 +17,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   overlay mapped, as before.
 - Test `src/test-resources/under/` (`test_xemu.sh`, both conventions).
 
+### cc45: subscript of a value neither array nor pointer is an error (#1033)
+
+- `x[i]` where neither operand is an array or a pointer (`int k; k[1]`, or a local hiding a global array of the
+  same name) compiled to a read of garbage. It is now an error, as in C11 6.5.2.1 and GCC:
+  `subscripted value is neither array nor pointer`, naming the global when a local hides one.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:
