@@ -33,6 +33,14 @@
  * On X25519's field (stdlib_asm/ed25519.s45); not constant time (nothing in
  * a verification is secret); about 2.4 s.
  *
+ * Ed25519 keys and signatures (RFC 8032; #938, #939): a private key is 32
+ * random bytes, its seed (crypto_random); ed25519_public(pub, seed) is its
+ * public key (5.1.5), ed25519_sign(sig, msg, len, seed, pub) msg's 64-byte
+ * signature (5.1.6) by the key whose public key is pub. Constant time (the
+ * scalar multiplication by masks, the reductions mod L too), the work areas
+ * cleared at the end; about 3 s each (stdlib_asm/ed25519_sign.s45, 650 bytes,
+ * linked only when used).
+ *
  * crypto_random(buf, n): random bytes for keys, from the MEGA65's hardware
  * random number generator ($D7EF, a ring-oscillator source) conditioned by
  * SHA-256 with a pool kept between calls (stdlib/crypto_random.c).
@@ -69,6 +77,9 @@ __fastcall__ void sha512(unsigned char out[64], const void *data, unsigned int l
 
 __fastcall__ signed int ed25519_verify(const unsigned char sig[64], const void *msg, unsigned int len,
                                        const unsigned char pub[32]);
+__fastcall__ void ed25519_public(unsigned char pub[32], const unsigned char seed[32]);
+__fastcall__ void ed25519_sign(unsigned char sig[64], const void *msg, unsigned int len, const unsigned char seed[32],
+                               const unsigned char pub[32]);
 
 typedef struct {
     sha256_ctx inner, outer;
