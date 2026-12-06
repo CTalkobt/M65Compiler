@@ -61,6 +61,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `sizeof (x)[0]` (and `sizeof (p)->m`) is `sizeof ((x)[0])` as in C; it was a syntax error.
 - Test `test_range_for_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
 
+### cc45: struct constructors (#814)
+
+- A method named after its struct, with no result type, is the struct's constructor, `<Struct>__ctor(this, ...)`. It
+  runs for a local declared with arguments (`struct Point p(3, 4);`, through a typedef too) and for `Point(args)` used
+  as a value (a temporary: an initializer, argument, return value, `Point(2, 3).sum()`), after the object's `__vt`
+  and default member values are set. `: Base(args), member(value)` calls the parent's constructor and assigns members
+  first. Default arguments work. A global or `static` object constructed with arguments, a second constructor and a
+  `virtual` one are errors; there are no destructors.
+- Test `test_ctor_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:

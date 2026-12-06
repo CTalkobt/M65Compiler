@@ -5397,6 +5397,13 @@ for rfmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_range_for_xemu.c $rfname (compilation/linking failed)" "src/test-resources/test_range_for_xemu.c" "build/test/test_range_for_${rfname}_xemu.prg" "$rfflags" -- "test_range_for_$rfname" "build/test/test_range_for_${rfname}_xemu.prg" "C0C0" 18 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: struct constructors (#814); both conventions
+for ctmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r ctname ctflags <<< "$ctmode"
+    echo "Testing test_ctor_xemu.c ($ctname)..."
+    xemu_case "FAIL: test_ctor_xemu.c $ctname (compilation/linking failed)" "src/test-resources/test_ctor_xemu.c" "build/test/test_ctor_${ctname}_xemu.prg" "$ctflags" -- "test_ctor_$ctname" "build/test/test_ctor_${ctname}_xemu.prg" "C0C0" 17 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: dma_fill / dma_copy (the fill value goes in the list's source low byte)
 echo "Testing test_dma_xemu.c (DMA fill and copy)..."
 xemu_case "FAIL: test_dma_xemu.c (compilation/linking failed)" "src/test-resources/test_dma_xemu.c" "build/test/test_dma_xemu.prg" -- "test_dma" "build/test/test_dma_xemu.prg" "C0C0" 3 "01 01 AA"
