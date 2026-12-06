@@ -55,7 +55,7 @@ sleep 1
 wait "$LISTENER" || true
 
 ok=1
-for want in "1. STTY SIZE 25 80 YES" "2. STTY SIZE 30 100 YES" "EXIT 0" "--END--"; do
+for want in "0. KEY LOGIN 0" "1. STTY SIZE 25 80 YES" "2. STTY SIZE 30 100 YES" "EXIT 0" "--END--"; do
     grep -qxF -e "$want" "$LOG" || { echo "demo.sh: missing: $want"; ok=0; }
 done
 [ $ok = 1 ] && echo "demo.sh: PASS" || { echo "demo.sh: FAIL"; exit 1; }

@@ -518,6 +518,40 @@ fi
 make -C "$EXAMPLES/c/sshterm" clean >/dev/null 2>&1
 }
 
+unit_47() {   # sshkeys
+# sshkeygen's demo in xemu: a key pair written to an empty disk, loaded back
+# and shown; OpenSSH's ssh-keygen then reads the files (the public key it
+# works out from the private one is the .pub line). sshcopyid built only (a
+# network and a server: its demo.sh, on a MEGA65)
+local d="$EXAMPLES/c/sshkeys" disk="$BUILDDIR/sshkeys_test.d81" kx="$BUILDDIR/sshkeys_x"
+build_example "$d"
+make -C "$d" keygen-demo >/dev/null 2>&1
+make -C "$d" demo-prg PC_IP=10.0.0.1 >/dev/null 2>&1
+if [ -f "$d/sshkeygen.prg" ] && [ -f "$d/sshcopyid.prg" ] && [ -f "$d/sshcopyid_demo.prg" ]; then
+    pass "sshkeys (built)"
+else
+    fail "sshkeys" "build failed"
+fi
+rm -f "$disk"; rm -rf "$kx"; mkdir -p "$kx"
+if ./bin/disk45 create "$disk" -n KEYS >/dev/null 2>&1; then
+    test_text_disk "sshkeygen demo" "$d/sshkeygen_demo.prg" "$disk" "FINGERPRINT" 60
+    if ! command -v ssh-keygen >/dev/null; then
+        skip "sshkeygen's files" "no ssh-keygen"
+    elif ./bin/disk45 extract "$disk" DEMOKEY "$kx/demokey" >/dev/null 2>&1 &&
+         ./bin/disk45 extract "$disk" DEMOKEY.PUB "$kx/demokey.pub" >/dev/null 2>&1 &&
+         chmod 600 "$kx/demokey" &&
+         [ "$(ssh-keygen -y -f "$kx/demokey" 2>/dev/null)" = "$(cat "$kx/demokey.pub")" ] &&
+         grep -q "^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI.* mega65-demo$" "$kx/demokey.pub"; then
+        pass "sshkeygen's files (ssh-keygen -y)"
+    else
+        fail "sshkeygen's files" "ssh-keygen does not read them as a pair"
+    fi
+else
+    fail "sshkeygen demo" "disk45 create failed"
+fi
+make -C "$d" clean >/dev/null 2>&1
+}
+
 unit_29() {   # map_decode
 build_example "$EXAMPLES/c/map_decode"
 test_screenshot "map_decode" "$EXAMPLES/c/map_decode/map_decode.prg" 10
