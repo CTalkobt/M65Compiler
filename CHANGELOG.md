@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### sshterm logs in with a key (#939)
+
+- `examples/c/sshterm` asks for a private key's file on drive 8 (an Ed25519 key without a passphrase, as
+  `ssh-keygen` or `examples/c/sshkeys` write it) and logs in with it, the password asked only without a key or when
+  the server refuses it. The 4 KB at `$C000` (`MEGA65_RAM_C000`, #1020) and calls in place of copies of its small
+  functions (`max_inline_ir_size(0)`) make the room. The demo logs in with a test key (about 3 s on a MEGA65).
+
 ### A function that calls itself keeps static allocation when it gives its self-call the addresses of its locals (#1013, step 2)
 
 - `void hpos(u8 i, s32 *x, s32 *y, s32 *z) { s32 rx, ry, rz; ... hpos(p, &rx, &ry, &rz); *x = rx + ... }` kept a
