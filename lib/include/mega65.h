@@ -703,7 +703,7 @@ struct eth_regs {
  *   - crt0 maps the ROM out at the start and back in at exit (so BASIC has
  *     it again after the program);
  *   - ln45 lets the program, its data and BSS reach $CFFF, and the default
- *     CPU stack top moves from $BFFF to $CFFF (the heap's end moves with it);
+ *     CPU stack top moves from $BFFF to $CFFF (the heap's end moves with it; with -fno-stack16 the heap still ends at $C000);
  *   - every ROM call through __rom_call (<cbm.h>'s file I/O, stdio's files,
  *     cbm_k_*, __jsr to a ROM address) maps the ROM in for the routine and out
  *     again; the KERNAL's interrupt handler, keyboard, screen output and

@@ -1,6 +1,6 @@
 # MEGA65 C Compiler Suite — Codebase Guide
 
-**Version:** 1.7.0.dev (`include/Version.hpp`, `SUITE_VERSION`)
+**Version:** 1.8.0 (`include/Version.hpp`, `SUITE_VERSION`)
 **Maintainer:** Craig Taylor (CTalkobt)
 
 This file is the overview for working in the repository. The validated
@@ -144,7 +144,7 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
 - **Stack convention** (`-fno-zpcall`, library `c45_stack.lib`): arguments
   pushed right to left (at least 2 bytes each); the caller removes them.
 - **Static allocation (SAC)** (default; `-fno-staticalloc` disables):
-  non-recursive functions keep parameters and locals in static BSS
+  functions on no call cycle keep parameters and locals in static BSS
   (`_f__param_x`, `_f__local_N`) and have a second entry `_f__sac`. Variadic
   functions too (their `...` stays on the stack: `va_start` reads `_f__va`, set by
   the entry thunk). A function that calls itself, and is on no other cycle, keeps it when it takes no
@@ -423,6 +423,7 @@ totals code bytes by IR operation).
 ## Program Startup and Exit (crt0)
 
 1. Save the caller's SP and flags; enable MEGA65 I/O (`$47 $53` → `$D02F`).
+   Then `jsr __ramc_init` (weak: `<mega65.h>`'s `MEGA65_RAM_C000` links `ram_c000.s45`, RAM at `$C000`-`$CFFF`, #1020).
 2. Exit status at ROM `$FD/$FE` := `$FFFF`.
 3. Base page → `__zp_page`; 16-bit stack at `__stack_top` (unless disabled);
    BSS filled with `__bss_fill` (DMA).
@@ -432,7 +433,7 @@ totals code bytes by IR operation).
    (`RUN ["NAME"] : [REM] a, b`; keywords need `:REM`).
 5. `__exit` (from `main`'s return or `exit()`): crt0's weak `___exit_hook` (status in A:X; empty unless a
    hardware test run links `src/test/hw/xemu_hw/hw_save.s45`, #782), B = 0, status → `$FD/$FE`
-   (`$FFFE` after `abort()`), restore the caller's stack and flags, `rts`.
+   (`$FFFE` after `abort()`), restore the caller's stack, `__ramc_exit` (weak: the ROM at `$C000` back), flags, `rts`.
    A BASIC caller reads `PEEK(253)+256*PEEK(254)`.
 
 `__basic_call` (`stdlib_asm/basic_call.s45` with crt0's start-up; linked
@@ -445,10 +446,10 @@ crt0 fills BSS (with the private base page) with `__bss_fill` by a DMA fill
 job after the stack setup: 0, or cc45 `-fbss-fill=V` / ln45 `--bss-fill=V`
 (`$FF` finds code relying on zeroed globals). `exit()` and a return from
 `main` run the `atexit` handlers (`abort`/`_exit` do not). Heap: `__bss_end` to `__stack_size` bytes below the stack top
-(default 4096, so `$B000`; cc45 `-fstack-size=N` / `#pragma cc45 stack_size(N)`,
+(default 4096, so `$B000`, `$C000` with `MEGA65_RAM_C000`; cc45 `-fstack-size=N` / `#pragma cc45 stack_size(N)`,
 ln45 `--stack-size=N`; `__heap_start`/`__heap_end` override), initialized on
 the first `malloc`. ln45 warns when a program using `malloc` leaves no room
-for it (a program ending above `$B000` needs a smaller stack share).
+for it (a program ending above `$B000` needs a smaller stack share; `$C000` with `MEGA65_RAM_C000`).
 
 ## Standard Library (details: `doc/architecture/stdlib.md`)
 
@@ -478,7 +479,7 @@ cells after the TGI screen's rows, `TGI_IOCTL_RRB`; the Y offset places them) or
 animation, collisions (`stdlib/bob*.c`, `stdlib_asm/bob_core.s45`, `bob_blit.s45`). `particle.h` is particle emitters (#757): a pool the program gives, styles as data (presets `particle_fire`, `particle_smoke`, `particle_sparks`, `particle_rain`, `particle_explosion`), a pixel each on the TGI draw page with what is under it saved, on every driver (the full-colour and 640x200 ones in `stdlib_asm/particle_core.s45`, the generic ones through `tgi_setpixel`, `stdlib/particle_draw.c`), or the program's drawing (`particle_draw_with`). `hw_raster.h` (raster interrupts: the program's `__interrupt` functions or plain
 callbacks at lines beside the KERNAL's, `stdlib_asm/hw_raster.s45`), `hw_scroll.h` (fine and coarse scrolling of the
 text screen, `hw_scroll.s45`), `mega65_version.h` (`$D629`-`$D635`), `event_system.h`, `mem_pool.h`, `hw_audio_mixer.h`
-(the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP (errors to sockets and `net_ping`, `net_ping_ttl`: traceroute #881), SNTP `net_sntp` #879; receiving by interrupt into a far ring, `net_irq` #882; DHCP host name and release, the last DNS answer kept #884; #855), `vt100.h` (a VT100 / xterm terminal on the text screen through conio: characters, the cursor, erasing, bold / underline / blink / reverse and the colours; keys as a terminal sends them; #913), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, SHA-512, Ed25519 verification, random bytes from the hardware generator; #877, #912), `tls.h` (a TLS 1.3 client over a TCP socket, no certificate check; #878), `ssh.h` (an SSH-2 client: Ed25519 host keys, curve25519, chacha20-poly1305, password login, a shell; #912), `http.h` (an HTTP/1.1 client: redirects, chunked; https with `HTTP_HTTPS`; #880), `hw_peripherals.h`
+(the SIDs on the audio mixer), `hw_io.h` (SD card, F011 floppy, Ethernet, RTC, hypervisor DOS calls), `net.h` (TCP/IP on the Ethernet port, a socket API: UDP, TCP, DHCP, DNS, ARP, ICMP (errors to sockets and `net_ping`, `net_ping_ttl`: traceroute #881), SNTP `net_sntp` #879; receiving by interrupt into a far ring, `net_irq` #882; DHCP host name and release, the last DNS answer kept #884; #855), `vt100.h` (a VT100 / xterm terminal on the text screen through conio: characters, the cursor, erasing, bold / underline / blink / reverse and the colours; keys as a terminal sends them; #913), `crypto.h` (X25519, ChaCha20-Poly1305, SHA-256, HMAC, HKDF, SHA-512, Ed25519 verification and signing (`ed25519_public`, `ed25519_sign`, #938), random bytes from the hardware generator; #877, #912), `tls.h` (a TLS 1.3 client over a TCP socket, no certificate check; #878), `ssh.h` (an SSH-2 client: Ed25519 host keys, curve25519, chacha20-poly1305, password or Ed25519 key login (`ssh_auth_publickey`, #939), OpenSSH key files (`ssh_key_*`, #938, #1019), a shell; #912), `http.h` (an HTTP/1.1 client: redirects, chunked; https with `HTTP_HTTPS`; #880), `hw_peripherals.h`
 (CPU speed, debug output; the joystick ports' detection is `input.h`'s), `rrb.h` (16-bit character rows, GOTOX tokens)
 (#645). The headers once kept for the future (`#ifdef CC45_FUTURE`, no library behind them) are gone (#850).
 
@@ -575,4 +576,4 @@ zips and on SD card images as `<container>:<member>`.
 - The MEGA65 Book (BASIC 65, DOS, PETSCII/escape codes; a local copy is in
   `../refs/mega65-book.txt`, outside the repository)
 - `doc/architecture/calling-conventions.md`, `lib45.md`, `ir.md`, `optimizations.md`, `opcodes.md`, `stdlib.md`
-- CHANGELOG.md; the plan is the GitHub issues and their milestones (v1.5, v1.7.0, v2.0, v2.2, Future); ROADMAP.md is deprecated (2026-11-24)
+- CHANGELOG.md; the plan is the GitHub issues and their milestones (v1.8.0, v1.9.0, v1.10.0, v2.0, v2.1.0, v2.2.0, Future); ROADMAP.md is deprecated (2026-11-24)

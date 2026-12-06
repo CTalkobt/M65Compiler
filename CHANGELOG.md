@@ -2,7 +2,23 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
-## [Unreleased]
+## [v1.8.0] - 2026-12-06
+
+The release after v1.7.0. Its main changes:
+
+- **Recursion without a stack frame (#1013):** a function that only calls itself keeps static allocation. It
+  saves what it still needs around each self-call. Addresses of its locals, arrays and structs given to the
+  self-call get a static copy for the call. A float result is fine too.
+- **Floats:** constant expressions folded (#1002); multiplying or dividing by a power of two adjusts the exponent
+  (#1011); copies with a base-page side made calls where smaller (#1003, `-ffloat-copy-call`, #1008); floats
+  through far pointers by a loop (#1010).
+- **Far and near pointers** reach any type, and `__bank(n)` variables can be of any type (#988). Fixes for 1-byte
+  structs (#991), pointers to pointers through a typedef (#990), `&` of a non-lvalue (#986) and a local named like
+  an earlier global array (#992).
+- **`<mega65.h>`'s `MEGA65_RAM_C000`:** `$C000`-`$CFFF` as the program's RAM (#1020).
+- **SSH and crypto:** Ed25519 key pairs and signing, OpenSSH key files, public-key login; sshterm logs in with a
+  key; the sshkeys, chat and fortune examples; a networking tutorial (#938, #939, #940, #1019, #890).
+- **`examples/`** is a repository of its own, used as a git submodule (#934).
 
 ### `examples/` is a repository of its own, used as a git submodule (#934)
 
@@ -106,7 +122,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 - A function whose only cycle is a direct call of itself, taking no address of its own parameters or locals
   (no arrays, `&x`, its own float result kept through an address; calls of other functions returning floats, such as
-  `sqrt` or `fabs`, are fine), with no call through a pointer, inline asm
+  `sqrt` or `fabs`, are fine; step 2 below allows addresses of locals, arrays and structs given to the self-call,
+  and a float result), with no call through a pointer, inline asm
   or nested functions, now uses static allocation instead of a stack frame (with the warning "recursive function
   uses a stack frame"). Before each self-call it pushes the bytes of its static block still needed after the call
   (a loop for each run of three or more), and pulls them back after storing the result. In the stack convention a
@@ -247,7 +264,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 - `typedef char *cp; cp *x;` was compiled as a `char *x` (the typedef's pointer level dropped when the declarator
   had a `*` of its own): `x[i]` read one byte at a 1-byte stride, `sizeof(*x)` was 1. A far or near pointer to
-  pointers can now be declared, `char * __far *pp` (`__far` after a `*`, before only parsed in no position) or
+  pointers can now be declared, `char * __far *pp` (`__far` after a `*`, not accepted there before) or
   `cp __far *pp`: `pp[i]` is a 2-byte pointer, `pp[i][k]` indexes it, `pp[i] += n` / `++` move it. Test
   `test_far_ptrptr_xemu.c`.
 
@@ -272,7 +289,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `<net.h>` from the start: the network up by DHCP, a TCP echo server for one client, then one for several clients
   and UDP with `net_select` (the keyboard stops it), a client (DNS, `connect`, ASCII and PETSCII text), the memory
   the stack takes (`NET_SOCKETS`, the frame buffers, `net_irq`) and the network examples (ping, traceroute,
-  ntptime, wget, weather, https_get, sshterm). Its programs are built by `make test` (`test_guides.py`).
+  chat, fortune, ntptime, wget, weather, https_get, sshterm, sshkeys). Its programs are built by `make test` (`test_guides.py`).
 
 ### Fixed: `bind` refused a TCP and a UDP socket on the same port
 

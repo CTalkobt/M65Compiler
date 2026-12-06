@@ -109,6 +109,10 @@ def validate_links(file_path):
         # when it is checked out)
         examples_dir = os.path.join(ROOT_DIR, "examples")
         if target_path.startswith(examples_dir + os.sep) and not os.path.exists(os.path.join(examples_dir, "tools.mk")):
+            if not getattr(validate_links, "examples_note", False):
+                print("SKIP: links into examples/ not checked (the submodule is not checked out: "
+                      "git submodule update --init examples)")
+                validate_links.examples_note = True
             continue
         if not os.path.exists(target_path):
             rel_source = os.path.relpath(file_path, ROOT_DIR)
