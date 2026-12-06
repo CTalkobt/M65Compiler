@@ -959,6 +959,25 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
             if (exp.name == "cc45.align.text" && exp.offset > a) a = exp.offset;
         return a;
     };
+    // a chunk's bytes appended to a text (overlay, section or the
+    // program's), with its alignment, and its remap
+    auto insertChunk = [&](const TextChunk& chunk, int chunkOvl, int sect) {
+        auto& input = objects_[chunk.objectIdx];
+        auto& text = sect >= 0 ? sectCode_[sect] : chunkOvl ? ovlText_[chunkOvl - 1] : mergedText_;
+        uint32_t tbase = chunkOvl || sect >= 0 ? 0 : textBase_;
+        uint32_t ta = textAlignOf(input.obj);
+        if (ta > 1)
+            while ((tbase + (uint32_t)text.size() - chunk.srcOffset) % ta) text.push_back(0);
+        uint32_t destOffset = (uint32_t)text.size();
+        auto begin = input.obj.textBody.begin() + chunk.srcOffset;
+        text.insert(text.end(), begin, begin + chunk.srcLen);
+        input.textRemaps.push_back({chunk.srcOffset, chunk.srcLen, destOffset, chunk.subSegName, chunkOvl, sect});
+    };
+    // the program's own (resident) chunks are placed once the data and BSS
+    // are known (code under the mapped overlays' window, #944)
+    std::vector<TextChunk> resident;
+    std::vector<TextChunk> allChunks;          // (for the window's call graph)
+    std::vector<int> allOvl;                   // each one's overlay (0: resident or a section)
     for (const auto& name : orderedNames) {
         for (const auto& chunk : chunksByName[name]) {
             auto& input = objects_[chunk.objectIdx];
@@ -976,43 +995,10 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
                 if (it == sectCodeNames_.end()) { sectCodeNames_.push_back(n); sectCode_.emplace_back(); }
                 chunkOvl = 0;
             }
-            auto& text = sect >= 0 ? sectCode_[sect] : chunkOvl ? ovlText_[chunkOvl - 1] : mergedText_;
-            uint32_t tbase = chunkOvl || sect >= 0 ? 0 : textBase_;
-            uint32_t ta = textAlignOf(input.obj);
-            if (ta > 1)
-                while ((tbase + (uint32_t)text.size() - chunk.srcOffset) % ta) text.push_back(0);
-            uint32_t destOffset = (uint32_t)text.size();
-
-            // Copy bytes from object's textBody
-            auto begin = input.obj.textBody.begin() + chunk.srcOffset;
-            auto end = begin + chunk.srcLen;
-            text.insert(text.end(), begin, end);
-
-            // Record remap
-            input.textRemaps.push_back({chunk.srcOffset, chunk.srcLen, destOffset, chunk.subSegName, chunkOvl, sect});
-        }
-    }
-    // the section code's copies in the program's text (filled in by
-    // copySectionCode once relocated; copied into place at startup)
-    for (const auto& code : sectCode_) {
-        sectCodeImage_.push_back((uint32_t)mergedText_.size());
-        mergedText_.insert(mergedText_.end(), code.size(), 0);
-    }
-
-    // For objects with no sub-segments and no text body processed above,
-    // set simple textOffset (already handled via defaultChunks → "code")
-    for (auto& input : objects_) {
-        if (input.textRemaps.empty() && !input.obj.textBody.empty()) {
-            // Shouldn't happen — all objects should have been processed above
-            auto& text = input.ovl ? ovlText_[input.ovl - 1] : mergedText_;
-            input.textOffset = (uint32_t)text.size();
-            text.insert(text.end(), input.obj.textBody.begin(), input.obj.textBody.end());
-        } else if (input.textRemaps.size() == 1 && input.textRemaps[0].srcOffset == 0) {
-            // Single chunk — set textOffset for backward compatibility
-            input.textOffset = input.textRemaps[0].destOffset;
-        } else if (!input.textRemaps.empty()) {
-            // Multiple chunks — textOffset points to the first chunk
-            input.textOffset = input.textRemaps[0].destOffset;
+            allChunks.push_back(chunk);
+            allOvl.push_back(chunkOvl);
+            if (!chunkOvl && sect < 0) { resident.push_back(chunk); continue; }
+            insertChunk(chunk, chunkOvl, sect);
         }
     }
 
@@ -1036,6 +1022,258 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
     }
     layoutBss();
 
+    // the program's text: in order, or around the mapped overlays' window
+    // (#944). Mapped overlays are seen in a window of $4000-$7FFF (8 KB
+    // blocks ending at $8000) that MAP points at bank 5 while one runs;
+    // the bank-0 bytes under it are hidden then, and back when it returns
+    // (ovl.s45's __ovl_ret unmaps it on a return to resident code, through
+    // __ovl_unmapper). A program that would reach into the window keeps
+    // there code that never runs while an overlay is mapped: no overlay
+    // code reaches it (calls or any other reference), nor the overlay
+    // runtime, nor an __interrupt handler, and nothing takes its address (a
+    // pointer, a vector, a table: it could be called from anywhere). The
+    // rest goes below the window and after it, the data and BSS above it.
+    underLo_ = underHi_ = underCode_ = underPad_ = 0;
+    {
+        uint32_t winLo = 0, big = 0;
+        for (size_t i = 0; i < ovlText_.size(); i++)
+            if (!ovlData_[i]) big = std::max(big, (uint32_t)ovlText_[i].size());
+        if (ovlMap_ && big && big <= 0x4000) winLo = 0x8000 - ((big + 0x1FFF) & ~0x1FFFu);
+        // does the program, placed as it is, reach the window? (its text, a
+        // stub per overlay function, the data, BSS and the base page)
+        uint32_t need = 0;
+        if (winLo) {
+            uint32_t text = 0, stubs = 0;
+            for (const auto& c : resident) text += c.srcLen + textAlignOf(objects_[c.objectIdx].obj) - 1;
+            for (size_t k = 0; k < allChunks.size(); k++) {
+                if (!allOvl[k] || ovlData_[allOvl[k] - 1]) continue;
+                const auto& c = allChunks[k];
+                for (const auto& exp : objects_[c.objectIdx].obj.exports)
+                    if (exp.segmentId() == SEG_TEXT && exp.offset >= c.srcOffset && exp.offset < c.srcOffset + c.srcLen)
+                        stubs += ovlFastStubs_ ? 21 : 6;
+            }
+            for (const auto& code : sectCode_) text += (uint32_t)code.size();
+            need = textBase_ + text + stubs + 0x100 + (uint32_t)mergedData_.size() + dataAlign_ + mergedBssLen_ +
+                   bssAlign_ + 0x200;
+        }
+        std::vector<bool> eligible(resident.size(), false);
+        uint32_t eligibleBytes = 0;
+        if (winLo && need > winLo) {
+            // Reachability by unit: an object's text sections (functions,
+            // with -ffunction-sections and in assembly procs) or, outside
+            // them, the rest of a chunk; a chunk may go under the window
+            // only when none of its units can run with an overlay mapped
+            size_t nc = allChunks.size();
+            std::vector<std::vector<size_t>> chunksOf(objects_.size());
+            for (size_t k = 0; k < nc; k++) chunksOf[allChunks[k].objectIdx].push_back(k);
+            auto chunkAt = [&](size_t obj, uint32_t off) -> long {
+                for (size_t k : chunksOf[obj])
+                    if (off >= allChunks[k].srcOffset && off < allChunks[k].srcOffset + allChunks[k].srcLen) return (long)k;
+                return -1;
+            };
+            std::map<std::pair<size_t, long>, size_t> unitId;   // (object, section, or -1 - chunk) -> unit
+            std::vector<long> unitChunk;
+            auto unitAt = [&](size_t obj, uint32_t off) -> long {
+                long ch = chunkAt(obj, off);
+                if (ch < 0) return -1;
+                long key = -1 - ch;
+                const auto& secs = objects_[obj].obj.sections;
+                for (size_t si = 0; si < secs.size(); si++)
+                    if (secs[si].segId == SEG_TEXT && off >= secs[si].offset && off < secs[si].offset + secs[si].length) {
+                        key = (long)si;
+                        break;
+                    }
+                auto it = unitId.find({obj, key});
+                if (it != unitId.end()) return (long)it->second;
+                unitId[{obj, key}] = unitChunk.size();
+                unitChunk.push_back(ch);
+                return (long)unitChunk.size() - 1;
+            };
+            // which unit each text symbol is in (the strong definition, else a weak one)
+            std::map<std::string, std::pair<long, bool>> defUnit;
+            for (size_t i = 0; i < objects_.size(); i++)
+                for (const auto& exp : objects_[i].obj.exports) {
+                    if (exp.segmentId() != SEG_TEXT) continue;
+                    long u = unitAt(i, exp.offset);
+                    if (u < 0) continue;
+                    auto d = defUnit.find(exp.name);
+                    if (d == defUnit.end() || (d->second.second && !exp.isWeak())) defUnit[exp.name] = {u, exp.isWeak()};
+                }
+            auto target = [&](size_t obj, const O45Reloc& r, bool inText) -> long {
+                const auto& o = objects_[obj].obj;
+                if (r.segment == SEG_EXTERNAL) {
+                    if (r.symbolIndex >= o.imports.size()) return -1;
+                    auto d = defUnit.find(o.imports[r.symbolIndex].name);
+                    return d == defUnit.end() ? -1 : d->second.first;
+                }
+                if (r.segment != SEG_TEXT) return -1;
+                return unitAt(obj, storedValue(r, inText ? o.textBody : o.dataBody) - segOrigBase(o, SEG_TEXT));
+            };
+            struct Edge { long from, to; };
+            std::vector<Edge> refs;
+            std::vector<long> roots, pins;
+            for (size_t i = 0; i < objects_.size(); i++) {
+                const auto& o = objects_[i].obj;
+                // the overlay runtime (ovl*.s45, strong __ovl_ definitions:
+                // crt0's weak stand-ins are not it) runs with an overlay mapped
+                bool runtime = false;
+                for (const auto& exp : o.exports)
+                    if (exp.segmentId() == SEG_TEXT && !exp.isWeak() && exp.name.rfind("__ovl_", 0) == 0) runtime = true;
+                // every unit of overlay code (data overlays too) and of the
+                // runtime, and interrupt handlers
+                for (size_t k : chunksOf[i]) {
+                    const auto& c = allChunks[k];
+                    if (!runtime && !allOvl[k]) continue;
+                    for (uint32_t off = c.srcOffset; off < c.srcOffset + c.srcLen; ) {
+                        long u = unitAt(i, off);
+                        roots.push_back(u);
+                        uint32_t next = c.srcOffset + c.srcLen;   // (the next unit's start)
+                        for (const auto& sc : o.sections)
+                            if (sc.segId == SEG_TEXT && sc.offset > off && sc.offset < next) next = sc.offset;
+                        for (const auto& sc : o.sections)
+                            if (sc.segId == SEG_TEXT && off >= sc.offset && off < sc.offset + sc.length)
+                                next = std::min(next, sc.offset + sc.length);
+                        off = next;
+                    }
+                }
+                for (const auto& exp : o.exports)
+                    if (exp.hasFuncAttr && (exp.funcAttr.flags & FUNC_FLAG_ISR) && exp.segmentId() == SEG_TEXT) {
+                        long u = unitAt(i, exp.offset);
+                        if (u >= 0) roots.push_back(u);
+                    }
+                // a reference from code: a call (jsr / jmp: the target runs
+                // when the caller does), an absolute operand (lda, sta, jmp
+                // (...), a .word: bytes there are read or written, so they
+                // stay out of the window), or an address built in registers
+                // (#< / #>: it may be called from anywhere, as an interrupt
+                // vector or a pointer)
+                for (const auto& r : O45RelocDecoder::decode(o.textRelocs)) {
+                    long from = unitAt(i, r.offset), to = target(i, r, true);
+                    if (from < 0 || to < 0 || from == to) continue;
+                    bool word = r.type == R_WORD;
+                    bool call = word && r.offset > 0 && r.offset - 1 < o.textBody.size() &&
+                                (o.textBody[r.offset - 1] == 0x20 || o.textBody[r.offset - 1] == 0x4C);
+                    // (the startup's call of main: before any overlay is
+                    // mapped; crt0 is one unit with __exit, which overlay
+                    // code reaches, and main is not reached through it)
+                    if (call && r.segment == SEG_EXTERNAL && r.symbolIndex < o.imports.size() &&
+                        o.imports[r.symbolIndex].name == "_main" && allChunks[unitChunk[from]].subSegName == "init")
+                        continue;
+                    if (call) refs.push_back({from, to});
+                    else if (word) pins.push_back(to);
+                    else roots.push_back(to);
+                }
+                for (const auto& r : O45RelocDecoder::decode(o.dataRelocs)) {
+                    long to = target(i, r, false);
+                    if (to >= 0) roots.push_back(to);   // an address in the data (a pointer, a vector)
+                }
+            }
+            size_t nu = unitChunk.size();
+            std::vector<std::vector<long>> edges(nu);
+            for (const auto& e : refs) edges[e.from].push_back(e.to);
+            std::vector<bool> unsafeUnit(nu, false);
+            std::vector<long> work;
+            for (long u : roots) if (u >= 0 && !unsafeUnit[u]) { unsafeUnit[u] = true; work.push_back(u); }
+            while (!work.empty()) {
+                long u = work.back();
+                work.pop_back();
+                for (long t : edges[u]) if (!unsafeUnit[t]) { unsafeUnit[t] = true; work.push_back(t); }
+            }
+            std::vector<bool> unsafe(nc, false);
+            for (long u : pins) unsafe[unitChunk[u]] = true;   // (read or written: not run)
+            for (size_t u = 0; u < nu; u++)
+                if (unsafeUnit[u]) unsafe[unitChunk[u]] = true;
+            // resident chunks are allChunks' with no overlay and no section,
+            // in the same order
+            size_t r = 0;
+            for (size_t k = 0; k < nc && r < resident.size(); k++) {
+                const auto& c = allChunks[k];
+                if (c.objectIdx != resident[r].objectIdx || c.srcOffset != resident[r].srcOffset ||
+                    c.subSegName != resident[r].subSegName)
+                    continue;
+                eligible[r] = !unsafe[k] && c.subSegName != "init";
+                if (eligible[r]) eligibleBytes += c.srcLen;
+                r++;
+            }
+        }
+        // (the startup code runs __exit, which overlay code reaches: it must
+        // fit below the window, else the program is reported as before)
+        if (eligibleBytes) {
+            uint32_t init = textBase_;
+            for (const auto& c : resident)
+                if (c.subSegName == "init") init += c.srcLen + textAlignOf(objects_[c.objectIdx].obj) - 1;
+            if (init > winLo) eligibleBytes = 0;
+        }
+        if (!eligibleBytes) {
+            for (const auto& c : resident) insertChunk(c, 0, -1);
+        } else {
+            const uint32_t winHi = 0x8000;
+            std::vector<bool> placed(resident.size(), false);
+            auto at = [&]() { return textBase_ + (uint32_t)mergedText_.size(); };
+            auto padOf = [&](size_t k, uint32_t pos) {
+                uint32_t ta = textAlignOf(objects_[resident[k].objectIdx].obj);
+                return ta > 1 ? (ta - (pos - resident[k].srcOffset) % ta) % ta : 0u;
+            };
+            auto put = [&](size_t k) { insertChunk(resident[k], 0, -1); placed[k] = true; };
+            auto padTo = [&](uint32_t a) {
+                uint32_t n = a > at() ? a - at() : 0;
+                mergedText_.insert(mergedText_.end(), n, 0);
+                return n;
+            };
+            // below the window: the startup code first, then what fits of
+            // the rest (code that may not go under it first; code that may,
+            // only beyond what fills the window)
+            for (size_t k = 0; k < resident.size(); k++)
+                if (resident[k].subSegName == "init") put(k);
+            for (size_t k = 0; k < resident.size(); k++)
+                if (!placed[k] && !eligible[k] && at() + padOf(k, at()) + resident[k].srcLen <= winLo) put(k);
+            uint32_t spare = eligibleBytes > winHi - winLo ? eligibleBytes - (winHi - winLo) : 0;
+            for (size_t k = 0; k < resident.size(); k++)
+                if (!placed[k] && eligible[k] && resident[k].srcLen <= spare &&
+                    at() + padOf(k, at()) + resident[k].srcLen <= winLo) {
+                    spare -= resident[k].srcLen;
+                    put(k);
+                }
+            padTo(winLo);
+            // the window: code that may be there, to its end (the last one
+            // may run past it)
+            for (size_t k = 0; k < resident.size() && at() < winHi; k++)
+                if (!placed[k] && eligible[k]) { underCode_ += resident[k].srcLen; put(k); }
+            underPad_ = (winHi - winLo) - std::min(underCode_, winHi - winLo);
+            padTo(winHi);
+            // after it: the rest, in order
+            for (size_t k = 0; k < resident.size(); k++) if (!placed[k]) put(k);
+            underLo_ = winLo;
+            underHi_ = winHi;
+        }
+        // each object's chunks in their first order (textRemaps[0] is the
+        // object's textOffset)
+        std::map<std::pair<size_t, std::pair<std::string, uint32_t>>, size_t> rank;
+        for (size_t k = 0; k < allChunks.size(); k++)
+            rank[{allChunks[k].objectIdx, {allChunks[k].subSegName, allChunks[k].srcOffset}}] = k;
+        for (size_t i = 0; i < objects_.size(); i++)
+            std::stable_sort(objects_[i].textRemaps.begin(), objects_[i].textRemaps.end(), [&](const auto& x, const auto& y) {
+                return rank[{i, {x.name, x.srcOffset}}] < rank[{i, {y.name, y.srcOffset}}];
+            });
+    }
+    // the section code's copies in the program's text (filled in by
+    // copySectionCode once relocated; copied into place at startup)
+    for (const auto& code : sectCode_) {
+        sectCodeImage_.push_back((uint32_t)mergedText_.size());
+        mergedText_.insert(mergedText_.end(), code.size(), 0);
+    }
+    for (auto& input : objects_) {
+        if (input.textRemaps.empty() && !input.obj.textBody.empty()) {
+            // Shouldn't happen — all objects should have been processed above
+            auto& text = input.ovl ? ovlText_[input.ovl - 1] : mergedText_;
+            input.textOffset = (uint32_t)text.size();
+            text.insert(text.end(), input.obj.textBody.begin(), input.obj.textBody.end());
+        } else if (!input.textRemaps.empty()) {
+            // textOffset: the first chunk's (a single chunk: the object's)
+            input.textOffset = input.textRemaps[0].destOffset;
+        }
+    }
+
     // Auto-place data right after text if not explicitly set
     auto alignUp = [](uint32_t v, uint32_t a) { return (v + a - 1) / a * a; };
     if (!dataBaseSet_) {
@@ -1050,7 +1288,6 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
         zpBase_ = 0x02; // default ZP start
     }
 
-    (void)errorMsg;
     return true;
 }
 
@@ -1322,6 +1559,8 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
         def("__ovl_loader", ovlNoLoad_ ? 0 : addrOr0("__ovl_files"));
         def("__ovl_mapper", ovlMap_ ? addrOr0("__ovl_mload") : 0);
         def("__ovl_mapinit", ovlMap_ ? addrOr0("__ovl_minit") : 0);
+        // code under the window (#944): returns to resident code unmap it
+        def("__ovl_unmapper", ovlMap_ && underHi_ ? addrOr0("__ovl_munmap") : 0);
         def("__ovl_depth", (uint32_t)ovlDepth_);
         for (int k = 0; k < 4; k++) def(ovlRstkName(k), ovlRstkAddr_ ? ovlRstkAddr_ + k * (uint32_t)ovlDepth_ : 0);
         // the routine __ovl_init unpacks packed files with (0: not packed)
@@ -2036,6 +2275,26 @@ std::vector<uint8_t> O45Linker::link(std::string& errorMsg, bool isPrg) {
         auto zp = globalSymbols_.find("__zp_page");
         if (zp != globalSymbols_.end()) end = std::max(end, zp->second + 0x100);
         end = std::max(end, dataBase_ + (uint32_t)mergedData_.size());
+        if (underHi_) {
+            // code under the window (#944): the window is the region's
+            // 8 KB blocks, the data, BSS and base page above it
+            uint32_t low = dataBase_;
+            if (!mergedData_.empty() || mergedBssLen_) low = std::min(dataBase_, bssBase_);
+            auto zpp = globalSymbols_.find("__zp_page");
+            if (zpp != globalSymbols_.end()) low = std::min(low, zpp->second);
+            if (ovlBase_ != underLo_ || low < underHi_) {
+                errorMsg = strprintf("code overlays: code under the window $%04X-$%04X: the data or BSS reach into it "
+                                     "($%04X; the region is $%04X)", (unsigned)underLo_, (unsigned)underHi_ - 1,
+                                     (unsigned)low, (unsigned)ovlBase_);
+                return {};
+            }
+            if (!globalSymbols_.count("__ovl_munmap")) {
+                errorMsg = "code overlays: code under the window needs ovl_map.s45's __ovl_munmap (a library "
+                           "older than ln45: rebuild it)";
+                return {};
+            }
+            end = 0;   // (the program goes on above the window)
+        }
         if (end > ovlBase_ && !ovlRegionSet_) {   // (--overlay-region: the program's own choice)
             // (the region is as large as the largest overlay: below the
             // stack's share when copied, at the start of MAP's window when mapped)
@@ -4693,6 +4952,12 @@ void O45Linker::writeMap(std::ostream& out) const {
         else   // (__bank variables only: nothing runs there)
             buf = strprintf("  %-6s (%zu kept in far memory, no code: no region)\n", "OVL", ovlNames_.size());
         out << buf;
+        if (underHi_) {   // (#944)
+            buf = strprintf("  %-6s $%04X - $%04X  (resident code under the window: %u bytes, %u padding; "
+                            "none of it runs while an overlay is mapped)\n", "UNDER", (unsigned)underLo_,
+                            (unsigned)underHi_ - 1, (unsigned)std::min(underCode_, underHi_ - underLo_), (unsigned)underPad_);
+            out << buf;
+        }
         for (size_t i = 0; i < ovlNames_.size(); i++) {
             uint32_t len = (uint32_t)ovlText_[i].size();
             buf = strprintf("    %-14s kept in %s - $%04X  (%u bytes%s)\n", ovlNames_[i].c_str(),

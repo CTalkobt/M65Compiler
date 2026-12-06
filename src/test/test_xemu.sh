@@ -3314,6 +3314,32 @@ for farmode in "zp|$STDLIB|" "stack|$STDLIB_STACK|-fno-zpcall" \
         failed=$((failed + 1))
     fi
 done
+# Resident code under the mapped overlays' window (#944): a program larger
+# than the space below the window, with a __far function. ln45 puts there
+# code that never runs while an overlay is mapped (safe.c: only main calls
+# it) and keeps out what the far code calls (back.c); a far call from code
+# under the window returns into it (ovl.s45 maps the window back). The map
+# must show w_call in $6000-$7FFF and back below it; both conventions
+for umode in "zp|$STDLIB|" "stack|$STDLIB_STACK|-fno-zpcall"; do
+    IFS='|' read -r uname ulib uflags <<< "$umode"
+    echo "Testing code under the mapped window ($uname)..."
+    ud=build/test/under_$uname
+    rm -rf $ud; mkdir -p $ud
+    uok=1
+    for f in main safe far back; do
+        $CC $uflags -c src/test-resources/under/$f.c -o $ud/$f.o45 >/dev/null 2>&1 || uok=0
+    done
+    if [ $uok = 1 ] && $LD -basic -M $ud/under.map -o $ud/under.prg $ud/main.o45 $ud/safe.o45 $ud/far.o45 $ud/back.o45 $ulib >/dev/null 2>&1 &&
+       grep -Eq '^  \$(6|7)[0-9A-F]{3}  _w_call ' $ud/under.map && grep -Eq '^  \$[2-5][0-9A-F]{3}  _back ' $ud/under.map &&
+       grep -q '^  UNDER  \$6000 - \$7FFF' $ud/under.map &&
+       ./bin/disk45 create $ud/under.d81 -n UNDER >/dev/null 2>&1 &&
+       ./bin/disk45 add $ud/under.d81 $ud/under.ov1 UNDER.OV1 >/dev/null 2>&1; then
+        run_xemu_test "test_under_$uname" "$ud/under.prg" "C0C0" 6 "01 01 01 01 01 AA" -8 "$PWD/$ud/under.d81"
+    else
+        echo "FAIL: code under the mapped window $uname (build, link or placement in the map)"
+        failed=$((failed + 1))
+    fi
+done
 # The float runtime maps the BASIC ROM at $4000-$7FFF itself for each ROM call
 # and puts the map found back (#614): float calls inside __far functions,
 # which run in a mapped overlay in that window; both conventions, and with

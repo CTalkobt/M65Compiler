@@ -581,6 +581,10 @@ private:
     std::vector<std::vector<uint8_t>> ovlText_;    // their code
     uint32_t ovlBase_ = 0, ovlSize_ = 0;           // the region they run in
     bool ovlMap_ = false;
+    // resident code under the mapped overlays' window (#944): its range
+    // ($xx00-$7FFF, 0 0 when none), the bytes of code placed there and the
+    // padding the layout needed
+    uint32_t underLo_ = 0, underHi_ = 0, underCode_ = 0, underPad_ = 0;
     bool ovlRegionSet_ = false, ovlRegionProbe_ = false;   // --overlay-region
     uint32_t ovlRegionAddr_ = 0, ovlRegionEnd_ = 0;
     std::vector<uint32_t> ovlAt_;                  // each overlay's far address

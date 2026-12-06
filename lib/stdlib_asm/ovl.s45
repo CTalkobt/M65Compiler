@@ -59,6 +59,9 @@
 ;                  (__ovl_depth entries each, ln45 --overlay-depth, #689)
 ;   __ovl_loader   ovl_load.s45's __ovl_files, which loads the files (0:
 ;                  ln45 --overlay-no-load, the program loads them itself)
+;   __ovl_unmapper ovl_map.s45's __ovl_munmap when the program has code
+;                  under the mapped overlays' window (#944): a return to
+;                  resident code maps the window back (0: the overlay stays)
 ;   __ovl_mapper, __ovl_mapinit  ovl_map.s45's __ovl_mload and
 ;                  __ovl_minit (0: copied overlays, that member not linked)
 ;
@@ -85,7 +88,7 @@ cc45.icall.__ovl_call = 1
 
 .global __ovl_init, __ovl_call, __ovl_calli, __ovl_ret, __ovl_load
 .global __ovl_sa, __ovl_want, __ovl_tgt, __ovl_cur, ___ovl_current, __ovl_rsp, __ovl_job
-.extern __ovl_region, __ovl_loader, __ovl_mapper, __ovl_mapinit, __ovl_depth
+.extern __ovl_region, __ovl_loader, __ovl_mapper, __ovl_mapinit, __ovl_unmapper, __ovl_depth
 .extern __ovl_rlo, __ovl_rhi, __ovl_rid, __ovl_rwt
 .extern __ovl_table0, __ovl_table1, __ovl_table2, __ovl_table3, __ovl_table4, __ovl_table5
 .extern __abort
@@ -217,7 +220,14 @@ __ovl_ret:
     dex
     stx __ovl_rsp
     lda __ovl_rid,x         ; the caller's overlay back (0: the caller is
-    beq @back               ; resident code: whatever is there stays)
+    bne @mine               ; resident code: whatever is there stays, but
+    lda #>__ovl_unmapper    ; for code under the mapped window, #944:
+    beq @back               ; the window back to it)
+    lda __ovl_cur
+    beq @back
+    jsr __ovl_unmapper
+    bra @back
+@mine:
     cmp __ovl_cur
     beq @back
     jsr __ovl_load
