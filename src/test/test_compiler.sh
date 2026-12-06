@@ -1692,6 +1692,24 @@ else
     failed=$((failed + 1))
 fi
 
+# A range-based for (#809): an index of a byte for an array of at most 255
+# elements; a pointer or an array parameter is an error
+printf 'unsigned char a[4]; unsigned t;\nvoid f(void) { for (unsigned char v : a) t += v; }\n' > build/test/test_range_for.c
+printf 'unsigned char *p; unsigned t;\nvoid f(void) { for (unsigned char v : p) t += v; }\n' > build/test/test_range_for_ptr.c
+printf 'unsigned t;\nvoid f(unsigned char a[4]) { for (unsigned char v : a) t += v; }\n' > build/test/test_range_for_parm.c
+if CC45_DUMP_IR=1 ./bin/cc45 -O2 -c build/test/test_range_for.c -o build/test/test_range_for.o45 2> build/test/test_range_for.ir &&
+   grep -q 'cmp_ltu i8 .*, 4' build/test/test_range_for.ir &&
+   ! ./bin/cc45 -O2 -c build/test/test_range_for_ptr.c -o build/test/test_range_for_ptr.o45 > build/test/test_range_for_ptr.err 2>&1 &&
+   grep -q 'needs an array whose size is known' build/test/test_range_for_ptr.err &&
+   ! ./bin/cc45 -O2 -c build/test/test_range_for_parm.c -o build/test/test_range_for_parm.o45 > build/test/test_range_for_parm.err 2>&1 &&
+   grep -q 'needs an array whose size is known' build/test/test_range_for_parm.err; then
+    echo "SUCCESS: range-based for: a byte index, a pointer or array parameter refused (#809)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: range-based for (#809)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
 # through another file

@@ -731,4 +731,6 @@ private:
 
     // Helper: recursively find a member in a struct/union, returning its info and total offset
     IRMemberInfo* findStructMember(const std::string& sName, const std::string& memberName, int& accumulatedOffset);
+    bool rangeArrayShape(Expression* e, std::string& elemType, int& elemPtr, std::vector<int>& dims);   // (#809)
+    std::set<const VariableDeclaration*> rangeForChecked_;
 };

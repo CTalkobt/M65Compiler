@@ -301,6 +301,8 @@ private:
     bool nextBlockIsFunctionBody_ = false;
     void declareLocal(const std::string& name, const LocalDecl& d);
     void declareLocals(Statement* st);   // a declaration or a group of them
+    std::unique_ptr<Statement> parseRangeFor(const Token& startToken);   // for (decl : a) (#809)
+    int rangeForCount_ = 0;
     struct EnumScope {
         Parser& p;
         explicit EnumScope(Parser& parser) : p(parser) {

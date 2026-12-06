@@ -261,6 +261,12 @@ public:
     bool isStatic = false;
     bool isRegister = false;
     bool isStriped = false;         // Phase 92: Striped array optimization
+    // the element of a range-based for (for (T v : a), #809): its initializer
+    // (a)[i]; the IRBuilder takes &(a)[i] when T is a pointer to the element
+    bool rangeForElem = false;
+    // the index of a range-based for: the array (a), to size the index by its
+    // element count (unsigned char up to 255 elements)
+    std::shared_ptr<Expression> rangeForArray;
     int alignment = 0;
     std::unique_ptr<Expression> alignmentExpr;
     std::unique_ptr<Expression> initializer;

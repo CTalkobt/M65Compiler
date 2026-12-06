@@ -5390,6 +5390,13 @@ for abmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_andor_bool_xemu.c $abname (compilation/linking failed)" "src/test-resources/test_andor_bool_xemu.c" "build/test/test_andor_bool_${abname}_xemu.prg" "$abflags" -- "test_andor_bool_$abname" "build/test/test_andor_bool_${abname}_xemu.prg" "C0C0" 21 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: range-based for over arrays (#809); both conventions
+for rfmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r rfname rfflags <<< "$rfmode"
+    echo "Testing test_range_for_xemu.c ($rfname)..."
+    xemu_case "FAIL: test_range_for_xemu.c $rfname (compilation/linking failed)" "src/test-resources/test_range_for_xemu.c" "build/test/test_range_for_${rfname}_xemu.prg" "$rfflags" -- "test_range_for_$rfname" "build/test/test_range_for_${rfname}_xemu.prg" "C0C0" 18 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: dma_fill / dma_copy (the fill value goes in the list's source low byte)
 echo "Testing test_dma_xemu.c (DMA fill and copy)..."
 xemu_case "FAIL: test_dma_xemu.c (compilation/linking failed)" "src/test-resources/test_dma_xemu.c" "build/test/test_dma_xemu.prg" -- "test_dma" "build/test/test_dma_xemu.prg" "C0C0" 3 "01 01 AA"

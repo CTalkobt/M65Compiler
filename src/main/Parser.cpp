@@ -1999,6 +1999,106 @@ void Parser::declareLocals(Statement* st) {
         for (auto& x : cs->statements) declareLocals(x.get());
 }
 
+// for (decl : a) body, a range-based for over an array (#809), after the
+// '(': none (nothing consumed) when the header is a plain for's. Lowered as
+//   for (unsigned int __rfN_i = 0;   (unsigned char up to 255 elements: IRBuilder) __rfN_i < sizeof (a) / sizeof (a)[0]; __rfN_i++) {
+//       decl = (a)[__rfN_i];   (marked: the IRBuilder makes it &(a)[__rfN_i]
+//       body                    for a pointer to the element; a must be an array)
+//   }
+// a's tokens parsed once for each use (it is evaluated for each element)
+std::unique_ptr<Statement> Parser::parseRangeFor(const Token& startToken) {
+    size_t colon = 0, close = 0;
+    int depth = 0, questions = 0;
+    for (size_t i = pos; i < tokens.size(); i++) {
+        TokenType t = tokens[i].type;
+        if (t == TokenType::END_OF_FILE) return nullptr;
+        if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE || t == TokenType::OPEN_BRACE) depth++;
+        else if (t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE || t == TokenType::CLOSE_BRACE) {
+            if (depth == 0) { close = i; break; }
+            depth--;
+        } else if (depth == 0 && t == TokenType::SEMICOLON) return nullptr;
+        else if (depth == 0 && t == TokenType::QUESTION_MARK) questions++;
+        else if (depth == 0 && t == TokenType::COLON) {
+            if (questions > 0) questions--;
+            else if (!colon) colon = i;
+        }
+    }
+    if (!colon || !close || tokens[close].type != TokenType::CLOSE_PAREN) return nullptr;
+    auto fail = [](const Token& k, const std::string& msg) {
+        throw std::runtime_error(formatDiagnostic(k.sourceFile, k.line, k.column, Severity::Error, msg));
+    };
+    if (colon == pos) fail(tokens[colon], "expected a declaration before ':' in a range-based for");
+    if (colon + 1 == close) fail(tokens[close], "expected an array after ':' in a range-based for");
+
+    std::vector<Token> declToks(tokens.begin() + pos, tokens.begin() + colon);
+    std::vector<Token> rangeToks(tokens.begin() + colon + 1, tokens.begin() + close);
+    pos = close + 1;
+    const Token& at = tokens[colon];
+    auto tok = [&](TokenType t, const std::string& v) { Token k = at; k.type = t; k.value = v; k.escMask.clear(); return k; };
+    std::string idx = "__rf" + std::to_string(rangeForCount_++) + "_i";
+    auto range = [&]() {   // ( a )
+        std::vector<Token> r{tok(TokenType::OPEN_PAREN, "(")};
+        r.insert(r.end(), rangeToks.begin(), rangeToks.end());
+        r.push_back(tok(TokenType::CLOSE_PAREN, ")"));
+        return r;
+    };
+    // the tokens parsed as though they stood here
+    auto sub = [&](std::vector<Token> toks, auto fn) {
+        toks.push_back(tok(TokenType::END_OF_FILE, ""));
+        std::swap(tokens, toks);   // (the elements stay where they are: startToken still valid)
+        size_t saved = pos;
+        pos = 0;
+        auto r = fn();
+        bool all = peek().type == TokenType::END_OF_FILE;
+        std::swap(tokens, toks);
+        pos = saved;
+        if (!all) fail(at, "unexpected tokens in a range-based for's header");
+        return r;
+    };
+    std::vector<Token> t;
+    // unsigned int __rfN_i = 0;
+    t = {tok(TokenType::UNSIGNED, "unsigned"), tok(TokenType::INT, "int"), tok(TokenType::IDENTIFIER, idx),
+         tok(TokenType::EQUALS, "="), tok(TokenType::INTEGER_LITERAL, "0"), tok(TokenType::SEMICOLON, ";")};
+    auto init = sub(t, [&]() { return parseStatement(); });
+    if (auto* iv = dynamic_cast<VariableDeclaration*>(init.get()))
+        iv->rangeForArray = std::shared_ptr<Expression>(sub(range(), [&]() { return parseCommaExpression(); }).release());
+    // __rfN_i < sizeof (a) / sizeof (a)[0]
+    t = {tok(TokenType::IDENTIFIER, idx), tok(TokenType::LESS_THAN, "<"), tok(TokenType::SIZEOF, "sizeof")};
+    for (auto& k : range()) t.push_back(k);
+    t.push_back(tok(TokenType::SLASH, "/"));
+    t.push_back(tok(TokenType::SIZEOF, "sizeof"));
+    for (auto& k : range()) t.push_back(k);
+    t.push_back(tok(TokenType::OPEN_SQUARE, "["));
+    t.push_back(tok(TokenType::INTEGER_LITERAL, "0"));
+    t.push_back(tok(TokenType::CLOSE_SQUARE, "]"));
+    auto cond = sub(t, [&]() { return parseCommaExpression(); });
+    // __rfN_i++
+    t = {tok(TokenType::IDENTIFIER, idx), tok(TokenType::PLUS_PLUS, "++")};
+    auto inc = sub(t, [&]() { return parseCommaExpression(); });
+
+    auto bodyBlock = std::make_unique<CompoundStatement>();
+    {
+        EnumScope bodyScope(*this);
+        // decl = (a)[__rfN_i];
+        t = declToks;
+        t.push_back(tok(TokenType::EQUALS, "="));
+        for (auto& k : range()) t.push_back(k);
+        t.push_back(tok(TokenType::OPEN_SQUARE, "["));
+        t.push_back(tok(TokenType::IDENTIFIER, idx));
+        t.push_back(tok(TokenType::CLOSE_SQUARE, "]"));
+        t.push_back(tok(TokenType::SEMICOLON, ";"));
+        auto elem = sub(t, [&]() { return parseStatement(); });
+        auto* vd = dynamic_cast<VariableDeclaration*>(elem.get());
+        if (!vd || !vd->initializer)
+            fail(at, "a range-based for takes one variable declaration before ':'");
+        vd->rangeForElem = true;
+        bodyBlock->statements.push_back(std::move(elem));
+        bodyBlock->statements.push_back(parseStatement());
+    }
+    bodyBlock = setPos(std::move(bodyBlock), startToken);
+    return setPos(std::make_unique<ForStatement>(std::move(init), std::move(cond), std::move(inc), std::move(bodyBlock)), startToken);
+}
+
 std::unique_ptr<Statement> Parser::parseStatement() {
     // Skip __attribute__ at statement level (e.g., before nested functions)
     while (tryParseAttribute()) {}
@@ -2324,6 +2424,7 @@ std::unique_ptr<Statement> Parser::parseStatement() {
         const Token& startToken = tokens[pos-1];
         EnumScope forScope(*this);   // a declaration in the initializer ends with the loop
         expect(TokenType::OPEN_PAREN, "Expected '(' after 'for'");
+        if (auto rf = parseRangeFor(startToken)) return rf;
         std::unique_ptr<Statement> initializer = nullptr;
         if (!match(TokenType::SEMICOLON)) {
             // Check if it's a declaration
@@ -3962,9 +4063,11 @@ std::unique_ptr<Expression> Parser::parseUnary() {
                 node->declDims = declDims;
                 return setPos(std::move(node), startToken);
             } else {
-                auto expr = parseCommaExpression();
-                expect(TokenType::CLOSE_PAREN, "Expected ')' after expression in sizeof");
-                return setPos(std::make_unique<SizeofExpression>(std::move(expr)), startToken);
+                // sizeof (x)[0], sizeof (p)->m: the parenthesized expression
+                // is a primary the postfix operators after it apply to
+                // (sizeof ((x)[0])), parsed again from its '('
+                pos--;
+                return setPos(std::make_unique<SizeofExpression>(parseUnary()), startToken);
             }
         } else {
             return setPos(std::make_unique<SizeofExpression>(parseUnary()), startToken);
@@ -6657,3 +6760,4 @@ bool Parser::isFunctionDeclaration() {
     }
     return false;
 }
+

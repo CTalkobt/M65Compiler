@@ -488,6 +488,8 @@ public:
         decl->section = node.section;
         decl->bank = node.bank;
         decl->isStriped = node.isStriped;
+        decl->rangeForElem = node.rangeForElem;   // (#809)
+        decl->rangeForArray = node.rangeForArray;
         lastStmt = std::move(decl);
     }
 

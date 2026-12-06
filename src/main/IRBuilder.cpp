@@ -4556,8 +4556,86 @@ void IRBuilder::visit(StatementExpression& node) {
 // Variables
 // ============================================================================
 
+// The array a range-based for runs over (#809): its element's type and
+// pointer level, and its dimensions (the first the number of elements);
+// false when e is not an array whose size is known (a pointer, an array
+// parameter, which is one)
+bool IRBuilder::rangeArrayShape(Expression* e, std::string& elemType, int& elemPtr, std::vector<int>& dims) {
+    if (auto* vr = dynamic_cast<VariableReference*>(e)) {
+        if (paramArrayDims_.count(vr->name)) return false;
+        auto lit = localArrayDims_.find(vr->name);
+        if (lit != localArrayDims_.end() && !lit->second.empty()) {
+            elemType = localTypeNames_[vr->name];
+            elemPtr = localPtrLevel_.count(vr->name) ? localPtrLevel_[vr->name] : 0;
+            dims = lit->second;
+            return true;
+        }
+        if (locals_.count(vr->name)) return false;
+        auto git = globalArrayDims_.find(vr->name);
+        if (git != globalArrayDims_.end() && !git->second.empty()) {
+            elemType = globalTypeNames_[vr->name];
+            elemPtr = globalPtrLevel_.count(vr->name) ? globalPtrLevel_[vr->name] : 0;
+            dims = git->second;
+            return true;
+        }
+        return false;
+    }
+    if (auto* ma = dynamic_cast<MemberAccess*>(e)) {
+        IRTypeInfo baseInfo = getExprTypeInfo(ma->structExpr.get());
+        std::string sName = getAggregateName(baseInfo.typeName);
+        if (sName.find("struct ") != 0) {
+            std::string resolved = resolveTypedefToStruct(sName);
+            if (resolved != sName) sName = getAggregateName(resolved);
+            else if (structs_.count("struct " + sName)) sName = "struct " + sName;
+        }
+        int off = 0;
+        auto* m = findStructMember(sName, ma->memberName, off);
+        if (!m || m->arrayDims.empty()) return false;
+        elemType = m->type;
+        elemPtr = m->pointerLevel;
+        dims = m->arrayDims;
+        return true;
+    }
+    if (auto* aa = dynamic_cast<ArrayAccess*>(e)) {   // a row of a larger array
+        if (!rangeArrayShape(aa->arrayExpr.get(), elemType, elemPtr, dims) || dims.size() < 2) return false;
+        dims.erase(dims.begin());
+        return true;
+    }
+    return false;
+}
+
 void IRBuilder::visit(VariableDeclaration& node) {
     if (packedBitDecls_.count(&node)) return;   // (a bit of a __bitvars byte)
+    // a range-based for's element (#809): (a)[i], a an array; &(a)[i] for a
+    // pointer to the element (T *p : a, T the element's type)
+    if (node.rangeForArray && !rangeForChecked_.count(&node)) {   // its index
+        rangeForChecked_.insert(&node);
+        std::string et;
+        int ep = 0;
+        std::vector<int> dims;
+        if (rangeArrayShape(node.rangeForArray.get(), et, ep, dims) && dims[0] > 0 && dims[0] <= 255)
+            node.type = "unsigned char";
+    }
+    if (node.rangeForElem && !rangeForChecked_.count(&node)) {
+        rangeForChecked_.insert(&node);
+        auto* aa = dynamic_cast<ArrayAccess*>(node.initializer.get());
+        std::string et;
+        int ep = 0;
+        std::vector<int> dims;
+        if (!aa || !rangeArrayShape(aa->arrayExpr.get(), et, ep, dims))
+            throw std::runtime_error(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                "a range-based for needs an array whose size is known (not a pointer or an array parameter)"));
+        auto base = [&](const std::string& t) {
+            std::string r = resolveTypedefToStruct(t);
+            return getAggregateName(r);
+        };
+        if (dims.size() == 1 && node.arrayDims.empty() && !node.isFunctionPointer &&
+            node.pointerLevel == ep + 1 && base(node.type) == base(et)) {
+            auto amp = std::make_unique<UnaryOperation>("&", std::move(node.initializer));
+            amp->line = node.line; amp->column = node.column; amp->sourceFile = node.sourceFile;
+            node.initializer = std::move(amp);
+        }
+    }
     if (lintReport && node.initializer && node.pointerLevel == 0 && node.arrayDims.empty() && !node.isFunctionPointer &&
         lintSeen_.insert(&node).second) {
         IRTypeInfo to;
@@ -12372,3 +12450,4 @@ void IRBuilder::setTypedefMappings(const std::map<std::string, std::string>& typ
         }
     }
 }
+
