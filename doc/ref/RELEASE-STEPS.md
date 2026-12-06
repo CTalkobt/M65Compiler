@@ -3,7 +3,8 @@
 Checklist for preparing and publishing a release. The release itself is a tag `vX.Y.Z` on `main`: pushing
 it starts `.github/workflows/release.yml`, which builds the prebuilt archives with
 `src/release/package.sh` and attaches them to the tag's GitHub release, and pushes the Docker images to the
-GitHub Container Registry (steps 8 and 9).
+GitHub Container Registry (steps 8 and 9). The examples, a repository of their own used as the submodule
+`examples/` (#934), take the same tag on the commit the release pins (step 9).
 
 ---
 
@@ -145,6 +146,16 @@ and libraries (`bin/../lib/cc45`) relative to their own location.
 
 ## 7. Example Programs
 
+The examples are the git submodule `examples/` ([m65compiler-examples](https://github.com/CTalkobt/m65compiler-examples)).
+Without it `make test` skips them (and says so), so check that it is checked out, at the commit the tree pins,
+and that the commit is on the examples repository's `main` (the commit step 9 tags):
+
+```bash
+git submodule update --init examples
+git submodule status examples                  # a leading space: checked out at the pin ('-' not checked out, '+' moved)
+git -C examples fetch origin && git -C examples merge-base --is-ancestor HEAD origin/main && echo "on main"
+```
+
 `make test` already builds the examples and, with xemu, runs them (`test_examples.sh`). To build them
 without the emulator:
 
@@ -153,7 +164,8 @@ make -C examples
 make -C examples/disk       # the two examples disks
 ```
 
-**Gate: all examples build without errors.**
+**Gate: the submodule is at the pin, the pin is on the examples' `main`, and all examples build without errors
+(`make test`'s last example line: `Example tests: N passed, 0 failed, 0 skipped`).**
 
 ---
 
@@ -206,7 +218,23 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z — <one-line summary>"
 git push origin vX.Y.Z
 ```
 
-The tag starts the Release workflow, which:
+Tag the examples too, on the commit this release's `examples/` points at (the submodule's `HEAD` after the
+`git pull`, with `git submodule update`). The workflow does not: its token cannot push to another repository.
+The submodule's URL is https, which pushes only with credentials, so push over SSH:
+
+```bash
+git submodule update examples
+git -C examples tag -a vX.Y.Z -m "m65compiler vX.Y.Z's examples"
+git -C examples push git@github.com:CTalkobt/m65compiler-examples.git vX.Y.Z
+git ls-remote --tags https://github.com/CTalkobt/m65compiler-examples vX.Y.Z    # the tag is there
+```
+
+The examples have no version of their own: a release's examples are this tag (their README tells a reader with
+an installed release to build it), and their `main` follows the compiler's `main`. A maintenance branch
+(`vX.Y.x`, fixes for a release while `main` moves on) gets a branch of the same name in the examples repository
+only when an example needs a fix for it; its pins then point at that branch's commits.
+
+The compiler's tag starts the Release workflow, which:
 
 1. builds `m65compiler-X.Y.Z-linux-x86_64.tar.gz` and `m65compiler-X.Y.Z-linux-arm64.tar.gz` (statically
    linked, `package.sh linux-static`) and `m65compiler-X.Y.Z-macos-arm64.tar.gz` (`package.sh native`);
@@ -225,7 +253,7 @@ gh release edit vX.Y.Z --notes-file <notes.md> --draft=false
 ```
 
 **Gate: the workflow is green, the release has the three archives and `SHA256SUMS`, the images are on ghcr.io,
-and the release is published.**
+the examples repository has the tag `vX.Y.Z`, and the release is published.**
 
 ---
 
@@ -242,6 +270,7 @@ and the release is published.**
 ```bash
 make clean && make && make test && make test-xemu && bash src/test/run_gte_all.sh && bash src/test/test_cc_interop.sh
 git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z      # then publish the draft release
+git -C examples tag -a vX.Y.Z -m "m65compiler vX.Y.Z's examples" && git -C examples push git@github.com:CTalkobt/m65compiler-examples.git vX.Y.Z
 ```
 
 **All steps must exit 0. Any test failure blocks the release.**

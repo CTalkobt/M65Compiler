@@ -331,7 +331,8 @@ with zlib, `git submodule update --init examples` in a clone made without (and `
 that moves its pin, as for zlib). The compiler does not need it: without it `make test` skips the examples (and
 says so). Its Makefiles use this tree's `bin/` and `lib/`, or, in a clone of that repository alone, an installed
 toolchain on `PATH`. A change to an example is made in that repository, then the pin here moved to it
-(`git -C examples pull`, then commit `examples`).
+(`git -C examples pull`, then commit `examples`). The examples carry this tree's version: each release `vX.Y.Z`
+is a tag `vX.Y.Z` there too, the examples built and tested with it (build that tag with an installed release).
 
 ## Installation
 
