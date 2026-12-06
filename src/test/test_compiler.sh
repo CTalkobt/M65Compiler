@@ -1558,6 +1558,30 @@ else
     failed=$((failed + 1))
 fi
 
+# -ffloat-copy-call=auto|always|never (#1008): a file with too few copies to
+# pay for the helpers keeps its loops at auto, makes them calls at always
+# (smaller), never as -fno-float-copy-call; another value refused
+printf 'typedef float real;\nreal ax[8], bx[8];\nreal f(real x);\nreal dist(unsigned char i, unsigned char k) {\n    real dx = ax[i] - bx[k], dy = ax[i + 1] - bx[k + 1], dz = ax[i + 2] - bx[k + 2];\n    return dx * dx + dy * dy + dz * dz;\n}\n' > build/test/test_fcc.c
+fcc_ok=1
+for m in auto always never; do
+    ./bin/cc45 -O2 -ffloat-copy-call=$m -c build/test/test_fcc.c -o build/test/test_fcc_$m.o45 2>/dev/null || fcc_ok=0
+done
+fcc_size() { printf '%d' "0x$(./bin/objdump45 -h "$1" | awk '/TEXT/{print $3}')"; }
+if [ $fcc_ok = 1 ]; then
+    sa=$(fcc_size build/test/test_fcc_auto.o45); sl=$(fcc_size build/test/test_fcc_always.o45); sn=$(fcc_size build/test/test_fcc_never.o45)
+    [ "$sl" -lt "$sa" ] && [ "$sa" -le "$sn" ] || { echo "  sizes auto $sa, always $sl, never $sn"; fcc_ok=0; }
+    ./bin/objdump45 -d build/test/test_fcc_always.o45 | grep -q '__f32' || { echo "  always: no helper calls"; fcc_ok=0; }
+fi
+./bin/cc45 -O2 -ffloat-copy-call=often -c build/test/test_fcc.c -o build/test/test_fcc_x.o45 2>&1 | grep -q 'auto, always or never' ||
+    { echo "  -ffloat-copy-call=often: no error"; fcc_ok=0; }
+if [ $fcc_ok = 1 ]; then
+    echo "SUCCESS: -ffloat-copy-call=auto|always|never (#1008)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: -ffloat-copy-call=auto|always|never (#1008)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
