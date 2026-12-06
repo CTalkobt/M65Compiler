@@ -119,4 +119,54 @@ __fastcall__ signed int ssh_send(ssh_t *c, const void *buf, unsigned int len);
 __fastcall__ signed int ssh_recv(ssh_t *c, void *buf, unsigned int len);
 __fastcall__ signed int ssh_close(ssh_t *c);
 
+/* Ed25519 key pairs in OpenSSH's forms (#938): for logging in with a key
+ * and for ssh-keygen / ssh-copy-id's work on the MEGA65.
+ *   ssh_key_generate(&k)       a new key: 32 random bytes (crypto_random),
+ *                              its public key (ed25519_public, about 3 s)
+ *   ssh_key_public_line(out, size, k.pub, comment)
+ *                              "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... comment",
+ *                              the line authorized_keys takes: its length, or
+ *                              -1 (EMSGSIZE: size below 82 + the comment)
+ *   ssh_key_format(out, size, &k, comment)
+ *                              the private key file's text, OpenSSH's
+ *                              "-----BEGIN OPENSSH PRIVATE KEY-----" form
+ *                              (openssh-key-v1, unencrypted: cipher and KDF
+ *                              "none"): its length (about 400 + 4/3 of the
+ *                              comment), or -1 (EMSGSIZE; EINVAL for a
+ *                              comment over 128 characters)
+ *   ssh_key_parse(&k, text, len, comment, csize)
+ *                              the key from such a text (ssh-keygen -t
+ *                              ed25519 -N '''s too; CR LF line ends taken):
+ *                              0, or -1 EINVAL (not the format) or
+ *                              EOPNOTSUPP (a passphrase, #941, or another
+ *                              key type); the key's comment into comment
+ *                              (csize bytes, may be NULL). text is decoded
+ *                              in place and cleared.
+ * and on a drive, sequential files of these texts:
+ *   ssh_key_save(&k, comment, "id_ed25519", 8)       the private key
+ *   ssh_key_save_public(k.pub, comment, "id_ed25519.pub", 8)  its line
+ *   ssh_key_load(&k, comment, csize, "id_ed25519", 8)
+ *                              0, or -1: EIO (a drive error), ENOENT (no
+ *                              such file), EMSGSIZE (a file over 640
+ *                              bytes), ssh_key_parse's errors
+ * File names are written in lower case (cc45's PETSCII: "id_ed25519" is the
+ * DOS's ID_ED25519). A file is replaced when it exists ("@0:"). The text is ASCII, so the files
+ * copy to and from a PC as they are (disk45 extract / add); the comment is
+ * cc45's string, its letters converted as the user name's above. The seed
+ * is the secret: the library clears its copies (ssh_key_save's and
+ * ssh_key_load's 640-byte buffer, ssh_key_format's). C: stdlib/ssh_key.c,
+ * ssh_keyfile.c (with <stdio.h>'s cbm_open_ext, cbm_read, cbm_write). */
+typedef struct {
+    unsigned char seed[32];             /* the private key */
+    unsigned char pub[32];              /* its public key */
+} ssh_key_t;
+void ssh_key_generate(ssh_key_t *k);
+signed int ssh_key_public_line(char *out, unsigned int size, const unsigned char pub[32], const char *comment);
+signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, const char *comment);
+signed int ssh_key_parse(ssh_key_t *k, char *text, unsigned int len, char *comment, unsigned int csize);
+signed int ssh_key_save(const ssh_key_t *k, const char *comment, const char *file, unsigned char device);
+signed int ssh_key_save_public(const unsigned char pub[32], const char *comment, const char *file,
+                               unsigned char device);
+signed int ssh_key_load(ssh_key_t *k, char *comment, unsigned int csize, const char *file, unsigned char device);
+
 #endif

@@ -3425,6 +3425,47 @@ for edmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_ed25519_xemu.c $edname (compilation/linking failed)" "src/test-resources/test_ed25519_xemu.c" "build/test/test_ed25519_${edname}_xemu.prg" "$edflags" -- "test_ed25519_$edname" "build/test/test_ed25519_${edname}_xemu.prg" "C0C0" 3 "01 01 AA"
 done
 
+# Test: <crypto.h>'s ed25519_public and ed25519_sign against RFC 8032's
+# tests (#938, #939; data from src/test/gen_ed25519_sign_test.py)
+for edmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r edname edflags <<< "$edmode"
+    echo "Testing test_ed25519_sign_xemu.c ($edname)..."
+    xemu_case "FAIL: test_ed25519_sign_xemu.c $edname (compilation/linking failed)" "src/test-resources/test_ed25519_sign_xemu.c" "build/test/test_ed25519_sign_${edname}_xemu.prg" "$edflags" -- "test_ed25519_sign_$edname" "build/test/test_ed25519_sign_${edname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
+# Test: <ssh.h>'s key files (#938): keys ssh-keygen made (PCKEY, ENCKEY with
+# a passphrase) loaded, a key saved (MYKEY, MYKEY.PUB); then the PC's
+# ssh-keygen -y reads MYKEY and gives MYKEY.PUB's line
+for skmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r skname skflags <<< "$skmode"
+    skd="build/test/test_ssh_key_${skname}.d81"
+    rm -f "$skd"
+    echo "Testing test_ssh_key_xemu.c ($skname)..."
+    if ./bin/disk45 create "$skd" -n KEYS >/dev/null 2>&1 &&
+       ./bin/disk45 add "$skd" src/test-resources/test_ssh_key_pc.seq PCKEY >/dev/null 2>&1 &&
+       ./bin/disk45 add "$skd" src/test-resources/test_ssh_key_enc.seq ENCKEY >/dev/null 2>&1 &&
+       compile_link_test "src/test-resources/test_ssh_key_xemu.c" "build/test/test_ssh_key_${skname}_xemu.prg" "$skflags"; then
+        XEMU_SYNC=1 run_xemu_test "test_ssh_key_$skname" "build/test/test_ssh_key_${skname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA" \
+            -8 "$PWD/$skd"
+        if command -v ssh-keygen >/dev/null 2>&1; then
+            rm -f "build/test/test_ssh_key_${skname}.key" "build/test/test_ssh_key_${skname}.pub"
+            if ./bin/disk45 extract "$skd" MYKEY "build/test/test_ssh_key_${skname}.key" >/dev/null 2>&1 &&
+               ./bin/disk45 extract "$skd" MYKEY.PUB "build/test/test_ssh_key_${skname}.pub" >/dev/null 2>&1 &&
+               chmod 600 "build/test/test_ssh_key_${skname}.key" &&
+               [ "$(ssh-keygen -y -f "build/test/test_ssh_key_${skname}.key" 2>/dev/null)" = "$(cat "build/test/test_ssh_key_${skname}.pub")" ]; then
+                echo "PASS: ssh-keygen reads the key the MEGA65 wrote ($skname)"
+                passed=$((passed + 1))
+            else
+                echo "FAIL: ssh-keygen reading the key the MEGA65 wrote ($skname)"
+                failed=$((failed + 1))
+            fi
+        fi
+    else
+        echo "FAIL: test_ssh_key_xemu.c $skname (build failed)"
+        failed=$((failed + 1))
+    fi
+done
+
 # Test: <ssh.h>'s client (#912) against a server the program plays (the
 # conversation made by src/test/gen_ssh_test.py)
 for shmode in "zp|" "stack|-fno-zpcall"; do

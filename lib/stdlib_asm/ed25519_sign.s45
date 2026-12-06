@@ -1,0 +1,443 @@
+; ed25519_sign.s45 — Ed25519 public keys and signatures (RFC 8032) for
+; <crypto.h> (#938, #939)
+;
+;   void ed25519_public(pub[32], seed[32])      the public key of a private
+;       key (its 32-byte seed): RFC 8032 5.1.5
+;   void ed25519_sign(sig[64], msg, len, seed[32], pub[32])
+;       msg's signature (R, S) by the key: RFC 8032 5.1.6
+;
+; h = SHA-512(seed); a = h's first half clamped (the low 3 bits cleared,
+; bit 255 cleared, bit 254 set); A = [a]B encoded is the public key.
+; Signing: r = SHA-512(h's second half || msg) mod L, R = [r]B encoded,
+; k = SHA-512(R || pub || msg) mod L, S = (r + k a) mod L.
+;
+; [s]B by bits from the top (256 of them): P doubled, then B or 0 (the
+; neutral point) added, which one chosen by a mask; RFC 8032's addition is
+; complete, so adding 0 is the same work. The reductions mod L are
+; ed25519.s45's (masked too), k a on the 8 x 8-bit products of the hardware
+; multiplier. So no branch or index depends on a secret: constant time.
+; About 2.8 s a scalar multiplication: ed25519_public about 2.9 s,
+; ed25519_sign about 3 s and the hashing of the message twice.
+;
+; The work areas (ed25519.s45's and fe25519.s45's, x25519's ladder
+; variables) are cleared at the end: nothing of the key is left.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _ed25519_public, _ed25519_sign
+.extern ___fe_run, ___fe_ram, ___ed_ram, _sha512_init, _sha512_update, _sha512_final
+.extern ___ed_dbl, ___ed_padd, ___ed_basep, ___ed_encode, ___ed_modl, ___ed_copy, ___ed_hash
+
+; as in ed25519.s45: P, Q, and TB (the encoded point) in x25519's ladder
+; variables (fe25519.s45's ___x_k on)
+#define ___x_k ___fe_ram+192
+#define PX ___x_k
+#define PY ___x_k+32
+#define PZ ___x_k+64
+#define QX ___x_k+128
+#define QY ___x_k+160
+#define QZ ___x_k+192
+#define TB ___x_k+416
+FE_SIZE = 867
+
+; ed25519.s45's work area (ED_SIZE bytes from ___ed_ram); its offsets
+ED_SIZE = 752
+; B - A in verify: here the scalars and the arguments
+#define A_SC ___ed_ram+0
+#define PRE ___ed_ram+32
+#define R_SC ___ed_ram+64
+#define ARGS ___ed_ram+96
+; SHA-512's output, h mod L, the scalar of [s]B, WK (temporaries here)
+#define HH ___ed_ram+384
+#define KS ___ed_ram+448
+#define SS ___ed_ram+480
+#define WK ___ed_ram+512
+#define BITN ___ed_ram+553
+#define CNT ___ed_ram+554
+#define CTX ___ed_ram+555
+
+; the arguments as they came ($10 on): sig/pub, msg/seed, len, seed, pub
+#define AR0 ARGS
+#define AR1 ARGS+2
+#define AR2 ARGS+4
+#define AR3 ARGS+6
+#define AR4 ARGS+8
+; the mask (0 or $FF), a carry, the product's row
+#define MASK WK
+#define CRY WK+1
+#define T1 WK+2
+#define II WK+3
+
+SRC = $0C                   ; copies' source and destination (__zp_scratch)
+DST = $0E
+WCNT = $08                  ; __eds_wipe's count (in the area it clears: not CNT)
+
+MULA = $D770
+MULB = $D774
+MULO = $D778
+
+.segment "code"
+
+.macro run tbl
+    lda #<(tbl)
+    ldx #>(tbl)
+    jsr ___fe_run
+.endmacro
+
+.macro copy dst, src, n
+    lda #<(src)
+    sta SRC
+    lda #>(src)
+    sta SRC+1
+    lda #<(dst)
+    sta DST
+    lda #>(dst)
+    sta DST+1
+    ldy #(n)-1
+    jsr ___ed_copy
+.endmacro
+
+; SHA-512 into CTX: started
+proc __eds_init
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    jmp _sha512_init
+endproc
+
+; ... and finished into HH
+proc __eds_final
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    lda #<HH
+    sta $12
+    lda #>HH
+    sta $13
+    jmp _sha512_final
+endproc
+
+; the message (AR1, AR2 bytes) hashed
+proc __eds_msg
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    ldx #3
+@a:
+    lda AR1,x
+    sta $12,x
+    dex
+    bpl @a
+    jmp _sha512_update
+endproc
+
+; HH = SHA-512(seed at A/X); A_SC = its first half clamped, PRE its second
+proc __eds_seed
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha
+    phx
+    jsr __eds_init
+    plx
+    pla
+    ldy #32
+    jsr ___ed_hash
+    jsr __eds_final
+    copy A_SC, HH, 64       ; (A_SC and PRE: 64 bytes)
+    lda A_SC
+    and #$F8
+    sta A_SC
+    lda A_SC+31
+    and #$7F
+    ora #$40
+    sta A_SC+31
+    rts
+endproc
+
+; TB = [SS]B encoded, in constant time
+proc __eds_smul
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #127                ; P = 0: (0, 1, 1, 0)
+    lda #0
+@zero:
+    sta PX,x
+    dex
+    bpl @zero
+    lda #1
+    sta PY
+    sta PZ
+    lda #255
+    sta BITN
+@step:
+    run ___ed_dbl
+    lda BITN                ; the bit, in bit 0
+    lsr a
+    lsr a
+    lsr a
+    tax
+    lda SS,x
+    pha
+    lda BITN
+    and #7
+    tax
+    pla
+@shift:
+    cpx #0
+    beq @shifted
+    lsr a
+    dex
+    bra @shift
+@shifted:
+    and #1                  ; the mask: $FF for B, 0 for 0
+    eor #$FF
+    clc
+    adc #1
+    sta MASK
+    ldx #127                ; Q = B & the mask, and 1 in Y and Z for 0
+@sel:
+    lda ___ed_basep,x
+    and MASK
+    sta QX,x
+    dex
+    bpl @sel
+    lda MASK
+    eor #$FF
+    and #1
+    pha
+    ora QY
+    sta QY
+    pla
+    ora QZ
+    sta QZ
+    run ___ed_padd
+    dec BITN
+    lda BITN
+    cmp #$FF
+    bne @step
+    jmp ___ed_encode
+endproc
+
+; the work areas cleared
+proc __eds_wipe
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda #<___ed_ram
+    sta DST
+    lda #>___ed_ram
+    sta DST+1
+    lda #<ED_SIZE
+    ldx #>ED_SIZE
+    jsr @clear
+    lda #<___fe_ram
+    sta DST
+    lda #>___fe_ram
+    sta DST+1
+    lda #<FE_SIZE
+    ldx #>FE_SIZE
+@clear:                     ; X:A bytes from (DST)
+    sta WCNT
+    stx WCNT+1
+    ldy #0
+@byte:
+    lda WCNT
+    ora WCNT+1
+    beq @done
+    lda #0
+    sta (DST),y
+    inc DST
+    bne @dec
+    inc DST+1
+@dec:
+    lda WCNT
+    bne @lo
+    dec WCNT+1
+@lo:
+    dec WCNT
+    bra @byte
+@done:
+    rts
+endproc
+
+; void ed25519_public(unsigned char pub[32], const unsigned char seed[32])
+;   $10, $12
+proc _ed25519_public
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@args:
+    lda $10,x
+    sta ARGS,x
+    dex
+    bpl @args
+    lda AR1
+    ldx AR1+1
+    jsr __eds_seed
+    copy SS, A_SC, 32
+    jsr __eds_smul
+    lda AR0
+    sta DST
+    lda AR0+1
+    sta DST+1
+    jsr __eds_out
+    jmp __eds_wipe
+    .func_flags zp_call
+endproc
+
+; (DST) = TB, 32 bytes
+proc __eds_out
+    .reg_clobbers A, Y
+    .flag_clobbers N, Z
+    lda #<(TB)
+    sta SRC
+    lda #>(TB)
+    sta SRC+1
+    ldy #31
+    jmp ___ed_copy
+endproc
+
+; void ed25519_sign(unsigned char sig[64], const void *msg, unsigned int len,
+;   const unsigned char seed[32], const unsigned char pub[32])
+;   $10, $12, $14, $16, $18
+proc _ed25519_sign
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #9
+@args:
+    lda $10,x
+    sta ARGS,x
+    dex
+    bpl @args
+    lda AR3
+    ldx AR3+1
+    jsr __eds_seed
+    ; r = SHA-512(prefix || msg) mod L
+    jsr __eds_init
+    lda #<PRE
+    ldx #>PRE
+    ldy #32
+    jsr ___ed_hash
+    jsr __eds_msg
+    jsr __eds_final
+    jsr ___ed_modl
+    copy R_SC, KS, 32
+    copy SS, KS, 32
+    ; R = [r]B: the signature's first half
+    jsr __eds_smul
+    lda AR0
+    sta DST
+    lda AR0+1
+    sta DST+1
+    jsr __eds_out
+    ; k = SHA-512(R || pub || msg) mod L
+    jsr __eds_init
+    lda AR0
+    ldx AR0+1
+    ldy #32
+    jsr ___ed_hash
+    lda AR4
+    ldx AR4+1
+    ldy #32
+    jsr ___ed_hash
+    jsr __eds_msg
+    jsr __eds_final
+    jsr ___ed_modl          ; (HH left 0)
+    ; HH = k a + r, then S = HH mod L
+    lda #0
+    ldx #2
+@mz:
+    sta MULA+1,x
+    sta MULB+1,x
+    dex
+    bpl @mz
+    lda #<HH
+    sta DST
+    lda #>HH
+    sta DST+1
+    ldx #0
+@row:
+    stx II
+    lda KS,x
+    sta MULA
+    lda #0
+    sta CRY
+    ldy #0
+@col:
+    lda A_SC,y
+    sta MULB
+    clc                     ; HH[i + j] + k[i] a[j] + the carry: 16 bits
+    lda MULO
+    adc (DST),y
+    sta T1
+    lda MULO+1
+    adc #0
+    tax
+    clc
+    lda T1
+    adc CRY
+    sta (DST),y
+    txa
+    adc #0
+    sta CRY
+    iny
+    cpy #32
+    bne @col
+    sta (DST),y             ; (A: the carry)
+    inc DST                 ; the next row one byte up
+    bne @nc
+    inc DST+1
+@nc:
+    ldx II
+    inx
+    cpx #32
+    bne @row
+    ldx #0                  ; + r (C kept: inx, dey and bne leave it)
+    ldy #32
+    clc
+@addr:
+    lda R_SC,x
+    adc HH,x
+    sta HH,x
+    inx
+    dey
+    bne @addr
+    ldy #32
+@addc:
+    lda HH,x
+    adc #0
+    sta HH,x
+    inx
+    dey
+    bne @addc
+    jsr ___ed_modl
+    lda AR0                 ; S: the second half
+    clc
+    adc #32
+    sta DST
+    lda AR0+1
+    adc #0
+    sta DST+1
+    lda #<(KS)
+    sta SRC
+    lda #>(KS)
+    sta SRC+1
+    ldy #31
+    jsr ___ed_copy
+    jmp __eds_wipe
+    .func_flags zp_call
+endproc

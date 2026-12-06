@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<ssh.h>` / `<crypto.h>`: Ed25519 key pairs, signing and OpenSSH key files (#938)
+
+- `ed25519_public(pub, seed)` and `ed25519_sign(sig, msg, len, seed, pub)` (RFC 8032 5.1.5, 5.1.6):
+  `lib/stdlib_asm/ed25519_sign.s45`, 650 bytes on `ed25519.s45`'s point formulas and field, constant time (the
+  scalar multiplication adds B or the neutral point by a mask; `ed25519.s45`'s reduction mod L is now masked
+  too), the work areas cleared afterwards; about 2.7 s each in xemu.
+- `ssh_key_t`, `ssh_key_generate`, `ssh_key_public_line` (`ssh-ed25519 AAAA... comment`), `ssh_key_format` /
+  `ssh_key_parse` (OpenSSH's `openssh-key-v1` private key file, unencrypted; a passphrase-protected key is
+  `EOPNOTSUPP`, #941), and on a drive `ssh_key_save`, `ssh_key_save_public`, `ssh_key_load`
+  (`lib/stdlib/ssh_key.c`, `ssh_keyfile.c`).
+- Tests: `test_ed25519_sign_xemu.c` (RFC 8032's vectors), `test_ssh_key_xemu.c` (a key from `ssh-keygen` loaded,
+  a key saved; the PC's `ssh-keygen -y` reads the file the MEGA65 wrote), both conventions.
+
 ### A function that calls itself keeps static allocation (#1013, step 1)
 
 - A function whose only cycle is a direct call of itself, taking no address of its own parameters or locals

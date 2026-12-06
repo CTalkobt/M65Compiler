@@ -19,6 +19,8 @@
 cc45.icallinfo = 1
 
 .global _ed25519_verify
+; for ed25519_sign.s45 (ed25519_public, ed25519_sign: #938, #939)
+.global ___ed_dbl, ___ed_padd, ___ed_basep, ___ed_encode, ___ed_modl, ___ed_copy, ___ed_hash
 .extern ___fe_run, ___fe_ram, ___ed_ram, _sha512_init, _sha512_update, _sha512_final
 
 ; P (the sum), Q (what is added), -A (each X, Y, Z, T: a block of 128) and
@@ -127,6 +129,7 @@ ONE:
     .byte $01, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
     .byte $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00, $00
 ; the base point B: X, Y, Z, T
+___ed_basep:
 BASEP:
     .byte $1A, $D5, $25, $8F, $60, $2D, $56, $C9, $B2, $A7, $25, $95, $60, $C7, $2C, $69
     .byte $5C, $DC, $D6, $FD, $31, $E2, $A4, $C0, $FE, $53, $6E, $CD, $D3, $36, $69, $21
@@ -151,6 +154,7 @@ DD:
 EZERO:      .res 32         ; 0 (a copy is an add of it)
 
 ; P = 2 P (RFC 8032 5.1.4's doubling)
+___ed_dbl:
 DBL:
     .byte OP_MUL
     .word TA, PX, PX        ; A = X^2
@@ -182,7 +186,8 @@ DBL:
     .word PZ, TF, TG
     .byte OP_END
 
-; P = P + Q (RFC 8032 5.1.4's addition)
+; P = P + Q (RFC 8032 5.1.4's addition; complete: P or Q may be 0 or the same)
+___ed_padd:
 PADD:
     .byte OP_SUB
     .word TA, PY, PX
@@ -377,11 +382,11 @@ ENC:
     lda #>(dst)
     sta DST+1
     ldy #(n)-1
-    jsr __ed_copy
+    jsr ___ed_copy
 .endmacro
 
 ; (DST) = (SRC), Y + 1 bytes (up to 128)
-proc __ed_copy
+proc ___ed_copy
     .reg_clobbers A, Y
     .flag_clobbers N, Z
 @byte:
@@ -390,6 +395,7 @@ proc __ed_copy
     dey
     bpl @byte
     rts
+    .func_flags zp_call
 endproc
 
 ; the 32 bytes at DST reduced below p (they are below 2^256 < 3p)
@@ -473,8 +479,9 @@ proc __ed_below_l
 endproc
 
 ; KS = HH (512 bits, little-endian) mod L: bit by bit from the top, KS =
-; 2 KS + the bit, L taken off when it fits (KS stays below L < 2^253)
-proc __ed_modl
+; 2 KS + the bit, L taken off when it fits (KS stays below L < 2^253);
+; constant time. HH is left 0, SIGN changed.
+proc ___ed_modl
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z, V
     ldx #31
@@ -508,19 +515,24 @@ proc __ed_modl
     inx
     dey
     bne @sub
-    bcc @next               ; below L: kept
+    lda #0                  ; the mask: $00 when L fitted (C set: WK
+    sbc #0                  ; taken), $FF when not (KS kept); the same
+    sta SIGN                ; work either way (signing's scalars are secret)
     ldx #31
 @take:
-    lda WK,x
+    lda KS,x
+    eor WK,x
+    and SIGN
+    eor WK,x
     sta KS,x
     dex
     bpl @take
-@next:
     dec CNT
     bne @bit
     dec BITN
     bpl @byte
     rts
+    .func_flags zp_call
 endproc
 
 ; signed int ed25519_verify(const unsigned char sig[64], const void *msg,
@@ -649,11 +661,11 @@ proc _ed25519_verify
     lda SG
     ldx SG+1
     ldy #32
-    jsr __ed_hash
+    jsr ___ed_hash
     lda PB
     ldx PB+1
     ldy #32
-    jsr __ed_hash
+    jsr ___ed_hash
     lda #<CTX
     sta $10
     lda #>CTX
@@ -676,7 +688,7 @@ proc _ed25519_verify
     lda #>HH
     sta $13
     jsr _sha512_final
-    jsr __ed_modl
+    jsr ___ed_modl
     ; B - A
     copy PX, BASEP, 128
     copy QX, NAX, 128
@@ -748,7 +760,26 @@ proc _ed25519_verify
     beq @encode
     jmp @step
 @encode:
-    ; R' = P encoded: y, and x's low bit as the top bit
+    jsr ___ed_encode        ; R' = P encoded
+    lda SG                  ; = R?
+    sta SRC
+    lda SG+1
+    sta SRC+1
+    jsr __ed_equal
+    beq @good
+    jmp @bad
+@good:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; TB = P encoded (RFC 8032 5.1.2): y, and x's low bit as the top bit
+proc ___ed_encode
+    .zp_clobbers $0A, $0B, $0C, $0D, $0E, $0F
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     copy Z0, PZ, 32
     run CHAIN
     run INVT
@@ -770,22 +801,13 @@ proc _ed25519_verify
     ora #$80
     sta TB+31
 @y_top:
-    lda SG                  ; = R?
-    sta SRC
-    lda SG+1
-    sta SRC+1
-    jsr __ed_equal
-    beq @good
-    jmp @bad
-@good:
-    lda #0
-    tax
     rts
     .func_flags zp_call
 endproc
 
 ; sha512_update(CTX, A/X, Y bytes)
-proc __ed_hash
+proc ___ed_hash
+    .zp_clobbers $10, $11, $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     sta $12
@@ -798,4 +820,5 @@ proc __ed_hash
     lda #>CTX
     sta $11
     jmp _sha512_update
+    .func_flags zp_call
 endproc
