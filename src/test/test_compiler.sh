@@ -1692,6 +1692,27 @@ else
     failed=$((failed + 1))
 fi
 
+# Struct constructors (#814): a global or static object constructed with
+# arguments, two constructors, a base without one are errors; T x(); stays a
+# prototype
+printf 'struct P { unsigned char x; P(unsigned char a) { this->x = a; } };\nstruct P g(3);\n' > build/test/test_ctor_g.c
+printf 'struct P { unsigned char x; P(unsigned char a) { this->x = a; } };\nvoid f(void) { static struct P s(3); }\n' > build/test/test_ctor_s.c
+printf 'struct P { unsigned char x; P(unsigned char a) { this->x = a; } P(void) { this->x = 0; } };\n' > build/test/test_ctor_two.c
+printf 'struct B { unsigned char t; };\nstruct D : B { D(unsigned char a) : B(a) { } };\n' > build/test/test_ctor_base.c
+printf 'struct P { unsigned char x; P(unsigned char a) { this->x = a; } };\nstruct P mk(unsigned char);\nvoid f(void) { struct P q(); }\n' > build/test/test_ctor_proto.c
+ctor_err() { ! ./bin/cc45 -O2 -c "build/test/$1.c" -o "build/test/$1.o45" > "build/test/$1.err" 2>&1 && grep -q "$2" "build/test/$1.err"; }
+if ctor_err test_ctor_g 'a global object constructed with arguments' &&
+   ctor_err test_ctor_s 'a static object constructed with arguments' &&
+   ctor_err test_ctor_two 'has a constructor already' &&
+   ctor_err test_ctor_base "struct 'B' has no constructor" &&
+   ./bin/cc45 -O2 -c build/test/test_ctor_proto.c -o build/test/test_ctor_proto.o45 2>/dev/null; then
+    echo "SUCCESS: struct constructors: errors, T x(); a prototype (#814)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: struct constructors (#814)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
 # through another file

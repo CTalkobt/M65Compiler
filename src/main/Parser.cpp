@@ -186,6 +186,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
         while (match(TokenType::EXTENSION) || tryParseAttribute()) {}
         // Skip stray semicolons at top level (e.g., }; after function)
         if (match(TokenType::SEMICOLON)) continue;
+        if (!ctorParams_.empty()) tryCtorDeclaration(true);   // (an error: #814)
         rewriteUsingAlias();
         rewriteAuto();
         if (match(TokenType::TYPEDEF)) {
@@ -1341,7 +1342,9 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         if (tokens[pos-1].type == TokenType::STATIC) isStatic = true;
         if (tokens[pos-1].type == TokenType::FAR) isFar = true;
     }
-    {
+    if (!ctorParse_.empty()) {
+        returnType = "void";   // a constructor (#814): its name next
+    } else {
         auto ts = parseTypeSpecifier();
         // (__far among the type's qualifiers: of the function; after the
         // type of a pointer it returns, T __far *f(): a far pointer)
@@ -1922,6 +1925,47 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         func->isFinal = true;
     }
 
+    // A constructor's initializer list (#814): ': Base(args), member(value)'
+    // (the base struct's constructor called on this, a member assigned),
+    // before the body's statements, in the order written
+    std::vector<std::pair<std::vector<Token>, Token>> ctorInits;
+    if (!ctorParse_.empty() && match(TokenType::COLON)) {
+        do {
+            const Token& nm = expect(TokenType::IDENTIFIER, "Expected a base struct or a member in a constructor's initializer list");
+            if (peek().type != TokenType::OPEN_PAREN)
+                expect(TokenType::OPEN_PAREN, "Expected '(' after '" + nm.value + "' in a constructor's initializer list");
+            std::vector<Token> args;
+            size_t after = 0;
+            if (!argTokens(pos, args, after)) expect(TokenType::CLOSE_PAREN, "Expected ')'");
+            pos = after;
+            std::vector<Token> st;
+            if (!ctorBase_.empty() && nm.value == ctorBase_) {
+                if (!ctorParams_.count(ctorBase_))
+                    throw std::runtime_error(formatDiagnostic(nm.sourceFile, nm.line, nm.column, Severity::Error,
+                        "struct '" + ctorBase_ + "' has no constructor"));
+                // Base__ctor((struct Base *)this, args);
+                std::vector<Token> obj{synthToken(nm, TokenType::OPEN_PAREN, "("), synthToken(nm, TokenType::OPEN_PAREN, "("),
+                                       synthToken(nm, TokenType::STRUCT, "struct"), synthToken(nm, TokenType::IDENTIFIER, ctorBase_),
+                                       synthToken(nm, TokenType::STAR, "*"), synthToken(nm, TokenType::CLOSE_PAREN, ")"),
+                                       synthToken(nm, TokenType::IDENTIFIER, "this"), synthToken(nm, TokenType::CLOSE_PAREN, ")")};
+                st = ctorCallTokens(ctorBase_, {}, args, nm);
+                st.erase(st.begin() + 2);   // (no '&': this is the address)
+                st.insert(st.begin() + 2, obj.begin(), obj.end());
+            } else {
+                if (args.empty())
+                    throw std::runtime_error(formatDiagnostic(nm.sourceFile, nm.line, nm.column, Severity::Error,
+                        "a member in a constructor's initializer list needs a value: " + nm.value + "(value)"));
+                // this->member = (value);
+                st = {synthToken(nm, TokenType::IDENTIFIER, "this"), synthToken(nm, TokenType::ARROW, "->"), nm,
+                      synthToken(nm, TokenType::EQUALS, "="), synthToken(nm, TokenType::OPEN_PAREN, "(")};
+                st.insert(st.end(), args.begin(), args.end());
+                st.push_back(synthToken(nm, TokenType::CLOSE_PAREN, ")"));
+                st.push_back(synthToken(nm, TokenType::SEMICOLON, ";"));
+            }
+            ctorInits.push_back({st, nm});
+        } while (match(TokenType::COMMA));
+    }
+
     currentFunctionName = fullName;
     currentFunction = func.get();
 
@@ -1936,6 +1980,13 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         func->signedDefault = signedDefault;
         nextBlockIsFunctionBody_ = true;
         func->body = parseCompoundStatement();
+        if (!ctorInits.empty() && func->body) {
+            std::vector<std::unique_ptr<Statement>> inits;
+            for (auto& [toks, at] : ctorInits)
+                parseFrom(toks, at, [&]() { inits.push_back(parseStatement()); });
+            for (size_t k = 0; k < inits.size(); k++)
+                func->body->statements.insert(func->body->statements.begin() + k, std::move(inits[k]));
+        }
     }
 
     currentFunctionName = savedFunctionName;
@@ -1999,6 +2050,146 @@ void Parser::declareLocals(Statement* st) {
         for (auto& x : cs->statements) declareLocals(x.get());
 }
 
+// Tokens parsed as though they stood at the current position (the
+// lowerings of #814): a statement or an expression; the tokens must be used
+// up. at: where a token added carries its position from
+void Parser::parseFrom(std::vector<Token> toks, const Token& at, const std::function<void()>& fn) {
+    Token end = at;
+    end.type = TokenType::END_OF_FILE;
+    end.value.clear();
+    toks.push_back(end);
+    std::swap(tokens, toks);   // (the elements stay where they are: Token& held elsewhere still valid)
+    size_t saved = pos;
+    pos = 0;
+    try {
+        fn();
+    } catch (...) {
+        std::swap(tokens, toks);
+        pos = saved;
+        throw;
+    }
+    bool all = peek().type == TokenType::END_OF_FILE;
+    std::swap(tokens, toks);
+    pos = saved;
+    if (!all) throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error,
+        "unexpected tokens in a constructor's arguments"));
+}
+
+Token Parser::synthToken(const Token& at, TokenType type, const std::string& value) {
+    Token k = at;
+    k.type = type;
+    k.value = value;
+    k.escMask.clear();
+    return k;
+}
+
+// The struct tag a type name names when that struct has a constructor
+// (#814): a typedef of it, or the tag used as a type name; "" otherwise
+std::string Parser::ctorTagOf(const std::string& typeName) {
+    if (typeName.empty()) return "";
+    std::string tag;
+    if (StructDefinition* d = aggregateOf(typeName)) tag = d->name;
+    else if (structs.count(typeName)) tag = typeName;
+    return ctorParams_.count(tag) ? tag : "";
+}
+
+// The tokens of a parenthesized argument list from the '(' at i: those
+// between it and its ')', and the index after the ')'; false when it is not
+// closed
+bool Parser::argTokens(size_t i, std::vector<Token>& args, size_t& after) {
+    int depth = 0;
+    for (size_t k = i; k < tokens.size(); k++) {
+        TokenType t = tokens[k].type;
+        if (t == TokenType::END_OF_FILE) return false;
+        if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE || t == TokenType::OPEN_BRACE) depth++;
+        else if (t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE || t == TokenType::CLOSE_BRACE) {
+            if (--depth == 0) {
+                args.assign(tokens.begin() + i + 1, tokens.begin() + k);
+                after = k + 1;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// TAG__ctor(&obj, args...);
+std::vector<Token> Parser::ctorCallTokens(const std::string& tag, const std::vector<Token>& obj,
+                                          const std::vector<Token>& args, const Token& at) {
+    std::vector<Token> t{synthToken(at, TokenType::IDENTIFIER, tag + "__ctor"), synthToken(at, TokenType::OPEN_PAREN, "("),
+                         synthToken(at, TokenType::AMPERSAND, "&")};
+    t.insert(t.end(), obj.begin(), obj.end());
+    if (!args.empty()) {
+        t.push_back(synthToken(at, TokenType::COMMA, ","));
+        t.insert(t.end(), args.begin(), args.end());
+    }
+    t.push_back(synthToken(at, TokenType::CLOSE_PAREN, ")"));
+    t.push_back(synthToken(at, TokenType::SEMICOLON, ";"));
+    return t;
+}
+
+// A declaration of an object constructed with arguments (#814):
+//   [static] struct T x(args);   T x(args);   struct T x = T(args);
+// is the declaration and the constructor's call, TAG__ctor(&x, args), in the
+// enclosing scope; null when the tokens are not one (nothing consumed).
+// fileScope: an error there (not run at start-up)
+std::unique_ptr<Statement> Parser::tryCtorDeclaration(bool fileScope) {
+    size_t i = pos;
+    bool isStatic = false;
+    if (tokens[i].type == TokenType::STATIC) { isStatic = true; i++; }
+    size_t typeStart = i;
+    std::string tag;
+    if (tokens[i].type == TokenType::STRUCT && i + 1 < tokens.size() && tokens[i + 1].type == TokenType::IDENTIFIER) {
+        tag = ctorTagOf("struct " + tokens[i + 1].value);
+        i += 2;
+    } else if (tokens[i].type == TokenType::IDENTIFIER) {
+        tag = ctorTagOf(tokens[i].value);
+        i += 1;
+    }
+    if (tag.empty() || i + 1 >= tokens.size() || tokens[i].type != TokenType::IDENTIFIER) return nullptr;
+    size_t typeEnd = i;
+    const Token& nameTok = tokens[i++];
+    std::vector<Token> args;
+    size_t after = 0;
+    if (tokens[i].type == TokenType::OPEN_PAREN) {
+        if (tokens[i + 1].type == TokenType::CLOSE_PAREN) return nullptr;   // T x(); declares a function
+        size_t save = pos;
+        pos = i + 1;
+        bool typeNext = isTypeStartToken();
+        pos = save;
+        if (typeNext) return nullptr;                                         // a prototype
+        if (!argTokens(i, args, after)) return nullptr;
+    } else if (tokens[i].type == TokenType::EQUALS && i + 2 < tokens.size() &&
+               tokens[i + 1].type == TokenType::IDENTIFIER && tokens[i + 2].type == TokenType::OPEN_PAREN &&
+               ctorTagOf(tokens[i + 1].value) == tag) {
+        if (!argTokens(i + 2, args, after)) return nullptr;
+    } else {
+        return nullptr;
+    }
+    if (after >= tokens.size() || tokens[after].type != TokenType::SEMICOLON) {
+        if (after < tokens.size() && tokens[after].type == TokenType::COMMA)
+            throw std::runtime_error(formatDiagnostic(tokens[after].sourceFile, tokens[after].line, tokens[after].column,
+                Severity::Error, "a declaration that constructs an object with arguments declares only that object"));
+        return nullptr;
+    }
+    if (fileScope || isStatic)
+        throw std::runtime_error(formatDiagnostic(nameTok.sourceFile, nameTok.line, nameTok.column, Severity::Error,
+            std::string(fileScope ? "a global" : "a static") + " object constructed with arguments ('" + nameTok.value +
+            "') is not supported: constructors run where a local is declared"));
+    const Token& at = nameTok;
+    std::vector<Token> decl(tokens.begin() + typeStart, tokens.begin() + typeEnd);
+    decl.push_back(nameTok);
+    decl.push_back(synthToken(at, TokenType::SEMICOLON, ";"));
+    std::vector<Token> obj{nameTok};
+    std::vector<Token> call = ctorCallTokens(tag, obj, args, at);
+    pos = after + 1;
+    auto group = setPos(std::make_unique<CompoundStatement>(), at);
+    group->isDeclGroup = true;
+    parseFrom(decl, at, [&]() { group->statements.push_back(parseStatement()); });
+    parseFrom(call, at, [&]() { group->statements.push_back(parseStatement()); });
+    return group;
+}
+
 std::unique_ptr<Statement> Parser::parseStatement() {
     // Skip __attribute__ at statement level (e.g., before nested functions)
     while (tryParseAttribute()) {}
@@ -2025,6 +2216,9 @@ std::unique_ptr<Statement> Parser::parseStatement() {
         advance(); // :
         return setPos(std::make_unique<LabelledStatement>(label, parseStatement()), tokens[pos-2]);
     }
+
+    if (!ctorParams_.empty())
+        if (auto cd = tryCtorDeclaration(false)) return cd;   // struct T x(args); (#814)
 
     rewriteUsingAlias();
     rewriteAuto();
@@ -3294,6 +3488,46 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             def->hasVirtual = true;
         }
 
+        // A constructor (#814): a method named after the struct, no result
+        // type: name__ctor(this, ...)
+        if (!isUnion && peek().type == TokenType::IDENTIFIER && peek().value == name && pos + 1 < tokens.size() &&
+            tokens[pos + 1].type == TokenType::OPEN_PAREN) {
+            const Token& at = peek();
+            if (methodIsVirtual || methodIsStatic)
+                throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error,
+                    "a constructor cannot be 'static' or 'virtual'"));
+            if (ctorParams_.count(name))
+                throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error,
+                    "struct '" + name + "' has a constructor already (a struct has one)"));
+            inStructMethod_++;
+            methodDecl_++;
+            std::string savedCtor = ctorParse_, savedBase = ctorBase_;
+            ctorParse_ = name;
+            ctorBase_ = def->parentStruct;
+            auto method = parseFunctionDeclaration();
+            ctorParse_ = savedCtor;
+            ctorBase_ = savedBase;
+            methodDecl_--;
+            inStructMethod_--;
+            method->name = name + "__ctor";
+            // (#808: its calls pass 'this' first, name__ctor(&x, args): its default
+            // values a parameter on)
+            if (!lastParamDefaults_.empty()) lastParamDefaults_.insert(lastParamDefaults_.begin(), std::vector<Token>{});
+            registerDefaults(method->name, tokens[pos > 0 ? pos - 1 : 0]);
+            ctorParams_[name] = (int)method->parameters.size();
+            method->isMethod = true;
+            method->isConstructor = true;
+            method->methodStructName = name;
+            Parameter thisParam;
+            thisParam.type = "struct " + name;
+            thisParam.pointerLevel = 1;
+            thisParam.isSigned = false;
+            thisParam.name = "__this";
+            method->parameters.insert(method->parameters.begin(), thisParam);
+            def->methods.push_back(std::move(method));
+            continue;
+        }
+
         if (!isUnion && (methodIsVirtual || methodIsStatic || isFunctionDeclaration())) {
             // 'this' in a non-static method body names the hidden __this parameter
             if (!methodIsStatic) inStructMethod_++;
@@ -4432,6 +4666,29 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
         expect(TokenType::CLOSE_PAREN, "Expected ')'");
         // va_end is a no-op; emit 0
         expr = setPos(std::make_unique<IntegerLiteral>(0), bToken);
+    } else if (peek().type == TokenType::IDENTIFIER && pos + 1 < tokens.size() &&
+               tokens[pos + 1].type == TokenType::OPEN_PAREN && !ctorParams_.empty() &&
+               !ctorTagOf(peek().value).empty() && !declTypes_.count(peek().value)) {
+        // T(args): a temporary constructed (#814),
+        // ({ struct T __ctorN; T__ctor(&__ctorN, args); __ctorN; })
+        const Token& at = advance();
+        std::string tag = ctorTagOf(at.value);
+        std::vector<Token> args;
+        size_t after = 0;
+        if (!argTokens(pos, args, after))
+            throw std::runtime_error(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Error, "Expected ')'"));
+        pos = after;
+        std::string tmp = "__ctor" + std::to_string(ctorTemp_++);
+        std::vector<Token> t{synthToken(at, TokenType::OPEN_PAREN, "("), synthToken(at, TokenType::OPEN_BRACE, "{"),
+                             synthToken(at, TokenType::STRUCT, "struct"), synthToken(at, TokenType::IDENTIFIER, tag),
+                             synthToken(at, TokenType::IDENTIFIER, tmp), synthToken(at, TokenType::SEMICOLON, ";")};
+        std::vector<Token> call = ctorCallTokens(tag, {synthToken(at, TokenType::IDENTIFIER, tmp)}, args, at);
+        t.insert(t.end(), call.begin(), call.end());
+        t.push_back(synthToken(at, TokenType::IDENTIFIER, tmp));
+        t.push_back(synthToken(at, TokenType::SEMICOLON, ";"));
+        t.push_back(synthToken(at, TokenType::CLOSE_BRACE, "}"));
+        t.push_back(synthToken(at, TokenType::CLOSE_PAREN, ")"));
+        parseFrom(t, at, [&]() { expr = parseUnary(); });
     } else if (peek().type == TokenType::IDENTIFIER) {
         const Token& nameToken = advance();
         std::string name = nameToken.value;
