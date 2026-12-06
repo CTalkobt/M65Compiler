@@ -143,7 +143,9 @@ Token Lexer::nextToken() {
     if (c == '@' && (peekNext() == '"' || peekNext() == '\'')) {
         get(); // consume '@'
         if (peek() == '"') return lexString(true);
-        else return lexChar(true);
+        Token t = lexChar(true);
+        if (t.charConst) t.strEncoding = 1;
+        return t;
     }
 
     if (c == '"') {
@@ -271,6 +273,10 @@ Token Lexer::lexIdentifierOrKeyword() {
         {"_Noreturn", TokenType::NORETURN},
         {"__attribute__", TokenType::ATTRIBUTE},
         {"__attribute", TokenType::ATTRIBUTE},
+        // character encodings (#778): qualifiers, taken where attributes are
+        {"__petscii", TokenType::ATTRIBUTE},
+        {"__ascii", TokenType::ATTRIBUTE},
+        {"__screen", TokenType::ATTRIBUTE},
         {"__extension__", TokenType::EXTENSION},
         {"typeof", TokenType::TYPEOF},
         {"__typeof__", TokenType::TYPEOF},
@@ -348,6 +354,7 @@ Token Lexer::lexIdentifierOrKeyword() {
         bool ascii = value == "a", screen = value == "s";
         Token t = peek() == '"' ? lexString(ascii) : lexChar(ascii, screen);
         if (t.type == TokenType::STRING_LITERAL) t.strEncoding = screen ? 2 : 0;
+        else if (t.charConst) t.strEncoding = ascii ? 1 : screen ? 2 : 0;   // (its type's encoding, #778)
         t.line = startLine;
         t.column = startCol;
         return t;

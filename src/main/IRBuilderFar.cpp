@@ -810,3 +810,77 @@ void IRBuilder::nearConvertTo(std::unique_ptr<Expression>& e, const std::string&
     e = std::make_unique<CastExpression>(ptr ? "void" : targetType, ptr ? 1 : 0, false, std::move(e));
     e->line = line; e->column = col; e->sourceFile = file;
 }
+
+// Character encodings (#778): the encoding of the characters an expression
+// is (or points at): __petscii 0, __ascii 1, __screen 2; -1 a plain char,
+// or not known (arithmetic, an integer: plain, so it mixes with all)
+int IRBuilder::exprEncoding(Expression* e) {
+    if (!e) return -1;
+    if (auto* l = dynamic_cast<IntegerLiteral*>(e)) return l->encoding;
+    if (auto* s = dynamic_cast<StringLiteral*>(e)) return s->isWide ? -1 : s->isAscii ? 1 : s->prefixEncoding;
+    if (auto* c = dynamic_cast<CastExpression*>(e)) return c->encoding;
+    if (auto* v = dynamic_cast<VariableReference*>(e)) {
+        if (auto it = localEnc_.find(v->name); it != localEnc_.end()) return it->second;
+        if (locals_.count(v->name)) return -1;
+        auto it = globalEnc_.find(v->name);
+        return it == globalEnc_.end() ? -1 : it->second;
+    }
+    if (auto* a = dynamic_cast<ArrayAccess*>(e)) {
+        int r = exprEncoding(a->arrayExpr.get());
+        return r >= 0 ? r : exprEncoding(a->indexExpr.get());   // (i[s])
+    }
+    if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
+        const std::string& o = u->op;
+        if (o == "*" || o == "&" || o.rfind("++", 0) == 0 || o.rfind("--", 0) == 0) return exprEncoding(u->operand.get());
+        return -1;
+    }
+    if (auto* as = dynamic_cast<Assignment*>(e)) return exprEncoding(as->target.get());
+    if (auto* ce = dynamic_cast<ConditionalExpression*>(e)) {
+        int t = exprEncoding(ce->thenExpr.get());
+        return t >= 0 ? t : exprEncoding(ce->elseExpr.get());
+    }
+    if (auto* b = dynamic_cast<BinaryOperation*>(e)) {
+        // a pointer and an offset (s + 1): the pointer's
+        if ((b->op == "+" || b->op == "-") && getExprTypeInfo(b->left.get()).type == ir::Type::PTR) return exprEncoding(b->left.get());
+        if (b->op == "+" && getExprTypeInfo(b->right.get()).type == ir::Type::PTR) return exprEncoding(b->right.get());
+        return -1;
+    }
+    if (auto* f = dynamic_cast<FunctionCall*>(e)) {
+        auto it = allFunctions_.find(f->name);
+        return it == allFunctions_.end() ? -1 : it->second->returnEncoding;
+    }
+    if (auto* m = dynamic_cast<MemberAccess*>(e)) {
+        std::string sName = getAggregateName(getExprTypeInfo(m->structExpr.get()).typeName);
+        if (!structs_.count(sName)) sName = resolveTypedefToStruct(sName);
+        int acc = 0;
+        auto* mi = structs_.count(sName) ? findStructMember(sName, m->memberName, acc) : nullptr;
+        return mi ? mi->encoding : -1;
+    }
+    return -1;
+}
+
+static const char* encodingName(int e) {
+    return e == 0 ? "__petscii" : e == 1 ? "__ascii" : "__screen";
+}
+
+void IRBuilder::encodingCheck(Expression* e, int to, const std::string& what) {
+    if (!e || to < 0) return;
+    if (auto* il = dynamic_cast<InitializerList*>(e)) {   // (the elements of a character array)
+        for (auto& x : il->elements) encodingCheck(x.get(), to, what);
+        return;
+    }
+    int from = exprEncoding(e);
+    if (from < 0 || from == to || !enumClassReported_.insert(e).second) return;
+    errors_.push_back(formatDiagnostic(e->sourceFile, e->line, e->column, Severity::Error,
+        std::string("'") + encodingName(from) + "' characters where '" + encodingName(to) + "' ones are expected (" +
+        what + "); a cast converts"));
+}
+
+void IRBuilder::encodingCmpCheck(Expression& node, Expression* a, Expression* b) {
+    int ea = exprEncoding(a), eb = exprEncoding(b);
+    if (ea < 0 || eb < 0 || ea == eb) return;
+    if (getExprTypeInfo(a).type != ir::Type::PTR && getExprTypeInfo(b).type != ir::Type::PTR) return;
+    if (!enumClassReported_.insert(&node).second) return;
+    errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+        std::string("comparing a '") + encodingName(ea) + "' pointer with a '" + encodingName(eb) + "' one"));
+}
