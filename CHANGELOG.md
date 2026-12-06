@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ssh: a known-hosts file; ln45 --far-object (#914)
+
+- `<ssh.h>`: `ssh_known_host` / `ssh_known_host_add`, OpenSSH's `known_hosts` lines in a sequential file on a
+  drive: a host's key checked (known, new, changed) and kept. Assembly, about 1.4 KB, linked only when used.
+- `examples/c/sshterm` checks the server's key against `KNOWN_HOSTS` on drive 8: a new host's key is kept after
+  `y`, a changed one refused. The program now comes with an overlay file, `SSHTERM.OV1`, on its disk.
+- ln45 `--far-object=NAME[,NAME...]` puts an object's code (a member or file name, or a symbol it defines) in the
+  automatic mapped overlays, as `__far` functions are; sshterm keeps the known-hosts file, the key file reader and
+  Ed25519 signing there.
+
 ### ln45: resident code under the mapped overlays' window (#944)
 
 - Mapped overlays (`--overlay-map`, and every `__far` function) needed the whole resident program below their window

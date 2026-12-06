@@ -123,7 +123,8 @@ the runtime, an `__interrupt` handler or a taken address, #944; `__ovl_ret` unma
 resident code then, `__ovl_munmap`; the KERNAL's current map at `$011C` is kept in step). Data/BSS stay resident (but
 `__noescape` constants and `#pragma cc45 noescape_strings` literals are kept
 with the code: in the overlay, or a `__far` function's chunk); no
-`__interrupt` in an overlay. ln45 describes the overlays and their symbols in
+`__interrupt` in an overlay. `ln45 --far-object=NAME` makes an object's code far as `__far` code is (#914: library code over bank 0, sshterm's
+known-hosts file). ln45 describes the overlays and their symbols in
 `<prog>.ovd` (`include/O45OverlayFile.hpp`; never loaded), which nm45 and
 objdump45 read; the `-M` map shows each overlay's bank and its symbols and
 lines per overlay. Examples `examples/c/overlays` and

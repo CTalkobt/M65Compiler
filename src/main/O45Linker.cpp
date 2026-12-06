@@ -790,9 +790,11 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
             if (sa.segId == SEG_TEXT) textAttrs.push_back(sa);
         }
 
+        // (--far-object: the object's code "far")
+        const std::string codeName = i < farObject_.size() && farObject_[i] ? "far" : "code";
         if (textAttrs.empty()) {
             // No sub-segments — entire text body is one chunk ("code")
-            defaultChunks.push_back({i, 0, (uint32_t)input.obj.textBody.size(), "code"});
+            defaultChunks.push_back({i, 0, (uint32_t)input.obj.textBody.size(), codeName});
         } else {
             // Sort by offset within text body
             std::sort(textAttrs.begin(), textAttrs.end(),
@@ -800,7 +802,8 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
                           return a.offset < b.offset;
                       });
             for (const auto& sa : textAttrs) {
-                chunksByName[sa.name].push_back({i, sa.offset, sa.length, sa.name});
+                const std::string n = sa.name == "code" ? codeName : sa.name;
+                chunksByName[n].push_back({i, sa.offset, sa.length, n});
             }
 
             // Check if segAttrs cover the entire text body.
@@ -813,14 +816,40 @@ bool O45Linker::layoutSegments(std::string& errorMsg) {
             }
             if (covered < textLen) {
                 // There are uncovered bytes at the end — add them as "code" chunk
-                chunksByName["code"].push_back({i, covered, textLen - covered, "code"});
+                chunksByName[codeName].push_back({i, covered, textLen - covered, codeName});
             }
         }
     }
 
     // Add default chunks (no segAttrs) to "code" group
     for (auto& dc : defaultChunks) {
-        chunksByName["code"].push_back(dc);
+        chunksByName[dc.subSegName].push_back(dc);
+    }
+    // --far-object: its code is reached by calls only (through the stubs);
+    // an absolute operand elsewhere (lda / sta of its bytes) would read the
+    // stub, or the window unmapped
+    if (!farObjectError_.empty()) {
+        errorMsg = farObjectError_;
+        return false;
+    }
+    for (size_t i = 0; i < objects_.size() && i < farObject_.size(); i++) {
+        if (farObject_[i]) continue;
+        const auto& o = objects_[i].obj;
+        for (const auto& r : O45RelocDecoder::decode(o.textRelocs)) {
+            if (r.type != R_WORD || r.segment != SEG_EXTERNAL || r.symbolIndex >= o.imports.size()) continue;
+            if (r.offset > 0 && r.offset - 1 < o.textBody.size() &&
+                (o.textBody[r.offset - 1] == 0x20 || o.textBody[r.offset - 1] == 0x4C)) continue;
+            const std::string& name = o.imports[r.symbolIndex].name;
+            for (size_t j = 0; j < objects_.size(); j++) {
+                if (!farObject_[j]) continue;
+                for (const auto& exp : objects_[j].obj.exports)
+                    if (exp.name == name && exp.segmentId() == SEG_TEXT && !exp.isWeak()) {
+                        errorMsg = "--far-object: " + objects_[i].filename + " reads or writes " + name + " in " +
+                                   objects_[j].filename + "'s code (an absolute operand, not a call): it cannot be far";
+                        return false;
+                    }
+            }
+        }
     }
 
     // Build merged text in priority order: known names first, then any remaining
@@ -2276,16 +2305,21 @@ std::vector<uint8_t> O45Linker::link(std::string& errorMsg, bool isPrg) {
         if (zp != globalSymbols_.end()) end = std::max(end, zp->second + 0x100);
         end = std::max(end, dataBase_ + (uint32_t)mergedData_.size());
         if (underHi_) {
-            // code under the window (#944): the window is the region's
-            // 8 KB blocks, the data, BSS and base page above it
-            uint32_t low = dataBase_;
-            if (!mergedData_.empty() || mergedBssLen_) low = std::min(dataBase_, bssBase_);
+            // code under the window (#944): the data, BSS and base page
+            // out of the window (above it, or below it where an address
+            // given puts them: -d, -b, __section)
+            uint32_t at = 0;
+            auto in = [&](uint32_t lo, uint32_t len) {
+                if (len && lo < underHi_ && lo + len > underLo_ && !at) at = std::max(lo, underLo_);
+            };
+            in(dataBase_, (uint32_t)mergedData_.size());
+            in(bssBase_, mergedBssLen_);
             auto zpp = globalSymbols_.find("__zp_page");
-            if (zpp != globalSymbols_.end()) low = std::min(low, zpp->second);
-            if (ovlBase_ != underLo_ || low < underHi_) {
+            if (zpp != globalSymbols_.end()) in(zpp->second, 0x100);
+            if (ovlBase_ != underLo_ || at) {
                 errorMsg = strprintf("code overlays: code under the window $%04X-$%04X: the data or BSS reach into it "
                                      "($%04X; the region is $%04X)", (unsigned)underLo_, (unsigned)underHi_ - 1,
-                                     (unsigned)low, (unsigned)ovlBase_);
+                                     (unsigned)at, (unsigned)ovlBase_);
                 return {};
             }
             if (!globalSymbols_.count("__ovl_munmap")) {
@@ -3737,6 +3771,38 @@ void O45Linker::assignOverlays() {
             // (__bank(n): its code "far.n", its variables "bank.n", #69)
             if (sa.name.rfind("far.", 0) == 0 || sa.name.rfind("bank.", 0) == 0) hasBanked_ = true;
         }
+    // --far-object: the objects named, their code made far (as cc45's
+    // __far functions: the chunk "code" packed into far1, far2, ...)
+    farObject_.assign(objects_.size(), false);
+    farObjectError_.clear();
+    for (const auto& want : farObjectNames_) {
+        bool found = false;
+        for (size_t i = 0; i < objects_.size(); i++) {
+            const auto& input = objects_[i];
+            std::string f = input.filename;
+            size_t lp = f.rfind('(');
+            if (lp != std::string::npos && f.back() == ')') f = f.substr(lp + 1, f.size() - lp - 2);
+            else if (f.rfind('/') != std::string::npos) f = f.substr(f.rfind('/') + 1);
+            bool hit = f == want || f == want + ".o45";
+            for (const auto& exp : input.obj.exports)
+                if (!hit && exp.name == want && exp.segmentId() == SEG_TEXT && !exp.isWeak()) hit = true;
+            if (!hit) continue;
+            found = true;
+            for (const auto& exp : input.obj.exports) {
+                if (exp.segmentId() != SEG_TEXT) continue;
+                if (exp.hasFuncAttr && (exp.funcAttr.flags & FUNC_FLAG_ISR))
+                    farObjectError_ = "--far-object=" + want + ": " + input.filename + " has an interrupt handler (" +
+                                      exp.name + ")";
+                if (!exp.isWeak() && exp.name.rfind("__ovl_", 0) == 0)
+                    farObjectError_ = "--far-object=" + want + ": " + input.filename + " is the overlay runtime";
+            }
+            if (input.ovl) farObjectError_ = "--far-object=" + want + ": " + input.filename + " is in an overlay already";
+            farObject_[i] = true;
+            hasFar_ = true;
+        }
+        if (!found && farObjectError_.empty())
+            farObjectError_ = "--far-object=" + want + ": no object of that name or defining that symbol (linked)";
+    }
     if (hasFar_) ovlMap_ = true;
     ovlText_.assign(ovlNames_.size(), {});
     ovlBank_.assign(ovlNames_.size(), -1);
