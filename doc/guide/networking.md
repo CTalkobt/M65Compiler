@@ -412,7 +412,8 @@ with it:
 | [wget](../../examples/c/wget/wget.c) | `<http.h>`: a page over HTTP or HTTPS, redirects and chunked transfers, saved to a file on the disk |
 | [weather](../../examples/c/weather/weather.c) | `<http.h>`: a line of plain HTTP from wttr.in |
 | [https_get](../../examples/c/https_get/https_get.c) | `<tls.h>`: a TLS 1.3 connection over a TCP socket by hand, and an HTTP request over it |
-| [sshterm](../../examples/c/sshterm/sshterm.c) | `<ssh.h>` and `<vt100.h>`: an SSH terminal, a shell on another machine in 80 x 25 |
+| [sshterm](../../examples/c/sshterm/sshterm.c) | `<ssh.h>` and `<vt100.h>`: an SSH terminal, a shell on another machine in 80 x 25; logs in with a key or a password |
+| [sshkeys](../../examples/c/sshkeys/README.md) | `<ssh.h>`'s keys: an Ed25519 key pair in OpenSSH's files (sshkeygen), a public key into a server's `authorized_keys` (sshcopyid) |
 
 The protocols above TCP have headers of their own: `<http.h>` (an HTTP/1.1 client), `<tls.h>` (a TLS 1.3
 client; it does not check the server's certificate), `<ssh.h>` (an SSH-2 client with password login) and

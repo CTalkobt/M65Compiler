@@ -676,6 +676,19 @@ in a container on the PC, the `-DDEMO` build sent with etherload, a key
 login, the window sizes, the `ls --color` and vi screens and the exit status reported to the
 PC and checked. Checked on a MEGA65, interactively and by the demo.
 
+### sshkeys
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/sshkeys) —
+SSH keys on the MEGA65: `RUN "SSHKEYGEN"` makes an Ed25519 key pair and
+writes it to drive 8 in OpenSSH's files (`id_ed25519`, `id_ed25519.pub`; no
+passphrase), or shows a key file's public line, with OpenSSH's fingerprint;
+`RUN "SSHCOPYID"` logs in to a server with the password and puts a public
+key's line into its `~/.ssh/authorized_keys`, as `ssh-copy-id` does, so
+that sshterm logs in with the key. `make test` runs sshkeygen's demo in xemu
+and has `ssh-keygen -y` read the files it wrote; `demo.sh` (`make demo`)
+checks sshcopyid on a MEGA65 against sshterm's OpenSSH container (the
+password login, the copy, then a login with the key). Checked on a MEGA65.
+
 ### weather
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/weather) —

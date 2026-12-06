@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Examples: sshkeys, sshkeygen and sshcopyid (#940)
+
+- `examples/c/sshkeys`: `sshkeygen` makes an Ed25519 key pair in OpenSSH's files on drive 8 (or shows a key file's
+  public line) with OpenSSH's fingerprint; `sshcopyid` logs in with a password and adds a public key's line to the
+  server's `~/.ssh/authorized_keys`, as `ssh-copy-id` does.
+- `make test` runs sshkeygen's demo in xemu and checks its files with `ssh-keygen -y`; `demo.sh` checks sshcopyid on a
+  MEGA65 against sshterm's container (password login, the copy, a key login).
+
 ### sshterm logs in with a key (#939)
 
 - `examples/c/sshterm` asks for a private key's file on drive 8 (an Ed25519 key without a passphrase, as
