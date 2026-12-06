@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Optimization: `stq X / clc / ldq X` loses the reload (#1012)
+
+- ca45's `RedundantLoad` left `ldq X` right after `stq X` (only `clc` between, as cc45's 32-bit address sums
+  have it), though Q holds what was stored: 4 bytes and 5-6 cycles each (astrocrash: 211 of them). The `ldq` goes
+  when only flag instructions are between and the next instruction sets N/Z without reading them; not for an I/O
+  register (`$D000`-`$DFFF`) or across a label. Test: `test_compiler.sh`.
+
 ### Added: `-ffloat-copy-call=auto|always|never` (#1008)
 
 - `float-copy-call` decides per file, as if the file paid for the helpers alone: a file with few float copies keeps
