@@ -41,6 +41,8 @@ const char* opName(Op op) {
         case Op::FAR_STORE:    return "far_store";
         case Op::NEAR_LOAD:    return "near_load";
         case Op::NEAR_STORE:   return "near_store";
+        case Op::STRIPED_LOAD: return "striped_load";
+        case Op::STRIPED_STORE: return "striped_store";
         case Op::NEAR_ADDR:    return "near_addr";
         case Op::STORE_ZP:     return "store_zp";
         case Op::ADDR_GLOBAL:  return "addr_global";

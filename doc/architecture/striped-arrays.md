@@ -1,88 +1,75 @@
 # Striped Arrays (`__striped`)
 
-**Status: a design, not implemented. `__striped` is a reserved keyword for possible future expansion — accepted by the parser, ignored by code generation.**
-A `__striped` array has exactly the layout, initializer data, `sizeof` and
-indexing code of the same array declared without the keyword. There is no
-striped layout, no reordered initializer and no indexing optimization in cc45
-today.
+**Implemented (#767).** `T __striped a[N]` keeps an array of `N` elements (at most 256) as one `N`-byte *plane* per
+byte of `T`: byte `k` of `a[i]` is at `a + k * N + i`. Reading or writing `a[i].hp` is then the index in X and one
+`lda` / `sta abs,x` per byte, with no multiply and no pointer:
 
-## What the compiler does
+```c
+struct Mob { unsigned char x; unsigned int hp; signed char dy; };
+__striped struct Mob mob[4] = { {1, 1000, -1}, {2, 2000, -2}, {3, 3000, -3}, {4, 4000, -4} };
 
-| Part | Behaviour |
-|------|-----------|
-| Lexer (`src/main/Lexer.cpp`) | `__striped` and `__striped__` → `TokenType::STRIPED` |
-| Parser (`src/main/Parser.cpp`) | accepted as a declaration qualifier on global, `static` and local variables (any type, any number of dimensions, combinable with `volatile`/`const`); it must come before the type name (`int __striped a[2];` is a syntax error); sets `VariableDeclaration::isStriped` |
-| IRBuilder / IRCodeGen (the active code path) | never read `isStriped` — the flag has no effect |
-| `#pragma cc45 no_striped`, `#pragma cc45 force_striped` | not implemented; silently ignored like other unknown `cc45` pragmas |
+unsigned int get(unsigned char i) { return mob[i].hp; }
+```
 
-No implementation remains in code cc45 runs. The legacy AST → asm
-generator (`CodeGenerator.cpp`) had `emitStripedArrayAccess` for 2D `int`
-arrays and struct/union striping hooks (`FieldStripedOffsetCalc`); both were
-removed with it (#92). `StructFieldStriper.cpp` (in `lib45-phases.a`, which no
-tool links) and `ExtendedStripedArrayValidator.cpp` (in `src/main`, not built
-by the Makefile) are not referenced by anything, and ca45's stub pass for
-field-striped arrays (`fieldStripedOpt`, "Phase 95.5") is gone from
-`AssemblerOptimizer.cpp`.
+```
+_mob:
+    .byte 1, 2, 3, 4, 232, 208, 184, 160, 3, 7, 11, 15, 255, 254, 253, 252
+...
+_get:
+    ldx $10
+    lda _mob+8,x        ; hp's high bytes: plane 2
+    pha
+    lda _mob+4,x        ; hp's low bytes: plane 1
+    plx
+    rts
+```
 
-## Verification
+The same function on a plain array computes `i * 4` and adds it to the array's address.
 
-Done with the current `bin/` toolchain (scratch files under `build/tmp/`):
+## What can be striped
 
-1. **Data layout.** A global with an initializer:
+- One-dimensional arrays of at most 256 elements, of static storage: file scope, `static` (also a function's
+  `static` local) and `extern` (declare the size: `extern __striped struct Mob mob[4];`).
+- Any element type: `char` (the layout is then unchanged), integers, `long`, floats, pointers, structs and unions
+  (members of members, member arrays).
+- `__striped` comes before the type (`__striped int a[8]`), with `static`, `const`, `volatile`, `__zp` (the planes
+  in the base page, `lda _a,x` still) as usual.
 
-   ```c
-   __striped int sprite[4][4] = {
-       {1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}, {13, 14, 15, 16}
-   };
-   ```
+Errors: a local array that is not `static`; more than one dimension; over 256 elements (a plane is indexed with X);
+`__bank(n)`; an initializer with addresses or strings (`const char *names[]`), or of floats as a list (set those at
+run time).
 
-   `cc45 -S` emits the data in plain row-major order (`int` is 2 bytes):
+## Using the elements
 
-   ```
-   _sprite:
-       .byte 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0
-       .byte 9, 0, 10, 0, 11, 0, 12, 0, 13, 0, 14, 0, 15, 0, 16, 0
-   ```
+| Code | What it becomes |
+|------|-----------------|
+| `a[i]`, `a[i].m`, `a[i].m.n`, `a[i].arr[2]` (a constant index into a member array) | `STRIPED_LOAD`: `ldx i` and `lda a+off,x` for each byte (a constant `i`: absolute addresses) |
+| `a[i] = v`, `a[i].m = v` | `STRIPED_STORE`, the same per byte |
+| `a[i].m += v` (every compound assignment), `++` / `--` before and after | the element (or member) read into a hidden local, the operation done there, the local written back |
+| a whole struct element: `t = a[i]`, `a[i] = t`, `f(a[i])`, `a[i].pos = p` | copied byte by byte (two at a time) to or from a hidden local |
+| `sizeof a`, `sizeof a[0]` | as without the keyword (`N * sizeof(T)`) |
 
-2. **Access code.** `int get(unsigned char r, unsigned char c) { return sprite[r][c]; }`
-   produces the same assembly as the identical function on a non-striped array
-   (only the symbol name and `.loc` line differ): `row * 8 + col * 2` by
-   shifts and 16-bit adds (checked again 2026-12-05 with `cc45 -O2 -S`; the
-   two files' assembly is identical but for the file name and `.loc`).
+The index is evaluated once. Its low byte is used: an index of `N` or more reads another plane.
 
-3. **Whole files.** A file using `__striped` on a 3D `int` array, a 2D struct
-   array, a 2D union array, a `volatile` array, a 1D `char` array, a `static`
-   array and a local array, plus both pragmas above, assembles to the same
-   output (ignoring `.loc`) as the file with every `__striped` removed.
+An element has no address, because its bytes are a plane apart. These are errors:
 
-4. **Runtime (xemu).** A program built with `cc45 s.c -o s.prg` that checks
-   `sprite[r][c] == r*4 + c + 1` for all elements, `sizeof sprite == 32` and
-   `&sprite[1][0] == &sprite[0][0] + 4` exits with status 0; returning
-   `sprite[1][2] + 100 * sizeof(sprite[0])` gives 807. Run with
-   `timeout 15 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem s.mem -prg s.prg`,
-   status read from `$FD/$FE` of the dump.
+- `&a[i]` and `&a[i].m` (*"an element of a __striped array has no address"*);
+- `a` used as a pointer: `memset(a, ...)`, `memcpy`, passing the array to a function (*"a __striped array has no address: index it"*);
+- a member array as a whole (`a[i].name` given to `strcpy`; its elements at constant indexes are fine);
+- bit-field members (not supported).
 
-## Using the keyword
+The loop-idiom pass (fill and copy loops made `memset` / `memmove`) leaves striped arrays alone.
 
-Code using `__striped` compiles and behaves like standard C arrays, so it is
-safe to write, but brings no size or speed benefit. No code-size or cycle
-figures apply; earlier versions of this document quoted 35–50 % size
-reductions and 1.6× speedups that are not reproducible with this toolchain.
+## Implementation
 
-## Design intent (not implemented)
+| Part | Where |
+|------|-------|
+| Lexer / parser | `__striped` / `__striped__` → `VariableDeclaration::isStriped` (`Parser.cpp`) |
+| Declarations, initializer layout, element access | `src/main/IRBuilderStriped.cpp`: `declareStriped` (checks, the symbol registered, the constant initializer laid out in planes), `stripedLvalue` (`a[i]`, members, member arrays at constant indexes: the plane offset and the element type), `emitStripedRead` / `emitStripedAssign` / `emitStripedIncDec` (hooked in `IRBuilder::visit` of `ArrayAccess`, `MemberAccess`, `VariableReference`, `UnaryOperation`, `Assignment`) |
+| IR | `STRIPED_LOAD` / `STRIPED_STORE` (`IR.hpp`): the index in `src1` / `src2`, the symbol in `asmText`, the first plane's offset in `elemOffset`, the plane size in `stride` |
+| Code generation | `IRCodeGen.cpp`: the index in X (`ldx`), each byte `lda` / `sta sym+off,x` (`NEAR_LOAD`'s shape) |
 
-The planned layout groups the columns of the last two dimensions into
-power-of-two "stripes" so that an element offset is computed with shifts and
-8-bit adds instead of a 16-bit `row * width` multiply, with the compiler
-re-ordering constant initializers into that layout. Implementing it would need
-IRBuilder to carry `isStriped` into the global's initializer image
-(`Module::GlobalVar::initBytes`) and into the `addr_elem` lowering of
-`ArrayAccess`, and every way of taking an element's address (pointer
-arithmetic, `memcpy`, passing a row to a function) to agree with the new
-layout.
-
-## See also
-
-- `doc/architecture/ir.md` — the IR path that `__striped` currently passes through unchanged
-- The older design notes for this unimplemented feature (phases 93-96) were
-  removed; they are in the git history
+Test: `src/test-resources/test_striped_xemu.c` (`test_xemu.sh`, both conventions): the initializer read back and
+its planes in memory, writes, compound assignments, `++` / `--`, `long` / float / pointer members, nested members, a
+member array, whole elements in and out and by value, a static local array, loops, 200 elements. The errors are in
+`src/test/test_compiler.sh`.

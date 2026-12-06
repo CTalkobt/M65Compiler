@@ -14,6 +14,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   automatic mapped overlays, as `__far` functions are; sshterm keeps the known-hosts file, the key file reader and
   Ed25519 signing there.
 
+### cc45: `__striped` arrays (#767)
+
+- `T __striped a[N]` (at most 256 elements, static storage) keeps the array as one byte plane per byte of the
+  element: `a[i].hp` is `ldx i` and one `lda` / `sta abs,x` per byte, with no multiply and no pointer. Members,
+  member arrays at constant indexes, whole elements, compound assignments, `++` / `--` and constant initializers all
+  work; `sizeof` is unchanged. The keyword had no effect before.
+- **Upgrading:** an element of a striped array has no address, so code that used `__striped` while it did nothing,
+  and takes `&a[i]` or uses the array as a pointer (`memset(a, ...)`), is now an error. So are local (not `static`)
+  arrays, more than one dimension and over 256 elements. Remove the keyword there.
+- New IR ops `striped_load` / `striped_store`. Test `test_striped_xemu.c` (both conventions).
+
 ### ln45: resident code under the mapped overlays' window (#944)
 
 - Mapped overlays (`--overlay-map`, and every `__far` function) needed the whole resident program below their window

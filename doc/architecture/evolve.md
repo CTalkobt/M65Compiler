@@ -246,7 +246,7 @@ This was a complex multi-phase feature that exemplified how Claude excels at arc
    - Result: Generalized infrastructure
 
 5. **Phase 95-96**: "Add performance analysis and special cases (unions, pointers, FAM)"
-   - Result: the `__striped` design (the 35-50% code reduction figure is the design estimate from that phase; it has not been re-measured). Today `__striped` is a reserved keyword: accepted on array declarations, the layout unchanged ([../bin/cc45.md](../bin/cc45.md#__striped), [striped-arrays.md](striped-arrays.md))
+   - Result: the `__striped` design (the 35-50% code reduction figure is the design estimate from that phase; it has not been re-measured). `__striped` was then a reserved keyword with no effect; #767 implemented a simpler layout (one-dimensional arrays, one byte plane per byte of the element: [../bin/cc45.md](../bin/cc45.md#__striped), [striped-arrays.md](striped-arrays.md))
 
 **Key Prompt Pattern Used**:
 ```

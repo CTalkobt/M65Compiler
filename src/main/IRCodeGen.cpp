@@ -896,6 +896,7 @@ void IRCodeGen::planF32Aliases(const ir::Function& fn) {
                         if (u.op == ir::Op::STORE || u.op == ir::Op::CALL || u.op == ir::Op::CALL_VOID ||
                             u.op == ir::Op::CALL_INDIRECT || u.op == ir::Op::ASM_INLINE || u.op == ir::Op::VEC_BIN ||
                             u.op == ir::Op::FAR_STORE || u.op == ir::Op::NEAR_STORE || u.op == ir::Op::TRAMPOLINE ||
+                            u.op == ir::Op::STRIPED_STORE ||
                             u.op == ir::Op::CPU_REG_WRITE || u.op == ir::Op::CPU_FLAG_WRITE) break;
                     }
                     if (left == 0) {
@@ -4084,6 +4085,8 @@ IRCodeGen::FuncClobbers IRCodeGen::computeFuncClobbers(const ir::Function& fn) {
                 case ir::Op::NEAR_LOAD:
                 case ir::Op::NEAR_STORE:
                 case ir::Op::NEAR_ADDR:
+                case ir::Op::STRIPED_LOAD:
+                case ir::Op::STRIPED_STORE:
                     fc.regs |= A | X | Y | Z;
                     fc.flags |= N | ZF;
                     break;
@@ -10238,6 +10241,73 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 break;
             }
             // a store: the value's bytes from where they are, else from $F6-$F9
+            const ir::Operand& val = inst.src1;
+            std::vector<std::string> bytes;
+            for (int k = 0; k < size; k++) {
+                std::string b = val.isImm() ? "#" + std::to_string((int)((val.immVal >> (8 * k)) & 0xFF))
+                                            : directByte(val, k);
+                if (b.empty()) { bytes.clear(); break; }
+                bytes.push_back(b);
+            }
+            if (bytes.empty()) {
+                if (size == 1) { loadOperandA(val); emit("sta $F6"); }
+                else if (size == 2) { loadOperand(val); emit("sta $F6"); emit("stx $F7"); }
+                else { loadOperand(val); emit("stq $F6"); }
+                for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(0xF6 + k)));
+            }
+            loadX();
+            for (int k = 0; k < size; k++) {
+                emit("lda " + bytes[k]);
+                emit("sta " + at(k));
+            }
+            ms_.invalidateAll();
+            break;
+        }
+
+        case ir::Op::STRIPED_LOAD:
+        case ir::Op::STRIPED_STORE: {
+            // a __striped array's element (#767): its bytes stride apart,
+            // the index in X (a constant one: absolute addresses)
+            const ir::Operand& idx = inst.op == ir::Op::STRIPED_LOAD ? inst.src1 : inst.src2;
+            int size = inst.resultType == ir::Type::I8 ? 1 : inst.resultType == ir::Type::I32 ? 4
+                     : inst.resultType == ir::Type::F32 ? 5 : 2;
+            auto loadX = [&]() {
+                if (idx.isImm()) return;
+                std::string b = directByte(idx, 0);
+                if (!b.empty()) emit("ldx " + b);
+                else { loadOperandA(idx); emit("tax"); }
+            };
+            auto at = [&](int k) {
+                long o = inst.elemOffset + (long)k * inst.stride + (idx.isImm() ? (long)(idx.immVal & 0xFF) : 0);
+                std::string a = inst.asmText + (o ? "+" + std::to_string(o) : "");
+                return idx.isImm() ? a : a + ",x";
+            };
+            if (inst.resultType == ir::Type::F32) {
+                const ir::Operand& fv = inst.op == ir::Op::STRIPED_LOAD ? inst.dest : inst.src1;
+                if (!fv.isVreg()) throw std::runtime_error("IRCodeGen: striped float access of a non-vreg value");
+                loadX();
+                for (int k = 0; k < 5; k++) {
+                    if (inst.op == ir::Op::STRIPED_LOAD) { emit("lda " + at(k)); emitF32Byte("sta", fv.vregId, k); }
+                    else { emitF32Byte("lda", fv.vregId, k); emit("sta " + at(k)); }
+                }
+                ms_.invalidateAll();
+                storeCache_.vreg = UINT32_MAX;
+                break;
+            }
+            if (inst.op == ir::Op::STRIPED_LOAD) {
+                loadX();
+                if (size == 1) { emit("lda " + at(0)); emit("ldx #0"); }
+                else if (size == 2) {
+                    if (idx.isImm()) { emit("ldx " + at(1)); emit("lda " + at(0)); }
+                    else { emit("lda " + at(1)); emit("pha"); emit("lda " + at(0)); emit("plx"); }
+                } else {
+                    emit("lda " + at(3)); emit("taz"); emit("lda " + at(2)); emit("tay");
+                    emit("lda " + at(1)); emit("pha"); emit("lda " + at(0)); emit("plx");
+                }
+                ms_.invalidateAll();
+                if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                break;
+            }
             const ir::Operand& val = inst.src1;
             std::vector<std::string> bytes;
             for (int k = 0; k < size; k++) {

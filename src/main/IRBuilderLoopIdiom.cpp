@@ -190,6 +190,18 @@ bool IRBuilder::tryLoopIdiom(ForStatement& node) {
 
     // An array of this function or a global one (not a pointer, a parameter)
     auto isArray = [&](Expression* base) -> const std::vector<int>* {
+        // (a __striped array or its elements' members: no plain bytes, #767)
+        if (!striped_.empty()) {
+            Expression* x = base;
+            while (true) {
+                if (auto* m = dynamic_cast<MemberAccess*>(x)) x = m->structExpr.get();
+                else if (auto* a = dynamic_cast<ArrayAccess*>(x)) {
+                    if (!stripedSym(a->indexExpr.get()).empty()) return nullptr;
+                    x = a->arrayExpr.get();
+                } else break;
+            }
+            if (!stripedSym(x).empty()) return nullptr;
+        }
         if (auto* v = dynamic_cast<VariableReference*>(base)) {
             if (paramArrayDims_.count(v->name)) return nullptr;
             auto l = localArrayDims_.find(v->name);

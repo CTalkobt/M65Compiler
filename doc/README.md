@@ -62,7 +62,7 @@ Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md]
 - [Optimizations](architecture/optimizations.md)
 - [45GS02 opcodes](architecture/opcodes.md)
 - [Standard library](architecture/stdlib.md) and [CBM KERNAL interface](architecture/stdcbm.md)
-- [Striped arrays](architecture/striped-arrays.md) (a design: `__striped` is reserved and has no effect)
+- [Striped arrays](architecture/striped-arrays.md) (`__striped`: an array of structs kept as one byte plane per byte of the element)
 - [Cross-module optimization](architecture/cross-module-optimization.md) and [link-time ZP calling](architecture/link-time-zp-calling.md) (a design proposal, not implemented)
 - [Linters](architecture/lint.md) — the design of al45 and cl45 and their shared core
 - [asmCvt45 conversion guide](architecture/asmCvt45-guide.md) — what each assembler dialect keeps, translates and loses

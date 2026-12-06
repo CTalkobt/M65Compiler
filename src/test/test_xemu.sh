@@ -3572,6 +3572,13 @@ for shmode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
+# Test: __striped arrays (#767): one byte plane per byte of the element
+for stmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r stname stflags <<< "$stmode"
+    echo "Testing test_striped_xemu.c ($stname)..."
+    xemu_case "FAIL: test_striped_xemu.c $stname (compilation/linking failed)" "src/test-resources/test_striped_xemu.c" "build/test/test_striped_${stname}_xemu.prg" "$stflags" -- "test_striped_$stname" "build/test/test_striped_${stname}_xemu.prg" "C0C0" 11 "01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r crname crflags <<< "$crmode"

@@ -420,7 +420,8 @@ totals code bytes by IR operation).
 - **`__far` functions**: kept in far memory (see Code Overlays); `__far`
   on a pointer makes a far pointer; on another variable it is still reserved.
 - **Reserved keywords** (parsed, no effect yet; kept for future expansion):
-  `__striped` (layout unchanged), `__far` on non-pointer variables (plain 16-bit access).
+  `__far` on non-pointer variables (plain 16-bit access). `__striped` arrays are implemented (#767: one byte plane
+  per byte of the element, `IRBuilderStriped.cpp`, IR `striped_load`/`striped_store`; no element address).
   `__attribute__((weak))` is ignored (use `#pragma weak`).
 
 ## Program Startup and Exit (crt0)

@@ -624,6 +624,39 @@ private:
     std::unique_ptr<Expression> farTempRefOnce(const ir::Operand& a, const FarElem& el, ASTNode& at);
     bool emitFarAssign(Assignment& node);
     bool emitFarIncDec(UnaryOperation& node);
+    // __striped arrays (#767, IRBuilderStriped.cpp): an array of N <= 256
+    // elements of static storage kept as one N-byte plane per byte of the
+    // element: byte k of a[i] at a + k * N + i
+    struct StripedArray {
+        int n = 0;              // elements
+        std::string type;       // the element's
+        int ptrLevel = 0;
+        bool isSigned = false;
+    };
+    std::map<std::string, StripedArray> striped_;       // by symbol (_g, _f__local_x)
+    std::map<std::string, std::string> stripedGlobal_; // a file-scope array's name -> symbol
+    struct StripedRef {
+        std::string sym;
+        int n = 0;
+        int off = 0;            // the byte of the element the object starts at
+        FarElem el;             // its type (near: unused)
+    };
+    void declareStriped(VariableDeclaration& node, ir::Module::GlobalVar* gv, const std::string& sym);
+    std::string stripedSym(Expression* e);
+    bool stripedLvalue(Expression* e, StripedRef& r, ir::Operand* index);
+    bool stripedAggregate(const FarElem& el);
+    int stripedSize(const FarElem& el);
+    ir::Type stripedMoveType(const FarElem& el);
+    ir::Operand stripedLoad(const StripedRef& r, const ir::Operand& index, int off, ir::Type t, ASTNode& at);
+    void stripedStore(const StripedRef& r, const ir::Operand& index, int off, ir::Type t, const ir::Operand& v, ASTNode& at);
+    std::string stripedCopyIn(const StripedRef& r, const ir::Operand& index, ASTNode& at);
+    void stripedCopyOut(const StripedRef& r, const ir::Operand& index, const ir::Operand& from, ASTNode& at);
+    bool stripedError(ASTNode& at, const std::string& msg);
+    bool emitStripedRead(Expression& e);
+    bool emitStripedAssign(Assignment& node);
+    bool emitStripedIncDec(UnaryOperation& node);
+    void stripedUpdate(const StripedRef& r, const ir::Operand& index, const std::string& op,
+                       std::unique_ptr<Expression>& value, ASTNode& at);
     bool emitFarArith(BinaryOperation& node);
     bool emitNearCast(CastExpression& node);
     void nearConvertTo(std::unique_ptr<Expression>& e, const std::string& targetType, int ptr);

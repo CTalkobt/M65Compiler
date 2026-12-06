@@ -4843,6 +4843,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
                 module_.zpExterns["_" + node.name] = getTypeSize(node.type, node.pointerLevel) *
                                                      (node.arraySize() < 0 ? 1 : node.arraySize());
             recordGlobalType();  // its type is still needed to use it
+            if (node.isStriped) declareStriped(node, nullptr, "_" + node.name);
             return;
         }
         // Global variable
@@ -5004,6 +5005,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
             gv.hasInitValue = gv.hasImage = true;
             gv.initBytes.assign(gv.size, 0);
         }
+        if (node.isStriped) declareStriped(node, &gv, gv.name);   // (#767)
         module_.globals.push_back(gv);
         module_.debugGlobals.push_back({node.name, gv.name,
             debugType(node.type, node.pointerLevel, node.arrayDims, node.isSigned), "", node.isStatic});
@@ -5020,6 +5022,10 @@ void IRBuilder::visit(VariableDeclaration& node) {
     if (currentFunc_ && !node.isStatic && !node.isExtern && node.addressSpace == 1)
         warnings_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Warning,
             "__zp has no effect on a local variable '" + node.name + "' (a static __zp one is in the base page)"));
+
+    if (currentFunc_ && node.isStriped && !node.isStatic && !node.isExtern)
+        errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+            "__striped '" + node.name + "': only an array of static storage can be striped (file scope, static or extern)"));
 
     // Local static variables: allocate as globals, not frame locals
     if (node.isStatic && currentFunc_) {
@@ -5092,6 +5098,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
 
         addMemberDefaults(gv, node.type, node.pointerLevel, node.arrayDims);
         addVtableWords(gv, node.type, node.pointerLevel, node.arrayDims);
+        if (node.isStriped) declareStriped(node, &gv, globalName);   // (#767)
         module_.globals.push_back(gv);
         module_.debugGlobals.push_back({node.name, globalName,
             debugType(node.type, node.pointerLevel, node.arrayDims, node.isSigned), currentFunc_->name, true});
@@ -5521,6 +5528,7 @@ void IRBuilder::visit(VariableReference& node) {
         return;
     }
     if (!bankedVars_.empty() && emitFarRead(node)) return;   // a __bank(n) variable (#69)
+    if (!striped_.empty() && emitStripedRead(node)) return;  // a __striped array as a value: an error (#767)
     if (const BitVar* b = bitVarOf(&node)) {
         if (computeAddressOnly_) {
             errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
@@ -5858,6 +5866,7 @@ void IRBuilder::visit(Assignment& node) {
             if (tt.type != ir::Type::PTR) nullptrCheck(lit, tt.typeName.empty() ? "int" : tt.typeName, 0);
         }
     }
+    if (!striped_.empty() && emitStripedAssign(node)) return;   // (#767)
     if (farUsed_ && emitFarAssign(node)) return;
     if (farUsed_ && node.op == "=") {
         // a near pointer stored in a pointer or far pointer: its address
@@ -7209,6 +7218,12 @@ void IRBuilder::visit(BinaryOperation& node) {
 
 void IRBuilder::visit(UnaryOperation& node) {
     if (node.op != "&" && node.op != "*" && node.op != "sizeof") enumClassOpCheck(node, node.op, node.operand.get(), nullptr);
+    if (!striped_.empty()) {   // (#767)
+        if (node.op == "&" && emitStripedRead(node)) return;
+        if ((node.op == "++" || node.op == "--" || node.op == "++_POST" || node.op == "--_POST") &&
+            emitStripedIncDec(node))
+            return;
+    }
     if (farUsed_) {
         if ((node.op == "*" || node.op == "&") && emitFarRead(node)) return;
         if ((node.op == "++" || node.op == "--" || node.op == "++_POST" || node.op == "--_POST") && emitFarIncDec(node))
@@ -9822,6 +9837,7 @@ void IRBuilder::visit(InitializerList& node) {
 }
 
 void IRBuilder::visit(ArrayAccess& node) {
+    if (!striped_.empty() && emitStripedRead(node)) return;   // (#767)
     if (farUsed_ && emitFarRead(node)) return;
     vecSubscript(node);
     // (*p)[i] of a pointer to an array is p[0][i]; also under further
@@ -10222,6 +10238,7 @@ const IRBuilder::IRMemberInfo* IRBuilder::arrayMemberOf(MemberAccess* ma) {
 }
 
 void IRBuilder::visit(MemberAccess& node) {
+    if (!striped_.empty() && emitStripedRead(node)) return;   // (#767)
     if (farUsed_ && emitFarRead(node)) return;
     // For p->member: load the pointer value (not address-of)
     // For s.member: compute address of the struct variable

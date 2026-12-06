@@ -125,6 +125,10 @@ enum class Op : uint8_t {
     NEAR_LOAD,      // %d = near_load <type> <offset8>
     NEAR_STORE,     // near_store <type> <val>, <offset8>
     NEAR_ADDR,      // %d = near_addr <offset8>  (its 16-bit address: B page)
+    // __striped arrays (#767): byte k of element i at sym + elemOffset +
+    // k * stride + i (asmText: sym; stride: the element count)
+    STRIPED_LOAD,   // %d = striped_load <type> <index>
+    STRIPED_STORE,  // striped_store <type> <val>, <index>
 };
 
 // ============================================================================
@@ -197,6 +201,8 @@ struct Inst {
     // ADDR_ELEM, or a LOAD/STORE with a fused one, whose base is a global:
     // bytes added to it (a[i + c] as element i of a + c*stride)
     int elemOffset = 0;
+    // STRIPED_LOAD / STRIPED_STORE: the distance between an element's bytes
+    int stride = 0;
 
     // For CALL/CALL_INDIRECT: argument list and convention
     std::vector<Operand> args;
