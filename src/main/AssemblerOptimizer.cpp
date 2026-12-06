@@ -2627,6 +2627,47 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             };
 
+            // --- stq X / (clc, sec ...) / ldq X: the reload left out (#1012) ---
+            // Q holds what was just stored; between them only instructions
+            // that change neither Q nor X (flag set / clear). The ldq's N/Z
+            // must not be needed: the next instruction sets them without
+            // reading them. A base-page place, or an absolute one outside
+            // the I/O area ($D000-$DFFF: a register reads back otherwise).
+            if (parser->optFlags.redundantLoad && m == "STQ" && !s->noOpt &&
+                (isZP || (isAbs && (!hasNumVal || (numVal & 0xFFFF) < 0xD000 || (numVal & 0xFFFF) > 0xDFFF)))) {
+                static const std::set<std::string> between = {"CLC", "SEC", "CLD", "SED", "CLV"};
+                static const std::set<std::string> setsNZ = {"ADCQ", "SBCQ", "ANDQ", "ORAQ", "EORQ", "LDQ", "CMPQ",
+                    "ASLQ", "LSRQ", "ROLQ", "RORQ", "ASRQ", "LDA", "LDX", "LDY", "LDZ", "ADC", "SBC", "AND", "ORA",
+                    "EOR", "CMP", "CPX", "CPY", "CPZ", "TAX", "TAY", "TAZ", "TXA", "TYA", "TZA", "PLA"};
+                auto nextLive = [&](size_t k) -> AssemblerParser::Statement* {
+                    for (; k < parser->statements.size(); ++k) {
+                        auto* t = parser->statements[k].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        return t;
+                    }
+                    return nullptr;
+                };
+                size_t k = i + 1;
+                AssemblerParser::Statement* t = nullptr;
+                for (; k < parser->statements.size(); ++k) {
+                    t = parser->statements[k].get();
+                    if (t->deleted || isLocDirective(t)) continue;
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->noOpt ||
+                        t->isSimulatedOp()) { t = nullptr; break; }
+                    if (!between.count(upper(t->instr.mnemonic))) break;
+                }
+                if (t && t->type == AssemblerParser::Statement::INSTRUCTION && t->label.empty() && !t->noOpt &&
+                    !t->isSimulatedOp() && upper(t->instr.mnemonic) == "LDQ" && t->instr.mode == mode &&
+                    t->instr.operand == op) {
+                    auto* after = nextLive(k + 1);
+                    if (after && after->type == AssemblerParser::Statement::INSTRUCTION && after->label.empty() &&
+                        !after->isSimulatedOp() && setsNZ.count(upper(after->instr.mnemonic))) {
+                        report("redundant-load", t, "LDQ " + op + " eliminated (Q holds what STQ stored)");
+                        t->deleted = true; t->size = 0; changed = true;
+                    }
+                }
+            }
+
             // --- A flags test that changes nothing (ora #0, eor #0, and #$FF) ---
             // N / Z from A, A as it is (C, V as they are): not needed when
             // the flags already reflect A. After lda; ldx #imm (a byte

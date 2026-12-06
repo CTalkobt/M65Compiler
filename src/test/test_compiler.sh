@@ -1582,6 +1582,19 @@ else
     failed=$((failed + 1))
 fi
 
+# ca45: stq X / clc / ldq X, the ldq left out (#1012); kept when the flags it
+# sets are read next, for an I/O register, across a label
+printf '    .cpu 45gs02\nproc _t\n    stq $38\n    clc\n    ldq $38\n    adcq $30\n    stq $3c\n    ldq $3c\n    beq @x\n    stq $D770\n    ldq $D770\n    adcq $30\n    stq $40\n@x:\n    ldq $40\n    adcq $30\n    rts\nendproc\n' > build/test/test_stqldq.s45
+if ./bin/ca45 -c build/test/test_stqldq.s45 -o build/test/test_stqldq.o45 >/dev/null 2>&1 &&
+   [ "$(./bin/objdump45 -d build/test/test_stqldq.o45 | grep -cP '\tldq\t')" = 3 ] &&
+   ! ./bin/objdump45 -d build/test/test_stqldq.o45 | grep -q 'ldq	\$38'; then
+    echo "SUCCESS: ca45 stq X / clc / ldq X: the reload left out (#1012)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: ca45 stq X / ldq X reload (#1012)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
