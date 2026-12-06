@@ -1504,6 +1504,33 @@ else
     failed=$((failed + 1))
 fi
 
+# x[i] with neither operand an array or a pointer is an error (#1033: a local
+# int hiding a global array compiled to a read of garbage); arrays, pointers,
+# i[a], typedefs of both, far / near pointers, vectors and struct members are not
+sub_ok=1
+sub_pre='typedef unsigned long u32; typedef unsigned char u8; typedef int row[4]; typedef char *cp; u32 rad[16]; int k2[2][3];'
+for bad in 'u32 rad = 5; return rad[p];' 'int k = 3; return k[1];' 'int k = 3; return 1[k];' 'int k = 3; return k[p + 1];' \
+           'float f = 1; return f[0];' 'u8 c = 2; int q = 1; return c[q];'; do
+    printf '%s int t(u8 p) { %s }\n' "$sub_pre" "$bad" > build/test/test_sub_bad.c
+    if ./bin/cc45 -O2 -c build/test/test_sub_bad.c -o build/test/test_sub_bad.o45 > build/test/test_sub_bad.log 2>&1 ||
+       ! grep -qF "subscripted value is neither array nor pointer" build/test/test_sub_bad.log; then
+        echo "  accepted: $bad"; sub_ok=0
+    fi
+done
+grep -qF "the local 'rad' hides the global array 'rad'" build/test/test_sub_bad.log 2>/dev/null ||
+    { printf '%s int t(u8 p) { u32 rad = 5; return rad[p]; }\n' "$sub_pre" > build/test/test_sub_bad.c
+      ./bin/cc45 -O2 -c build/test/test_sub_bad.c -o build/test/test_sub_bad.o45 2>&1 |
+          grep -qF "the local 'rad' hides the global array 'rad'" || { echo "  no hint about the hidden global"; sub_ok=0; }; }
+printf '%s\nstruct S { int m[3]; } s, *ps; char * __far fp; char __near *np; typedef int v4 __attribute__((vector_size(8)));\nint t(u8 p, int *ip, int a2[][3]) { row r; cp c = "ab"; v4 v = {1, 2, 3, 4}; int loc[3]; int i = 1;\n  return rad[p] + p[rad] + ip[i] + i[ip] + a2[1][i] + k2[1][2] + r[i] + c[1] + s.m[i] + ps->m[1] + fp[i] + np[1] + v[i] + loc[i] + i[loc] + "xy"[i] + (&loc[0])[1] + ((int *)0x1000)[i]; }\n' "$sub_pre" > build/test/test_sub_ok.c
+./bin/cc45 -O2 -c build/test/test_sub_ok.c -o build/test/test_sub_ok.o45 || sub_ok=0
+if [ $sub_ok = 1 ]; then
+    echo "SUCCESS: subscript of a value neither array nor pointer is an error (#1033)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: subscript of a value neither array nor pointer (#1033)"
+    failed=$((failed + 1))
+fi
+
 # An unknown -O level: compiled at -O0 with a warning that says so, and the
 # level meant for another compiler's spelling (#1004); the known ones silent
 olvl_ok=1
