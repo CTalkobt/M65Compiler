@@ -75,6 +75,7 @@ public:
         result->castIsSigned = node.castIsSigned;
         result->isLongLong = node.isLongLong;
         result->isNullptr = node.isNullptr;
+        result->encoding = node.encoding;   // (#778)
         lastExpr = std::move(result);
     }
     void visit(FloatLiteral& node) override {
@@ -380,7 +381,11 @@ public:
         ConstValue r;
         if (lit && ConstEval::cast(node.targetType, node.pointerLevel, node.isSigned, ConstValue::ofLiteral(*lit), r)) {
             if (r.isFloat()) lastExpr = copyPos(std::make_unique<FloatLiteral>(r.fvalue), node);
-            else lastExpr = copyPos(r.toLiteral(), node);
+            else {
+                auto l = r.toLiteral();
+                l->encoding = node.encoding;   // ((__screen char)65: a screen code, #778)
+                lastExpr = copyPos(std::move(l), node);
+            }
         } else if (flit && ConstEval::isFloatType(node.targetType, node.pointerLevel)) {
             // (real)(1.0 / 4096.0): still the constant (#1002; a float type is
             // a float type here, all 5 bytes)
@@ -389,7 +394,9 @@ public:
                    ConstEval::cast(node.targetType, 0, node.isSigned, ConstValue::ofFloat(flit->value), r) && r.isInt()) {
             lastExpr = copyPos(r.toLiteral(), node);   // ((int)(7.5 * 2): 15, the value truncated)
         } else {
-            lastExpr = copyPos(std::make_unique<CastExpression>(node.targetType, node.pointerLevel, node.isSigned, std::move(operand)), node);
+            auto c = std::make_unique<CastExpression>(node.targetType, node.pointerLevel, node.isSigned, std::move(operand));
+            c->encoding = node.encoding;   // (#778)
+            lastExpr = copyPos(std::move(c), node);
         }
     }
 
@@ -471,6 +478,7 @@ public:
         decl->alignmentExpr = std::move(alignmentExpr);
         decl->alignment = node.alignment;
         decl->isVolatile = node.isVolatile;
+        decl->encoding = node.encoding;   // (#778)
         decl->isConst = node.isConst;
         decl->isPointerConst = node.isPointerConst;
         decl->isGlobal = node.isGlobal;
@@ -706,6 +714,7 @@ public:
             StructMember sm;
             sm.type = m.type; sm.pointerLevel = m.pointerLevel; sm.isSigned = m.isSigned;
             sm.name = m.name; sm.isConst = m.isConst; sm.isVolatile = m.isVolatile;
+            sm.encoding = m.encoding;   // (#778)
             sm.alignment = m.alignment > 1 ? m.alignment : 1;
             if (auto* lit = dynamic_cast<IntegerLiteral*>(alignExprs[i].get()))
                 if (litValue(*lit) > sm.alignment) sm.alignment = (int)litValue(*lit);

@@ -52,6 +52,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - An assembly function declared to return `_Bool` must return 0 or 1.
 - Test `test_andor_bool_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
 
+### cc45: character encodings as types (#778)
+
+- `__petscii`, `__screen` and `__ascii` qualify a character type (variables, members, parameters, results, typedefs,
+  casts); `p"…"`, `s"…"`, `a"…"` / `@"…"` and the prefixed character constants have those types. Converting one
+  encoding to another (an initializer, assignment, argument, return, or comparing two pointers) is an error; a cast
+  converts, and plain `char` mixes with all. `<stdio.h>`'s `puts`, `printf`, `fopen` and `cbm_open` take `__petscii`
+  text, so `puts(s"HELLO")` is an error. No change to the code.
+- Test `test_encoding_types_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:

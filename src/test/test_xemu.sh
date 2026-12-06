@@ -5390,6 +5390,13 @@ for abmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_andor_bool_xemu.c $abname (compilation/linking failed)" "src/test-resources/test_andor_bool_xemu.c" "build/test/test_andor_bool_${abname}_xemu.prg" "$abflags" -- "test_andor_bool_$abname" "build/test/test_andor_bool_${abname}_xemu.prg" "C0C0" 21 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: character encodings as types (#778); both conventions
+for etmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r etname etflags <<< "$etmode"
+    echo "Testing test_encoding_types_xemu.c ($etname)..."
+    xemu_case "FAIL: test_encoding_types_xemu.c $etname (compilation/linking failed)" "src/test-resources/test_encoding_types_xemu.c" "build/test/test_encoding_types_${etname}_xemu.prg" "$etflags" -- "test_encoding_types_$etname" "build/test/test_encoding_types_${etname}_xemu.prg" "C0C0" 13 "01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: dma_fill / dma_copy (the fill value goes in the list's source low byte)
 echo "Testing test_dma_xemu.c (DMA fill and copy)..."
 xemu_case "FAIL: test_dma_xemu.c (compilation/linking failed)" "src/test-resources/test_dma_xemu.c" "build/test/test_dma_xemu.prg" -- "test_dma" "build/test/test_dma_xemu.prg" "C0C0" 3 "01 01 AA"
