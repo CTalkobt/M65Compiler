@@ -466,6 +466,26 @@ test_text "traceroute" "$EXAMPLES/c/traceroute/traceroute.prg" "USAGE:" 10
 
 }
 
+unit_45() {   # chat
+build_example "$EXAMPLES/c/chat"
+# without a host: the usage only (on a MEGA65: its demo.sh, UDP both ways with
+# this PC); its demo build must build too
+test_text "chat" "$EXAMPLES/c/chat/chat.prg" "USAGE:" 10
+make -C "$EXAMPLES/c/chat" demo-prg PC_IP=10.0.0.1 >/dev/null 2>&1
+[ -f "$EXAMPLES/c/chat/chat_demo.prg" ] && pass "chat demo (built)" || fail "chat demo" "build failed"
+make -C "$EXAMPLES/c/chat" clean >/dev/null 2>&1
+}
+
+unit_46() {   # fortune
+build_example "$EXAMPLES/c/fortune"
+# its banner (xemu: no network, so net_init / DHCP fail after it; on a
+# MEGA65: its demo.sh, three telnet-like connections from this PC)
+test_text "fortune" "$EXAMPLES/c/fortune/fortune.prg" "FORTUNE: A TCP SERVER ON PORT 23" 15
+make -C "$EXAMPLES/c/fortune" demo-prg PC_IP=10.0.0.1 >/dev/null 2>&1
+[ -f "$EXAMPLES/c/fortune/fortune_demo.prg" ] && pass "fortune demo (built)" || fail "fortune demo" "build failed"
+make -C "$EXAMPLES/c/fortune" clean >/dev/null 2>&1
+}
+
 unit_41() {   # https_get
 build_example "$EXAMPLES/c/https_get"
 # without a host: the usage only (TLS and the network are tested on a MEGA65)

@@ -39,6 +39,8 @@ SUBDIRS = \
 	c/ping \
 	c/ntptime \
 	c/traceroute \
+	c/chat \
+	c/fortune \
 	c/https_get \
 	c/wget \
 	c/weather \

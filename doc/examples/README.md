@@ -704,6 +704,26 @@ requests with a time to live of 1, 2, 3 ... (`net_ping_ttl`): each router where 
 reply (or `!H` / `!N` / `!P` for a destination unreachable). `make` also writes `traceroute.d81`. `make test` runs it
 without a host only (its usage).
 
+### chat
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/chat) —
+UDP messages between the MEGA65 and a PC: `RUN "CHAT" : REM 192.168.1.96` (or `REM host, port`; 6000 unless given),
+and `nc -u -p 6000 <mega65> 6000` on the PC. It starts the network (`net_init`, `net_dhcp`), looks the name up
+(`gethostbyname`), binds a UDP socket and serves the keyboard and the network in one loop (`net_select` with
+`NET_KEYBOARD` beside the socket): a line typed is sent when RETURN is pressed, each datagram that comes shown with its
+sender above the line being typed; ASCII on the wire. `make` also writes `chat.d81`. `make test` runs it without a host
+only (its usage); `make demo` checks it on a MEGA65 (`demo.sh`: UDP both ways with the PC, the text's case kept).
+
+### fortune
+
+[Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/fortune) —
+A TCP server: `RUN "FORTUNE"` (port 23, or `REM port`), then `telnet <mega65>` on the PC: a fortune, then each line
+typed sent back until `quit`. `socket`, `bind`, `listen`, `accept`; `net_select` waits for the listening socket, up
+to three connections and the keyboard (a fourth is told "Busy": `NET_SOCKETS(5, 1024)`); telnet's options refused
+(`IAC WONT` / `DONT`), a 255 sent back doubled. `make` also writes `fortune.d81`. `make test` runs it to its banner
+(xemu has no network for it); `make demo` checks it on a MEGA65 (`demo.sh`: three connections at once from the PC with
+telnet's negotiation, a fourth refused, the lines echoed, `quit`).
+
 ### ntptime
 
 [Source](https://github.com/CTalkobt/M65Compiler/tree/main/examples/c/ntptime) —

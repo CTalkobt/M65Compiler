@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Examples: chat (UDP) and fortune (a TCP server) (#890)
+
+- `examples/c/chat`: UDP messages between the MEGA65 and a PC (`nc -u`), the keyboard and the socket served in one
+  loop by `net_select`; `RUN "CHAT" : REM host [, port]`.
+- `examples/c/fortune`: a TCP server on port 23 for `telnet`: a fortune, then an echo until `quit`; `listen` /
+  `accept`, three connections at once, a fourth told "Busy", telnet's options refused.
+- Each has a `-DDEMO` build and `demo.sh` (`make demo`) that checks it on a MEGA65 from the PC (etherload); both
+  passed there. `make test` builds them and runs each to its usage / banner in xemu.
+
 ### `<ssh.h>` / `<crypto.h>`: Ed25519 key pairs, signing and OpenSSH key files (#938)
 
 - `ed25519_public(pub, seed)` and `ed25519_sign(sig, msg, len, seed, pub)` (RFC 8032 5.1.5, 5.1.6):
