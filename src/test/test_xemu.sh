@@ -3553,6 +3553,24 @@ else
     echo "FAIL: test_ssh_known_xemu.c (disk45 failed)"
     failed=$((failed + 1))
 fi
+# The same with ssh_known.s45 in a mapped overlay (ln45 --far-object, as
+# examples/c/sshterm links it): its disk I/O and the KERNAL reading its
+# file names from the window; a disk each (the overlay file on it)
+for shmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_known_xemu.c, ssh_known far ($sshname)..."
+    kfd=build/test/ssh_known_far_$sshname
+    rm -rf $kfd; mkdir -p $kfd
+    if $CC $sshflags -Wl,--far-object=_ssh_known_host src/test-resources/test_ssh_known_xemu.c -o $kfd/kf.prg >/dev/null 2>&1 &&
+       ./bin/disk45 create $kfd/kf.d81 -n "KNOWN" >/dev/null 2>&1 &&
+       ./bin/disk45 add $kfd/kf.d81 src/test-resources/test_ssh_known_hosts.seq HOSTS >/dev/null 2>&1 &&
+       ./bin/disk45 add $kfd/kf.d81 $kfd/kf.ov1 KF.OV1 >/dev/null 2>&1; then
+        run_xemu_test "test_ssh_known_far_$sshname" "$kfd/kf.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA" -8 "$PWD/$kfd/kf.d81"
+    else
+        echo "FAIL: test_ssh_known_xemu.c far $sshname (build failed)"
+        failed=$((failed + 1))
+    fi
+done
 
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)
 for crmode in "zp|" "stack|-fno-zpcall"; do

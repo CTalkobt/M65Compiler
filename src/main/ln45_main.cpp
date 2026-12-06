@@ -74,6 +74,9 @@ static void printUsage(const char* progName) {
     std::cout << "  --overlay-depth=N     Calls through overlays nested at most N deep (1-255, default 32;" << std::endl;
     std::cout << "                        4 bytes each)" << std::endl;
     std::cout << "  --overlay-map         Map overlays into a window of 8 KB blocks (MAP) instead of copying them" << std::endl;
+    std::cout << "  --far-object=NAME[,NAME...]  An object's code into the automatic mapped overlays, as" << std::endl;
+    std::cout << "                        __far functions are (an archive member or file name, or a text symbol" << std::endl;
+    std::cout << "                        the object defines)" << std::endl;
     std::cout << "  --overlay-fast-stubs  Overlay call stubs of 21 bytes (default 6: jsr __ovl_calli and the data)," << std::endl;
     std::cout << "                        a few cycles faster per call" << std::endl;
     std::cout << "  --pack-overlays       Write the overlay files packed (pack45's format; <unpack.h>): the" << std::endl;
@@ -122,7 +125,8 @@ int main(int argc, char** argv) {
     std::string ovlRegion, ovlRegionSym;
     uint32_t ovlRegionAddr = 0, ovlRegionEnd = 0, ovlRegionSize = 0;
     std::string zpPlanOut;   // --zp-plan-out: the program-wide base-page plan (#304)
-    bool ovlFastStubs = false;   // --overlay-fast-stubs: 21-byte overlay call stubs (#332)
+    bool ovlFastStubs = false;
+    std::vector<std::string> farObjects;   // --far-object   // --overlay-fast-stubs: 21-byte overlay call stubs (#332)
     bool packOverlays = false;   // --pack-overlays: the overlay files packed (#345)
     int ovlStaging = 5;   // --overlay-staging: the bank attic RAM's files are loaded into first
     bool isBasic = false;
@@ -340,6 +344,15 @@ int main(int argc, char** argv) {
         }
         else if (arg.rfind("--zp-plan-out=", 0) == 0) { zpPlanOut = arg.substr(14); }
         else if (arg == "--overlay-fast-stubs") { ovlFastStubs = true; }
+        else if (arg.rfind("--far-object=", 0) == 0) {
+            std::string v = arg.substr(13);
+            for (size_t p0 = 0; p0 <= v.size();) {
+                size_t c = v.find(',', p0);
+                if (c == std::string::npos) c = v.size();
+                if (c > p0) farObjects.push_back(v.substr(p0, c - p0));
+                p0 = c + 1;
+            }
+        }
         else if (arg == "--pack-overlays") { packOverlays = true; }
         else if (arg.rfind("--overlay-out=", 0) == 0) { ovlOut = arg.substr(14); }
         else if (arg.rfind("--bss-fill=", 0) == 0) {
@@ -426,6 +439,7 @@ int main(int argc, char** argv) {
         linker.setOverlayMap(ovlMap);
         if (!zpPlanOut.empty()) linker.setZpPlanOut(zpPlanOut);
         linker.setOverlayFastStubs(ovlFastStubs);
+        for (const auto& f : farObjects) linker.addFarObject(f);
         linker.setPackOverlays(packOverlays);
         if (ovlNoLoad && packOverlays) {
             std::cerr << "ln45: error: --overlay-no-load with --pack-overlays: the program loads the files as they "

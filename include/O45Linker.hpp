@@ -399,6 +399,9 @@ public:
     void setZpPlanOut(const std::string& path) { zpPlanOut_ = path; }
     // overlay call stubs of 21 bytes, a few cycles faster than the 6-byte ones (#332)
     void setOverlayFastStubs(bool on) { ovlFastStubs_ = on; }
+    // --far-object=NAME: an object's code into the automatic mapped overlays,
+    // as cc45's __far functions (a member / file name, or a text symbol it defines)
+    void addFarObject(const std::string& name) { farObjectNames_.push_back(name); }
     void setPackOverlays(bool on) { packOverlays_ = on; }
     // --overlay-no-load: the program loads the overlay files itself (no
     // loader, ovl_load.s45, #689); --overlay-depth: the return stack's
@@ -821,6 +824,9 @@ private:
     void buildZpPlan(std::map<std::string, std::set<std::string>>& reach, uint32_t area);
     std::string zpPlanOut_;
     bool ovlFastStubs_ = false;
+    std::vector<std::string> farObjectNames_;   // --far-object
+    std::vector<bool> farObject_;               // per object: its code is far (--far-object)
+    std::string farObjectError_;
     // --pack-overlays (#345): the overlay files packed (Pack45.hpp), each
     // file's record in __ovl_file at ovlFileRecOff_ (an offset in mergedText_)
     bool packOverlays_ = false;

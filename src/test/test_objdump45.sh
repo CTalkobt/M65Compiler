@@ -972,6 +972,30 @@ else
     fail "the overlay program did not build"
 fi
 
+# ln45 --far-object (#914): an object's code made far, as __far functions:
+# called through a stub; an unknown name, and an absolute operand into its
+# code from another object, are errors
+FO=$BUILD/farobj
+rm -rf $FO; mkdir -p $FO
+printf 'int fo_twice(int x) { return x * 2; }\n' > $FO/fo.c
+printf 'int fo_twice(int x);\nint main(void) { return fo_twice(3) != 6; }\n' > $FO/main.c
+printf '    .global fo_tbl\nfo_tbl:\n    .byte 1, 2\n' > $FO/tbl.s45
+printf '    .extern fo_tbl\n    .global _rd\nproc _rd\n    lda fo_tbl\n    rts\nendproc\n' > $FO/rd.s45
+if ./bin/cc45 -O2 -c $FO/fo.c -o $FO/fo.o45 && ./bin/cc45 -O2 -c $FO/main.c -o $FO/main.o45 &&
+   ./bin/ca45 -c $FO/tbl.s45 -o $FO/tbl.o45 >/dev/null && ./bin/ca45 -c $FO/rd.s45 -o $FO/rd.o45 >/dev/null; then
+    ./bin/ln45 -basic --far-object=fo -M $FO/fo.map -o $FO/fo.prg $FO/main.o45 $FO/fo.o45 lib/build/c45.lib >/dev/null 2>&1
+    line=$(grep '^  \$[0-9A-F]*  _fo_twice ' $FO/fo.map 2>/dev/null)
+    assert_contains "ln45 --far-object=fo: fo.o45's code in far1, a stub for it" "$line" "[stub: overlay far1, \$6000]"
+    ./bin/ln45 -basic --far-object=_fo_twice -M $FO/fo2.map -o $FO/fo2.prg $FO/main.o45 $FO/fo.o45 lib/build/c45.lib >/dev/null 2>&1
+    assert_contains "ln45 --far-object=SYMBOL: the object defining it" "$(grep '^  \$[0-9A-F]*  _fo_twice ' $FO/fo2.map 2>/dev/null)" "[stub: overlay far1,"
+    err=$(./bin/ln45 -basic --far-object=nosuch -o $FO/x.prg $FO/main.o45 $FO/fo.o45 lib/build/c45.lib 2>&1)
+    assert_contains "ln45 --far-object: an unknown name" "$err" "--far-object=nosuch: no object of that name or defining that symbol"
+    err=$(./bin/ln45 -basic --far-object=tbl -o $FO/x.prg $FO/main.o45 $FO/fo.o45 $FO/tbl.o45 $FO/rd.o45 lib/build/c45.lib 2>&1)
+    assert_contains "ln45 --far-object: an absolute operand into its code" "$err" "reads or writes fo_tbl in $FO/tbl.o45's code (an absolute operand, not a call): it cannot be far"
+else
+    fail "the --far-object objects did not build"
+fi
+
 # ─── -D (#766): two objects / PRGs by symbol, relocations, exit 0/1/2 ───────
 
 echo ""
