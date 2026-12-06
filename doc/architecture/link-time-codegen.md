@@ -1,19 +1,19 @@
 # Link-Time Code Generation and the Base-Page Plan (#1026)
 
-**Status:** Design for review. **Not implemented.**
+**Status:** Design, reviewed 2026-12-06 (decisions in section 4; one question still open). **Not implemented.**
 **Issue:** #1026 (from #304's two-pass base-page plan, measured on astrocrash in #1013)
 **Date:** 2026-12-06
 
 This document covers two things:
 
-- **Part A, the stopgaps.** Small changes to today's two-pass base-page plan that make it safe to use across several
-  programs. These go in a v1.x release.
+- **Part A, the stopgap.** ln45 warns, naming the functions, when a two-pass base-page plan doesn't fit the link it is
+  used in. This goes in a v1.x release.
 - **Part B, link-time code generation (LTO).** cc45 stores its IR in the `.o45` file, and ln45 generates the code
   once it sees the whole program. This removes the plan, the second compile and the base-page wrappers, and makes room
   for further whole-program decisions. This is the v2.0 work.
 
-Part A is worth doing first, because it takes days while Part B takes weeks. Part B's first stage (B3) makes Part A
-unnecessary for anyone who uses LTO, but the plan stays for anyone who doesn't.
+Part A is worth doing first, because it takes days while Part B takes weeks. Once B3 makes LTO the default, the plan
+is only for builds without it (`-O0`, `-fno-lto`), and Part A's warning is what keeps those honest.
 
 ---
 
@@ -59,7 +59,8 @@ target (`PLAN_PRG`): a full compile and link only to make each target's plan.
 
 Functions the plan doesn't know already fall back to the local rule, and entries for functions not in the link are
 already ignored, since cc45 only looks up the functions it compiles. So the "tolerate small differences" direction in
-the issue is already half there. What's missing is (a) a warning and (b) a plan that fits more than one program.
+the issue is already half there. What's missing is a warning. (A plan that fits more than one program was considered, as "A2"; it still
+needed a first pass per target and was dropped in the review: LTO replaces it.)
 
 ### 1.4 What exists for IR in objects
 
@@ -96,36 +97,19 @@ them.
    one object of each.
 2. **Wrapped planned functions.** A function marked `cc45.zpplanned` that ln45 still had to wrap gets this warning:
    `ln45: warning: the base-page plan does not fit this link: <f>, <g> (and N more) are wrapped (M bytes); make the
-   plan with this link (--zp-plan-out), or one plan for all of them (--zp-plan-in)`.
+   plan with this link (--zp-plan-out), or link with LTO`.
    This is the m65keys and m65bench case, named.
 3. **Stale plan.** A plan that left functions unplanned, i.e. objects compiled with a plan but with candidates
    (`cc45.zc.*`) for functions not marked `cc45.zpplanned`, gets a `-v` note only. It costs bytes, not correctness.
 
 `-Wno-zp-plan` turns the warnings off.
 
-### A2. One plan for several programs
+### A1's documentation and test
 
-`ln45 --zp-plan-in=FILE --zp-plan-out=FILE` combines the plan from a link with the plans already in the file:
-
-- **The file keeps each program's constraints.** Under a `program <output name>` heading, it lists the call-graph
-  reach between that program's planned functions and the fixed block sizes (library functions, functions without a
-  plan). The `fn` lines stay as they are, so today's cc45 reads the file unchanged.
-- **One greedy pass checks every program.** `buildZpPlan` runs its greedy pass once, with `fits()` checked against
-  every program in the file plus the current link. A variable joins its function's block only when every program
-  still fits.
-- **Usage.** Run pass 1 once for each target, in any order, each adding to the same file. Then pass 2 compiles each
-  object **once** for all targets. For astrocrash, the main program, m65keys and m65bench share one `zp.plan`.
-
-Pass 1 for each target is still needed. A2 makes one plan fit them all, so `PLAN_PRG` goes away; it doesn't remove the
-first pass. A program's section is replaced when it is linked again under the same output name.
-
-### A3. Documentation
-
-- `ln45.md` gets the new options and warnings, and the A2 workflow.
+- `ln45.md` gets the new warnings and `-Wno-zp-plan`.
 - `cc45.md` gets `-fzp-plan`'s records.
-- The astrocrash Makefile change (one plan file, every target adding to it) is the test case. A small version of it
-  goes into `test_linker.sh`: two programs sharing an object, a plan from one of them that wraps in the other (A1
-  warns), then a combined plan with no wrapper in either.
+- `test_linker.sh`: two programs sharing an object; a plan made from one of them, used in the other, wraps a function
+  there, and A1's warning names it. A plan made from the same link gives no warning.
 
 ---
 
@@ -133,23 +117,23 @@ first pass. A program's section is replaced when it is linked again under the sa
 
 ### B.1 Goal
 
-When `-flto` is on, a `.o45` file also carries the module's optimized IR. ln45 `--lto` generates the code of such
-objects itself, knowing the whole program:
+A `.o45` file compiled at `-O1` or above also carries the module's optimized IR (LTO is on by default, §B.7). ln45
+generates the code of such objects itself, knowing the whole program:
 
 - the call graph;
 - every function's real register and flag clobbers;
 - the overlays;
 - the base page.
 
-The machine code compiled with the object stays in it. Everything that doesn't use LTO (`nm45`, `objdump45`, an ln45
-without `--lto`, an older ln45) uses that machine code as now.
+The machine code compiled with the object stays in it. Everything that doesn't use LTO (`nm45`, `objdump45`, ln45 with
+`--no-lto`, an older ln45) uses that machine code as now.
 
 ### B.2 What stays as it is
 
 - **The pipeline up to the IR.** The preprocessor, parser, IRBuilder and the IR optimizer (`-O` passes) run in cc45 as
   now. The IR stored is the one `CodegenStage::generateAssembly` receives.
 - **Objects without IR stay machine code**: the library's hand-written `.s45`, asm objects, and objects compiled
-  without `-flto`. Generated code reaches them through their attribute records (`$F9`: clobbers, convention, base-page
+  at `-O0` or with `-fno-lto`. Generated code reaches them through their attribute records (`$F9`: clobbers, convention, base-page
   use), exactly as now.
 - **`c45.lib` stays machine code** at first (§B.8).
 - **ln45 after code generation stays as it is.** Generated objects are ordinary in-memory `O45File`s that replace the
@@ -186,15 +170,19 @@ from the previous one. `ir::Type` and `ir::Op` are written by their enum values;
 either enum changes.
 
 **Size.** For `test_tgi_xemu.c` the IR printed as text is 111 KB, against a 39 KB object. In binary with a string table
-it should come out roughly the size of the object again. This happens only with `-flto`.
+it should come out roughly the size of the object again. With LTO on by default, this is every object compiled at
+`-O1` or above: objects and archives about double in size on the host. The program's size on the MEGA65 is not
+affected (the record is never linked into it).
 
 **The serializer.** The new `IRSerializer` (`include/IRSerializer.hpp`) has one function to write and one to read,
 next to `IR.hpp`, so a field added to the IR fails the round-trip test (§B.9) until it is serialized.
 `O45IRSerializer` and `O45IRMetadata` are deleted.
 
 **Version mismatch.** A record from another cc45 build (a different build hash) or another format version is not
-used. ln45 warns once per object (`compiled by another cc45: its machine code is linked`) and links the machine code.
-Two builds of cc45 are never assumed to generate the same code from the same IR.
+used, and the object's machine code is linked. Two builds of cc45 are never assumed to generate the same code from the
+same IR. With LTO on by default this happens to anyone who rebuilds cc45 and not their objects, so it is one warning
+per link, with a count (`ln45: warning: 3 objects compiled by another cc45: their machine code is linked, without
+LTO`); `-v` names them.
 
 ### B.4 What code generation reads besides the IR
 
@@ -249,11 +237,26 @@ generation per module is independent once the program facts are fixed, so ln45 r
 
 **B3: base-page blocks (this issue).**
 
-1. ln45 reads the `cc45.zc.*` candidate records it already has; the machine code compiled with the object carries
-   them.
-2. It runs `buildZpPlan`'s greedy choice in memory for exactly this link.
-3. It hands each module its functions' chosen variables, the same `fn` lines that `-fzp-plan` gives cc45, through
-   `ProgramFacts`. The code is generated with them, and `computeZarOverlay` places the resulting blocks.
+1. **Candidates from the IR** (decided in the review). The candidate analysis moves out of `IRCodeGen::generate` into
+   a back-end function, `cc45cg::zpCandidates(const ir::Function&, const CodegenOptions&)`, which cc45's local rule
+   also calls, so the two can't drift apart. ln45 runs it over the IR of every function. Compared with the
+   `cc45.zc.*` records, it can:
+   - consider every value live across a call, not only named locals, parameters and pointer temporaries;
+   - weigh uses by the loop depth in the IR's control-flow graph, instead of guessing loops from block labels
+     (`while_`, `for_`);
+   - estimate each candidate's value as the bytes it saves in the code generated (an absolute access is a byte longer
+     than a base-page one; a pointer in the base page saves the copy to `__zp_scratch` at each load or store through
+     it).
+
+   The `cc45.zc.*` records stay, for `--zp-plan-out` in builds without LTO.
+2. **The greedy choice** of `buildZpPlan`, run in memory for exactly this link, with the area and the limit decided in
+   question 4 (section 4).
+3. **Code generation with the choice.** Each module gets its functions' chosen variables through `ProgramFacts`. Its
+   code is generated with them, and `computeZarOverlay` places the resulting blocks.
+4. **The area, checked after generation.** The area starts where the register pool the program uses ends
+   (`cc45.bptop`), which is known only once the code exists. ln45 assumes the pool's top from the objects as compiled;
+   when the generated code uses more of the pool, ln45 repeats steps 2 and 3 with the real area (rounds, as the #607
+   clobber rounds are). It settles because each round can only shrink the area.
 
 The result: no plan file, no second compile, and no wrappers unless even the planned blocks can't fit.
 
@@ -290,27 +293,44 @@ the payoff of the whole design for #1026, and needs only B1, B2 and the record.
 
 ### B.7 Options and the user's view
 
-- **cc45 `-flto`.** Writes the IR record, in addition to the machine code. The one-step build `cc45 file.c -o
-  file.prg` with `-flto` passes `--lto` to its link.
-- **ln45 `--lto`.** Regenerates the code of every input that has a usable IR record; inputs without one are linked as
-  they are. `--lto` without any IR inputs gets a note under `-v`, not a warning.
-- **`-Wl,--lto`** through cc45, for builds that link with cc45.
+**On by default, except at `-O0`** (decided in the review), once B3 lands; B2 lands opt-in (`-flto`), so the suites
+can run both ways before the default changes.
+
+- **cc45.** At `-O1` and above it writes the IR record, in addition to the machine code. At `-O0` it writes none:
+  `-O0` means code as written, and a build that wants to debug the code it compiled gets exactly that code.
+  `-fno-lto` turns the record off at any level; `-flto` at `-O0` is accepted and ignored with a warning.
+- **ln45.** Regenerates the code of every input that has a usable IR record; inputs without one are linked as they
+  are. `--no-lto` links every input's machine code. There is no `-O` level in ln45: whether an object carries IR is
+  what decides, so a program mixing `-O0` and `-O2` objects regenerates only the `-O2` ones.
+- **The one-step build** (`cc45 file.c -o file.prg`) passes `--no-lto` to its link when given `-fno-lto` (one file and
+  the library gain little from it either way, but the behaviour should match the two-step build).
+- **The library** is built with `-fno-lto` (§B.8).
+- **What changes for everyone.** Objects double in size; every link generates code, so links get slower (estimate in
+  B2: roughly cc45's codegen time for the objects linked, spread over the cores); and the code in the program is no
+  longer the code `objdump45 -d file.o45` shows for that object. `ln45 -M` marks regenerated objects with `(lto)`,
+  and `objdump45 -d` of the program (the PRG) shows what runs.
 - **Errors.** An error raised during link-time codegen names the source file and line (from the IR's `loc`), prefixed
   `ln45: <file>:<line>:`.
 - **Maps, debug files and `-g`.** These come from the generated objects, which carry `.loc` like cc45's. `ln45 -M`
   marks regenerated objects with `(lto)`.
-- **`--zp-plan-out` and `-fzp-plan`** stay for builds without LTO. With `--lto` the plan from B3 is the one used, and
+- **`--zp-plan-out` and `-fzp-plan`** stay for builds without LTO. With LTO the plan from B3 is the one used, and
   objects compiled with `-fzp-plan` are regenerated without it (A1's records tell ln45 which ones).
+- **Inspection.** The back end's own functions print what LTO knows; the tools only call them:
+  - `ln45 --lto-report=FILE`: the `ProgramFacts` of the link (each function's base-page variables, with the value
+    that chose each one and the blocks' places), printed by `cc45cg::printFacts`;
+  - `nm45 --ir` / `objdump45 --ir`: an object's IR record, read and printed by the back end (`ir::Printer`, as
+    `CC45_DUMP_IR` prints it), and the record's header (format, cc45 build, options);
+  - `CC45_DUMP_IR` stays cc45's.
 
 ### B.8 The library
 
-`c45.lib` stays machine code in v2.0:
+`c45.lib` stays machine code in v2.0 (`lib/Makefile` passes `-fno-lto`, since the default is on):
 
 - its C members use the library's 8-byte cap and are compiled once;
 - the greedy pass treats their blocks as fixed, as now.
 
 A later option is to build `c45.lib` with `-flto` as well, so its C members' blocks join the program-wide choice. That
-makes every `--lto` link regenerate the library functions it uses. Measure first.
+makes every LTO link regenerate the library functions it uses. Measure first.
 
 ### B.9 Testing
 
@@ -321,11 +341,14 @@ makes every `--lto` link regenerate the library functions it uses. Measure first
 
   The two assemblies must be byte-identical. This runs in `make test` (`test_lto_roundtrip.sh`) and catches any field
   the serializer misses.
-- **The runtime suite with LTO.** `test_xemu.sh` gets `LTO=1`, which builds every case with `-flto` and `--lto`.
-  Before B3 the results must be identical to the normal build. From B3 on the programs differ, but must all pass. It
-  runs in CI with the base page's effect reported: wrapper bytes, and TEXT size against the normal build.
-- **GTE with LTO**, in both conventions.
-- **astrocrash.** Its three targets with `--lto` and no plan: no wrappers, and TEXT no larger than the two-pass plan's
+- **The runtime suite both ways.** In B2, `test_xemu.sh` gets `LTO=1` (every case with `-flto`), and its results must
+  be identical to the normal build. Once B3 makes LTO the default, the normal run is the LTO one and `LTO=0`
+  (`-fno-lto`) is the second way; both must pass, and CI reports the base page's effect: wrapper bytes, and TEXT size
+  against the build without LTO.
+- **GTE both ways**, in both conventions.
+- **`-O0`.** A check that an `-O0` object has no IR record and links its own machine code, beside `-O2` objects that
+  are regenerated.
+- **astrocrash.** Its three targets with LTO and no plan: no wrappers, and TEXT no larger than the two-pass plan's
   8,494 bytes. This is the acceptance measurement for #1026.
 - **Mixed links.** An LTO object, a non-LTO object and the library together, including an object from another cc45
   build hash, which must give the warning and its machine code.
@@ -335,28 +358,58 @@ makes every `--lto` link regenerate the library functions it uses. Measure first
 | Stage | Content | Changes output? | Size |
 |---|---|---|---|
 | A1 | plan mismatch warnings | no (warnings) | small |
-| A2 | one plan for several programs | plan files only | small |
 | B1 | `CodegenOptions`, no globals in IRCodeGen, the back end as `libcc45cg.a` | no | medium |
-| B2 | `OPT_IR` record, `IRSerializer`, round-trip test, ln45 `--lto` regenerating with no facts | no | large |
-| B3 | base-page blocks chosen at link time | yes (smaller programs) | medium |
+| B2 | `OPT_IR` record, `IRSerializer`, round-trip test, LTO opt-in (`-flto`) regenerating with no facts | no | large |
+| B3 | base-page blocks chosen at link time from the IR; LTO on by default except `-O0` | yes (smaller programs) | medium |
 | B4 | real clobbers across files | yes | medium |
 | B5 | cross-module recursion under SAC | yes (links that failed now succeed) | medium |
 | B6 | conventions without thunks | yes | small |
 | B7 | inlining across files (merged modules, link-time IR passes) | yes | large |
 
-**What closes #1026.** A1 and A2 can ship in a v1.x release. B1, B2 and B3 close #1026, with astrocrash as the
+**What closes #1026.** A1 can ship in a v1.x release. B1, B2 and B3 close #1026, with astrocrash as the
 measurement. B4 to B7 are each a new issue in the v2.0 milestone.
 
 ---
 
-## 4. Questions for the review
+## 4. Review decisions (2026-12-06)
 
-1. **Should A2 be done at all?** It still needs a pass 1 per target. If B3 is expected soon, A1 alone (the warning)
-   may be enough until then.
-2. **Should `--lto` be on by default** once the suites pass with it (v2.1?), or always opt-in?
-3. **Should B3 take the candidates from the IR instead of from the `cc45.zc.*` records?** The records are already
-   there and match what cc45 measured, so B3 can start without new analysis. The IR would let ln45 consider variables
-   cc45 never made candidates, such as long-lived temporaries.
-4. **What about the 16-byte cap?** Under LTO the greedy pass decides block sizes, with only the `$80`-`$F1` area as the
-   limit, as `-fzp-plan` already does. Is `-fzp-locals-max` then a limit on the greedy pass, or ignored with `--lto`?
-5. **Where does `ProgramFacts` live?** In `include/`, shared by cc45 and ln45, or in the back-end library's own header?
+1. **A2 (one plan for several programs): dropped.** It still needed a first pass per target; LTO replaces it.
+2. **LTO is on by default, except at `-O0`** (§B.7).
+3. **B3 analyses the IR** for its candidates, through a back-end function cc45 shares (§B.6).
+4. **The block size limit under LTO: open.** The choices and their consequences are below.
+5. **`ProgramFacts`** is a plain data type in `include/ProgramFacts.hpp`, so any tool can include it to dump or inspect
+   it; everything done with it (computing the facts, printing them, the IR record's reading and printing) is in the
+   back-end library's own functions (`cc45cg::...`), which the tools call (§B.7, *Inspection*).
+
+### 4.1 The open question: `-fzp-locals-max` under LTO
+
+Today a block holds at most 16 bytes (the library's 8; `-fzp-locals-max=N`), except under `-fzp-plan`, which has no
+cap: the plan already fits the area. Under LTO the greedy pass chooses every block, and the area `$80`-`$F1` (114
+bytes, less the `__zp` variables and the register pool above `$7F` if any) limits the blocks of functions active
+together. The choices:
+
+**(a) The cap still applies (16 by default, `-fzp-locals-max=N`).**
+- Each function's block stays as small as today's; LTO only chooses *which* variables, and fits more functions into
+  the area without wrappers.
+- Code is smaller than without LTO, but not as small as it could be: a hot function with many pointers (astrocrash's
+  orbit code) stops at 16 bytes even when the area has room.
+- Least change in behaviour: the debugger, `-Ralloc` and the maps show blocks of familiar sizes, and a user's
+  `-fzp-locals-max` keeps meaning what it means now.
+
+**(b) No cap under LTO: only the area.**
+- Same as today's `-fzp-plan`, which is where astrocrash's measured savings (TEXT 10,108 → 8,494 bytes) came from.
+- Smallest code: the greedy pass gives bytes wherever they save most, program-wide. A function on a short call chain
+  can take 40 bytes or more.
+- `-fzp-locals-max` silently stops doing anything with LTO, which surprises anyone who set it (to leave the base page
+  for their own `__zp` variables or hand-written assembly, say). Those users have `-fno-lto`.
+- Big blocks are no risk to correctness, because ln45 knows the whole graph; the cost is only that whatever a later
+  link adds (more objects, an `__interrupt` handler) shares a fuller area.
+
+**(c) No cap by default; an explicit `-fzp-locals-max=N` is a limit for the greedy pass** (stored in the object's
+`CodegenOptions`, so it applies to that file's functions); `-fno-zp-locals` still means no block.
+- The default gives (b)'s code size; a file that sets a limit keeps it, so a user who reserved base-page room for
+  something keeps that room.
+- Costs one more option in the greedy pass and the documentation of a default that differs between LTO and non-LTO
+  builds (16 without, none with).
+
+**Recommendation: (c).** It keeps the size gain the plan already showed, and nobody's explicit setting is ignored.
