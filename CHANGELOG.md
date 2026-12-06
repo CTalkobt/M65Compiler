@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### examples: sshterm's password with a capital letter (#914)
+
+- sshterm turned the typed user and password into ASCII, but `<ssh.h>` sends cc45's (PETSCII) strings' letters as
+  ASCII itself: a capital was converted twice (`Secret1` arrived as `secret1`) and the login refused. They are now
+  kept as typed. Found checking #914's known-hosts steps on a MEGA65 (a new host kept, a known one let through, a
+  changed key refused: all as intended).
+
 ### ssh: a known-hosts file; ln45 --far-object (#914)
 
 - `<ssh.h>`: `ssh_known_host` / `ssh_known_host_add`, OpenSSH's `known_hosts` lines in a sequential file on a
