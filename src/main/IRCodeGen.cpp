@@ -723,6 +723,7 @@ bool IRCodeGen::f32AbsBase(uint32_t vregId, std::string& base) {
 
 void IRCodeGen::planF32Aliases(const ir::Function& fn) {
     f32Alias_.clear();
+    f32Pow2_.clear();
     f32Skip_.clear();
     fcmpBool_.clear();
     std::map<uint32_t, int> defs, uses;
@@ -757,6 +758,12 @@ void IRCodeGen::planF32Aliases(const ir::Function& fn) {
             const ir::Inst& in = is[k];
             if (!in.dest.isVreg() || defs[in.dest.vregId] != 1) continue;
             uint32_t v = in.dest.vregId;
+            if (in.op == ir::Op::FCONST && in.resultType == ir::Type::F32) {
+                int64_t bits = in.src1.immVal; double val;
+                std::memcpy(&val, &bits, sizeof(double));
+                int e = 0;
+                if (val > 0 && std::frexp(val, &e) == 0.5 && e - 1 >= -127 && e - 1 <= 127) f32Pow2_[v] = e - 1;
+            }
             if (in.op == ir::Op::FCONST && in.resultType == ir::Type::F32 && allInPlace(v)) {
                 // the constant's bytes in data (one copy of each value)
                 int64_t bits = in.src1.immVal; double val;
@@ -11381,7 +11388,31 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 emitF32AbsToVreg(src, vregId);
             };
 
-            if (inst.op >= ir::Op::FADD && inst.op <= ir::Op::FDIV) {
+            // x * 2^k, x / 2^k, 2^k * x: x's exponent adjusted, exact as the
+            // ROM's result (#1011)
+            auto pow2 = [&](const ir::Operand& o, int& k) {
+                if (!o.isVreg()) return false;
+                auto it = f32Pow2_.find(o.vregId);
+                if (it == f32Pow2_.end()) return false;
+                k = it->second;
+                return true;
+            };
+            int k2 = 0;
+            const ir::Operand* scaled = nullptr;
+            int shift = 0;
+            if ((inst.op == ir::Op::FMUL || inst.op == ir::Op::FDIV) && pow2(inst.src2, k2)) {
+                scaled = &inst.src1; shift = inst.op == ir::Op::FMUL ? k2 : -k2;
+            } else if (inst.op == ir::Op::FMUL && pow2(inst.src1, k2)) {
+                scaled = &inst.src2; shift = k2;
+            }
+            if (scaled && scaled->isVreg()) {
+                auto s1 = alloc_.getAlloc(scaled->vregId);
+                emitFloatToAbs(s1, scaled->vregId, "__float_a");
+                emit("lda #$" + hex8((uint8_t)(int8_t)shift), "(2^" + std::to_string(shift) + ")");
+                emitF32PtrCall("__f32scale");
+                auto da = alloc_.getAlloc(inst.dest.vregId);
+                emitAbsToFloat("__float_a", da, inst.dest.vregId);
+            } else if (inst.op >= ir::Op::FADD && inst.op <= ir::Op::FDIV) {
                 auto s1 = alloc_.getAlloc(inst.src1.vregId);
                 auto s2 = alloc_.getAlloc(inst.src2.vregId);
                 emitFloatToAbs(s1, inst.src1.vregId, "__float_a");

@@ -1,0 +1,63 @@
+; f32scale.s45 — a float times a power of two: its exponent adjusted (#1011)
+;
+; cc45 makes x * 2^k and x / 2^k (a constant power of two, |k| <= 127)
+;
+;     lda #k                  (signed: -k for a divide)
+;     jsr __f32scale
+;
+; on x in __float_a, instead of the ROM's multiply or divide: the result is
+; exact either way, so the same bytes, in a few cycles. Zero stays zero; an
+; exponent below 1 is zero (as the ROM's underflow); one above 255 is the
+; largest float with the sign kept (as __float_mul's overflow). A and X
+; clobbered, Y and Z kept.
+
+    .cpu 45gs02
+
+; no calls through pointers here (ln45's call graph, see O45Linker)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.extern __float_a
+
+    .split "__f32scale"
+.global __f32scale
+__f32scale:
+    tax                     ; the shift
+    lda __float_a
+    beq f32s_done           ; zero
+    cpx #$80
+    bcs f32s_down
+    txa                     ; up: exponent + k
+    clc
+    adc __float_a
+    bcs f32s_max            ; above 255
+    sta __float_a
+f32s_done:
+    rts
+f32s_down:
+    txa                     ; down: exponent + k + 256 (k < 0)
+    clc
+    adc __float_a
+    bcc f32s_zero           ; exponent + k < 0
+    beq f32s_zero           ; exponent + k = 0
+    sta __float_a
+    rts
+f32s_zero:
+    lda #0
+    sta __float_a
+    sta __float_a+1
+    sta __float_a+2
+    sta __float_a+3
+    sta __float_a+4
+    rts
+f32s_max:
+    lda __float_a+1         ; the largest float, the sign kept
+    and #$80
+    ora #$7F
+    sta __float_a+1
+    lda #$FF
+    sta __float_a
+    sta __float_a+2
+    sta __float_a+3
+    sta __float_a+4
+    rts

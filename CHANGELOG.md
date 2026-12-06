@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Optimization: a float times / divided by a power of two adjusts the exponent (#1011)
+
+- `x / (real)8388608.0` called the ROM's divide (the slowest float operation), `x * (real)0.5` its multiply, with
+  the constant copied into `__float_b`. A constant power of two 2^k (|k| <= 127) on either side of `*` or on the
+  right of `/` is now `lda #k` / `jsr __f32scale` (`lib/stdlib_asm/f32scale.s45`): the exponent adjusted, a few
+  cycles. Exact: zero stays zero, underflow 0, overflow the largest float with its sign, as before. The ROM's
+  divide gave the same bytes; its multiply could be a unit high in the last byte (`3.14159 * 0.5`), which the
+  exact result corrects. astrocrash: 52 of its 104 float divides. Tests: `test_f32scale_xemu.c` (both
+  conventions), `test_compiler.sh`.
+
 ### Optimization: `stq X / clc / ldq X` loses the reload (#1012)
 
 - ca45's `RedundantLoad` left `ldq X` right after `stq X` (only `clc` between, as cc45's 32-bit address sums
