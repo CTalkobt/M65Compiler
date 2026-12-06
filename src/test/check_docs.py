@@ -105,6 +105,11 @@ def validate_links(file_path):
 
         # Check if the target file exists relative to the current markdown file
         target_path = os.path.abspath(os.path.join(file_dir, link_file))
+        # (examples/ is a git submodule, #934: links into it are checked only
+        # when it is checked out)
+        examples_dir = os.path.join(ROOT_DIR, "examples")
+        if target_path.startswith(examples_dir + os.sep) and not os.path.exists(os.path.join(examples_dir, "tools.mk")):
+            continue
         if not os.path.exists(target_path):
             rel_source = os.path.relpath(file_path, ROOT_DIR)
             errors.append(f"Broken link in '{rel_source}': '{link}' (resolved to '{target_path}') does not exist.")

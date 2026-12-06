@@ -16,6 +16,13 @@ if ! command -v "$XEMU" &>/dev/null; then
     echo "xemu-xmega65 not found — skipping example tests"
     exit 0
 fi
+# examples/ is a git submodule (CTalkobt/m65compiler-examples, #934): empty in
+# a clone made without --recurse-submodules and in a source archive
+if [ ! -f "$EXAMPLES/tools.mk" ]; then
+    echo "examples/ is empty (a git submodule: git submodule update --init examples) — skipping example tests"
+    echo "Example tests: 0 passed, 0 failed, 1 skipped"
+    exit 0
+fi
 
 passed=0
 failed=0

@@ -241,6 +241,7 @@ src/test/            test drivers (test_xemu.sh, test_cc_interop.sh, run_gte_all
                      known_failures/, known_ignore/, check_docs.py)
 doc/bin/             one reference page per tool
 doc/architecture/    reference docs; doc/archive and doc/architecture/bug are history
+examples/            the examples: the git submodule CTalkobt/m65compiler-examples (#934)
 doc/examples/        the examples with screenshots (examples/capture_screens.py)
 doc/guide/           the getting-started tutorials (C, basic45, the other tools, networking; run by src/test/test_guides.py)
 ```
@@ -258,6 +259,14 @@ doc/guide/           the getting-started tutorials (C, basic45, the other tools,
   SQLite (`disk45 catalog`) and FUSE 3 (`disk45 mount`) are detected and the
   command left out without them (`HAVE_SQLITE`, `HAVE_FUSE3`; `make HAVE_SQLITE=` forces one off), as the
   summary at the start of a build says (#619)
+- **`examples/` is a git submodule** (#934): CTalkobt/m65compiler-examples, pinned to the commit this tree builds
+  and tests. A change to an example is a commit in that repository (push it there, a PR or straight to its main),
+  then the pin moved here (`git -C examples checkout <commit>`, commit `examples`) in the PR that needs it. Each
+  example's Makefile includes `examples/tools.mk`: this tree's `bin/` and `lib/` when built, else an installed
+  toolchain on `PATH`. Without the submodule (`examples/tools.mk` missing) `test_examples.sh`, the forth case of
+  `test_xemu.sh`, `test_debug_info.sh`'s example files, `check_docs.py`'s links into it and
+  `test_distro_builds.sh`'s `DISTRO_EXAMPLES` skip, saying so. A worktree needs `git submodule update --init
+  examples` (`git worktree add` does not check submodules out)
 - `make check-deps` — what the build and the tests need, what is there, and the install command for this
   distribution (`src/deps/check_deps.sh`; the packages are `src/deps/deps_table.sh`'s, which
   `test_distro_builds.sh` installs and README.md repeats: change them there)

@@ -1,3 +1,6 @@
 [submodule "third_party/zlib"]
 	path = third_party/zlib
 	url = https://github.com/madler/zlib
+[submodule "examples"]
+	path = examples
+	url = https://github.com/CTalkobt/m65compiler-examples

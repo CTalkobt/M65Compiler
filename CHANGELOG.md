@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `examples/` is a repository of its own, used as a git submodule (#934)
+
+- The examples moved, with their history, to [m65compiler-examples](https://github.com/CTalkobt/m65compiler-examples),
+  used here as the git submodule `examples/`, pinned to the commit this tree builds and tests. `git clone
+  --recurse-submodules` fetches it; in an existing clone, `git submodule update --init` once after the pull.
+- Each example's Makefile includes `examples/tools.mk`: this tree's `bin/` and `lib/`, or an installed toolchain on
+  `PATH` (the examples' repository built on its own); the programs built in the tree are byte for byte the same.
+- Without the submodule the compiler builds and tests as before; the steps that use the examples skip, saying so.
+
 ### Examples: sshkeys, sshkeygen and sshcopyid (#940)
 
 - `examples/c/sshkeys`: `sshkeygen` makes an Ed25519 key pair in OpenSSH's files on drive 8 (or shows a key file's
