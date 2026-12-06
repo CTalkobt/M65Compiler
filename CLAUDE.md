@@ -117,8 +117,10 @@ resident stubs (`jsr __ovl_calli` + id + address; 21 bytes with ln45
 overlay in by DMA and swaps the return address (stack layout unchanged).
 Copied by default; `--overlay-map` maps a window of `$4000`-`$7FFF` to each
 overlay instead (only the lower half of MAP: the KERNAL is mapped at $E000;
-the program ends below the window, the heap starts above it; the KERNAL's
-current map at `$011C` is kept in step). Data/BSS stay resident (but
+the program's data and BSS are below the window or above it, the heap starts above it; a program reaching the
+window keeps there code that never runs while an overlay is mapped, by its relocations: none from overlay code,
+the runtime, an `__interrupt` handler or a taken address, #944; `__ovl_ret` unmaps the window on returns to
+resident code then, `__ovl_munmap`; the KERNAL's current map at `$011C` is kept in step). Data/BSS stay resident (but
 `__noescape` constants and `#pragma cc45 noescape_strings` literals are kept
 with the code: in the overlay, or a `__far` function's chunk); no
 `__interrupt` in an overlay. ln45 describes the overlays and their symbols in

@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: resident code under the mapped overlays' window (#944)
+
+- Mapped overlays (`--overlay-map`, and every `__far` function) needed the whole resident program below their window
+  (`$6000` or `$4000`), so a program over about 16 KB could not have a `__far` function. A program that would reach
+  the window now keeps there resident code that never runs while an overlay is mapped, and goes on after it; its
+  data, BSS and base page go above `$8000`. ln45 decides from the relocations, per function (a section) or per
+  file: no overlay code, overlay runtime or `__interrupt` handler reaches that code, and its address is never
+  taken. The map's `UNDER` line shows what is there.
+- `__ovl_ret` maps the window back to bank 0 on a return to resident code in such a program (`ovl_map.s45`'s
+  `__ovl_munmap`), so a far call made from code under the window returns into it. Other programs leave the
+  overlay mapped, as before.
+- Test `src/test-resources/under/` (`test_xemu.sh`, both conventions).
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:

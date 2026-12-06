@@ -15,7 +15,7 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global __ovl_mload, __ovl_minit, __ovl_rom_leave, __ovl_exit, __ovl_dma_fix
+.global __ovl_mload, __ovl_minit, __ovl_rom_leave, __ovl_exit, __ovl_dma_fix, __ovl_munmap
 .extern __ovl_cur, __ovl_region, __ovl_table0, __ovl_table1, __dma_job
 
 .segment "bss"
@@ -39,6 +39,7 @@ proc __ovl_mload
     sta __ovl_map
     lda __ovl_table1,x
     sta __ovl_map+1
+__ovl_mupper:
     lda __ovl_sys+2         ; the upper half: the ROM's
     sta __ovl_map+2
     lda __ovl_sys+3
@@ -48,6 +49,21 @@ proc __ovl_mload
     map
     eom
     rts
+
+; ovl.s45's __ovl_ret, through ln45's __ovl_unmapper, when the program has
+; code under the window (#944): a return to resident code puts the window
+; back to bank 0 (the ROM's map of the start), no overlay in it, so code
+; there runs again. In __ovl_mload's proc (its section): kept whenever
+; mapped overlays are, as ln45 decides after its sections are chosen.
+; A, X, Y, Z changed.
+__ovl_munmap:
+    lda #0
+    sta __ovl_cur
+    lda __ovl_sys
+    sta __ovl_map
+    lda __ovl_sys+1
+    sta __ovl_map+1
+    bra __ovl_mupper
 endproc
 
 ; memcpy, memmove, memset (dma_mem.s45): an address of their DMA job
