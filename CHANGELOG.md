@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Optimization: a float read or written through a far pointer by a loop (#1010)
+
+- A float element of a `__bank` array (or through a `T __far *`) was five unrolled `ldz #n / lda [bp],z / sta`
+  (35 bytes) into a base-page temporary, then copied into `__float_a` (11 bytes) for the next float operation.
+  When the value's place has an address it is now a loop (`ldx #4 / ldz #n+4 / lda [bp],z / sta place,x / dez /
+  dex / bpl`, 12-13 bytes), and a value read once by the next float operation goes straight into `__float_a` /
+  `__float_b` (the next element's address computed between: integer code, which writes neither), or into the
+  variable the next instruction stores it to. A function with a stack frame keeps the unrolled bytes. The index
+  multiply stays the `__mul16y32` call (7 bytes, the smallest form). The issue's `fa_[i] * fb_[i]`: 41 bytes
+  smaller. Tests: `test_far_float_xemu.c` (both conventions), `test_compiler.sh`.
+
 ### Optimization: a float times / divided by a power of two adjusts the exponent (#1011)
 
 - `x / (real)8388608.0` called the ROM's divide (the slowest float operation), `x * (real)0.5` its multiply, with

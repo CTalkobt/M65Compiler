@@ -1608,6 +1608,20 @@ else
     failed=$((failed + 1))
 fi
 
+# A float read from a __bank array (#1010): a loop straight into __float_a /
+# __float_b, not five ldz / lda / sta into a temporary copied after
+printf '#pragma cc45 signed_default\ntypedef float real;\n__bank(0x800) real fa_[96], fb_[96];\nreal s;\nvoid far_read(unsigned char i) { s = fa_[i] * fb_[i]; }\n' > build/test/test_far_float.c
+if ./bin/cc45 -O2 -S build/test/test_far_float.c -o build/test/test_far_float.s45 2>/dev/null &&
+   [ "$(grep -c 'lda \[' build/test/test_far_float.s45)" = 2 ] &&
+   grep -q 'sta __float_a,x' build/test/test_far_float.s45 && grep -q 'sta __float_b,x' build/test/test_far_float.s45 &&
+   [ "$(grep -c '@__fcpy_[0-9]*:' build/test/test_far_float.s45)" -le 1 ]; then
+    echo "SUCCESS: a far float read by a loop into __float_a / __float_b (#1010)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: far float reads (#1010)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
