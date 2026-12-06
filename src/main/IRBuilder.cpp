@@ -1,6 +1,7 @@
 #include "CompilerLog.hpp"
 #include "StructLayout.hpp"
 #include "IRBuilder.hpp"
+#include "FixedType.hpp"
 #include "OptimizationCatalog.hpp"
 #include "CBMFloat.hpp"
 #include "Diagnostic.hpp"
@@ -298,7 +299,11 @@ void IRBuilder::generate(TranslationUnit& unit) {
                 // a static function by its C name, not its module-unique symbol (nar__c; #640)
                 for (const auto& [cn, unique] : staticRenames_)
                     if (unique == cleanName) { cleanName = cn; break; }
-                if (params[i] == ir::Type::I16 && allConst[i]) {
+                auto cf = allFunctions_.find(cleanName);   // (a BCD parameter's bytes are its digits, #771)
+                if (cf == allFunctions_.end()) cf = allFunctions_.find(name.size() > 1 && name[0] == '_' ? name.substr(1) : name);
+                bool bcdParam = cf != allFunctions_.end() && i < cf->second->parameters.size() &&
+                                bcdTypeDigits(cf->second->parameters[i].type);
+                if (params[i] == ir::Type::I16 && allConst[i] && !bcdParam) {
                     // All values fit in unsigned char
                     std::stringstream ss;
                     ss << "parameter " << (i + 1) << " of '" << cleanName
@@ -451,6 +456,7 @@ ir::Type IRBuilder::mapType(const std::string& typeName, int ptrLevel) {
     if (typeName == "char" || typeName == "unsigned char") return ir::Type::I8;
     if (isBoolType(typeName)) return ir::Type::I8;
     if (int fx = fixedFracOf(typeName)) return (fx >> 8) == 32 ? ir::Type::I32 : ir::Type::I16;   // (1 byte: a 16-bit store wrote the next one too)
+    if (int bd = bcdTypeDigits(typeName)) return bd == 2 ? ir::Type::I8 : bd == 4 ? ir::Type::I16 : ir::Type::I32;   // (#771)
     if (typeName == "long" || typeName == "unsigned long") return ir::Type::I32;
     if (isFarPointerType(typeName)) { farUsed_ = true; return ir::Type::I32; }
     if (isNearPointerType(typeName)) { farUsed_ = true; return ir::Type::I8; }
@@ -1150,6 +1156,9 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             auto dfit = fit != allFunctions_.end() ? fit : allFunctions_.find(call->name);
             if (dfit != allFunctions_.end() && fixedFracOf(dfit->second->returnType))
                 return {it->second, dfit->second->returnType, true, ir::Type::VOID, ir::typeSize(it->second)};
+            if (dfit != allFunctions_.end() && dfit->second->returnPointerLevel == 0 &&
+                bcdTypeDigits(dfit->second->returnType))   // (a BCD result, #771)
+                return bcdInfo(bcdTypeDigits(dfit->second->returnType));
             // a far / near pointer result (#68)
             if (dfit != allFunctions_.end() && isFarPointerType(dfit->second->returnType))
                 return {ir::Type::I32, dfit->second->returnType, false, ir::Type::VOID, 4};
@@ -1182,6 +1191,7 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             int f = fixedCombine(fixedFracOf(a.typeName), fixedFracOf(b.typeName));
             if (f < 0) f = fixedFracOf(a.typeName);   // (two of one width: a cast is asked for)
             if (f) return fixedInfo(f);
+            if (int d = std::max(bcdTypeDigits(a.typeName), bcdTypeDigits(b.typeName))) return bcdInfo(d);   // (#771)
         }
         if (a.type == ir::Type::F32) return a;
         if (b.type == ir::Type::F32) return b;
@@ -1227,6 +1237,14 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
         if (bin->op == "-" && lfar && rfar) return {ir::Type::I32, "long", true, ir::Type::VOID, 4};
         if ((bin->op == "+" || bin->op == "-") && lfar) return lhs;
         if (bin->op == "+" && rfar) return rhs;
+        // + - with a BCD operand: the wider BCD type (#771); a comparison: an int
+        if (lhs.type != ir::Type::PTR && rhs.type != ir::Type::PTR) {
+            int d = std::max(bcdTypeDigits(lhs.typeName), bcdTypeDigits(rhs.typeName));
+            const std::string& o = bin->op;
+            if (d && (o == "+" || o == "-")) return bcdInfo(d);
+            if (d && (o == "==" || o == "!=" || o == "<" || o == ">" || o == "<=" || o == ">=" || o == "&&" || o == "||"))
+                return {ir::Type::I16, "int", true, ir::Type::VOID, 2};
+        }
         // + - * / with a fixed-point operand: the wider fixed type; a
         // comparison or && || of them: an int
         if (lhs.type != ir::Type::PTR && rhs.type != ir::Type::PTR) {
@@ -3544,6 +3562,8 @@ bool IRBuilder::initScalar(InitImageCtx& c, int off, const std::string& type, in
         ir::Operand v;
         if (int f = ptr ? 0 : fixedFracOf(type)) {
             v = fixedValue(e, f, c.sl);           // (fixed point: scaled)
+        } else if (int bd = ptr ? 0 : bcdTypeDigits(type)) {
+            v = bcdValue(e, bd);                  // (BCD: a constant encoded, #771)
         } else {
             e->accept(*this);
             v = lastValue_;
@@ -3584,6 +3604,14 @@ bool IRBuilder::initScalar(InitImageCtx& c, int off, const std::string& type, in
         return true;
     }
     Expression* orig = e;   // (with its casts: a number's value)
+    // a BCD element: its constant encoded, in its bytes (#771)
+    if (int bd = ptr ? 0 : bcdTypeDigits(type)) {
+        int64_t raw;
+        int n = bd / 2;
+        if (!bcdConstRaw(orig, bd, raw) || off < 0 || off + n > (int)c.gv->initBytes.size()) return false;
+        for (int k = 0; k < n; k++) c.gv->initBytes[off + k] = (uint8_t)(raw >> (8 * k));
+        return true;
+    }
     // a fixed-point element: its constant scaled, in its bytes
     if (int f = ptr ? 0 : fixedFracOf(type)) {
         int64_t raw;
@@ -4660,6 +4688,21 @@ void IRBuilder::visit(VariableDeclaration& node) {
             one->line = node.initializer->line; one->column = node.initializer->column;
             one->sourceFile = node.initializer->sourceFile;
             node.initializer = std::move(one);
+        }
+    }
+    // BCD (#771): a static one's constant encoded, a local's value converted
+    if (node.initializer && node.pointerLevel == 0 && node.arrayDims.empty() &&
+        !dynamic_cast<InitializerList*>(node.initializer.get())) {
+        int64_t raw;
+        if (int bd = bcdTypeDigits(node.type); bd && (!currentFunc_ || node.isStatic)) {
+            if (bcdConstRaw(node.initializer.get(), bd, raw)) {
+                auto lit = std::make_unique<IntegerLiteral>(raw);
+                lit->line = node.initializer->line; lit->column = node.initializer->column;
+                lit->sourceFile = node.initializer->sourceFile;
+                node.initializer = std::move(lit);
+            }
+        } else if (bd || (currentFunc_ && !node.isStatic)) {
+            bcdConvertTo(node.initializer, node.type, 0);
         }
     }
     // fixed point (#72): a static one's constant scaled (its integer), a
@@ -6000,6 +6043,26 @@ void IRBuilder::visit(Assignment& node) {
         emitBitSelectWrite(*bs, node.op, node.expression.get(), false, node);
         return;
     }
+    // BCD (#771): x += y / x -= y as x = x + y; a value converted (an
+    // integer encoded; a BCD value to another type is an error)
+    if (int bd = bcdDigits(node.target.get()); bd || bcdDigits(node.expression.get())) {
+        if (node.op != "=") {
+            auto copy = bd && (node.op == "+=" || node.op == "-=") ? cloneSimpleExpr(node.target.get()) : nullptr;
+            if (!copy) {
+                errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                    bd && (node.op == "+=" || node.op == "-=")
+                        ? "'" + node.op + "' on a BCD lvalue with side effects: write x = x " + node.op.substr(0, 1) + " y"
+                        : "operator '" + node.op + "' on a BCD value (BCD values have + - and comparisons)"));
+                return;
+            }
+            auto bin = std::make_unique<BinaryOperation>(node.op.substr(0, 1), std::move(copy), std::move(node.expression));
+            bin->line = node.line; bin->column = node.column; bin->sourceFile = node.sourceFile;
+            node.expression = std::move(bin);
+            node.op = "=";
+        }
+        IRTypeInfo tt = getExprTypeInfo(node.target.get());
+        if (tt.type != ir::Type::PTR) bcdConvertTo(node.expression, tt.typeName, 0);
+    }
     // fixed point (#72): x op= y as x = (type of x)(x op y); a value of
     // another type converted
     if (fixedFrac(node.target.get()) || fixedFrac(node.expression.get())) {
@@ -6915,6 +6978,7 @@ void IRBuilder::visit(BinaryOperation& node) {
         }
     }
     if (emitFixedBinary(node)) return;   // (fixed point: IRBuilderFixed.cpp)
+    if (emitBcdBinary(node)) return;     // (BCD, #771)
     // GCC vectors: element by element
     if (node.op != "," && node.op != "&&" && node.op != "||" && currentFunc_ &&
         (!vecOf(node.left.get()).empty() || !vecOf(node.right.get()).empty())) {
@@ -7375,6 +7439,7 @@ void IRBuilder::visit(BinaryOperation& node) {
 }
 
 void IRBuilder::visit(UnaryOperation& node) {
+    if (!computeAddressOnly_ && emitBcdUnary(node)) return;   // (BCD ++ --, #771)
     if (node.op != "&" && node.op != "*" && node.op != "sizeof") enumClassOpCheck(node, node.op, node.operand.get(), nullptr);
     if (!striped_.empty()) {   // (#767)
         if (node.op == "&" && emitStripedRead(node)) return;
@@ -7905,6 +7970,7 @@ void IRBuilder::visit(CastExpression& node) {
         }
     }
     // (__fixed8_8)x, (int)fx, (float)fx: fixed point (IRBuilderFixed.cpp)
+    if (node.pointerLevel == 0 && !computeAddressOnly_ && emitBcdCast(node)) return;   // (BCD, #771)
     if (node.pointerLevel == 0 && !computeAddressOnly_ && !isBoolType(node.targetType)) {
         int to = fixedFracOf(node.targetType);
         if (to) {
@@ -8054,6 +8120,8 @@ void IRBuilder::visit(FunctionCall& node) {
                 // (fixed point, #72; __fx32_mul / __fx32_div take the integers)
                 if (declaredName != "__fx32_mul" && declaredName != "__fx32_div")
                     fixedConvertTo(node.arguments[i], par.type, par.pointerLevel);
+                if (declaredName.rfind("__bcd", 0) != 0 && declaredName.rfind("__bin2bcd", 0) != 0)   // (BCD, #771)
+                    bcdConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nearConvertTo(node.arguments[i], par.type, par.pointerLevel);
                 nullptrCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
                 enumClassCheck(node.arguments[i].get(), par.type, par.pointerLevel, par.isFunctionPointer);
@@ -9367,6 +9435,7 @@ void IRBuilder::visit(ReturnStatement& node) {
     // fixed point (#72): the value converted to / from the return type
     if (const FunctionDeclaration* rf = returningFunction(); rf && node.expression) {
         fixedConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
+        bcdConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);   // (#771)
         nearConvertTo(node.expression, rf->returnType, rf->returnPointerLevel);
         nullptrCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
         enumClassCheck(node.expression.get(), rf->returnType, rf->returnPointerLevel);
@@ -9850,6 +9919,10 @@ void IRBuilder::visit(ConditionalExpression& node) {
         if (fixedFracOf(rt.typeName)) {
             fixedConvertTo(node.thenExpr, rt.typeName, 0);
             fixedConvertTo(node.elseExpr, rt.typeName, 0);
+        }
+        if (rt.type != ir::Type::PTR && bcdTypeDigits(rt.typeName)) {   // (#771)
+            bcdConvertTo(node.thenExpr, rt.typeName, 0);
+            bcdConvertTo(node.elseExpr, rt.typeName, 0);
         }
     }
     // the condition is a value even when the result is wanted as an address

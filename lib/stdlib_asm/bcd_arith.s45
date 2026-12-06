@@ -1,0 +1,158 @@
+; bcd_arith.s45 — packed BCD addition and subtraction (<bcd.h>, #771)
+;
+; unsigned char __bcd_add8(a, b), __bcd_sub8: a in $10, b in $12
+; unsigned int __bcd_add16(a, b), __bcd_sub16: a in $10-$11, b in $12-$13
+; unsigned long __bcd_add32(a, b), __bcd_sub32: a in $10-$13, b in $14-$17
+;   (ZP convention, both libraries); the result in A, A X, A X Y Z, wrapping
+;   at 10^D. In decimal mode with interrupts held off: php / sei / sed ...
+;   plp. A MEGA65 does not clear D when it takes an interrupt (the 45GS02
+;   clears it only at reset and on a hypervisor trap), so an interrupt
+;   handler would run in decimal mode; the ROM's BCD code does the same.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___bcd_add8, ___bcd_sub8, ___bcd_add16, ___bcd_sub16, ___bcd_add32, ___bcd_sub32
+
+.segment "code"
+
+proc ___bcd_add8
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13
+    .zp_release $10, $11, $12, $13
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    sed
+    clc
+    lda $10
+    adc $12
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___bcd_sub8
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13
+    .zp_release $10, $11, $12, $13
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    sed
+    sec
+    lda $10
+    sbc $12
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___bcd_add16
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13
+    .zp_release $10, $11, $12, $13
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    sed
+    clc
+    lda $10
+    adc $12
+    sta $10
+    lda $11
+    adc $13
+    tax
+    lda $10
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___bcd_sub16
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13
+    .zp_release $10, $11, $12, $13
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    sed
+    sec
+    lda $10
+    sbc $12
+    sta $10
+    lda $11
+    sbc $13
+    tax
+    lda $10
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___bcd_add32
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_release $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    sed
+    clc
+    lda $10
+    adc $14
+    sta $10
+    lda $11
+    adc $15
+    sta $11
+    lda $12
+    adc $16
+    sta $12
+    lda $13
+    adc $17
+    sta $13
+    plp
+    taz                     ; (the top byte, still in A)
+    ldy $12
+    ldx $11
+    lda $10
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___bcd_sub32
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_release $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    sed
+    sec
+    lda $10
+    sbc $14
+    sta $10
+    lda $11
+    sbc $15
+    sta $11
+    lda $12
+    sbc $16
+    sta $12
+    lda $13
+    sbc $17
+    sta $13
+    plp
+    taz                     ; (the top byte, still in A)
+    ldy $12
+    ldx $11
+    lda $10
+    rts
+    .func_flags zp_call
+endproc

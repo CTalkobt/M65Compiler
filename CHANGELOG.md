@@ -88,6 +88,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   text, so `puts(s"HELLO")` is an error. No change to the code.
 - Test `test_encoding_types_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
 
+### cc45: packed BCD integers, `__bcd(D)` (#771)
+
+- `__bcd(D)`, D = 2, 4 or 8 digits (1, 2, 4 bytes, the low digits first; `bcd8_t`, `bcd16_t`, `bcd32_t` in `<bcd.h>`,
+  included automatically). Constants are encoded when compiled; a run-time integer converts by `__bin2bcd16/32`, a
+  BCD value to an integer only by a cast (`__bcd2bin16/32`). `+ - += -= ++ --` add in decimal mode inside
+  `php; sei; sed; … plp` (a MEGA65 does not clear D on an interrupt), wrapping at 10^D; comparisons are the bytes';
+  other operators are errors. `bcd_str`, `bcd_digit`.
+- Test `test_bcd_xemu.c` (`test_xemu.sh`, both conventions), `test_compiler.sh`.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:

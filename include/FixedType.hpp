@@ -15,3 +15,10 @@ inline int fixedTypeBits(const std::string& t, int* frac = nullptr) {
     if (frac) *frac = f;
     return i + f;
 }
+
+// BCD (#771): __bcd(D) is the type __bcdD inside the compiler, D packed
+// decimal digits (2, 4 or 8: 1, 2 or 4 bytes, the low digits first); its
+// digits, 0 for a name that is not a BCD type
+inline int bcdTypeDigits(const std::string& t) {
+    return t == "__bcd2" ? 2 : t == "__bcd4" ? 4 : t == "__bcd8" ? 8 : 0;
+}

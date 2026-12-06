@@ -5418,6 +5418,13 @@ for etmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_encoding_types_xemu.c $etname (compilation/linking failed)" "src/test-resources/test_encoding_types_xemu.c" "build/test/test_encoding_types_${etname}_xemu.prg" "$etflags" -- "test_encoding_types_$etname" "build/test/test_encoding_types_${etname}_xemu.prg" "C0C0" 13 "01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: packed BCD integers (#771); both conventions
+for bcmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r bcname bcflags <<< "$bcmode"
+    echo "Testing test_bcd_xemu.c ($bcname)..."
+    xemu_case "FAIL: test_bcd_xemu.c $bcname (compilation/linking failed)" "src/test-resources/test_bcd_xemu.c" "build/test/test_bcd_${bcname}_xemu.prg" "$bcflags" -- "test_bcd_$bcname" "build/test/test_bcd_${bcname}_xemu.prg" "C0C0" 22 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: dma_fill / dma_copy (the fill value goes in the list's source low byte)
 echo "Testing test_dma_xemu.c (DMA fill and copy)..."
 xemu_case "FAIL: test_dma_xemu.c (compilation/linking failed)" "src/test-resources/test_dma_xemu.c" "build/test/test_dma_xemu.prg" -- "test_dma" "build/test/test_dma_xemu.prg" "C0C0" 3 "01 01 AA"
