@@ -574,6 +574,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -fzp-plan=FILE     The blocks' variables as ln45 --zp-plan-out chose them program-wide" << std::endl;
                 std::cout << "  -fmul-call     Multiplies as calls of the library's __mul16/__mul32 (smaller," << std::endl;
                 std::cout << "                 slower; -Os = -O2 -fmul-call)" << std::endl;
+                std::cout << "  -ffloat-copy-call=auto|always|never  float copies as calls: when the file's copies pay for the" << std::endl;
+                std::cout << "                 helpers (auto, -O1 to -Os), always (a program linking them anyway), never" << std::endl;
                 std::cout << "  -ffast-float=N 1: float + - * / and comparisons by RAM routines, not the ROM's" << std::endl;
                 std::cout << "                 (faster, about 1 KB; -Ospeed = -O3 -ffast-float=1); 0: off." << std::endl;
                 std::cout << "                 -ffast-float alone is =1 (deprecated spelling)" << std::endl;
@@ -684,6 +686,18 @@ int main(int argc, char** argv) {
                 return 1;
             }
             config.fastFloat = lv[0] - '0';
+        } else if (arg.rfind("-ffloat-copy-call=", 0) == 0) {
+            // auto: the file's copies as calls when they save more than the
+            // helpers' code; always: whatever they save (a program that links
+            // the helpers anyway); never: -fno-float-copy-call (#1008)
+            std::string v = arg.substr(18);
+            if (v == "auto") { config.optOverrides["FloatCopyCall"] = true; config.floatCopyCallAlways = false; }
+            else if (v == "always") { config.optOverrides["FloatCopyCall"] = true; config.floatCopyCallAlways = true; }
+            else if (v == "never") { config.optOverrides["FloatCopyCall"] = false; config.floatCopyCallAlways = false; }
+            else {
+                std::cerr << "Error: -ffloat-copy-call=" << v << ": auto, always or never" << std::endl;
+                return 1;
+            }
         } else if (arg == "-fno-fast-float") {
             config.fastFloat = 0;
         } else if (arg == "-fno-mul-call") {

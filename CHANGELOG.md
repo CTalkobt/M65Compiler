@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Added: `-ffloat-copy-call=auto|always|never` (#1008)
+
+- `float-copy-call` decides per file, as if the file paid for the helpers alone: a file with few float copies keeps
+  its loops though the program links the helpers for its other files. `-ffloat-copy-call=always` makes every such
+  copy a call whatever the count (astrocrash's `secular_s.c`: 15,046 → 14,289 bytes); `=never` is
+  `-fno-float-copy-call`; `=auto`, as `-ffloat-copy-call`, the rule by the count (the default from `-O1` to `-Os`).
+  Tests: `test_compiler.sh`; `test_f32cpz_xemu.c` and `test_float_copy_xemu.c` built with `=always` too.
+
 ### Optimization: float constant expressions folded (#1002)
 
 - A float constant expression was computed at run time: `s * (real)(1.0 / 4096.0)` called `__float_div` then

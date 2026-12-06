@@ -1048,7 +1048,7 @@ void IRCodeGen::emitF32Indirect(bool load, const std::string& zpPair, uint32_t v
     emit("bpl " + lbl);
 }
 
-std::string IRCodeGen::callF32Copies(const std::string& text) {
+std::string IRCodeGen::callF32Copies(const std::string& text, bool always) {
     // the loop emitF32CopyAbs writes, line by line (each "    " indented)
     std::vector<std::string> ln;
     for (size_t at = 0; at < text.size();) {
@@ -1106,9 +1106,9 @@ std::string IRCodeGen::callF32Copies(const std::string& text) {
     }
     // (__f32cpz is 125 bytes, linked once: used when the file's copies save more)
     static const bool noBp = getenv("CC45_NO_F32CPZ") != nullptr;
-    if (bpSaved <= 125 || noBp) bpSites.clear();
+    if ((bpSaved <= 125 && !always) || noBp) bpSites.clear();
     // (__f32cpy is 54 bytes; a call saves 4: 7 bytes, the loop 11)
-    if (sites.size() < 14) sites.clear();
+    if (sites.size() < 14 && !always) sites.clear();
     if (sites.empty() && bpSites.empty()) return text;
     // the short forms (__f32ld, about 90 bytes, linked once): a copy into
     // __float_a / __float_b or out of __float_a names one address (5 bytes);
@@ -1128,7 +1128,7 @@ std::string IRCodeGen::callF32Copies(const std::string& text) {
         else if (fa(c.src) && !fb(c.dst)) { form[k] = 3; saved += 2; }
     }
     static const bool noShort = getenv("CC45_NO_F32LD") != nullptr;
-    if (saved < 90 || noShort) std::fill(form.begin(), form.end(), 0);
+    if ((saved < 90 && !always) || noShort) std::fill(form.begin(), form.end(), 0);
     std::string out;
     size_t next = 0, nextBp = 0;
     bool ext = false, extLd = false, extBp = false;

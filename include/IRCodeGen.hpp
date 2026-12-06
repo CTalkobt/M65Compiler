@@ -76,7 +76,8 @@ public:
     // the float copy loops between places outside the base page as calls of
     // __f32cpy with the addresses after the jsr, when there are enough of them
     // to pay for it (#485)
-    static std::string callF32Copies(const std::string& text);
+    // (always: every such copy a call, whatever their count saves: -ffloat-copy-call=always, #1008)
+    static std::string callF32Copies(const std::string& text, bool always = false);
     void setDeadCodeFunctions(const std::set<std::string>& deadFuncs) {
         deadCodeFunctions_ = deadFuncs;
     }
