@@ -47,7 +47,10 @@ void runAST(Context& c, TranslationUnit& unit);
 // placed in I/O
 void runIR(Context& c, const ir::Module& m, TranslationUnit& unit);
 
-// The stack frames the code generator laid out: function -> bytes
-void runFrames(Context& c, const ir::Module& m, const std::map<std::string, int>& frames);
+// The stack frames the code generator laid out: function -> bytes; and the
+// functions that call themselves it kept in static allocation (#1013): the
+// other functions on a call cycle get a frame (mega65-recursion-frame)
+void runFrames(Context& c, const ir::Module& m, const std::map<std::string, int>& frames,
+               const std::set<std::string>& selfRec);
 
 }  // namespace clint

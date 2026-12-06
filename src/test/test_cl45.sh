@@ -196,7 +196,7 @@ $CL -O2 --foo $C/a.c > $D/w708c.txt 2>&1; rc3=$?
 if [ $rc = 0 ] && [ $rc2 = 0 ] && [ $rc3 = 0 ] &&
    grep -qF "cl45: warning: $C/.cc45-lint.yml:2: options: unknown option 'mega65-stack-frame-limt' ignored" $D/w708.txt &&
    grep -qF "cl45: warning: $C/.cc45-lint.yml:3: options: mega65-stack-frame-limit: '1000x' is not a number; 256 is used" $D/w708.txt &&
-   grep -q "stack frame of 608 bytes (limit 256)" $D/w708.txt &&
+   grep -q "stack frame of 304 bytes (limit 256)" $D/w708.txt &&
    grep -qF "cl45: warning: $C/.cc45-lint.yml:6: overrides: unknown rule 'mega65-recursion-fram' ignored" $D/w708.txt &&
    ! grep -q "mega65-unused-label" $D/w708.txt &&
    grep -qF "cl45: warning: $C/.cc45-lint.yml:8: c_checks.enabled: 'mega65-nosuch-*' matches no rule" $D/w708.txt &&

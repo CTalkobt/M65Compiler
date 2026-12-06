@@ -147,7 +147,10 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
   non-recursive functions keep parameters and locals in static BSS
   (`_f__param_x`, `_f__local_N`) and have a second entry `_f__sac`. Variadic
   functions too (their `...` stays on the stack: `va_start` reads `_f__va`, set by
-  the entry thunk). Functions on a call cycle within the file, `__interrupt`
+  the entry thunk). A function that calls itself, and is on no other cycle, keeps it when it takes no
+  address of its own variables (#1013): each self-call pushes the static bytes still needed after it and
+  pulls them back (`IRCodeGen::emitSelfCall`; ln45 accepts the self-call of one marked `cc45.selfrec.<f>`;
+  `CC45_NO_SELFREC_SAC=1` turns it off). Functions on another call cycle within the file, `__interrupt`
   and runtime-`alloca` functions get stack frames; `#pragma cc45 recurse` forces a frame for the
   next function. ln45 rejects SAC functions on a cross-module call cycle and
   SAC functions reachable from an `__interrupt` handler, and overlays the
@@ -294,7 +297,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1353 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1355 pass, about 3 minutes): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test

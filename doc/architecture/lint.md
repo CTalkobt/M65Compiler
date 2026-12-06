@@ -206,7 +206,7 @@ The "Needs" column is where the rule is checked, as built (above).
 | `mega65-io-personality` | info (standalone) | IR | VIC-III/IV registers written with no knock (crt0 does it for linked programs) |
 | `mega65-isr-rom-call` | warning (cc45) | IR call graph | an `__interrupt` handler, or a function only it reaches, calling the ROM / KERNAL (`<cbm.h>` wrappers, `__jsr` to `$E000`+) |
 | `mega65-stack-frame-limit` | warning | frames | a stack frame larger than `mega65-stack-frame-limit` (default 256) |
-| `mega65-recursion-frame` | info | IR call graph | a function on a call cycle (it gets a stack frame instead of static allocation) |
+| `mega65-recursion-frame` | info | IR call graph, after code generation | a function on a call cycle that gets a stack frame instead of static allocation (one that only calls itself may keep it, #1013) |
 | `mega65-sac-interrupt` | warning (cc45) | IR call graph | a static-allocation function reachable from an `__interrupt` handler in the same file (ln45 rejects it at link time) |
 | `mega65-narrow-param` | info | IRBuilder | an `int` parameter that every call passes 0-255 (cc45's note, through `lintOr`) |
 | `mega65-wide-arith` | info | IR pattern | `long` arithmetic whose operands and result fit 16 bits |

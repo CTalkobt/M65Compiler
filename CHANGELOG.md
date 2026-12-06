@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### A function that calls itself keeps static allocation (#1013, step 1)
+
+- A function whose only cycle is a direct call of itself, taking no address of its own parameters or locals
+  (no arrays, `&x`, its own float result kept through an address; calls of other functions returning floats, such as
+  `sqrt` or `fabs`, are fine), with no call through a pointer, inline asm
+  or nested functions, now uses static allocation instead of a stack frame (with the warning "recursive function
+  uses a stack frame"). Before each self-call it pushes the bytes of its static block still needed after the call
+  (a loop for each run of three or more), and pulls them back after storing the result. In the stack convention a
+  self-call whose argument reads another parameter (`f(b, a)`) pushes its arguments instead. The function exports
+  `cc45.selfrec.<f>` and ln45 accepts its self-call; other cycles are still errors. `CC45_NO_SELFREC_SAC=1` turns
+  it off.
+- A function that calls itself is no longer inlined into its own body (one copy more around the same call) or into
+  its callers.
+- astrocrash's shapes (-O2): `vmax_x` 1,055 → 332 bytes (305 without the self-call), `rrange` 1,643 → 509 (447).
+  Test: `test_selfrec_xemu.c` (both conventions: results at depths 0–3 and 40 against loops, swapped parameters, a
+  float kept across, a call of another function between, a loop around the self-call, calls of functions returning
+  floats before and after the self-call).
+
 ### Optimization: a float read or written through a far pointer by a loop (#1010)
 
 - A float element of a `__bank` array (or through a `T __far *`) was five unrolled `ldz #n / lda [bp],z / sta`

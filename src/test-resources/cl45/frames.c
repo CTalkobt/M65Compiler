@@ -3,8 +3,15 @@
 // bytes by default) is a lot of a 4 KB stack.
 unsigned char sink(char *p);
 
-unsigned int depth(unsigned int n) {                            // EXPECT mega65-recursion-frame
+// depth: it only calls itself, and keeps static allocation (#1013)
+unsigned int depth(unsigned int n) {
     return n ? depth(n - 1) + 1 : 0;
+}
+
+// deep: calls itself with the address of its own local taken
+unsigned int deep(unsigned int n) {                             // EXPECT mega65-recursion-frame
+    char t = (char)n;
+    return n ? deep(n - 1) + sink(&t) : 0;
 }
 
 unsigned int pong(unsigned int n);

@@ -2383,6 +2383,14 @@ void O45Linker::verifyStaticAllocSafety() {
         }
     }
 
+    // A function cc45 marks cc45.selfrec.<f> saves what it still needs
+    // around its own direct calls (its static bytes pushed and pulled, #1013):
+    // its call to itself is no recursion here. Any other way back to it is.
+    std::set<std::string> selfRec;
+    for (const auto& input : objects_)
+        for (const auto& exp : input.obj.exports)
+            if (exp.name.rfind("cc45.selfrec.", 0) == 0) selfRec.insert(exp.name.substr(13));
+
     // Check 1: Recursive cycle detection via simple DFS
     // For each SAC function, check if it can reach itself
     for (const auto& sacFunc : sacFuncs) {
@@ -2399,6 +2407,7 @@ void O45Linker::verifyStaticAllocSafety() {
         if (it != callGraph_.end()) {
             for (const auto& callee : it->second) {
                 if (tailOnlyEdges_.count({sacFunc, callee})) continue;
+                if (callee == sacFunc && selfRec.count(sacFunc)) continue;
                 toVisit.push_back(callee);
             }
         }

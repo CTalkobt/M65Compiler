@@ -370,6 +370,13 @@ private:
     // Used to emit .global declarations for __ar symbols in preamble
     std::set<std::string> sacFunctions_;
     std::set<std::string> recursiveFunctions_;  // on a call cycle within the module
+    // functions whose only cycle is a direct call of themselves, kept in static
+    // allocation: the static bytes live across each self-call pushed before
+    // it and pulled after (#1013)
+    std::set<std::string> selfRecSac_;
+    std::map<uint32_t, std::pair<int, int>> sacOff_;   // a SAC function's slots: offset in <fn>__ar, size
+    bool inSelfCall_ = false;          // (emitting a self-call wrapped in the saves)
+    bool emitSelfCall(const ir::Inst& inst);
     // #pragma weak functions (not methods): the link may replace the body, so
     // a call from this unit is an ordinary call to it, as from another (#357)
     std::set<std::string> weakDefaults_;
@@ -726,6 +733,7 @@ public:
     // parameters, locals and temporaries are, and why
     void setAllocReport(bool on) { allocReport_ = on; }
     const std::map<std::string, int>& frameSizes() const { return frameSizes_; }
+    const std::set<std::string>& selfRecSac() const { return selfRecSac_; }
 private:
     bool lintMode_ = false;
     bool allocReport_ = false;
