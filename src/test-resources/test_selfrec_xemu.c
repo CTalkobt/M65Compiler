@@ -16,10 +16,13 @@
  * result) before and after the self-call, fabs() among them; 10: temporaries
  * in static slots before the self-call and a value kept across it (the slots
  * would share storage: a function that calls itself keeps its block as laid
- * out, its saves address it by offset).
+ * out, its saves address it by offset); 11: hpos's shape (#1013 step 2):
+ * the addresses of its own locals given to the self-call, which writes
+ * through them (each local gets a buffer for the call, copied in and back),
+ * at depths 0-3: a buffer given down as a pointer parameter.
  * Each check writes its number at $C0C0 + i; $AA after the last.
  *
- * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A AA
+ * Expected at $C0C0: 01 02 03 04 05 06 07 08 09 0A 0B AA
  */
 
 #include <math.h>
@@ -215,6 +218,41 @@ static u32 sh_loop(u8 i) {
     return s;
 }
 
+/* 11 */
+typedef signed long s32;
+s32 px[16], py[16], fsat[16];
+static s32 mulq(s32 a, s32 b) { return (a >> 4) * (b >> 4); }
+static void orb_rel(u8 i, s32 *x, s32 *y) { *x = (s32)i * 1000 + 7; *y = (s32)i * -300 + 11; }
+void hpos(u8 i, s32 *x, s32 *y) {
+    s32 rx, ry;
+    u8 p;
+    if (omode[i] == 3) { *x = px[i]; *y = py[i]; return; }
+    if (i == 0) { *x = *y = 0; return; }
+    orb_rel(i, x, y);
+    p = oprim[i];
+    if (p) {
+        rx = -1; ry = -1;
+        hpos(p, &rx, &ry);
+        *x = rx + *x - mulq(*x, fsat[i]);
+        *y = ry + *y - mulq(*y, fsat[i]);
+    }
+}
+static void hpos_loop(u8 i, s32 *x, s32 *y) {
+    u8 chain[8], n = 0;
+    s32 ax, ay, ox, oy;
+    while (omode[i] != 3 && i != 0 && oprim[i]) { chain[n++] = i; i = oprim[i]; }
+    if (omode[i] == 3) { ax = px[i]; ay = py[i]; }
+    else if (i == 0) { ax = ay = 0; }
+    else orb_rel(i, &ax, &ay);
+    while (n) {
+        i = chain[--n];
+        orb_rel(i, &ox, &oy);
+        ax = ax + ox - mulq(ox, fsat[i]);
+        ay = ay + oy - mulq(oy, fsat[i]);
+    }
+    *x = ax; *y = ay;
+}
+
 static void setup(void) {
     u8 i;
     for (i = 0; i < 16; i++) {
@@ -285,6 +323,22 @@ int main(void) {
     for (i = 0; i < 8; i++) if (sh(i) != sh_loop(i)) ok = 0;
     if (ok) RESULT(9) = 0x0A;
 
-    RESULT(10) = 0xAA;
+    for (i = 0; i < 16; i++) { px[i] = (s32)i * 55555 - 99999; py[i] = (s32)i * -777; fsat[i] = (s32)i * 3 + 1; }
+    ok = 1;
+    for (i = 0; i < 12; i++) {
+        s32 x1, y1, x2, y2;
+        hpos(i, &x1, &y1);
+        hpos_loop(i, &x2, &y2);
+        if (x1 != x2 || y1 != y2) ok = 0;
+    }
+    {
+        s32 a, b, c, d;
+        hpos(3, &a, &b);   /* 3 -> 2 -> 1: depth 3 */
+        hpos(1, &c, &d);
+        if (a == c) ok = 0;
+    }
+    if (ok) RESULT(10) = 0x0B;
+
+    RESULT(11) = 0xAA;
     return 0;
 }

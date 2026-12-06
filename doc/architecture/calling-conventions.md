@@ -247,7 +247,16 @@ A function uses SAC unless one of these applies:
   pulls them back after the result is stored. The slot a call of another
   function returns a float to (its address the call's first argument, read
   after it: `sqrt(x)`, `fabs(x)`, a `real g(real)`) does not count as an
-  address taken. In the stack convention, a
+  address taken. Nor does the address of a local the function only gives to
+  its self-call and reads and writes through (`f(p, &rx, &ry)`, step 2): the
+  call gets a second static buffer of each such local, `<f>__srt_<id>`, the
+  local copied into it before the call and back after; every buffer is saved
+  around every self-call as well, since a pointer parameter of an outer call
+  may point into one. Not with another pointer given to the self-call (what
+  the saves restore could be what the call wrote through it). Its most used
+  variables can be in its base-page block (`.zar`), saved around the
+  self-calls as the rest. Slot sharing (#324) leaves such a function's block
+  as laid out: the saves address it by offset. In the stack convention, a
   self-call whose argument reads another of its parameters (`f(b, a)`) pushes
   its arguments for the entry thunk instead of storing them one by one. The
   function exports `cc45.selfrec.<f>`, and ln45 then accepts its calls of

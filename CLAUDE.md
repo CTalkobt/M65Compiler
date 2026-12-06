@@ -148,7 +148,8 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
   (`_f__param_x`, `_f__local_N`) and have a second entry `_f__sac`. Variadic
   functions too (their `...` stays on the stack: `va_start` reads `_f__va`, set by
   the entry thunk). A function that calls itself, and is on no other cycle, keeps it when it takes no
-  address of its own variables (#1013): each self-call pushes the static bytes still needed after it and
+  address of its own variables (#1013; a local only given to the self-call is copied to a static buffer for
+  it, `<f>__srt_<id>`): each self-call pushes the static bytes still needed after it and
   pulls them back (`IRCodeGen::emitSelfCall`; ln45 accepts the self-call of one marked `cc45.selfrec.<f>`;
   `CC45_NO_SELFREC_SAC=1` turns it off). Functions on another call cycle within the file, `__interrupt`
   and runtime-`alloca` functions get stack frames; `#pragma cc45 recurse` forces a frame for the

@@ -375,6 +375,12 @@ private:
     // it and pulled after (#1013)
     std::set<std::string> selfRecSac_;
     std::map<uint32_t, std::pair<int, int>> sacOff_;   // a SAC function's slots: offset in <fn>__ar, size
+    // (#1013 step 2) the locals whose address a self-call is given: the call
+    // gets a second buffer of each (copied in before, back after; saved around
+    // every self-call), function -> locals; and where the buffers are
+    std::map<std::string, std::set<uint32_t>> selfRecBuf_;
+    std::map<uint32_t, std::pair<int, int>> srtOff_;    // local -> its buffer's offset in <fn>__ar, size
+    std::map<uint32_t, uint32_t> selfAddrOf_;           // an ADDR_LOCAL's vreg -> the local
     bool inSelfCall_ = false;          // (emitting a self-call wrapped in the saves)
     bool emitSelfCall(const ir::Inst& inst);
     // #pragma weak functions (not methods): the link may replace the body, so

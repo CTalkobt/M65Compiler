@@ -1642,6 +1642,19 @@ else
     failed=$((failed + 1))
 fi
 
+# hpos's shape (#1013 step 2): the addresses of its own locals given to its
+# self-call: static allocation, the call given the locals' buffers
+printf 'typedef signed long s32; typedef unsigned char u8;\nu8 oprim[16];\nvoid rel(u8 i, s32 *x, s32 *y);\nvoid hp(u8 i, s32 *x, s32 *y) { s32 rx, ry; u8 p; rel(i, x, y); p = oprim[i]; if (p) { hp(p, &rx, &ry); *x += rx; *y += ry; } }\n' > build/test/test_selfrec_buf.c
+if ./bin/cc45 -O2 -S build/test/test_selfrec_buf.c -o build/test/test_selfrec_buf.s45 2> build/test/test_selfrec_buf.err &&
+   ! grep -q 'uses a stack frame' build/test/test_selfrec_buf.err && grep -q 'cc45.selfrec._hp = 1' build/test/test_selfrec_buf.s45 &&
+   grep -q 'ldax #_hp__srt_' build/test/test_selfrec_buf.s45 && ! grep -q 'ldax #_hp__local_' build/test/test_selfrec_buf.s45; then
+    echo "SUCCESS: a self-call given the addresses of its caller's locals keeps static allocation (#1013)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: a self-call given the addresses of its caller's locals (#1013)"
+    failed=$((failed + 1))
+fi
+
 # A function that calls itself in static allocation keeps its block as laid
 # out (its saves address it by offset): no slot sharing (#1013, #324)
 printf 'typedef unsigned char u8; typedef unsigned long u32;\nu8 nx[8];\nu32 ext(u32 a);\nu32 sh(u8 i) { u32 t1 = ext(i), t2, keep; t2 = ext(t1 * 3); keep = t2 + t1 + 1000; if (nx[i]) keep += sh(nx[i]); return keep; }\nu32 flat(u8 i) { u32 t1 = ext(i), t2, keep; t2 = ext(t1 * 3); keep = t2 + t1 + 1000; if (nx[i]) keep += ext(nx[i]); return keep; }\n' > build/test/test_selfrec_share.c
