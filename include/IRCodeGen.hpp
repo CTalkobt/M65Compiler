@@ -5,7 +5,7 @@
 #include "KnownBits.hpp"
 #include "VRegAllocator.hpp"
 #include "MachineState.hpp"
-#include "O45IRSerializer.hpp"
+#include "O45Types.hpp"
 #include <ostream>
 #include <map>
 #include <string>
@@ -31,12 +31,6 @@ public:
         if (map) functionMap_ = *map;
         else functionMap_.clear();
     }
-
-    // Phase 49: Get collected IR metadata for output
-    O45IRMetadata getIRMetadata() const;
-
-    // Phase 4.2: Collect inter-TU optimization hints from GlobalFunctionDatabase
-    O45IPOHints collectIPOHints() const;
 
     // Phase 51: Set specialized (constant) parameters for functions
     // Maps function name → parameter index → constant value
@@ -768,23 +762,6 @@ private:
     // Phase 2: Fine-grained flag clobber tracking
     // Maps function name → flag clobber mask (bits: 0=C, 1=N, 2=Z, 3=V)
     std::map<std::string, int> functionFlagClobberMasks_;
-
-    // Phase 47: IR Metadata Tracking for .o45 Serialization
-    // Track IR information for each function to enable cross-file optimizations
-    bool emitIRMetadata_ = true;  // Enable IR emission by default
-
-    // IR tracking: function name → O45IRFunction metadata
-    std::map<std::string, O45IRFunction> irFunctionMap_;
-
-    // Track current function being emitted (for call site tracking)
-    std::string currentFunctionForIR_;
-    uint32_t currentFunctionCallCount_ = 0;
-
-    // Methods for IR collection and emission
-    void initIRForFunction(const std::string& funcName, const ir::Function& fn);
-    void recordCallSite(const std::string& calleeFunc, uint32_t instructionOffset,
-                       const std::vector<ir::Operand>& args);
-    void finalizeIRForFunction();
 
     // Phase 51: Specialized parameters for cross-file optimization
     // Maps function name → parameter index → constant value

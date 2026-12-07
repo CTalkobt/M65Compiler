@@ -94,7 +94,7 @@ option_data   (option_length - 2 bytes)   ; at most 253 bytes
 | `$17`  | `OPT_DEBUG_TYPES`  | with `.dbg_type` (cc45: always) | ln45 `-g`, objdump45 `-g` | Struct / union layouts (1.12) |
 | `$18`  | `OPT_DEBUG_VARS`   | with `.dbg_var` or line info (cc45: always) | ln45 `-g`, objdump45 `-g` | Variables: kind, scope, C name, type, location (1.12) |
 | `$19`  | `OPT_IR`           | with `cc45 -flto` | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
-| `$50`  | `OPT_IPO_HINTS`    | no | parsed by the reader, unused | Cross-module optimisation hints (1.9) |
+| `$50`  | (retired)          | never | skipped | Once the cross-module optimisation hints (1.9) |
 
 Unknown options are skipped.
 
@@ -145,22 +145,11 @@ records:
 
 Records are kept under ~240 bytes; a procedure with more parameters than fit is split into several records with the same name.
 
-### 1.9 IPO Hints (`OPT_IPO_HINTS`)
+### 1.9 `$50` (retired)
 
-```
-version     (1 byte)  ; $01 (other versions are ignored)
-funcCount   (2 bytes LE)
-per function:
-  name               NUL-terminated
-  callCount          (2 bytes LE)
-  estimatedCodeSize  (2 bytes LE)
-  flags              (1 byte, FUNC_FLAG_*)
-  externalCallCount  (1 byte)
-  specCount          (1 byte)
-  specCount × { argCount (1), argCount × int64 LE, frequency (1, percent) }
-```
-
-Parsed by `O45Reader` (into `O45File::ipoHints`), which nothing then uses; its serializer is in `O45WriterPhases.cpp` (`lib45-phases.a`, which no tool links), so no tool writes it.
+Once `OPT_IPO_HINTS`, cross-module optimisation hints. No tool ever wrote it, and the reader's parser and the
+writer's serializer are gone (#1051); a `$50` option is skipped as an unknown one. Link-time code generation keeps the
+module's IR in `OPT_IR` instead (1.13).
 
 ---
 

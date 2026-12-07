@@ -46,7 +46,6 @@
 #include "Diagnostic.hpp"
 #include "O45Reader.hpp"
 #include "O45Writer.hpp"
-#include "O45IRSerializer.hpp"
 #include "HookIntegration.hpp"
 #include "AdaptiveLearnerIntegration.hpp"
 #include "TemplateOptimizationSystem.hpp"

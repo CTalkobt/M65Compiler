@@ -285,7 +285,7 @@ $(LIB_DIR)/lib45-phases.a: $(addprefix $(OBJ_DIR)/, \
     LinkTimeOptimizationCoordinator.o LinkTimeOptimizationValidator.o \
     LoopIdiomRegistry.o LoopInvariantCodeMotion.o LoopOptimizer.o \
     MathLibraryOptimization.o MemoryBankAssigner.o O45DwarfSerialization.o \
-    O45IRSerializer.o OnlineLearner.o OptimizationConstraintResolver.o \
+    OnlineLearner.o OptimizationConstraintResolver.o \
     OptimizationController.o OptimizationDependencyAnalyzer.o \
     OptimizationEffectivenessCollector.o OptimizationHintCollector.o \
     OptimizationLearner.o OptimizationPatternAnalyzer.o \
@@ -297,7 +297,7 @@ $(LIB_DIR)/lib45-phases.a: $(addprefix $(OBJ_DIR)/, \
     StrengthReduction.o StructFieldStriper.o TableDrivenDispatch.o \
     TemplateOptimizationPass.o TemplateOptimizationSystem.o \
     TemplateRegistry.o TuningHooks.o CrossModuleOptimizer.o \
-    O45LinkerPhases.o O45WriterPhases.o IRCodeGenPhases.o \
+    O45LinkerPhases.o \
     OptimizeStagePhases.o CodegenStagePhases.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
@@ -812,7 +812,7 @@ TV_SOURCES = src/test/test_validation_parser.cpp src/test/test_validation_struct
 TV_OBJECTS = $(patsubst src/test/%.cpp,$(OBJ_DIR)/tv_%.o,$(TV_SOURCES)) $(OBJ_DIR)/test_validation_main.o
 
 # (the linker category calls O45Linker itself)
-TV_LIB_OBJECTS = $(OBJ_DIR)/O45Reader.o $(OBJ_DIR)/O45Writer.o $(OBJ_DIR)/O45DebugSections.o $(OBJ_DIR)/O45IRSerializer.o \
+TV_LIB_OBJECTS = $(OBJ_DIR)/O45Reader.o $(OBJ_DIR)/O45Writer.o $(OBJ_DIR)/O45DebugSections.o \
                  $(OBJ_DIR)/O45Linker.o $(OBJ_DIR)/Logger.o $(OBJ_DIR)/O45Archive.o $(OBJ_DIR)/AssemblerOpcodeDatabase.o $(OBJ_DIR)/Pack45.o \
                  $(OBJ_DIR)/Lint.o $(OBJ_DIR)/LintRules.o $(OBJ_DIR)/SacSlotShare.o $(OBJ_DIR)/VRegAllocator.o
 
@@ -923,7 +923,7 @@ test-opcodes: all
 
 # O45 format unit test
 TEST_O45_TARGET = $(BIN_DIR)/test_o45
-TEST_O45_OBJECTS = $(OBJ_DIR)/test_o45.o $(OBJ_DIR)/O45Writer.o $(OBJ_DIR)/O45DebugSections.o $(OBJ_DIR)/O45Reader.o $(OBJ_DIR)/O45IRSerializer.o $(OBJ_DIR)/O45Linker.o $(OBJ_DIR)/Logger.o $(OBJ_DIR)/O45Archive.o $(OBJ_DIR)/Pack45.o
+TEST_O45_OBJECTS = $(OBJ_DIR)/test_o45.o $(OBJ_DIR)/O45Writer.o $(OBJ_DIR)/O45DebugSections.o $(OBJ_DIR)/O45Reader.o $(OBJ_DIR)/O45Linker.o $(OBJ_DIR)/Logger.o $(OBJ_DIR)/O45Archive.o $(OBJ_DIR)/Pack45.o
 
 $(TEST_O45_TARGET): $(TEST_O45_OBJECTS)
 	@mkdir -p $(BIN_DIR)
