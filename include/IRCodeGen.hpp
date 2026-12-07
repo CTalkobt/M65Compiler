@@ -346,6 +346,11 @@ private:
     std::map<uint32_t, ByteJoin> findByteJoins(const ir::Function& fn) const;
     std::map<uint32_t, int> zpParams_;   // parameters used in the ZP parameter block (a leaf function)
     std::map<uint32_t, int> zarVregs_;   // variables in the function's own base-page block
+    // the block's locals never live together share its bytes (#65): each
+    // shared one -> the others at its bytes (the -Ralloc report)
+    std::map<uint32_t, std::vector<uint32_t>> zarShared_;
+    void shareZarBlock(const ir::Function& fn);
+    std::map<uint32_t, uint32_t> storeTargetOwner_;   // findStoreTargets: the temporary -> the local stored to
     // #657: in a static-allocation function a local has a fixed address, so a
     // load or store through &local + c (a member of a local struct, an
     // element of a local array at a constant index) is one of <symbol>+c,
