@@ -31,12 +31,15 @@ public:
     void setGcInputs(bool on) { gcInputs_ = on; }
     // -g: ln45 writes the program's debug information, <program>.dbg
     void setDebugFile(bool on) { debugFile_ = on; }
+    // -fno-lto: ln45 --no-lto (#1052; the two-step build's behaviour)
+    void setNoLto(bool on) { noLto_ = on; }
     // -Wl,... / -Xlinker: options of ln45's own (--section NAME=ADDR, -m, ...)
     void setLinkerArgs(const std::vector<std::string>& a) { linkerArgs_ = a; }
 private:
     std::vector<std::string> linkerArgs_;
     bool gcInputs_ = false;
     bool debugFile_ = false;
+    bool noLto_ = false;
     std::string objectFile_;
     std::string outputFile_;
     int verboseLevel_;

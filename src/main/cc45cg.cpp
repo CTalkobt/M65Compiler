@@ -7,9 +7,18 @@
 #include <iostream>
 #include <sstream>
 
-std::string cc45cg::generate(ir::Module& module, const CodegenOptions& opts, const ProgramFacts* facts,
+std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, const ProgramFacts* facts,
                              const SizeTrial& sizeTrial, std::ostream* trace, Result* result) {
-    (void)facts;   // (stage B3: the base-page blocks)
+    // the program's base-page blocks (B3, #1052): the -fzp-plan path, with
+    // the link's choice (an object compiled with -fzp-plan takes it instead;
+    // zpPlanHash 0: no plan records, the blocks are the link's own)
+    CodegenOptions factOpts;
+    if (facts) {
+        factOpts = optsIn;
+        factOpts.zpPlan = facts->zpBlocks;
+        factOpts.zpPlanHash = 0;
+    }
+    const CodegenOptions& opts = facts ? factOpts : optsIn;
     auto gen = [&](const ir::Module& mod) {
         // #607: a function whose code changes a register or flag the
         // estimate of it did not have (what its .reg_clobbers / .flag_clobbers
@@ -25,7 +34,13 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& opts, con
             codegen.setClobberOverrides(clobberOverrides);
             codegen.setLintMode(opts.lint);
             codegen.setAllocReport(opts.allocReport && !opts.lint);
-            codegen.generate(mod, opts);
+            try {
+                codegen.generate(mod, opts);
+            } catch (const Error&) {
+                throw;
+            } catch (const std::exception& e) {
+                throw Error(e.what(), codegen.lastLocFile(), std::max(codegen.lastLocLine(), 0));
+            }
             out = ss.str();
             if (opts.lint && result) { result->frames = codegen.frameSizes(); result->selfRec = codegen.selfRecSac(); }
             auto fixes = codegen.clobberFixes();

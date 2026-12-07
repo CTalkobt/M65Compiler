@@ -237,6 +237,14 @@ generation per module is independent once the program facts are fixed, so ln45 r
 
 **B3: base-page blocks (this issue).**
 
+*Status (first PR):* steps 2 to 4 are in, and LTO is the default. The candidates are still the `cc45.zc.*` records of
+the code as cc45 made it, the same back-end analysis of the IR as cc45's local rule (`IRCodeGen`, in `libcc45cg.a`),
+read by ln45 from the object rather than called. So an LTO build is byte for byte the two-pass plan's build, which
+`test_lto.sh` checks for every test program. Step 1's function and its three improvements (every value live across a
+call, loop depth from the CFG, value in bytes saved) are the next PR of this stage, measured against that build.
+astrocrash: its three targets link with no plan and no wrappers, each byte-identical to its own two-pass build (TEXT
+9,393 bytes for the main program: the 8,494 below is from before the game grew; without the plan it does not link).
+
 1. **Candidates from the IR** (decided in the review). The candidate analysis moves out of `IRCodeGen::generate` into
    a back-end function, `cc45cg::zpCandidates(const ir::Function&, const CodegenOptions&)`, which cc45's local rule
    also calls, so the two can't drift apart. ln45 runs it over the IR of every function. Compared with the

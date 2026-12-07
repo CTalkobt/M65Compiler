@@ -1,3 +1,4 @@
+#include "cc45cg.hpp"
 #include <iostream>
 #include "Logger.hpp"
 #include <fstream>
@@ -2521,6 +2522,8 @@ static void printUsage(const char* progName) {
     std::cout << "  --html FILE, --html=FILE  Everything in the files as one page to browse (- for the standard output)" << std::endl;
     std::cout << "  --tree   The same as a tree in the terminal (arrow keys; Enter follows a jump; / finds; q quits)" << std::endl;
     std::cout << "  --json   The same as JSON" << std::endl;
+    std::cout << "  --ir     An object's IR record (link-time code generation): its header and its IR, as" << std::endl;
+    std::cout << "           cc45's CC45_DUMP_IR prints it" << std::endl;
     std::cout << "  --compare A B  What changed from A to B (sizes, symbols, relocations, each function's code)" << std::endl;
     std::cout << "  --cpu=CPU  Decode for 45gs02 (the default), 65ce02, 6502 (documented opcodes; others as" << std::endl;
     std::cout << "           .byte) or 6510 (with the undocumented ones, marked); a .prg loading at $0801 is 6510" << std::endl;
@@ -2561,6 +2564,7 @@ int main(int argc, char** argv) {
     std::vector<SourceRange> dataRanges; // --data A-B
     std::vector<uint32_t> entries;       // --entry A
     bool jsonMode = false;               // --json: the files as data (#201)
+    bool irMode = false;                 // --ir: the IR record (#1052)
     bool treeMode = false;               // --tree: them as a tree to browse in the terminal
     bool compareMode = false;            // --compare A B: what changed from A to B
     std::string htmlOut;                 // --html FILE: a page showing them
@@ -2625,6 +2629,8 @@ int main(int argc, char** argv) {
             g_vice = true;
         } else if (arg == "--json") {
             jsonMode = true;
+        } else if (arg == "--ir") {
+            irMode = true;
         } else if (arg == "--tree") {
             treeMode = true;
         } else if (arg == "--compare") {
@@ -2756,8 +2762,8 @@ int main(int argc, char** argv) {
     if (g_vice && symFiles.empty()) symNone = true;   // VICE without labels: the addresses
     // If no display options given, default to showing file header (unless -bas is specified)
     if (!showFileHeader && !showSections && !showSymbols && !showRelocs &&
-        !showContents && !showDisasm && !showBasic && !showDebug) {
-        std::cerr << "objdump45: no display option specified (use -f, -h, -t, -r, -s, -d, -a, -bas, --html, --tree or --json)" << std::endl;
+        !showContents && !showDisasm && !showBasic && !showDebug && !irMode) {
+        std::cerr << "objdump45: no display option specified (use -f, -h, -t, -r, -s, -d, -a, -bas, --ir, --html, --tree or --json)" << std::endl;
         printUsage(argv[0]);
         return 1;
     }
@@ -2933,6 +2939,16 @@ int main(int argc, char** argv) {
             }
             m.set("members", std::move(members)).set("index", std::move(index));
             models.push(std::move(m));
+            continue;
+        }
+        if (irMode) {
+            // (the record, read and printed by the back end)
+            std::string ierr;
+            if (files.size() > 1) std::cout << "\n" << filename << ":\n";
+            if (!cc45cg::printIrRecord(data, std::cout, ierr)) {
+                std::cerr << "objdump45: " << filename << ": " << ierr << std::endl;
+                exitCode = 1;
+            }
             continue;
         }
         // Try .o45/.o65 first

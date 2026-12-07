@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Link-time code generation, stage B3: the base page chosen for the program; LTO by default (#1052)
+
+- cc45 keeps the IR in every object from `-O1` (`-fno-lto` turns it off, `-O0` writes none; `-flto` at `-O0` warns), and
+  ln45 generates the code again with the base-page blocks chosen for exactly the program it links: `--zp-plan-out`'s
+  greedy pass, in memory, no cap per block, the area the only limit; rounds while the code's register pool grows. No
+  plan file, no second compile; the program is byte for byte the two-pass plan's build. astrocrash's three targets
+  link with no plan and no wrappers (without the plan the main program does not link at all).
+- `-fzp-locals-max` / `-fno-zp-locals` have no effect with LTO (cc45 warns); an object compiled with `-fzp-plan` is
+  generated again with the link's choice. The library is built with `-fno-lto` (machine code, its blocks fixed sizes).
+  The one-step build passes `--no-lto` to ln45 with `-fno-lto`.
+- `ln45 --lto-report=FILE` (the choice: each function's variables, what each saves, where the blocks went), `-M` marks
+  regenerated objects `(lto)`, an error in the code generated at link time names its source line; `nm45 --ir` /
+  `objdump45 --ir` print an object's IR record (`cc45cg::printFacts`, `cc45cg::printIrRecord`).
+- A link takes about as long as compiling its files again (one more code generation of each object with IR); an
+  object is about 3 times as large.
+- Tests: `test_lto.sh` builds the test programs with LTO and with the two-pass plan and wants them identical;
+  `LTO=0 make test-xemu` / `LTO=0 run_gte_all.sh` run the suites with `-fno-lto`.
+
 ### cc45: vector operations in stack-frame functions read a wrong address (#1063)
 
 - In a function with a stack frame, `vec_bin` (`+ - & | ^` on GCC vectors) put the first operand's address in

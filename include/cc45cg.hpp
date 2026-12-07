@@ -10,6 +10,7 @@
 #include "ProgramFacts.hpp"
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <ostream>
 #include <set>
 #include <string>
@@ -30,10 +31,27 @@ struct Result {
     std::set<std::string> selfRec;       // functions that call themselves kept in static allocation
 };
 
-// The module's assembly. The module is changed (loop rotation, the
+// An error of the code generator, with the source line it was generating
+// code for (none: line 0); what() is the message as cc45 reports it
+struct Error : std::runtime_error {
+    std::string file;
+    int line = 0;
+    Error(const std::string& what, std::string f, int l) : std::runtime_error(what), file(std::move(f)), line(l) {}
+};
+
+// The module's assembly (an error: Error). The module is changed (loop rotation, the
 // functions' argLists). facts: nullptr in cc45; trial: empty for none;
 // trace: -Roptir's rotation lines; result: for cl45 (opts.lint)
 std::string generate(ir::Module& module, const CodegenOptions& opts, const ProgramFacts* facts,
                      const SizeTrial& sizeTrial, std::ostream* trace, Result* result);
+
+// What link-time code generation knew of the program (ln45 --lto-report)
+void printFacts(const ProgramFacts& facts, std::ostream& out);
+
+// An object's IR record (OPT_IR): its header (format, toolchain build, ca45's
+// arguments, the code generator's main options) and its IR, printed as
+// CC45_DUMP_IR prints it (nm45 --ir, objdump45 --ir). false: why, in error
+// (no record: "no IR record")
+bool printIrRecord(const std::vector<uint8_t>& object, std::ostream& out, std::string& error);
 
 }  // namespace cc45cg

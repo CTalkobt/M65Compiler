@@ -1,3 +1,4 @@
+#include "cc45cg.hpp"
 #include <iostream>
 #include "Logger.hpp"
 #include <fstream>
@@ -93,6 +94,8 @@ static void printUsage(const char* progName) {
     std::cout << "  -s       Display segment sizes summary" << std::endl;
     std::cout << "  -f       Display function attributes (ZP calling convention)" << std::endl;
     std::cout << "  -a       Display all (header + relocations + symbols + func attrs)" << std::endl;
+    std::cout << "  --ir     Display the object's IR record (link-time code generation): its header and" << std::endl;
+    std::cout << "           its IR, as cc45's CC45_DUMP_IR prints it" << std::endl;
     std::cout << "  -v ... -vvvv  Log to stderr ([nm45:INFO] ...): each file's kind and sizes; -v0 off" << std::endl;
     std::cout << "  -V, --version  Display the version" << std::endl;
     std::cout << "  -?, --help     Display this help message" << std::endl;
@@ -249,6 +252,7 @@ int main(int argc, char** argv) {
     bool showFuncAttrs = false;
     bool showSections = false;
     bool showSymbols = true; // default behavior
+    bool showIr = false;     // --ir: the IR record (#1052)
     std::vector<std::string> files;
     int verbosity = 0;
     Logger::setTool("nm45");
@@ -270,6 +274,7 @@ int main(int argc, char** argv) {
         else if (arg == "-x") { showHex = true; showSymbols = false; }
         else if (arg == "-f") { showFuncAttrs = true; }
         else if (arg == "-S") { showSections = true; showSymbols = false; }
+        else if (arg == "--ir") { showIr = true; showSymbols = false; }
         else if (Logger::parseFlag(arg, verbosity)) Logger::setLevel(verbosity);
         else if (arg == "-a") { showAll = true; showHeader = true; showRelocs = true; showHex = true; showSymbols = true; showFuncAttrs = true; showSections = true; }
         else files.push_back(arg);
@@ -351,6 +356,17 @@ int main(int argc, char** argv) {
                                             ? ov.overlays[s.overlay - 1].name : std::string("?");
                     printf("%08x T %s  [overlay %s]\n", s.address, s.name.c_str(), on.c_str());
                 }
+            }
+            continue;
+        }
+
+        if (showIr) {
+            // (the record, read and printed by the back end)
+            std::string ierr;
+            if (multiFile) std::cout << std::endl << filename << ":" << std::endl;
+            if (!cc45cg::printIrRecord(data, std::cout, ierr)) {
+                std::cerr << "nm45: " << filename << ": " << ierr << std::endl;
+                exitCode = 1;
             }
             continue;
         }

@@ -542,6 +542,11 @@ private:
 
     // Source location tracking for .loc directives
     int lastLocLine_ = -1;
+public:
+    // the source line code was last generated for (an error's place: cc45cg::Error)
+    int lastLocLine() const { return lastLocLine_; }
+    const std::string& lastLocFile() const { return lastLocFile_; }
+private:
     std::string lastLocFile_;
     std::string sourceFile_; // module source file for function declaration .loc
     std::map<int, std::pair<std::string, int>> lineToFileMap_; // Maps abs line to (filename, lineOffset)

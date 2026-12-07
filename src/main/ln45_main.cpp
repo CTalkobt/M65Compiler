@@ -10,8 +10,11 @@
 #include <sys/stat.h>
 #include <cctype>
 #include <iterator>
+#include <map>
+#include <set>
 #include "O45Reader.hpp"
 #include "LtoRegen.hpp"
+#include "cc45cg.hpp"
 #include "Logger.hpp"
 #include "O45Linker.hpp"
 #include "O45Archive.hpp"
@@ -85,8 +88,11 @@ static void printUsage(const char* progName) {
     std::cout << "                        program's __ovl_init unpacks them at start" << std::endl;
     std::cout << "  --zp-plan-out=FILE    Write the program-wide choice of base-page block variables, for a" << std::endl;
     std::cout << "                        second build with cc45 -fzp-plan=FILE" << std::endl;
-    std::cout << "  --no-lto              Link the machine code of objects compiled with cc45 -flto (no" << std::endl;
-    std::cout << "                        link-time code generation)" << std::endl;
+    std::cout << "  --no-lto              Link every object's machine code (no link-time code generation: by" << std::endl;
+    std::cout << "                        default an object with IR, cc45's from -O1, has its code generated" << std::endl;
+    std::cout << "                        again, the base-page blocks chosen for this program)" << std::endl;
+    std::cout << "  --lto-report=FILE     What link-time code generation chose: each function's base-page" << std::endl;
+    std::cout << "                        variables, what each saves, where the blocks went" << std::endl;
     std::cout << "  -Wthunk        Warn (but still generate thunks) on convention mismatches" << std::endl;
     std::cout << "  -Wno-override  No warning when the program's own definition of a library function" << std::endl;
     std::cout << "                 takes a library object's call (a program's putchar for printf)" << std::endl;
@@ -156,6 +162,7 @@ int main(int argc, char** argv) {
     bool warnOverride = true;
     bool sacOverlay = true;
     bool lto = true;           // --no-lto: link every object's machine code (#1051)
+    std::string ltoReport;     // --lto-report=FILE: the facts link-time code generation used (#1052)
 
     // Add paths from CC45_LIB environment variable
     if (const char* envLib = std::getenv("CC45_LIB")) {
@@ -186,6 +193,7 @@ int main(int argc, char** argv) {
         else if (arg == "-z" && i + 1 < argc) { zpBase = parseAddr(arg, argv[++i]); zpBaseSet = true; }
         else if (arg == "--no-thunks") { thunkMode = O45Linker::THUNK_ERROR; }
         else if (arg == "--no-lto") { lto = false; }
+        else if (arg.rfind("--lto-report=", 0) == 0) { ltoReport = arg.substr(13); }
         else if (arg == "--no-sac-overlay") { sacOverlay = false; }
         else if (arg == "--no-gc") { gcObjects = false; }
         else if (arg == "--gc-inputs") { gcInputs = true; }
@@ -465,6 +473,13 @@ int main(int argc, char** argv) {
     }
 
     lto::Stats ltoStats;
+    ProgramFacts ltoFacts;   // (what link-time code generation used: --lto-report)
+    // the inputs, read first: link-time code generation makes the objects
+    // with IR again for the whole program, in rounds (B3, #1052)
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> objInputs;   // name, bytes
+    std::vector<std::pair<std::string, Ar45Archive>> libInputs;
+    struct LtoRef { bool lib; size_t input, member; lto::Unit unit; };
+    std::vector<LtoRef> ltoUnits;
     for (const auto& filename : inputFiles) {
         if (isDirectory(filename)) {
             std::cerr << "ln45: " << filename << ": is a directory" << std::endl;
@@ -482,22 +497,17 @@ int main(int argc, char** argv) {
         // link-time code generation (#1051): an object with its IR (cc45 -flto)
         // has its code generated again
         if (lto) {
-            switch (lto::regenerate(filename, data, std::cerr)) {
+            lto::Unit unit;
+            switch (lto::load(filename, data, unit, std::cerr)) {
                 case lto::Outcome::FAILED: return 1;
-                case lto::Outcome::REGENERATED: ltoStats.regenerated++; break;
+                case lto::Outcome::REGENERATED:
+                    ltoUnits.push_back({false, objInputs.size(), 0, std::move(unit)});
+                    break;
                 case lto::Outcome::OTHER_BUILD: ltoStats.otherBuild.push_back(filename); break;
                 case lto::Outcome::NO_RECORD: break;
             }
         }
-
-        O45File obj;
-        std::string err;
-        if (!O45Reader::read(data, obj, err)) {
-            std::cerr << "ln45: " << filename << ": " << err << std::endl;
-            return 1;
-        }
-
-        linker.addObject(filename, obj);
+        objInputs.push_back({filename, std::move(data)});
     }
 
     // Last, the standard library directories next to this executable: the
@@ -553,17 +563,17 @@ int main(int argc, char** argv) {
 
         // (a member with its IR, cc45 -flto: its code generated again, as an object's)
         if (lto)
-            for (auto& m : lib.members) {
-                std::string mname = libname + "(" + m.name + ")";
-                switch (lto::regenerate(mname, m.data, std::cerr)) {
+            for (size_t mi = 0; mi < lib.members.size(); mi++) {
+                std::string mname = libname + "(" + lib.members[mi].name + ")";
+                lto::Unit unit;
+                switch (lto::load(mname, lib.members[mi].data, unit, std::cerr)) {
                     case lto::Outcome::FAILED: return 1;
-                    case lto::Outcome::REGENERATED: ltoStats.regenerated++; break;
+                    case lto::Outcome::REGENERATED: ltoUnits.push_back({true, libInputs.size(), mi, std::move(unit)}); break;
                     case lto::Outcome::OTHER_BUILD: ltoStats.otherBuild.push_back(mname); break;
                     case lto::Outcome::NO_RECORD: break;
                 }
             }
-
-        linker.addLibrary(libname, lib);
+        libInputs.push_back({libname, std::move(lib)});
     }
     if (!ltoStats.otherBuild.empty())
         std::cerr << "ln45: warning: " << ltoStats.otherBuild.size() << " object"
@@ -572,6 +582,89 @@ int main(int argc, char** argv) {
                   << (ltoStats.otherBuild.size() == 1 ? ") carries" : ") carry")
                   << " IR from another build of the toolchain: linked as compiled, without link-time code "
                      "generation (compile again with this cc45)" << std::endl;
+
+    // The inputs into a linker, the objects with IR generated with the facts
+    // (nullptr: as cc45 made them)
+    O45Linker configured = linker;
+    auto build = [&](const ProgramFacts* facts, O45Linker& into) {
+        into = configured;
+        // (without facts the code is the object's own: the record holds what
+        // cc45 generated it from, #1051)
+        std::vector<std::vector<uint8_t>> made(facts ? ltoUnits.size() : 0);
+        std::map<size_t, size_t> objMade;                       // input -> unit
+        std::map<std::pair<size_t, size_t>, size_t> memberMade;  // (library, member) -> unit
+        for (size_t u = 0; facts && u < ltoUnits.size(); u++) {
+            if (!lto::generate(ltoUnits[u].unit, facts, made[u], std::cerr)) return false;
+            (ltoUnits[u].lib ? memberMade[{ltoUnits[u].input, ltoUnits[u].member}] : objMade[ltoUnits[u].input]) = u;
+        }
+        for (size_t i = 0; i < objInputs.size(); i++) {
+            auto m = objMade.find(i);
+            const auto& data = m != objMade.end() ? made[m->second] : objInputs[i].second;
+            O45File obj;
+            std::string err;
+            if (!O45Reader::read(data, obj, err)) {
+                std::cerr << "ln45: " << objInputs[i].first << ": " << err << std::endl;
+                return false;
+            }
+            into.addObject(objInputs[i].first, obj);
+        }
+        for (size_t l = 0; l < libInputs.size(); l++) {
+            Ar45Archive lib = libInputs[l].second;
+            for (size_t mi = 0; mi < lib.members.size(); mi++) {
+                auto m = memberMade.find({l, mi});
+                if (m != memberMade.end()) lib.members[mi].data = made[m->second];
+            }
+            into.addLibrary(libInputs[l].first, lib);
+        }
+        return true;
+    };
+    if (ltoUnits.empty()) {
+        if (!build(nullptr, linker)) return 1;
+    } else {
+        // B3 (#1052): the base-page blocks chosen for exactly this link. The
+        // code as cc45 made it gives the candidates (cc45.zc.*) and the
+        // register pool's end; the greedy pass of --zp-plan-out chooses in
+        // memory; the code is generated with the choice. When that code uses
+        // more of the register pool (the area then starts higher), the choice
+        // is made again for the smaller area: each round only shrinks it
+        std::set<std::string> ltoNames;
+        for (const auto& u : ltoUnits) ltoNames.insert(u.unit.name);
+        configured.setLtoInputs(ltoNames);
+        O45Linker asMade;
+        if (!build(nullptr, asMade)) return 1;
+        ProgramFacts facts;
+        uint32_t floor = 0x30;
+        for (int round = 0; round < 4; round++) {
+            O45Linker probe = asMade;
+            std::ostringstream quiet;
+            std::string probeErr;
+            probe.setWarningStream(&quiet);
+            probe.setZpPlanOut("");
+            probe.setZpChoice(floor);
+            probe.link(probeErr, false);   // (an error: the real link reports it)
+            facts.zpBlocks = probe.zpPlan();
+            facts.zpValue = probe.zpPlanValues();
+            facts.zpAreaStart = probe.zpAreaStart();
+            facts.zpAreaBytes = probe.zpPlanArea();
+            // (no function with candidates: the code would be the code as made)
+            if (facts.zpBlocks.empty()) {
+                linker = asMade;
+                break;
+            }
+            if (!build(&facts, linker)) return 1;
+            // the area the code made with the choice leaves
+            O45Linker check = linker;
+            std::ostringstream quiet2;
+            check.setWarningStream(&quiet2);
+            check.setZpPlanOut("");
+            if (check.link(probeErr, false).empty() || check.zpAreaStart() <= probe.zpAreaStart()) break;
+            floor = check.zpAreaStart();
+            LOG_INFO("ln45", "link-time code generation: the register pool reaches $" << std::hex << floor << std::dec
+                                 << ": the base-page blocks chosen again");
+        }
+        ltoStats.regenerated = (int)ltoUnits.size();
+        ltoFacts = facts;
+    }
     if (lto) LOG_INFO("ln45", "link-time code generation: " << ltoStats.regenerated << " object(s)");
 
     // Link (we always add the header ourselves in ln45_main)
@@ -612,6 +705,20 @@ int main(int argc, char** argv) {
     if (binary.empty()) {
         std::cerr << "ln45: link error: " << linkErr << std::endl;
         return 1;
+    }
+    if (!ltoReport.empty()) {
+        std::ofstream rep(ltoReport);
+        if (!rep) {
+            std::cerr << "ln45: error: cannot write the LTO report '" << ltoReport << "'" << std::endl;
+            return 1;
+        }
+        if (ltoUnits.empty())
+            rep << "# link-time code generation (ln45 --lto-report): no object with IR in this link"
+                << (lto ? "" : " (--no-lto)") << "\n";
+        else {
+            ltoFacts.zpPlaced = linker.zpBlocksPlaced();
+            cc45cg::printFacts(ltoFacts, rep);
+        }
     }
     if (!ovlRegionSym.empty() && linker.getSymbolMap().at(ovlRegionSym) != ovlRegionAddr) {
         std::cerr << "ln45: error: --overlay-region: " << ovlRegionSym << " moved between the two links ($" << std::hex

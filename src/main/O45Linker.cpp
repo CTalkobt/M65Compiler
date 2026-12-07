@@ -3188,7 +3188,7 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
     // call path); largest first among unrelated ones and inside cycles
     std::vector<std::pair<std::string, uint32_t>> blocks = zarOrder(sizes, reach);
     const uint32_t area = ZAR_HI - zarLo_ - zpVarTotal_;   // (the __zp variables are above)
-    if (!zpPlanOut_.empty()) buildZpPlan(reach, area);
+    if (!zpPlanOut_.empty() || zpChoiceOn_) buildZpPlan(reach, area);
     // cc45 -fzp-plan's records (#1026): the plan each object was compiled
     // with (cc45.zpplan.<hash>) and the functions whose blocks are the plan's
     // (cc45.zpplanned.<f>). A plan fits the link it was made from; in another
@@ -3246,7 +3246,10 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
                 *warnStream_ << "ln45: warning: base-page storage: " << f << " needs " << len
                              << " bytes of the base page that functions active together with it use; calls to "
                              << (wrapped.empty() ? f : wrapped)
-                             << " save and restore the bytes they share (compile with cc45 -fno-zp-locals to avoid this)"
+                             << " save and restore the bytes they share"
+                             << (!ltoInputs_.empty() ? " (the blocks chosen at link time and the machine-code objects' need more of "
+                                              "the base page than the program has)"
+                                            : " (compile with cc45 -fno-zp-locals to avoid this)")
                              << std::endl;
         }
         zarOffset_[f] = zarLo_ + at;
@@ -3329,7 +3332,10 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
     std::set<std::string> planned;
     std::map<std::string, uint32_t> fixedSizes;
     for (const auto& input : objects_) {
-        bool library = input.filename.find(".lib(") != std::string::npos;
+        // (the candidates: under link-time code generation those of the
+        // objects it generates again, else every object but the library's)
+        bool library = zpChoiceOn_ ? !ltoInputs_.count(input.filename)
+                                   : input.filename.find(".lib(") != std::string::npos;
         for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.zc.", 0) == 0) {
                 std::string sym = exp.name.substr(8);
@@ -3402,6 +3408,18 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
         total += c.value;
         bytes += c.size;
     }
+    zpPlan_.clear();
+    zpPlanValue_.clear();
+    for (const auto& c : cands) zpPlanValue_[c.sym] = c.value;
+    zpPlanArea_ = area;
+    for (const auto& f : planned) {
+        auto& vars = zpPlan_[f];
+        for (const auto& v : chosen[f]) vars.insert(v);
+    }
+    if (zpChoiceOn_)
+        ln45info() << "base-page blocks chosen at link time: " << planned.size() << " functions, " << bytes
+                   << " bytes of " << area << " (about " << total << " bytes of code)\n";
+    if (zpPlanOut_.empty()) return;
     std::ofstream out(zpPlanOut_);
     if (!out) {
         if (warnStream_) *warnStream_ << "ln45: warning: cannot write the base-page plan '" << zpPlanOut_ << "'" << std::endl;
@@ -3422,7 +3440,7 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
 // objects name (ca45's cc45.bptop; an object without it, from an older
 // ca45, counts as naming all of $30-$7F)
 void O45Linker::computeZarLo() {
-    zarLo_ = 0x30;
+    zarLo_ = std::max<uint32_t>(0x30, zarLoFloor_);
     for (const auto& input : objects_) {
         uint32_t top = 0x80;
         for (const auto& exp : input.obj.exports)
@@ -5145,6 +5163,7 @@ void O45Linker::writeMap(std::ostream& out) const {
     for (const auto& input : objects_) {
         out << "  " << input.filename;
         if (input.ovl) out << "  [overlay " << ovlNames_[input.ovl - 1] << "]";
+        if (ltoInputs_.count(input.filename)) out << "  (lto)";   // (its code generated at link time)
         out << "\n";
         std::string buf;
         // an object whose text went to several places (__far code): a line per chunk

@@ -4,9 +4,9 @@
 # Alternative to mmemu-cli with better MEGA65 hardware emulation
 
 CC="./bin/cc45 -O2"
-# LTO=1: every C file compiled with -flto, its code generated again by ln45
-# (link-time code generation, #1051); the results must be those of the normal run
-[ "${LTO:-0}" = 1 ] && CC="$CC -flto"
+# LTO=0: every C file compiled with -fno-lto (by default the code is
+# generated again by ln45 for the program linked, #1052); both must pass
+[ "${LTO:-1}" = 0 ] && CC="$CC -fno-lto"
 AS="./bin/ca45"
 LD="./bin/ln45"
 CRT0="lib/build/crt0.o45"
@@ -3267,7 +3267,7 @@ nee=build/test/noescape_err.log
 printf 'extern const unsigned char weights[4];\nunsigned char peek3(void) { return weights[3]; }\n' > $ned/out.c
 printf 'static char __noescape buf[4] = "abc";\nchar f(void) { return buf[0]; }\n' > $ned/rw.c
 if grep -A3 'ovl_a.o45  \[overlay a\]' $ned/t.map | grep -q 'DATA .*(15 bytes)' &&
-   grep -A3 'far.o45$' $ned/t.map | grep -q 'overlay far1' && grep -A3 'far.o45$' $ned/t.map | grep -q 'DATA .*(10 bytes)' &&
+   grep -A3 'far.o45\(  (lto)\)\?$' $ned/t.map | grep -q 'overlay far1' && grep -A3 'far.o45\(  (lto)\)\?$' $ned/t.map | grep -q 'DATA .*(10 bytes)' &&
    $CC -c $ned/out.c -o $ned/out.o45 >/dev/null 2>&1 &&
    ! $LD -basic -o $ned/out.prg $ned/main.o45 $ned/ovl_a.o45 $ned/ovl_b.o45 $ned/far.o45 $ned/out.o45 $STDLIB > $nee 2>&1 &&
    grep -q "'_weights' is __noescape data kept in code overlay a" $nee &&
@@ -4689,12 +4689,24 @@ for zomode in "zp||lib/build/c45.lib" "stack|-fno-zpcall|lib/build/c45_stack.lib
     IFS='|' read -r zoname zoflags zolib <<< "$zomode"
     zobase=build/test/zp_locals_overflow_$zoname
     # (16-byte blocks: the default 8 fits the chain)
-    if $CC $zoflags -fzp-locals-max=16 -c $zlsrc -o $zobase.o45 2>/dev/null &&
+    # (-fno-lto: with link-time code generation the link chooses blocks that
+    # fit, below; this is the wrappers' test)
+    if $CC $zoflags -fno-lto -fzp-locals-max=16 -c $zlsrc -o $zobase.o45 2>/dev/null &&
        $LD -basic -o ${zobase}_xemu.prg $CRT0 $zobase.o45 $zolib 2>$zobase.err >/dev/null; then
         if grep -q "base-page storage: .* save and restore" $zobase.err; then
             run_xemu_test "zp_locals_overflow_$zoname" "${zobase}_xemu.prg" "C0C0" 2 "DF AA"
         else
             echo "FAIL: zp_locals_overflow_$zoname (no base-page storage warning)"
+            failed=$((failed + 1))
+        fi
+        # the same chain with link-time code generation (#1052): blocks chosen
+        # for the program, no wrapper, the same result
+        if [ "${LTO:-1}" != 0 ] && $CC $zoflags -c $zlsrc -o ${zobase}_lto.o45 2>/dev/null &&
+           $LD -basic -o ${zobase}_lto_xemu.prg $CRT0 ${zobase}_lto.o45 $zolib 2>${zobase}_lto.err >/dev/null &&
+           ! grep -q "save and restore" ${zobase}_lto.err; then
+            run_xemu_test "zp_locals_overflow_lto_$zoname" "${zobase}_lto_xemu.prg" "C0C0" 2 "DF AA"
+        elif [ "${LTO:-1}" != 0 ]; then
+            echo "FAIL: zp_locals_overflow_lto_$zoname (LTO: a wrapper, or the link failed: $(head -1 ${zobase}_lto.err))"
             failed=$((failed + 1))
         fi
     else

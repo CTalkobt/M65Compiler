@@ -34,7 +34,7 @@ struct CodegenOptions {
     bool zpLocals = true;
     int zpLocalsMax = -1;
     std::map<std::string, std::set<std::string>> zpPlan;
-    uint32_t zpPlanHash = 0;
+    uint32_t zpPlanHash = 0;   // (with zpPlan: the plan file's hash; 0: ln45's choice, ProgramFacts, B3)
 
     bool opmark = false;            // CC45_OPMARK: "; @op" before each IR instruction's code
     bool clobberTrace = false;      // CC45_CLOBBER_TRACE: the clobber rounds' findings on stderr (#607)
