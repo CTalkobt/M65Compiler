@@ -599,7 +599,7 @@ void VRegAllocator::assignLocations(const ir::Function& fn) {
                                     ? flatInsts_[lr.firstDef].inst : nullptr;
                 if (d && d->dest.isVreg() && d->dest.vregId == lr.vregId &&
                     (d->op == ir::Op::ADD || d->op == ir::Op::SUB) && d->src2.isImm() && d->src1.isVreg() &&
-                    d->src1.vregId != lr.vregId && !getenv("CC45_NO_INPLACE")) {
+                    d->src1.vregId != lr.vregId && !noInplace) {
                     uint32_t v = d->src1.vregId;
                     auto va = allocs_.find(v);
                     auto vr = std::find_if(ranges_.begin(), ranges_.end(),

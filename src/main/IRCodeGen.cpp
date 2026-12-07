@@ -173,36 +173,6 @@ std::string IRCodeGen::elemYOperand(const ElemY& e) {
     return e.elemOffset ? e.base.name + "+" + std::to_string(e.elemOffset) : e.base.name;
 }
 
-// ln45's program-wide plan of base-page block variables (-fzp-plan=FILE,
-// CC45_ZP_PLAN; #304): "fn <function> <storage symbol>..." lines, every
-// function ln45 planned (perhaps with none). Read once; a file that cannot be
-// read is a warning (the local rule then)
-static uint32_t zpPlanHash_ = 0;
-uint32_t IRCodeGen::zpPlanHash() { zpPlan(); return zpPlanHash_; }
-const std::map<std::string, std::set<std::string>>& IRCodeGen::zpPlan() {
-    static std::map<std::string, std::set<std::string>> plan;
-    static bool loaded = false;
-    if (loaded) return plan;
-    loaded = true;
-    const char* path = getenv("CC45_ZP_PLAN");
-    if (!path || !*path) return plan;
-    std::ifstream in(path);
-    if (!in) {
-        std::cerr << "cc45: warning: cannot read the base-page plan '" << path << "' (-fzp-plan): ignored" << std::endl;
-        return plan;
-    }
-    uint32_t h = 2166136261u;
-    for (std::string line; std::getline(in, line); ) {
-        for (unsigned char c : line + "\n") h = (h ^ c) * 16777619u;
-        std::istringstream ls(line);
-        std::string kw, fnName, sym;
-        if (!(ls >> kw >> fnName) || kw != "fn") continue;
-        auto& vars = plan[fnName];
-        while (ls >> sym) vars.insert(sym);
-    }
-    zpPlanHash_ = h;
-    return plan;
-}
 
 // SAC storage symbol of a frame vreg: fn__param_<name> for parameters, else fn__local_<id>
 // #657: the address vregs of this function that are &local (+ a constant)
@@ -216,7 +186,7 @@ void IRCodeGen::findLocalDirect(const ir::Function& fn) {
     localDirectSkip_.clear();
     // (CC45_NO_LOCAL_DIRECT=1: off, to compare the code)
     // (not for a function compiled as written: #pragma cc45 optimize(off))
-    if (!currentFunctionUseSAC_ || fn.noOptimize || std::getenv("CC45_NO_LOCAL_DIRECT")) return;
+    if (!currentFunctionUseSAC_ || fn.noOptimize || opts_.isOff(CodegenOptions::LOCAL_DIRECT)) return;
     std::map<uint32_t, int> defCount;
     std::map<uint32_t, const ir::Inst*> def;
     std::set<uint32_t> otherUse;                         // used as more than a plain load's / store's address
@@ -1030,7 +1000,7 @@ void IRCodeGen::emitF32Konsts() {
 }
 
 void IRCodeGen::emitF32CopyAbs(const std::string& src, const std::string& dst) {
-    static const bool off = getenv("CC45_NO_F32EQ") != nullptr;
+    const bool off = opts_.isOff(CodegenOptions::F32EQ);
     if (f32EqSeq_ != emitSeq_ || off) f32Eq_.clear();
     if (src == dst || (f32Eq_.count(src) && f32Eq_.count(dst))) {
         emitComment("(" + dst + " holds " + src + "'s float already)");
@@ -1097,7 +1067,7 @@ void IRCodeGen::emitF32Indirect(bool load, const std::string& zpPair, uint32_t v
     emit("bpl " + lbl);
 }
 
-std::string IRCodeGen::callF32Copies(const std::string& text, bool always) {
+std::string IRCodeGen::callF32Copies(const std::string& text, bool always, const CodegenOptions& opts) {
     // the loop emitF32CopyAbs writes, line by line (each "    " indented)
     std::vector<std::string> ln;
     for (size_t at = 0; at < text.size();) {
@@ -1154,7 +1124,7 @@ std::string IRCodeGen::callF32Copies(const std::string& text, bool always) {
         i += 7;
     }
     // (__f32cpz is 125 bytes, linked once: used when the file's copies save more)
-    static const bool noBp = getenv("CC45_NO_F32CPZ") != nullptr;
+    const bool noBp = opts.isOff(CodegenOptions::F32CPZ);
     if ((bpSaved <= 125 && !always) || noBp) bpSites.clear();
     // (__f32cpy is 54 bytes; a call saves 4: 7 bytes, the loop 11)
     if (sites.size() < 14 && !always) sites.clear();
@@ -1176,7 +1146,7 @@ std::string IRCodeGen::callF32Copies(const std::string& text, bool always) {
         else if (fb(c.dst) && !fa(c.src)) { form[k] = 2; saved += 2; }
         else if (fa(c.src) && !fb(c.dst)) { form[k] = 3; saved += 2; }
     }
-    static const bool noShort = getenv("CC45_NO_F32LD") != nullptr;
+    const bool noShort = opts.isOff(CodegenOptions::F32LD);
     if ((saved < 90 && !always) || noShort) std::fill(form.begin(), form.end(), 0);
     std::string out;
     size_t next = 0, nextBp = 0;
@@ -1449,8 +1419,8 @@ void IRCodeGen::placeZpGlobals(const ir::Module& mod) {
     zarPlanLimit_ = ZAR_END - ZAR_START;
     if (vars.empty()) return;
     int zarMax = ZAR_MAX;
-    if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) zarMax = std::max(0, std::min(atoi(m), ZAR_END - ZAR_START));
-    if (getenv("CC45_NO_ZP_LOCALS")) zarMax = 0;
+    if (opts_.zpLocalsMax >= 0) zarMax = std::min(opts_.zpLocalsMax, ZAR_END - ZAR_START);
+    if (!opts_.zpLocals) zarMax = 0;
     // a static one's symbol: name__<file> (as a static function's)
     std::string tag;
     {
@@ -1708,7 +1678,7 @@ bool IRCodeGen::vregUsedOutside(uint32_t id, const ir::Inst* a, const ir::Inst* 
 void IRCodeGen::countMulShapes(const ir::Module& mod) {
     mulcUse_.clear();
     rowcolUse_.clear();
-    if (!relocMode_ || getenv("CC45_NO_MUL_SHAPES")) return;
+    if (!relocMode_ || opts_.isOff(CodegenOptions::MUL_SHAPES)) return;
     std::map<long, int> mulc, rowcol, mulcLoop;
     auto odd = [](long k) { return k > 2 && k < 256 && (k & (k - 1)); };
     for (const auto& fn : mod.functions) {
@@ -2533,9 +2503,8 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
     if (stride > 1) {
         bool byteIndex = indexOp.type == ir::Type::I8 ||
                          (indexOp.isVreg() && alloc_.getAlloc(indexOp.vregId).type == ir::Type::I8);
-        const char* mulCallEnv = getenv("CC45_MUL_CALL");
         bool call = relocMode_ && baseStr.find("__zp_scratch") == std::string::npos &&
-                    (mulCallEnv ? mulCallEnv[0] != '0' : !loopBlocks_.count(currentBlockIdx_));
+                    (opts_.mulCall >= 0 ? opts_.mulCall != 0 : !loopBlocks_.count(currentBlockIdx_));
         bool byteFactor = !(stride & 0xFF00);
         std::string why = "index * " + std::to_string(stride);
         if (byteIndex && mulcUse_.count(stride) && baseStr.find("__zp_scratch") == std::string::npos) {
@@ -2621,7 +2590,15 @@ void IRCodeGen::emitStackCleanup(int frameSize) {
 // Module-level emission
 // ============================================================================
 
-void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode, bool zpCallMode, bool emitReasons, bool staticAllocMode, bool sacDebugMode, uint32_t prgBase) {
+void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
+    opts_ = opts;
+    const uint32_t zpStart = opts.zpStart, prgBase = opts.prgBase;
+    const bool relocMode = opts.relocMode, zpCallMode = opts.zpCall, emitReasons = opts.emitReasons,
+               staticAllocMode = opts.staticAlloc, sacDebugMode = opts.sacDebug;
+    functionSections_ = opts.functionSections;
+    div1Fix_ = opts.div1Fix;
+    f32PtrCall_ = opts.f32PtrCall;
+    alloc_.noInplace = opts.isOff(CodegenOptions::INPLACE);
     currentModule_ = &mod;
     f32Konst_.clear();
     f32KonstList_.clear();
@@ -2713,7 +2690,7 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
         // bytes saved even when the pointer is loaded first
         int nl = 0, ns = 0;
         for (const ir::Inst* in : f32PtrInsts_) (in->op == ir::Op::LOAD ? nl : ns)++;
-        bool on = f32PtrCall_ && !getenv("CC45_NO_F32PTR");
+        bool on = f32PtrCall_ && !opts_.isOff(CodegenOptions::F32PTR);
         f32PtrLdOn_ = on && nl >= 2;
         f32PtrStOn_ = on && (ns >= 2 || nsAll >= 6);
     }
@@ -2840,7 +2817,7 @@ void IRCodeGen::generate(const ir::Module& mod, uint32_t zpStart, bool relocMode
         // ln45 accepts the self-call of one marked cc45.selfrec.<f>
         selfRecSac_.clear();
         selfRecBuf_.clear();
-        if (staticAllocMode && !getenv("CC45_NO_SELFREC_SAC"))
+        if (staticAllocMode && !opts_.isOff(CodegenOptions::SELFREC_SAC))
             for (const auto& fn : mod.functions) {
                 if (!recursiveFunctions_.count(fn.name) || !calls[fn.name].count(fn.name)) continue;
                 if (fn.isRecurse || fn.isInterrupt || fn.isNaked || fn.isVariadic || fn.isRegparm || fn.isNested ||
@@ -3676,7 +3653,7 @@ void IRCodeGen::emitGlobals(const ir::Module& mod, bool relocMode) {
         // sees objects compiled with different plans (#1026)
         if (!zpPlan().empty()) {
             char hx[9];
-            snprintf(hx, sizeof hx, "%08x", zpPlanHash());
+            snprintf(hx, sizeof hx, "%08x", opts_.zpPlanHash);
             emit(std::string(".weak cc45.zpplan.") + hx);
             emit(std::string("cc45.zpplan.") + hx + " = 1");
         }
@@ -4247,7 +4224,7 @@ void IRCodeGen::emitFunctionPruned(const ir::Function& fn, bool relocMode, bool 
     bool hasAsm = false;
     for (const auto& blk : fn.blocks)
         for (const auto& in : blk.insts) if (in.op == ir::Op::ASM_INLINE) hasAsm = true;
-    if (hasAsm || fn.isNaked || nestedInModule || getenv("CC45_NO_POOL_PRUNE")) {
+    if (hasAsm || fn.isNaked || nestedInModule || opts_.isOff(CodegenOptions::POOL_PRUNE)) {
         emitFunction(fn, relocMode);
         return;
     }
@@ -4542,7 +4519,7 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
 // (stepped by a constant and compared) first, then by uses in the loop
 void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
     blockLoop_.clear();
-    static const bool off = getenv("CC45_NO_LOOP_REGS") != nullptr;
+    const bool off = opts_.isOff(CodegenOptions::LOOP_REGS);
     if (off || fn.noOptimize || fn.blocks.size() < 2) return;
     auto loops = ir::naturalLoops(fn);
     int id = 0;
@@ -4636,7 +4613,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // char and int locals live there like register variables (a dereference
     // uses the pointer in place, a loop counter is a ZP access).
     regVregs_ = fn.registerVregs;
-    kb_ = getenv("CC45_NO_KNOWN_BITS") ? ir::KnownBits{} : ir::computeKnownBits(fn);
+    kb_ = opts_.isOff(CodegenOptions::KNOWN_BITS) ? ir::KnownBits{} : ir::computeKnownBits(fn);
     {
         bool leaf = true;
         for (const auto& blk : fn.blocks)
@@ -4644,7 +4621,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID || in.op == ir::Op::CALL_INDIRECT ||
                     in.op == ir::Op::ASM_INLINE)
                     leaf = false;
-        if (leaf && !getenv("CC45_NO_ZP_POINTERS")) {
+        if (leaf && !opts_.isOff(CodegenOptions::ZP_POINTERS)) {
             uint32_t paramCount = (uint32_t)fn.paramTypes.size();
             // (a variable whose address is used, such as a small struct read
             // member by member, stays in memory)
@@ -4705,7 +4682,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             zpOff += ps < 2 ? 2 : ps;
         }
     } else if (fn.conv == ir::CallConv::ZP && !fn.isVariadic && !fn.isRegparm && !fn.isNaked &&
-               !fn.isInterrupt && !fn.isNested && !fn.blocks.empty() && !getenv("CC45_NO_ZP_PARAMS")) {
+               !fn.isInterrupt && !fn.isNested && !fn.blocks.empty() && !opts_.isOff(CodegenOptions::ZP_PARAMS)) {
         // A function that makes calls: a parameter used only in the entry
         // block before its first call (or asm) is used where the caller put
         // it too; the block is untouched until that call stores its own
@@ -4860,11 +4837,11 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                        !callsRuntimeAlloca(fn) &&
                        (!recursiveFunctions_.count(fn.name) || selfRecSac_.count(fn.name));
         int zarMax = ZAR_MAX;
-        if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) zarMax = std::max(0, std::min(atoi(m), ZAR_END - ZAR_START));
+        if (opts_.zpLocalsMax >= 0) zarMax = std::min(opts_.zpLocalsMax, ZAR_END - ZAR_START);
         // (the candidates are recorded for ln45 --zp-plan-out whatever the
         // options; -fzp-plan's choice wins over -fno-zp-locals and the cap)
-        const bool zarAllowed = zarMax > 0 && !getenv("CC45_NO_ZP_LOCALS");
-        if (!leaf && willSac && relocMode && !getenv("CC45_NO_ZP_POINTERS")) {
+        const bool zarAllowed = zarMax > 0 && opts_.zpLocals;
+        if (!leaf && willSac && relocMode && !opts_.isOff(CodegenOptions::ZP_POINTERS)) {
             const uint32_t paramCount = (uint32_t)fn.paramTypes.size();
             bool fnZpConv = fn.conv == ir::CallConv::ZP && !fn.isVariadic;
             auto typeOf = [&](uint32_t v) {
@@ -5487,8 +5464,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // after it (NOPs between): __mul16y32 takes x in A/X
         zext32Mul_.clear();
         {
-            const char* mulCallEnv = getenv("CC45_MUL_CALL");
-            bool calls = relocMode_ && !(mulCallEnv && mulCallEnv[0] == '0');
+            bool calls = relocMode_ && opts_.mulCall != 0;
             for (size_t b = 0; calls && b < blocks.size(); b++) {
                 const auto& insts = blocks[b]->insts;
                 for (size_t i = 0; i < insts.size(); i++) {
@@ -7202,7 +7178,7 @@ void IRCodeGen::emitInst(const ir::Inst& inst) {
     if (emitSelfCall(inst)) return;
     // (measure/opsize: CC45_OPMARK=1 marks each instruction's code, for
     // ca45 --source-map to attribute bytes to IR operations)
-    static const bool opmark = getenv("CC45_OPMARK") != nullptr;
+    const bool opmark = opts_.opmark;
     if (opmark) {
         auto kind = [](const ir::Operand& o) {
             switch (o.kind) {
@@ -7488,7 +7464,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // on or assigned, an array member as a pointer): a constant the
             // linker resolves, ldax #g+c, not the address and an add (#660)
             if (inst.resultType == ir::Type::PTR && inst.src1.kind == ir::OperandKind::GLOBAL && inst.src2.isImm() &&
-                inst.args.empty() && inst.dest.isVreg() && !std::getenv("CC45_NO_CONST_ADDR")) {
+                inst.args.empty() && inst.dest.isVreg() && !opts_.isOff(CodegenOptions::CONST_ADDR)) {
                 int64_t c = inst.op == ir::Op::ADD ? inst.src2.immVal : -inst.src2.immVal;
                 c = (int16_t)(c & 0xFFFF);
                 std::string name = inst.src1.name;
@@ -8581,20 +8557,19 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // constant factor is shifts and adds only when they are no bigger
             // than the call. As for division: not without a library, nor for
             // a 32-bit multiplicand in a stack frame
-            const char* mulCallEnv = getenv("CC45_MUL_CALL");
-            bool mulCallForced = mulCallEnv && mulCallEnv[0] != '0';
+            bool mulCallForced = opts_.mulCall > 0;
             bool mulCallOk = relocMode_ &&
                 (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR || inst.resultType == ir::Type::I32) &&
                 !(inst.resultType == ir::Type::I32 && mi.src1.isVreg() &&
                   alloc_.getAlloc(mi.src1.vregId).loc == VRegAllocator::IN_FRAME && !currentFunctionUseSAC_);
-            bool mulCallHere = mulCallOk && !mulCallEnv && !loopBlocks_.count(currentBlockIdx_);
+            bool mulCallHere = mulCallOk && opts_.mulCall < 0 && !loopBlocks_.count(currentBlockIdx_);
             bool constFactor = inst.resultType != ir::Type::I32 && (mi.src2.isImm() || mi.src1.isImm());
             // A value that fits 16 bits (a 16-bit index widened) times a
             // byte constant (a far array's element size, #585): the
             // 24-bit product by __mul16y32, the factor in Y, instead of
             // both factors as 32-bit ones (in loops too: the inline
             // 32-bit multiply is 50 bytes; not with -fno-mul-call)
-            if (relocMode_ && !(mulCallEnv && mulCallEnv[0] == '0') && inst.resultType == ir::Type::I32 &&
+            if (relocMode_ && opts_.mulCall != 0 && inst.resultType == ir::Type::I32 &&
                 mi.src1.isImm() != mi.src2.isImm()) {
                 const ir::Operand& v = mi.src2.isImm() ? mi.src1 : mi.src2;
                 long long c = mi.src2.isImm() ? mi.src2.immVal : mi.src1.immVal;

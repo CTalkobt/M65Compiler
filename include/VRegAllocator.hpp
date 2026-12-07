@@ -7,6 +7,9 @@
 
 class VRegAllocator {
 public:
+    // CC45_NO_INPLACE (CodegenOptions::INPLACE): x + c with x dead after it
+    // gets its own pool bytes, not x's (#350)
+    bool noInplace = false;
     enum Location { IN_AX, IN_ZP, IN_FRAME, IN_X, IN_Y, IN_Z };
 
     struct Allocation {
