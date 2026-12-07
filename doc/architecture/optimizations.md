@@ -495,6 +495,15 @@ address, a nested function (its static link reaches the frame), an access to an 
 `test_frame_share_xemu.c` (both conventions, without the switch too), and `test_sac_share_xemu.c` with
 `-fno-staticalloc`; `test_alloc_report.sh` shows `-Ralloc` naming the locals that share bytes.
 
+A static-allocation function's base-page block (`.zar`, the variables it keeps across its calls in `$80`–`$F1`)
+shares its bytes the same way, with `sac-slot-sharing` (#65; `IRCodeGen::shareZarBlock`, the liveness of
+`VRegAllocator::localClashes`): once the block's variables are chosen, its named locals never live together take one
+region, after the parameters, the temporaries chosen for it and the locals that keep bytes of their own (a byte-joined
+or volatile local, one whose value is held where the analysis cannot follow). Only a smaller block results: the
+variables chosen, and their `cc45.zc.*` records for ln45's program-wide plan, are as before; `cc45.zarsize` is the
+smaller size, which ln45 places. The library's blocks: 3,366 → 3,286 bytes. `-Ralloc` names the locals sharing
+bytes. Test `test_zar_share_xemu.c` (both conventions).
+
 A ZP-convention leaf function goes further: its parameters stay in the ZP
 parameter block where the caller put them (`$10`…), with no copy at the entry
 and no `leafPointerParamsToZp` copy ([calling conventions](calling-conventions.md);
@@ -736,7 +745,7 @@ implemented:
 | `devirtualization` | IRBuilder | `-O0` |
 | `builtin` | IRBuilder: the string builtins (`strlen`, `strcmp`, `strncmp`, `strcpy`, `stridx` of literals; the table above); `-fno-builtin` turns them off | `-O0` |
 | `loop-idioms` | IRBuilder (`IRBuilderLoopIdiom.cpp`, #323): copy and fill loops of arrays as calls of `memmove` / `memset`; see [cc45.md](../bin/cc45.md) | off at every level: only with `-floop-idioms` |
-| `sac-slot-sharing` | Code generation: SAC locals never live together share storage ([IR passes](#ir-passes)); file-wide only | `-O1` |
+| `sac-slot-sharing` | Code generation: SAC locals never live together share storage ([IR passes](#ir-passes)), in the function's base-page block too (#65); file-wide only | `-O1` |
 | `frame-slot-sharing` | Code generation: a stack frame's locals never live together share its bytes (#65); file-wide only | `-O1` |
 | `zp-args` | Code generation (#359): a SAC function's entry from another file copies its parameters into its storage through `__zp_args` / `__sac_args` and a list (3 bytes a parameter) instead of `lda` / `sta` (which is about 300 cycles a call faster); also per function by pragma (`optimize(no-zp-args)`) | `-O1`, off from `-O3` / `-Ospeed` |
 | `float-copy-call` | Code generation (#485): a file with at least 14 copies of a float between places outside the base page (`__float_a`, `__float_b`, variables, constants) makes them `jsr __f32cpy` with the two addresses after it (`lib/stdlib_asm/f32cpy.s45`, 54 bytes, linked once; 7 bytes a copy, not an 11-byte loop; about 140 cycles a copy more; when they save more than their 90 bytes, a copy into `__float_a` / `__float_b` or out of `__float_a` is `jsr __f32lda` / `__f32ldb` / `__f32sta` with the one other address, 5 bytes, and one into `__float_a` right before one into `__float_b` is `jsr __f32ldab` with both sources, 7 bytes for the two; `CC45_NO_F32LD=1` keeps `__f32cpy`); a float read through a pointer into `__float_a` / written from it is `jsr __f32ldp` / `__f32stp` with the pointer in A/X (3 bytes, not the 14 of `sta`/`stx` and the loop), each when two or more of its kind in the file have the pointer just computed (six stores in all also do), then for every one of that kind (`CC45_NO_F32PTR=1` keeps the loops); a copy with a side in the base page (a register-pool temporary or a function's base-page block, #1003) is `jsr __f32ldaz` / `__f32ldbz` (into `__float_a` / `__float_b`), `__f32staz` / `__f32stbz` (out of them), `__f32cpzz` (base page to base page), `__f32cpwz` / `__f32cpzw` (from / to another address) with the base-page address as one byte (ca45 `.bpbyte`, relocated as an operand is) and any other address as a word: 4 to 6 bytes, not 11, about 150 cycles a copy more (`lib/stdlib_asm/f32cpz.s45`, 125 bytes, linked once), when the file's copies save more than that (`CC45_NO_F32CPZ=1` keeps the loops; astrocrash's overlay code 6.8 KB smaller). Each kind is used only when the file's copies pay for its helpers' code on their own; `-ffloat-copy-call=always` uses them whatever the file's count (for a program that links them anyway), `=never` is `-fno-float-copy-call`, `=auto` the rule by the count (#1008) | `-O1`, off from `-O3` / `-Ospeed` |

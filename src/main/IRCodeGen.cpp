@@ -326,6 +326,12 @@ void IRCodeGen::emitAllocReport(const ir::Function& fn, bool useSAC, bool fnZp) 
         } else if (zarVregs_.count(v)) {
             where = "base page +" + std::to_string(zarVregs_[v] - ZAR_START);
             why = "the function's base-page block (.zar, placed by ln45): kept across its calls";
+            if (auto zs = zarShared_.find(v); zs != zarShared_.end() && !zs->second.empty()) {
+                std::string with;
+                for (uint32_t o : zs->second)
+                    with += (with.empty() ? "" : ", ") + (names.count(o) ? names[o] : "v" + std::to_string(o));
+                why += "; its bytes shared with " + with + " (never live together, #65)";
+            }
         } else if (!alloc_.hasAlloc(v)) {
             if (!named) continue;
             where = "-";
@@ -346,8 +352,9 @@ void IRCodeGen::emitAllocReport(const ir::Function& fn, bool useSAC, bool fnZp) 
             if (argTargets_.count(v)) why = "computed in its argument's slot of the call";
             else {
                 std::string owner;
-                for (const auto& [o, oat] : zarVregs_) if (oat == at && names.count(o)) owner = names[o];
-                for (const auto& [o, oat] : zpParams_) if (oat == at && names.count(o)) owner = names[o];
+                auto so = storeTargetOwner_.find(v);
+                if (so != storeTargetOwner_.end() && names.count(so->second)) owner = names[so->second];
+                else for (const auto& [o, oat] : zpParams_) if (oat == at && names.count(o)) owner = names[o];
                 why = "computed in the home of " + (owner.empty() ? std::string("the variable it is stored to") : "'" + owner + "'");
             }
         } else if (a.loc == VRegAllocator::IN_ZP) {
@@ -462,6 +469,62 @@ void IRCodeGen::findArgTargets(const ir::Function& fn) {
     }
 }
 
+// The function's base-page block (#65): its named locals never live together
+// share bytes, as a stack frame's do (VRegAllocator::localClashes, the same
+// liveness). The parameters, the temporaries chosen for it, a byte-joined or
+// volatile local and one whose value is held where the analysis cannot follow
+// keep bytes of their own, first; the shared ones follow. Only a smaller
+// block is kept (cc45.zarsize, what ln45 sees); the variables chosen and their
+// cc45.zc.* records do not change
+void IRCodeGen::shareZarBlock(const ir::Function& fn) {
+    zarShared_.clear();
+    if (!opts_.sacSlotSharing || zarVregs_.size() < 2) return;
+    const uint32_t pc = (uint32_t)fn.paramTypes.size();
+    std::set<uint32_t> joined;
+    for (const auto& [root, bj] : findByteJoins(fn)) {
+        joined.insert(root);
+        for (const auto& b : bj.bytes) if (b.kind == 1) joined.insert(b.vreg);
+    }
+    auto sizeOf = [&](uint32_t v) {
+        auto t = fn.vregTypes.find(v);
+        ir::Type ty = t == fn.vregTypes.end() ? ir::Type::I16 : t->second;
+        return ty == ir::Type::I8 ? 1 : ty == ir::Type::I32 ? 4 : 2;   // (as the block's choice sizes them)
+    };
+    std::vector<std::pair<int, uint32_t>> byOffset;
+    for (const auto& [v, at] : zarVregs_) byOffset.push_back({at, v});
+    std::sort(byOffset.begin(), byOffset.end());
+    std::vector<uint32_t> keep, cand;
+    for (const auto& [at, v] : byOffset) {
+        bool shareable = v >= pc && fn.localSlotVregs.count(v) && !fn.memoryVregs.count(v) && !fn.vregSizes.count(v) &&
+                         !fn.volatileVregs.count(v) && !joined.count(v) && fn.vregTypes.count(v);
+        (shareable ? cand : keep).push_back(v);
+    }
+    if (cand.size() < 2) return;
+    std::vector<std::vector<char>> clash;
+    std::vector<char> own;
+    if (!VRegAllocator::localClashes(fn, cand, clash, own)) return;
+    std::vector<int> sizes;
+    for (uint32_t v : cand) sizes.push_back(sizeOf(v));
+    int region = 0;
+    std::vector<int> at = VRegAllocator::firstFit(sizes, clash, own, region);
+    int base = 0;
+    for (uint32_t v : keep) base += sizeOf(v);
+    for (size_t c = 0; c < cand.size(); c++) if (at[c] < 0) base += sizes[c];
+    if (base + region >= zarSize_) return;   // (nothing gained)
+    int next = 0;
+    for (uint32_t v : keep) { zarVregs_[v] = ZAR_START + next; next += sizeOf(v); }
+    for (size_t c = 0; c < cand.size(); c++)
+        if (at[c] < 0) { zarVregs_[cand[c]] = ZAR_START + next; next += sizes[c]; }
+    for (size_t c = 0; c < cand.size(); c++) {
+        if (at[c] < 0) continue;
+        zarVregs_[cand[c]] = ZAR_START + base + at[c];
+        for (size_t d = 0; d < cand.size(); d++)
+            if (d != c && at[d] >= 0 && at[c] < at[d] + sizes[d] && at[d] < at[c] + sizes[c])
+                zarShared_[cand[c]].push_back(cand[d]);
+    }
+    zarSize_ = base + region;
+}
+
 // A value whose one use stores it into a local kept in the base page (its
 // zarVregs_ home): computed there instead of in a temporary copied over.
 // Nothing from its definition to the store may mention the local (a read
@@ -469,6 +532,7 @@ void IRCodeGen::findArgTargets(const ir::Function& fn) {
 // address is never taken
 void IRCodeGen::findStoreTargets(const ir::Function& fn) {
     storeTargets_.clear();
+    storeTargetOwner_.clear();
     if (zarVregs_.empty()) return;
     std::map<uint32_t, int> defs, uses;
     for (const auto& blk : fn.blocks)
@@ -507,7 +571,7 @@ void IRCodeGen::findStoreTargets(const ir::Function& fn) {
                 insts[d].op == ir::Op::CALL_VOID || insts[d].op == ir::Op::CALL_INDIRECT) continue;
             bool ok = true;
             for (size_t i = d; i < s && ok; i++) ok = !mentions(insts[i], l) && insts[i].op != ir::Op::ASM_INLINE;
-            if (ok) storeTargets_[t] = home->second;
+            if (ok) { storeTargets_[t] = home->second; storeTargetOwner_[t] = l; }
         }
     }
 }
@@ -5025,6 +5089,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             }
         }
     }
+    shareZarBlock(fn);
     findArgTargets(fn);
     findStoreTargets(fn);
     {

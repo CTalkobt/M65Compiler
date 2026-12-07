@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a function's base-page block shares its bytes between locals never live together (#65)
+
+- A static-allocation function's `.zar` block (the variables it keeps across its calls) is laid out as a stack
+  frame's locals are (#65): those never live together share bytes, so the block, and the base page the program
+  needs, is smaller (the library's blocks 3,366 → 3,286 bytes). The variables chosen for the block, and the records
+  ln45's program-wide plan reads, do not change. `-Ralloc` names the locals that share. Off with
+  `-fno-sac-slot-sharing`. Test `test_zar_share_xemu.c`.
+
 ### Link-time code generation, stage B6: calls between calling conventions without thunks (#1055)
 
 - ln45 gives the code generator every function's calling convention (`ProgramFacts::zpConv`, from each input's

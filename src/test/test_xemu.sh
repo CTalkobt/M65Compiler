@@ -2539,6 +2539,14 @@ for nfmode in "zp|-fno-staticalloc" "stack|-fno-staticalloc -fno-zpcall"; do
     xemu_case "FAIL: test_frame_nofsac_xemu.c $nfname (compilation/linking failed)" "src/test-resources/test_frame_nofsac_xemu.c" "build/test/test_frame_nofsac_${nfname}_xemu.prg" "$nfflags" -- "test_frame_nofsac_$nfname" "build/test/test_frame_nofsac_${nfname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: a static-allocation function's base-page block (.zar): its locals never
+# live together share bytes (#65)
+for zsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r zsname zsflags <<< "$zsmode"
+    echo "Testing test_zar_share_xemu.c ($zsname)..."
+    xemu_case "FAIL: test_zar_share_xemu.c $zsname (compilation/linking failed)" "src/test-resources/test_zar_share_xemu.c" "build/test/test_zar_share_${zsname}_xemu.prg" "$zsflags" -- "test_zar_share_$zsname" "build/test/test_zar_share_${zsname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: <bitset.h> (#408) and <list.h> (#406) against models
 for bsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r bsname bsflags <<< "$bsmode"

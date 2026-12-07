@@ -112,6 +112,15 @@ private:
     void extendLiveRangesAcrossLoops(const ir::Function& fn);
     void assignLocations(const ir::Function& fn);
     std::map<uint32_t, int> colorFrameLocals(const ir::Function& fn, uint32_t paramCount, int& regionSize);
+public:
+    // the locals of cand never live together, and a first-fit layout of them
+    // (#65: the frame's named locals; a static-allocation function's base-page
+    // block, IRCodeGen)
+    static bool localClashes(const ir::Function& fn, const std::vector<uint32_t>& cand,
+                             std::vector<std::vector<char>>& clash, std::vector<char>& own);
+    static std::vector<int> firstFit(const std::vector<int>& sizes, const std::vector<std::vector<char>>& clash,
+                                     const std::vector<char>& own, int& regionSize);
+private:
 
     int allocZpSlot(ir::Type type);
     void freeZpSlot(int zpAddr, ir::Type type);
