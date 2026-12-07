@@ -3184,11 +3184,15 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
     // (cc45.zpplanned.<f>). A plan fits the link it was made from; in another
     // one its blocks may not fit, and ln45 says so, naming them
     std::set<std::string> planned;
-    std::map<std::string, std::string> planObject;   // plan hash -> an object compiled with it
+    // (an object of each plan, in the order the objects were given)
+    std::vector<std::pair<std::string, std::string>> planObject;   // plan hash, an object compiled with it
     for (const auto& input : objects_)
         for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.zpplanned.", 0) == 0) planned.insert(exp.name.substr(15));
-            else if (exp.name.rfind("cc45.zpplan.", 0) == 0) planObject.emplace(exp.name.substr(12), input.filename);
+            else if (exp.name.rfind("cc45.zpplan.", 0) == 0 &&
+                     std::none_of(planObject.begin(), planObject.end(),
+                                  [&](const auto& p) { return p.first == exp.name.substr(12); }))
+                planObject.push_back({exp.name.substr(12), input.filename});
         }
     if (planObject.size() > 1 && warnStream_) {
         *warnStream_ << "ln45: warning: objects compiled with different base-page plans (cc45 -fzp-plan):";

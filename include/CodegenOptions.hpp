@@ -37,6 +37,20 @@ struct CodegenOptions {
     uint32_t zpPlanHash = 0;
 
     bool opmark = false;            // CC45_OPMARK: "; @op" before each IR instruction's code
+    bool clobberTrace = false;      // CC45_CLOBBER_TRACE: the clobber rounds' findings on stderr (#607)
+
+    // the code generator's optimizations (OptimizationCatalog's names, from
+    // -f / -fno- and the -O level; a function's #pragma cc45 optimize(...)
+    // in its IR wins)
+    bool zpArgs = true;             // ZpArgs: parameter copy lists (#359)
+    enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS };
+    Rotation loopRotation = ROTATE_OFF;   // LoopRotation (#138): if smaller is the level's, -frotate-loops always
+    bool sacSlotSharing = false;    // SacSlotSharing (#324)
+    bool floatCopyCall = false;     // FloatCopyCall (#485)
+    bool floatCopyCallAlways = false;   // -ffloat-copy-call=always
+    // cl45 (no output; the frames read) and -Ralloc (the report in the assembly)
+    bool lint = false;
+    bool allocReport = false;
 
     // code-generation steps turned off for comparing code with and without
     // one (the CC45_NO_* switches of cc45.md; not options)

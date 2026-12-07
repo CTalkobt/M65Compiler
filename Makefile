@@ -195,9 +195,16 @@ $(LIB_DIR)/lib45-ir.a: $(addprefix $(OBJ_DIR)/, \
 	@rm -f $@
 	$(AR) rcs $@ $^
 
-# lib45-opt: Optimization passes + code generation
+# libcc45cg: the back end as a library (#1026: include/cc45cg.hpp; the IR to
+# ca45 assembly, for cc45 and for ln45's link-time code generation)
+$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o IRCodeGen.o KnownBits.o SacSlotShare.o)
+	@mkdir -p $(LIB_DIR)
+	@rm -f $@
+	$(AR) rcs $@ $^
+
+# lib45-opt: Optimization passes
 $(LIB_DIR)/lib45-opt.a: $(addprefix $(OBJ_DIR)/, \
-    IRCodeGen.o KnownBits.o SacSlotShare.o ConstantFolder.o LoopInterchange.o FunctionAnalyzer.o \
+    ConstantFolder.o LoopInterchange.o FunctionAnalyzer.o \
     OptimizationCatalog.o AddressTemplateDetector.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
@@ -397,13 +404,13 @@ PIPELINE_OBJECTS = $(addprefix $(OBJ_DIR)/, \
 # cc45 pipeline invokes ca45 externally, so ca45 must be built first
 $(CC_TARGET): $(CA_TARGET)
 $(CC_TARGET): $(OBJ_DIR)/cc45_main.o $(PIPELINE_OBJECTS) | $(LIB_DIR)
-$(CC_TARGET): $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-codegen.a \
+$(CC_TARGET): $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-codegen.a \
               $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-c-compile.a $(LIB_DIR)/lib45-common.a
 	@mkdir -p $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/cc45_main.o $(PIPELINE_OBJECTS) \
-	  $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-ir.a \
+	  $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-ir.a \
 	  $(LIB_DIR)/lib45-c-compile.a $(LIB_DIR)/lib45-common.a \
-	  $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a
+	  $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a
 
 # Preprocessor (cp45) - symlink to cc45
 $(CP_TARGET): $(CC_TARGET)
@@ -533,12 +540,12 @@ $(ASMCVT45_TARGET): $(LIB_DIR)/lib45-tools.a $(LIB_DIR)/lib45-codegen.a \
 # cc45's IR passes and code generator too
 $(BASIC_TARGET): $(OBJ_DIR)/basic45_main.o $(OBJ_DIR)/CodegenStage.o $(OBJ_DIR)/TuneCompiler.o $(OBJ_DIR)/TunePack.o $(OBJ_DIR)/PackAudio.o $(OBJ_DIR)/Pack45.o | $(LIB_DIR)
 $(BASIC_TARGET): $(LIB_DIR)/lib45-basic.a $(LIB_DIR)/lib45-tools.a $(LIB_DIR)/lib45-common.a \
-                 $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-c-compile.a $(LIB_DIR)/lib45-codegen.a
+                 $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-c-compile.a $(LIB_DIR)/lib45-codegen.a
 	@mkdir -p $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/basic45_main.o $(OBJ_DIR)/CodegenStage.o $(LIB_DIR)/lib45-basic.a \
 	  $(OBJ_DIR)/TuneCompiler.o $(OBJ_DIR)/TunePack.o $(OBJ_DIR)/PackAudio.o $(OBJ_DIR)/Pack45.o \
-	  $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-c-compile.a $(LIB_DIR)/lib45-codegen.a \
-	  $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a \
+	  $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-c-compile.a $(LIB_DIR)/lib45-codegen.a \
+	  $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a \
 	  $(LIB_DIR)/lib45-tools.a $(LIB_DIR)/lib45-common.a
 
 # ============================================================================
@@ -698,7 +705,7 @@ $(LIB_DIR):
 
 # Build all lib45 libraries
 lib45-libraries: $(LIB_DIR)/lib45-common.a $(LIB_DIR)/lib45-c-compile.a \
-                $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-opt.a \
+                $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/libcc45cg.a \
                 $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-phases.a \
                 $(LIB_DIR)/lib45-basic.a $(LIB_DIR)/lib45-tools.a \
                 $(LIB_DIR)/lib45-audio.a
@@ -710,6 +717,7 @@ show-lib-deps:
 	@echo "lib45-c-compile.a     : C compiler frontend → lib45-common"
 	@echo "lib45-ir.a            : Intermediate representation → lib45-common"
 	@echo "lib45-opt.a           : Optimization passes → lib45-ir lib45-common"
+	@echo "libcc45cg.a           : the back end (IR → assembly; cc45, ln45's LTO) → lib45-ir lib45-codegen"
 	@echo "lib45-codegen.a       : Code generation, assembly → lib45-common"
 	@echo "lib45-phases.a        : earlier phases' code no tool links (IPO, banks, LTO, DWARF, ...)"
 	@echo "lib45-basic.a         : BASIC language features → lib45-tools lib45-common"

@@ -6,6 +6,7 @@
 #include "AST.hpp"
 #include "IRBuilder.hpp"
 #include "IRCodeGen.hpp"
+#include "cc45cg.hpp"
 #include "FunctionAnalyzer.hpp"
 #include "IROptimizer.hpp"
 #include "OptimizationCatalog.hpp"
@@ -302,6 +303,7 @@ static CodegenOptions codegenOptionsFromEnvironment() {
     o.zpLocals = !getenv("CC45_NO_ZP_LOCALS");
     if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) o.zpLocalsMax = std::max(0, atoi(m));
     o.opmark = getenv("CC45_OPMARK") != nullptr;
+    o.clobberTrace = getenv("CC45_CLOBBER_TRACE") != nullptr;
     static const std::pair<const char*, CodegenOptions::Step> steps[] = {
         {"CC45_NO_LOCAL_DIRECT", CodegenOptions::LOCAL_DIRECT}, {"CC45_NO_F32EQ", CodegenOptions::F32EQ},
         {"CC45_NO_F32CPZ", CodegenOptions::F32CPZ}, {"CC45_NO_F32LD", CodegenOptions::F32LD},
@@ -354,130 +356,20 @@ void CodegenStage::generateAssembly() {
     opts.functionSections = functionSections_;
     opts.div1Fix = div1Fix_;
     opts.f32PtrCall = objectOnly_ && optOn("FloatCopyCall");
-    auto gen = [&](const ir::Module& mod) {
-        // #607: a function whose code changes a register or flag the
-        // estimate of it did not have (what its .reg_clobbers / .flag_clobbers
-        // declare, and what cc45 keeps in registers across a call of it) is
-        // generated again with what was measured, until nothing is missing
-        std::string out;
-        std::map<std::string, std::pair<uint8_t, uint8_t>> clobberOverrides;
-        for (int round = 0; round < 4; round++) {
-            std::ostringstream ss;
-            IRCodeGen codegen(ss);
-            if (round == 3)   // (it did not settle: everything, for the functions in question)
-                for (auto& o : clobberOverrides) o.second = {0x0F, 0x0F};
-            codegen.setClobberOverrides(clobberOverrides);
-            codegen.setLintMode(lint_ != nullptr);
-            codegen.setAllocReport(allocReport_ && !lint_);
-            codegen.generate(mod, opts);
-            out = ss.str();
-            if (lint_) { frames_ = codegen.frameSizes(); selfRec_ = codegen.selfRecSac(); }
-            auto fixes = codegen.clobberFixes();
-            if (fixes.empty()) break;
-            if (getenv("CC45_CLOBBER_TRACE"))
-                for (const auto& f : fixes)
-                    std::cerr << "clobbers of " << f.first << ": the code changes more than estimated (regs "
-                              << (int)f.second.first << ", flags " << (int)f.second.second << ")\n";
-            for (const auto& f : fixes) {
-                auto& o = clobberOverrides[f.first];
-                o.first |= f.second.first;
-                o.second |= f.second.second;
-            }
-        }
-        // SAC locals never live at the same time share their storage (#324)
-        if (staticAlloc_ && optOn("SacSlotSharing")) out = shareSacSlots(out);
-        // many float copies as calls of __f32cpy (#485)
-        if (objectOnly_ && optOn("FloatCopyCall")) out = IRCodeGen::callF32Copies(out, floatCopyCallAlways_, opts);
-        return out;
-    };
-
-    // Parameter copy lists (#359): a pragma, then -fzp-args / -fno-zp-args,
-    // then the level (off from -O3 / -Ospeed: the copies inline, faster)
-    for (auto& fn : irModule_->functions) {
-        auto it = fn.optOverrides.find("ZpArgs");
-        fn.argLists = it != fn.optOverrides.end() ? it->second : optOn("ZpArgs");
+    opts.zpArgs = optOn("ZpArgs");
+    {
+        auto g = optOverrides_.find("LoopRotation");   // (-frotate-loops / -fno-rotate-loops, then the level)
+        opts.loopRotation = g != optOverrides_.end() ? (g->second ? CodegenOptions::ROTATE_ALWAYS : CodegenOptions::ROTATE_OFF)
+                          : optOn("LoopRotation") ? CodegenOptions::ROTATE_IF_SMALLER : CodegenOptions::ROTATE_OFF;
     }
-
-    // Loop rotation (#138): forced for the functions -frotate-loops / a
-    // pragma names; otherwise (on from -O1, not -Os) kept for a function only
-    // when its code is no larger, both ways assembled by ca45 (and the file's
-    // code no larger as a whole)
-    std::set<std::string> forced, trial;
-    for (const auto& fn : irModule_->functions) {
-        if (fn.noOptimize) continue;    // (#pragma cc45 optimize(off))
-        // (a pragma, then -f / -fno-, decide outright; otherwise the level)
-        auto it = fn.optOverrides.find("LoopRotation");
-        auto g = optOverrides_.find("LoopRotation");
-        if (it != fn.optOverrides.end()) {
-            if (it->second) forced.insert(fn.name);
-        } else if (g != optOverrides_.end()) {
-            if (g->second) forced.insert(fn.name);
-        } else if (optOn("LoopRotation")) {
-            trial.insert(fn.name);
-        }
-    }
-    ir::optTrace = traceIROpt_ ? &std::cerr : nullptr;
-    if (!forced.empty())
-        ir::optimizeLoopRotation(*irModule_, [&](const ir::Function& f) { return forced.count(f.name) > 0; });
-    ir::optTrace = nullptr;
-    std::string base = gen(*irModule_);
-    irOutput_ = base;
-    if (!trial.empty() && sizeTrial_ && !lint_) {
-        ir::Module rot = *irModule_;
-        auto rotated = ir::optimizeLoopRotation(rot, [&](const ir::Function& f) { return trial.count(f.name) > 0; });
-        // each function's code bytes: from its start (its name, or its SAC
-        // entry) to the next function's, the last to the end of the code
-        auto sizesOf = [&](const TrialResult& r) {
-            std::map<std::string, uint32_t> start, size;
-            std::set<uint32_t> starts;
-            for (const auto& fn : irModule_->functions) {
-                uint32_t at = UINT32_MAX;
-                for (const std::string& n : {fn.name, fn.name + "__sac"}) {
-                    auto it = r.starts.find(n);
-                    if (it != r.starts.end()) at = std::min(at, it->second);
-                }
-                if (at != UINT32_MAX) { start[fn.name] = at; starts.insert(at); }
-            }
-            for (const auto& [n, at] : start) {
-                auto next = starts.upper_bound(at);
-                size[n] = (next == starts.end() ? r.textSize : *next) - at;
-            }
-            return size;
-        };
-        std::vector<TrialResult> res;
-        std::string text1 = rotated.empty() ? std::string() : gen(rot);
-        if (!rotated.empty() && sizeTrial_({base, text1}, res) && res.size() == 2) {
-            auto s0 = sizesOf(res[0]), s1 = sizesOf(res[1]);
-            std::set<std::string> keep;
-            for (const auto& f : rotated) {
-                bool k = s0.count(f) && s1.count(f) && s1[f] <= s0[f];
-                if (k) keep.insert(f);
-                if (traceIROpt_)
-                    std::cerr << "[rotate] " << f << ": " << (k ? "kept" : "undone") << " ("
-                              << s0[f] << " -> " << s1[f] << " bytes)" << std::endl;
-            }
-            std::string cand;
-            uint32_t candSize = 0;
-            if (keep.size() == rotated.size()) {
-                cand = text1;
-                candSize = res[1].textSize;
-            } else if (!keep.empty()) {
-                ir::Module mix = *irModule_;
-                for (auto& fn : mix.functions)
-                    if (keep.count(fn.name))
-                        for (const auto& rf : rot.functions)
-                            if (rf.name == fn.name) { fn = rf; break; }
-                cand = gen(mix);
-                std::vector<TrialResult> rc;
-                if (sizeTrial_({cand}, rc) && rc.size() == 1) candSize = rc[0].textSize;
-                else cand.clear();
-            }
-            // (and the file's code no larger as a whole)
-            if (!cand.empty() && candSize <= res[0].textSize) irOutput_ = cand;
-            else if (!cand.empty() && traceIROpt_)
-                std::cerr << "[rotate] the file: undone (" << res[0].textSize << " -> " << candSize << " bytes)" << std::endl;
-        }
-    }
+    opts.sacSlotSharing = optOn("SacSlotSharing");
+    opts.floatCopyCall = optOn("FloatCopyCall");
+    opts.floatCopyCallAlways = floatCopyCallAlways_;
+    opts.lint = lint_ != nullptr;
+    opts.allocReport = allocReport_;
+    cc45cg::Result r;
+    irOutput_ = cc45cg::generate(*irModule_, opts, nullptr, sizeTrial_, traceIROpt_ ? &std::cerr : nullptr, &r);
+    if (lint_) { frames_ = r.frames; selfRec_ = r.selfRec; }
 
     if (allocReport_) irOutput_ = finishAllocReport(irOutput_, std::cerr);
 

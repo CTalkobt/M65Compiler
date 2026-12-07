@@ -11,6 +11,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   silently until now. cc45 records the plan an object was compiled with and the functions it planned; ln45 warns,
   naming the planned functions it had to wrap, and when objects were compiled with different plans.
 - The design of link-time code generation, which replaces the plan: `doc/architecture/link-time-codegen.md`.
+- Its first stage: the code generator takes all its settings in one struct (`include/CodegenOptions.hpp`), reads no
+  environment, and is a library, `libcc45cg.a` (`include/cc45cg.hpp`: `cc45cg::generate`), which cc45 and basic45 link
+  and ln45 will. The code is the same, byte for byte.
 
 ### ca45: the optimizer's time (#946)
 
