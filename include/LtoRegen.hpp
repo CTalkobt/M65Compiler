@@ -1,8 +1,13 @@
 #pragma once
-// ln45's link-time code generation (#1051, doc/architecture/link-time-codegen.md):
-// an object with an IR record (cc45 -flto, OPT_IR) of this toolchain build has
-// its code generated again from the IR and assembled as ca45 -c assembles it.
+// ln45's link-time code generation (#1051, #1052; doc/architecture/link-time-codegen.md):
+// an object with an IR record (cc45's, OPT_IR) of this toolchain build has
+// its code generated again from the IR, with what ln45 knows of the whole
+// program (ProgramFacts), and assembled as ca45 -c assembles it.
+#include "Ca45Object.hpp"
+#include "IRSerializer.hpp"
+#include "ProgramFacts.hpp"
 #include <cstdint>
+#include <memory>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -16,8 +21,20 @@ struct Stats {
 
 enum class Outcome { NO_RECORD, REGENERATED, OTHER_BUILD, FAILED };
 
-// data: an object's bytes. REGENERATED: data is now the object of the code
-// generated again; NO_RECORD / OTHER_BUILD: data unchanged; FAILED: why, in diag
-Outcome regenerate(const std::string& name, std::vector<uint8_t>& data, std::ostream& diag);
+// An object's record, read once, its code generated from it as often as the
+// link needs (the base-page rounds)
+struct Unit {
+    std::string name;                   // the object (a library member: lib(member))
+    irser::Record record;
+    ca45obj::Settings settings;         // ca45's, as cc45 ran it for the object
+};
+
+// data: an object's bytes. REGENERATED: unit holds its record (generate makes
+// the code); NO_RECORD / OTHER_BUILD: nothing to generate; FAILED: why, in diag
+Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& unit, std::ostream& diag);
+
+// The object of the code generated from the unit's IR with the facts
+// (nullptr: as cc45 made it). false: why, in diag
+bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag);
 
 }  // namespace lto

@@ -13,6 +13,8 @@
 # Usage: run_gte_all.sh [-j N] [-l names.txt]   (default: all tests, one job per CPU)
 
 CC="./bin/cc45 -O2"
+# LTO=0: compiled with -fno-lto (by default ln45 generates the code again for the program, #1052)
+[ "${LTO:-1}" = 0 ] && CC="$CC -fno-lto"
 LD="./bin/ln45"
 CRT0="lib/build/crt0.o45"
 LIB="lib/build/c45.lib"

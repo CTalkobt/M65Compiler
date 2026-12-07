@@ -47,6 +47,7 @@ int LinkingStage::invokeLinker() {
     else cmd += " -prg -t 0x" + prgBase_;
     if (gcInputs_) cmd += " --gc-inputs";
     if (debugFile_) cmd += " -g";
+    if (noLto_) cmd += " --no-lto";
     for (const auto& a : linkerArgs_) {
         // (through the shell: each one quoted as it is)
         std::string q = "'";

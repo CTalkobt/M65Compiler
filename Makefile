@@ -197,7 +197,7 @@ $(LIB_DIR)/lib45-ir.a: $(addprefix $(OBJ_DIR)/, \
 
 # libcc45cg: the back end as a library (#1026: include/cc45cg.hpp; the IR to
 # ca45 assembly, for cc45 and for ln45's link-time code generation)
-$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o IRCodeGen.o KnownBits.o SacSlotShare.o IRSerializer.o BuildId.o)
+$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o cc45cgReport.o IRCodeGen.o KnownBits.o SacSlotShare.o IRSerializer.o BuildId.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
 	$(AR) rcs $@ $^
@@ -446,9 +446,9 @@ $(AF_TARGET): $(CA_TARGET)
 
 # Symbol Inspector (nm45) - uses common
 $(NM_TARGET): $(OBJ_DIR)/nm45_main.o | $(LIB_DIR)
-$(NM_TARGET): $(LIB_DIR)/lib45-common.a
+$(NM_TARGET): $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-common.a
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/nm45_main.o $(LIB_DIR)/lib45-common.a
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/nm45_main.o $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-common.a
 
 # deploy45: a program or disk image to a MEGA65 or an Ultimate 64 (#145)
 $(DEPLOY_TARGET): $(OBJ_DIR)/deploy45_main.o $(OBJ_DIR)/Logger.o
@@ -511,9 +511,9 @@ $(AR_TARGET): $(LIB_DIR)/lib45-common.a
 
 # Object Disassembler (objdump45) - uses codegen, basic, common
 $(OD_TARGET): $(OBJ_DIR)/objdump45_main.o $(OBJ_DIR)/objdump45_html.o $(OBJ_DIR)/objdump45_tree.o $(OBJ_DIR)/objdump45_analysis.o | $(LIB_DIR)
-$(OD_TARGET): $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-basic.a $(LIB_DIR)/lib45-common.a
+$(OD_TARGET): $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-basic.a $(LIB_DIR)/lib45-common.a
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/objdump45_main.o $(OBJ_DIR)/objdump45_html.o $(OBJ_DIR)/objdump45_tree.o $(OBJ_DIR)/objdump45_analysis.o $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-basic.a $(LIB_DIR)/lib45-common.a
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/objdump45_main.o $(OBJ_DIR)/objdump45_html.o $(OBJ_DIR)/objdump45_tree.o $(OBJ_DIR)/objdump45_analysis.o $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-codegen.a $(LIB_DIR)/lib45-basic.a $(LIB_DIR)/lib45-common.a
 
 # Disk Utility (disk45) - uses tools + common; its catalog (SQLite) only when
 # SQLite is there (HAVE_SQLITE)

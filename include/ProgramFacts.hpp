@@ -2,7 +2,25 @@
 // What ln45 knows of the whole program when it generates an object's code
 // from its IR (link-time code generation, #1026; doc/architecture/
 // link-time-codegen.md B.6). Plain data, so any tool can include it to show
-// it; computing and printing it are the back end's (cc45cg::). Empty until
-// stage B3 (the base-page blocks chosen for the link).
+// it; computing and printing it are the back end's (cc45cg::).
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+
 struct ProgramFacts {
+    // B3 (#1052): each function's base-page block, chosen for exactly this
+    // link (ln45's greedy pass over the candidates, the area the only
+    // limit): its variables' storage symbols (<f>__local_N, <f>__param_x).
+    // A function listed takes exactly these (none: no block); one not listed
+    // keeps cc45's own rule
+    std::map<std::string, std::set<std::string>> zpBlocks;
+
+    // for the report only (ln45 --lto-report; the code does not read them):
+    // each candidate's estimated saving in bytes of code (chosen or not),
+    // the area the choice had ($80-$F1 less the register pool and the __zp
+    // variables) and, after the link, where each block went and its size
+    std::map<std::string, uint32_t> zpValue;
+    uint32_t zpAreaStart = 0, zpAreaBytes = 0;
+    std::map<std::string, std::pair<uint32_t, uint32_t>> zpPlaced;   // function -> address, bytes
 };

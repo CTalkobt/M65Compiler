@@ -17,7 +17,7 @@ The disassembly shows the 45GS02's 32-bit instructions as such: `NEG NEG` ($42 $
 objdump45 [options] <file> [...]
 ```
 
-At least one display option (`-f`, `-h`, `-t`, `-r`, `-s`, `-d`, `-g`, `-a`, `-bas`, `--html`, `--tree` or `--json`) is required, or `-D` with two files (`objdump45 -D a.prg b.prg`). `--source`, `--cycles`, `--vice` and `--compare` are display options too (the first three imply `-d`).
+At least one display option (`-f`, `-h`, `-t`, `-r`, `-s`, `-d`, `-g`, `-a`, `-bas`, `--ir`, `--html`, `--tree` or `--json`) is required, or `-D` with two files (`objdump45 -D a.prg b.prg`). `--source`, `--cycles`, `--vice` and `--compare` are display options too (the first three imply `-d`).
 
 ## Options
 
@@ -40,6 +40,7 @@ At least one display option (`-f`, `-h`, `-t`, `-r`, `-s`, `-d`, `-g`, `-a`, `-b
 | `--html FILE` | (`--html=FILE` too) One self-contained page (no other files) that shows everything there is in the files, to browse in any browser (`-` writes it to the standard output); see [HTML view](#html-view) |
 | `--tree` | The same as a tree in the terminal: arrow keys to move, open and close; not on a terminal, the whole tree as indented text; see [Tree view](#tree-view) |
 | `--json` | The files as one JSON document (what `--html` and `--tree` show); see [JSON model](#json-model) |
+| `--ir` | An object's IR record (link-time code generation): its header and its IR, as [`nm45 --ir`](nm45.md) prints it |
 | `--compare A B` | What changed from A to B: sizes, symbols, function attributes, relocations, each function's instructions; as text, or in `--html` / `--tree` / `--json`; see [Comparing two files](#comparing-two-files) |
 | `--cpu=CPU` | The CPU to decode for (`--cpu CPU` too): `45gs02` (the default; `4510`), `65ce02`, `6502` or `6510` (see [CPU modes](#cpu-modes)). Without it a `.prg` loading at `$0801` (a C64 program) is decoded as `6510`, with a note |
 | `-bas` | List the BASIC program of a `.prg` (line numbers, detokenised text) |

@@ -3681,7 +3681,7 @@ void IRCodeGen::emitGlobals(const ir::Module& mod, bool relocMode) {
     if (relocMode) {
         // compiled with ln45's base-page plan (-fzp-plan): which one, so ln45
         // sees objects compiled with different plans (#1026)
-        if (!zpPlan().empty()) {
+        if (!zpPlan().empty() && opts_.zpPlanHash) {
             char hx[9];
             snprintf(hx, sizeof hx, "%08x", opts_.zpPlanHash);
             emit(std::string(".weak cc45.zpplan.") + hx);
@@ -4989,9 +4989,12 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 if (it != plan.end()) {
                     planned = &it->second;
                     // (for ln45: its block is the plan's, which may not fit
-                    // another link than the plan's, #1026)
-                    emit((fn.isWeak ? ".weak cc45.zpplanned." : ".global cc45.zpplanned.") + fn.name);
-                    emit("cc45.zpplanned." + fn.name + " = 1");
+                    // another link than the plan's, #1026; not under ln45's
+                    // own choice, B3: zpPlanHash 0)
+                    if (opts_.zpPlanHash) {
+                        emit((fn.isWeak ? ".weak cc45.zpplanned." : ".global cc45.zpplanned.") + fn.name);
+                        emit("cc45.zpplanned." + fn.name + " = 1");
+                    }
                 }
             }
             // (its storage symbol: sacSymbol's, but currentFn_ is not set yet)

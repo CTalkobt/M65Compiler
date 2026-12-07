@@ -464,6 +464,7 @@ CompilationResult CompilationPipeline::compile() {
         linkStage.setGcInputs(config_.functionSections);
         linkStage.setDebugFile(config_.debugFile);
         linkStage.setLinkerArgs(config_.linkerArgs);
+        linkStage.setNoLto(config_.noLtoLink);
         auto linkResult = runStage(linkStage);
         remove(objectFile.c_str());
 

@@ -34,7 +34,8 @@ STDLIB_ZP_OBJECTS = $(patsubst stdlib/%.c,$(BUILD)/zp_%.o45,$(STDLIB_C_SOURCES))
 # Library C sources are written as standard C (signed int/long) with unsigned
 # char for PETSCII; cc45's own default makes int/long unsigned too.
 # (base-page blocks of 8 bytes: deep stdio call chains overflow $80-$E9 with more)
-LIB_CFLAGS = -O2 -fimplicit-function-declaration -fsigned-default -funsigned-char -ffunction-sections -fzp-locals-max=8
+# (-fno-lto: the library stays machine code, its blocks fixed sizes in the link's choice; #1052)
+LIB_CFLAGS = -O2 -fimplicit-function-declaration -fsigned-default -funsigned-char -ffunction-sections -fzp-locals-max=8 -fno-lto
 
 # Rebuild objects when the tools change what they do, or a file they read
 # changes. The tools: a hash of each binary ($(BUILD)/<tool>.sum, rewritten
@@ -84,7 +85,7 @@ $(BUILD)/c45_zp.lib: $(BUILD)/c45.lib
 
 # tune45 play --emulator / --send: the player program (linked with the tunes)
 $(BUILD)/tuneplay.o45: tools/tuneplay.c $(C_TOOL_DEPS) | $(BUILD)
-	$(CC45) -c -MD -O2 $< -o $@
+	$(CC45) -c -MD -O2 -fno-lto $< -o $@
 
 $(BUILD):
 	mkdir -p $(BUILD)

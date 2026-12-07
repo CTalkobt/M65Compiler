@@ -332,7 +332,7 @@ static CodegenOptions codegenOptionsFromEnvironment() {
                 auto& vars = o.zpPlan[fnName];
                 while (ls >> sym) vars.insert(sym);
             }
-            o.zpPlanHash = h;
+            o.zpPlanHash = h ? h : 1;   // (0: the link's own choice, ProgramFacts)
         }
     }
     return o;
@@ -370,8 +370,14 @@ void CodegenStage::generateAssembly() {
     opts.floatCopyCallAlways = floatCopyCallAlways_;
     opts.lint = lint_ != nullptr;
     opts.allocReport = allocReport_;
-    if (lto_ && objectOnly_ && !lint_)
-        irRecord_ = irser::write(*irModule_, opts, toolchainBuildId(), ltoAsmArgs_);
+    if (lto_ && objectOnly_ && !lint_) {
+        // (the record without what only annotates cc45's assembly: -Rcodegen,
+        // -Ralloc, CC45_OPMARK, the clobber trace; the code is the same, and
+        // the object as without them)
+        CodegenOptions rec = opts;
+        rec.emitReasons = rec.allocReport = rec.opmark = rec.clobberTrace = false;
+        irRecord_ = irser::write(*irModule_, rec, toolchainBuildId(), ltoAsmArgs_);
+    }
     cc45cg::Result r;
     irOutput_ = cc45cg::generate(*irModule_, opts, nullptr, sizeTrial_, traceIROpt_ ? &std::cerr : nullptr, &r);
     if (lint_) { frames_ = r.frames; selfRec_ = r.selfRec; }

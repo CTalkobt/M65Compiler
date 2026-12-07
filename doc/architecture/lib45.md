@@ -93,7 +93,7 @@ option_data   (option_length - 2 bytes)   ; at most 253 bytes
 | `$16`  | `OPT_WEAKUSE`      | when the code uses a weak absolute symbol it defines | ln45 | Weak absolute symbols used at their value (1.11) |
 | `$17`  | `OPT_DEBUG_TYPES`  | with `.dbg_type` (cc45: always) | ln45 `-g`, objdump45 `-g` | Struct / union layouts (1.12) |
 | `$18`  | `OPT_DEBUG_VARS`   | with `.dbg_var` or line info (cc45: always) | ln45 `-g`, objdump45 `-g` | Variables: kind, scope, C name, type, location (1.12) |
-| `$19`  | `OPT_IR`           | with `cc45 -flto` | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
+| `$19`  | `OPT_IR`           | cc45 from `-O1` (not `-fno-lto`) | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
 | `$50`  | (retired)          | never | skipped | Once the cross-module optimisation hints (1.9) |
 
 Unknown options are skipped.
@@ -244,8 +244,9 @@ debug file's functions
 
 ### 1.13 The IR Record (`OPT_IR`)
 
-`cc45 -flto` keeps the module's IR in the object, for ln45 to generate its code
-again at link time ([link-time code generation](link-time-codegen.md), #1051).
+cc45 keeps the module's IR in the object (from `-O1`; not with `-fno-lto`), for
+ln45 to generate its code again at link time ([link-time code generation](link-time-codegen.md),
+#1051, #1052). `nm45 --ir` / `objdump45 --ir` print it.
 The object's machine code is there as without it, so every tool reads the object
 as before; only ln45 uses the record.
 

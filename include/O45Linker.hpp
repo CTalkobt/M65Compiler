@@ -390,6 +390,27 @@ public:
     }
     // write the program-wide choice of base-page block variables (#304)
     void setZpPlanOut(const std::string& path) { zpPlanOut_ = path; }
+    // link-time code generation (#1051, #1052): the inputs whose code ln45
+    // generates again from their IR (the map marks them "(lto)"; their
+    // blocks are the link's choice)
+    void setLtoInputs(const std::set<std::string>& inputs) { ltoInputs_ = inputs; }
+    // the choice (B3): the greedy pass run in memory, its candidates only the
+    // LTO inputs' (every other block keeps its size); after link(), zpPlan().
+    // areaFloor: the area starts at least there (the register pool of the
+    // code generated with the choice, a round)
+    void setZpChoice(uint32_t areaFloor) { zpChoiceOn_ = true; zarLoFloor_ = areaFloor; }
+    const std::map<std::string, std::set<std::string>>& zpPlan() const { return zpPlan_; }
+    // (for the report: each candidate's value, the area the choice had)
+    const std::map<std::string, uint32_t>& zpPlanValues() const { return zpPlanValue_; }
+    uint32_t zpPlanArea() const { return zpPlanArea_; }
+    // after link(): each function's base-page block, address and bytes
+    std::map<std::string, std::pair<uint32_t, uint32_t>> zpBlocksPlaced() const {
+        std::map<std::string, std::pair<uint32_t, uint32_t>> r;
+        for (const auto& [f, at] : zarOffset_) r[f] = {at, zarSize_.count(f) ? zarSize_.at(f) : 0};
+        return r;
+    }
+    // the area's start (after link(): the end of the register pool the objects use)
+    uint32_t zpAreaStart() const { return zarLo_; }
     // overlay call stubs of 21 bytes, a few cycles faster than the 6-byte ones (#332)
     void setOverlayFastStubs(bool on) { ovlFastStubs_ = on; }
     // --far-object=NAME: an object's code into the automatic mapped overlays,
@@ -804,6 +825,12 @@ private:
         const std::map<std::string, uint32_t>& sizes, std::map<std::string, std::set<std::string>>& reach);
     void buildZpPlan(std::map<std::string, std::set<std::string>>& reach, uint32_t area);
     std::string zpPlanOut_;
+    bool zpChoiceOn_ = false;
+    std::set<std::string> ltoInputs_;
+    uint32_t zarLoFloor_ = 0x30;
+    std::map<std::string, std::set<std::string>> zpPlan_;   // (buildZpPlan's choice)
+    std::map<std::string, uint32_t> zpPlanValue_;
+    uint32_t zpPlanArea_ = 0;
     bool ovlFastStubs_ = false;
     std::vector<std::string> farObjectNames_;   // --far-object
     std::vector<bool> farObject_;               // per object: its code is far (--far-object)

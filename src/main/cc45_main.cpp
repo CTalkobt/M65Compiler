@@ -441,6 +441,8 @@ int main(int argc, char** argv) {
     // cl45: cc45 as the C linter (a symlink, chosen by program name; #199,
     // doc/architecture/lint.md)
     const bool lintMode = programName == "cl45";
+    int ltoFlag = -1;              // -flto 1, -fno-lto 0, neither -1 (on from -O1, #1052)
+    std::string zpBlockOption;     // -fzp-locals-max / -fno-zp-locals given (no effect with LTO)
     Logger::setTool(programName == "cp45" ? "cp45" : lintMode ? "cl45" : "cc45");
     lint::Engine lintEngine;
     clint::Context lintCtx;
@@ -571,8 +573,9 @@ int main(int argc, char** argv) {
                 std::cout << "                 that make calls (for call chains that do not fit there)" << std::endl;
                 std::cout << "  -fzp-locals-max=N  Bytes of such a block (default 16; 0 = none)" << std::endl;
                 std::cout << "  -fzp-plan=FILE     The blocks' variables as ln45 --zp-plan-out chose them program-wide" << std::endl;
-                std::cout << "  -flto          With -c: the object keeps its IR; ln45 generates its code again at" << std::endl;
-                std::cout << "                 link time (link-time code generation; off by default)" << std::endl;
+                std::cout << "  -fno-lto       No link-time code generation: the object is only its machine code (by" << std::endl;
+                std::cout << "                 default from -O1 it keeps its IR too, and ln45 generates its code" << std::endl;
+                std::cout << "                 again for the program it links: the base-page blocks chosen for it)" << std::endl;
                 std::cout << "  -fmul-call     Multiplies as calls of the library's __mul16/__mul32 (smaller," << std::endl;
                 std::cout << "                 slower; -Os = -O2 -fmul-call)" << std::endl;
                 std::cout << "  -ffloat-copy-call=auto|always|never  float copies as calls: when the file's copies pay for the" << std::endl;
@@ -707,6 +710,7 @@ int main(int argc, char** argv) {
         } else if (arg == "-fno-zp-locals") {
             // no base-page blocks ($80-$F1) for pointer variables of functions that make calls
             setenv("CC45_NO_ZP_LOCALS", "1", 1);
+            zpBlockOption = arg;
         } else if (arg == "-fzp-locals") {
             unsetenv("CC45_NO_ZP_LOCALS");
         } else if (arg.rfind("-fzp-plan=", 0) == 0) {
@@ -715,6 +719,7 @@ int main(int argc, char** argv) {
         } else if (arg.rfind("-fzp-locals-max=", 0) == 0) {
             // bytes of a function's base-page block (default 16)
             setenv("CC45_ZP_LOCALS_MAX", arg.substr(16).c_str(), 1);
+            zpBlockOption = "-fzp-locals-max";
         } else if (arg == "--prg-base" && i + 1 < allArgs.size()) {
             // hex: 3000, 0x3000 or $3000 (an uncaught std::stoul exception
             // ended cc45 on $3000, #722)
@@ -825,8 +830,9 @@ int main(int argc, char** argv) {
             }
             symbols[name] = eq == std::string::npos ? "1" : def.substr(eq + 1);
         } else if (arg == "-flto" || arg == "-fno-lto") {
-            // the IR in the object, for ln45's link-time code generation (#1026)
-            config.lto = arg == "-flto";
+            // the IR in the object, for ln45's link-time code generation
+            // (#1026; on by default from -O1, #1052)
+            ltoFlag = arg == "-flto" ? 1 : 0;
         } else if (arg.size() > 2 && arg.compare(0, 2, "-f") == 0) {
             // -f<optimization> / -fno-<optimization> (OptimizationCatalog)
             bool enable = arg.compare(0, 5, "-fno-") != 0;
@@ -935,6 +941,21 @@ int main(int argc, char** argv) {
     config.includePaths = userIncludes;
     config.includePaths.insert(config.includePaths.end(), includePaths.begin(), includePaths.end());
     config.symbols = symbols;
+
+    // Link-time code generation (#1052): on from -O1 (the object keeps its
+    // IR, ln45 generates its code again for the program); -O0 is the code as
+    // written, -fno-lto none (and the one-step build links with ln45 --no-lto)
+    {
+        bool forObject = !config.assemblyOnly && !config.preprocessOnly && !lintMode;
+        if (ltoFlag == 1 && config.optimizationLevel == 0 && forObject)
+            std::cerr << programName << ": warning: -flto has no effect at -O0 (the object is the code as written)"
+                      << std::endl;
+        config.lto = ltoFlag != 0 && config.optimizationLevel >= 1 && !lintMode;
+        config.noLtoLink = ltoFlag == 0;
+        if (config.lto && forObject && !zpBlockOption.empty())
+            std::cerr << programName << ": warning: " << zpBlockOption
+                      << " has no effect with LTO (the link chooses the blocks); -fno-lto to keep it" << std::endl;
+    }
 
     // Use CompilationPipeline to compile
     Logger::setLevel(config.verboseLevel);
