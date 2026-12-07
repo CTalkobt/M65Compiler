@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "LinkTimeOptimizationValidator.hpp"
+#include "OptimizationHintCollector.hpp"
 #include <string>
 #include <vector>
 #include <map>

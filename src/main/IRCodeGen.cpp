@@ -3560,19 +3560,11 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     placeNoescape(mod);
     emitGlobals(mod, relocMode);
 
-    // Emit functions (skip dead code and inline-only functions from Phase 91.3 IPOAnalyzer)
+    // Emit functions
     // (a nested function reads its parent's variables)
     bool nestedInModule = std::any_of(mod.functions.begin(), mod.functions.end(),
         [](const ir::Function& f) { return f.isNested || f.staticLinkVreg != -1; });
     for (const auto& fn : mod.functions) {
-        // Phase 91.3: Skip functions marked as dead code by IPOAnalyzer
-        if (deadCodeFunctions_.count(fn.name)) {
-            continue;  // Skip emitting dead code function
-        }
-        // Phase 91.3.3: Skip standalone definitions for inline-only functions
-        if (inlineOnlyFunctions_.count(fn.name)) {
-            continue;  // Skip emitting inline-only function (only available inlined)
-        }
         // a __far function: in the "far" text segment, which ln45 keeps in
         // far memory and maps into the window when called
         if (fn.isFar && relocMode_) {
@@ -3657,7 +3649,6 @@ void IRCodeGen::placeNoescape(const ir::Module& mod) {
     if (want.empty() && kept.empty()) return;
     std::map<std::string, std::set<std::string>> places;   // object -> "code"/"far"
     for (const auto& fn : mod.functions) {
-        if (deadCodeFunctions_.count(fn.name) || inlineOnlyFunctions_.count(fn.name)) continue;
         std::string where = fn.isFar ? "far" : !mod.overlay.empty() ? "code" : "data";
         // (a global at an offset, g+2 from foldGlobalOffsetAccess: g's)
         auto see = [&](const ir::Operand& o) {
@@ -3694,7 +3685,6 @@ void IRCodeGen::placeNoescape(const ir::Module& mod) {
     // table, a local it was stored in). ln45 warns when the callee can reach
     // another overlay, which would replace the data while it runs.
     for (const auto& fn : mod.functions) {
-        if (deadCodeFunctions_.count(fn.name) || inlineOnlyFunctions_.count(fn.name)) continue;
         std::set<uint32_t> from;
         auto isKept = [&](const ir::Operand& o) {
             return (o.kind == ir::OperandKind::GLOBAL && kept.count(o.name.substr(0, o.name.find('+')))) ||
@@ -3809,14 +3799,6 @@ void IRCodeGen::emitGlobals(const ir::Module& mod, bool relocMode) {
             emit(m + " = " + std::to_string(std::max(line, 1)));
         }
         for (const auto& fn : mod.functions) {
-            // Phase 91.3: Skip global declarations for dead code functions
-            if (deadCodeFunctions_.count(fn.name)) {
-                continue;  // Don't emit .global/.weak for dead code
-            }
-            // Phase 91.3.3: Skip global declarations for inline-only functions
-            if (inlineOnlyFunctions_.count(fn.name)) {
-                continue;  // Don't emit .global/.weak for inline-only functions
-            }
             if (!fn.isStatic) {
                 if (fn.isWeak) emit(".weak " + fn.name);
                 else emit(".global " + fn.name);
@@ -12387,16 +12369,6 @@ void IRCodeGen::detectZeroAllocLeaves(const ir::Function& fn) {
     
     // All checks passed - this is a zero-alloc leaf
     zeroAllocLeaves_.insert(fn.name);
-}
-
-// Phase 53: Generate specialization name from pattern
-// E.g., _calculate + {10, 2} → _calculate_10_2
-std::string IRCodeGen::generateSpecializationName(const std::string& funcName, const SpecializationPattern& pattern) const {
-    std::string name = funcName;
-    for (size_t i = 0; i < pattern.size(); i++) {
-        name += "_" + std::to_string(pattern[i]);
-    }
-    return name;
 }
 
 // Phase 51: Zero-alloc leaf detection

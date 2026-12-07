@@ -86,9 +86,9 @@ C source
 
 The live compiler path is **IRBuilder → IRCodeGen** (the older AST-level
 `CodeGenerator` and the code only it used were removed, #92). Code from
-earlier "phases" (cross-module IPO specialization, field caching, bank
-assignment, link-time coordination, compiler hooks, adaptive tuning,
-benchmarking, DWARF output, O45Linker's analysis passes) is in
+earlier "phases" (field caching, compiler hooks, adaptive tuning,
+benchmarking, DWARF output, O45Linker's analysis passes; the cross-module IPO,
+bank assignment and link-time coordination classes were deleted, #59) is in
 `lib45-phases.a`, which `make all` builds but no tool links — see
 `doc/architecture/cross-module-optimization.md`. Code nothing calls belongs
 there (a `*Phases.cpp` file for a live class's dead methods), not in the
