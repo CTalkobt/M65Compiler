@@ -699,6 +699,8 @@ private:
     // cc45.bptop; an object without one uses all of it) to $F1 ($F2-$FC:
     // cc45's 32-bit temp and the library's temps)
     static constexpr uint32_t ZAR_HI = 0xF2;
+    uint32_t zarHi_ = ZAR_HI;   // the area's end: below the lowest .bpreserve range in it (#1075)
+    std::string bpReserveError_;   // (a .bpreserve range over the compiler's own bytes)
     uint32_t zarLo_ = 0x80;
     void computeZarLo();
     // __zp variables (cc45 cc45.zpvar.<sym> = size): placed at the top of

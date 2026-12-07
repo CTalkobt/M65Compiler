@@ -188,7 +188,8 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
   base-page blocks (the most used variables of SAC functions that make calls,
   up to 16 bytes (the library 8), `-fzp-locals-max=N`; ca45 `.zar`, placed by ln45 like the SAC
   overlay; `-fno-zp-locals`; a two-pass build chooses them program-wide:
-  `ln45 --zp-plan-out=FILE`, then `cc45 -fzp-plan=FILE`, #304; `__zp` globals take the top of that area; the
+  `ln45 --zp-plan-out=FILE`, then `cc45 -fzp-plan=FILE`, #304; `__zp` globals take the top of that area; an asm
+  module's fixed base-page variables are kept clear with ca45 `.bpreserve lo, hi`: the area ends below it, #1075; the
   area starts at the end of the pool the program uses: ca45 exports
   `cc45.bptop` per object, `.bptop`/`.bpindex` for hand-written asm),
   `$F2`–`$F5` 32-bit temp, `$F6`–`$FC` library temps, `$FD/$FE` frame pointer.

@@ -1391,6 +1391,23 @@ void AssemblerParser::pass1() {
                 }
                 stmt->size = 0;
             }
+            else if (stmt->dir.name == "bpreserve") {
+                // .bpreserve lo, hi — base-page bytes this object uses at
+                // fixed addresses (equates): ln45 keeps the functions'
+                // blocks, __zp variables and zp segments below them (#1075)
+                try {
+                    int lo = (int)parseNumericLiteral(advance().value), hi = lo;   // (one address: one byte)
+                    if (peek().type == AssemblerTokenType::COMMA) {
+                        advance();
+                        hi = (int)parseNumericLiteral(advance().value);
+                    }
+                    if (lo < 0 || hi > 0xFF || lo > hi) errors.push_back("Error: .bpreserve needs lo <= hi in $00-$FF");
+                    else bpReserve.push_back({lo, hi});
+                } catch (...) {
+                    errors.push_back("Error: .bpreserve needs a base-page address, or a first and a last");
+                }
+                stmt->size = 0;
+            }
             else if (stmt->dir.name == "bpindex") {
                 // .bpindex N — the indexed base-page operands that follow
                 // reach at most N bytes from theirs (0: any byte above it,
@@ -2844,7 +2861,7 @@ int AssemblerParser::calculateInstructionSize(const Instruction& instr, uint32_t
 // with a warning, once per name and line
 void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
     static const std::set<std::string> known = {
-        "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpbyte", "bpindex", "bptop", "bss", "byte", "cleanup", "code", "const",
+        "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpbyte", "bpindex", "bpreserve", "bptop", "bss", "byte", "cleanup", "code", "const",
         "cpu", "data", "div1_fix", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
         "fixed_prefix_size", "flag_clobbers", "float", "frame_size", "zar", "frameptr_zp", "func_flags", "function_sections",
         "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split",

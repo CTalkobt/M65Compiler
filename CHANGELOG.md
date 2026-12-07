@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45 `.bpreserve`: base-page bytes an asm module keeps at fixed addresses (#1075)
+
+- `.bpreserve lo[, hi]` says which base-page bytes an object uses at fixed addresses (its variables as equates). ln45
+  keeps the functions' base-page blocks, the `__zp` variables and the ZP segments below the lowest such range, with or
+  without link-time code generation: with LTO's program-wide choice the blocks could reach `$F1` and overlap them. A
+  range over the compiled code's own bytes (register pool, parameters, scratch, the temps from `$F2`) is a link error.
+  Test `test_lto.sh`.
 ### disk45: FUSE 3 support builds on macOS with macFUSE (#1077, #1074)
 
 - The fix of v1.8.1 (from the maintenance branch `v1.8.x`): `disk45_fuse.cpp` includes `<fuse.h>` (pkg-config's include

@@ -3208,7 +3208,7 @@ bool O45Linker::computeZarOverlay(std::string& errorMsg) {
     // the functions active when it runs, so the area needed is the heaviest
     // call path); largest first among unrelated ones and inside cycles
     std::vector<std::pair<std::string, uint32_t>> blocks = zarOrder(sizes, reach);
-    const uint32_t area = ZAR_HI - zarLo_ - zpVarTotal_;   // (the __zp variables are above)
+    const uint32_t area = zarHi_ - zarLo_ - zpVarTotal_;   // (the __zp variables are above)
     if (!zpPlanOut_.empty() || zpChoiceOn_) buildZpPlan(reach, area);
     // cc45 -fzp-plan's records (#1026): the plan each object was compiled
     // with (cc45.zpplan.<hash>) and the functions whose blocks are the plan's
@@ -3479,13 +3479,38 @@ void O45Linker::computeZarLo() {
             if (exp.name == "cc45.bptop") { top = std::min<uint32_t>(std::max<uint32_t>(exp.offset, 0x30), 0x80); break; }
         zarLo_ = std::max(zarLo_, top);
     }
-    ln45info() << "base-page area: $" << std::hex << zarLo_ << "-$" << (ZAR_HI - 1) << std::dec << "\n";
+    // .bpreserve (#1075): bytes an object keeps at fixed addresses. The area
+    // ends below the lowest range in it (blocks, __zp variables and zp
+    // segments stay under it); a range over the register pool the program
+    // uses, the parameters and scratch below it or the temps from $F2 is an
+    // error (those are the compiled code's own)
+    zarHi_ = ZAR_HI;
+    bpReserveError_.clear();
+    for (const auto& input : objects_)
+        for (const auto& exp : input.obj.exports) {
+            if (exp.name.rfind("cc45.bpreserve.", 0) != 0) continue;
+            uint32_t lo = (uint32_t)std::stoul(exp.name.substr(15), nullptr, 16), end = exp.offset;
+            if (lo < zarLo_ || end > ZAR_HI) {
+                char m[400];
+                snprintf(m, sizeof(m), "%s: .bpreserve $%02X-$%02X is outside the base-page area the program leaves free "
+                         "($%02X-$%02X: below it the register pool, parameters and scratch, from $F2 the temps)",
+                         input.filename.c_str(), lo, end - 1, zarLo_, ZAR_HI - 1);
+                if (bpReserveError_.empty()) bpReserveError_ = m;
+                continue;
+            }
+            zarHi_ = std::min(zarHi_, lo);
+        }
+    ln45info() << "base-page area: $" << std::hex << zarLo_ << "-$" << (zarHi_ - 1) << std::dec << "\n";
 }
 
 // __zp variables (cc45 cc45.zpvar.<sym> = size, one definition each): at
 // the top of the area in name order; the base-page blocks share what is left
 bool O45Linker::placeZpVars(std::string& errorMsg) {
     computeZarLo();
+    if (!bpReserveError_.empty()) {
+        errorMsg = bpReserveError_;
+        return false;
+    }
     zpVarAddr_.clear();
     zpVarSize_.clear();
     zpVarTotal_ = 0;
@@ -3515,26 +3540,26 @@ bool O45Linker::placeZpVars(std::string& errorMsg) {
         if (page) zpSeg = mergedZpLen_;
     }
     if (zpVarTotal_ + zpSeg == 0) return true;
-    if (zpVarTotal_ + zpSeg > ZAR_HI - zarLo_) {
+    if (zpVarTotal_ + zpSeg > zarHi_ - zarLo_) {
         char range[16];
-        snprintf(range, sizeof(range), "$%02X-$%02X", zarLo_, ZAR_HI - 1);
+        snprintf(range, sizeof(range), "$%02X-$%02X", zarLo_, zarHi_ - 1);
         errorMsg = std::string(zpSeg ? "__zp variables and zp segments" : "__zp variables") + " need " + std::to_string(zpVarTotal_ + zpSeg) +
-                   " bytes; the program's base page has " + std::to_string(ZAR_HI - zarLo_) + " (" + range + ")";
+                   " bytes; the program's base page has " + std::to_string(zarHi_ - zarLo_) + " (" + range + ")";
         return false;
     }
     if (zpSeg) {
-        zpSegAt_ = ZAR_HI - zpVarTotal_ - zpSeg;
+        zpSegAt_ = zarHi_ - zpVarTotal_ - zpSeg;
         ln45info() << "zp segments: " << zpSeg << " bytes at $" << std::hex << zpSegAt_ << std::dec << "\n";
     }
     if (zpVarTotal_ == 0) { zpVarTotal_ = zpSeg; return true; }
-    if (zpVarTotal_ > ZAR_HI - zarLo_) {
+    if (zpVarTotal_ > zarHi_ - zarLo_) {
         char range[16];
-        snprintf(range, sizeof(range), "$%02X-$%02X", zarLo_, ZAR_HI - 1);
+        snprintf(range, sizeof(range), "$%02X-$%02X", zarLo_, zarHi_ - 1);
         errorMsg = "__zp variables need " + std::to_string(zpVarTotal_) + " bytes; the program's base page has " +
-                   std::to_string(ZAR_HI - zarLo_) + " (" + range + ")";
+                   std::to_string(zarHi_ - zarLo_) + " (" + range + ")";
         return false;
     }
-    uint32_t at = ZAR_HI - zpVarTotal_;
+    uint32_t at = zarHi_ - zpVarTotal_;
     for (const auto& [sym, size] : zpVarSize_) {
         zpVarAddr_[sym] = at;
         {
@@ -5110,7 +5135,7 @@ void O45Linker::writeMap(std::ostream& out) const {
     uint32_t zpSegLen = zpSegAt_ >= 0 ? mergedZpLen_ : 0, zpVarLen = zpVarTotal_ - zpSegLen;
     if (zpVarLen > 0) {
         out << strprintf("  (__zp variables $%02X - $%02X, %u bytes, %zu variables)\n",
-                 ZAR_HI - zpVarLen, ZAR_HI - 1, zpVarLen, zpVarAddr_.size());
+                 zarHi_ - zpVarLen, zarHi_ - 1, zpVarLen, zpVarAddr_.size());
     }
     for (const auto& [n, sec] : sections_) {
         std::string buf;

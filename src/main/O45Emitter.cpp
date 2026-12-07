@@ -178,6 +178,12 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
     // states it instead
     if (parser.bpTop >= 0) bpPoolTop = parser.bpTop;
     if (!syms.isExported("cc45.bptop")) syms.addExport("cc45.bptop", SEG_ABSOLUTE, bpPoolTop, true);
+    // .bpreserve (#1075): cc45.bpreserve.<lo> = the byte after the range
+    for (const auto& [lo, hi] : parser.bpReserve) {
+        char n[32];
+        snprintf(n, sizeof(n), "cc45.bpreserve.%02x", lo);
+        if (!syms.isExported(n)) syms.addExport(n, SEG_ABSOLUTE, (uint32_t)hi + 1, true);
+    }
 
     // --- Step 2b: Attach function attributes from proc contexts ---
     for (const auto& [addr, proc] : parser.getProcedures()) {
