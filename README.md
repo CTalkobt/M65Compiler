@@ -1,4 +1,4 @@
-# Mega65 C Compiler Suite v1.8.0
+# Mega65 C Compiler Suite v1.8.1
 
 Source, issues and releases: <https://github.com/CTalkobt/M65Compiler>
 

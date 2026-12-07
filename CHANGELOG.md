@@ -2,6 +2,16 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
+## [v1.8.1] - 2026-12-07
+
+A maintenance release of v1.8.0 (the branch `v1.8.x`).
+
+- **disk45: FUSE 3 support builds on macOS with macFUSE (#1074).** `disk45_fuse.cpp` included `<fuse3/fuse.h>`,
+  but pkg-config's include path for fuse3 is the `fuse3` directory itself, and macFUSE's headers are not below a
+  default include path: the build stopped. It now includes `<fuse.h>`. On Darwin the Makefile also defines
+  `FUSE_DARWIN_ENABLE_EXTENSIONS=0`: macFUSE turns its Darwin API extensions on by default, which give `statfs`
+  and `readdir` other signatures than libfuse 3's.
+
 ## [v1.8.0] - 2026-12-06
 
 The release after v1.7.0. Its main changes:

@@ -95,6 +95,11 @@ endif
 ifeq ($(HAVE_FUSE3),1)
   FUSE3_CFLAGS := $(shell pkg-config --cflags fuse3) -DHAVE_FUSE3
   FUSE3_LIBS := $(shell pkg-config --libs fuse3)
+  # macFUSE turns on its Darwin API extensions by default (other statfs and
+  # readdir signatures): disk45 uses the standard libfuse 3 API (#1074)
+  ifeq ($(shell uname -s),Darwin)
+    FUSE3_CFLAGS += -DFUSE_DARWIN_ENABLE_EXTENSIONS=0
+  endif
 endif
 ifeq ($(ZLIB_MODE),bundled)
   ZLIB_CFLAGS := -I$(ZLIB_DIR)
