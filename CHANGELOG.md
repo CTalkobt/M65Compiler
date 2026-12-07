@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### disk45: FUSE 3 support builds on macOS with macFUSE (#1077, #1074)
+
+- The fix of v1.8.1 (from the maintenance branch `v1.8.x`): `disk45_fuse.cpp` includes `<fuse.h>` (pkg-config's include
+  path for fuse3 is the `fuse3` directory itself; macFUSE's headers are not below a default include path), and on Darwin
+  the Makefile defines `FUSE_DARWIN_ENABLE_EXTENSIONS=0` (macFUSE's Darwin API extensions change `statfs` and `readdir`).
+
 ### Link-time code generation, stage B5: call cycles across files under static allocation (#1054)
 
 - A static-allocation function on a call cycle that crosses objects is generated with a stack frame when its object
