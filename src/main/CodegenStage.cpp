@@ -12,6 +12,7 @@
 #include "CLint.hpp"
 #include <iostream>
 #include <sstream>
+#include <fstream>
 #include <memory>
 #include <algorithm>
 
@@ -289,6 +290,50 @@ void CodegenStage::eliminateDeadCode() {
     }
 }
 
+// The code generator's options from cc45's environment (#1026: the code
+// generator reads none itself): the switches cc45's options set (-fmul-call,
+// -fno-zp-locals, -fzp-locals-max, -fzp-plan) and the CC45_NO_* ones of
+// cc45.md. ln45's plan (CC45_ZP_PLAN): "fn <function> <storage symbol>..."
+// lines, every function ln45 planned (perhaps with none); a file that cannot
+// be read is a warning (the local rule then)
+static CodegenOptions codegenOptionsFromEnvironment() {
+    CodegenOptions o;
+    if (const char* m = getenv("CC45_MUL_CALL")) o.mulCall = m[0] != '0' ? 1 : 0;
+    o.zpLocals = !getenv("CC45_NO_ZP_LOCALS");
+    if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) o.zpLocalsMax = std::max(0, atoi(m));
+    o.opmark = getenv("CC45_OPMARK") != nullptr;
+    static const std::pair<const char*, CodegenOptions::Step> steps[] = {
+        {"CC45_NO_LOCAL_DIRECT", CodegenOptions::LOCAL_DIRECT}, {"CC45_NO_F32EQ", CodegenOptions::F32EQ},
+        {"CC45_NO_F32CPZ", CodegenOptions::F32CPZ}, {"CC45_NO_F32LD", CodegenOptions::F32LD},
+        {"CC45_NO_MUL_SHAPES", CodegenOptions::MUL_SHAPES}, {"CC45_NO_F32PTR", CodegenOptions::F32PTR},
+        {"CC45_NO_SELFREC_SAC", CodegenOptions::SELFREC_SAC}, {"CC45_NO_POOL_PRUNE", CodegenOptions::POOL_PRUNE},
+        {"CC45_NO_LOOP_REGS", CodegenOptions::LOOP_REGS}, {"CC45_NO_KNOWN_BITS", CodegenOptions::KNOWN_BITS},
+        {"CC45_NO_ZP_POINTERS", CodegenOptions::ZP_POINTERS}, {"CC45_NO_ZP_PARAMS", CodegenOptions::ZP_PARAMS},
+        {"CC45_NO_CONST_ADDR", CodegenOptions::CONST_ADDR}, {"CC45_NO_STORECACHE", CodegenOptions::STORECACHE},
+        {"CC45_NO_INPLACE", CodegenOptions::INPLACE},
+    };
+    for (const auto& [name, step] : steps)
+        if (getenv(name)) o.off |= step;
+    if (const char* path = getenv("CC45_ZP_PLAN"); path && *path) {
+        std::ifstream in(path);
+        if (!in) {
+            std::cerr << "cc45: warning: cannot read the base-page plan '" << path << "' (-fzp-plan): ignored" << std::endl;
+        } else {
+            uint32_t h = 2166136261u;
+            for (std::string line; std::getline(in, line); ) {
+                for (unsigned char c : line + "\n") h = (h ^ c) * 16777619u;
+                std::istringstream ls(line);
+                std::string kw, fnName, sym;
+                if (!(ls >> kw >> fnName) || kw != "fn") continue;
+                auto& vars = o.zpPlan[fnName];
+                while (ls >> sym) vars.insert(sym);
+            }
+            o.zpPlanHash = h;
+        }
+    }
+    return o;
+}
+
 void CodegenStage::generateAssembly() {
     if (verboseLevel_ >= 2) {
         Logger::stream(LogLevel::DEBUG) << "Generating assembly..." << std::endl;
@@ -300,6 +345,15 @@ void CodegenStage::generateAssembly() {
     if (const char* d = getenv("CC45_DUMP_IR"); d && *d && *d != '0') ir::Printer::print(std::cerr, *irModule_);
 
     // Generate assembly text for a module
+    CodegenOptions opts = codegenOptionsFromEnvironment();
+    opts.relocMode = objectOnly_;       // (relocatable for -c / .o45, standalone for -S)
+    opts.zpCall = zpCallMode_;
+    opts.emitReasons = emitReasons_;    // (-Rcodegen: why each instruction)
+    opts.staticAlloc = staticAlloc_;
+    opts.prgBase = prgBase_;
+    opts.functionSections = functionSections_;
+    opts.div1Fix = div1Fix_;
+    opts.f32PtrCall = objectOnly_ && optOn("FloatCopyCall");
     auto gen = [&](const ir::Module& mod) {
         // #607: a function whose code changes a register or flag the
         // estimate of it did not have (what its .reg_clobbers / .flag_clobbers
@@ -310,23 +364,12 @@ void CodegenStage::generateAssembly() {
         for (int round = 0; round < 4; round++) {
             std::ostringstream ss;
             IRCodeGen codegen(ss);
-            codegen.setFunctionSections(functionSections_);
-            codegen.setDiv1Fix(div1Fix_);
-            codegen.setF32PtrCall(objectOnly_ && optOn("FloatCopyCall"));
             if (round == 3)   // (it did not settle: everything, for the functions in question)
                 for (auto& o : clobberOverrides) o.second = {0x0F, 0x0F};
             codegen.setClobberOverrides(clobberOverrides);
             codegen.setLintMode(lint_ != nullptr);
             codegen.setAllocReport(allocReport_ && !lint_);
-            // Parameters: module, zpStart, relocMode, zpCallMode, emitReasons, staticAllocMode, sacDebugMode, prgBase
-            codegen.generate(mod,
-                             0x08,              // zpStart
-                             objectOnly_,       // relocMode (true for -c/.o45, false for direct PRG)
-                             zpCallMode_,       // zpCallMode
-                             emitReasons_,      // emitReasons (-Rcodegen: why each instruction)
-                             staticAlloc_,      // staticAllocMode
-                             false,             // sacDebugMode (code of its own: not by -v)
-                             prgBase_);
+            codegen.generate(mod, opts);
             out = ss.str();
             if (lint_) { frames_ = codegen.frameSizes(); selfRec_ = codegen.selfRecSac(); }
             auto fixes = codegen.clobberFixes();
@@ -344,7 +387,7 @@ void CodegenStage::generateAssembly() {
         // SAC locals never live at the same time share their storage (#324)
         if (staticAlloc_ && optOn("SacSlotSharing")) out = shareSacSlots(out);
         // many float copies as calls of __f32cpy (#485)
-        if (objectOnly_ && optOn("FloatCopyCall")) out = IRCodeGen::callF32Copies(out, floatCopyCallAlways_);
+        if (objectOnly_ && optOn("FloatCopyCall")) out = IRCodeGen::callF32Copies(out, floatCopyCallAlways_, opts);
         return out;
     };
 

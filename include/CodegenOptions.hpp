@@ -1,0 +1,51 @@
+#pragma once
+// What IRCodeGen generates with besides the IR (#1026, link-time code
+// generation's stage B1): cc45's options and the CC45_* switches, in one
+// value the caller gives. The code generator reads no environment and keeps
+// no state between modules, so it can run in ln45 (several modules, one
+// process) as it runs in cc45. cc45 fills it (CodegenStage:
+// codegenOptionsFromEnvironment); a field added here goes into the IR record
+// with the rest (doc/architecture/link-time-codegen.md, B.4).
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+
+struct CodegenOptions {
+    // the code's form
+    bool relocMode = false;         // relocatable (cc45 -c and the one-step build) or standalone (-S)
+    bool zpCall = false;            // the ZP calling convention (-fzpcall)
+    bool staticAlloc = false;       // static allocation (SAC)
+    bool emitReasons = false;       // -Rcodegen: why each instruction
+    bool sacDebug = false;
+    uint32_t zpStart = 0x08;
+    uint32_t prgBase = 0x2000;
+    bool functionSections = false;  // -ffunction-sections
+    bool div1Fix = false;           // -fdiv1-fix (#795)
+    bool f32PtrCall = false;        // floats through a pointer as calls (float-copy-call)
+
+    // multiplies as calls of __mul16 / __mul32 (CC45_MUL_CALL: -fmul-call,
+    // -Os, -fno-mul-call): -1 outside loops only, 0 never, 1 always
+    int mulCall = -1;
+
+    // base-page blocks: -fno-zp-locals (CC45_NO_ZP_LOCALS), -fzp-locals-max
+    // (CC45_ZP_LOCALS_MAX, -1: the default), ln45's plan (-fzp-plan: "fn"
+    // lines, every function planned, and a hash of the file, #1026)
+    bool zpLocals = true;
+    int zpLocalsMax = -1;
+    std::map<std::string, std::set<std::string>> zpPlan;
+    uint32_t zpPlanHash = 0;
+
+    bool opmark = false;            // CC45_OPMARK: "; @op" before each IR instruction's code
+
+    // code-generation steps turned off for comparing code with and without
+    // one (the CC45_NO_* switches of cc45.md; not options)
+    enum Step : uint32_t {
+        LOCAL_DIRECT = 1u << 0, F32EQ = 1u << 1, F32CPZ = 1u << 2, F32LD = 1u << 3,
+        MUL_SHAPES = 1u << 4, F32PTR = 1u << 5, SELFREC_SAC = 1u << 6, POOL_PRUNE = 1u << 7,
+        LOOP_REGS = 1u << 8, KNOWN_BITS = 1u << 9, ZP_POINTERS = 1u << 10, ZP_PARAMS = 1u << 11,
+        CONST_ADDR = 1u << 12, STORECACHE = 1u << 13, INPLACE = 1u << 14,
+    };
+    uint32_t off = 0;
+    bool isOff(Step s) const { return (off & s) != 0; }
+};

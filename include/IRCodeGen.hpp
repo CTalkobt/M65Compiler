@@ -1,4 +1,5 @@
 #pragma once
+#include "CodegenOptions.hpp"
 #include <cstdlib>
 #include "IR.hpp"
 #include "KnownBits.hpp"
@@ -19,7 +20,7 @@ public:
     //            false = PRG (emit .org + startup stub)
     // prgBase: load address for PRG mode (default 0x2000), ignored if relocMode=true
     // sacDebugMode: true = emit runtime debug output for SAC AR buffers (function entry/exit, AR addr, param values)
-    void generate(const ir::Module& mod, uint32_t zpStart = 0x08, bool relocMode = false, bool zpCallMode = false, bool emitReasons = false, bool staticAllocMode = false, bool sacDebugMode = false, uint32_t prgBase = 0x2000);
+    void generate(const ir::Module& mod, const CodegenOptions& opts);
 
     // Set the line-to-file mapping from Lexer for proper source file attribution in .loc directives
     void setLineToFileMap(const std::map<int, std::pair<std::string, int>>& map) {
@@ -69,15 +70,12 @@ public:
     std::string generateSpecializationName(const std::string& funcName, const SpecializationPattern& pattern) const;
 
     // Phase 91.3: Set functions to skip during code generation (dead code elimination)
-    void setFunctionSections(bool on) { functionSections_ = on; }
-    void setDiv1Fix(bool on) { div1Fix_ = on; }   // -fdiv1-fix (#795)
     // floats through pointers by __f32ldp / __f32stp calls (-ffloat-copy-call, objects only)
-    void setF32PtrCall(bool on) { f32PtrCall_ = on; }
     // the float copy loops between places outside the base page as calls of
     // __f32cpy with the addresses after the jsr, when there are enough of them
     // to pay for it (#485)
     // (always: every such copy a call, whatever their count saves: -ffloat-copy-call=always, #1008)
-    static std::string callF32Copies(const std::string& text, bool always = false);
+    static std::string callF32Copies(const std::string& text, bool always, const CodegenOptions& opts);
     void setDeadCodeFunctions(const std::set<std::string>& deadFuncs) {
         deadCodeFunctions_ = deadFuncs;
     }
@@ -263,8 +261,8 @@ private:
     // Absolute base (ZP "$xx" or SAC symbol) of an F32 vreg; false if it lives in a stack frame
     bool f32AbsBase(uint32_t vregId, std::string& base);
     std::string sacSymbol(uint32_t vregId) const;
-    static const std::map<std::string, std::set<std::string>>& zpPlan();
-    static uint32_t zpPlanHash();   // (a hash of the plan file read: cc45.zpplan.<hash>, #1026)
+    CodegenOptions opts_;   // (generate's: #1026, no state outside them)
+    const std::map<std::string, std::set<std::string>>& zpPlan() const { return opts_.zpPlan; }
     // Byte k of an operand as an instruction operand that needs no code
     // first (#imm, a constant vreg, ZP, a SAC symbol); "" when it has none
     std::string directByte(const ir::Operand& op, int k) const;
@@ -574,7 +572,7 @@ private:
     // the hardware multiplier's 24 bytes (xZero: X is known 0, a byte value);
     // false: the caller multiplies
     bool emitMulAXConst(long c, bool xZero, const std::string& why, int limit = 22);
-    bool justStored(uint32_t vregId) const { static bool off = getenv("CC45_NO_STORECACHE") != nullptr; return !off && storeCache_.vreg == vregId && storeCache_.seq == emitSeq_; }
+    bool justStored(uint32_t vregId) const { return !opts_.isOff(CodegenOptions::STORECACHE) && storeCache_.vreg == vregId && storeCache_.seq == emitSeq_; }
     // A dropped load would have set N/Z from this register ('A' or 'X'): a
     // conditional branch or a label (fall through) gets ora #0 / inx+dex first
     char staleFlags_ = 0;
