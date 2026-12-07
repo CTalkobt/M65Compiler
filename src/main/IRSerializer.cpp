@@ -134,6 +134,7 @@ void put(Out& o, const ir::Function& f) {
     o.b(f.coldAtEnd);
     putSet(o, f.asmRefs);
     o.b(f.isRecurse);
+    o.b(f.inlineCandidate);
     o.u(f.optOverrides.size());
     for (const auto& [k, v] : f.optOverrides) { o.str(k); o.b(v); }
     o.b(f.argLists);
@@ -265,6 +266,9 @@ void put(Out& o, const CodegenOptions& c) {
     o.u(c.zpPlanHash);
     o.b(c.opmark); o.b(c.clobberTrace);
     o.b(c.zpArgs); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.frameSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
+    o.s(c.linkInlineSize);
+    putSet(o, c.irPassesOn);
+    o.s(c.irUnrollBytes);
     o.b(c.lint); o.b(c.allocReport);
     o.u(c.off);
 }
@@ -342,6 +346,7 @@ void get(In& i, ir::Function& f) {
     f.coldAtEnd = i.b();
     getSet(i, f.asmRefs);
     f.isRecurse = i.b();
+    f.inlineCandidate = i.b();
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.optOverrides[k] = i.b(); }
     f.argLists = i.b();
     getSet(i, f.addressTakenLabels);
@@ -465,6 +470,9 @@ void get(In& i, CodegenOptions& c) {
     c.opmark = i.b(); c.clobberTrace = i.b();
     c.zpArgs = i.b(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b(); c.frameSlotSharing = i.b();
     c.floatCopyCall = i.b(); c.floatCopyCallAlways = i.b();
+    c.linkInlineSize = (int)i.s();
+    getSet(i, c.irPassesOn);
+    c.irUnrollBytes = (int)i.s();
     c.lint = i.b(); c.allocReport = i.b();
     c.off = (uint32_t)i.u();
 }

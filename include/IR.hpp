@@ -265,6 +265,10 @@ struct Function {
     // printf conversion hooks its format strings use
     std::set<std::string> asmRefs;
     bool isRecurse = false;      // opt-out of static allocation (SAC)
+    // cc45 would inline it into its callers in its own file (its automatic
+    // inlining's rule: -fmax-inline-ir-size, no asm, labels, static locals
+    // ...): ln45 inlines it into other files' code by the same rule (#1056)
+    bool inlineCandidate = false;
     // #pragma cc45 optimize(...) in effect at the definition: catalog name -> on/off
     std::map<std::string, bool> optOverrides;
     // The SAC entry copies the parameters through __zp_args / __sac_args and

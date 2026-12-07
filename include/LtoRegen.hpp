@@ -33,6 +33,16 @@ struct Unit {
 // the code); NO_RECORD / OTHER_BUILD: nothing to generate; FAILED: why, in diag
 Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& unit, std::ostream& diag);
 
+// B7 (#1056): inlines, in each unit whose record allows it (linkInlineSize),
+// the calls of small functions another unit defines (ir::crossInlinable, at
+// most that unit's linkInlineSize IR instructions; a name two units define,
+// a weak one or a struct method is left). Code stays in its overlay: only
+// between objects of the same overlay (or both resident), and none from an
+// object in farObjects (ln45 --far-object: names or symbols, as ln45 matches
+// them). The units' modules are changed; facts gets what was inlined.
+// Returns the number of calls inlined
+int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vector<std::string>& farObjects = {});
+
 // The object of the code generated from the unit's IR with the facts
 // (nullptr: as cc45 made it). false: why, in diag
 bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag);

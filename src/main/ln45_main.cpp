@@ -583,6 +583,17 @@ int main(int argc, char** argv) {
                   << " IR from another build of the toolchain: linked as compiled, without link-time code "
                      "generation (compile again with this cc45)" << std::endl;
 
+    // B7 (#1056): small functions inlined across the objects with IR, in
+    // their IR, before any code is generated from it
+    ProgramFacts inlined;
+    // (CC45_NO_LTO_INLINE=1: not, for comparing code with and without it)
+    if (!ltoUnits.empty() && !getenv("CC45_NO_LTO_INLINE")) {
+        std::vector<lto::Unit*> us;
+        for (auto& u : ltoUnits) us.push_back(&u.unit);
+        if (int n = lto::inlineAcross(us, inlined, farObjects))
+            LOG_INFO("ln45", "link-time code generation: " << n << " call(s) inlined from other objects");
+    }
+
     // The inputs into a linker, the objects with IR generated with the facts
     // (nullptr: as cc45 made them)
     O45Linker configured = linker;
@@ -633,6 +644,8 @@ int main(int argc, char** argv) {
         O45Linker asMade;
         if (!build(nullptr, asMade)) return 1;
         ProgramFacts facts;
+        facts.inlinedCalls = inlined.inlinedCalls;
+        facts.inlinedCount = inlined.inlinedCount;
         uint32_t floor = 0x30;
         for (int round = 0; round < 4; round++) {
             O45Linker probe = asMade;
@@ -652,7 +665,7 @@ int main(int argc, char** argv) {
             facts.convCalls = probe.thunkedCalls();
             // (no function with candidates and no call bridged: the code
             // would be the code as made)
-            if (facts.zpBlocks.empty() && facts.convCalls.empty()) {
+            if (facts.zpBlocks.empty() && facts.convCalls.empty() && facts.inlinedCount == 0) {
                 linker = asMade;
                 break;
             }

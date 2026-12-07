@@ -1,3 +1,4 @@
+#include "Logger.hpp"
 #include <functional>
 #include <optional>
 #include "IROptimizer.hpp"
@@ -6104,6 +6105,106 @@ void inferPurity(Module& mod) {
             p = lv;
         }
     }
+}
+
+
+// The IR passes in cc45's order, and the steps after them (#1056: cc45's
+// CodegenStage and ln45's link-time inlining run the same)
+void runPasses(Module& mod, const PassConfig& cfg) {
+    struct Pass { const char* name; void (*run)(Module&); };
+    static const Pass passes[] = {
+        {"LoopUnrolling",     optimizeLoopUnroll},   // first: its constants feed the others
+        // before TypeNarrowing, which then computes on the narrowed bytes
+        // a static function's parameters every call passes the same constant for (#823)
+        {"ConstArgs",         optimizeConstArgs},
+        {"ParamNarrowing",    optimizeParamNarrowing},
+        {"StrengthReduction", optimizeStrengthReduction},
+        {"AlgebraicSimplify", optimizeAlgebraic},
+        {"TypeNarrowing",     optimizeTypeNarrowing},
+        {"BranchFolding",     optimizeBranchFold},
+        // a variable assigned one constant before any read: the constant (#823)
+        {"AlgebraicSimplify", optimizeConstVariables},
+        {"CommonSubexprElim", optimizeCSE},
+        // (after CSE: x / 3 and x % 3 of one x, one divide)
+        {"StrengthReduction", optimizeShareDivMod},
+        {"LICM",              optimizeLICM},
+        // after LICM: g[r] hoisted out of an inner loop is reduced in the outer one
+        {"LoopStrengthReduction", optimizeLoopStrengthReduction},
+        {"CopyPropagation",   optimizeCopyChains},
+        // again: copies merged (a ?: result's definitions are one vreg now),
+        // and the copies its narrowing leaves
+        {"TypeNarrowing",     optimizeTypeNarrowing},
+        {"CopyPropagation",   optimizeCopyChains},
+        {"AddrElemFusion",    optimizeAddrElemFusion},
+        // again: constants the passes above made visible (a char divided by
+        // a constant: the promoted divisor became a constant only now)
+        {"StrengthReduction", optimizeStrengthReduction},
+        // and again: a char's x & x is (zext x) & (zext x), the same operand
+        // only after TypeNarrowing / CSE
+        {"AlgebraicSimplify", optimizeAlgebraic},
+    };
+
+    optTrace = cfg.trace;
+    unrollMaxBytes = cfg.unrollMaxBytes;
+    auto optOn = [&](const char* name) { return cfg.fileOn(name); };
+    passEnabled = [&](const Function& fn, const char* name) {
+        auto it = fn.optOverrides.find(name);
+        if (it != fn.optOverrides.end()) return it->second;
+        return cfg.fileOn(name);
+    };
+    // first: which functions are const / pure (the passes use it)
+    if (!cfg.linkTime && optOn("PurityInference") || std::any_of(mod.functions.begin(), mod.functions.end(),
+            [](const Function& f) { auto it = f.optOverrides.find("PurityInference");
+                                        return it != f.optOverrides.end() && it->second; }))
+        inferPurity(mod);
+    bool ranAny = false;
+    for (const auto& p : passes) {
+        // (at link time the module holds only the functions that took
+        // inlined code: a pass that changes a static function by its calls
+        // would not see the others)
+        if (cfg.linkTime && (std::string(p.name) == "ConstArgs" || std::string(p.name) == "ParamNarrowing")) continue;
+        bool any = optOn(p.name);
+        for (const auto& fn : mod.functions) {
+            auto it = fn.optOverrides.find(p.name);
+            if (it != fn.optOverrides.end() && it->second) any = true;
+        }
+        if (!any) continue;
+        if (cfg.log) Logger::stream(LogLevel::DEBUG) << p.name << std::endl;
+        p.run(mod);
+        ranAny = true;
+    }
+    // What the passes left unused (part of dead-code elimination, always on)
+    if (ranAny) removeDeadTemps(mod);
+    // a leaf function's pointer parameters in ZP registers (allocation, always on)
+    leafPointerParamsToZp(mod);
+    // after it, so *p++ on such a parameter uses its ZP register
+    if (optOn("PostIncrementSink") || std::any_of(mod.functions.begin(), mod.functions.end(),
+            [](const Function& f) { auto it = f.optOverrides.find("PostIncrementSink");
+                                        return it != f.optOverrides.end() && it->second; }))
+        optimizePostIncrementSink(mod);
+    // what the sinking left unused (the old value of x++ as a statement)
+    if (ranAny) removeDeadTemps(mod);
+    // a[x + c] as element x of a shifted base (after the passes: CSE does not
+    // see the offset), then the add it leaves unused
+    if (ranAny && !getenv("CC45_NO_ELEM_OFFSET")) {
+        foldElemIndexOffset(mod);
+        removeDeadTemps(mod);
+    }
+    // g.y and a[3] at their addresses (after the passes: they see the add)
+    if (ranAny) {
+        foldGlobalOffsetAccess(mod);
+        // (at the addresses it leaves: stores into other bytes keep a value, #841)
+        forwardGlobalStores(mod);
+        foldFarOffset(mod);
+        foldNegOffset(mod);
+        removeDeadTemps(mod);
+        orderCommutativeOperands(mod);
+    }
+    // last: the blocks __unlikely / __likely say are cold at the end (loop
+    // rotation follows in generateAssembly)
+    optimizeBlockReorder(mod);
+    passEnabled = nullptr;
+    optTrace = nullptr;
 }
 
 } // namespace ir

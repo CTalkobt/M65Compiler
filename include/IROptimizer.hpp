@@ -14,6 +14,20 @@ namespace ir {
     // the pass) -> run it on this function? Unset: run on every function.
     extern std::function<bool(const Function&, const char*)> passEnabled;
 
+    // The IR passes and the steps after them, in cc45's order (#1056): each
+    // pass on a function when its #pragma cc45 optimize(...) says so, else
+    // when fileOn(the catalog name) does. linkTime: ln45 on the functions
+    // that took inlined code (no pass that changes a static function by its
+    // callers, no purity inference: the module holds only those functions)
+    struct PassConfig {
+        std::function<bool(const char*)> fileOn;
+        int unrollMaxBytes = 128;
+        std::ostream* trace = nullptr;
+        bool log = false;
+        bool linkTime = false;
+    };
+    void runPasses(Module& mod, const PassConfig& cfg);
+
     // Run Common Subexpression Elimination and Copy Propagation on the IR Module
     void optimizeCSE(Module& mod);
 

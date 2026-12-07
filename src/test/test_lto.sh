@@ -169,6 +169,44 @@ else
     bad "B6: lto_conv does not compile"
 fi
 
+# --- inlining across files (B7, #1056) ------------------------------------------
+# lto_inline: main.c calls lib.c's functions. cc45's rule for inlining in its
+# own file (Function::inlineCandidate, -fmax-inline-ir-size) applies across
+# files at link time: clampc, twice, count, pick, widen are inlined into main;
+# get_hidden (a file-static), next_id (a static local) and weak_one (weak) are
+# not. With -fno-inline-small-functions on main.c nothing is. Both conventions,
+# and a ZP callee inlined into stack-convention code
+C=src/test-resources/lto_inline
+inl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
+    command -v xemu-xmega65 >/dev/null || return 0
+    rm -f "$TMP/inl.mem"
+    timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/inl.mem" -prg "$1" \
+        </dev/null >/dev/null 2>&1
+    od -An -tx1 -j $((0xC0C0)) -N 8 "$TMP/inl.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //'
+}
+for im in "zp||" "stack|-fno-zpcall|-fno-zpcall" "mixed||-fno-zpcall"; do
+    IFS='|' read -r iname lflags mflags <<< "$im"
+    if $BIN/cc45 -O2 $lflags -c $C/lib.c -o "$TMP/il.o45" && $BIN/cc45 -O2 $mflags -c $C/main.c -o "$TMP/im.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/inl.rep" -o "$TMP/inl.prg" "$TMP/il.o45" "$TMP/im.o45" $LIB > "$TMP/inl.log" 2>&1 &&
+       grep -q '^# calls inlined from another object: 6$' "$TMP/inl.rep" &&
+       grep -q '^inline _clampc into _main$' "$TMP/inl.rep" && grep -q '^inline _widen into _main$' "$TMP/inl.rep" &&
+       ! grep -q '^inline _\(get_hidden\|next_id\|weak_one\) ' "$TMP/inl.rep"; then
+        ok "B7 ($iname): five small functions of lib.c inlined into main.c's code, the other three not"
+    else
+        bad "B7 ($iname): $(head -3 "$TMP/inl.log") $(sed -n '/inlined from/,$p' "$TMP/inl.rep" 2>/dev/null | head -4)"
+    fi
+    r=$(inl_run "$TMP/inl.prg")
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 01 01 aa" ]; then ok "B7 ($iname): lto_inline's results${r:+ (xemu)}"
+    else bad "B7 ($iname): lto_inline's results: $r"; fi
+done
+if $BIN/cc45 -O2 -c $C/lib.c -o "$TMP/il.o45" && $BIN/cc45 -O2 -fno-inline-small-functions -c $C/main.c -o "$TMP/im0.o45" &&
+   $BIN/ln45 -basic --lto-report="$TMP/inl0.rep" -o "$TMP/inl0.prg" "$TMP/il.o45" "$TMP/im0.o45" $LIB > /dev/null 2>&1 &&
+   grep -q '^# calls inlined from another object: 0$' "$TMP/inl0.rep"; then
+    ok "B7: main.c with -fno-inline-small-functions: nothing inlined into it"
+else
+    bad "B7: -fno-inline-small-functions: $(sed -n '/inlined from/,$p' "$TMP/inl0.rep" 2>/dev/null | head -3)"
+fi
+
 # --- the object is still an object -----------------------------------------
 if $BIN/nm45 "$TMP/p1l.o45" > "$TMP/nm_l.txt" 2>&1 && $BIN/nm45 "$TMP/p1.o45" > "$TMP/nm_n.txt" 2>&1 &&
    diff -q "$TMP/nm_n.txt" "$TMP/nm_l.txt" >/dev/null; then

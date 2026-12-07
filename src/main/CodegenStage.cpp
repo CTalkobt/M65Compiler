@@ -157,95 +157,12 @@ void CodegenStage::optimizeIR() {
     }
     if (!irModule_) return;
 
-    struct Pass { const char* name; void (*run)(ir::Module&); };
-    static const Pass passes[] = {
-        {"LoopUnrolling",     ir::optimizeLoopUnroll},   // first: its constants feed the others
-        // before TypeNarrowing, which then computes on the narrowed bytes
-        // a static function's parameters every call passes the same constant for (#823)
-        {"ConstArgs",         ir::optimizeConstArgs},
-        {"ParamNarrowing",    ir::optimizeParamNarrowing},
-        {"StrengthReduction", ir::optimizeStrengthReduction},
-        {"AlgebraicSimplify", ir::optimizeAlgebraic},
-        {"TypeNarrowing",     ir::optimizeTypeNarrowing},
-        {"BranchFolding",     ir::optimizeBranchFold},
-        // a variable assigned one constant before any read: the constant (#823)
-        {"AlgebraicSimplify", ir::optimizeConstVariables},
-        {"CommonSubexprElim", ir::optimizeCSE},
-        // (after CSE: x / 3 and x % 3 of one x, one divide)
-        {"StrengthReduction", ir::optimizeShareDivMod},
-        {"LICM",              ir::optimizeLICM},
-        // after LICM: g[r] hoisted out of an inner loop is reduced in the outer one
-        {"LoopStrengthReduction", ir::optimizeLoopStrengthReduction},
-        {"CopyPropagation",   ir::optimizeCopyChains},
-        // again: copies merged (a ?: result's definitions are one vreg now),
-        // and the copies its narrowing leaves
-        {"TypeNarrowing",     ir::optimizeTypeNarrowing},
-        {"CopyPropagation",   ir::optimizeCopyChains},
-        {"AddrElemFusion",    ir::optimizeAddrElemFusion},
-        // again: constants the passes above made visible (a char divided by
-        // a constant: the promoted divisor became a constant only now)
-        {"StrengthReduction", ir::optimizeStrengthReduction},
-        // and again: a char's x & x is (zext x) & (zext x), the same operand
-        // only after TypeNarrowing / CSE
-        {"AlgebraicSimplify", ir::optimizeAlgebraic},
-    };
-
-    ir::optTrace = traceIROpt_ ? &std::cerr : nullptr;
-    ir::unrollMaxBytes = irModule_->maxUnrollBytes >= 0 ? irModule_->maxUnrollBytes : maxUnrollBytes_;
-    ir::passEnabled = [this](const ir::Function& fn, const char* name) {
-        auto it = fn.optOverrides.find(name);
-        if (it != fn.optOverrides.end()) return it->second;
-        return optOn(name);
-    };
-    // first: which functions are const / pure (the passes use it)
-    if (optOn("PurityInference") || std::any_of(irModule_->functions.begin(), irModule_->functions.end(),
-            [](const ir::Function& f) { auto it = f.optOverrides.find("PurityInference");
-                                        return it != f.optOverrides.end() && it->second; }))
-        ir::inferPurity(*irModule_);
-    bool ranAny = false;
-    for (const auto& p : passes) {
-        bool any = optOn(p.name);
-        for (const auto& fn : irModule_->functions) {
-            auto it = fn.optOverrides.find(p.name);
-            if (it != fn.optOverrides.end() && it->second) any = true;
-        }
-        if (!any) continue;
-        if (verboseLevel_ >= 2) Logger::stream(LogLevel::DEBUG) << p.name << std::endl;
-        p.run(*irModule_);
-        ranAny = true;
-    }
-    // What the passes left unused (part of dead-code elimination, always on)
-    if (ranAny) ir::removeDeadTemps(*irModule_);
-    // a leaf function's pointer parameters in ZP registers (allocation, always on)
-    ir::leafPointerParamsToZp(*irModule_);
-    // after it, so *p++ on such a parameter uses its ZP register
-    if (optOn("PostIncrementSink") || std::any_of(irModule_->functions.begin(), irModule_->functions.end(),
-            [](const ir::Function& f) { auto it = f.optOverrides.find("PostIncrementSink");
-                                        return it != f.optOverrides.end() && it->second; }))
-        ir::optimizePostIncrementSink(*irModule_);
-    // what the sinking left unused (the old value of x++ as a statement)
-    if (ranAny) ir::removeDeadTemps(*irModule_);
-    // a[x + c] as element x of a shifted base (after the passes: CSE does not
-    // see the offset), then the add it leaves unused
-    if (ranAny && !getenv("CC45_NO_ELEM_OFFSET")) {
-        ir::foldElemIndexOffset(*irModule_);
-        ir::removeDeadTemps(*irModule_);
-    }
-    // g.y and a[3] at their addresses (after the passes: they see the add)
-    if (ranAny) {
-        ir::foldGlobalOffsetAccess(*irModule_);
-        // (at the addresses it leaves: stores into other bytes keep a value, #841)
-        ir::forwardGlobalStores(*irModule_);
-        ir::foldFarOffset(*irModule_);
-        ir::foldNegOffset(*irModule_);
-        ir::removeDeadTemps(*irModule_);
-        ir::orderCommutativeOperands(*irModule_);
-    }
-    // last: the blocks __unlikely / __likely say are cold at the end (loop
-    // rotation follows in generateAssembly)
-    ir::optimizeBlockReorder(*irModule_);
-    ir::passEnabled = nullptr;
-    ir::optTrace = nullptr;
+    ir::PassConfig cfg;
+    cfg.fileOn = [this](const char* name) { return optOn(name); };
+    cfg.unrollMaxBytes = irModule_->maxUnrollBytes >= 0 ? irModule_->maxUnrollBytes : maxUnrollBytes_;
+    cfg.trace = traceIROpt_ ? &std::cerr : nullptr;
+    cfg.log = verboseLevel_ >= 2;
+    ir::runPasses(*irModule_, cfg);
 }
 
 void CodegenStage::applyInlining() {
@@ -368,6 +285,16 @@ void CodegenStage::generateAssembly() {
     opts.frameSlotSharing = optOn("FrameSlotSharing");
     opts.floatCopyCall = optOn("FloatCopyCall");
     opts.floatCopyCallAlways = floatCopyCallAlways_;
+    {
+        bool inl = optOverrides_.count("InlineSmallFunctions") ? optOverrides_.at("InlineSmallFunctions")
+                                                               : (inlineFunctions_ || optOn("InlineSmallFunctions"));
+        opts.linkInlineSize = inl ? maxInlineIRSize_ : 0;
+        if (inl) {
+            for (const auto& o : OptimizationCatalog::getAllOptimizations())
+                if (optOn(o.name)) opts.irPassesOn.insert(o.name);
+            opts.irUnrollBytes = irModule_->maxUnrollBytes >= 0 ? irModule_->maxUnrollBytes : maxUnrollBytes_;
+        }
+    }
     opts.lint = lint_ != nullptr;
     opts.allocReport = allocReport_;
     if (lto_ && objectOnly_ && !lint_) {

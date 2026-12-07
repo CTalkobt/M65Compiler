@@ -95,7 +95,7 @@ grep -q -- '-Ralloc' <($BIN/cc45 --help 2>&1) && ok "cc45 --help names -Ralloc" 
 # ln45 -M: each static-allocation function's block
 $BIN/cc45 -O2 -fno-zp-locals -c "$TMP/a.c" -o "$TMP/a.o45" 2>/dev/null
 $BIN/cc45 -O2 -fno-zp-locals -c "$TMP/b.c" -o "$TMP/b.o45" 2>/dev/null
-if $BIN/ln45 -basic -M "$TMP/p.map" -o "$TMP/p.prg" "$TMP/a.o45" "$TMP/b.o45" lib/build/c45.lib >/dev/null 2>&1; then
+if CC45_NO_LTO_INLINE=1 $BIN/ln45 -basic -M "$TMP/p.map" -o "$TMP/p.prg" "$TMP/a.o45" "$TMP/b.o45" lib/build/c45.lib >/dev/null 2>&1; then
     sed -n '/^Static Allocation$/,/^$/p' "$TMP/p.map" > "$TMP/sac"
     grep -Eq '^  _first at \$[0-9A-F]{4} len [0-9]+, shares its bytes with .*_second' "$TMP/sac" &&
         ok "ln45 -M: two functions never active together share their block" ||
@@ -106,14 +106,14 @@ if $BIN/ln45 -basic -M "$TMP/p.map" -o "$TMP/p.prg" "$TMP/a.o45" "$TMP/b.o45" li
 else
     bad "ln45 -M: the link failed"
 fi
-$BIN/ln45 -basic --no-sac-overlay -M "$TMP/q.map" -o "$TMP/q.prg" "$TMP/a.o45" "$TMP/b.o45" lib/build/c45.lib >/dev/null 2>&1
+CC45_NO_LTO_INLINE=1 $BIN/ln45 -basic --no-sac-overlay -M "$TMP/q.map" -o "$TMP/q.prg" "$TMP/a.o45" "$TMP/b.o45" lib/build/c45.lib >/dev/null 2>&1
 grep -Eq '^  _first at .*, bytes of its own: --no-sac-overlay$' "$TMP/q.map" &&
     ok "ln45 -M --no-sac-overlay: every block its own, said so" || bad "ln45 -M --no-sac-overlay: $(grep _first "$TMP/q.map")"
 
 # the base-page blocks (the default build): the existing lines kept, the sharing below them
 $BIN/cc45 -O2 -c "$TMP/a.c" -o "$TMP/a2.o45" 2>/dev/null
 $BIN/cc45 -O2 -c "$TMP/b.c" -o "$TMP/b2.o45" 2>/dev/null
-if $BIN/ln45 -basic -M "$TMP/r.map" -o "$TMP/r.prg" "$TMP/a2.o45" "$TMP/b2.o45" lib/build/c45.lib >/dev/null 2>&1 &&
+if CC45_NO_LTO_INLINE=1 $BIN/ln45 -basic -M "$TMP/r.map" -o "$TMP/r.prg" "$TMP/a2.o45" "$TMP/b2.o45" lib/build/c45.lib >/dev/null 2>&1 &&
    grep -Eq '^  base-page block: _work at \$[0-9a-f]+ len [0-9]+$' "$TMP/r.map" &&
    grep -A1 '^  base-page block: _work ' "$TMP/r.map" | grep -q '^    shares its bytes with .*_branches'; then
     ok "ln45 -M: base-page blocks of functions never active together share bytes, said below the line"

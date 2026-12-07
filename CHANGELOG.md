@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Link-time code generation, stage B7: inlining across files (#1056)
+
+- ln45 inlines a small function from another object into its callers, by cc45's own rule for inlining within a
+  file (`-fmax-inline-ir-size`, at `-O2`): cc45 records which functions it would inline (`Function::inlineCandidate`
+  in the IR record) and whether a file inlines at all (`-fno-inline-small-functions` turns it off). A function that
+  uses a file-static of its own file, has a static local, is weak or is defined by two objects is not inlined; code
+  stays in its overlay (only between objects of the same overlay or resident ones, never out of a `--far-object`).
+- The inlining is on the IR (`IRInline.cpp`: cc45 inlines from the syntax tree, which ln45 does not have); each object
+  is still generated on its own, keeping its options, overlay and sections. The IR passes then run again on the
+  functions that took the code (`ir::runPasses`, the pipeline cc45 runs, now shared).
+- `ln45 --lto-report` lists the calls inlined; `CC45_NO_LTO_INLINE=1` turns it off. glamlambs: 9 calls inlined, 121
+  bytes larger (cc45's `-O2` inlining trades size for fewer calls the same way); the single-file examples are
+  unchanged. Test `test_lto.sh` (`lto_inline`, both conventions and mixed).
+
 ### cc45: a function's base-page block shares its bytes between locals never live together (#65)
 
 - A static-allocation function's `.zar` block (the variables it keeps across its calls) is laid out as a stack

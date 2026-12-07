@@ -1,6 +1,7 @@
 /* zp_plan/chain.c — a call chain whose functions keep pointers across calls
  * (their base-page blocks are active together) */
-unsigned char tick(unsigned char v) { volatile unsigned char t = v; return t; }
+/* (never inlined, at link time either: many() keeps its pointers across calls of it) */
+__attribute__((noinline)) unsigned char tick(unsigned char v) { volatile unsigned char t = v; return t; }
 
 static unsigned int step(const unsigned char *p, unsigned char n) {
     unsigned int s = 0;

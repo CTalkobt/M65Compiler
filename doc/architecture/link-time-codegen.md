@@ -302,11 +302,35 @@ has a thunk differ from it only there), `test_cc_interop.sh` Test 2c.
 
 **B7: inlining across files.**
 
-- This needs the optimizer at link time, not only codegen: the modules are merged into one `ir::Module`, small
-  callees from other files are inlined, and the IR passes run again.
-- File-static names must be kept apart when modules merge. Each module's statics and string-literal labels get a
-  per-module prefix; IRBuilder numbers its string literals `__str_N` per file, so two files' labels collide once merged.
-- This is the largest stage, and the last.
+*Status:* done (#1056), as **per-unit inlining** (a decision of 2026-12-07, in place of the merged module first
+planned: each object keeps its own ca45 settings, overlay, sections and `-O` / `-f` options, which one merged object
+could not). cc45 inlines by lowering the callee's syntax tree again (IRBuilder); ln45 has only IR, so it has an
+inliner of its own on the IR (`IRInline.cpp`):
+
+- *Which callees:* those cc45 would inline in their own file. IRBuilder records its decision in the IR
+  (`Function::inlineCandidate`: `-fmax-inline-ir-size`, no inline asm, labels, static locals, weak, ...), and
+  `ir::crossInlinable` adds what only another file's code cannot have: no file-static symbol or string literal of
+  the callee's module, no call of itself, nothing tied to its frame (a far, banked or placed object of its file). A
+  name two objects define, a weak function and a struct method are left alone. Code stays in its overlay: a callee is
+  inlined only into an object of the same overlay (or resident into resident), and never out of a `--far-object`
+  object. The names the copied code uses that the caller's module does not define become its externs (with what the
+  callee's module knew of them: a `__zp` variable, a known size, `volatile`).
+- *Into which callers:* those of an object whose record allows inlining (`CodegenOptions::linkInlineSize`: cc45's
+  inlining on, `-O2`; `-fno-inline-small-functions` turns it off for the file's calls).
+- *How:* `ir::inlineCalls` copies the callee's blocks into the caller with vregs and labels of its own. A parameter
+  the callee never assigns is a copy of the argument; one it assigns is a local, stored into. Each return becomes a
+  copy to the call's result and a branch to the code after the call. The new blocks are joined to the block before
+  them where that is their only way in, as IRBuilder's inlining leaves the code. The copied instructions keep their
+  source lines (the callee's file), with the call's line as their `callLoc`, as cc45's inlined code has.
+- *Then:* the IR passes run again on the functions that took code (`ir::runPasses`, the pipeline cc45's
+  `CodegenStage` runs, now shared), with the passes the caller's file had on (`CodegenOptions::irPassesOn`,
+  `irUnrollBytes`). They run in a module holding only those functions, so a pass that changes a static function from
+  its calls (`ConstArgs`, `ParamNarrowing`) and purity inference are left out.
+- The callee stays in the program: other calls, its address, another object without IR may still need it.
+
+`ln45 --lto-report` lists the calls inlined (`inline _f into _main`); `CC45_NO_LTO_INLINE=1` turns it off, for
+comparing. Calls in the inlined code are not inlined in turn. Tests: `test_lto.sh` (`lto_inline`: what is inlined
+and what is not, results in xemu in both conventions and mixed, `-fno-inline-small-functions`).
 
 ### B.7 Options and the user's view
 
@@ -381,7 +405,7 @@ makes every LTO link regenerate the library functions it uses. Measure first.
 | B4 | real clobbers across files | yes | medium |
 | B5 | cross-module recursion under SAC | yes (links that failed now succeed) | medium |
 | B6 | conventions without thunks (done, #1055) | yes | small |
-| B7 | inlining across files (merged modules, link-time IR passes) | yes | large |
+| B7 | inlining across files (done, #1056: per unit, link-time IR passes) | yes | large |
 
 **What closes #1026.** A1 can ship in a v1.x release. B1, B2 and B3 close #1026, with astrocrash as the
 measurement. B4 to B7 are each a new issue in the v2.0 milestone.

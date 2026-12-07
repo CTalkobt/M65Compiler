@@ -1837,14 +1837,15 @@ fi
 
 # A function that calls itself in static allocation (#1013): no stack-frame
 # warning, its self-call marked for ln45, which still rejects a cycle
-# through another file
+# through another file (not inlined at link time, #1056: g inlined into f
+# makes the cycle a self-call ln45 generates as cc45 would)
 printf 'typedef unsigned char u8;\nu8 oprim[16];\nunsigned long d(u8 i) { unsigned long v = i; if (oprim[i]) v += d(oprim[i]) * 3; return v; }\n' > build/test/test_selfrec.c
 printf 'int g(int);\nint f(int n) { if (n == 0) return 0; return f(n - 1) + g(n) + 1; }\nint main(void) { return f(3); }\n' > build/test/test_selfrec_m1.c
 printf 'int f(int);\nint g(int n) { return n > 5 ? f(n - 6) : n; }\n' > build/test/test_selfrec_m2.c
 if ./bin/cc45 -O2 -S build/test/test_selfrec.c -o build/test/test_selfrec.s45 2> build/test/test_selfrec.err &&
    ! grep -q 'uses a stack frame' build/test/test_selfrec.err && grep -q 'cc45.selfrec._d = 1' build/test/test_selfrec.s45 &&
    grep -q 'self-call:' build/test/test_selfrec.s45 &&
-   ./bin/cc45 -O2 -c build/test/test_selfrec_m1.c -o build/test/test_selfrec_m1.o45 2>/dev/null &&
+   ./bin/cc45 -O2 -fno-inline-small-functions -c build/test/test_selfrec_m1.c -o build/test/test_selfrec_m1.o45 2>/dev/null &&
    ./bin/cc45 -O2 -c build/test/test_selfrec_m2.c -o build/test/test_selfrec_m2.o45 2>/dev/null &&
    ! ./bin/ln45 -basic -o build/test/test_selfrec_m.prg build/test/test_selfrec_m1.o45 build/test/test_selfrec_m2.o45 lib/build/c45.lib > build/test/test_selfrec_m.log 2>&1 &&
    grep -q "'_f' uses static allocation but is recursive" build/test/test_selfrec_m.log; then

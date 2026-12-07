@@ -68,6 +68,10 @@ void IRBuilder::generate(TranslationUnit& unit) {
     }
 
     unit.accept(*this);
+    // what this file would inline (for ln45's inlining across files, #1056)
+    for (auto& fn : module_.functions)
+        fn.inlineCandidate = inlineCandidates_.count(fn.name) ||
+                             (!fn.name.empty() && fn.name[0] == '_' && inlineCandidates_.count(fn.name.substr(1)));
     // what was declared volatile (by name: a local of the same name only
     // makes CSE keep more loads)
     for (const auto& n : volatileNames_) module_.volatileGlobals.insert("_" + n);
