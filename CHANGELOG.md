@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45 LTO: no inlining of a function that reads a file-static struct's member (#1084)
+
+- B7's check for a callee naming its file's statics compared the operand's whole name, so a static read at an offset
+  (`@_closet+2`, a struct member) passed, and the inlined code named a symbol the caller's object cannot reach
+  (`undefined symbol '_closet'`, the link failed). It now compares the symbol, as it does for the externs the copied
+  code needs: a global struct's member (`@_shelf+3`) inlined made `_shelf+3` an extern; now `_shelf`.
+
 ### disk45 `create --dir-sectors N`: files on the directory track (#1082)
 
 - The directory keeps `N` sectors of its track (marked used in the BAM, recorded in two bytes the format leaves
