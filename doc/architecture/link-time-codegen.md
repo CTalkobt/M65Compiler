@@ -26,8 +26,9 @@ is only for builds without it (`-O0`, `-fno-lto`), and Part A's warning is what 
 - **Candidates.** cc45 chooses each block's variables one function at a time (`IRCodeGen.cpp`, pointers first, then
   by use). It records every candidate as `cc45.zc.<storage symbol>`, a value holding the variable's size, whether it
   is a pointer, its uses, and the loads and stores through it.
-- **Placement.** ln45 places the blocks in `$80`-`$F1`, above the register pool the program uses
-  (`O45Linker::computeZarOverlay`). Two functions share bytes when neither reaches the other through calls.
+- **Placement.** ln45 places the blocks in `$80`-`$F1`, above the register pool the program uses and below any range
+  an asm object reserves with ca45 `.bpreserve` (#1075: its variables at fixed addresses, which ln45 cannot otherwise
+  see) (`O45Linker::computeZarOverlay`). Two functions share bytes when neither reaches the other through calls.
 - **Wrappers.** When a block does not fit, ln45 reaches the function through a **wrapper**
   (`generateZarWrappers`). The wrapper saves the block, calls the function, then restores the block: `11 × size + 50` bytes
   of resident code and save area per entry point, and a slower call.
