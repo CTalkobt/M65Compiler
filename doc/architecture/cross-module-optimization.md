@@ -11,8 +11,8 @@ cc45 or ln45 produces.**
 
 - All of it is in `lib45-phases.a`, which no tool links: the phase classes,
   and the phase code that used to sit in live files (O45Linker's analysis
-  passes in `O45LinkerPhases.cpp`, `IRCodeGenPhases.cpp`,
-  `O45WriterPhases.cpp`, `OptimizeStagePhases.cpp`, `CodegenStagePhases.cpp`).
+  passes in `O45LinkerPhases.cpp`, `OptimizeStagePhases.cpp`,
+  `CodegenStagePhases.cpp`; `IRCodeGenPhases.cpp` and `O45WriterPhases.cpp`, the IPO hints, are deleted).
   `make all` still builds it, so it keeps compiling.
 - What used to run (function profiling in cc45, the analysis passes and
   `CrossModuleOptimizer` in ln45) only collected data nobody read or printed
@@ -44,10 +44,10 @@ part of the phase code described here.
 | `GlobalFunctionDatabase` | `GlobalFunctionDatabase.cpp/.hpp` | No (cc45, filled by `IPOProfiler`) | None — nothing read it |
 | `IPOAnalyzer` | `IPOAnalyzer.cpp/.hpp` | No | None |
 | `SpecializationCodeGenerator`, `SpecializationOptimizer`, `IRSpecializationGenerator` | same names | No | None |
-| `IRCodeGen::collectIPOHints()`, the IPO hints option of `O45Writer` | `IRCodeGenPhases.cpp`, `O45WriterPhases.cpp` | No (cc45) | Never called; `.o45` files carry no IPO hints section |
+| `IRCodeGen::collectIPOHints()`, the IPO hints option of `O45Writer` | deleted (#1051) | No (cc45) | Never called; `.o45` files carried no IPO hints section |
 | `IRCodeGen::setDeadCodeFunctions` / inline-only set | `IRCodeGen.hpp` | cc45 | Never called; the sets are always empty |
 | `OptimizeStage::performCrossModuleOptimization`, `CodegenStage::applyIPOSpecialization` | `OptimizeStagePhases.cpp`, `CodegenStagePhases.cpp` | No (cc45 at `-O2`+) | Counted leaf/small functions and printed them with `-vv`; nothing else |
-| `O45Linker` analysis passes: `analyzeIPOHints`, `applyIPOHints`, `analyzeConstantParameters`, `analyzeIRMetadata`, `analyzeSpecializations`, `analyzeCallRouting`, `analyzeInlining`, `generateDispatchers`, `integrateDispatcherAssembly`, `emitDispatcherAssemblyOutput`, and the 46 report/benchmark/regression/tuning/profile functions only they reached | `O45LinkerPhases.cpp` | No (ln45, objdump45) | Analysis and log lines only; no code was added, removed or redirected |
+| `O45Linker` analysis passes: `analyzeIPOHints`, `applyIPOHints`, `analyzeIRMetadata`, `analyzeSpecializations`, `analyzeCallRouting` (these five deleted with the IR metadata they read, #1051), `analyzeConstantParameters`, `analyzeInlining`, `generateDispatchers`, `integrateDispatcherAssembly`, `emitDispatcherAssemblyOutput`, and the 46 report/benchmark/regression/tuning/profile functions only they reached | `O45LinkerPhases.cpp` | No (ln45, objdump45) | Analysis and log lines only; no code was added, removed or redirected |
 | `CrossModuleOptimizer` (Phase 91.4) | `CrossModuleOptimizer.cpp/.hpp` | No (ln45) | Ran in `ln45_main.cpp` **after** `linker.link()` had produced the binary, on a copy of the linker; only printed `[Phase 91.4] ...` lines to stderr |
 | Phase 99: `CrossModuleVariableDatabase`, `MemoryBankAssigner`, `BankLayoutGenerator`, `BankSetupOptimizer`, `BankAwareCodeGenerator` | `src/main/*.cpp/.hpp` | No | None |
 | Phase 100: `OptimizationHintCollector`, `OptimizationConstraintResolver`, `LinkTimeOptimizationCoordinator`, `OptimizationDependencyAnalyzer`, `LinkTimeOptimizationCodeGenerator`, `LinkTimeOptimizationValidator` | `src/main/*.cpp/.hpp` | No | None |

@@ -4,7 +4,7 @@ The `.o45` object format code (`O45Reader.cpp`, `O45Writer.cpp`, `O45Linker.cpp`
 
 ## `make test-o45` — format unit test (also in `make test`)
 
-`src/test/test_o45.cpp`, built as `bin/test_o45` and linked directly against `O45Writer`, `O45DebugSections`, `O45Reader`, `O45IRSerializer`, `O45Linker` and `O45Archive` (and `Pack45`, `Logger`). It writes objects in memory and checks the exact bytes and the read-back (header layout, segments, symbol and relocation tables, …).
+`src/test/test_o45.cpp`, built as `bin/test_o45` and linked directly against `O45Writer`, `O45DebugSections`, `O45Reader`, `O45Linker` and `O45Archive` (and `Pack45`, `Logger`). It writes objects in memory and checks the exact bytes and the read-back (header layout, segments, symbol and relocation tables, …).
 
 ```bash
 make test-o45

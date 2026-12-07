@@ -26,6 +26,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   build's object is linked as compiled, with a warning. An object with the record is about 3 times as large.
 - `src/test/test_lto.sh` (`make test`): a third of the test programs both ways (`--all`: every one), mixed links,
   another build's record, a damaged one; `LTO=1 make test-xemu` runs the runtime tests with `-flto`.
+- The old summary record it replaces is gone: `O45IRSerializer` / `O45IRMetadata` (never written: its use in
+  `O45Writer` was commented out), the IPO hints option `$50` (never written; a `$50` option is now skipped as
+  unknown) and the code that only read them (`IRCodeGen`'s per-function IR tracking, `O45Linker`'s
+  `analyzeIRMetadata` / `analyzeIPOHints` / `applyIPOHints` / `analyzeSpecializations` / `analyzeCallRouting`).
+  Nothing a tool writes changes.
 
 ### ln45: a base-page plan that does not fit the link is named (#1026)
 

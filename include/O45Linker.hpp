@@ -9,7 +9,6 @@
 #include "O45Reader.hpp"
 #include "O45Writer.hpp"
 #include "O45Archive.hpp"
-#include "O45IRSerializer.hpp"
 
 // Decodes a raw relocation byte stream (as stored in O45File::textRelocs/dataRelocs)
 // back into a list of high-level O45Reloc entries.
@@ -78,12 +77,6 @@ public:
     // Maps function name → parameter index → (isConstant, value)
     const std::map<std::string, std::map<int, SpecializedParam>>& getSpecializedParams() const {
         return specializedParams_;
-    }
-
-    // Phase 4.3: After a successful link, retrieve aggregated IPO hints from all objects
-    // Returns merged IPO hints with global call counts and optimization metadata
-    const O45IPOHints& getAggregatedIPOHints() const {
-        return aggregatedIPOHints_;
     }
 
     // Phase 52: After a successful link, retrieve function specialization analysis
@@ -716,22 +709,6 @@ private:
     // Tracks which parameters are TRULY constant across all call sites
     std::map<std::string, std::map<int, SpecializedParam>> specializedParams_;
 
-    // Phase 4.3: IPO Hints aggregation
-    // Merged IPO hints from all objects with global call counts and optimization metadata
-    O45IPOHints aggregatedIPOHints_;
-
-    // Phase 4.4: IPO Hints application
-    // Track functions that have optimization hints from IPO analysis
-    // Maps function name → whether dispatcher/optimization should be applied
-    std::map<std::string, bool> ipoOptimizationCandidates_;
-    // Track leaf functions identified by IPO hints
-    std::set<std::string> ipoLeafFunctions_;
-
-    // Phase 50: IR Metadata analysis
-    // Merged IR metadata from all objects (across compilation units)
-    // Maps function name → O45IRFunction with cross-file call information
-    std::map<std::string, O45IRFunction> mergedIRFunctions_;
-
     // Phase 52: Specialization analysis results
     // Maps function name → specialization analysis (patterns, frequencies, profitability)
     std::map<std::string, SpecializationAnalysis> specializationAnalysis_;
@@ -786,12 +763,7 @@ private:
     void buildFuncAttrs();
     void buildCallGraph();
     void computeTransitiveClobbers();
-    void analyzeIPOHints();             // Phase 4.3: Aggregate IPO hints from all input objects
-    void applyIPOHints();               // Phase 4.4: Apply IPO hints to optimization decisions
     void analyzeConstantParameters();  // Cross-file parameter analysis from .param_const metadata
-    void analyzeIRMetadata();           // Phase 50: Extract constant parameters from embedded IR
-    void analyzeSpecializations();      // Phase 52: Analyze profitable specialization patterns
-    void analyzeCallRouting();          // Phase 54: Analyze call site routing to specializations
     void analyzeInlining();             // Phase 55: Analyze cross-module inlining opportunities
     BenchmarkResult calculateBenchmarkMetrics(const std::string& programName);  // Phase 67: Calculate benchmark metrics
     std::string formatBenchmarkReport(const BenchmarkResult& result);  // Phase 68: Format report

@@ -1,4 +1,4 @@
-// O45LinkerPhases.cpp — O45Linker's analysis passes of phases 4.3-74 (IPO hints, specialization, call routing, inlining, dispatchers, benchmarks, regression, tuning, profiles): analysis and log lines only
+// O45LinkerPhases.cpp — O45Linker's analysis passes of phases 52-74 (specialization, call routing, inlining, dispatchers, benchmarks, regression, tuning, profiles): analysis and log lines only
 //
 // Moved out of O45Linker.cpp: nothing in the tools calls these, so
 // they are built into lib45-phases.a, which no tool links.
@@ -16,135 +16,6 @@
 #include <streambuf>
 #include <cstdlib>
 #include <iterator>
-
-// Phase 4.3 — Aggregate inter-TU optimization hints from all input objects
-// Merges IPO hints with global call counts and creates global optimization metadata
-void O45Linker::analyzeIPOHints() {
-    aggregatedIPOHints_.version = O45_IPO_HINTS_VERSION;
-
-    // Map from function name to aggregated hint (for deduplication)
-    std::map<std::string, O45IPOFunctionHints> hintsByFunc;
-
-    // Aggregate hints from all input objects
-    for (const auto& input : objects_) {
-        if (!input.obj.hasIPOHints) continue;
-
-        for (const auto& funcHints : input.obj.ipoHints.functions) {
-            if (hintsByFunc.find(funcHints.functionName) == hintsByFunc.end()) {
-                // First time seeing this function: use its hints
-                hintsByFunc[funcHints.functionName] = funcHints;
-            } else {
-                // Already have hints for this function: aggregate call counts
-                auto& existing = hintsByFunc[funcHints.functionName];
-                existing.callCount += funcHints.callCount;
-                existing.externalCallCount += funcHints.externalCallCount;
-
-                // Keep the maximum code size (in case there are differences)
-                if (funcHints.estimatedCodeSize > existing.estimatedCodeSize) {
-                    existing.estimatedCodeSize = funcHints.estimatedCodeSize;
-                }
-
-                // Merge flags (bitwise OR)
-                existing.flags |= funcHints.flags;
-            }
-        }
-    }
-
-    // Populate aggregatedIPOHints with merged data
-    for (auto& [funcName, hints] : hintsByFunc) {
-        aggregatedIPOHints_.functions.push_back(hints);
-    }
-
-    if (warnStream_) {
-        ln45debug() << "DEBUG: IPO Hints: Aggregated " << aggregatedIPOHints_.functions.size()
-                     << " functions from " << objects_.size() << " objects" << std::endl;
-    }
-}
-
-// Phase 4.4 — Apply inter-TU optimization hints to guide dispatcher generation
-// Uses IPO hints to identify optimization candidates and enhance dispatcher decisions
-void O45Linker::applyIPOHints() {
-    ipoOptimizationCandidates_.clear();
-    ipoLeafFunctions_.clear();
-
-    // Process each function in aggregated IPO hints
-    for (const auto& funcHints : aggregatedIPOHints_.functions) {
-        // Track leaf functions for optimization opportunities
-        if (funcHints.flags & FUNC_FLAG_LEAF) {
-            ipoLeafFunctions_.insert(funcHints.functionName);
-
-            if (warnStream_) {
-                ln45debug() << "DEBUG: IPO leaf function: " << funcHints.functionName << std::endl;
-            }
-        }
-
-        // Mark functions with multiple call sites as optimization candidates
-        // These functions benefit from dispatcher generation or inlining
-        if (funcHints.callCount >= 2) {
-            ipoOptimizationCandidates_[funcHints.functionName] = true;
-
-            if (warnStream_) {
-                ln45info() << "INFO: IPO optimization candidate: " << funcHints.functionName
-                            << " (calls=" << funcHints.callCount << ", size="
-                            << funcHints.estimatedCodeSize << " bytes)" << std::endl;
-            }
-        }
-
-        // Check for functions with external call sites
-        // These require dispatcher generation for cross-module dispatch
-        if (funcHints.externalCallCount > 0) {
-            if (warnStream_) {
-                ln45info() << "INFO: IPO external dispatcher needed: " << funcHints.functionName
-                            << " (" << (int)funcHints.externalCallCount << " external calls)" << std::endl;
-            }
-        }
-
-        // Log specialization patterns if present
-        if (!funcHints.specializations.empty()) {
-            if (warnStream_) {
-                ln45debug() << "DEBUG: IPO specialization patterns for " << funcHints.functionName
-                            << ": " << funcHints.specializations.size() << " patterns" << std::endl;
-            }
-        }
-    }
-
-    // Phase 4.4: Validate IPO hints against actual function data
-    // Check that symbols exist in global symbol map and flags are consistent
-    int validated = 0;
-    int mismatches = 0;
-    for (const auto& funcHints : aggregatedIPOHints_.functions) {
-        auto symIt = globalSymbols_.find(funcHints.functionName);
-        if (symIt == globalSymbols_.end()) {
-            // Symbol not found in final link
-            if (warnStream_) {
-                *warnStream_ << "WARN: IPO hint for undefined symbol: " << funcHints.functionName << std::endl;
-            }
-            mismatches++;
-        } else {
-            validated++;
-            // Symbol found, check consistency with function attributes
-            auto attrIt = funcAttrs_.find(funcHints.functionName);
-            if (attrIt != funcAttrs_.end()) {
-                // Verify leaf flag consistency
-                bool symbolIsLeaf = (attrIt->second.flags & FUNC_FLAG_LEAF) != 0;
-                bool ipoSaysLeaf = (funcHints.flags & FUNC_FLAG_LEAF) != 0;
-
-                if (symbolIsLeaf != ipoSaysLeaf) {
-                    if (warnStream_) {
-                        ln45debug() << "DEBUG: IPO hint leaf flag mismatch: " << funcHints.functionName
-                                    << " (symbol=" << symbolIsLeaf << ", ipo=" << ipoSaysLeaf << ")" << std::endl;
-                    }
-                }
-            }
-        }
-    }
-
-    if (warnStream_) {
-        ln45info() << "INFO: IPO Hints Applied: " << ipoOptimizationCandidates_.size()
-                     << " candidates, " << ipoLeafFunctions_.size() << " leaf functions, "
-                     << validated << " validated, " << mismatches << " mismatches" << std::endl;
-    }
-}
 
 // 3.2a — Analyze constant parameters across all object files
 // Finds parameters that are ALWAYS constant across all call sites
@@ -186,181 +57,6 @@ void O45Linker::analyzeConstantParameters() {
         if (warnStream_) {
             ln45info() << "OPTIMIZE: Function " << funcName << " has " << paramMap.size()
                         << " constant parameter(s)" << std::endl;
-        }
-    }
-}
-
-// Phase 50: Analyze IR metadata from all linked objects
-// Extract constant parameters across compilation units and build merged IR function map
-void O45Linker::analyzeIRMetadata() {
-    mergedIRFunctions_.clear();
-
-    // Collect IR metadata from all objects
-    for (const auto& obj : objects_) {
-        if (!obj.obj.hasIRMetadata()) {
-            continue;  // Object has no IR metadata
-        }
-
-        if (warnStream_) {
-            ln45debug() << "DEBUG: Object " << obj.filename << " has IR metadata (v"
-                        << (int)obj.obj.irMajorVersion << "." << (int)obj.obj.irMinorVersion << ")"
-                        << " with " << obj.obj.irMetadata.functions.size() << " functions" << std::endl;
-        }
-
-        // Merge functions from this object's IR
-        for (const auto& irFunc : obj.obj.irMetadata.functions) {
-            auto it = mergedIRFunctions_.find(irFunc.functionName);
-            if (it == mergedIRFunctions_.end()) {
-                // First occurrence of this function
-                mergedIRFunctions_[irFunc.functionName] = irFunc;
-            } else {
-                // Merge call information from multiple compilation units
-                auto& merged = it->second;
-                merged.callSites.insert(merged.callSites.end(),
-                                       irFunc.callSites.begin(),
-                                       irFunc.callSites.end());
-
-                // Update call graph
-                for (const auto& callEntry : irFunc.callGraph) {
-                    auto cgIt = std::find_if(merged.callGraph.begin(), merged.callGraph.end(),
-                                            [&](const O45IRCallGraphEntry& e) {
-                                                return e.calleeName == callEntry.calleeName;
-                                            });
-                    if (cgIt != merged.callGraph.end()) {
-                        cgIt->callCount += callEntry.callCount;
-                    } else {
-                        merged.callGraph.push_back(callEntry);
-                    }
-                }
-            }
-        }
-    }
-
-    // Analyze merged IR to detect constant parameters
-    for (auto& [funcName, irFunc] : mergedIRFunctions_) {
-        if (warnStream_) {
-            ln45debug() << "DEBUG: Analyzing IR for function " << funcName
-                        << " with " << irFunc.parameters.size() << " params and "
-                        << irFunc.callSites.size() << " call sites" << std::endl;
-        }
-
-        // For each parameter in this function
-        for (size_t paramIdx = 0; paramIdx < irFunc.parameters.size(); paramIdx++) {
-            const auto& param = irFunc.parameters[paramIdx];
-
-            // Check if all call sites pass the same constant value for this parameter
-            if (irFunc.callSites.empty()) {
-                continue;  // No call sites to analyze
-            }
-
-            bool allConstant = true;
-            int64_t constantValue = 0;
-
-            for (size_t siteIdx = 0; siteIdx < irFunc.callSites.size(); siteIdx++) {
-                const auto& site = irFunc.callSites[siteIdx];
-
-                if (paramIdx >= site.paramValues.size()) {
-                    allConstant = false;
-                    break;
-                }
-
-                if (!site.paramIsConst[paramIdx]) {
-                    allConstant = false;
-                    break;
-                }
-
-                int64_t siteValue = site.paramValues[paramIdx];
-                if (siteIdx == 0) {
-                    constantValue = siteValue;
-                } else if (siteValue != constantValue) {
-                    allConstant = false;
-                    break;
-                }
-            }
-
-            // If all call sites pass the same constant, mark this parameter as specialized
-            if (allConstant && !irFunc.callSites.empty()) {
-                specializedParams_[funcName][paramIdx] = {true, constantValue};
-
-                if (warnStream_) {
-                    ln45info() << "INFO: IR Analysis - Parameter " << funcName << "[" << paramIdx
-                                << "] is constant across all " << irFunc.callSites.size()
-                                << " call sites: " << constantValue << std::endl;
-                }
-            }
-        }
-    }
-}
-
-// Phase 52: Analyze profitable function specialization patterns
-// Detects call patterns (constant parameter combinations) and identifies
-// which functions would benefit from specialization (multiple distinct patterns)
-void O45Linker::analyzeSpecializations() {
-    specializationAnalysis_.clear();
-
-    // Analyze each merged IR function
-    for (const auto& [funcName, irFunc] : mergedIRFunctions_) {
-        if (irFunc.callSites.empty()) {
-            continue;  // No call sites to analyze
-        }
-
-        SpecializationAnalysis analysis;
-        analysis.functionName = funcName;
-
-        // Collect all unique call patterns
-        std::map<SpecializationPattern, int> patternCounts;
-        for (const auto& site : irFunc.callSites) {
-            SpecializationPattern pattern;
-
-            // Extract constant parameter values for this call site
-            bool allConstant = true;
-            for (size_t i = 0; i < site.paramValues.size(); i++) {
-                if (i >= site.paramIsConst.size() || !site.paramIsConst[i]) {
-                    allConstant = false;
-                    break;
-                }
-                pattern.push_back(site.paramValues[i]);
-            }
-
-            // Only consider call sites where all parameters are constant
-            if (allConstant && !pattern.empty()) {
-                patternCounts[pattern]++;
-                analysis.totalCalls++;
-            }
-        }
-
-        // Populate analysis results
-        for (const auto& [pattern, count] : patternCounts) {
-            analysis.patterns.push_back(pattern);
-            analysis.patternCounts.push_back(count);
-        }
-
-        // Determine profitability
-        // Profitable if: (1) multiple distinct patterns, OR (2) single pattern called frequently
-        if (analysis.patterns.size() >= 2) {
-            // Multiple patterns: worth specializing top patterns
-            analysis.isProfitable = true;
-
-            // Calculate top pattern frequency
-            if (!analysis.patternCounts.empty()) {
-                int maxCount = *std::max_element(analysis.patternCounts.begin(),
-                                                analysis.patternCounts.end());
-                analysis.topPatternFrequency = (float)maxCount / (float)analysis.totalCalls;
-            }
-        } else if (analysis.patterns.size() == 1 && analysis.totalCalls >= 5) {
-            // Single pattern called 5+ times: worth generating 1 specialization
-            analysis.isProfitable = true;
-            analysis.topPatternFrequency = 1.0f;
-        }
-
-        if (warnStream_ && analysis.isProfitable) {
-            ln45info() << "INFO: Function " << funcName << " has " << analysis.patterns.size()
-                        << " specialization pattern(s), " << analysis.totalCalls << " total calls"
-                        << " (top frequency: " << (analysis.topPatternFrequency * 100.0f) << "%)" << std::endl;
-        }
-
-        if (analysis.isProfitable) {
-            specializationAnalysis_[funcName] = analysis;
         }
     }
 }
@@ -426,87 +122,6 @@ void O45Linker::writeSpecializationReport(std::ostream& out) const {
 
         out << "  Profitable: " << (analysis.isProfitable ? "YES" : "NO") << "\n";
         out << "\n";
-    }
-}
-
-// Phase 54: Analyze call site routing opportunities
-// Determines which calls can be routed to specializations vs dynamic dispatch
-void O45Linker::analyzeCallRouting() {
-    callRoutingAnalysis_.clear();
-
-    // For each function that has specializations
-    auto recommended = getRecommendedSpecializations();
-    for (const auto& [funcName, patterns] : recommended) {
-        CallRoutingAnalysis routing;
-        routing.functionName = funcName;
-        routing.needsDispatcher = patterns.size() > 1;  // Multiple specializations need dispatcher
-        routing.dispatcherName = funcName + "__dispatch";
-
-        // Find all call sites to this function from IR
-        // Build list of routable vs dynamic calls
-        int routableCount = 0;
-
-        for (const auto& [callerName, irFunc] : mergedIRFunctions_) {
-            // Look through call sites for calls to this function
-            for (const auto& callSite : irFunc.callSites) {
-                if (callSite.calleeName != funcName) continue;
-
-                CallSiteInfo siteInfo;
-                siteInfo.callSiteOffset = callSite.instructionOffset;
-                siteInfo.calleeName = funcName;
-
-                // Check if this call site has a matching specialization pattern
-                bool hasMatchingPattern = false;
-                for (const auto& pattern : patterns) {
-                    // Check if call site arguments match pattern
-                    if (callSite.paramValues.size() == pattern.size()) {
-                        bool matches = true;
-                        siteInfo.argumentPattern.clear();
-
-                        for (size_t i = 0; i < pattern.size(); i++) {
-                            if (!callSite.paramIsConst[i] || callSite.paramValues[i] != pattern[i]) {
-                                matches = false;
-                                break;
-                            }
-                            siteInfo.argumentPattern.push_back(callSite.paramValues[i]);
-                        }
-
-                        if (matches) {
-                            hasMatchingPattern = true;
-                            siteInfo.isConstantPattern = true;
-                            siteInfo.targetFunction = funcName + "__"; // Will be filled with pattern suffix
-                            for (int64_t v : pattern) {
-                                siteInfo.targetFunction += std::to_string(v) + "_";
-                            }
-                            siteInfo.targetFunction.pop_back();  // Remove trailing underscore
-                            routing.routableCalls.push_back(siteInfo);
-                            routableCount++;
-                            break;
-                        }
-                    }
-                }
-
-                if (!hasMatchingPattern) {
-                    siteInfo.isConstantPattern = false;
-                    routing.dynamicCalls.push_back(siteInfo);
-                }
-            }
-        }
-
-        routing.totalCalls = routableCount + (int)routing.dynamicCalls.size();
-        if (routing.totalCalls > 0) {
-            routing.routablePercentage = (float)routableCount / (float)routing.totalCalls * 100.0f;
-        }
-
-        if (warnStream_) {
-            ln45info() << "INFO: Call routing for " << funcName << ": "
-                        << routableCount << "/" << routing.totalCalls << " routable ("
-                        << routing.routablePercentage << "%)" << std::endl;
-        }
-
-        if (!routing.routableCalls.empty() || !routing.dynamicCalls.empty()) {
-            callRoutingAnalysis_[funcName] = routing;
-        }
     }
 }
 
@@ -1319,17 +934,6 @@ void O45Linker::generateDispatchers() {
         // Only need dispatcher if 2+ specializations exist
         if (analysis.totalSpecializations < 2) continue;
 
-        // Phase 4.4: Check IPO hints for this function
-        uint16_t ipoCallCount = 0;
-        bool ipoIsLeaf = false;
-        for (const auto& ipoFunc : aggregatedIPOHints_.functions) {
-            if (ipoFunc.functionName == funcName) {
-                ipoCallCount = ipoFunc.callCount;
-                ipoIsLeaf = (ipoFunc.flags & FUNC_FLAG_LEAF) != 0;
-                break;
-            }
-        }
-
         // Create dispatcher stub for this function
         DispatcherStub dispatcher;
         dispatcher.dispatcherName = funcName + "__dispatch";
@@ -1342,8 +946,7 @@ void O45Linker::generateDispatchers() {
             DispatcherRoute route;
             route.targetFunction = callSite.targetFunction;
             route.argumentPattern = callSite.argumentPattern;
-            // Phase 4.4: Use IPO hint call count if available
-            route.callCount = (ipoCallCount > 0) ? ipoCallCount : 1;
+            route.callCount = 1;
 
             dispatcher.routes.push_back(route);
             dispatcher.routableCalls++;
@@ -1360,28 +963,13 @@ void O45Linker::generateDispatchers() {
         int estimatedRouteSize = dispatcher.routes.size() * 10;  // ~10 bytes per route
         dispatcher.estimatedCodeSize = 25 + estimatedRouteSize + 3;  // Base + routes + fallback
 
-        // Phase 4.4: Consider IPO hints when deciding to generate dispatcher
-        // If IPO hints show high call frequency, dispatcher is more beneficial
-        bool highCallFrequency = ipoCallCount >= 10;  // Threshold for beneficial dispatch
-        bool ipoRecommendsDispatcher = false;
-
-        if (highCallFrequency) {
-            // High call frequency makes dispatcher ROI better
-            ipoRecommendsDispatcher = true;
-            if (warnStream_) {
-                ln45info() << "INFO: Dispatcher for " << funcName
-                            << " recommended by IPO hints (calls=" << ipoCallCount << ")" << std::endl;
-            }
-        }
-
         // Determine if dispatcher is needed
         // Generate dispatcher if:
         // 1. 2+ specializations exist
         // 2. 2+ distinct call patterns routable OR dynamic calls present
-        // 3. IPO hints recommend it based on call frequency
         bool multiplePatterns = dispatcher.routes.size() > 1;
         bool hasDynamicCalls = dispatcher.dynamicCalls > 0;
-        dispatcher.generateDispatcher = multiplePatterns || hasDynamicCalls || ipoRecommendsDispatcher;
+        dispatcher.generateDispatcher = multiplePatterns || hasDynamicCalls;
 
         // Determine routing strategy
         if (dispatcher.dynamicCalls == 0 && dispatcher.routes.size() == 1) {

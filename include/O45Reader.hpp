@@ -73,25 +73,6 @@ struct O45File {
     // continuation entries joined back) and "kind scope name type location"
     std::vector<std::string> debugTypes;
     std::vector<std::string> debugVars;
-
-    // IR Metadata (Phase 47 - Extended .o45 format)
-    uint8_t irMajorVersion = 0;          // 0 = no IR present
-    uint8_t irMinorVersion = 0;
-    O45IRMetadata irMetadata;            // Parsed IR information (if present)
-
-    // Per-export IR and content flags
-    struct ExportInfo {
-        uint8_t contentFlags = O45_CONTENT_FLAG_NATIVE_CODE;  // What this export contains
-    };
-    std::map<std::string, ExportInfo> exportInfo;  // Export name -> content/IR info
-
-    // Phase 4.3: IPO Hints (inter-TU optimization)
-    O45IPOHints ipoHints;                // Parsed IPO hints (if present)
-    bool hasIPOHints = false;            // true if OPT_IPO_HINTS was found
-
-    // Helper to check if IR is present
-    bool hasIRMetadata() const { return irMajorVersion != 0; }
-    bool isIRCompatible() const { return irMetadata.isCompatible(); }
 };
 
 // Reads and parses a .o45 or .o65 file from a byte vector.

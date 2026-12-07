@@ -64,8 +64,8 @@ needed a first pass per target and was dropped in the review: LTO replaces it.)
 
 ### 1.4 What exists for IR in objects
 
-- **No bodies yet.** `O45IRSerializer` writes only summary metadata (`O45IRMetadata`), not function bodies, and its use
-  in `O45WriterPhases.cpp` is commented out. It belongs to the dead "phases" code; Part B replaces it.
+- **No bodies yet.** `O45IRSerializer` wrote only summary metadata (`O45IRMetadata`), not function bodies, and its use
+  in `O45Writer` was commented out. It belonged to the dead "phases" code; Part B replaced it (deleted in B2's follow-up).
 - **ca45 is a library.** `lib45/libca45.a` (`ca45::assemble`) already exists, for mmsim's dot-assembly.
 - **Codegen happens in cc45 only.** cc45 drives `IRCodeGen` from `CodegenStage::generateAssembly`, which also runs:
   - the #607 clobber rounds;
@@ -175,7 +175,7 @@ affected (the record is never linked into it).
 
 **The serializer.** The new `IRSerializer` (`include/IRSerializer.hpp`) has one function to write and one to read,
 next to `IR.hpp`, so a field added to the IR fails the round-trip test (§B.9) until it is serialized.
-`O45IRSerializer` and `O45IRMetadata` are deleted.
+`O45IRSerializer` and `O45IRMetadata` are deleted (done, with the IPO hints they fed).
 
 **Version mismatch.** A record from another cc45 build (a different build hash) or another format version is not
 used, and the object's machine code is linked. Two builds of cc45 are never assumed to generate the same code from the
