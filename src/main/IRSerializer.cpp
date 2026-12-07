@@ -480,12 +480,14 @@ void get(In& i, CodegenOptions& c) {
 }  // namespace
 
 std::vector<uint8_t> irser::write(const ir::Module& module, const CodegenOptions& opts, const std::string& buildId,
-                                  const std::string& assemblerArgs) {
+                                  const std::string& assemblerArgs, const std::set<std::string>& rotated) {
     Out o;
     o.str(buildId);
     o.str(assemblerArgs);
     put(o, opts);
     put(o, module);
+    o.u(rotated.size());
+    for (const auto& f : rotated) o.str(f);
     Out head;   // (the magic, the format and the string table before the body)
     std::vector<uint8_t> out{'I', 'R', '4', '5'};
     head.u(FORMAT);
@@ -520,6 +522,8 @@ bool irser::read(const std::vector<uint8_t>& data, Record& record, std::string& 
         get(i, record.opts);
         record.module = ir::Module{};
         get(i, record.module);
+        record.rotated.clear();
+        for (uint64_t n = i.u(); n > 0; n--) record.rotated.insert(i.str());
         if (i.at != data.size()) throw std::runtime_error("bytes after the module");
         return true;
     } catch (const std::exception& e) {

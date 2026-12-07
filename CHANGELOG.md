@@ -18,6 +18,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   bytes larger (cc45's `-O2` inlining trades size for fewer calls the same way); the single-file examples are
   unchanged. Test `test_lto.sh` (`lto_inline`, both conventions and mixed).
 
+### Link-time code generation, B3 step 1: the base-page candidates from the IR; every value live across a call (#1052)
+
+- A static-allocation function that makes calls now has every `char`, `int` and pointer temporary live across one of
+  its calls as a base-page candidate, not only the pointers dereferenced: the test programs are 5,966 bytes smaller
+  (366 programs, 126 smaller, none larger).
+- The candidate analysis is one function (`IRCodeGen::zpCandidatesOf`); `cc45cg::zpCandidates` runs it over a module's
+  IR, and ln45 chooses from it for the objects it generates again, instead of reading their `cc45.zc.*` records
+  (which stay, for `--zp-plan-out`). The IR record keeps the loop rotations cc45 kept (format 2), so ln45 sees the
+  same IR without the trial assemblies; an LTO build is still byte for byte the two-pass plan's (`test_lto.sh`).
+- Loop depth from the CFG was not added: the choice is by size, and loop weights would trade size for speed.
+
 ### cc45: a function's base-page block shares its bytes between locals never live together (#65)
 
 - A static-allocation function's `.zar` block (the variables it keeps across its calls) is laid out as a stack

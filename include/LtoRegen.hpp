@@ -43,6 +43,10 @@ Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& un
 // Returns the number of calls inlined
 int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vector<std::string>& farObjects = {});
 
+// The base-page candidates of the unit's functions (cc45cg::zpCandidates:
+// what its cc45.zc.* records say, from the IR). false: why, in diag
+bool candidates(const Unit& unit, std::vector<ZpCandidate>& out, std::ostream& diag);
+
 // The object of the code generated from the unit's IR with the facts
 // (nullptr: as cc45 made it). false: why, in diag
 bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag);

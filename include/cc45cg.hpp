@@ -29,6 +29,8 @@ using SizeTrial = std::function<bool(const std::vector<std::string>&, std::vecto
 struct Result {
     std::map<std::string, int> frames;   // function -> bytes of its stack frame
     std::set<std::string> selfRec;       // functions that call themselves kept in static allocation
+    std::vector<ZpCandidate> zpCandidates;   // the base-page candidates of the code returned (#1052)
+    std::set<std::string> rotated;           // the functions whose loop rotation was kept (the trials)
 };
 
 // An error of the code generator, with the source line it was generating
@@ -42,8 +44,17 @@ struct Error : std::runtime_error {
 // The module's assembly (an error: Error). The module is changed (loop rotation, the
 // functions' argLists). facts: nullptr in cc45; trial: empty for none;
 // trace: -Roptir's rotation lines; result: for cl45 (opts.lint)
+// rotations: the loop rotations to keep, decided before (cc45's, in its IR
+// record): no trials
 std::string generate(ir::Module& module, const CodegenOptions& opts, const ProgramFacts* facts,
-                     const SizeTrial& sizeTrial, std::ostream* trace, Result* result);
+                     const SizeTrial& sizeTrial, std::ostream* trace, Result* result,
+                     const std::set<std::string>* rotations = nullptr);
+
+// B3 step 1 (#1052): each function's base-page candidates in the module's
+// IR, as cc45's own analysis finds them (IRCodeGen::zpCandidatesOf), in the
+// order of the cc45.zc.* records (by storage symbol): what ln45 chooses from
+// (rotated: the loop rotations cc45 kept, as its record says)
+std::vector<ZpCandidate> zpCandidates(ir::Module module, const CodegenOptions& opts, const std::set<std::string>& rotated);
 
 // What link-time code generation knew of the program (ln45 --lto-report)
 void printFacts(const ProgramFacts& facts, std::ostream& out);

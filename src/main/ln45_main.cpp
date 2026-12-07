@@ -641,6 +641,13 @@ int main(int argc, char** argv) {
         std::set<std::string> ltoNames;
         for (const auto& u : ltoUnits) ltoNames.insert(u.unit.name);
         configured.setLtoInputs(ltoNames);
+        // the candidates: cc45's analysis over each object's IR (#1052)
+        {
+            std::map<std::string, std::vector<ZpCandidate>> cands;
+            for (const auto& u : ltoUnits)
+                if (!lto::candidates(u.unit, cands[u.unit.name], std::cerr)) return 1;
+            configured.setZpCandidates(std::move(cands));
+        }
         O45Linker asMade;
         if (!build(nullptr, asMade)) return 1;
         ProgramFacts facts;
