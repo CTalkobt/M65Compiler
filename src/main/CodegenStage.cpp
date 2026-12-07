@@ -297,16 +297,21 @@ void CodegenStage::generateAssembly() {
     }
     opts.lint = lint_ != nullptr;
     opts.allocReport = allocReport_;
-    if (lto_ && objectOnly_ && !lint_) {
+    // the IR record: the module as generation receives it (generation
+    // changes it), written after, with the loop rotations kept (#1052)
+    const bool record = lto_ && objectOnly_ && !lint_;
+    ir::Module recModule;
+    if (record) recModule = *irModule_;
+    cc45cg::Result r;
+    irOutput_ = cc45cg::generate(*irModule_, opts, nullptr, sizeTrial_, traceIROpt_ ? &std::cerr : nullptr, &r);
+    if (record) {
         // (the record without what only annotates cc45's assembly: -Rcodegen,
         // -Ralloc, CC45_OPMARK, the clobber trace; the code is the same, and
         // the object as without them)
         CodegenOptions rec = opts;
         rec.emitReasons = rec.allocReport = rec.opmark = rec.clobberTrace = false;
-        irRecord_ = irser::write(*irModule_, rec, toolchainBuildId(), ltoAsmArgs_);
+        irRecord_ = irser::write(recModule, rec, toolchainBuildId(), ltoAsmArgs_, r.rotated);
     }
-    cc45cg::Result r;
-    irOutput_ = cc45cg::generate(*irModule_, opts, nullptr, sizeTrial_, traceIROpt_ ? &std::cerr : nullptr, &r);
     if (lint_) { frames_ = r.frames; selfRec_ = r.selfRec; }
 
     if (allocReport_) irOutput_ = finishAllocReport(irOutput_, std::cerr);

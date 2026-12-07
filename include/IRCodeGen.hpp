@@ -6,6 +6,7 @@
 #include "VRegAllocator.hpp"
 #include "MachineState.hpp"
 #include "O45Types.hpp"
+#include "ProgramFacts.hpp"
 #include <ostream>
 #include <map>
 #include <string>
@@ -705,6 +706,12 @@ private:
     // (.loop / .loop_vars); empty when no loop has candidates
     std::map<size_t, int> blockLoop_;
     void planLoopRegisters(const ir::Function& fn);
+    // #1052: a function's base-page candidates (zpCandidatesOf), with their
+    // uses and loads/stores through them; and each function's, as found
+    // (zpCandidates(): cc45cg::zpCandidates gives them to ln45)
+    std::vector<uint32_t> zpCandidatesOf(const ir::Function& fn, const std::set<uint32_t>& addressed,
+                                         std::map<uint32_t, int>& uses, std::map<uint32_t, int>& derefs);
+    std::vector<ZpCandidate> zpCands_;
     size_t currentInstInBlock_ = 0; // index within current block's inst vector
 
     // Peek at the next instruction in the current block (or null if at end)
@@ -733,6 +740,9 @@ public:
         clobberOverrides_.clear();
         for (const auto& [n, rf] : o) { FuncClobbers f; f.regs = rf.first; f.flags = rf.second; clobberOverrides_[n] = f; }
     }
+    // the base-page candidates every function had (#1052), in the order of
+    // their records: ln45's choice under link-time code generation
+    const std::vector<ZpCandidate>& zpCandidates() const { return zpCands_; }
     // function -> (registers, flags) its code changes beyond what was assumed
     std::map<std::string, std::pair<uint8_t, uint8_t>> clobberFixes() const;
     // cl45 (#199): the stack frame of each function that has one (bytes),

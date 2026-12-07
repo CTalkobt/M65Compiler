@@ -152,10 +152,9 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
     return total;
 }
 
-bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag) {
-    const std::string asmName = unit.name + " (lto)";
-    // loop rotation's trial assemblies, in this process
-    cc45cg::SizeTrial trial = [&](const std::vector<std::string>& texts, std::vector<cc45cg::TrialResult>& res) {
+// loop rotation's trial assemblies, in this process
+static cc45cg::SizeTrial trialOf(const Unit& unit, const std::string& asmName) {
+    return [&unit, asmName](const std::vector<std::string>& texts, std::vector<cc45cg::TrialResult>& res) {
         res.clear();
         for (const auto& text : texts) {
             std::vector<uint8_t> bytes;
@@ -172,6 +171,21 @@ bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>&
         }
         return true;
     };
+}
+
+bool candidates(const Unit& unit, std::vector<ZpCandidate>& out, std::ostream& diag) {
+    try {
+        out = cc45cg::zpCandidates(unit.record.module, unit.record.opts, unit.record.rotated);
+    } catch (const std::exception& e) {
+        diag << "ln45: " << unit.name << ": link-time code generation: " << e.what() << std::endl;
+        return false;
+    }
+    return true;
+}
+
+bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag) {
+    const std::string asmName = unit.name + " (lto)";
+    cc45cg::SizeTrial trial = trialOf(unit, asmName);
 
     // (generate changes the module: loop rotation; each round starts from the record's)
     ir::Module module = unit.record.module;

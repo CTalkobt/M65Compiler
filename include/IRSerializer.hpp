@@ -11,13 +11,14 @@
 #include "CodegenOptions.hpp"
 #include "IR.hpp"
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace irser {
 
 // The stream's format; another format is not read
-constexpr uint32_t FORMAT = 1;
+constexpr uint32_t FORMAT = 2;   // (2: the rotations kept, #1052)
 
 // What a record holds: the toolchain build that wrote it (ln45 uses a record
 // only from its own: toolchainBuildId()), ca45's arguments for the object
@@ -28,10 +29,13 @@ struct Record {
     std::string assemblerArgs;
     CodegenOptions opts;
     ir::Module module;
+    // the functions whose loop rotation cc45 kept (its trials, #138): the
+    // code as cc45 made it, without the trials (cc45cg::zpCandidates, #1052)
+    std::set<std::string> rotated;
 };
 
 std::vector<uint8_t> write(const ir::Module& module, const CodegenOptions& opts, const std::string& buildId,
-                           const std::string& assemblerArgs);
+                           const std::string& assemblerArgs, const std::set<std::string>& rotated = {});
 
 // Read back. false (and why, in error): not a record of this format, or damaged
 bool read(const std::vector<uint8_t>& data, Record& record, std::string& error);

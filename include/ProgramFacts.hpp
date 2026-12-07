@@ -7,6 +7,17 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
+
+// A function's variable that can be kept in its base-page block (#1052):
+// what cc45cg::zpCandidates finds in the IR, and a cc45.zc.* record says
+struct ZpCandidate {
+    std::string fn, sym;      // the function, the variable's storage symbol
+    uint32_t size = 0;        // bytes
+    bool ptr = false;         // a pointer
+    uint32_t uses = 0;        // its mentions in the IR
+    uint32_t derefs = 0;      // the loads and stores through it
+};
 
 struct ProgramFacts {
     // B3 (#1052): each function's base-page block, chosen for exactly this

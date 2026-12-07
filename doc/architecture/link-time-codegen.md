@@ -237,13 +237,26 @@ generation per module is independent once the program facts are fixed, so ln45 r
 
 **B3: base-page blocks (this issue).**
 
-*Status (first PR):* steps 2 to 4 are in, and LTO is the default. The candidates are still the `cc45.zc.*` records of
-the code as cc45 made it, the same back-end analysis of the IR as cc45's local rule (`IRCodeGen`, in `libcc45cg.a`),
-read by ln45 from the object rather than called. So an LTO build is byte for byte the two-pass plan's build, which
-`test_lto.sh` checks for every test program. Step 1's function and its three improvements (every value live across a
-call, loop depth from the CFG, value in bytes saved) are the next PR of this stage, measured against that build.
-astrocrash: its three targets link with no plan and no wrappers, each byte-identical to its own two-pass build (TEXT
-9,393 bytes for the main program: the 8,494 below is from before the game grew; without the plan it does not link).
+*Status:* done (#1066, then step 1). LTO is the default. astrocrash: its three targets link with no plan and no
+wrappers, each byte-identical to its own two-pass build (TEXT 9,393 bytes for the main program: the 8,494 below is
+from before the game grew; without the plan it does not link).
+
+*Step 1, as built:* the analysis is `IRCodeGen::zpCandidatesOf`, which cc45's local rule and the `cc45.zc.*` records
+use; `cc45cg::zpCandidates(module, opts, rotated)` runs it over a module's IR and is what ln45 chooses from for the
+objects it generates again. It needs IRCodeGen's preparation of each function (the addresses taken, the parameters
+used in the parameter block, the static-allocation decision), so it runs the generator over the module, without the
+program's facts. The IR record keeps the loop rotations cc45's trials kept (`Record::rotated`, format 2), so it sees
+the IR the records were counted on without the trial assemblies: an LTO build stays byte for byte the two-pass plan's
+(`test_lto.sh`), and a link costs one more generation of each object (astrocrash's build: 27.0 s, then 28.1 s).
+Of the three improvements:
+- **every value live across a call** is in: any `char`, `int` or pointer temporary live across a call is a candidate,
+  not only the pointers dereferenced. The test programs are 5,966 bytes smaller (1,607,676 to 1,601,710 over 366;
+  126 smaller, none larger; with the library, which is built with the rule too); astrocrash is unchanged (its area
+  is full).
+- **loop depth from the CFG** is not done: the choice is by bytes saved (size), and loop weights would trade size for
+  speed. It would change only cc45's own rule (builds without LTO), which weighs loop blocks by their labels.
+- **the value in bytes saved** already is ln45's value (uses times size, plus 10 per load or store through a
+  pointer).
 
 1. **Candidates from the IR** (decided in the review). The candidate analysis moves out of `IRCodeGen::generate` into
    a back-end function, `cc45cg::zpCandidates(const ir::Function&, const CodegenOptions&)`, which cc45's local rule

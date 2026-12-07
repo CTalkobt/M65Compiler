@@ -8,7 +8,8 @@
 #include <sstream>
 
 std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, const ProgramFacts* facts,
-                             const SizeTrial& sizeTrial, std::ostream* trace, Result* result) {
+                             const SizeTrial& sizeTrial, std::ostream* trace, Result* result,
+                             const std::set<std::string>* rotations) {
     // the program's base-page blocks (B3, #1052): the -fzp-plan path, with
     // the link's choice (an object compiled with -fzp-plan takes it instead;
     // zpPlanHash 0: no plan records, the blocks are the link's own)
@@ -34,12 +35,14 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
                     auto c = facts->zpConv.find(inst.src1.name);
                     if (c != facts->zpConv.end()) inst.callConv = c->second ? ir::CallConv::ZP : ir::CallConv::STACK;
                 }
+    std::vector<ZpCandidate> lastCands;   // (the base-page candidates of gen's last code, #1052)
     auto gen = [&](const ir::Module& mod) {
         // #607: a function whose code changes a register or flag the
         // estimate of it did not have (what its .reg_clobbers / .flag_clobbers
         // declare, and what cc45 keeps in registers across a call of it) is
         // generated again with what was measured, until nothing is missing
         std::string out;
+        lastCands.clear();
         std::map<std::string, std::pair<uint8_t, uint8_t>> clobberOverrides;
         for (int round = 0; round < 4; round++) {
             std::ostringstream ss;
@@ -57,6 +60,7 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
                 throw Error(e.what(), codegen.lastLocFile(), std::max(codegen.lastLocLine(), 0));
             }
             out = ss.str();
+            lastCands = codegen.zpCandidates();
             if (opts.lint && result) { result->frames = codegen.frameSizes(); result->selfRec = codegen.selfRecSac(); }
             auto fixes = codegen.clobberFixes();
             if (fixes.empty()) break;
@@ -107,7 +111,20 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
     ir::optTrace = nullptr;
     std::string base = gen(module);
     std::string output = base;
-    if (!trial.empty() && sizeTrial && !opts.lint) {
+    std::vector<ZpCandidate> outCands = lastCands;
+    std::set<std::string> outRotated;
+    if (rotations && !trial.empty() && !opts.lint) {
+        // (decided before: those rotated, as the trials kept them)
+        ir::Module rot = module;
+        auto done = ir::optimizeLoopRotation(rot, [&](const ir::Function& f) {
+            return trial.count(f.name) > 0 && rotations->count(f.name) > 0;
+        });
+        if (!done.empty()) {
+            output = gen(rot);
+            outCands = lastCands;
+            outRotated.insert(done.begin(), done.end());
+        }
+    } else if (!trial.empty() && sizeTrial && !opts.lint) {
         ir::Module rot = module;
         auto rotated = ir::optimizeLoopRotation(rot, [&](const ir::Function& f) { return trial.count(f.name) > 0; });
         // each function's code bytes: from its start (its name, or its SAC
@@ -131,6 +148,7 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
         };
         std::vector<cc45cg::TrialResult> res;
         std::string text1 = rotated.empty() ? std::string() : gen(rot);
+        std::vector<ZpCandidate> cands1 = lastCands, candCands;
         if (!rotated.empty() && sizeTrial({base, text1}, res) && res.size() == 2) {
             auto s0 = sizesOf(res[0]), s1 = sizesOf(res[1]);
             std::set<std::string> keep;
@@ -145,6 +163,7 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
             uint32_t candSize = 0;
             if (keep.size() == rotated.size()) {
                 cand = text1;
+                candCands = cands1;
                 candSize = res[1].textSize;
             } else if (!keep.empty()) {
                 ir::Module mix = module;
@@ -153,16 +172,38 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
                         for (const auto& rf : rot.functions)
                             if (rf.name == fn.name) { fn = rf; break; }
                 cand = gen(mix);
+                candCands = lastCands;
                 std::vector<cc45cg::TrialResult> rc;
                 if (sizeTrial({cand}, rc) && rc.size() == 1) candSize = rc[0].textSize;
                 else cand.clear();
             }
             // (and the file's code no larger as a whole)
-            if (!cand.empty() && candSize <= res[0].textSize) output = cand;
+            if (!cand.empty() && candSize <= res[0].textSize) {
+                output = cand;
+                outCands = candCands;
+                outRotated = keep;
+            }
             else if (!cand.empty() && trace)
                 *trace << "[rotate] the file: undone (" << res[0].textSize << " -> " << candSize << " bytes)" << std::endl;
         }
     }
 
+    if (result) {
+        result->zpCandidates = std::move(outCands);
+        result->rotated = std::move(outRotated);
+    }
     return output;
+}
+
+std::vector<ZpCandidate> cc45cg::zpCandidates(ir::Module module, const CodegenOptions& opts,
+                                              const std::set<std::string>& rotated) {
+    // (the code as cc45 made it, without the program's facts: the
+    // candidates of its records; its loop rotations, without the trials)
+    Result r;
+    CodegenOptions o = opts;
+    o.lint = false;
+    generate(module, o, nullptr, SizeTrial(), nullptr, &r, &rotated);
+    std::stable_sort(r.zpCandidates.begin(), r.zpCandidates.end(),
+                     [](const ZpCandidate& a, const ZpCandidate& b) { return a.sym < b.sym; });
+    return r.zpCandidates;
 }

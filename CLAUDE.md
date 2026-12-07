@@ -105,8 +105,8 @@ module's IR in the object (`OPT_IR`, `IRSerializer.cpp`); ln45 generates its cod
 (`LtoRegen.cpp`) and assembles it as `ca45 -c` does (`Ca45Object.cpp`, shared with ca45). Only a record of the same
 toolchain build is used (`obj/buildid.h`, a hash of the sources). A field added to `ir::Module` or `CodegenOptions`
 goes into the serializer too (`test_lto.sh` finds one missing: programs built both ways differ). B3 (#1052): ln45
-chooses the base-page blocks for the program (`buildZpPlan` in memory over the `cc45.zc.*` records of the code as
-compiled, `ProgramFacts`, rounds while the register pool grows), so an LTO build is byte for byte the two-pass
+chooses the base-page blocks for the program (`buildZpPlan` in memory over the candidates of each object's IR,
+`cc45cg::zpCandidates`: what its `cc45.zc.*` records say; `ProgramFacts`, rounds while the register pool grows), so an LTO build is byte for byte the two-pass
 `--zp-plan-out` / `-fzp-plan` build; `ln45 --lto-report`, `nm45 --ir`, `objdump45 --ir`. Rebuild with a full `make`:
 `make bin/ln45` alone gives ln45 another build id than cc45 (every record then "from another build").
 

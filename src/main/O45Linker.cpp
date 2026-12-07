@@ -3352,6 +3352,17 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
         // objects it generates again, else every object but the library's)
         bool library = zpChoiceOn_ ? !ltoInputs_.count(input.filename)
                                    : input.filename.find(".lib(") != std::string::npos;
+        // (an object link-time code generation makes: the candidates in its IR, #1052)
+        auto fromIr = zpChoiceOn_ ? zpCandidates_.find(input.filename) : zpCandidates_.end();
+        if (!library && fromIr != zpCandidates_.end()) {
+            for (const auto& c : fromIr->second) {
+                planned.insert(c.fn);
+                if (!c.size) continue;
+                uint32_t value = c.uses * c.size + (c.ptr ? 10 * c.derefs : 0);
+                if (value) cands.push_back({c.fn, c.sym, c.size, value});
+            }
+            continue;
+        }
         for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.zc.", 0) == 0) {
                 std::string sym = exp.name.substr(8);

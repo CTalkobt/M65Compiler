@@ -1,4 +1,5 @@
 #pragma once
+#include "ProgramFacts.hpp"
 #include <vector>
 #include <string>
 #include <set>
@@ -402,6 +403,10 @@ public:
     // LTO inputs' (every other block keeps its size); after link(), zpPlan().
     // areaFloor: the area starts at least there (the register pool of the
     // code generated with the choice, a round)
+    // #1052: the base-page candidates of the objects link-time code
+    // generation makes (object -> cc45cg::zpCandidates' over its IR): the
+    // choice takes them instead of those objects' cc45.zc.* records
+    void setZpCandidates(std::map<std::string, std::vector<ZpCandidate>> c) { zpCandidates_ = std::move(c); }
     void setZpChoice(uint32_t areaFloor) { zpChoiceOn_ = true; zarLoFloor_ = areaFloor; }
     const std::map<std::string, std::set<std::string>>& zpPlan() const { return zpPlan_; }
     // (for the report: each candidate's value, the area the choice had)
@@ -829,6 +834,7 @@ private:
         const std::map<std::string, uint32_t>& sizes, std::map<std::string, std::set<std::string>>& reach);
     void buildZpPlan(std::map<std::string, std::set<std::string>>& reach, uint32_t area);
     std::string zpPlanOut_;
+    std::map<std::string, std::vector<ZpCandidate>> zpCandidates_;
     bool zpChoiceOn_ = false;
     std::set<std::string> ltoInputs_;
     uint32_t zarLoFloor_ = 0x30;

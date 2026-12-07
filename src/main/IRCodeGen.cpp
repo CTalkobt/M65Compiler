@@ -455,7 +455,7 @@ void IRCodeGen::findArgTargets(const ir::Function& fn) {
                 if (!arg.isVreg() || !intType(arg.type)) continue;
                 uint32_t v = arg.vregId;
                 if (v < fn.paramTypes.size() || defs[v] != 1 || uses[v] != 1 || fn.localSlotVregs.count(v) ||
-                    fn.memoryVregs.count(v) || argTargets_.count(v)) continue;
+                    fn.memoryVregs.count(v) || argTargets_.count(v) || zarVregs_.count(v)) continue;
                 // its definition in this block, before the call, and safe from there on
                 size_t d = c;
                 for (size_t i = 0; i < c; i++)
@@ -557,8 +557,10 @@ void IRCodeGen::findStoreTargets(const ir::Function& fn) {
             uint32_t t = st.src1.vregId, l = st.src2.vregId;
             auto home = zarVregs_.find(l);
             if (home == zarVregs_.end() || !fn.localSlotVregs.count(l) || fn.memoryVregs.count(l)) continue;
+            // (not one with a place of its own in the block: the store would
+            // be left out, the local never written, #1052)
             if (t < fn.paramTypes.size() || defs[t] != 1 || uses[t] != 1 || fn.localSlotVregs.count(t) ||
-                fn.memoryVregs.count(t) || argTargets_.count(t) || storeTargets_.count(t)) continue;
+                fn.memoryVregs.count(t) || argTargets_.count(t) || storeTargets_.count(t) || zarVregs_.count(t)) continue;
             auto vt = fn.vregTypes.find(t), lt = fn.vregTypes.find(l);
             if (vt == fn.vregTypes.end() || lt == fn.vregTypes.end() ||
                 ir::typeSize(vt->second) != ir::typeSize(lt->second) || ir::typeSize(st.resultType) != ir::typeSize(lt->second) ||
@@ -2788,6 +2790,7 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     functionFlagClobberMasks_.clear();
     functionClobberInfo_.clear();
     measured_.clear();
+    zpCands_.clear();
     irCallers_.clear();
     std::map<std::string, std::set<std::string>> irCallees;
     for (const auto& fn : mod.functions) {
@@ -4680,6 +4683,143 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
     for (const auto& l : lines) emit(l, "loop values ca45 may keep in a register (#827)");
 }
 
+// The base-page candidates of a static-allocation function that makes calls
+// (#1052): its named variables, ZP-convention parameters and temporaries live
+// across a call that can be kept in the base page, pointers first, then by
+// references (those in loop blocks counted 4 times); with each one's uses and
+// the loads and stores through it, for ln45's choice. cc45's local rule and
+// ln45's (cc45cg::zpCandidates, the cc45.zc.* records) both take them from here
+std::vector<uint32_t> IRCodeGen::zpCandidatesOf(const ir::Function& fn, const std::set<uint32_t>& addressed,
+                                                std::map<uint32_t, int>& uses, std::map<uint32_t, int>& derefs) {
+    const uint32_t paramCount = (uint32_t)fn.paramTypes.size();
+    bool fnZpConv = fn.conv == ir::CallConv::ZP && !fn.isVariadic;
+    auto typeOf = [&](uint32_t v) {
+        if (v < paramCount) return fn.paramTypes[v];
+        auto t = fn.vregTypes.find(v);
+        return t != fn.vregTypes.end() ? t->second : ir::Type::VOID;
+    };
+    // references, those in loop blocks counted 4 times; and (for the
+    // program-wide plan, #304: code size) each counted once, and the
+    // loads and stores through each
+    std::map<uint32_t, int> refs;
+    for (const auto& blk : fn.blocks) {
+        const std::string& l = blk.label;
+        bool inLoop = (l.rfind("while_", 0) == 0 || l.rfind("for_", 0) == 0 || l.rfind("do_", 0) == 0) &&
+                      l.find("_end") == std::string::npos;
+        int w = inLoop ? 4 : 1;
+        for (const auto& in : blk.insts) {
+            for (const ir::Operand* o : {&in.src1, &in.src2, &in.dest})
+                if (o->isVreg()) { refs[o->vregId] += w; uses[o->vregId]++; }
+            for (const auto& a : in.args) if (a.isVreg()) { refs[a.vregId] += w; uses[a.vregId]++; }
+        }
+    }
+    // loads and stores through a variable: their address is the
+    // variable plus a constant (add ptr v, c; addr_elem v, ...; a copy),
+    // or a pointer temporary itself (a store to a variable's slot is an
+    // assignment, not one)
+    {
+        std::map<uint32_t, int> nDef;
+        std::map<uint32_t, const ir::Inst*> defOf;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts)
+                if (in.dest.isVreg()) { nDef[in.dest.vregId]++; defOf[in.dest.vregId] = &in; }
+        auto rootOf = [&](uint32_t a) {
+            for (int depth = 0; depth < 8; depth++) {
+                auto d = defOf.find(a);
+                if (fn.localSlotVregs.count(a) || a < fn.paramTypes.size() || d == defOf.end() || nDef[a] != 1) break;
+                const ir::Inst& di = *d->second;
+                if ((di.op == ir::Op::ADD || di.op == ir::Op::SUB || di.op == ir::Op::COPY || di.op == ir::Op::ADDR_ELEM) &&
+                    di.src1.isVreg())
+                    a = di.src1.vregId;
+                else break;
+            }
+            return a;
+        };
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) {
+                const ir::Operand* addr = in.op == ir::Op::LOAD ? &in.src1 : in.op == ir::Op::STORE ? &in.src2 : nullptr;
+                if (!addr || !addr->isVreg()) continue;
+                uint32_t a = addr->vregId, r = rootOf(a);
+                if (r != a || !(fn.localSlotVregs.count(a) || a < fn.paramTypes.size())) derefs[r]++;
+            }
+    }
+    std::vector<uint32_t> cands;
+    auto consider = [&](uint32_t v) {
+        ir::Type t = typeOf(v);
+        // (a long local is a "memory" vreg of 4 bytes, like a struct:
+        // fine when its address is not used)
+        bool plainLong = t == ir::Type::I32 && fn.vregSizes.count(v) && fn.vregSizes.at(v) == 4;
+        if ((t != ir::Type::PTR && t != ir::Type::I8 && t != ir::Type::I16 && t != ir::Type::I32) ||
+            zpParams_.count(v) ||
+            (fn.memoryVregs.count(v) && !plainLong) ||
+            addressed.count(v) ||
+            (fn.vregSizes.count(v) && !plainLong) || fn.registerVregs.count(v) || fn.registerXVregs.count(v) ||
+            fn.registerYVregs.count(v) || fn.registerZVregs.count(v) || !refs.count(v))
+            return;
+        if (std::find(cands.begin(), cands.end(), v) == cands.end()) cands.push_back(v);
+    };
+    if (fnZpConv && !fn.isRegparm)
+        for (uint32_t i = 0; i < paramCount; i++) consider(i);
+    for (const auto& name : fn.localNamesOrder) {
+        auto it = fn.localNames.find(name);
+        if (it != fn.localNames.end() && it->second >= paramCount) consider(it->second);
+    }
+    // temporaries live across a call (kept in static storage
+    // otherwise: a pointer is copied to __zp_scratch at each load or
+    // store through it, any other value is a byte longer to reach)
+    {
+        std::map<uint32_t, std::pair<int, int>> span;   // first, last mention
+        std::vector<int> calls;
+        int idx = 0;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) {
+                if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID || in.op == ir::Op::CALL_INDIRECT)
+                    calls.push_back(idx);
+                auto mention = [&](const ir::Operand& o) {
+                    if (!o.isVreg()) return;
+                    auto sp = span.find(o.vregId);
+                    if (sp == span.end()) span[o.vregId] = {idx, idx};
+                    else sp->second.second = idx;
+                };
+                mention(in.dest); mention(in.src1); mention(in.src2);
+                for (const auto& a : in.args) mention(a);
+                idx++;
+            }
+        // (#1052: every value, not only the pointers dereferenced: kept
+        // in static storage, each access is a byte longer than in the
+        // base page)
+        // (a temporary whose one use stores it in a named variable is
+        // computed in that variable's home instead: findStoreTargets)
+        std::map<uint32_t, int> mentions;
+        std::set<uint32_t> storedToLocal;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) {
+                for (const ir::Operand* o : {&in.src1, &in.src2, &in.dest})
+                    if (o->isVreg()) mentions[o->vregId]++;
+                for (const auto& a : in.args) if (a.isVreg()) mentions[a.vregId]++;
+                if (in.op == ir::Op::STORE && in.args.empty() && in.src1.isVreg() && in.src2.isVreg() &&
+                    fn.localSlotVregs.count(in.src2.vregId))
+                    storedToLocal.insert(in.src1.vregId);
+            }
+        for (const auto& [v, sp] : span) {
+            if (v < paramCount || fn.localSlotVregs.count(v)) continue;
+            if (storedToLocal.count(v) && mentions[v] == 2) continue;   // (its definition and the store)
+            ir::Type t = typeOf(v);
+            if (t != ir::Type::PTR && t != ir::Type::I8 && t != ir::Type::I16) continue;
+            bool crosses = false;
+            for (int c : calls) if (c > sp.first && c < sp.second) crosses = true;
+            if (crosses) consider(v);
+        }
+    }
+    // pointers first (a dereference needs the pointer in ZP), then by use
+    std::stable_sort(cands.begin(), cands.end(), [&](uint32_t a, uint32_t b) {
+        bool pa = typeOf(a) == ir::Type::PTR, pb = typeOf(b) == ir::Type::PTR;
+        if (pa != pb) return pa;
+        return refs[a] > refs[b];
+    });
+    return cands;
+}
+
 void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMainWithZPSave) {
     emitComment("function " + fn.name);
     zpBitAlias_.clear();
@@ -4939,116 +5079,15 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         const bool zarAllowed = zarMax > 0 && opts_.zpLocals;
         if (!leaf && willSac && relocMode && !opts_.isOff(CodegenOptions::ZP_POINTERS)) {
             const uint32_t paramCount = (uint32_t)fn.paramTypes.size();
-            bool fnZpConv = fn.conv == ir::CallConv::ZP && !fn.isVariadic;
             auto typeOf = [&](uint32_t v) {
                 if (v < paramCount) return fn.paramTypes[v];
                 auto t = fn.vregTypes.find(v);
                 return t != fn.vregTypes.end() ? t->second : ir::Type::VOID;
             };
-            // references, those in loop blocks counted 4 times; and (for the
-            // program-wide plan, #304: code size) each counted once, and the
-            // loads and stores through each
-            std::map<uint32_t, int> refs, uses, derefs;
-            for (const auto& blk : fn.blocks) {
-                const std::string& l = blk.label;
-                bool inLoop = (l.rfind("while_", 0) == 0 || l.rfind("for_", 0) == 0 || l.rfind("do_", 0) == 0) &&
-                              l.find("_end") == std::string::npos;
-                int w = inLoop ? 4 : 1;
-                for (const auto& in : blk.insts) {
-                    for (const ir::Operand* o : {&in.src1, &in.src2, &in.dest})
-                        if (o->isVreg()) { refs[o->vregId] += w; uses[o->vregId]++; }
-                    for (const auto& a : in.args) if (a.isVreg()) { refs[a.vregId] += w; uses[a.vregId]++; }
-                }
-            }
-            // loads and stores through a variable: their address is the
-            // variable plus a constant (add ptr v, c; addr_elem v, ...; a copy),
-            // or a pointer temporary itself (a store to a variable's slot is an
-            // assignment, not one)
-            {
-                std::map<uint32_t, int> nDef;
-                std::map<uint32_t, const ir::Inst*> defOf;
-                for (const auto& blk : fn.blocks)
-                    for (const auto& in : blk.insts)
-                        if (in.dest.isVreg()) { nDef[in.dest.vregId]++; defOf[in.dest.vregId] = &in; }
-                auto rootOf = [&](uint32_t a) {
-                    for (int depth = 0; depth < 8; depth++) {
-                        auto d = defOf.find(a);
-                        if (fn.localSlotVregs.count(a) || a < fn.paramTypes.size() || d == defOf.end() || nDef[a] != 1) break;
-                        const ir::Inst& di = *d->second;
-                        if ((di.op == ir::Op::ADD || di.op == ir::Op::SUB || di.op == ir::Op::COPY || di.op == ir::Op::ADDR_ELEM) &&
-                            di.src1.isVreg())
-                            a = di.src1.vregId;
-                        else break;
-                    }
-                    return a;
-                };
-                for (const auto& blk : fn.blocks)
-                    for (const auto& in : blk.insts) {
-                        const ir::Operand* addr = in.op == ir::Op::LOAD ? &in.src1 : in.op == ir::Op::STORE ? &in.src2 : nullptr;
-                        if (!addr || !addr->isVreg()) continue;
-                        uint32_t a = addr->vregId, r = rootOf(a);
-                        if (r != a || !(fn.localSlotVregs.count(a) || a < fn.paramTypes.size())) derefs[r]++;
-                    }
-            }
-            std::vector<uint32_t> cands;
-            auto consider = [&](uint32_t v) {
-                ir::Type t = typeOf(v);
-                // (a long local is a "memory" vreg of 4 bytes, like a struct:
-                // fine when its address is not used)
-                bool plainLong = t == ir::Type::I32 && fn.vregSizes.count(v) && fn.vregSizes.at(v) == 4;
-                if ((t != ir::Type::PTR && t != ir::Type::I8 && t != ir::Type::I16 && t != ir::Type::I32) ||
-                    zpParams_.count(v) ||
-                    (fn.memoryVregs.count(v) && !plainLong) ||
-                    addressed.count(v) ||
-                    (fn.vregSizes.count(v) && !plainLong) || fn.registerVregs.count(v) || fn.registerXVregs.count(v) ||
-                    fn.registerYVregs.count(v) || fn.registerZVregs.count(v) || !refs.count(v))
-                    return;
-                if (std::find(cands.begin(), cands.end(), v) == cands.end()) cands.push_back(v);
-            };
-            if (fnZpConv && !fn.isRegparm)
-                for (uint32_t i = 0; i < paramCount; i++) consider(i);
-            for (const auto& name : fn.localNamesOrder) {
-                auto it = fn.localNames.find(name);
-                if (it != fn.localNames.end() && it->second >= paramCount) consider(it->second);
-            }
-            // pointer temporaries dereferenced and live across a call (kept in
-            // static storage otherwise: copied to __zp_scratch at each use)
-            {
-                std::map<uint32_t, std::pair<int, int>> span;   // first, last mention
-                std::vector<int> calls;
-                int idx = 0;
-                std::set<uint32_t> derefd;
-                for (const auto& blk : fn.blocks)
-                    for (const auto& in : blk.insts) {
-                        if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID || in.op == ir::Op::CALL_INDIRECT)
-                            calls.push_back(idx);
-                        if (in.op == ir::Op::LOAD && in.src1.isVreg() && in.args.empty()) derefd.insert(in.src1.vregId);
-                        if (in.op == ir::Op::STORE && in.src2.isVreg() && in.args.empty()) derefd.insert(in.src2.vregId);
-                        auto mention = [&](const ir::Operand& o) {
-                            if (!o.isVreg()) return;
-                            auto sp = span.find(o.vregId);
-                            if (sp == span.end()) span[o.vregId] = {idx, idx};
-                            else sp->second.second = idx;
-                        };
-                        mention(in.dest); mention(in.src1); mention(in.src2);
-                        for (const auto& a : in.args) mention(a);
-                        idx++;
-                    }
-                for (uint32_t v : derefd) {
-                    if (v < paramCount || fn.localSlotVregs.count(v) || typeOf(v) != ir::Type::PTR) continue;
-                    auto sp = span.find(v);
-                    if (sp == span.end()) continue;
-                    bool crosses = false;
-                    for (int c : calls) if (c > sp->second.first && c < sp->second.second) crosses = true;
-                    if (crosses) consider(v);
-                }
-            }
-            // pointers first (a dereference needs the pointer in ZP), then by use
-            std::stable_sort(cands.begin(), cands.end(), [&](uint32_t a, uint32_t b) {
-                bool pa = typeOf(a) == ir::Type::PTR, pb = typeOf(b) == ir::Type::PTR;
-                if (pa != pb) return pa;
-                return refs[a] > refs[b];
-            });
+            // the candidates, in the order the local rule takes them (#1052:
+            // also what cc45cg::zpCandidates gives ln45)
+            std::map<uint32_t, int> uses, derefs;
+            std::vector<uint32_t> cands = zpCandidatesOf(fn, addressed, uses, derefs);
             // ln45's program-wide plan (-fzp-plan, #304): a function it lists
             // takes exactly the variables it chose (no cap: the plan fits the
             // area); one it does not know keeps the rule above
@@ -5082,6 +5121,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                                ((uint32_t)std::min(uses[v], 4095) << 8) | ((uint32_t)std::min(derefs[v], 4095) << 20);
                 emit((fn.isWeak ? ".weak cc45.zc." : ".global cc45.zc.") + symOf(v));
                 emit("cc45.zc." + symOf(v) + " = " + std::to_string(rec));
+                zpCands_.push_back({fn.name, symOf(v), (uint32_t)sz, typeOf(v) == ir::Type::PTR,
+                                    (uint32_t)std::min(uses[v], 4095), (uint32_t)std::min(derefs[v], 4095)});
                 if (planned ? !planned->count(symOf(v)) || zarSize_ + sz > zarPlanLimit_
                             : (!zarAllowed || zarSize_ + sz > zarMax)) continue;
                 zarVregs_[v] = ZAR_START + zarSize_;
