@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: no thunk on a ZP-mode stack-convention call to a stack-mode object (#1060)
+
+- A ZP-convention object calling a variadic function, or one with more than 32 bytes of parameters, defined in a
+  `-fno-zpcall` object got a wrong result: cc45 made the call in the stack convention, but ln45 judged the call by the
+  caller object's mode and bridged it with a ZP-to-stack thunk.
+- A ZP-mode object now marks its stack-convention calls `cc45.stackcall.<callee>` (as a stack-mode object marks its
+  `__fastcall__` calls `cc45.zpcall.<callee>`), and ln45 takes them as stack calls. The marker is also what LTO's
+  stage B6 (#1055) needs. Test: `test_cc_interop.sh` Test 2b.
+
 ### cc45: a stack frame's locals never live together share its bytes (#65)
 
 - A function with a stack frame (recursive, an `__interrupt` handler, `-fno-staticalloc`) colours an interference

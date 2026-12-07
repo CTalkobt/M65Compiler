@@ -3,7 +3,9 @@
 #
 # Tests safe and unsafe calling convention combinations:
 #   1. Stack → ZP calls (ALLOWED — fastcall interop)
-#   2. ZP → Stack calls across modules (linker thunk; error with --no-thunks)
+#   2. ZP → Stack calls across modules (linker thunk; error with --no-thunks);
+#      a variadic callee, or one with more than 32 bytes of parameters: the
+#      call is a stack call already, no thunk (#1060)
 #   3. Indirect calls through function pointers
 #   4. Struct returns across conventions
 #   5. Long (32-bit) returns across conventions
@@ -94,6 +96,33 @@ if ./bin/cc45 -O2 -c -fzpcall src/test-resources/test_cc_zp_to_stack.c -o $ZS.o4
     fi
 else
     fail "ZP→Stack compilation" "Compiler failed: $(head -1 $ZS.err)"
+fi
+
+# Test 2b: a ZP-mode call to a variadic function of a stack-mode object (or one
+# with more than 32 bytes of parameters): cc45
+# makes it in the stack convention, cc45.stackcall.<callee> says so, and ln45
+# makes no thunk (#1060); it links with --no-thunks and computes right
+# ===================================================================
+echo ""
+echo "=== Test 2b: ZP → variadic Stack callee (no thunk, #1060) ==="
+
+ZV=build/test/test_cc_zp_to_stack_va
+if ./bin/cc45 -O2 -c -fzpcall src/test-resources/test_cc_zp_to_stack_va.c -o $ZV.o45 >/dev/null 2>$ZV.err &&
+   ./bin/cc45 -O2 -c -fno-zpcall src/test-resources/test_cc_zp_to_stack_va_callee.c -o ${ZV}_callee.o45 >/dev/null 2>>$ZV.err; then
+    rm -f $ZV.prg $ZV.mem
+    if ! $LD --no-thunks -basic -o $ZV.prg "$CRT0" $ZV.o45 ${ZV}_callee.o45 "$LIB" >/dev/null 2>$ZV.lderr; then
+        fail "ZP→variadic Stack --no-thunks" "Linker rejected it: $(grep -v '^INFO\|^DEBUG' $ZV.lderr | head -1)"
+    else
+        timeout 15 $XEMU -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem $ZV.mem -prg $ZV.prg </dev/null >/dev/null 2>&1
+        ACTUAL=$(xxd -s $((16#4000)) -l 6 -p $ZV.mem 2>/dev/null | sed 's/../& /g; s/ $//' | tr '[:lower:]' '[:upper:]')
+        if [ "$ACTUAL" = "3C 00 34 12 2D FF" ]; then
+            pass "ZP→variadic / 36-byte Stack: no thunk, vsum(3,10,20,30)=60, vsum(1,0x1234)=0x1234, l9(1..9)=45"
+        else
+            fail "ZP→variadic Stack execution" "Expected: 3C 00 34 12 2D FF, Got: $ACTUAL"
+        fi
+    fi
+else
+    fail "ZP→variadic Stack compilation" "Compiler failed: $(head -1 $ZV.err)"
 fi
 
 # Test 3: Struct returns across conventions

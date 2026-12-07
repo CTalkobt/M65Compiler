@@ -2430,6 +2430,7 @@ void O45Linker::buildFuncAttrs() {
     // Compilation mode of each object (cc45.mode_zp / cc45.mode_stack marker)
     funcObjMode_.clear();
     funcZpCalls_.clear();
+    funcStackCalls_.clear();
     for (const auto& input : objects_) {
         int mode = -1;
         for (const auto& exp : input.obj.exports) {
@@ -2438,8 +2439,11 @@ void O45Linker::buildFuncAttrs() {
         }
         if (mode < 0) continue;
         std::set<std::string> zpCalls;   // cc45.zpcall.<callee>: __fastcall__ calls of a stack-mode object
-        for (const auto& exp : input.obj.exports)
+        std::set<std::string> stackCalls;   // cc45.stackcall.<callee>: stack-convention calls of a ZP-mode object (#1060)
+        for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.zpcall.", 0) == 0) zpCalls.insert(exp.name.substr(12));
+            if (exp.name.rfind("cc45.stackcall.", 0) == 0) stackCalls.insert(exp.name.substr(15));
+        }
         for (const auto& exp : input.obj.exports) {
             if (exp.segmentId() != SEG_TEXT) continue;
             // (a weak definition a strong one replaces: the call follows the
@@ -2447,6 +2451,7 @@ void O45Linker::buildFuncAttrs() {
             if (exp.isWeak() && symbolWeak_.count(exp.name) && !symbolWeak_.at(exp.name)) continue;
             funcObjMode_[exp.name] = mode;
             if (!zpCalls.empty()) funcZpCalls_[exp.name] = zpCalls;
+            if (!stackCalls.empty()) funcStackCalls_[exp.name] = stackCalls;
         }
     }
 
@@ -2672,6 +2677,11 @@ bool O45Linker::callNeedsThunk(const std::string& callerName, const std::string&
     auto zc = funcZpCalls_.find(caller);
     if (zc == funcZpCalls_.end()) zc = funcZpCalls_.find(callerName);
     if (zc != funcZpCalls_.end() && zc->second.count(callee)) { callerIsZp = true; return !calleeIsZp; }
+    // a stack-convention call from a ZP-mode object (cc45.stackcall.<callee>:
+    // a variadic callee, or one with more than 32 bytes of parameters; #1060)
+    auto sc = funcStackCalls_.find(caller);
+    if (sc == funcStackCalls_.end()) sc = funcStackCalls_.find(callerName);
+    if (sc != funcStackCalls_.end() && sc->second.count(callee)) { callerIsZp = false; return calleeIsZp; }
     if (callerMode < 0) callerIsZp = (callerIt->second.flags & FUNC_FLAG_ZP_CONV) != 0;
     else if (calleeMode == callerMode) callerIsZp = calleeIsZp;
     else callerIsZp = callerMode == 1;

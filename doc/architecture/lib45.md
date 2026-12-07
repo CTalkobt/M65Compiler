@@ -471,6 +471,7 @@ cc45 objects also contain:
 | `cc45.overlay.<name>` | absolute | The object's code is in code overlay `<name>` ([Code Overlays](../bin/ln45.md#code-overlays)) |
 | `cc45.unpackfmt.<N>.<line>.<file in hex>` | weak absolute (1) | A pack45 stream of format N that the file unpacks at that line (`<unpack.h>`); ln45 warns when no linked object defines `___unpack_formatN` (#666, [ln45 Diagnostics](../bin/ln45.md#diagnostics)) |
 | `cc45.zpcall.<callee>` | weak absolute | A stack-mode object calls `<callee>` with the ZP convention (`__fastcall__`) |
+| `cc45.stackcall.<callee>` | weak absolute | A ZP-mode object calls `<callee>` with the stack convention (a variadic function, or over 32 bytes of parameters; #1060) |
 | `cc45.noescape.<sym>`, `cc45.nesc.<caller>.<callee>` | — | `__noescape` data kept with an overlay's code, and where its address is passed to a function (ln45's checks) |
 | `cc45.mode_zp` / `cc45.mode_stack` | weak absolute (1) | Calling convention of the object (used by ln45) |
 | `cc45.zeroPageStart` | weak absolute | First ZP address of the code generator (`$08`). It was the base of the older `$FA` record's masks; the `$F9` record holds addresses (4.3) |
