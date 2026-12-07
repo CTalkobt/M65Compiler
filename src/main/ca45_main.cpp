@@ -29,6 +29,7 @@
 #include "AsmStyle.hpp"
 #include "Lint.hpp"
 #include "DepFile.hpp"
+#include "Ca45Object.hpp"
 
 // Phase 4.1: Load configuration from config file
 static std::vector<std::string> loadConfigFile(const std::string& configPath) {
@@ -469,25 +470,22 @@ int main(int argc, char** argv) {
     std::string listing_file;
     bool outputSet = false;
     bool relocMode = false;
-    bool functionSections = false;
-    bool verboseOptimizer = false;
-    bool traceMachState = false;
-    bool enableExperimental = false;
-    bool warnOverflow = false;   // Phase 1.3: warn on value overflows (default: off)
-    bool warnUnderflow = false;  // Phase 1.3: warn on negative values (default: off)
+    // what the assembly depends on (shared with ln45's link-time code
+    // generation, Ca45Object.hpp)
+    ca45obj::Settings S;
+    S.lintMode = lintMode;
+    bool& cpu6502 = S.cpu6502;   // --cpu 6502 (#384); a .cpu directive in the source wins
     bool dryRun = false;         // Phase 3.1: validate without generating output
     std::string sourceMapFile;   // Phase 3.2: source map output file
     bool launchEmulator = false; // Phase 3.3: launch emulator after assembly
     std::string emulatorPath;    // Phase 3.3: path to emulator executable
     bool watchMode = false;      // Phase 3.4: watch file for changes and reassemble
-    bool cpu6502 = false;        // --cpu 6502 (#384); a .cpu directive in the source wins
-    int optimizationLevel = 2;  // Default to -O2
-    OptimizationFlags optFlags = OptimizationFlags::fromLevel(2);  // Default to -O2
+    int& optimizationLevel = S.optimizationLevel;
+    OptimizationFlags& optFlags = S.optFlags;
     int verboseLevel = 0;
     int listingLevel = 1;
-    std::map<std::string, uint32_t> predefinedSymbols;
-    std::map<std::string, std::string> initialSymbols;
-    std::vector<std::string> includePaths;
+    std::map<std::string, uint32_t>& predefinedSymbols = S.predefinedSymbols;
+    std::vector<std::string>& includePaths = S.includePaths;
 
     // Add paths from CC45_INCLUDE environment variable
     if (const char* envInc = std::getenv("CC45_INCLUDE")) {
@@ -546,6 +544,7 @@ int main(int argc, char** argv) {
         allArgs.push_back(argv[i]);
     }
 
+    std::string optError;   // (a bad -D value)
     for (int i = 1; i < (int)allArgs.size(); ++i) {
         std::string arg = allArgs[i];
         if (standardFlag(arg) == StdFlag::Version) {
@@ -595,8 +594,6 @@ int main(int argc, char** argv) {
             depFile = true;
         } else if (arg == "-MF" && i + 1 < (int)allArgs.size()) {
             depFilePath = allArgs[++i];
-        } else if (arg == "-ffunction-sections") {
-            functionSections = true;
         } else if (arg == "-o" && i + 1 < (int)allArgs.size()) {
             output_file = allArgs[++i];
             outputSet = true;
@@ -616,61 +613,6 @@ int main(int argc, char** argv) {
                 return 1;
             }
             listingLevel = std::stoi(lv);
-        } else if (arg == "-Roptimizer") {
-            verboseOptimizer = true;
-        } else if (arg == "-Rmachstate") {
-            traceMachState = true;
-        } else if (arg == "--experimental") {
-            enableExperimental = true;
-        } else if (arg.substr(0, 2) == "-O") {
-            std::string levelStr = arg.substr(2);
-            if (!levelStr.empty() && levelStr[0] >= '0' && levelStr[0] <= '3') {
-                optimizationLevel = levelStr[0] - '0';
-            } else {
-                optimizationLevel = 2;  // -O defaults to O2
-            }
-            optFlags = OptimizationFlags::fromLevel(optimizationLevel);
-        } else if (arg.substr(0, 2) == "-P") {
-            // Named optimization flags: -P<Name> to enable, -PNo<Name> to disable.
-            // The whole name first: NoOpBra is a pass of its own (-PNoOpBra
-            // enables it, -PNoNoOpBra disables it, #635); then "No" + a name
-            auto setFlag = [&](const std::string& n, bool enable) -> bool {
-                // IR-level optimizations
-                if (n == "StrengthReduction") optFlags.strengthReduction = enable;
-                else if (n == "AlgebraicSimplify") optFlags.algebraicSimplify = enable;
-                else if (n == "TypeNarrowing") optFlags.typeNarrowing = enable;
-                else if (n == "BranchFold") optFlags.branchFold = enable;
-                else if (n == "CSE") optFlags.cse = enable;
-                else if (n == "LICM") optFlags.licm = enable;
-                else if (n == "CopyChains") optFlags.copyChains = enable;
-                else if (n == "AddrElemFusion") optFlags.addrElemFusion = enable;
-                // Assembler-level optimizations
-                else if (n == "JSRRelocate") optFlags.jsrRelocate = enable;
-                else if (n == "TailCall") optFlags.tailCall = enable;
-                else if (n == "BranchInvert") optFlags.branchInvert = enable;
-                else if (n == "JmpBra") optFlags.jmpBra = enable;
-                else if (n == "NoOpBra") optFlags.noOpBra = enable;
-                else if (n == "CmpElimination") optFlags.cmpElimination = enable;
-                else if (n == "RedundantLoad") optFlags.redundantLoad = enable;
-                else if (n == "DeadStore") optFlags.deadStore = enable;
-                else if (n == "TailDedup") optFlags.tailDedup = enable;
-                else if (n == "PreserveXSP") optFlags.preserveXSP = enable;
-                else if (n == "SeqExtract") optFlags.seqExtract = enable;
-                else if (n == "StoreLoadPair") optFlags.storeLoadPair = enable;
-                else if (n == "FCmpOpt") optFlags.fcmpOpt = enable;
-                else if (n == "TSXRedundant") optFlags.tsxRedundant = enable;
-                else if (n == "QuadMove") optFlags.quadMove = enable;
-                else if (n == "LoopRegs") optFlags.loopRegs = enable;
-                else return false;
-                return true;
-            };
-            std::string flagName = arg.substr(2);
-            if (!setFlag(flagName, true) && flagName.substr(0, 2) == "No")
-                setFlag(flagName.substr(2), false);
-        } else if (arg == "-Woverflow" || arg == "--warn-overflow") {
-            warnOverflow = true;  // Phase 1.3: enable overflow warnings
-        } else if (arg == "-Wunderflow" || arg == "--warn-underflow") {
-            warnUnderflow = true;  // Phase 1.3: enable underflow warnings
         } else if (arg == "--dry-run") {
             dryRun = true;  // Phase 3.1: validate without generating output
         } else if (arg == "--source-map" && i + 1 < (int)allArgs.size()) {
@@ -689,32 +631,11 @@ int main(int argc, char** argv) {
             watchMode = true;  // Phase 3.4: watch file for changes
         } else if (Logger::parseFlag(arg, verboseLevel)) {
             Logger::setLevel(verboseLevel);   // -v ... -vvvv, -v0
-        } else if (arg.substr(0, 2) == "-I") {
-            includePaths.push_back(arg.substr(2));
-        } else if (arg.substr(0, 2) == "-D") {
-            std::string define = arg.substr(2);
-            size_t eq = define.find('=');
-            if (eq != std::string::npos) {
-                std::string name = define.substr(0, eq);
-                std::string valStr = define.substr(eq + 1);
-                initialSymbols[name] = valStr;
-                uint32_t val = 0;
-                // ($hex, %binary or decimal; a std::stoul exception ended ca45, #728)
-                std::string digits = valStr;
-                int base = 10;
-                if (!digits.empty() && digits[0] == '$') { digits = digits.substr(1); base = 16; }
-                else if (!digits.empty() && digits[0] == '%') { digits = digits.substr(1); base = 2; }
-                size_t used = 0;
-                try { val = (uint32_t)std::stoul(digits, &used, base); } catch (...) { used = 0; }
-                if (digits.empty() || used != digits.size()) {
-                    std::cerr << (lintMode ? "al45" : "ca45") << ": error: -D" << name << "=" << valStr
-                              << ": the value must be a number ($hex, %binary or decimal)" << std::endl;
-                    return 1;
-                }
-                predefinedSymbols[name] = val;
-            } else {
-                initialSymbols[define] = "1";
-                predefinedSymbols[define] = 1;
+        } else if (ca45obj::Option o = ca45obj::applyOption(arg, S, optError); o != ca45obj::Option::OTHER) {
+            // -O, -P, -D, -I, -ffunction-sections, -W..., -R... (Ca45Object.cpp)
+            if (o == ca45obj::Option::BAD) {
+                std::cerr << (lintMode ? "al45" : "ca45") << ": error: " << optError << std::endl;
+                return 1;
             }
         } else if (lintMode && arg.size() > 1 && arg[0] == '-') {
             // (as cl45, #708: ca45 takes such an argument as the input file's name)
@@ -737,12 +658,7 @@ int main(int argc, char** argv) {
         output_file = relocMode ? "out.o45" : "out.bin";
     }
 
-    if (predefinedSymbols.find("cc45.zeroPageStart") == predefinedSymbols.end()) {
-        predefinedSymbols["cc45.zeroPageStart"] = 0x02;
-    }
-    if (predefinedSymbols.find("__sp_base") == predefinedSymbols.end()) {
-        predefinedSymbols["__sp_base"] = 0x0101;
-    }
+    ca45obj::addDefaults(S);
 
     // al45: the configuration (files, then the command line), --list-rules, --explain
     if (lintMode) {
@@ -804,42 +720,16 @@ int main(int argc, char** argv) {
     buffer << file.rdbuf();
     std::string sourceRaw = buffer.str();
 
-    LOG_INFO("ca45", "Preprocessing " << input_file << "...");
-
-    Preprocessor preprocessor(false);
-    std::string source;
+    // preprocess, lex, pass 1 (Ca45Object.cpp: ln45's link-time code generation assembles the same way)
+    ca45obj::Unit unit;
     try {
-        source = preprocessor.process(sourceRaw, initialSymbols, includePaths, input_file);
-    } catch (const PreprocessError& e) {
-        // at its line: a missing #include / .include file at the line naming it
-        std::cerr << formatDiagnostic(e.file, e.line, 1, Severity::Error, e.message) << std::endl;
-        return 1;
+        if (!ca45obj::parse(unit, sourceRaw, input_file, S, std::cerr)) return 1;
     } catch (const std::exception& e) {
-        std::cerr << formatDiagnostic(input_file, 1, 1, Severity::Error, e.what()) << std::endl;
+        ca45obj::reportException(e, input_file, std::cerr);
         return 1;
     }
-    // .macro ... .endmacro
-    {
-        std::string expanded, merr;
-        if (!expandAsmMacros(source, input_file, expanded, merr)) {
-            std::cerr << "ca45: error: " << merr << std::endl;
-            return 1;
-        }
-        source = std::move(expanded);
-    }
-
-    LOG_INFO("ca45", "Lexing " << input_file << "...");
-
-    AssemblerLexer lexer(source);
-    std::vector<AssemblerToken> tokens = lexer.tokenize();
-    // (the files of #include'd lines, for messages)
-    const std::vector<std::string> tokenFiles = lexer.files();
-
-    if (Logger::isEnabled(LogLevel::TRACE))
-        for (const auto& token : tokens)
-            LOG_TRACE("ca45", "Token: " << token.typeToString() << " (" << token.value << ") at " << token.line << ":" << token.column);
-
-    AssemblerParser parser(tokens, predefinedSymbols); if (functionSections) parser.functionSections = true;
+    AssemblerParser& parser = *unit.parser;
+    const Preprocessor& preprocessor = unit.preprocessor;
     // -MD: the output's dependencies (the source, its includes, the binary files)
     auto writeDeps = [&]() -> bool {
         if (!depFile) return true;
@@ -852,27 +742,7 @@ int main(int argc, char** argv) {
         std::cerr << "ca45: error: " << err << std::endl;
         return false;
     };
-    parser.cpu6502 = cpu6502;
-    parser.setSourceFile(input_file);
-    parser.setTokenFiles(tokenFiles);
-    parser.setBadNumbers(lexer.badNumbers());
-    parser.verboseOptimizer = verboseOptimizer;
-    parser.traceMachState = traceMachState;
-    parser.enableExperimental = enableExperimental;
-    parser.warnOverflow = warnOverflow;    // Phase 1.3
-    parser.warnUnderflow = warnUnderflow;  // Phase 1.3
-    parser.optimizationLevel = optimizationLevel;
-    parser.optFlags = optFlags;
-    parser.lintMode = lintMode;
     try {
-        parser.pass1();
-
-        if (parser.hasErrors()) {
-            for (const auto& err : parser.getErrors()) {
-                std::cerr << err << std::endl;
-            }
-            return 1;
-        }
 
         // al45: the addresses resolved (pass 2, no optimizer, no output),
         // then the rules; ca45's other warnings as they are
@@ -907,46 +777,9 @@ int main(int argc, char** argv) {
         }
 
         if (relocMode) {
-            // Relocatable object mode: produce .o45 file
-            parser.pass2(false);
-            // A call/jump to a symbol that is neither defined nor .extern would
-            // silently assemble to $0000 (and the optimizer may even turn it into
-            // a branch): report it
-            {
-                int undefinedTargets = 0;
-                for (const auto& st : parser.statements) {
-                    if (st->deleted || st->type != AssemblerParser::Statement::INSTRUCTION) continue;
-                    std::string mn = st->instr.mnemonic;
-                    for (auto& ch : mn) ch = (char)std::tolower((unsigned char)ch);
-                    if (mn != "jsr" && mn != "jmp" && mn != "bsr") continue;
-                    const std::string& op = st->instr.operand;
-                    if (op.empty() || !(std::isalpha((unsigned char)op[0]) || op[0] == '_')) continue;
-                    bool plain = true;
-                    for (char ch : op) if (!(std::isalnum((unsigned char)ch) || ch == '_' || ch == '.')) { plain = false; break; }
-                    if (!plain) continue;
-                    if (parser.isExternSymbol(op) || parser.resolveSymbol(op, st->scopePrefix)) continue;
-                    std::cerr << (st->sourceFile.empty() ? input_file : st->sourceFile) << ":"
-                              << (st->sourceLine ? st->sourceLine : st->line)
-                              << ": error: undefined symbol '" << op << "' (" << mn
-                              << "); declare it .extern if another object defines it" << std::endl;
-                    undefinedTargets++;
-                }
-                if (undefinedTargets) return 1;
-            }
-            // a .zar block without its size exported: ln45 would reserve no
-            // bytes for it, and other blocks could take them (#716)
-            for (const auto& z : parser.zarBlocks) {
-                std::string sz = "cc45.zarsize." + z.proc;
-                const auto& symtab = parser.getSymbolTable();
-                auto it = symtab.find(sz);
-                bool exported = it != symtab.end() && it->second.segment != "__extern__" && it->second.value > 0 &&
-                                (parser.isGlobalSymbol(sz) || parser.isWeakSymbol(sz));
-                if (!exported)
-                    std::cerr << (z.file.empty() ? input_file : z.file) << ":" << z.line << ": warning: the .zar block of '"
-                              << z.proc << "' has no size: export it (.global " << sz << " / " << sz
-                              << " = <bytes>), or ln45 reserves no base-page bytes for it" << std::endl;
-            }
-            auto o45 = emitO45(parser);
+            // Relocatable object mode: produce .o45 file (pass 2 and ca45 -c's checks: Ca45Object.cpp)
+            auto o45 = ca45obj::object(parser, input_file, std::cerr);
+            if (o45.empty()) return 1;
             if (!o45.empty()) {
                 std::ofstream out(output_file, std::ios::binary);
                 out.write(reinterpret_cast<const char*>(o45.data()), o45.size());
@@ -1084,37 +917,9 @@ int main(int argc, char** argv) {
                     buffer << file.rdbuf();
                     std::string sourceRaw = buffer.str();
 
-                    Preprocessor preprocessor(false);
-                    std::string source = preprocessor.process(sourceRaw, initialSymbols, includePaths, input_file);
-                    {
-                        std::string expanded, merr;
-                        if (!expandAsmMacros(source, input_file, expanded, merr)) throw std::runtime_error(merr);
-                        source = std::move(expanded);
-                    }
-
-                    AssemblerLexer lexer(source);
-                    std::vector<AssemblerToken> tokens = lexer.tokenize();
-
-                    AssemblerParser parser(tokens, predefinedSymbols); if (functionSections) parser.functionSections = true;
-    parser.cpu6502 = cpu6502;
-                    parser.setTokenFiles(lexer.files());
-                    parser.setBadNumbers(lexer.badNumbers());
-                    parser.setSourceFile(input_file);
-                    parser.verboseOptimizer = verboseOptimizer;
-                    parser.traceMachState = traceMachState;
-                    parser.enableExperimental = enableExperimental;
-                    parser.warnOverflow = warnOverflow;
-                    parser.warnUnderflow = warnUnderflow;
-                    parser.optimizationLevel = optimizationLevel;
-                    parser.optFlags = optFlags;
-
-                    parser.pass1();
-                    if (parser.hasErrors()) {
-                        for (const auto& err : parser.getErrors()) {
-                            std::cerr << err << std::endl;
-                        }
-                        continue;
-                    }
+                    ca45obj::Unit unit;
+                    if (!ca45obj::parse(unit, sourceRaw, input_file, S, std::cerr)) continue;
+                    AssemblerParser& parser = *unit.parser;
 
                     bool isPrg = output_file.length() >= 4 && output_file.substr(output_file.length() - 4) == ".prg";
                     auto binary = parser.pass2(isPrg);

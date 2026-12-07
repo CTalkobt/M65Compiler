@@ -93,6 +93,7 @@ option_data   (option_length - 2 bytes)   ; at most 253 bytes
 | `$16`  | `OPT_WEAKUSE`      | when the code uses a weak absolute symbol it defines | ln45 | Weak absolute symbols used at their value (1.11) |
 | `$17`  | `OPT_DEBUG_TYPES`  | with `.dbg_type` (cc45: always) | ln45 `-g`, objdump45 `-g` | Struct / union layouts (1.12) |
 | `$18`  | `OPT_DEBUG_VARS`   | with `.dbg_var` or line info (cc45: always) | ln45 `-g`, objdump45 `-g` | Variables: kind, scope, C name, type, location (1.12) |
+| `$19`  | `OPT_IR`           | with `cc45 -flto` | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
 | `$50`  | `OPT_IPO_HINTS`    | no | parsed by the reader, unused | Cross-module optimisation hints (1.9) |
 
 Unknown options are skipped.
@@ -251,6 +252,27 @@ debug file's functions
   function never has live at the same time, and ln45 overlays the storage
   of functions never active together: the location holds the variable
   while its function runs and it is live.
+
+### 1.13 The IR Record (`OPT_IR`)
+
+`cc45 -flto` keeps the module's IR in the object, for ln45 to generate its code
+again at link time ([link-time code generation](link-time-codegen.md), #1051).
+The object's machine code is there as without it, so every tool reads the object
+as before; only ln45 uses the record.
+
+The record is one stream (`include/IRSerializer.hpp`) in as many `OPT_IR`
+records as it takes: each payload is a sequence number (2 bytes, little-endian:
+0, 1, ...) and up to 251 bytes of the stream; ln45 joins them in order.
+
+The stream: `IR45`, the format (a varint, now 1), the string table (a count, then
+each string as its length and bytes), then the body, where a string is its index
+in the table and every integer a LEB128 varint (signed ones zig-zag coded). The
+body holds the toolchain build that wrote it (a hash of the sources, made by the
+Makefile: ln45 uses a record only from its own build, and links the machine code
+of another's with a warning), ca45's arguments for the object (`-P` passes,
+`-ffunction-sections`), the code generator's options (`CodegenOptions`) and the
+module (`ir::Module`: every field of its functions, blocks, instructions, globals
+and literals). An object with the record is about 3 times the size of one without.
 
 ## 2. Segment Bodies
 
