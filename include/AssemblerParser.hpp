@@ -127,7 +127,8 @@ public:
     bool hasErrors() const { return !errors.empty(); }
     const std::vector<std::string>& getErrors() const { return errors; }
     void addError(const std::string& msg) { errors.push_back(msg); }
-    void addWarning(const std::string& msg) { warnings.push_back(msg); }
+    // (once: generation runs several passes, each adding its warnings again, #1067)
+    void addWarning(const std::string& msg) { if (warningSeen_.insert(msg).second) warnings.push_back(msg); }
     const std::vector<std::string>& getWarnings() const { return warnings; }
     // al45 (lint mode): the warnings that are lint rules, recorded with their
     // rule id and not added to the warnings
@@ -324,6 +325,7 @@ private:
     uint32_t pc;
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
+    std::set<std::string> warningSeen_;
     uint32_t firstOrgAddress = 0xFFFFFFFF;
     std::map<std::string, Symbol> symbolTable;
     SymbolSuggester symbolSuggester_;  // For fuzzy matching on undefined symbols

@@ -1,4 +1,5 @@
 #include "CompilationPipeline.hpp"
+#include "AsmDiag.hpp"
 #include "Logger.hpp"
 #include "Stage.hpp"
 #include "PreprocessStage.hpp"
@@ -321,7 +322,8 @@ CompilationResult CompilationPipeline::compile() {
                 runs.emplace_back([&, k] {
                     std::vector<std::string> argv{config_.toolDir + "ca45", stems[k] + ".s45", "-c", "-o", stems[k] + ".o45"};
                     argv.insert(argv.end(), extra.begin(), extra.end());
-                    rcs[k] = cctemp::run(argv);
+                    // (its messages kept: the kept trial's are shown, #1067)
+                    rcs[k] = cctemp::run(argv, stems[k] + ".err");
                 });
             for (auto& t : runs) t.join();
             bool ok = true;
@@ -342,6 +344,7 @@ CompilationResult CompilationPipeline::compile() {
                 std::string err;
                 if (rcs[k] != 0 || data.empty() || !O45Reader::read(data, obj, err)) {
                     remove((stems[k] + ".o45").c_str());
+                    remove((stems[k] + ".err").c_str());
                     ok = false;
                     continue;
                 }
@@ -355,8 +358,19 @@ CompilationResult CompilationPipeline::compile() {
             return ok;
         });
         auto dropTrials = [&](const std::string& keep) {
-            for (const auto& [t, o] : trialObjects)
+            for (const auto& [t, o] : trialObjects) {
+                std::string err = o.substr(0, o.size() - 4) + ".err";
+                // ca45's warnings on the object that is the output: shown as
+                // the assembly stage shows them (#1067)
+                if (o == keep) {
+                    std::ifstream ef(err);
+                    std::stringstream msgs;
+                    msgs << ef.rdbuf();
+                    std::cerr << asmdiag::annotate(t, msgs.str()) << std::flush;
+                }
+                remove(err.c_str());
                 if (o != keep) remove(o.c_str());
+            }
         };
 
         auto codegenResult = runStage(codegenStage);

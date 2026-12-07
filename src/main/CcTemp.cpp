@@ -82,7 +82,7 @@ std::string path(const std::string& name) {
     return std::string(dir_) + "/" + name;
 }
 
-int run(const std::vector<std::string>& argv) {
+int run(const std::vector<std::string>& argv, const std::string& errFile) {
     if (argv.empty()) return -1;
     std::vector<char*> args;
     for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
@@ -99,6 +99,10 @@ int run(const std::vector<std::string>& argv) {
 #endif
         int null = open("/dev/null", O_WRONLY);
         if (null >= 0) { dup2(null, 1); dup2(null, 2); close(null); }
+        if (!errFile.empty()) {
+            int ef = open(errFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            if (ef >= 0) { dup2(ef, 2); close(ef); }
+        }
         execvp(args[0], args.data());
         _exit(127);
     }

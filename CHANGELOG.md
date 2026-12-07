@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: ca45's warnings on the generated assembly shown, at the C line; ca45: each warning once (#1067)
+
+- The loop-rotation trial assembly (#138), which gives the output object, ran ca45 with its messages sent to
+  `/dev/null`: a warning on any file with a loop was lost (#1064's `ldy #317` went unseen). The kept trial's
+  messages are now shown, as the assembly stage shows them.
+- Both paths put the C source position first (the `.loc` before the line), with the function and the assembly line:
+  `f.c:5: warning: 8-bit operand overflow (value 300 truncated to 44) [cc45's assembly line 65, in _f]`.
+- ca45 printed each warning once per generation pass (twice with `-c`): now once.
+- Test: `test_asm_diag.sh`.
+
 ### cc45: stack-frame fixes: trampolines, floats past frame offset 255 (#1064); a loop body folded away (#1068)
 
 - A nested function's trampoline built in a stack frame was written to a wrong address: the static link, loaded
