@@ -49,6 +49,16 @@ struct CodegenOptions {
     bool frameSlotSharing = false;  // FrameSlotSharing (#65)
     bool floatCopyCall = false;     // FloatCopyCall (#485)
     bool floatCopyCallAlways = false;   // -ffloat-copy-call=always
+    // link-time inlining (#1056, LTO stage B7): calls in this object of small
+    // functions from other objects are inlined by ln45 when they have at most
+    // this many IR instructions (-fmax-inline-ir-size with InlineSmallFunctions,
+    // -O2; 0: none). Not used by cc45 itself
+    int linkInlineSize = 0;
+    // and for the IR passes ln45 then runs on the functions that took inlined
+    // code: the catalog names on for this file (-f / -fno- and the -O level),
+    // and -fmax-unroll-bytes (or the file's #pragma)
+    std::set<std::string> irPassesOn;
+    int irUnrollBytes = 128;
     // cl45 (no output; the frames read) and -Ralloc (the report in the assembly)
     bool lint = false;
     bool allocReport = false;

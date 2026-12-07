@@ -4,7 +4,10 @@
 #include "BuildId.hpp"
 #include "O45Reader.hpp"
 #include "O45Types.hpp"
+#include "IRInline.hpp"
+#include "IROptimizer.hpp"
 #include "cc45cg.hpp"
+#include <map>
 #include <sstream>
 
 namespace lto {
@@ -36,6 +39,117 @@ Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& un
     }
     ca45obj::addDefaults(unit.settings);
     return Outcome::REGENERATED;
+}
+
+int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vector<std::string>& farObjects) {
+    // the objects ln45 --far-object makes far (by file name or a function it defines)
+    auto isFar = [&](const Unit& u) {
+        std::string f = u.name;
+        size_t lp = f.rfind('(');
+        if (lp != std::string::npos && f.back() == ')') f = f.substr(lp + 1, f.size() - lp - 2);
+        else if (f.rfind('/') != std::string::npos) f = f.substr(f.rfind('/') + 1);
+        for (const auto& want : farObjects) {
+            if (f == want || f == want + ".o45") return true;
+            for (const auto& fn : u.record.module.functions)
+                if (!fn.isStatic && !fn.isWeak && fn.name == want) return true;
+        }
+        return false;
+    };
+    // each function another unit can call: its unit (several: none)
+    std::map<std::string, int> owner;
+    for (size_t u = 0; u < units.size(); u++)
+        for (const auto& f : units[u]->record.module.functions) {
+            if (f.isStatic || f.blocks.empty()) continue;
+            auto it = owner.find(f.name);
+            if (it == owner.end()) owner[f.name] = (int)u;
+            else it->second = -1;
+            if (f.isWeak || f.isMethod) owner[f.name] = -1;
+        }
+    // the callees as they are before any inlining (copies: the units change)
+    std::map<std::string, ir::Function> body;
+    for (const auto& [name, u] : owner) {
+        if (u < 0 || isFar(*units[u])) continue;
+        const ir::Module& m = units[u]->record.module;
+        for (const auto& f : m.functions) {
+            if (f.name != name) continue;
+            if (!f.inlineCandidate || !ir::crossInlinable(m, f, 1 << 20)) break;
+            body[name] = f;
+            break;
+        }
+    }
+    int total = 0;
+    for (size_t u = 0; u < units.size(); u++) {
+        int limit = units[u]->record.opts.linkInlineSize;
+        if (limit <= 0) continue;
+        std::map<std::string, const ir::Function*> callees;
+        for (const auto& [name, f] : body)
+            if (owner[name] != (int)u && units[owner[name]]->record.module.overlay == units[u]->record.module.overlay)
+                callees[name] = &f;
+        if (callees.empty()) continue;
+        ir::Module& mod = units[u]->record.module;
+        std::set<std::string> changed;
+        for (auto& f : mod.functions) {
+            // (which callees: for the report)
+            std::set<std::string> called;
+            for (const auto& b : f.blocks)
+                for (const auto& in : b.insts)
+                    if ((in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                        in.src1.kind == ir::OperandKind::GLOBAL && callees.count(in.src1.name))
+                        called.insert(in.src1.name);
+            int n = ir::inlineCalls(f, callees);
+            if (n == 0) continue;
+            total += n;
+            changed.insert(f.name);
+            for (const auto& c : called) facts.inlinedCalls.insert({f.name, c});
+        }
+        if (changed.empty()) continue;
+        // what the copied code names that this module does not define: its
+        // externs, with what the callee's module knew of them (a __zp
+        // variable, a known size, volatile)
+        std::set<std::string> defined;
+        for (const auto& f : mod.functions) defined.insert(f.name);
+        for (const auto& g : mod.globals) defined.insert(g.name);
+        for (const auto& s : mod.strings) defined.insert(s.label);
+        std::set<std::string> ext(mod.externs.begin(), mod.externs.end());
+        for (const auto& [caller, callee] : facts.inlinedCalls) {
+            if (!changed.count(caller) || !body.count(callee)) continue;
+            const ir::Module& from = units[owner[callee]]->record.module;
+            std::set<std::string> names(body[callee].asmRefs.begin(), body[callee].asmRefs.end());
+            for (const auto& b : body[callee].blocks)
+                for (const auto& in : b.insts) {
+                    for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
+                        if (o->kind == ir::OperandKind::GLOBAL) names.insert(o->name);
+                    for (const auto& a : in.args) if (a.kind == ir::OperandKind::GLOBAL) names.insert(a.name);
+                }
+            for (const auto& n : names) {
+                if (defined.count(n)) continue;
+                if (ext.insert(n).second) mod.externs.push_back(n);
+                if (auto z = from.zpExterns.find(n); z != from.zpExterns.end()) mod.zpExterns[n] = z->second;
+                if (auto z = from.externSizes.find(n); z != from.externSizes.end()) mod.externSizes[n] = z->second;
+                for (const auto& g : from.globals)
+                    if (g.name == n) {
+                        if (g.addressSpace == 1) mod.zpExterns[n] = g.size;
+                        else if (g.size > 0) mod.externSizes[n] = g.size;
+                    }
+                if (from.volatileGlobals.count(n)) mod.volatileGlobals.insert(n);
+            }
+        }
+        // the IR passes again on those functions, as the file had them: in a
+        // module of their own (the others' code stays as cc45 made it)
+        ir::Module part = mod;
+        part.functions.remove_if([&](const ir::Function& f) { return !changed.count(f.name); });
+        const auto& on = units[u]->record.opts.irPassesOn;
+        ir::PassConfig cfg;
+        cfg.fileOn = [&](const char* name) { return on.count(name) > 0; };
+        cfg.unrollMaxBytes = units[u]->record.opts.irUnrollBytes;
+        cfg.linkTime = true;
+        ir::runPasses(part, cfg);
+        auto src = part.functions.begin();
+        for (auto& f : mod.functions)
+            if (changed.count(f.name)) f = std::move(*src++);
+    }
+    facts.inlinedCount += total;
+    return total;
 }
 
 bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag) {

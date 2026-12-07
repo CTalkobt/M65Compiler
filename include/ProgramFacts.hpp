@@ -31,4 +31,8 @@ struct ProgramFacts {
     // the calls the machine code bridged with a thunk (caller, callee), made
     // in the callee's convention by the code generated from IR
     std::set<std::pair<std::string, std::string>> convCalls;
+    // B7 (#1056): the calls inlined at link time (caller, callee from another
+    // object), each pair once however many calls it had; how many calls
+    std::set<std::pair<std::string, std::string>> inlinedCalls;
+    int inlinedCount = 0;
 };
