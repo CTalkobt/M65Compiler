@@ -1,4 +1,5 @@
 #pragma once
+#include "cc45cg.hpp"
 #include "Stage.hpp"
 #include "UnpackFormats.hpp"
 #include <memory>
@@ -85,8 +86,8 @@ public:
     // Assemble trial texts (ca45, at once): for each, where its exported code
     // symbols start and its code's size (loop rotation keeps what is not
     // larger; the pipeline reuses the object of the text it keeps)
-    struct TrialResult { std::map<std::string, uint32_t> starts; uint32_t textSize = 0; };
-    using SizeTrial = std::function<bool(const std::vector<std::string>&, std::vector<TrialResult>&)>;
+    using TrialResult = cc45cg::TrialResult;
+    using SizeTrial = cc45cg::SizeTrial;
     void setSizeTrial(SizeTrial t) { sizeTrial_ = std::move(t); }
     void setTypedefMappings(const std::map<std::string, std::string>& typedefMappings) {
         typedefMappings_ = typedefMappings;
