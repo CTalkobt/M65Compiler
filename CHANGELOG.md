@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: vector operations in stack-frame functions read a wrong address (#1063)
+
+- In a function with a stack frame, `vec_bin` (`+ - & | ^` on GCC vectors) put the first operand's address in
+  `__zp_scratch` and then loaded the second's from the frame with `ldax.local`, which keeps its high byte in
+  `__zp_scratch`: the first operand was read from a wrong address (GTE 20050604-1 with `-fno-staticalloc`). The
+  pointers are now set with `__zp_scratch` last. Test: `test_vec_frame_xemu.c`.
+
 ### ln45: no thunk on a ZP-mode stack-convention call to a stack-mode object (#1060)
 
 - A ZP-convention object calling a variadic function, or one with more than 32 bytes of parameters, defined in a
