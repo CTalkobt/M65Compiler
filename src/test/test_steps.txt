@@ -23,6 +23,7 @@ Running function attribute tests...|bash src/test/test_func_attrs.sh
 Running deploy45 tests...|bash src/test/test_deploy45.sh
 Running inline control tests...|bash src/test/test_inline_control.sh
 Running ?: sign warning tests...|bash src/test/test_ternary_sign_warning.sh
+Running ca45 messages on cc45's assembly tests...|bash src/test/test_asm_diag.sh
 Running tag type name tests...|bash src/test/test_tag_types.sh
 Running default argument tests...|bash src/test/test_default_args.sh
 Running member default tests...|bash src/test/test_member_defaults.sh

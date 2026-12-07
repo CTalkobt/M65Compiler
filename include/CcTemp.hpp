@@ -11,10 +11,10 @@ namespace cctemp {
 // <dir>/<name> in the private directory (made on the first call)
 std::string path(const std::string& name);
 
-// Runs argv[0] (a path, or found on PATH) with argv (no shell), stdout and stderr to /dev/null, and
-// waits: its exit status, or -1. The child is signalled when cc45 is
+// Runs argv[0] (a path, or found on PATH) with argv (no shell), stdout and stderr to /dev/null (stderr
+// to errFile when given, #1067), and waits: its exit status, or -1. The child is signalled when cc45 is
 // interrupted (and, on Linux, when cc45 dies).
-int run(const std::vector<std::string>& argv);
+int run(const std::vector<std::string>& argv, const std::string& errFile = "");
 
 // Removes the directory now (also done at exit)
 void cleanup();

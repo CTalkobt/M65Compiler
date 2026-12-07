@@ -1,6 +1,8 @@
 #include "AssemblyStage.hpp"
 #include "Logger.hpp"
 #include "CcTemp.hpp"
+#include "AsmDiag.hpp"
+#include <sstream>
 #include <iostream>
 #include <fstream>
 #include <cstdlib>
@@ -93,11 +95,21 @@ int AssemblyStage::invokeAssembler() {
         Logger::stream(LogLevel::DEBUG) << "Command: " << cmd << std::endl;
     }
     // ca45's stdout is its "Object file: ..." summary; errors and warnings
-    // go to stderr and are always shown
+    // go to stderr and are always shown, at the C source line (#1067)
     if (verboseLevel_ < 1) cmd += " >/dev/null";
+    std::string errFile = cctemp::path("ca45.err");
+    cmd += " 2>" + errFile;
 
     // Execute assembler
     int exitCode = system(cmd.c_str());
+    {
+        std::ifstream ef(errFile), af(tempAsmFile_);
+        std::stringstream msgs, text;
+        msgs << ef.rdbuf();
+        text << af.rdbuf();
+        std::cerr << asmdiag::annotate(text.str(), msgs.str()) << std::flush;
+        remove(errFile.c_str());
+    }
 
     // Extract actual exit code from system() return value
     if (WIFEXITED(exitCode)) {
