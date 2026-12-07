@@ -3373,7 +3373,7 @@ bool AssemblerOptimizer::optimizeInternal(
             "lbcc", "lbcs", "lbeq", "lbne", "lbmi", "lbpl", "lbvc", "lbvs"};
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
-            "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bptop", "ref", "equ"};
+            "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ"};
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;

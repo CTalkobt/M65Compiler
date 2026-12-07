@@ -282,6 +282,7 @@ public:
     std::vector<ZpSym> zpSyms;
     int bpTop = -1;   // .bptop: the object's register-pool end (-1: from its operands)
     int bpIndex = 0;  // .bpindex N: the bytes indexed base-page operands reach (0: all above)
+    std::vector<std::pair<int, int>> bpReserve;   // .bpreserve lo, hi: base-page bytes the object keeps (#1075)
     const ZpSym* zpSymAt(uint32_t v) const {
         for (const auto& z : zpSyms) if (v >= (uint32_t)z.start && v < (uint32_t)(z.start + z.len)) return &z;
         return nullptr;

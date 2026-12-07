@@ -246,6 +246,46 @@ else
     bad "B5: without IR: $(head -2 "$TMP/cyc0.log") / $(head -2 "$TMP/cyc1.log")"
 fi
 
+# --- base-page bytes an asm object keeps (.bpreserve, #1075) ---------------------
+# test_wide_shiftdiv_xemu's base-page blocks reach $F1. An asm object with
+# fixed base-page variables at $98-$F1 says .bpreserve $98, $f1: the blocks
+# (chosen at link time with LTO, compiled into the object without) stay below
+# $98, and the program still passes; a range over the register pool is an error
+P=src/test-resources/test_wide_shiftdiv_xemu.c
+printf '; fixed base-page variables (equates) of a hand-written module\n    .bpreserve $98, $f1\nmodel_x = $98\n' > "$TMP/rsv.s45"
+printf '    .bpreserve $38, $50\n' > "$TMP/rsvbad.s45"
+if $BIN/ca45 -c "$TMP/rsv.s45" -o "$TMP/rsv.o45" >/dev/null && $BIN/ca45 -c "$TMP/rsvbad.s45" -o "$TMP/rsvbad.o45" >/dev/null &&
+   $BIN/cc45 -O2 -c $P -o "$TMP/rw.o45" && $BIN/cc45 -O2 -fno-lto -c $P -o "$TMP/rw0.o45" &&
+   $BIN/ln45 -basic -M "$TMP/rw.map" -o "$TMP/rw.prg" "$TMP/rw.o45" $LIB > /dev/null 2>&1 &&
+   $BIN/ln45 -basic -M "$TMP/rwr.map" -o "$TMP/rwr.prg" "$TMP/rw.o45" "$TMP/rsv.o45" $LIB > /dev/null 2>&1 &&
+   $BIN/ln45 -basic -M "$TMP/rw0r.map" -o "$TMP/rw0r.prg" "$TMP/rw0.o45" "$TMP/rsv.o45" $LIB > /dev/null 2>&1; then
+    top() { grep -o '(base-page blocks $[0-9A-F]* - $[0-9A-F]*' "$1" | sed 's/.*- \$//'; }
+    t=$(top "$TMP/rw.map"); tr=$(top "$TMP/rwr.map"); t0=$(top "$TMP/rw0r.map")
+    if [ -n "$t" ] && [ $((16#$t)) -ge $((16#98)) ] && [ -n "$tr" ] && [ $((16#$tr)) -lt $((16#98)) ] &&
+       [ -n "$t0" ] && [ $((16#$t0)) -lt $((16#98)) ]; then
+        ok ".bpreserve: the blocks end at \$$tr with it (\$$t without), \$$t0 without LTO"
+    else
+        bad ".bpreserve: blocks end at '$t' alone, '$tr' with the reservation, '$t0' without LTO"
+    fi
+    r=""
+    if command -v xemu-xmega65 >/dev/null; then
+        rm -f "$TMP/rwr.mem"
+        timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/rwr.mem" \
+            -prg "$TMP/rwr.prg" </dev/null >/dev/null 2>&1
+        r=$(od -An -tx1 -j $((0xC0C0)) -N 6 "$TMP/rwr.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //')
+    fi
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 aa" ]; then ok ".bpreserve: the program's results${r:+ (xemu)}"
+    else bad ".bpreserve: the program's results: $r"; fi
+    if ! $BIN/ln45 -basic -o "$TMP/rwb.prg" "$TMP/rw.o45" "$TMP/rsvbad.o45" $LIB > "$TMP/rwb.log" 2>&1 &&
+       grep -q 'rsvbad.o45: .bpreserve $38-$50 is outside the base-page area the program leaves free' "$TMP/rwb.log"; then
+        ok ".bpreserve over the register pool is a link error"
+    else
+        bad ".bpreserve over the pool: $(head -2 "$TMP/rwb.log")"
+    fi
+else
+    bad ".bpreserve: the test program does not build"
+fi
+
 # --- the object is still an object -----------------------------------------
 if $BIN/nm45 "$TMP/p1l.o45" > "$TMP/nm_l.txt" 2>&1 && $BIN/nm45 "$TMP/p1.o45" > "$TMP/nm_n.txt" 2>&1 &&
    diff -q "$TMP/nm_n.txt" "$TMP/nm_l.txt" >/dev/null; then

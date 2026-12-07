@@ -217,7 +217,7 @@ std::string shareSacSlots(const std::string& text) {
             if (m[0] == '.') {
                 static const std::set<std::string> quiet = {
                     ".loc", ".var", ".func_flags", ".reg_clobbers", ".flag_clobbers", ".frame_size", ".zp_uses",
-                    ".zp_clobbers", ".zp_release", ".global", ".extern", ".weak", ".local", ".bptop", ".bpindex", ".sac",
+                    ".zp_clobbers", ".zp_release", ".global", ".extern", ".weak", ".local", ".bptop", ".bpindex", ".bpreserve", ".sac",
                     ".param_sizes", ".zar", ".dbg_var", ".dbg_type"};
                 if (quiet.count(m)) continue;
                 afterJsr = false;
