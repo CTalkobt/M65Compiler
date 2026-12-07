@@ -1087,6 +1087,88 @@ else
     fail "convert / add messages (#737): $A737 / $C737"
 fi
 
+# #1082: create --dir-sectors N: the directory keeps N sectors of its track
+# (marked used in the BAM, recorded in two unused bytes), files take the
+# track's other sectors after the rest of the disk; a full directory is an
+# error; validate, repair and dir-shrink keep the reserve; without the option
+# nothing changes
+H1082="$TMPDIR/h1082"; mkdir -p "$H1082"
+printf 'x' > "$H1082/tiny"
+for fmt in d64 d71 d81 d65 d80 d82 x64 g64 g71; do
+    img="$H1082/a.$fmt"; ok=1; why=""
+    $DISK45 create "$img" -n DIRSEC -i DS --dir-sectors 8 >/dev/null 2>&1 || { ok=0; why="create"; }
+    grep -q 'Directory:    8 sectors kept on track' <<< "$($DISK45 info "$img" 2>&1)" || { ok=0; why="$why info"; }
+    # fill it: files of a twelfth of the disk, a hundredth, 4 blocks and 1
+    total=$($DISK45 info "$img" 2>/dev/null | sed -n 's/^Total sectors: *//p')
+    sizes="$((total / 12)) $((total / 100)) 4 1"; names=""
+    for sz in $sizes; do
+        head -c $((sz * 254)) /dev/urandom > "$H1082/f$sz"
+        k=0; while [ $k -lt 20 ] && $DISK45 add "$img" "$H1082/f$sz" "F${sz}N$k" >/dev/null 2>&1; do names="$names F${sz}N$k:$sz"; k=$((k+1)); done
+    done
+    free=$($DISK45 list "$img" 2>/dev/null | tail -1)
+    [ "$free" = "0 blocks free (+0 on the directory track)." ] || { ok=0; why="$why free:$free"; }
+    # file data on the directory track, every file read back
+    dt=$($DISK45 info "$img" 2>/dev/null | sed -n 's/^Directory: .* on track \([0-9]*\) .*/\1/p')
+    ondt=0; nf=0
+    for e in $names; do
+        nm=${e%%:*}; sz=${e##*:}; nf=$((nf + 1))
+        $DISK45 chain "$img" "$nm" 2>/dev/null | grep -Eq "(^| )$dt/[0-9]" && ondt=1
+        $DISK45 extract "$img" "$nm" "$H1082/o" >/dev/null 2>&1 && cmp -s "$H1082/f$sz" "$H1082/o" || { ok=0; why="$why $nm"; break; }
+    done
+    [ $ondt = 1 ] || { ok=0; why="$why no-dir-track-data"; }
+    $DISK45 validate "$img" 2>&1 | grep -q 'Status: OK' || { ok=0; why="$why validate"; }
+    $DISK45 repair "$img" 2>&1 | grep -q 'The BAM matches the files' || { ok=0; why="$why repair"; }
+    [ $ok = 1 ] && pass "$fmt --dir-sectors 8: $nf files fill the disk and its directory track, read back, validate clean (#1082)" ||
+        fail "$fmt --dir-sectors (#1082):$why"
+    # the directory full: 3 sectors, 24 entries
+    img="$H1082/f.$fmt"; $DISK45 create "$img" --dir-sectors 3 >/dev/null 2>&1
+    k=0; while [ $k -lt 40 ] && $DISK45 add "$img" "$H1082/tiny" "T$k" >/dev/null 2>&1; do k=$((k+1)); done
+    msg=$($DISK45 add "$img" "$H1082/tiny" LAST 2>&1)
+    ens=$($DISK45 dir-ensure "$img" 8 2>&1)
+    if [ $k = 24 ] && grep -q 'the directory is full (its 3 sectors, --dir-sectors, are all in use)' <<< "$msg" &&
+       grep -q 'the directory is full: its 3 sectors' <<< "$ens"; then
+        pass "$fmt --dir-sectors 3: 24 entries, then add and dir-ensure say the directory is full (#1082)"
+    else
+        fail "$fmt full directory (#1082): $k entries; $msg; $ens"
+    fi
+    # dir-shrink keeps the reserve: the sectors stay used, the directory grows back into them
+    for ((i = 8; i < 24; i++)); do $DISK45 remove "$img" "T$i" >/dev/null 2>&1; done
+    before=$($DISK45 list "$img" | tail -1); $DISK45 dir-shrink "$img" >/dev/null 2>&1; after=$($DISK45 list "$img" | tail -1)
+    k=8; while [ $k -lt 40 ] && $DISK45 add "$img" "$H1082/tiny" "T$k" >/dev/null 2>&1; do k=$((k+1)); done
+    [ "$before" = "$after" ] && [ $k = 24 ] && $DISK45 validate "$img" 2>&1 | grep -q 'Status: OK' &&
+        pass "$fmt: dir-shrink keeps the reserved sectors; the directory grows back into them (#1082)" ||
+        fail "$fmt dir-shrink (#1082): $before / $after, $k entries"
+    # without the option: no record, the directory track not for files
+    img="$H1082/p.$fmt"; $DISK45 create "$img" >/dev/null 2>&1
+    if ! $DISK45 info "$img" | grep -q 'Directory:' && ! $DISK45 list "$img" | grep -q 'directory track'; then
+        pass "$fmt without --dir-sectors: as before (#1082)"
+    else
+        fail "$fmt without --dir-sectors shows a reserve (#1082)"
+    fi
+done
+# a drive's VALIDATE frees the reserved sectors not in use: files still never
+# take them, validate names them, repair marks them used again
+img="$H1082/v.d81"; $DISK45 create "$img" --dir-sectors 6 >/dev/null 2>&1
+python3 - "$img" <<'PY'
+import sys
+p = sys.argv[1]; d = bytearray(open(p, 'rb').read())
+off = 39 * 40 * 256 + 256 + 0x10 + 39 * 6          # track 40's entry in the BAM at 40/1
+for s in range(4, 9):
+    d[off + 1 + s // 8] |= 1 << (s % 8); d[off] += 1
+open(p, 'wb').write(d)
+PY
+v=$($DISK45 validate "$img" 2>&1)
+if [ "$($DISK45 list "$img" | tail -1)" = "3160 blocks free (+31 on the directory track)." ] &&
+   [ "$(grep -c 'kept for the directory (--dir-sectors) but marked free in BAM' <<< "$v")" = 5 ] &&
+   $DISK45 repair "$img" >/dev/null 2>&1 && $DISK45 validate "$img" 2>&1 | grep -q 'Status: OK'; then
+    pass "d81 --dir-sectors: reserved sectors a drive's VALIDATE freed stay the directory's; repair marks them used (#1082)"
+else
+    fail "d81 reserved sectors freed (#1082): $v"
+fi
+for fmt in d90 dnp d2m; do
+    $DISK45 create "$H1082/n.$fmt" --dir-sectors 3 2>&1 | grep -q 'already puts files on any track' &&
+        pass "$fmt --dir-sectors: refused, named the formats (#1082)" || fail "$fmt --dir-sectors not refused (#1082)"
+done
 # ============================================================================
 echo ""
 echo "disk45 tests: $passed passed, $failed failed"

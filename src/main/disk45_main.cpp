@@ -59,7 +59,7 @@ extern int disk45_sd(int argc, char** argv);
 static void usage() {
     std::cerr << "disk45 — CBM Disk Image Utility v" << VERSION << "\n"
               << "Usage:\n"
-              << "  disk45 create <image> [-n name] [-i id] [-t tracks] [--geos] [--partitions LIST]  Create disk image\n"
+              << "  disk45 create <image> [-n name] [-i id] [-t tracks] [--geos] [--partitions LIST] [--dir-sectors N]  Create disk image\n"
               << "  disk45 list <image>                       List directory\n"
               << "  disk45 info <image>                       Show disk info\n"
               << "  disk45 add <image> <file> [cbm_name] [-p]  Add file to image\n"
@@ -468,8 +468,9 @@ static int shrinkDirChain(DiskImage* img, TrackSector dirStart) {
             prevSec[1] = 0xFF;
         }
 
-        // Free the sector
-        img->freeSector(last.track, last.sector);
+        // Free the sector (kept, used in the BAM, when the directory's
+        // reserve on a --dir-sectors disk, #1082)
+        img->releaseDirectorySector(last);
         reclaimed++;
     }
     return reclaimed;
@@ -499,7 +500,8 @@ static int ensureDirCapacity(DiskImage* img, TrackSector dirStart, int minFreeSl
     // Allocate additional sectors if needed
     int added = 0;
     while (freeSlots < minFreeSlots) {
-        TrackSector ext = img->allocateNextFree(-1);
+        // (a --dir-sectors disk: only its reserved sectors, #1082)
+        TrackSector ext = img->dirReserve() ? img->allocDirectorySector(lastTS) : img->allocateNextFree(-1);
         if (ext.isNull()) return -1; // disk full
 
         // Initialize new sector
@@ -642,12 +644,17 @@ static int cmdCreate(int argc, char** argv) {
     int tracks = 0; // 0 = use format default
     bool geos = false;
     std::string partitions;
+    int dirSectors = 0;   // --dir-sectors N (#1082)
 
     for (int i = 1; i < argc; i++) {
         if (std::string(argv[i]) == "-n" && i + 1 < argc) diskName = argv[++i];
         else if (std::string(argv[i]) == "-i" && i + 1 < argc) diskId = argv[++i];
         else if (std::string(argv[i]) == "-t" && i + 1 < argc) tracks = (int)argNum(argv[++i]);
         else if (std::string(argv[i]) == "--geos") geos = true;
+        else if (std::string(argv[i]) == "--dir-sectors" && i + 1 < argc) {
+            dirSectors = (int)argNum(argv[++i]);
+            if (dirSectors < 1) { std::cerr << "Error: --dir-sectors needs a count of 1 or more\n"; return 1; }
+        }
         else if ((std::string(argv[i]) == "--partitions" || std::string(argv[i]) == "-P") && i + 1 < argc)
             partitions = argv[++i];
     }
@@ -743,6 +750,10 @@ static int cmdCreate(int argc, char** argv) {
         std::string err;
         if (!img->makeGeosDisk(err)) { std::cerr << "Error: " << err << "\n"; return 1; }
     }
+    if (dirSectors > 0) {
+        std::string err;
+        if (!img->reserveDirectory(dirSectors, err)) { std::cerr << "Error: " << err << "\n"; return 1; }
+    }
     if (!img->saveImage(imagePath)) {
         std::cerr << "Error: failed to write " << imagePath << "\n";
         return 1;
@@ -795,6 +806,14 @@ static std::string petsciiText(const std::string& p) {
     std::string out;
     for (unsigned char c : p) out += petsciiGlyph(c);
     return out;
+}
+
+// "N blocks free." and, on a disk made with --dir-sectors (#1082), the
+// directory track's sectors files can use (DOS's BLOCKS FREE leaves them out)
+static std::string blocksFree(const DiskImage* img) {
+    std::string s = std::to_string(img->freeSectors()) + " blocks free";
+    if (img->dirReserve()) s += " (+" + std::to_string(img->dirTrackSpare()) + " on the directory track)";
+    return s + ".";
 }
 
 static int cmdList(int argc, char** argv) {
@@ -866,7 +885,7 @@ static int cmdList(int argc, char** argv) {
             std::cout << "\tGEOS " << DiskImage::geosTypeName(e.unused[0]) << (e.recordLen ? ", VLIR" : "");
         std::cout << "\n";
     }
-    std::cout << img->freeSectors() << " blocks free.\n";
+    std::cout << blocksFree(img.get()) << "\n";
     return 0;
 }
 
@@ -923,9 +942,21 @@ static int cmdInfo(int argc, char** argv) {
                   << "Disk ID:      " << img->diskId() << "\n"
                   << "Tracks:       " << img->totalTracks() << "\n"
                   << "Total sectors:" << img->totalSectors() << "\n"
-                  << "Free sectors: " << img->freeSectors() << "\n"
+                  << "Free sectors: " << img->freeSectors()
+                  << (img->dirReserve() ? " (+" + std::to_string(img->dirTrackSpare()) + " on the directory track)" : "")
+                  << "\n"
                   << (parted ? "Size:         " : "Image size:   ") << img->totalBytes() << " bytes\n"
                   << "Files:        " << img->listFiles().size() << "\n";
+        if (int n = img->dirReserve()) {
+            // (#1082: the directory's share of its track, the rest for files)
+            int used = 0;
+            DiskImage::ValidateResult vr;
+            auto chains = img->chainSectors(vr);
+            for (const auto& ts : img->dirReserveSectors())
+                if (chains.count(((uint64_t)ts.track << 16) | ts.sector)) used++;
+            std::cout << "Directory:    " << n << " sector" << (n == 1 ? "" : "s") << " kept on track "
+                      << (int)img->firstDirectorySector().track << " (--dir-sectors), " << used << " in use; files use the rest\n";
+        }
         if (trackImage(img.get()) && !img->geosSignature().empty())
             std::cout << "GEOS:         " << img->geosSignature() << "\n";
         if (auto* cmd = dynamic_cast<CmdImage*>(img.get()); cmd && !cmd->partitions().empty()) {
@@ -1020,7 +1051,11 @@ static int cmdAdd(int argc, char** argv) {
     }
 
     if (!img->addFile(cbmName, ftype, data)) {
-        std::cerr << "Error: failed to add \"" << cbmName << "\" (disk full or duplicate?)\n";
+        if (img->dirReserveFull())
+            std::cerr << "Error: failed to add \"" << cbmName << "\": the directory is full (its " << img->dirReserve()
+                      << " sectors, --dir-sectors, are all in use)\n";
+        else
+            std::cerr << "Error: failed to add \"" << cbmName << "\" (disk full or duplicate?)\n";
         return 1;
     }
     if (!img->saveImage(imagePath)) {
@@ -1437,7 +1472,7 @@ static int cmdRepair(int argc, char** argv) {
         return 0;
     }
     if (!img->saveImage(argv[0])) { std::cerr << "Error: failed to write " << argv[0] << "\n"; return 1; }
-    std::cout << img->freeSectors() << " blocks free.\n";
+    std::cout << blocksFree(img.get()) << "\n";
     return 0;
 }
 
@@ -2154,7 +2189,7 @@ static int cmdRelCreate(int argc, char** argv) {
         std::cerr << "Error: too many records for a REL file\n";
         return 1;
     }
-    if (img->freeSectors() < dataSectors + sideSectors + (super ? 1 : 0)) {
+    if (img->fileSpace() < dataSectors + sideSectors + (super ? 1 : 0)) {
         std::cerr << "Error: disk full\n";
         return 1;
     }
@@ -2564,7 +2599,10 @@ static int cmdDirEnsure(int argc, char** argv) {
 
     int added = ensureDirCapacity(img.get(), dirTS, minFree);
     if (added < 0) {
-        std::cerr << "Error: disk full, cannot allocate directory sectors\n";
+        if (int n = img->dirReserve())
+            std::cerr << "Error: the directory is full: its " << n << " sectors (--dir-sectors) are all in use\n";
+        else
+            std::cerr << "Error: disk full, cannot allocate directory sectors\n";
         return 1;
     }
     img->directoryBlocksChanged(added);
@@ -2923,7 +2961,7 @@ static int cmdBatch(const std::string& scriptFile) {
 // default name, #633). "--" ends the options, for a name that starts with '-'.
 static bool checkOptions(const std::string& cmd, int argc, char** argv) {
     static const std::map<std::string, std::vector<std::string>> table = {
-        {"create", {"-n=", "-i=", "-t=", "--partitions=", "-P=", "--geos"}},
+        {"create", {"-n=", "-i=", "-t=", "--partitions=", "-P=", "--geos", "--dir-sectors="}},
         {"list", {"--petscii"}}, {"ls", {"--petscii"}}, {"dir", {"--petscii"}},
         {"add", {"-s=", "-b=", "--track=", "-e", "-p", "--petscii"}},
         {"write", {"-s=", "-b=", "--track=", "-e", "-p", "--petscii"}},

@@ -112,7 +112,7 @@ TrackSector D80Image::allocateNextFree(int nearTrack) {
             }
         }
     }
-    return {0, 0};
+    return allocDirTrackSpare();   // (a disk made with --dir-sectors, #1082)
 }
 
 int D80Image::freeSectors() const {

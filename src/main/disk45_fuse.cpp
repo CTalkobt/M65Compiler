@@ -509,8 +509,8 @@ static int cbm_statfs(const char*, struct statvfs* st) {
     st->f_bsize = 254;
     st->f_frsize = 254;
     st->f_blocks = g_img->totalSectors();
-    st->f_bfree = g_img->freeSectors();
-    st->f_bavail = g_img->freeSectors();
+    st->f_bfree = g_img->fileSpace();   // (with a --dir-sectors disk's directory track, #1082)
+    st->f_bavail = g_img->fileSpace();
     st->f_namemax = 16;
     return 0;
 }

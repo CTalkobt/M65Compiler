@@ -31,7 +31,7 @@ Numbers are decimal, `0x` or `$` hex, a bad one an error (`Error: 'zz' is not a 
 #### create
 
 ```
-disk45 create <image> [-n name] [-i id] [-t tracks] [--geos] [--partitions LIST]
+disk45 create <image> [-n name] [-i id] [-t tracks] [--geos] [--partitions LIST] [--dir-sectors N]
 ```
 
 Create a new, empty image or archive. An existing file is overwritten.
@@ -42,6 +42,7 @@ Create a new, empty image or archive. An existing file is overwritten.
 | `-i id` | 2-character disk ID (default `CC`) |
 | `--geos` | Format for GEOS (D64/D71): `GEOS format V1.0` at `$AD` of the BAM sector and a border sector (searched from 19/0 upwards, then from 1/0), as [GEOS.TXT](https://ist.uwaterloo.ca/~schepers/formats/GEOS.TXT) describes. |
 | `-t tracks` | Track count larger than the format default (e.g. 36-40 for an extended D64). The image is padded with the extra tracks, but the BAM is not extended, so files are not allocated there. |
+| `--dir-sectors N` | D64, D71, D81, D65, D80, D82 (and X64, G64, G71): the directory keeps `N` sectors of its track, and files use the rest of the track once the rest of the disk is full. See [The directory track for files](#the-directory-track-for-files---dir-sectors). |
 | `--partitions LIST`, `-P` | D1M/D2M/D4M: the partitions, from the start of the disk: `TYPE[:NAME[:BLOCKS]],...`, TYPE `native`, `1541`, `1571` or `1581`. An emulated partition is formatted as its D64/D71/D81 (342/683/1600 blocks); a native one takes BLOCKS 512-byte blocks (rounded up to whole 256-sector tracks, at least 256), or with no size the rest of the disk. Default: one native partition filling the disk. |
 
 **Examples:**
@@ -231,6 +232,39 @@ disk45 label <image> [-n name] [-i id]
 Change the disk name and/or ID (at least one option is required).
 
 ### Disk Operations
+
+#### The directory track for files (`--dir-sectors`)
+
+DOS never puts a file on the directory track, so most of it is wasted on a disk with few files: a D81's track 40
+holds 37 directory sectors (296 entries), a D64's track 18 holds 18. `create --dir-sectors N` keeps `N` of them for
+the directory (the first directory sector and the `N - 1` after it: D64/D71 18/1-, D81 40/3-, D65 40/5-, D80/D82
+39/1-) and lets files use the track's other sectors:
+
+- The `N` sectors are marked used in the BAM from the start. Two bytes the format leaves unused record `N` and its
+  complement (D64 18/0 `$FE`-`$FF`, D71 53/0 `$FE`-`$FF`, D81 and D65 40/0 `$FE`-`$FF`, D80/D82 39/0 `$04`-`$05`; free
+  in [Schepers' documents](https://ist.uwaterloo.ca/~schepers/formats.html)). Every later command (`add`, `copy`,
+  `validate`, `repair`, `dir-shrink`, `dir-ensure`) reads them. A disk without them is as it always was.
+- A file takes the directory track's free sectors last, once the rest of the disk is full, so a disk that is not
+  full is laid out as without the option.
+- The directory grows only into its `N` sectors. When they are full, `add` (and `dir-ensure`) fail:
+  `the directory is full (its N sectors, --dir-sectors, are all in use)`. `dir-shrink` keeps the sectors it unlinks
+  for the directory.
+- `list` shows the directory track's free sectors after the count DOS shows (`0 blocks free (+7 on the directory
+  track).`; the PETSCII listing `--petscii`, as a C64 shows it, does not). `info` adds `Free sectors: 0 (+7 on the directory
+  track)` and a `Directory:` line: the sectors kept, how many are in use.
+
+The DOS reads such files as any other: it follows a file's chain of sectors whatever their track (a file whose chain
+runs onto track 40 of a D81 is read by the MEGA65's DOS in `test_xemu.sh`). A drive's own SAVE never uses those
+sectors. Its VALIDATE keeps the files' sectors but frees the directory's reserved sectors not yet in use. disk45 still
+keeps those for the directory, `validate` names them (`kept for the directory (--dir-sectors) but marked free in
+BAM`), and `repair` marks them used again.
+
+D90, D60 and CMD images are refused: a D90 or a CMD native partition already puts files on any track. A D71's second
+BAM track (53) is not used for files.
+
+```bash
+disk45 create game.d81 -n "GAME" -i "GM" --dir-sectors 6   # 48 entries, 31 more sectors for files
+```
 
 #### info
 
@@ -503,7 +537,8 @@ MY GAME/
 disk45 dir-shrink <image> [path]
 ```
 
-Free empty trailing sectors of a directory chain (root, or the subdirectory `path`).
+Free empty trailing sectors of a directory chain (root, or the subdirectory `path`). On a disk made with
+`--dir-sectors` the directory's reserved sectors stay used, for it to grow back into.
 
 #### dir-ensure
 
@@ -511,7 +546,8 @@ Free empty trailing sectors of a directory chain (root, or the subdirectory `pat
 disk45 dir-ensure <image> <min_free_slots> [path]
 ```
 
-Make sure a directory has at least N free entry slots, adding sectors (8 slots each) as needed.
+Make sure a directory has at least N free entry slots, adding sectors (8 slots each) as needed (on a disk made with
+`--dir-sectors`, only its reserved sectors: an error when they are all in use).
 
 ### FUSE Filesystem Mount
 

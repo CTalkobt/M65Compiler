@@ -1908,6 +1908,34 @@ for fimode in "stack|-fno-zpcall" "zp|"; do
     fi
 done
 
+# Test: disk45 create --dir-sectors (#1082): a file whose chain runs from
+# the last free sectors of the disk onto the directory track, and one only
+# there, read by the DOS (fopen "r"); both conventions
+dsd=build/test/dir_sectors; mkdir -p $dsd
+python3 -c "import sys; sys.stdout.buffer.write(bytes((i * 7 + 3) & 255 for i in range(3000)))" > $dsd/dirtrk.seq
+printf 'HELLO' > $dsd/small.seq
+dsok=1; rm -f $dsd/d.d81
+./bin/disk45 create $dsd/d.d81 -n DIRSEC --dir-sectors 4 >/dev/null 2>&1 || dsok=0
+head -c $(( (3160 - 5) * 254 )) /dev/zero > $dsd/junk.prg
+./bin/disk45 add $dsd/d.d81 $dsd/junk.prg JUNK >/dev/null 2>&1 || dsok=0
+./bin/disk45 add $dsd/d.d81 $dsd/dirtrk.seq DIRTRK >/dev/null 2>&1 || dsok=0
+./bin/disk45 add $dsd/d.d81 $dsd/small.seq SMALL >/dev/null 2>&1 || dsok=0
+dschain=$(./bin/disk45 chain $dsd/d.d81 DIRTRK 2>/dev/null | grep -o '[0-9]*/[0-9]*' | cut -d/ -f1 | sort -n | uniq -c | tr -s ' ' | tr '\n' ';')
+# (5 sectors on the last track with room, 7 on track 40)
+[[ ";$dschain" =~ \;\ 7\ 40\; ]] && [[ ";$dschain" =~ \;\ 5\ [0-9]+\; ]] || dsok=0
+./bin/disk45 chain $dsd/d.d81 SMALL 2>/dev/null | grep -q ' 40/' || dsok=0
+for dsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r dsname dsflags <<< "$dsmode"
+    echo "Testing test_dir_sectors_xemu.c ($dsname)..."
+    if [ $dsok = 1 ] && compile_link_test "src/test-resources/test_dir_sectors_xemu.c" "build/test/test_dir_sectors_${dsname}_xemu.prg" "$dsflags"; then
+        run_xemu_test "test_dir_sectors_$dsname" "build/test/test_dir_sectors_${dsname}_xemu.prg" "C0C0" 4 "01 01 01 AA" \
+            -8 "$PWD/$dsd/d.d81"
+    else
+        echo "FAIL: test_dir_sectors_xemu.c $dsname (the disk (chain: $dschain) or the build)"
+        failed=$((failed + 1))
+    fi
+done
+
 # Test: <mega65.h>'s MEGA65_RAM_C000 (#1020): a section's data, a function
 # and the stack at $C000-$CFFF, a file written from there and read back
 # (the KERNAL's disk code in the ROM mapped out); both conventions, the

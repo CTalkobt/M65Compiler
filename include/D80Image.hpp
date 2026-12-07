@@ -49,6 +49,8 @@ protected:
     bool freeSector(int track, int sector) override;
     bool isSectorFree(int track, int sector) const override;
     TrackSector allocateNextFree(int nearTrack = -1) override;
+    // the --dir-sectors record (#1082): 39/0 $04-$05 (the header's unused bytes, D80-D82.TXT)
+    bool dirReserveLocation(TrackSector& ts, int& offset) const override { ts = {39, 0}; offset = 0x04; return true; }
     int directoryTrack() const override { return 39; }
 
 private:
