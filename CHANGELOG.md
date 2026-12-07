@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### disk45 `create --dir-sectors N`: files on the directory track (#1082)
+
+- The directory keeps `N` sectors of its track (marked used in the BAM, recorded in two bytes the format leaves
+  unused), and files use the track's other sectors once the rest of the disk is full. D64, D71, D81, D65, D80, D82
+  (X64, G64, G71); `add`, `copy`, `validate`, `repair`, `dir-shrink` and `dir-ensure` follow it, a full directory is
+  an error, `list` and `info` show the extra sectors (`0 blocks free (+7 on the directory track).`). A D81 made with
+  `--dir-sectors 6` has 31 more sectors for files. The MEGA65's DOS reads the files (`test_dir_sectors_xemu.c`).
+
 ### ca45 `.bpreserve`: base-page bytes an asm module keeps at fixed addresses (#1075)
 
 - `.bpreserve lo[, hi]` says which base-page bytes an object uses at fixed addresses (its variables as equates). ln45

@@ -85,7 +85,7 @@ TrackSector D65Image::allocateNextFree(int nearTrack) {
             }
         }
     }
-    return {0, 0};
+    return allocDirTrackSpare();   // (a disk made with --dir-sectors, #1082)
 }
 
 int D65Image::freeSectors() const {
@@ -229,7 +229,7 @@ bool D65Image::addFile(const std::string& name, CbmFileType type,
     int dataLen = (int)data.size();
     int sectorsNeeded = (dataLen + 253) / 254;
     if (sectorsNeeded == 0) sectorsNeeded = 1;
-    if (sectorsNeeded > freeSectors()) return false;
+    if (sectorsNeeded > fileSpace()) return false;
     std::vector<TrackSector> chain;
     for (int i = 0; i < sectorsNeeded; i++) {
         TrackSector ts = nextFileSector(chain.empty() ? TrackSector{0, 0} : chain.back(), DIR_TRACK);

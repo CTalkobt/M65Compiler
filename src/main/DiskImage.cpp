@@ -318,21 +318,7 @@ TrackSector DiskImage::allocDirectoryEntry(DirEntry& entry) {
         ts.sector = nextS;
     }
 
-    // Need to allocate a new directory sector: on the directory track (the
-    // DOS follows the directory chain there only; allocateNextFree skips
-    // that track, it is for file data), the first free sector after the
-    // previous one; a full directory track falls back to any free sector
-    TrackSector newDir = {0, 0};
-    {
-        int dt = directoryTrack();
-        int n = sectorsOnTrack(dt);
-        int start = prevTS.track == dt ? prevTS.sector + 1 : 0;
-        for (int k = 0; k < n && newDir.isNull(); k++) {
-            int sct = (start + k) % n;
-            if (isSectorFree(dt, sct) && allocateSector(dt, sct)) newDir = {(uint8_t)dt, (uint8_t)sct};
-        }
-    }
-    if (newDir.isNull()) newDir = allocateNextFree(directoryTrack());
+    TrackSector newDir = allocDirectorySector(prevTS);
     if (newDir.isNull()) return {0, 0};
 
     // Link previous directory sector to new one
@@ -355,6 +341,135 @@ TrackSector DiskImage::allocDirectoryEntry(DirEntry& entry) {
     entry.toSector(newSec, 0);
     directoryBlocksChanged(1);
     return newDir;
+}
+
+// ============================================================================
+// The directory track shared with files (create --dir-sectors, #1082)
+// ============================================================================
+
+int DiskImage::dirReserve() const {
+    TrackSector ts;
+    int off;
+    if (!dirReserveLocation(ts, off)) return 0;
+    const uint8_t* sec = sectorData(ts.track, ts.sector);
+    if (!sec || off < 0 || off + 1 > 255) return 0;
+    uint8_t n = sec[off];
+    return n != 0 && sec[off + 1] == (uint8_t)(n ^ 0xFF) ? n : 0;
+}
+
+std::vector<TrackSector> DiskImage::dirReserveSectors() const {
+    std::vector<TrackSector> out;
+    int n = dirReserve();
+    TrackSector first = firstDirectorySector();
+    int dt = directoryTrack();
+    if (n == 0 || first.track != dt) return out;
+    for (int s = first.sector; s < sectorsOnTrack(dt) && (int)out.size() < n; s++)
+        out.push_back({(uint8_t)dt, (uint8_t)s});
+    return out;
+}
+
+bool DiskImage::reserveDirectory(int n, std::string& err) {
+    TrackSector loc;
+    int off;
+    if (!dirReserveLocation(loc, off)) {
+        err = "--dir-sectors is for D64, D71, D81, D65, D80 and D82 images (and X64, G64, G71): a D90 or a CMD native partition already puts files on any track";
+        return false;
+    }
+    TrackSector first = firstDirectorySector();
+    int dt = directoryTrack();
+    int most = first.track == dt ? std::min(255, sectorsOnTrack(dt) - first.sector) : 0;
+    if (n < 1 || n > most) {
+        err = "--dir-sectors: " + std::to_string(n) + " out of range (1-" + std::to_string(most) +
+              " for the format: the first directory sector and the ones after it on track " + std::to_string(dt) + ")";
+        return false;
+    }
+    for (int s = first.sector + 1; s < first.sector + n; s++)
+        if (!isSectorFree(dt, s)) {
+            err = "--dir-sectors: sector " + std::to_string(dt) + "/" + std::to_string(s) + " is not free";
+            return false;
+        }
+    for (int s = first.sector + 1; s < first.sector + n; s++) allocateSector(dt, s);
+    uint8_t* sec = sectorData(loc.track, loc.sector);
+    if (!sec) { err = "--dir-sectors: cannot write the record"; return false; }
+    sec[off] = (uint8_t)n;
+    sec[off + 1] = (uint8_t)(n ^ 0xFF);
+    return true;
+}
+
+// (a reserved sector free in the BAM, after a drive's VALIDATE freed it, is
+// still the directory's: files never take one; disk45 repair marks it used)
+static bool reservedSector(const std::vector<TrackSector>& reserve, int t, int s) {
+    for (const auto& r : reserve)
+        if (r.track == t && r.sector == s) return true;
+    return false;
+}
+
+int DiskImage::dirTrackSpare() const {
+    if (!dirReserve()) return 0;
+    auto reserve = dirReserveSectors();
+    int dt = directoryTrack(), count = 0;
+    for (int s = 0; s < sectorsOnTrack(dt); s++)
+        if (isSectorFree(dt, s) && !reservedSector(reserve, dt, s)) count++;
+    return count;
+}
+
+TrackSector DiskImage::allocDirTrackSpare() {
+    if (!dirReserve()) return {0, 0};
+    auto reserve = dirReserveSectors();
+    int dt = directoryTrack();
+    for (int s = 0; s < sectorsOnTrack(dt); s++)
+        if (isSectorFree(dt, s) && !reservedSector(reserve, dt, s) && allocateSector(dt, s))
+            return {(uint8_t)dt, (uint8_t)s};
+    return {0, 0};
+}
+
+TrackSector DiskImage::allocDirectorySector(TrackSector prev) {
+    if (dirReserve()) {
+        // a reserved sector no chain uses yet (they are used in the BAM)
+        ValidateResult r;
+        auto inChain = chainSectors(r);
+        for (const auto& ts : dirReserveSectors())
+            if (!inChain.count(((uint64_t)ts.track << 16) | ts.sector)) {
+                if (isSectorFree(ts.track, ts.sector)) allocateSector(ts.track, ts.sector);
+                return ts;
+            }
+        return {0, 0};
+    }
+    // on the directory track (the DOS follows the directory chain there
+    // only; allocateNextFree skips that track, it is for file data), the
+    // first free sector after the previous one; a full directory track
+    // falls back to any free sector
+    int dt = directoryTrack();
+    int n = sectorsOnTrack(dt);
+    int start = prev.track == dt ? prev.sector + 1 : 0;
+    for (int k = 0; k < n; k++) {
+        int sct = (start + k) % n;
+        if (isSectorFree(dt, sct) && allocateSector(dt, sct)) return {(uint8_t)dt, (uint8_t)sct};
+    }
+    return allocateNextFree(dt);
+}
+
+bool DiskImage::dirReserveFull() const {
+    if (!dirReserve()) return false;
+    TrackSector ts = directoryStart();
+    for (int guard = 0; ts.track != 0 && guard < 65536; guard++) {
+        const uint8_t* sec = sectorData(ts.track, ts.sector);
+        if (!sec) break;
+        for (int i = 0; i < 8; i++)
+            if (!DirEntry::fromSector(sec, i).isValid()) return false;
+        ts = {sec[0], sec[1]};
+    }
+    ValidateResult r;
+    auto inChain = chainSectors(r);
+    for (const auto& rs : dirReserveSectors())
+        if (!inChain.count(((uint64_t)rs.track << 16) | rs.sector)) return false;
+    return true;
+}
+
+void DiskImage::releaseDirectorySector(TrackSector ts) {
+    for (const auto& r : dirReserveSectors())
+        if (r == ts) return;   // stays reserved: used in the BAM
+    freeSector(ts.track, ts.sector);
 }
 
 // ============================================================================
@@ -522,6 +637,17 @@ bool DiskImage::setDiskId(const std::string&) { return false; }
 // ============================================================================
 
 std::map<uint64_t, int> DiskImage::usedSectors(ValidateResult& r) const {
+    // the sectors in chains, and the directory's reserved sectors not yet in
+    // its chain (#1082: kept used, as the BAM has them)
+    std::map<uint64_t, int> used = chainSectors(r);
+    for (const auto& ts : dirReserveSectors()) {
+        uint64_t k = ((uint64_t)ts.track << 16) | ts.sector;
+        if (!used.count(k)) used[k] = 1;
+    }
+    return used;
+}
+
+std::map<uint64_t, int> DiskImage::chainSectors(ValidateResult& r) const {
     std::map<uint64_t, int> usageCount;
     auto key = [](int t, int s) -> uint64_t { return ((uint64_t)t << 16) | s; };
     int dirTrack_ = directoryTrack();
@@ -602,6 +728,9 @@ DiskImage::ValidateResult DiskImage::validate() const {
         return r;
     }
     std::map<uint64_t, int> usageCount = usedSectors(r);
+    auto reserve = dirReserveSectors();
+    ValidateResult inChains;
+    auto chains = reserve.empty() ? std::map<uint64_t, int>{} : chainSectors(inChains);
 
     // Compare BAM vs actual usage
     r.freeSectorsInBAM = freeSectors();
@@ -614,8 +743,10 @@ DiskImage::ValidateResult DiskImage::validate() const {
             if (!bamFree) totalUsedInBAM++;
 
             if (bamFree && fileUsed) {
-                r.errors.push_back("Sector T" + std::to_string(t) +
-                    " S" + std::to_string(s) + " used by file but marked free in BAM");
+                bool kept = reservedSector(reserve, t, s) && !chains.count(key(t, s));
+                r.errors.push_back("Sector T" + std::to_string(t) + " S" + std::to_string(s) +
+                    (kept ? " kept for the directory (--dir-sectors) but marked free in BAM (disk45 repair marks it used)"
+                          : " used by file but marked free in BAM"));
             }
             if (!bamFree && !fileUsed) {
                 r.orphanedSectors++;
@@ -900,7 +1031,7 @@ bool DiskImage::addGeosCvt(const std::vector<uint8_t>& cvt, const std::string& n
         size_t len = cvt.size() - 2 * 254;
         need += len ? (len + 253) / 254 : 1;
     }
-    if ((int)need > freeSectors()) { err = "disk full"; return false; }
+    if ((int)need > fileSpace()) { err = "disk full"; return false; }
 
     std::string n = name.empty() ? cvtName(cvt) : name;
     if (fileExists(n)) { err = "\"" + n + "\" already exists"; return false; }

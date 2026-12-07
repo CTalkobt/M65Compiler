@@ -210,6 +210,42 @@ public:
     virtual int freeSectors() const = 0;
     virtual int totalBytes() const { return totalSectors() * 256; }
 
+    // --- The directory track shared with files (create --dir-sectors, #1082) ---
+    // A disk made with --dir-sectors N keeps N sectors of the directory track
+    // for the directory (the first directory sector and the ones after it,
+    // marked used in the BAM) and lets files use the track's other sectors,
+    // after the rest of the disk. Two bytes the format leaves unused record
+    // it: N and N ^ $FF. Where a format keeps them (false: it has no such
+    // disk; the directory track is for the directory only, or, D90 and CMD
+    // native, files already use every track)
+    virtual bool dirReserveLocation(TrackSector& ts, int& offset) const {
+        (void)ts; (void)offset; return false;
+    }
+    // N, 0 for a disk without the record
+    int dirReserve() const;
+    // The N sectors kept for the directory: the first directory sector and
+    // the ones after it on the directory track
+    std::vector<TrackSector> dirReserveSectors() const;
+    // Keep n sectors for the directory on a new disk (false, err: no record
+    // for the format, n out of range, or the sectors not free)
+    bool reserveDirectory(int n, std::string& err);
+    // The directory track's free sectors that files can use (0 on a disk
+    // without the record: DOS's BLOCKS FREE leaves them out)
+    int dirTrackSpare() const;
+    // What a file can take: freeSectors() and the directory track's spare
+    int fileSpace() const { return freeSectors() + dirTrackSpare(); }
+    // A new sector for a directory chain that ends at prev: a reserved one
+    // not yet used on a disk with the record ({0,0} when all are used: the
+    // directory is full), otherwise the first free sector of the directory
+    // track after prev, else any free sector
+    TrackSector allocDirectorySector(TrackSector prev);
+    // A directory sector given up (dir-shrink): freed, but kept as reserved
+    // (used in the BAM) when it is one of the record's
+    void releaseDirectorySector(TrackSector ts);
+    // A --dir-sectors disk whose working directory has no free entry and no
+    // reserved sector left to grow into (add then fails: the directory is full)
+    bool dirReserveFull() const;
+
     // --- Validation ---
     struct ValidateResult {
         int filesFound = 0;
@@ -227,6 +263,8 @@ public:
     // sectors, the header and the format's systemSectors() (counted, for
     // cross-links); errors go to r
     std::map<uint64_t, int> usedSectors(ValidateResult& r) const;
+    // (without the directory's reserved sectors, #1082)
+    std::map<uint64_t, int> chainSectors(ValidateResult& r) const;
     // Rebuild the BAM from usedSectors(): sectors in use marked used, the
     // others free (dryRun: only report)
     struct RepairResult {
@@ -301,4 +339,8 @@ protected:
 
     // Directory track (subclass provides)
     virtual int directoryTrack() const = 0;
+    // For a format's allocateNextFree once the rest of the disk is full: a
+    // free sector of the directory track on a disk with the --dir-sectors
+    // record ({0,0} without it, or none free)
+    TrackSector allocDirTrackSpare();
 };

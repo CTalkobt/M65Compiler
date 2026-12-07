@@ -71,7 +71,7 @@ TrackSector D81Image::allocateNextFree(int nearTrack) {
             }
         }
     }
-    return {0, 0}; // disk full
+    return allocDirTrackSpare();   // (a disk made with --dir-sectors, #1082)
 }
 
 int D81Image::freeSectors() const {
@@ -230,7 +230,7 @@ bool D81Image::addFile(const std::string& name, CbmFileType type,
     int sectorsNeeded = (dataLen + 253) / 254; // 254 data bytes per sector
     if (sectorsNeeded == 0) sectorsNeeded = 1; // empty file still needs 1 sector
 
-    if (sectorsNeeded > freeSectors()) return false; // disk full
+    if (sectorsNeeded > fileSpace()) return false; // disk full
 
     // Allocate all data sectors
     std::vector<TrackSector> chain;
