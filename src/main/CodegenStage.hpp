@@ -80,6 +80,10 @@ public:
     void setFutureWarnings(bool f) { futureWarnings_ = f; }
     void setTraceIROpt(bool t) { traceIROpt_ = t; }
     void setLint(clint::Context* c) { lint_ = c; }   // cl45: its rules on the IR and the frames
+    // -flto (#1026): the IR record (IRSerializer) of the module as the code
+    // generator receives it, with ca45's arguments for the object
+    void setLto(bool on, const std::string& assemblerArgs) { lto_ = on; ltoAsmArgs_ = assemblerArgs; }
+    const std::vector<uint8_t>& irRecord() const { return irRecord_; }
     void setEmitReasons(bool r) { emitReasons_ = r; }   // -Rcodegen
     void setAllocReport(bool r) { allocReport_ = r; }   // -Ralloc (#248)
     static std::string finishAllocReport(const std::string& text, std::ostream& err);
@@ -127,6 +131,9 @@ private:
     bool futureWarnings_ = false;
     bool traceIROpt_ = false;
     clint::Context* lint_ = nullptr;
+    bool lto_ = false;
+    std::string ltoAsmArgs_;
+    std::vector<uint8_t> irRecord_;
     std::map<std::string, int> frames_;   // (cl45) function -> bytes of its stack frame
     std::set<std::string> selfRec_;       // (cl45) functions that call themselves kept in static allocation
     bool emitReasons_ = false;

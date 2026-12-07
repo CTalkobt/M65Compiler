@@ -4,6 +4,9 @@
 # Alternative to mmemu-cli with better MEGA65 hardware emulation
 
 CC="./bin/cc45 -O2"
+# LTO=1: every C file compiled with -flto, its code generated again by ln45
+# (link-time code generation, #1051); the results must be those of the normal run
+[ "${LTO:-0}" = 1 ] && CC="$CC -flto"
 AS="./bin/ca45"
 LD="./bin/ln45"
 CRT0="lib/build/crt0.o45"
@@ -3811,8 +3814,8 @@ for apmode in "zp|$STDLIB|" "stack|$STDLIB_STACK|-fno-zpcall"; do
     TD=build/test/tune
     mkdir -p $TD/api
     if ./bin/tune45 convert src/test-resources/tune/api.txt -o $TD/api/music.c >/dev/null 2>&1 &&
-       ./bin/cc45 -O2 $apflags -I$TD/api -c src/test-resources/tune/api_xemu.c -o $TD/api_$apname.o45 &&
-       ./bin/cc45 -O2 $apflags -I$TD/api -c $TD/api/music.c -o $TD/apimusic_$apname.o45 &&
+       $CC $apflags -I$TD/api -c src/test-resources/tune/api_xemu.c -o $TD/api_$apname.o45 &&
+       $CC $apflags -I$TD/api -c $TD/api/music.c -o $TD/apimusic_$apname.o45 &&
        ./bin/ln45 -basic -o $TD/api_$apname.prg $TD/api_$apname.o45 $TD/apimusic_$apname.o45 $aplib >/dev/null; then
         run_xemu_test "tune_api_$apname" "$TD/api_$apname.prg" "C0C0" 17 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
     else
@@ -4043,8 +4046,8 @@ for drmode in "zp|$STDLIB||" "stack|$STDLIB_STACK|-fno-zpcall|" "zp|$STDLIB||cod
     TD=build/test/tune
     mkdir -p $TD/digi
     if ./bin/tune45 convert ${drdata:+--$drdata} src/test-resources/tune/digi.txt -o $TD/digi/music.c >/dev/null 2>&1 &&
-       ./bin/cc45 -O2 $drflags -I$TD/digi -DDIGI -DFRAMES=150 -DTUNE=0 -c src/test-resources/tune/trace_xemu.c -o $TD/dtrace_$drname.o45 &&
-       ./bin/cc45 -O2 $drflags -I$TD/digi -c $TD/digi/music.c -o $TD/digi_$drname.o45 &&
+       $CC $drflags -I$TD/digi -DDIGI -DFRAMES=150 -DTUNE=0 -c src/test-resources/tune/trace_xemu.c -o $TD/dtrace_$drname.o45 &&
+       $CC $drflags -I$TD/digi -c $TD/digi/music.c -o $TD/digi_$drname.o45 &&
        ./bin/ln45 -basic -o $TD/dtrace_$drname.prg $TD/dtrace_$drname.o45 $TD/digi_$drname.o45 $drlib >/dev/null; then
         rm -f $TD/dtrace_$drname.mem
         timeout 60 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem $TD/dtrace_$drname.mem \
@@ -4103,8 +4106,8 @@ for trmode in "zp|$STDLIB||effects|0|0" "stack|$STDLIB_STACK|-fno-zpcall|effects
     echo "Testing tune45 trace against the tune player ($trname)..."
     TD=build/test/tune
     if ./bin/tune45 convert ${trdata:+--$trdata} src/test-resources/tune/tunes.txt -o $TD/music.c >/dev/null &&
-       ./bin/cc45 -O2 $trflags -I$TD -DTUNE=$trn -DSEEK=$trseek -c src/test-resources/tune/trace_xemu.c -o $TD/trace_$trname.o45 &&
-       ./bin/cc45 -O2 $trflags -I$TD -c $TD/music.c -o $TD/music_$trname.o45 &&
+       $CC $trflags -I$TD -DTUNE=$trn -DSEEK=$trseek -c src/test-resources/tune/trace_xemu.c -o $TD/trace_$trname.o45 &&
+       $CC $trflags -I$TD -c $TD/music.c -o $TD/music_$trname.o45 &&
        ./bin/ln45 -basic -o $TD/trace_$trname.prg $TD/trace_$trname.o45 $TD/music_$trname.o45 $trlib >/dev/null; then
         rm -f $TD/trace_$trname.mem
         timeout 60 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem $TD/trace_$trname.mem \

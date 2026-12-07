@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Link-time code generation, stage B2: the IR in the object (#1051)
+
+- `cc45 -flto` keeps the module's IR in the object (a new option record, `OPT_IR`), and ln45 generates the object's
+  code again from it, with the back end cc45 uses, and assembles it as `ca45 -c` does (ca45's object path is now a
+  function both call, `Ca45Object.cpp`). Objects without the record link as before; `ln45 --no-lto` ignores it.
+- The program is the same, byte for byte (the xemu tests' 726 programs and GCC's 1,140, both conventions): this
+  stage proves the record holds everything. The whole-program choices come next (#1052: the base page chosen for
+  exactly the program linked, then LTO on by default except at `-O0`).
+- A record is used only by the toolchain build that wrote it (a hash of the sources, `obj/buildid.h`); another
+  build's object is linked as compiled, with a warning. An object with the record is about 3 times as large.
+- `src/test/test_lto.sh` (`make test`): a third of the test programs both ways (`--all`: every one), mixed links,
+  another build's record, a damaged one; `LTO=1 make test-xemu` runs the runtime tests with `-flto`.
+
 ### ln45: a base-page plan that does not fit the link is named (#1026)
 
 - A two-pass base-page plan (`--zp-plan-out`, `cc45 -fzp-plan`) fits the link it was made from. Used for another

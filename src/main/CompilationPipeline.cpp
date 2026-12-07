@@ -292,6 +292,7 @@ CompilationResult CompilationPipeline::compile() {
         // -ffunction-sections: a section per function (ln45 drops unused ones)
         if (config_.functionSections && needRelocatable)
             asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-ffunction-sections";
+        codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
         // Trial assemblies (loop rotation, #138), at once, as the assembly
         // stage would run ca45: where each text's exported code symbols start;
         // the objects are kept, and the one of the text codegen keeps is the
@@ -428,6 +429,24 @@ CompilationResult CompilationPipeline::compile() {
             result.exitCode = asmResult.exitCode;
             result.error = asmResult.error;
             return result;
+        }
+
+        // -flto (#1026): the module's IR record in the object (OPT_IR), for
+        // ln45 to generate its code again knowing the whole program
+        if (!codegenStage.irRecord().empty()) {
+            std::ifstream in(objectFile, std::ios::binary);
+            std::vector<uint8_t> obj((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            in.close();
+            std::ofstream out;
+            if (o45InsertOptions(obj, OPT_IR, o45EncodeIr(codegenStage.irRecord())))
+                out.open(objectFile, std::ios::binary | std::ios::trunc);
+            if (out) out.write(reinterpret_cast<const char*>(obj.data()), (std::streamsize)obj.size());
+            if (!out) {
+                result.success = false;
+                result.exitCode = 253;
+                result.error = "Cannot add the IR record (-flto) to " + objectFile;
+                return result;
+            }
         }
 
         if (config_.objectOnly) {

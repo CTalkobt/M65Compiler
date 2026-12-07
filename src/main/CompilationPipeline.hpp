@@ -22,6 +22,7 @@ struct CompilationConfig {
     bool objectOnly = false;    // -c: stop after assembly
     bool preprocessOnly = false;  // -E: stop after preprocessing
     bool saveTemps = false;     // --save-temps: keep intermediates
+    bool lto = false;           // -flto: the object carries its IR for ln45 to generate the code again (#1026)
 
     // Optimization
     int optimizationLevel = 2;

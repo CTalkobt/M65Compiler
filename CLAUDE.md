@@ -100,6 +100,13 @@ then `ln45 -basic` with the standard library of the calling convention
 `CC45_LIB`). The library's `crt0` member is the startup code. `-S` alone
 writes a standalone assembly form with its own startup stub.
 
+**Link-time code generation** (`doc/architecture/link-time-codegen.md`; #1051–#1056): `cc45 -flto` keeps the
+module's IR in the object (`OPT_IR`, `IRSerializer.cpp`); ln45 generates its code again with `libcc45cg.a`
+(`LtoRegen.cpp`) and assembles it as `ca45 -c` does (`Ca45Object.cpp`, shared with ca45). Only a record of the same
+toolchain build is used (`obj/buildid.h`, a hash of the sources). A field added to `ir::Module` or `CodegenOptions`
+goes into the serializer too (`test_lto.sh` finds one missing: programs built both ways differ). So far (B2) the
+program is byte-identical to the build without `-flto`.
+
 ### Code Overlays (details: `doc/bin/ln45.md#code-overlays`)
 
 A file with `#pragma cc45 overlay(name)` / `-foverlay=name` (ca45 `.overlay`)

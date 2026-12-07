@@ -7,6 +7,8 @@
 #include "IRBuilder.hpp"
 #include "IRCodeGen.hpp"
 #include "cc45cg.hpp"
+#include "IRSerializer.hpp"
+#include "BuildId.hpp"
 #include "FunctionAnalyzer.hpp"
 #include "IROptimizer.hpp"
 #include "OptimizationCatalog.hpp"
@@ -367,6 +369,8 @@ void CodegenStage::generateAssembly() {
     opts.floatCopyCallAlways = floatCopyCallAlways_;
     opts.lint = lint_ != nullptr;
     opts.allocReport = allocReport_;
+    if (lto_ && objectOnly_ && !lint_)
+        irRecord_ = irser::write(*irModule_, opts, toolchainBuildId(), ltoAsmArgs_);
     cc45cg::Result r;
     irOutput_ = cc45cg::generate(*irModule_, opts, nullptr, sizeTrial_, traceIROpt_ ? &std::cerr : nullptr, &r);
     if (lint_) { frames_ = r.frames; selfRec_ = r.selfRec; }

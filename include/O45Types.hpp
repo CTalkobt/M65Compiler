@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 // =============================================================================
 // .o45 Relocatable Object Format — Constants and Types
@@ -100,6 +101,7 @@ constexpr uint8_t  OPT_SECTREF       = 0x15; // section of a relocation target /
 constexpr uint8_t  OPT_WEAKUSE       = 0x16; // weak absolute symbols the code was assembled with (see below)
 constexpr uint8_t  OPT_DEBUG_TYPES   = 0x17; // debug info: struct / union layouts (text entries, #202)
 constexpr uint8_t  OPT_DEBUG_VARS    = 0x18; // debug info: variables, their types and locations (text entries)
+constexpr uint8_t  OPT_IR            = 0x19; // the module's IR for link-time code generation (#1026, see below)
 
 // Phase 4: Inter-TU Optimization Hints
 constexpr uint8_t  OPT_IPO_HINTS     = 0x50; // Cross-module optimization hints (see below)
@@ -594,3 +596,53 @@ struct DispatcherAnalysis {
     bool usesStaticRouting = false;         // All calls route to known versions
     bool usesDynamicDispatch = false;       // Needs runtime dispatch logic
 };
+
+// --- The IR record (OPT_IR, #1026) ---
+// cc45 -flto's IR record (IRSerializer.hpp), in as many records as it takes:
+// each payload is seq (2 bytes LE: 0, 1, ...) and up to 251 bytes of the
+// stream. ln45 joins them in seq order and generates the code again.
+inline std::vector<std::vector<uint8_t>> o45EncodeIr(const std::vector<uint8_t>& stream) {
+    std::vector<std::vector<uint8_t>> out;
+    const size_t chunk = O45_OPT_PAYLOAD_MAX - 2;
+    for (size_t at = 0, seq = 0; at < stream.size(); at += chunk, seq++) {
+        std::vector<uint8_t> p{(uint8_t)(seq & 0xFF), (uint8_t)(seq >> 8)};
+        p.insert(p.end(), stream.begin() + at, stream.begin() + std::min(stream.size(), at + chunk));
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+// The stream of OPT_IR payloads (as the reader has them); empty if none, or
+// if one is missing or out of order
+inline std::vector<uint8_t> o45DecodeIr(const std::vector<std::vector<uint8_t>>& payloads) {
+    std::vector<uint8_t> out;
+    for (size_t k = 0; k < payloads.size(); k++) {
+        const auto& p = payloads[k];
+        if (p.size() < 2 || (size_t)(p[0] | (p[1] << 8)) != k) return {};
+        out.insert(out.end(), p.begin() + 2, p.end());
+    }
+    return out;
+}
+
+// Add option records to a finished object (its bytes): before the option
+// list's end. No offset in the file points past the options, so nothing else
+// moves. false: not an object
+inline bool o45InsertOptions(std::vector<uint8_t>& obj, uint8_t type, const std::vector<std::vector<uint8_t>>& payloads) {
+    size_t at = O45_HEADER_SIZE;
+    while (true) {
+        if (at >= obj.size()) return false;
+        uint8_t len = obj[at];
+        if (len == 0) break;
+        if (len < 2) return false;
+        at += len;
+    }
+    std::vector<uint8_t> add;
+    for (const auto& p : payloads) {
+        if (p.size() > O45_OPT_PAYLOAD_MAX) return false;
+        add.push_back((uint8_t)(p.size() + 2));
+        add.push_back(type);
+        add.insert(add.end(), p.begin(), p.end());
+    }
+    obj.insert(obj.begin() + (long)at, add.begin(), add.end());
+    return true;
+}

@@ -572,6 +572,8 @@ int main(int argc, char** argv) {
                 std::cout << "                 that make calls (for call chains that do not fit there)" << std::endl;
                 std::cout << "  -fzp-locals-max=N  Bytes of such a block (default 16; 0 = none)" << std::endl;
                 std::cout << "  -fzp-plan=FILE     The blocks' variables as ln45 --zp-plan-out chose them program-wide" << std::endl;
+                std::cout << "  -flto          With -c: the object keeps its IR; ln45 generates its code again at" << std::endl;
+                std::cout << "                 link time (link-time code generation; off by default)" << std::endl;
                 std::cout << "  -fmul-call     Multiplies as calls of the library's __mul16/__mul32 (smaller," << std::endl;
                 std::cout << "                 slower; -Os = -O2 -fmul-call)" << std::endl;
                 std::cout << "  -ffloat-copy-call=auto|always|never  float copies as calls: when the file's copies pay for the" << std::endl;
@@ -823,6 +825,9 @@ int main(int argc, char** argv) {
                 return 1;
             }
             symbols[name] = eq == std::string::npos ? "1" : def.substr(eq + 1);
+        } else if (arg == "-flto" || arg == "-fno-lto") {
+            // the IR in the object, for ln45's link-time code generation (#1026)
+            config.lto = arg == "-flto";
         } else if (arg.size() > 2 && arg.compare(0, 2, "-f") == 0) {
             // -f<optimization> / -fno-<optimization> (OptimizationCatalog)
             bool enable = arg.compare(0, 5, "-fno-") != 0;

@@ -197,7 +197,7 @@ $(LIB_DIR)/lib45-ir.a: $(addprefix $(OBJ_DIR)/, \
 
 # libcc45cg: the back end as a library (#1026: include/cc45cg.hpp; the IR to
 # ca45 assembly, for cc45 and for ln45's link-time code generation)
-$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o IRCodeGen.o KnownBits.o SacSlotShare.o)
+$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o IRCodeGen.o KnownBits.o SacSlotShare.o IRSerializer.o BuildId.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
 	$(AR) rcs $@ $^
@@ -214,7 +214,7 @@ $(LIB_DIR)/lib45-opt.a: $(addprefix $(OBJ_DIR)/, \
 $(LIB_DIR)/lib45-codegen.a: $(addprefix $(OBJ_DIR)/, \
     Preprocessor.o M65Emitter.o \
     AsmMacro.o AssemblerLexer.o AssemblerParser.o AssemblerExpression.o SymbolSuggester.o \
-    AssemblerOptimizer.o AssemblerSimulatedOps.o AssemblerGenerator.o OpEffect.o)
+    AssemblerOptimizer.o AssemblerSimulatedOps.o AssemblerGenerator.o OpEffect.o Ca45Object.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
 	$(AR) rcs $@ $^
@@ -468,10 +468,15 @@ $(FONT_TARGET): $(OBJ_DIR)/font45_main.o $(OBJ_DIR)/Font45.o $(OBJ_DIR)/Font45St
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/font45_main.o $(OBJ_DIR)/Font45.o $(OBJ_DIR)/Font45Stb.o $(OBJ_DIR)/Font45Cells.o $(LIB_DIR)/lib45-common.a
 
 # Linker (ln45) - uses linker + opt + common
-$(LN_TARGET): $(OBJ_DIR)/ln45_main.o | $(LIB_DIR)
-$(LN_TARGET): $(LIB_DIR)/lib45-common.a
+# (with the back end and the assembler: link-time code generation, #1051)
+$(LN_TARGET): $(OBJ_DIR)/ln45_main.o $(OBJ_DIR)/LtoRegen.o | $(LIB_DIR)
+$(LN_TARGET): $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-codegen.a \
+              $(LIBCA45_INT) $(LIB_DIR)/lib45-common.a
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/ln45_main.o $(LIB_DIR)/lib45-common.a
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/ln45_main.o $(OBJ_DIR)/LtoRegen.o \
+	  $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-codegen.a \
+	  $(LIBCA45_INT) $(LIB_DIR)/lib45-common.a \
+	  $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-opt.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-common.a
 
 # Archiver (ar45) - uses common
 # tune45, with reSIDfp (third_party/libresidfp, built as it is: its own
@@ -670,6 +675,16 @@ $(OBJ_DIR)/Effect.o: src/audio/Effect.cpp | $(OBJ_DIR)
 
 $(OBJ_DIR)/EffectsChain.o: src/audio/EffectsChain.cpp | $(OBJ_DIR)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+# The toolchain build's id (#1026): a hash of the sources, in obj/buildid.h,
+# rewritten only when it changes (an IR record is used only by the build that
+# wrote it: src/main/BuildId.cpp)
+$(OBJ_DIR)/buildid.h: FORCE | $(OBJ_DIR)
+	@id=$$(cat $(SRC_DIR)/*.cpp include/*.hpp include/ca45/*.hpp 2>/dev/null | cksum | tr ' ' '-'); \
+	  line="#define TOOLCHAIN_BUILD_ID \"$$id\""; \
+	  [ "$$(cat $@ 2>/dev/null)" = "$$line" ] || echo "$$line" > $@
+$(OBJ_DIR)/BuildId.o: $(SRC_DIR)/BuildId.cpp $(OBJ_DIR)/buildid.h | $(OBJ_DIR)
+	$(CXX) $(CXXFLAGS) -I$(OBJ_DIR) -c -o $@ $<
 
 # Default compilation rule for all object files
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp | $(OBJ_DIR)

@@ -220,8 +220,9 @@ std::string cc45cg::generate(const ir::Module&, const CodegenOptions&, const Pro
 ```
 
 It returns ca45 assembly text. cc45 calls it with `facts == nullptr`, which is today's behaviour. ln45 calls it with
-the whole-program facts (§B.6), then assembles the result with `ca45::assemble` (libca45), with the same `-O` level and
-`-ffunction-sections` as cc45 would have passed.
+the whole-program facts (§B.6), then assembles the result as `ca45 -c` does: ca45's object path is a function both
+call (`ca45obj::assemble`, `src/main/Ca45Object.cpp`; libca45's public `ca45::assemble` writes only flat binaries),
+with the arguments cc45 gave ca45 for the object, which the IR record keeps (as built in B2, #1051).
 
 **What ln45 links.** ln45 links both libraries. Its binary grows by about IRCodeGen's size, which is acceptable for a
 host tool.

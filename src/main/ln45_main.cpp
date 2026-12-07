@@ -11,6 +11,8 @@
 #include <cctype>
 #include <iterator>
 #include "O45Reader.hpp"
+#include "LtoRegen.hpp"
+#include "Logger.hpp"
 #include "O45Linker.hpp"
 #include "O45Archive.hpp"
 #include "Version.hpp"
@@ -83,6 +85,8 @@ static void printUsage(const char* progName) {
     std::cout << "                        program's __ovl_init unpacks them at start" << std::endl;
     std::cout << "  --zp-plan-out=FILE    Write the program-wide choice of base-page block variables, for a" << std::endl;
     std::cout << "                        second build with cc45 -fzp-plan=FILE" << std::endl;
+    std::cout << "  --no-lto              Link the machine code of objects compiled with cc45 -flto (no" << std::endl;
+    std::cout << "                        link-time code generation)" << std::endl;
     std::cout << "  -Wthunk        Warn (but still generate thunks) on convention mismatches" << std::endl;
     std::cout << "  -Wno-override  No warning when the program's own definition of a library function" << std::endl;
     std::cout << "                 takes a library object's call (a program's putchar for printf)" << std::endl;
@@ -151,6 +155,7 @@ int main(int argc, char** argv) {
     O45Linker::ThunkMode thunkMode = O45Linker::THUNK_AUTO;
     bool warnOverride = true;
     bool sacOverlay = true;
+    bool lto = true;           // --no-lto: link every object's machine code (#1051)
 
     // Add paths from CC45_LIB environment variable
     if (const char* envLib = std::getenv("CC45_LIB")) {
@@ -180,6 +185,7 @@ int main(int argc, char** argv) {
         else if (arg == "-b" && i + 1 < argc) { bssBase = parseAddr(arg, argv[++i]); bssBaseSet = true; }
         else if (arg == "-z" && i + 1 < argc) { zpBase = parseAddr(arg, argv[++i]); zpBaseSet = true; }
         else if (arg == "--no-thunks") { thunkMode = O45Linker::THUNK_ERROR; }
+        else if (arg == "--no-lto") { lto = false; }
         else if (arg == "--no-sac-overlay") { sacOverlay = false; }
         else if (arg == "--no-gc") { gcObjects = false; }
         else if (arg == "--gc-inputs") { gcInputs = true; }
@@ -458,6 +464,7 @@ int main(int argc, char** argv) {
         linker.setOverlayStaging(ovlStaging);
     }
 
+    lto::Stats ltoStats;
     for (const auto& filename : inputFiles) {
         if (isDirectory(filename)) {
             std::cerr << "ln45: " << filename << ": is a directory" << std::endl;
@@ -471,6 +478,17 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)),
                                    std::istreambuf_iterator<char>());
         in.close();
+
+        // link-time code generation (#1051): an object with its IR (cc45 -flto)
+        // has its code generated again
+        if (lto) {
+            switch (lto::regenerate(filename, data, std::cerr)) {
+                case lto::Outcome::FAILED: return 1;
+                case lto::Outcome::REGENERATED: ltoStats.regenerated++; break;
+                case lto::Outcome::OTHER_BUILD: ltoStats.otherBuild.push_back(filename); break;
+                case lto::Outcome::NO_RECORD: break;
+            }
+        }
 
         O45File obj;
         std::string err;
@@ -533,8 +551,28 @@ int main(int argc, char** argv) {
             return 1;
         }
 
+        // (a member with its IR, cc45 -flto: its code generated again, as an object's)
+        if (lto)
+            for (auto& m : lib.members) {
+                std::string mname = libname + "(" + m.name + ")";
+                switch (lto::regenerate(mname, m.data, std::cerr)) {
+                    case lto::Outcome::FAILED: return 1;
+                    case lto::Outcome::REGENERATED: ltoStats.regenerated++; break;
+                    case lto::Outcome::OTHER_BUILD: ltoStats.otherBuild.push_back(mname); break;
+                    case lto::Outcome::NO_RECORD: break;
+                }
+            }
+
         linker.addLibrary(libname, lib);
     }
+    if (!ltoStats.otherBuild.empty())
+        std::cerr << "ln45: warning: " << ltoStats.otherBuild.size() << " object"
+                  << (ltoStats.otherBuild.size() == 1 ? "" : "s") << " ("  << ltoStats.otherBuild[0]
+                  << (ltoStats.otherBuild.size() == 1 ? "" : ", ...")
+                  << (ltoStats.otherBuild.size() == 1 ? ") carries" : ") carry")
+                  << " IR from another build of the toolchain: linked as compiled, without link-time code "
+                     "generation (compile again with this cc45)" << std::endl;
+    if (lto) LOG_INFO("ln45", "link-time code generation: " << ltoStats.regenerated << " object(s)");
 
     // Link (we always add the header ourselves in ln45_main)
     std::string linkErr;
