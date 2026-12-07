@@ -550,6 +550,10 @@ Limitations:
   is a call, bridged as a `JSR` is (ca45's tail-call pass makes a
   `jsr` + `rts` a `jmp`; #753). Tests: `src/test/test_ln45_tailcalls.sh`,
   `test_asm_calls_c_xemu.c`.
+- The other way round, a ZP-mode object's calls that take the stack convention (to a variadic function, or one
+  with more than 32 bytes of parameters: its arguments are pushed) are marked `cc45.stackcall.<callee>`, and ln45 makes no thunk
+  for them when the callee is in a stack-mode object (#1060: it had bridged such a call as a ZP call, and the
+  callee read the wrong arguments). Test: `test_cc_interop.sh` (Test 2b).
 - ln45 decides per object, not per call site, whether a stack-mode object
   calls a function the ZP way (`cc45.zpcall.<callee>`); cc45 therefore rejects
   a `__fastcall__` declaration after a stack-convention call to it (§3.4). A function pointer taken in

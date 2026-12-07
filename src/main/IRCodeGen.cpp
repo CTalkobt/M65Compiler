@@ -3301,6 +3301,23 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
                 emit("cc45.zpcall." + c + " = 1");
             }
         }
+        // A ZP-mode module's stack-convention calls (to a variadic function,
+        // or one with more than 32 bytes of parameters): cc45.stackcall.<callee>
+        // tells the linker those calls already push their arguments, whatever
+        // the callee's object's mode (#1060)
+        if (zpCallMode_) {
+            std::set<std::string> stackCallees;
+            for (const auto& fn : mod.functions)
+                for (const auto& blk : fn.blocks)
+                    for (const auto& inst : blk.insts)
+                        if ((inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) &&
+                            inst.callConv == ir::CallConv::STACK && inst.src1.kind == ir::OperandKind::GLOBAL)
+                            stackCallees.insert(inst.src1.name);
+            for (const auto& c : stackCallees) {
+                emit(".weak cc45.stackcall." + c);
+                emit("cc45.stackcall." + c + " = 1");
+            }
+        }
     }
     emitBlank();
 
