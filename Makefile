@@ -266,7 +266,6 @@ libca45: $(LIBCA45)
 $(LIB_DIR)/lib45-phases.a: $(addprefix $(OBJ_DIR)/, \
     AdaptiveLearnerIntegration.o AdaptiveThresholdAdjuster.o \
     AlgebraicSimplification.o \
-    BankAwareCodeGenerator.o BankLayoutGenerator.o BankSetupOptimizer.o \
     BenchmarkComparativeAnalyzer.o BenchmarkCompilerIntegration.o \
     BenchmarkExecutor.o BenchmarkMetricsCollector.o \
     BenchmarkReportGenerator.o BenchmarkingSuite.o BranchOptimization.o \
@@ -275,33 +274,31 @@ $(LIB_DIR)/lib45-phases.a: $(addprefix $(OBJ_DIR)/, \
     CommonSubexpressionElimination.o ComparativePerformanceAnalyzer.o \
     CompilationProfiler.o CompilationSignalCollector.o \
     CompilerDecisionLogic.o CompilerHookIntegrator.o CopyPropagation.o \
-    CrossModuleEnhancer.o CrossModuleVariableDatabase.o DIEBuilder.o \
+    CrossModuleEnhancer.o DIEBuilder.o \
     DeadStoreElimination.o DebugInfoBuilder.o DependencyTracker.o \
     DevirtualizationDetector.o DevirtualizationHints.o EnhancedDiagnostic.o \
     EscapeAnalysis.o FarAddressCodeGenerator.o FarAddressMemorySupport.o \
     FeedbackCoordinator.o FieldCachingAnalyzer.o \
     FieldCachingLinkerIntegration.o \
-    GlobalFunctionDatabase.o GlobalPointerFieldDatabase.o \
-    GlobalValueNumbering.o HookIntegration.o HotSpotProfiler.o IPOAnalyzer.o \
-    IPOProfiler.o IRSpecializationGenerator.o InlineSelector.o \
+    GlobalPointerFieldDatabase.o \
+    GlobalValueNumbering.o HookIntegration.o HotSpotProfiler.o \
+    InlineSelector.o \
     InterTUPatternDetector.o IterationManager.o \
     LearnerBasedOptimizationSelector.o LearnerFeedbackRecorder.o \
-    LineNumberProgram.o LinkTimeOptimizationCodeGenerator.o \
-    LinkTimeOptimizationCoordinator.o LinkTimeOptimizationValidator.o \
+    LineNumberProgram.o \
     LoopIdiomRegistry.o LoopInvariantCodeMotion.o LoopOptimizer.o \
-    MathLibraryOptimization.o MemoryBankAssigner.o O45DwarfSerialization.o \
-    OnlineLearner.o OptimizationConstraintResolver.o \
-    OptimizationController.o OptimizationDependencyAnalyzer.o \
+    MathLibraryOptimization.o O45DwarfSerialization.o \
+    OnlineLearner.o \
+    OptimizationController.o \
     OptimizationEffectivenessCollector.o OptimizationHintCollector.o \
     OptimizationLearner.o OptimizationPatternAnalyzer.o \
     OptimizationProfileDatabase.o OptimizationSelector.o \
     PatternBasedOptimizationSelector.o PatternRecognitionEngine.o \
     PeepholeOptimization.o RedundantLoadElimination.o \
     RegisterResidentLoops.o ScopeManager.o SourceLocationTracker.o \
-    SpecializationCodeGenerator.o SpecializationOptimizer.o \
     StrengthReduction.o StructFieldStriper.o TableDrivenDispatch.o \
     TemplateOptimizationPass.o TemplateOptimizationSystem.o \
-    TemplateRegistry.o TuningHooks.o CrossModuleOptimizer.o \
+    TemplateRegistry.o TuningHooks.o \
     O45LinkerPhases.o \
     OptimizeStagePhases.o CodegenStagePhases.o)
 	@mkdir -p $(LIB_DIR)

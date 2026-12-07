@@ -54,32 +54,12 @@ public:
         return true;
     }
 
-    // Phase 53: Set specialization info for function version generation
-    // Maps function name → {pattern → specialization info}
-    void setSpecializationAnalysis(const std::map<std::string, SpecializationAnalysis>& analysis) {
-        specializationAnalysis_ = analysis;
-    }
-
-    // Phase 53: Generate specialization name from pattern
-    // E.g., _calculate + {10, 2} → _calculate_10_2
-    std::string generateSpecializationName(const std::string& funcName, const SpecializationPattern& pattern) const;
-
-    // Phase 91.3: Set functions to skip during code generation (dead code elimination)
     // floats through pointers by __f32ldp / __f32stp calls (-ffloat-copy-call, objects only)
     // the float copy loops between places outside the base page as calls of
     // __f32cpy with the addresses after the jsr, when there are enough of them
     // to pay for it (#485)
     // (always: every such copy a call, whatever their count saves: -ffloat-copy-call=always, #1008)
     static std::string callF32Copies(const std::string& text, bool always, const CodegenOptions& opts);
-    void setDeadCodeFunctions(const std::set<std::string>& deadFuncs) {
-        deadCodeFunctions_ = deadFuncs;
-    }
-
-    // Phase 91.3.3: Set functions to emit inline-only (no standalone definition)
-    // Functions marked for aggressive inlining have their definitions suppressed
-    void setInlineOnlyFunctions(const std::set<std::string>& inlineFuncs) {
-        inlineOnlyFunctions_ = inlineFuncs;
-    }
 
 private:
     std::ostream& out_;
@@ -431,15 +411,6 @@ private:
     // Maps function_name → has_no_alloc_needed
     std::set<std::string> zeroAllocLeaves_;
 
-    // Phase 91.3: Functions to skip during code generation (dead code elimination via IPOAnalyzer)
-    // During generate(), emitFunction() skips functions in this set
-    std::set<std::string> deadCodeFunctions_;
-
-    // Phase 91.3.3: Functions with inline-only emission (no standalone definition)
-    // These functions are only available as inlined versions, not as callable functions
-    // Suppresses standalone function definition during emitFunction()
-    std::set<std::string> inlineOnlyFunctions_;
-
     // Analyze function calls to detect constant parameters (pre-pass before code generation)
     void analyzeConstantParameters(const ir::Module& mod);
 
@@ -787,13 +758,4 @@ private:
     // Maps function name → parameter index → constant value
     // Used to skip parameter initialization for constant parameters
     std::map<std::string, std::map<int, int64_t>> specializedParams_;
-
-    // Phase 53: Specialization analysis from linker
-    // Maps function name → specialization analysis (patterns, frequencies)
-    std::map<std::string, SpecializationAnalysis> specializationAnalysis_;
-
-    // Phase 53: Track current specialization context during code generation
-    // Current function being emitted with specialization
-    std::string currentSpecializationName_;
-    SpecializationPattern currentSpecializationPattern_;
 };

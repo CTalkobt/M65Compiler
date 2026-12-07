@@ -4,12 +4,18 @@
 
 ## Summary
 
-The source tree contains code for interprocedural optimization (Phase 91),
+The source tree had code for interprocedural optimization (Phase 91),
 cross-module far-variable bank assignment (Phase 99) and link-time
-optimization coordination (Phase 100). **None of it changes the code that
-cc45 or ln45 produces.**
+optimization coordination (Phase 100). **None of it ever changed the code that
+cc45 or ln45 produced**, and the classes of the three phases are now deleted (#59):
+link-time code generation does what they described
+([link-time-codegen.md](link-time-codegen.md): base-page blocks chosen for the
+program, calls between conventions without thunks, cycles across files,
+inlining across files). Only `OptimizationHintCollector` (Phase 100's hint type,
+which the later phases' code in `lib45-phases.a` uses) is kept. What follows
+describes the code as it was; the components are in the git history.
 
-- All of it is in `lib45-phases.a`, which no tool links: the phase classes,
+- It was in `lib45-phases.a`, which no tool links: the phase classes,
   and the phase code that used to sit in live files (O45Linker's analysis
   passes in `O45LinkerPhases.cpp`, `OptimizeStagePhases.cpp`,
   `CodegenStagePhases.cpp`; `IRCodeGenPhases.cpp` and `O45WriterPhases.cpp`, the IPO hints, are deleted).
@@ -37,6 +43,11 @@ compile (`ln45 --zp-plan-out=FILE`, `cc45 -fzp-plan=FILE`, #304; see
 part of the phase code described here.
 
 ## Component status
+
+Every component of this table but O45Linker's analysis passes (still in
+`O45LinkerPhases.cpp`) and `OptimizationHintCollector` is deleted (#59), with
+the IRCodeGen hooks no one set and ca45's `AssemblerOptimizer::optimizeWithExternalObjects`
+(clobber sets read from other objects; never called).
 
 | Component | Files | Linked? (before 2026-10-12) | Effect on output |
 |---|---|---|---|
@@ -120,7 +131,7 @@ Scratch files below are in any empty directory.
 ```bash
 # None of the phase code is in the binaries
 nm -C bin/cc45 bin/ln45 bin/ca45 | grep -E 'IPOAnalyzer|IPOProfiler|CrossModuleOptimizer|generateDispatchers|MemoryBankAssigner'
-# (prints nothing; ar t lib45/lib45-phases.a lists it)
+# (prints nothing; the classes are deleted, O45LinkerPhases.o is in lib45/lib45-phases.a)
 
 # The env vars and pragmas are not read
 grep -rn 'CC45_IPO\|CC45_LTCO\|CC45_BANK_ANALYSIS\|no_ipo\|no_ltco\|no_bank_opt' src/main include
