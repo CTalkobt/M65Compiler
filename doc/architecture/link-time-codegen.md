@@ -340,7 +340,11 @@ inliner of its own on the IR (`IRInline.cpp`):
   object. The names the copied code uses that the caller's module does not define become its externs (with what the
   callee's module knew of them: a `__zp` variable, a known size, `volatile`).
 - *Into which callers:* those of an object whose record allows inlining (`CodegenOptions::linkInlineSize`: cc45's
-  inlining on, `-O2`; `-fno-inline-small-functions` turns it off for the file's calls).
+  inlining on, `-O2`; `-fno-inline-small-functions` turns it off for the file's calls). In an `-Os` object
+  (`CodegenOptions::linkInlineNoGrow`, #1086) a callee is inlined only where the object's code is no larger with it:
+  ln45 generates and assembles the object's code with and without it (one callee at a time, on what those before it
+  kept) and keeps the smaller. The function itself stays in the program, so a callee called from many places is
+  usually not inlined there (`--lto-report`: `keep the calls of _f in main.o45 (-Os: inlined, 153 bytes more)`).
 - *How:* `ir::inlineCalls` copies the callee's blocks into the caller with vregs and labels of its own. A parameter
   the callee never assigns is a copy of the argument; one it assigns is a local, stored into. Each return becomes a
   copy to the call's result and a branch to the code after the call. The new blocks are joined to the block before

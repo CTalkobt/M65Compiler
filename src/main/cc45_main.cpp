@@ -782,6 +782,7 @@ int main(int argc, char** argv) {
                 // loop rotation unless -frotate-loops)
                 config.optimizationLevel = 2;
                 setenv("CC45_MUL_CALL", "1", 1);
+                setenv("CC45_OPT_SIZE", "1", 1);   // (ln45 inlines into it only where no larger, #1086)
                 config.optOverrides.emplace("LoopRotation", false);
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)

@@ -653,6 +653,7 @@ int main(int argc, char** argv) {
         ProgramFacts facts;
         facts.inlinedCalls = inlined.inlinedCalls;
         facts.inlinedCount = inlined.inlinedCount;
+        facts.inlineDeclined = inlined.inlineDeclined;
         // B5 (#1054): the static-allocation functions on a call cycle across
         // objects that have IR get a stack frame, as cc45 gives one to a
         // function on a cycle within a file (and no base-page block); one

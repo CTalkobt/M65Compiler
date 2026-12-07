@@ -59,6 +59,10 @@ struct CodegenOptions {
     // and -fmax-unroll-bytes (or the file's #pragma)
     std::set<std::string> irPassesOn;
     int irUnrollBytes = 128;
+    // -Os (#1086): ln45 inlines a function of another object into this one's
+    // code only where the code is no larger with it (measured: the object's
+    // code generated and assembled both ways). Not used by cc45 itself
+    bool linkInlineNoGrow = false;
     // cl45 (no output; the frames read) and -Ralloc (the report in the assembly)
     bool lint = false;
     bool allocReport = false;

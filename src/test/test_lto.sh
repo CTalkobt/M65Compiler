@@ -209,6 +209,44 @@ else
     bad "B7: -fno-inline-small-functions: $(sed -n '/inlined from/,$p' "$TMP/inl0.rep" 2>/dev/null | head -3)"
 fi
 
+# -Os (#1086): ln45 inlines into an -Os object only where its code is no
+# larger (measured, both ways). lto_inline_os: wait_frame's 17 calls stay
+# calls (the report says so, 153 bytes more inlined); the program is no larger
+# than without LTO; at -O2 they are inlined. lto_inline at -Os: what makes the
+# code smaller is still inlined, the program smaller than without LTO, its
+# results right
+C=src/test-resources/lto_inline_os
+if $BIN/cc45 -Os -c $C/lib.c -o "$TMP/os_l.o45" && $BIN/cc45 -Os -c $C/main.c -o "$TMP/os_m.o45" &&
+   $BIN/ln45 -basic --lto-report="$TMP/os.rep" -o "$TMP/os.prg" "$TMP/os_m.o45" "$TMP/os_l.o45" $LIB >/dev/null 2>&1 &&
+   $BIN/ln45 -basic --no-lto -o "$TMP/os0.prg" "$TMP/os_m.o45" "$TMP/os_l.o45" $LIB >/dev/null 2>&1 &&
+   [ "$(stat -c%s "$TMP/os.prg")" -le "$(stat -c%s "$TMP/os0.prg")" ] &&
+   grep -q '^# calls inlined from another object: 0$' "$TMP/os.rep" &&
+   grep -Eq '^keep the calls of _wait_frame in .*os_m\.o45 \(-Os: inlined, [0-9]+ bytes more\)$' "$TMP/os.rep"; then
+    ok "B7 -Os (#1086): 17 calls of a small function kept, the program no larger than without LTO, the report says why"
+else
+    bad "B7 -Os (#1086): $(stat -c%s "$TMP/os.prg" 2>/dev/null) vs $(stat -c%s "$TMP/os0.prg" 2>/dev/null) bytes; $(grep -E 'inlined from|^keep' "$TMP/os.rep" 2>/dev/null | head -3)"
+fi
+if $BIN/cc45 -O2 -c $C/lib.c -o "$TMP/o2_l.o45" && $BIN/cc45 -O2 -c $C/main.c -o "$TMP/o2_m.o45" &&
+   $BIN/ln45 -basic --lto-report="$TMP/o2.rep" -o "$TMP/o2.prg" "$TMP/o2_m.o45" "$TMP/o2_l.o45" $LIB >/dev/null 2>&1 &&
+   grep -q '^# calls inlined from another object: 17$' "$TMP/o2.rep"; then
+    ok "B7 -O2 (#1086): the same 17 calls inlined (no size check below -Os)"
+else
+    bad "B7 -O2 (#1086): $(grep 'inlined from' "$TMP/o2.rep" 2>/dev/null)"
+fi
+C=src/test-resources/lto_inline
+if $BIN/cc45 -Os -c $C/lib.c -o "$TMP/ios_l.o45" && $BIN/cc45 -Os -c $C/main.c -o "$TMP/ios_m.o45" &&
+   $BIN/ln45 -basic --lto-report="$TMP/ios.rep" -o "$TMP/ios.prg" "$TMP/ios_l.o45" "$TMP/ios_m.o45" $LIB >/dev/null 2>&1 &&
+   $BIN/ln45 -basic --no-lto -o "$TMP/ios0.prg" "$TMP/ios_l.o45" "$TMP/ios_m.o45" $LIB >/dev/null 2>&1 &&
+   [ "$(stat -c%s "$TMP/ios.prg")" -lt "$(stat -c%s "$TMP/ios0.prg")" ] &&
+   grep -q '^inline _' "$TMP/ios.rep" && grep -q '^keep the calls of ' "$TMP/ios.rep"; then
+    ok "B7 -Os (#1086): lto_inline: the inlines that save bytes kept, the others not; the program smaller than without LTO"
+else
+    bad "B7 -Os lto_inline (#1086): $(stat -c%s "$TMP/ios.prg" 2>/dev/null) vs $(stat -c%s "$TMP/ios0.prg" 2>/dev/null); $(grep -E 'inlined from|^inline|^keep' "$TMP/ios.rep" 2>/dev/null | tr '\n' ' ')"
+fi
+r=$(inl_run "$TMP/ios.prg")
+if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 01 01 01 aa" ]; then ok "B7 -Os (#1086): lto_inline's results${r:+ (xemu)}"
+else bad "B7 -Os (#1086): lto_inline's results: $r"; fi
+
 # --- call cycles across files under static allocation (B5, #1054) --------------
 # lto_cycle: a.c and b.c call each other in cycles (even / odd, locals kept
 # across the calls, a three-function cycle) without #pragma cc45 recurse.

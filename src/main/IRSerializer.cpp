@@ -269,6 +269,7 @@ void put(Out& o, const CodegenOptions& c) {
     o.s(c.linkInlineSize);
     putSet(o, c.irPassesOn);
     o.s(c.irUnrollBytes);
+    o.b(c.linkInlineNoGrow);
     o.b(c.lint); o.b(c.allocReport);
     o.u(c.off);
 }
@@ -473,6 +474,7 @@ void get(In& i, CodegenOptions& c) {
     c.linkInlineSize = (int)i.s();
     getSet(i, c.irPassesOn);
     c.irUnrollBytes = (int)i.s();
+    c.linkInlineNoGrow = i.b();
     c.lint = i.b(); c.allocReport = i.b();
     c.off = (uint32_t)i.u();
 }

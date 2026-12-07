@@ -219,6 +219,7 @@ void CodegenStage::eliminateDeadCode() {
 static CodegenOptions codegenOptionsFromEnvironment() {
     CodegenOptions o;
     if (const char* m = getenv("CC45_MUL_CALL")) o.mulCall = m[0] != '0' ? 1 : 0;
+    o.linkInlineNoGrow = getenv("CC45_OPT_SIZE") != nullptr;   // (-Os: ln45's inlining no larger, #1086)
     o.zpLocals = !getenv("CC45_NO_ZP_LOCALS");
     if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) o.zpLocalsMax = std::max(0, atoi(m));
     o.opmark = getenv("CC45_OPMARK") != nullptr;

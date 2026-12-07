@@ -45,6 +45,9 @@ void cc45cg::printFacts(const ProgramFacts& facts, std::ostream& out) {
     // B7 (#1056)
     out << "\n# calls inlined from another object: " << facts.inlinedCount << "\n";
     for (const auto& [caller, callee] : facts.inlinedCalls) out << "inline " << callee << " into " << caller << "\n";
+    // (-Os objects: the callees whose inlining would make the code larger, #1086)
+    for (const auto& [object, callee, more] : facts.inlineDeclined)
+        out << "keep the calls of " << callee << " in " << object << " (-Os: inlined, " << more << " bytes more)\n";
     // B5 (#1054)
     out << "\n# functions on a call cycle across objects, given a stack frame: " << facts.frameFns.size() << "\n";
     for (const auto& f : facts.frameFns) out << "frame " << f << "\n";

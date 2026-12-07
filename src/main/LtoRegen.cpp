@@ -41,6 +41,100 @@ Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& un
     return Outcome::REGENERATED;
 }
 
+// loop rotation's trial assemblies, in this process
+static cc45cg::SizeTrial trialOf(const Unit& unit, const std::string& asmName) {
+    return [&unit, asmName](const std::vector<std::string>& texts, std::vector<cc45cg::TrialResult>& res) {
+        res.clear();
+        for (const auto& text : texts) {
+            std::vector<uint8_t> bytes;
+            std::ostringstream quiet;   // (cc45's trials are quiet too)
+            O45File t;
+            std::string e;
+            if (!ca45obj::assemble(text, asmName, unit.settings, bytes, quiet) || !O45Reader::read(bytes, t, e))
+                return false;
+            cc45cg::TrialResult r;
+            for (const auto& x : t.exports)
+                if ((x.segment & 0x7F) == SEG_TEXT) r.starts[x.name] = x.offset;
+            r.textSize = (uint32_t)t.textBody.size();
+            res.push_back(std::move(r));
+        }
+        return true;
+    };
+}
+
+// Inlines in mod (unit's module, or a copy) the calls of callees: the IR
+// spliced in, the names the copied code uses made externs, the IR passes run
+// again on the functions that took code. pairs gets (caller, callee); returns
+// the number of calls inlined
+static int inlineInto(ir::Module& mod, const Unit& unit, const std::vector<Unit*>& units,
+                      const std::map<std::string, const ir::Function*>& callees,
+                      const std::map<std::string, ir::Function>& body, const std::map<std::string, int>& owner,
+                      std::set<std::pair<std::string, std::string>>& pairs) {
+    int done = 0;
+    std::set<std::string> changed;
+    for (auto& f : mod.functions) {
+        // (which callees: for the report)
+        std::set<std::string> called;
+        for (const auto& b : f.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                    in.src1.kind == ir::OperandKind::GLOBAL && callees.count(in.src1.name))
+                    called.insert(in.src1.name);
+        int n = ir::inlineCalls(f, callees);
+        if (n == 0) continue;
+        done += n;
+        changed.insert(f.name);
+        for (const auto& c : called) pairs.insert({f.name, c});
+    }
+    if (changed.empty()) return 0;
+    // what the copied code names that this module does not define: its
+    // externs, with what the callee's module knew of them (a __zp
+    // variable, a known size, volatile)
+    std::set<std::string> defined;
+    for (const auto& f : mod.functions) defined.insert(f.name);
+    for (const auto& g : mod.globals) defined.insert(g.name);
+    for (const auto& s : mod.strings) defined.insert(s.label);
+    std::set<std::string> ext(mod.externs.begin(), mod.externs.end());
+    for (const auto& [caller, callee] : pairs) {
+        if (!changed.count(caller) || !body.count(callee)) continue;
+        const ir::Module& from = units[owner.at(callee)]->record.module;
+        std::set<std::string> names(body.at(callee).asmRefs.begin(), body.at(callee).asmRefs.end());
+        for (const auto& b : body.at(callee).blocks)
+            for (const auto& in : b.insts) {
+                for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
+                    if (o->kind == ir::OperandKind::GLOBAL) names.insert(ir::operandSymbol(o->name));
+                for (const auto& a : in.args)
+                    if (a.kind == ir::OperandKind::GLOBAL) names.insert(ir::operandSymbol(a.name));
+            }
+        for (const auto& n : names) {
+            if (defined.count(n)) continue;
+            if (ext.insert(n).second) mod.externs.push_back(n);
+            if (auto z = from.zpExterns.find(n); z != from.zpExterns.end()) mod.zpExterns[n] = z->second;
+            if (auto z = from.externSizes.find(n); z != from.externSizes.end()) mod.externSizes[n] = z->second;
+            for (const auto& g : from.globals)
+                if (g.name == n) {
+                    if (g.addressSpace == 1) mod.zpExterns[n] = g.size;
+                    else if (g.size > 0) mod.externSizes[n] = g.size;
+                }
+            if (from.volatileGlobals.count(n)) mod.volatileGlobals.insert(n);
+        }
+    }
+    // the IR passes again on those functions, as the file had them: in a
+    // module of their own (the others' code stays as cc45 made it)
+    ir::Module part = mod;
+    part.functions.remove_if([&](const ir::Function& f) { return !changed.count(f.name); });
+    const auto& on = unit.record.opts.irPassesOn;
+    ir::PassConfig cfg;
+    cfg.fileOn = [&](const char* name) { return on.count(name) > 0; };
+    cfg.unrollMaxBytes = unit.record.opts.irUnrollBytes;
+    cfg.linkTime = true;
+    ir::runPasses(part, cfg);
+    auto src = part.functions.begin();
+    for (auto& f : mod.functions)
+        if (changed.count(f.name)) f = std::move(*src++);
+    return done;
+}
+
 int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vector<std::string>& farObjects) {
     // the objects ln45 --far-object makes far (by file name or a function it defines)
     auto isFar = [&](const Unit& u) {
@@ -87,91 +181,49 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
                 callees[name] = &f;
         if (callees.empty()) continue;
         ir::Module& mod = units[u]->record.module;
-        std::set<std::string> changed;
-        for (auto& f : mod.functions) {
-            // (which callees: for the report)
-            std::set<std::string> called;
-            for (const auto& b : f.blocks)
-                for (const auto& in : b.insts)
-                    if ((in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
-                        in.src1.kind == ir::OperandKind::GLOBAL && callees.count(in.src1.name))
-                        called.insert(in.src1.name);
-            int n = ir::inlineCalls(f, callees);
-            if (n == 0) continue;
-            total += n;
-            changed.insert(f.name);
-            for (const auto& c : called) facts.inlinedCalls.insert({f.name, c});
-        }
-        if (changed.empty()) continue;
-        // what the copied code names that this module does not define: its
-        // externs, with what the callee's module knew of them (a __zp
-        // variable, a known size, volatile)
-        std::set<std::string> defined;
-        for (const auto& f : mod.functions) defined.insert(f.name);
-        for (const auto& g : mod.globals) defined.insert(g.name);
-        for (const auto& s : mod.strings) defined.insert(s.label);
-        std::set<std::string> ext(mod.externs.begin(), mod.externs.end());
-        for (const auto& [caller, callee] : facts.inlinedCalls) {
-            if (!changed.count(caller) || !body.count(callee)) continue;
-            const ir::Module& from = units[owner[callee]]->record.module;
-            std::set<std::string> names(body[callee].asmRefs.begin(), body[callee].asmRefs.end());
-            for (const auto& b : body[callee].blocks)
-                for (const auto& in : b.insts) {
-                    for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
-                        if (o->kind == ir::OperandKind::GLOBAL) names.insert(ir::operandSymbol(o->name));
-                    for (const auto& a : in.args)
-                        if (a.kind == ir::OperandKind::GLOBAL) names.insert(ir::operandSymbol(a.name));
+        if (units[u]->record.opts.linkInlineNoGrow) {
+            // -Os (#1086): each callee kept only when the object's code is no
+            // larger with it, measured: generated and assembled both ways
+            // (one callee at a time, on what the ones before it kept)
+            auto sizeOf = [&](const ir::Module& m) -> long {
+                ir::Module copy = m;
+                std::vector<cc45cg::TrialResult> res;
+                try {
+                    std::string text = cc45cg::generate(copy, units[u]->record.opts, nullptr,
+                                                        trialOf(*units[u], units[u]->name + " (lto)"), nullptr, nullptr);
+                    if (!trialOf(*units[u], units[u]->name + " (lto)")({text}, res) || res.empty()) return -1;
+                } catch (const std::exception&) {
+                    return -1;
                 }
-            for (const auto& n : names) {
-                if (defined.count(n)) continue;
-                if (ext.insert(n).second) mod.externs.push_back(n);
-                if (auto z = from.zpExterns.find(n); z != from.zpExterns.end()) mod.zpExterns[n] = z->second;
-                if (auto z = from.externSizes.find(n); z != from.externSizes.end()) mod.externSizes[n] = z->second;
-                for (const auto& g : from.globals)
-                    if (g.name == n) {
-                        if (g.addressSpace == 1) mod.zpExterns[n] = g.size;
-                        else if (g.size > 0) mod.externSizes[n] = g.size;
-                    }
-                if (from.volatileGlobals.count(n)) mod.volatileGlobals.insert(n);
+                return (long)res[0].textSize;
+            };
+            long best = sizeOf(mod);
+            std::map<std::string, const ir::Function*> kept;
+            for (const auto& [name, f] : callees) {
+                bool called = false;
+                for (const auto& fn : mod.functions)
+                    for (const auto& b : fn.blocks)
+                        for (const auto& in : b.insts)
+                            if ((in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) &&
+                                in.src1.kind == ir::OperandKind::GLOBAL && in.src1.name == name)
+                                called = true;
+                if (!called) continue;
+                auto with = kept;
+                with[name] = f;
+                ir::Module m = mod;
+                std::set<std::pair<std::string, std::string>> unused;
+                inlineInto(m, *units[u], units, with, body, owner, unused);
+                long s = sizeOf(m);
+                if (best >= 0 && s >= 0 && s <= best) { kept = std::move(with); best = s; }
+                else facts.inlineDeclined.emplace_back(units[u]->name, name, s >= 0 && best >= 0 ? (int)(s - best) : 0);
             }
+            callees = std::move(kept);
+            if (callees.empty()) continue;
         }
-        // the IR passes again on those functions, as the file had them: in a
-        // module of their own (the others' code stays as cc45 made it)
-        ir::Module part = mod;
-        part.functions.remove_if([&](const ir::Function& f) { return !changed.count(f.name); });
-        const auto& on = units[u]->record.opts.irPassesOn;
-        ir::PassConfig cfg;
-        cfg.fileOn = [&](const char* name) { return on.count(name) > 0; };
-        cfg.unrollMaxBytes = units[u]->record.opts.irUnrollBytes;
-        cfg.linkTime = true;
-        ir::runPasses(part, cfg);
-        auto src = part.functions.begin();
-        for (auto& f : mod.functions)
-            if (changed.count(f.name)) f = std::move(*src++);
+        total += inlineInto(mod, *units[u], units, callees, body, owner, facts.inlinedCalls);
     }
     facts.inlinedCount += total;
     return total;
-}
-
-// loop rotation's trial assemblies, in this process
-static cc45cg::SizeTrial trialOf(const Unit& unit, const std::string& asmName) {
-    return [&unit, asmName](const std::vector<std::string>& texts, std::vector<cc45cg::TrialResult>& res) {
-        res.clear();
-        for (const auto& text : texts) {
-            std::vector<uint8_t> bytes;
-            std::ostringstream quiet;   // (cc45's trials are quiet too)
-            O45File t;
-            std::string e;
-            if (!ca45obj::assemble(text, asmName, unit.settings, bytes, quiet) || !O45Reader::read(bytes, t, e))
-                return false;
-            cc45cg::TrialResult r;
-            for (const auto& x : t.exports)
-                if ((x.segment & 0x7F) == SEG_TEXT) r.starts[x.name] = x.offset;
-            r.textSize = (uint32_t)t.textBody.size();
-            res.push_back(std::move(r));
-        }
-        return true;
-    };
 }
 
 bool candidates(const Unit& unit, std::vector<ZpCandidate>& out, std::ostream& diag) {
