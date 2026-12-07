@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: stack-frame fixes: trampolines, floats past frame offset 255 (#1064); a loop body folded away (#1068)
+
+- A nested function's trampoline built in a stack frame was written to a wrong address: the static link, loaded
+  from the frame (`ldax.local`, its high byte kept in `$08`), overwrote the buffer's address in `$08`. The link is
+  now loaded first, kept in `$0A/$0B` (GTE nestfunc-3 with `-fno-staticalloc`).
+- A float (5-byte) local past frame offset 255 was reached with `ldy #off`, its offset cut to 8 bits: it landed on
+  the locals 256 bytes lower. Past 255 it goes through ca45's `lda.local` / `sta.local`, which add the high byte
+  (GTE 20021120-1 with `-fno-staticalloc`; GTE now passes 551 in both conventions with it).
+- cc45 crashed on a loop whose body the constant folder removes (`while (1) if (0) ;`; also a label's statement, a
+  switch body, an if's then branch): the folder gives such a slot an empty block (#1068).
+- Test: `test_frame_nofsac_xemu.c` (both conventions, `-fno-staticalloc`).
+
 ### Link-time code generation, stage B3: the base page chosen for the program; LTO by default (#1052)
 
 - cc45 keeps the IR in every object from `-O1` (`-fno-lto` turns it off, `-O0` writes none; `-flto` at `-O0` warns), and

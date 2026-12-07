@@ -130,6 +130,11 @@ void IRCodeGen::emitF32Byte(const std::string& op, uint32_t vregId, int i) {
         emit(op + " " + sym + idx);
     } else {
         int off = vregOffset_.count(vregId) ? vregOffset_[vregId] : a.offset;
+        if (off + i > 255) {
+            // past (fp),y's reach: ca45's frame op adds the high byte (#1064)
+            emit(op + ".local " + std::to_string(off + i));
+            return;
+        }
         emit("ldy #" + std::to_string(off + i));
         emit(op + " ($fd),y");
     }
@@ -10436,6 +10441,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 throw std::runtime_error("TRAMPOLINE: buffer vreg " + std::to_string(bufVregId) +
                     " not allocated on stack (vregOffset_ map has " + std::to_string(vregOffset_.size()) + " entries)");
             }
+            // The link first, kept in $0A/$0B: loading it from the frame
+            // (ldax.local) keeps its high byte in $08 (#1064)
+            loadOperand(inst.src2);
+            emit("sta $0A");
+            emit("stx $0B");
             if (currentFunctionUseSAC_)
                 emit("ldax #" + currentFunctionName_ + "__local_" + std::to_string(bufVregId));  // static storage
             else
@@ -10446,15 +10456,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // Step 2: Initialize trampoline code (11 bytes)
             // 0: $A9 <lo_link, 2: $85 <chain, 4: $A9 <hi_link, 6: $85 <chain+1, 8: $4C <lo_tgt >hi_tgt
 
-            // Load link into AX
-            loadOperand(inst.src2);
-
-            // link lo (A)
-            emit("pha");
+            // link lo
             emit("ldy #0");
             emit("lda #$A9"); // lda #lo
             emit("sta ($08),y");
-            emit("pla");
+            emit("lda $0A");
             emit("iny");
             emit("sta ($08),y");
 
@@ -10466,13 +10472,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             emit("lda #<__static_chain");
             emit("sta ($08),y");
 
-            // link hi (X)
-            emit("txa");
-            emit("pha");
+            // link hi
             emit("iny");
             emit("lda #$A9"); // lda #hi
             emit("sta ($08),y");
-            emit("pla");
+            emit("lda $0B");
             emit("iny");
             emit("sta ($08),y");
 
@@ -11990,6 +11994,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     emit("sta $" + hex8((uint8_t)da.offset));
                 } else if (currentFunctionUseSAC_) {
                     emit("sta " + currentFunctionName_ + "__local_" + std::to_string(inst.dest.vregId));
+                } else if (da.offset > 255) {
+                    emit("sta.local " + std::to_string(da.offset));   // (#1064)
                 } else {
                     emit("ldy #" + std::to_string(da.offset));
                     emit("sta ($fd),y");
