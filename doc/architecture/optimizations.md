@@ -478,6 +478,23 @@ pass on its own in `bin/test_validation alloc`, and that it shares at all in
 `src/test/test_alloc_report.sh`. `cc45 -Ralloc` lists which variables share a
 slot.
 
+A function with a stack frame (recursive, an `__interrupt` handler, or every function with `-fno-staticalloc`)
+shares its frame the same way (`-fframe-slot-sharing`, on from `-O1`, #65; `VRegAllocator::colorFrameLocals`).
+Its temporaries already shared frame bytes by their live ranges. Its named locals now share them too: an
+interference graph of their liveness over the function's blocks (the IR is not SSA, so a local is written by each
+store into it), coloured first fit, largest first, in one region of the frame. Two locals interfere when both are
+live, written or read at one instruction. Some code the generator emits reads or writes a slot away from the
+instruction that names it, so that counts as live too. A temporary made from a local (a load left out and read
+from the slot at its use, an address folded into later accesses) keeps the local live to the temporary's last use.
+A value stored into a local may be computed into the slot, so the local is live from the value's definition on.
+When that temporary or value is in another block, the local keeps its own bytes. Taking part: `char`, `int`,
+pointer, `long` and `float` locals whose address is never taken (no `addr_local` of them), not volatile, not
+`register`, not a parameter, not an array or struct. A function with inline assembly, a computed goto, a label's
+address, a nested function (its static link reaches the frame), an access to an enclosing frame or a call to
+`setjmp` is left as it is. A smaller frame costs fewer bytes of stack and fewer `plz` at each return. Tests:
+`test_frame_share_xemu.c` (both conventions, without the switch too), and `test_sac_share_xemu.c` with
+`-fno-staticalloc`; `test_alloc_report.sh` shows `-Ralloc` naming the locals that share bytes.
+
 A ZP-convention leaf function goes further: its parameters stay in the ZP
 parameter block where the caller put them (`$10`…), with no copy at the entry
 and no `leafPointerParamsToZp` copy ([calling conventions](calling-conventions.md);
@@ -572,7 +589,7 @@ Each catalog optimization has a level from which it is on
 | Option | Level | Effect |
 |---|---|---|
 | `-O0` | 0 | No IR passes, no automatic inlining, no SAC slot sharing; SAC entries copy their parameters inline (no `zp-args`, no `float-copy-call`) |
-| `-O1` | 1 | The IR passes, `sac-slot-sharing`, `zp-args`, `float-copy-call` |
+| `-O1` | 1 | The IR passes, `sac-slot-sharing`, `frame-slot-sharing`, `zp-args`, `float-copy-call` |
 | `-O2` (default) | 2 | `-O1` and automatic inlining of small functions |
 | `-O3` | 3 | `-O2` for speed: `zp-args` and `float-copy-call` off (inline copies), string compares with literals inline up to 8 bytes (not 1), `strcpy(d, "lit")` as `memcpy`, `stridx` tries inline (the string builtins above) |
 | `-O4` … `-O9` | 4–9 | `-O3` and loop interchange and loop unrolling. Identical output for all of them (the catalog entries for higher levels are not implemented) |
@@ -720,6 +737,7 @@ implemented:
 | `builtin` | IRBuilder: the string builtins (`strlen`, `strcmp`, `strncmp`, `strcpy`, `stridx` of literals; the table above); `-fno-builtin` turns them off | `-O0` |
 | `loop-idioms` | IRBuilder (`IRBuilderLoopIdiom.cpp`, #323): copy and fill loops of arrays as calls of `memmove` / `memset`; see [cc45.md](../bin/cc45.md) | off at every level: only with `-floop-idioms` |
 | `sac-slot-sharing` | Code generation: SAC locals never live together share storage ([IR passes](#ir-passes)); file-wide only | `-O1` |
+| `frame-slot-sharing` | Code generation: a stack frame's locals never live together share its bytes (#65); file-wide only | `-O1` |
 | `zp-args` | Code generation (#359): a SAC function's entry from another file copies its parameters into its storage through `__zp_args` / `__sac_args` and a list (3 bytes a parameter) instead of `lda` / `sta` (which is about 300 cycles a call faster); also per function by pragma (`optimize(no-zp-args)`) | `-O1`, off from `-O3` / `-Ospeed` |
 | `float-copy-call` | Code generation (#485): a file with at least 14 copies of a float between places outside the base page (`__float_a`, `__float_b`, variables, constants) makes them `jsr __f32cpy` with the two addresses after it (`lib/stdlib_asm/f32cpy.s45`, 54 bytes, linked once; 7 bytes a copy, not an 11-byte loop; about 140 cycles a copy more; when they save more than their 90 bytes, a copy into `__float_a` / `__float_b` or out of `__float_a` is `jsr __f32lda` / `__f32ldb` / `__f32sta` with the one other address, 5 bytes, and one into `__float_a` right before one into `__float_b` is `jsr __f32ldab` with both sources, 7 bytes for the two; `CC45_NO_F32LD=1` keeps `__f32cpy`); a float read through a pointer into `__float_a` / written from it is `jsr __f32ldp` / `__f32stp` with the pointer in A/X (3 bytes, not the 14 of `sta`/`stx` and the loop), each when two or more of its kind in the file have the pointer just computed (six stores in all also do), then for every one of that kind (`CC45_NO_F32PTR=1` keeps the loops); a copy with a side in the base page (a register-pool temporary or a function's base-page block, #1003) is `jsr __f32ldaz` / `__f32ldbz` (into `__float_a` / `__float_b`), `__f32staz` / `__f32stbz` (out of them), `__f32cpzz` (base page to base page), `__f32cpwz` / `__f32cpzw` (from / to another address) with the base-page address as one byte (ca45 `.bpbyte`, relocated as an operand is) and any other address as a word: 4 to 6 bytes, not 11, about 150 cycles a copy more (`lib/stdlib_asm/f32cpz.s45`, 125 bytes, linked once), when the file's copies save more than that (`CC45_NO_F32CPZ=1` keeps the loops; astrocrash's overlay code 6.8 KB smaller). Each kind is used only when the file's copies pay for its helpers' code on their own; `-ffloat-copy-call=always` uses them whatever the file's count (for a program that links them anyway), `=never` is `-fno-float-copy-call`, `=auto` the rule by the count (#1008) | `-O1`, off from `-O3` / `-Ospeed` |
 | `tail-call-optimization`, `branch-inversion`, `jump-optimization`, `redundant-load-elimination`, `dead-store-elimination`, `seq-extract`, `loop-registers` | ca45 pass: cc45 passes `-P<x>` / `-PNo<x>` (`TailCall`, `BranchInvert`, `JmpBra`, `RedundantLoad`, `DeadStore`, `SeqExtract`, `LoopRegs`) to ca45; file-wide only | ca45's default (always) |

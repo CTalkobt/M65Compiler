@@ -46,6 +46,7 @@ struct CodegenOptions {
     enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS };
     Rotation loopRotation = ROTATE_OFF;   // LoopRotation (#138): if smaller is the level's, -frotate-loops always
     bool sacSlotSharing = false;    // SacSlotSharing (#324)
+    bool frameSlotSharing = false;  // FrameSlotSharing (#65)
     bool floatCopyCall = false;     // FloatCopyCall (#485)
     bool floatCopyCallAlways = false;   // -ffloat-copy-call=always
     // cl45 (no output; the frames read) and -Ralloc (the report in the assembly)

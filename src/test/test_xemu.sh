@@ -4993,7 +4993,7 @@ done
 # those live together (a loop's, values across calls) keep theirs. Built
 # with -fno-zp-locals too (the values in the SAC block, not the base-page one)
 for ssmode in "zp|-fno-zp-locals|lib/build/c45.lib" "stack|-fno-zpcall -fno-zp-locals|lib/build/c45_stack.lib" \
-              "zp_bp||lib/build/c45.lib"; do
+              "zp_bp||lib/build/c45.lib" "frame|-fno-staticalloc|lib/build/c45.lib"; do
     IFS='|' read -r ssname ssflags sslib <<< "$ssmode"
     echo "Testing test_sac_share_xemu.c ($ssname)..."
     ssbase=build/test/test_sac_share_$ssname
@@ -5003,6 +5003,24 @@ for ssmode in "zp|-fno-zp-locals|lib/build/c45.lib" "stack|-fno-zpcall -fno-zp-l
         run_xemu_test "test_sac_share_$ssname" "${ssbase}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
     else
         echo "FAIL: test_sac_share_xemu.c $ssname (compilation/linking failed)"
+        failed=$((failed + 1))
+    fi
+done
+
+# Test: a stack frame's locals never live at the same time share their bytes
+# (#65); those live together (a loop's, values across calls, recursion) keep
+# theirs. With -fno-frame-slot-sharing too (each its own bytes)
+for fsmode in "zp||lib/build/c45.lib" "stack|-fno-zpcall|lib/build/c45_stack.lib" \
+              "zp_off|-fno-frame-slot-sharing|lib/build/c45.lib"; do
+    IFS='|' read -r fsname fsflags fslib <<< "$fsmode"
+    echo "Testing test_frame_share_xemu.c ($fsname)..."
+    fsbase=build/test/test_frame_share_$fsname
+    if $CC $fsflags -c src/test-resources/test_frame_share_xemu.c -o ${fsbase}_a.o45 2>/dev/null &&
+       $CC $fsflags -c src/test-resources/test_sac_share_b.c -o ${fsbase}_b.o45 2>/dev/null &&
+       $LD -basic -o ${fsbase}_xemu.prg ${fsbase}_a.o45 ${fsbase}_b.o45 $fslib >/dev/null 2>&1; then
+        run_xemu_test "test_frame_share_$fsname" "${fsbase}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+    else
+        echo "FAIL: test_frame_share_xemu.c $fsname (compilation/linking failed)"
         failed=$((failed + 1))
     fi
 done

@@ -365,6 +365,7 @@ void CodegenStage::generateAssembly() {
                           : optOn("LoopRotation") ? CodegenOptions::ROTATE_IF_SMALLER : CodegenOptions::ROTATE_OFF;
     }
     opts.sacSlotSharing = optOn("SacSlotSharing");
+    opts.frameSlotSharing = optOn("FrameSlotSharing");
     opts.floatCopyCall = optOn("FloatCopyCall");
     opts.floatCopyCallAlways = floatCopyCallAlways_;
     opts.lint = lint_ != nullptr;

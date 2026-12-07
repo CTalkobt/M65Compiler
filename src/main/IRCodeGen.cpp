@@ -354,10 +354,23 @@ void IRCodeGen::emitAllocReport(const ir::Function& fn, bool useSAC, bool fnZp) 
         } else {
             where = useSAC ? sacSymbol(v) : "frame+" + std::to_string(vregOffset_.count(v) ? vregOffset_[v] : a.offset);
             if (fn.volatileVregs.count(v)) why = "memory: volatile";
+            else if (!useSAC && alloc_.frameShared().count(v) && fn.vregSizes.count(v)) why = "memory: a long or float";
             else if (fn.memoryVregs.count(v)) why = "memory: its address is taken";
             else if (fn.vregSizes.count(v)) why = "memory: an array or struct (" + std::to_string(n) + " bytes)";
             else if (v < paramCount && useSAC) why = "the parameter's static slot";
             else why = "memory: not given a register (pool full or live across a call)";
+            // (a stack frame's locals never live together on the same bytes, #65)
+            if (!useSAC && alloc_.frameShared().count(v)) {
+                int at = alloc_.frameShared().at(v), sz = n < 2 ? 2 : n;
+                std::string with;
+                for (const auto& [o, oat] : alloc_.frameShared()) {
+                    if (o == v) continue;
+                    int osz = ir::typeSize(fn.vregTypes.at(o)); if (osz < 2) osz = 2;
+                    if (oat < at + sz && at < oat + osz)
+                        with += (with.empty() ? "" : ", ") + (names.count(o) ? names[o] : "%" + std::to_string(o));
+                }
+                if (!with.empty()) why += "; its bytes shared with " + with + " (never live together, #65)";
+            }
             if (live.count(v) && live[v].first >= 0 && !named)
                 why += ", live over IR instructions " + std::to_string(live[v].first) + "-" + std::to_string(live[v].second);
         }
@@ -5010,6 +5023,12 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             for (const auto& b : bj.bytes) if (b.kind == 1) live.push_back({b.vreg, root});
         alloc_.setLiveUntil(live);
     }
+    // (a stack frame's locals never live together share bytes, #65; a SAC
+    // function's are shared in its block by SacSlotShare)
+    alloc_.setFrameSharing(opts_.frameSlotSharing &&
+                           !(staticAllocMode_ && !fn.isRecurse && !fn.isInterrupt && !fn.isNaked &&
+                             !callsRuntimeAlloca(fn) &&
+                             (!recursiveFunctions_.count(fn.name) || selfRecSac_.count(fn.name))));
     alloc_.analyze(fn, ZP_POOL_START, ZP_POOL_SLOTS);
 
     // Populate vregOffset_ from allocator decisions (frame-allocated vregs only)

@@ -264,7 +264,7 @@ void put(Out& o, const CodegenOptions& c) {
     for (const auto& [f, vars] : c.zpPlan) { o.str(f); putSet(o, vars); }
     o.u(c.zpPlanHash);
     o.b(c.opmark); o.b(c.clobberTrace);
-    o.b(c.zpArgs); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
+    o.b(c.zpArgs); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.frameSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
     o.b(c.lint); o.b(c.allocReport);
     o.u(c.off);
 }
@@ -463,7 +463,7 @@ void get(In& i, CodegenOptions& c) {
     for (uint64_t n = i.u(); n; n--) { std::string f = i.str(); getSet(i, c.zpPlan[f]); }
     c.zpPlanHash = (uint32_t)i.u();
     c.opmark = i.b(); c.clobberTrace = i.b();
-    c.zpArgs = i.b(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b();
+    c.zpArgs = i.b(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b(); c.frameSlotSharing = i.b();
     c.floatCopyCall = i.b(); c.floatCopyCallAlways = i.b();
     c.lint = i.b(); c.allocReport = i.b();
     c.off = (uint32_t)i.u();

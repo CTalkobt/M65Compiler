@@ -331,8 +331,270 @@ int VRegAllocator::findNonConflictingFrameOffset(const LiveRange& lr, int size,
     return -1;  // No conflict-free offset found
 }
 
+// ============================================================================
+// Frame slot sharing (#65)
+// ============================================================================
+
+// The named locals of a stack-frame function that are never live at the same
+// time share frame bytes: their offsets in a region of the frame (from 0,
+// regionSize bytes), the others left out (a slot of their own, as before).
+// A local takes part when it is a plain scalar the IR reads and writes only
+// as a slot (not a parameter, not volatile, its address never taken, not an
+// array or a struct, not in a register or at a fixed base-page address), in a
+// function with no inline assembly, computed goto, label address, phi, call
+// to setjmp, nested function (its static link: it reaches the frame) or
+// access to an enclosing function's frame.
+//
+// The liveness is over the blocks (the IR is not SSA: a slot is written by
+// each store into it), then two locals interfere when both are live, written
+// or read at one instruction. Where the code generator reads or writes a
+// slot elsewhere than the instruction that names it, the local counts as
+// live there too: a temporary made from it (a load the generator leaves out
+// and reads the slot at the use, an address folded into its accesses) keeps
+// it live up to the temporary's last use; a value stored into it may be
+// computed into the slot from the instruction that computes it. When such a
+// temporary or value is in another block, the local keeps its own slot.
+std::map<uint32_t, int> VRegAllocator::colorFrameLocals(const ir::Function& fn, uint32_t paramCount, int& regionSize) {
+    regionSize = 0;
+    std::map<uint32_t, int> out;
+    for (const auto& blk : fn.blocks)
+        for (const auto& in : blk.insts) {
+            switch (in.op) {
+                case ir::Op::ASM_INLINE: case ir::Op::BR_INDIRECT: case ir::Op::ADDR_LABEL:
+                case ir::Op::ADDR_UPLEVEL: case ir::Op::PHI:
+                case ir::Op::GET_FP:   // (a nested function's static link: it reaches the frame)
+                    return out;
+                default: break;
+            }
+            if ((in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) && in.src1.kind == ir::OperandKind::GLOBAL &&
+                in.src1.name.find("setjmp") != std::string::npos)
+                return out;
+        }
+
+    // The candidates, in declaration order. A long or a float is a memory
+    // vreg of its size (wider than 2 bytes): one whose address is never
+    // taken (no addr_local of it) is a scalar as the others
+    std::set<uint32_t> addrTaken;
+    for (const auto& blk : fn.blocks)
+        for (const auto& in : blk.insts)
+            if (in.op == ir::Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
+    auto wideScalar = [&](uint32_t v) {
+        auto t = fn.vregTypes.find(v);
+        if (t == fn.vregTypes.end() || (t->second != ir::Type::I32 && t->second != ir::Type::F32)) return false;
+        auto z = fn.vregSizes.find(v);
+        return z != fn.vregSizes.end() && z->second == ir::typeSize(t->second) && !addrTaken.count(v);
+    };
+    std::vector<uint32_t> cand;
+    std::map<uint32_t, int> index;
+    std::set<uint32_t> joined;   // (a byte join keeps a vreg live to its root's definition)
+    for (const auto& [v, root] : liveUntil_) { joined.insert(v); joined.insert(root); }
+    for (const auto& name : fn.localNamesOrder) {
+        auto it = fn.localNames.find(name);
+        if (it == fn.localNames.end()) continue;
+        uint32_t v = it->second;
+        if (v < paramCount || index.count(v) || !fn.localSlotVregs.count(v) ||
+            ((fn.memoryVregs.count(v) || fn.vregSizes.count(v)) && !wideScalar(v)) ||
+            fn.volatileVregs.count(v) || registerVregs_.count(v) ||
+            fixedZpVregs_.count(v) || joined.count(v) || !fn.vregTypes.count(v))
+            continue;
+        index[v] = (int)cand.size();
+        cand.push_back(v);
+    }
+    if (cand.size() < 2) return out;
+    const int n = (int)cand.size();
+    auto sizeOf = [&](uint32_t v) { int s = ir::typeSize(fn.vregTypes.at(v)); return s < 2 ? 2 : s; };
+    auto ci = [&](const ir::Operand& o) { if (!o.isVreg()) return -1; auto it = index.find(o.vregId); return it == index.end() ? -1 : it->second; };
+
+    // The blocks and their successors
+    const int nb = (int)fn.blocks.size();
+    std::map<std::string, int> labelIdx;
+    for (int b = 0; b < nb; b++) labelIdx[fn.blocks[b].label] = b;
+    std::vector<std::vector<int>> succ(nb);
+    for (int b = 0; b < nb; b++) {
+        const auto& insts = fn.blocks[b].insts;
+        bool unknown = false;
+        auto edge = [&](const std::string& l) {
+            auto it = labelIdx.find(l);
+            if (it == labelIdx.end()) unknown = true;
+            else succ[b].push_back(it->second);
+        };
+        for (const auto& in : insts) {
+            if (in.op == ir::Op::BR || in.op == ir::Op::BR_COND || in.op == ir::Op::SWITCH) {
+                for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
+                    if (o->kind == ir::OperandKind::LABEL) edge(o->name);
+                for (const auto& a : in.args) if (a.kind == ir::OperandKind::LABEL) edge(a.name);
+            }
+            for (const auto& c : in.switchCases) edge(c.second);
+        }
+        if (unknown) return out;
+        bool falls = true;
+        if (!insts.empty()) {
+            ir::Op last = insts.back().op;
+            if (last == ir::Op::BR || last == ir::Op::RET || last == ir::Op::RET_VOID || last == ir::Op::SWITCH) falls = false;
+        }
+        if (falls && b + 1 < nb) succ[b].push_back(b + 1);
+    }
+
+    // Each instruction's reads and writes of the candidates (a write of
+    // fewer bytes than the local's is a read too: the rest stays)
+    struct Acc { std::vector<int> use, def, kill; };
+    std::vector<std::vector<Acc>> acc(nb);
+    for (int b = 0; b < nb; b++) {
+        const auto& insts = fn.blocks[b].insts;
+        acc[b].resize(insts.size());
+        for (size_t i = 0; i < insts.size(); i++) {
+            const auto& in = insts[i];
+            Acc& a = acc[b][i];
+            auto write = [&](int c, ir::Type t) {
+                a.def.push_back(c);
+                if (t != ir::Type::VOID && t != ir::Type::I_N && ir::typeSize(t) >= ir::typeSize(fn.vregTypes.at(cand[c])))
+                    a.kill.push_back(c);
+                else
+                    a.use.push_back(c);
+            };
+            bool storeInto = in.op == ir::Op::STORE && in.args.empty() && ci(in.src2) >= 0;
+            if (storeInto) write(ci(in.src2), in.resultType);
+            else if (int c = ci(in.src2); c >= 0) a.use.push_back(c);
+            if (int c = ci(in.src1); c >= 0) a.use.push_back(c);
+            for (const auto& o : in.args) if (int c = ci(o); c >= 0) a.use.push_back(c);
+            if (int c = ci(in.dest); c >= 0) write(c, in.resultType);
+        }
+    }
+
+    // Where a local is held beyond the instructions naming it (in the same
+    // block): extra[b][i] lists the locals held at instruction i
+    std::vector<char> own(n, 0);
+    std::vector<std::vector<std::vector<int>>> extra(nb);
+    for (int b = 0; b < nb; b++) {
+        const auto& insts = fn.blocks[b].insts;
+        extra[b].resize(insts.size());
+        // the uses of each temporary in this block, and whether it is used in another
+        std::map<uint32_t, int> lastUse;
+        std::map<uint32_t, int> defAt;
+        for (size_t i = 0; i < insts.size(); i++) {
+            const auto& in = insts[i];
+            auto note = [&](const ir::Operand& o) { if (o.isVreg() && ci(o) < 0) lastUse[o.vregId] = (int)i; };
+            note(in.src1); note(in.src2);
+            for (const auto& o : in.args) note(o);
+            for (const auto& p : in.phiIncoming) note(p.first);
+            if (in.dest.isVreg() && ci(in.dest) < 0) defAt[in.dest.vregId] = (int)i;
+        }
+        auto usedElsewhere = [&](uint32_t t) {
+            for (int ob = 0; ob < nb; ob++) {
+                if (ob == b) continue;
+                for (const auto& in : fn.blocks[ob].insts) {
+                    for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2}) if (o->isVreg() && o->vregId == t) return true;
+                    for (const auto& o : in.args) if (o.isVreg() && o.vregId == t) return true;
+                }
+            }
+            return false;
+        };
+        for (size_t i = 0; i < insts.size(); i++) {
+            const auto& in = insts[i];
+            // a temporary made from a local (and what is made from it, in turn)
+            std::vector<int> from;
+            for (int c : acc[b][i].use) from.push_back(c);
+            if (in.dest.isVreg() && ci(in.dest) < 0 && !from.empty()) {
+                std::set<uint32_t> derived{in.dest.vregId};
+                int until = (int)i;
+                bool lost = false;
+                for (size_t k = i + 1; k < insts.size() && !lost; k++) {
+                    const auto& nx = insts[k];
+                    bool reads = false;
+                    for (const ir::Operand* o : {&nx.src1, &nx.src2}) if (o->isVreg() && derived.count(o->vregId)) reads = true;
+                    for (const auto& o : nx.args) if (o.isVreg() && derived.count(o.vregId)) reads = true;
+                    if (!reads) continue;
+                    until = (int)k;
+                    if (nx.dest.isVreg() && ci(nx.dest) < 0) derived.insert(nx.dest.vregId);
+                }
+                for (uint32_t t : derived) if (usedElsewhere(t)) lost = true;
+                for (uint32_t t : derived) if (lastUse.count(t)) until = std::max(until, lastUse[t]);
+                for (int c : from) {
+                    if (lost) own[c] = 1;
+                    else for (int k = (int)i + 1; k <= until; k++) extra[b][k].push_back(c);
+                }
+            }
+            // a value stored into a local: computed into it from its definition on
+            if (in.op == ir::Op::STORE && in.args.empty() && ci(in.src2) >= 0 && in.src1.isVreg() && ci(in.src1) < 0) {
+                int c = ci(in.src2);
+                int j = -1;
+                for (int k = (int)i - 1; k >= 0; k--)
+                    if (insts[k].dest.isVreg() && insts[k].dest.vregId == in.src1.vregId) { j = k; break; }
+                if (j < 0) own[c] = 1;
+                else for (int k = j; k < (int)i; k++) extra[b][k].push_back(c);
+            }
+        }
+    }
+
+    // Liveness over the blocks
+    std::vector<std::vector<char>> liveIn(nb, std::vector<char>(n, 0)), liveOut(nb, std::vector<char>(n, 0));
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int b = nb - 1; b >= 0; b--) {
+            std::vector<char> o(n, 0);
+            for (int s : succ[b]) for (int c = 0; c < n; c++) o[c] |= liveIn[s][c];
+            std::vector<char> l = o;
+            for (int i = (int)acc[b].size() - 1; i >= 0; i--) {
+                for (int c : acc[b][i].kill) l[c] = 0;
+                for (int c : acc[b][i].use) l[c] = 1;
+            }
+            if (o != liveOut[b] || l != liveIn[b]) { liveOut[b] = o; liveIn[b] = l; changed = true; }
+        }
+    }
+
+    // Interference: live, written, read or held at one instruction (and
+    // live together at the entry)
+    std::vector<std::vector<char>> clash(n, std::vector<char>(n, 0));
+    auto together = [&](const std::vector<int>& s) {
+        for (size_t x = 0; x < s.size(); x++)
+            for (size_t y = x + 1; y < s.size(); y++)
+                if (s[x] != s[y]) clash[s[x]][s[y]] = clash[s[y]][s[x]] = 1;
+    };
+    {
+        std::vector<int> s;
+        for (int c = 0; c < n; c++) if (nb > 0 && liveIn[0][c]) s.push_back(c);
+        together(s);
+    }
+    for (int b = 0; b < nb; b++) {
+        std::vector<char> l = liveOut[b];
+        for (int i = (int)acc[b].size() - 1; i >= 0; i--) {
+            const Acc& a = acc[b][i];
+            std::vector<int> s;
+            for (int c = 0; c < n; c++) if (l[c]) s.push_back(c);
+            s.insert(s.end(), a.def.begin(), a.def.end());
+            s.insert(s.end(), a.use.begin(), a.use.end());
+            s.insert(s.end(), extra[b][i].begin(), extra[b][i].end());
+            together(s);
+            for (int c : a.kill) l[c] = 0;
+            for (int c : a.use) l[c] = 1;
+        }
+    }
+
+    // First fit, largest first (then in declaration order)
+    std::vector<int> order;
+    for (int c = 0; c < n; c++) if (!own[c]) order.push_back(c);
+    if (order.size() < 2) return out;
+    std::stable_sort(order.begin(), order.end(), [&](int x, int y) { return sizeOf(cand[x]) > sizeOf(cand[y]); });
+    std::vector<int> at(n, -1);
+    for (int c : order) {
+        int sz = sizeOf(cand[c]);
+        for (int o = 0;; o++) {
+            bool ok = true;
+            for (int d : order) {
+                if (at[d] < 0 || !clash[c][d]) continue;
+                if (o < at[d] + sizeOf(cand[d]) && at[d] < o + sz) { ok = false; break; }
+            }
+            if (ok) { at[c] = o; break; }
+        }
+        regionSize = std::max(regionSize, at[c] + sz);
+        out[cand[c]] = at[c];
+    }
+    return out;
+}
+
 void VRegAllocator::assignLocations(const ir::Function& fn) {
     allocs_.clear();
+    frameShared_.clear();
     frameSize_ = 0;
     freeFrameSlots_.clear();
 
@@ -406,7 +668,30 @@ void VRegAllocator::assignLocations(const ir::Function& fn) {
             return false;  // maintain original order for non-arrays
         });
 
+    // (the locals never live together: one region of the frame, #65)
+    int sharedRegion = 0;
+    std::map<uint32_t, int> sharedAt;
+    if (frameSharing_) sharedAt = colorFrameLocals(fn, paramCount, sharedRegion);
+    bool sharedPlaced = false;
+
     for (uint32_t vid : localVidOrder) {
+        if (sharedAt.count(vid)) {
+            if (!sharedPlaced) {
+                int base = frameSize_;
+                for (const auto& [v, off] : sharedAt) {
+                    ir::Type t = fn.vregTypes.at(v);
+                    int sz = ir::typeSize(t) < 2 ? 2 : ir::typeSize(t);
+                    allocs_[v] = {VRegAllocator::IN_FRAME, base + off, t};
+                    frameShared_[v] = base + off;
+                    frameAllocMap[v] = {base + off, sz};
+                    frameSlotSize_[v] = sz;
+                    pinnedFrameVregs_.insert(v);
+                }
+                frameSize_ = base + sharedRegion;
+                sharedPlaced = true;
+            }
+            continue;
+        }
         // (a name declared twice, as an inlined copy of the function's own
         // body declares it again, is listed twice: one slot, not a second
         // one with the first left unused; #639)
