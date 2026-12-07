@@ -39,6 +39,13 @@ public:
     // (vreg, until): vreg stays live up to the definition of until
     void setLiveUntil(const std::vector<std::pair<uint32_t, uint32_t>>& v) { liveUntil_ = v; }
 
+    // A stack-frame function's named locals never live at the same time
+    // share their frame bytes (#65: an interference graph of their liveness,
+    // coloured first fit)
+    void setFrameSharing(bool on) { frameSharing_ = on; }
+    // the locals placed so (their frame offsets), for -Ralloc
+    const std::map<uint32_t, int>& frameShared() const { return frameShared_; }
+
     // Set which vregs should be allocated to X register (for loop counters)
     void setRegisterXVregs(const std::set<uint32_t>& regs) { registerXVregs_ = regs; }
 
@@ -98,10 +105,13 @@ private:
     std::map<uint32_t, int> frameSlotSize_;     // frame slot size per vreg (aggregates > 2 bytes)
     std::map<uint32_t, int> fixedZpVregs_;
     std::set<uint32_t> pinnedFrameVregs_;      // locals/params/address-taken: never share their bytes
+    bool frameSharing_ = false;
+    std::map<uint32_t, int> frameShared_;
 
     void computeLiveRanges(const ir::Function& fn);
     void extendLiveRangesAcrossLoops(const ir::Function& fn);
     void assignLocations(const ir::Function& fn);
+    std::map<uint32_t, int> colorFrameLocals(const ir::Function& fn, uint32_t paramCount, int& regionSize);
 
     int allocZpSlot(ir::Type type);
     void freeZpSlot(int zpAddr, ir::Type type);

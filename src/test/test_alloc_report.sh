@@ -145,5 +145,32 @@ else
     bad "ln45: base-page plan warnings: $(cat "$TMP"/w_own1.log "$TMP"/w_own2.log "$TMP"/w_other.log "$TMP"/w_mixed.log | grep warning | head -4)"
 fi
 
+# A stack frame's locals never live together share its bytes (#65): said by
+# -Ralloc, and the frame is smaller than with -fno-frame-slot-sharing; a
+# local whose address is taken keeps its own
+cat > "$TMP/fr.c" <<'EOF'
+void g(int);
+int h(void);
+void keep(long *p);
+#pragma cc45 recurse
+void fr(int c) {
+    if (c) { int a = h(); long la = h(); g(1); g(a); g((int)la); }
+    else   { int b = h(); long lb = h(); g(2); g(b); g((int)lb); }
+    { long t = h(); keep(&t); }
+}
+EOF
+$BIN/cc45 -O2 -Ralloc -c "$TMP/fr.c" -o "$TMP/fr.o45" > /dev/null 2> "$TMP/fr_on"
+$BIN/cc45 -O2 -Ralloc -fno-frame-slot-sharing -c "$TMP/fr.c" -o "$TMP/fr_off.o45" > /dev/null 2> "$TMP/fr_off"
+fr_on=$(sed -n 's/^_fr: .*; frame \([0-9]*\) bytes.*/\1/p' "$TMP/fr_on")
+fr_off=$(sed -n 's/^_fr: .*; frame \([0-9]*\) bytes.*/\1/p' "$TMP/fr_off")
+if grep -Eq '^  a +local .*its bytes shared with (.*, )?b(, .*)? \(never live together, #65\)' "$TMP/fr_on" &&
+   grep -Eq '^  la +local .*its bytes shared with (.*, )?lb(, .*)? \(never live together, #65\)' "$TMP/fr_on" &&
+   grep -Eq '^  t +local .*its address is taken$' "$TMP/fr_on" &&
+   ! grep -q '#65' "$TMP/fr_off" && [ -n "$fr_on" ] && [ -n "$fr_off" ] && [ "$fr_on" -lt "$fr_off" ]; then
+    ok "-Ralloc: a stack frame's locals never live together share bytes (frame $fr_on bytes, $fr_off without, #65)"
+else
+    bad "-Ralloc: no frame sharing in _fr ($fr_on / $fr_off bytes): $(grep -A8 '^_fr' "$TMP/fr_on")"
+fi
+
 echo "allocation report tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

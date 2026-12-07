@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a stack frame's locals never live together share its bytes (#65)
+
+- A function with a stack frame (recursive, an `__interrupt` handler, `-fno-staticalloc`) colours an interference
+  graph of its named locals' liveness: locals never live at the same time take the same frame bytes
+  (`-fframe-slot-sharing`, on from `-O1`). `char`, `int`, pointer, `long` and `float` locals whose address is never
+  taken take part. Static-allocation functions already shared their blocks (#324).
+- The frame is smaller (less stack, a `plz` fewer at each return per byte): in the test, two branches' locals
+  20 bytes to 10, a switch's cases 16 to 10, two scopes' longs 14 to 10.
+- `cc45 -Ralloc` says which locals share a local's bytes, as for static allocation.
+
 ### Link-time code generation, stage B2: the IR in the object (#1051)
 
 - `cc45 -flto` keeps the module's IR in the object (a new option record, `OPT_IR`), and ln45 generates the object's

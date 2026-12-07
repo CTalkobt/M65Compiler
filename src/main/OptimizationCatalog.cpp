@@ -101,6 +101,13 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "FrameSlotSharing", "Frame Slot Sharing",
+        "A stack-frame function's locals never live at the same time share their frame bytes (an "
+        "interference graph of their liveness, coloured; #65)",
+        OptimizationCategory::SPACE, 1, -1, "-fframe-slot-sharing", true, 3
+    });
+
+    catalog_.push_back({
         "ZpArgs", "Parameter Copy Lists",
         "A static-allocation function's entry copies its parameters into its storage through __zp_args / "
         "__sac_args and a list (3 bytes a parameter; about 300 cycles a call more) instead of lda / sta: "
@@ -320,6 +327,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"Devirtualization",     OptimizationImpl::BUILDER,   "", 0},
         {"Builtin",              OptimizationImpl::BUILDER,   "", 0},
         {"SacSlotSharing",       OptimizationImpl::BUILDER,   "", 1},
+        {"FrameSlotSharing",     OptimizationImpl::BUILDER,   "", 1},
         {"ZpArgs",               OptimizationImpl::BUILDER,   "", 1},
         {"FloatCopyCall",        OptimizationImpl::BUILDER,   "", 1},
         {"LoopIdioms",           OptimizationImpl::BUILDER,   "", 10},   // (only with -floop-idioms)
