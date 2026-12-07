@@ -8,7 +8,9 @@
 // GEOS files are shown and written as their Convert (CVT) form, NAME.cvt.
 
 #define FUSE_USE_VERSION 31
-#include <fuse3/fuse.h>
+// (<fuse.h>: pkg-config --cflags fuse3 names the fuse3 directory itself;
+// macFUSE's headers are not below a default include path, #1074)
+#include <fuse.h>
 #include <cstring>
 #include <cstdio>
 #include <cerrno>
