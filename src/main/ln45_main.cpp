@@ -653,6 +653,38 @@ int main(int argc, char** argv) {
         ProgramFacts facts;
         facts.inlinedCalls = inlined.inlinedCalls;
         facts.inlinedCount = inlined.inlinedCount;
+        // B5 (#1054): the static-allocation functions on a call cycle across
+        // objects that have IR get a stack frame, as cc45 gives one to a
+        // function on a cycle within a file (and no base-page block); one
+        // without IR on the cycle keeps the link's error
+        {
+            std::set<std::string> irFns;
+            for (const auto& u : ltoUnits)
+                for (const auto& fn : u.unit.record.module.functions) irFns.insert(fn.name);
+            O45Linker probe = asMade;
+            std::ostringstream quiet;
+            std::string probeErr;
+            probe.setWarningStream(&quiet);
+            probe.setZpPlanOut("");
+            probe.link(probeErr, false);
+            for (const auto& f : probe.recursiveSacFunctions())
+                if (irFns.count(f)) facts.frameFns.insert(f);
+            if (!facts.frameFns.empty()) {
+                LOG_INFO("ln45", "link-time code generation: " << facts.frameFns.size()
+                                     << " function(s) on a call cycle across objects given a stack frame");
+                std::map<std::string, std::vector<ZpCandidate>> cands;
+                for (const auto& u : ltoUnits) {
+                    if (!lto::candidates(u.unit, cands[u.unit.name], std::cerr)) return 1;
+                    auto& v = cands[u.unit.name];
+                    v.erase(std::remove_if(v.begin(), v.end(),
+                                           [&](const ZpCandidate& c) { return facts.frameFns.count(c.fn) != 0; }),
+                            v.end());
+                }
+                configured.setZpCandidates(std::move(cands));
+                // (the code as made, but with frames: what the rounds start from)
+                if (!build(&facts, asMade)) return 1;
+            }
+        }
         uint32_t floor = 0x30;
         for (int round = 0; round < 4; round++) {
             O45Linker probe = asMade;
@@ -672,7 +704,7 @@ int main(int argc, char** argv) {
             facts.convCalls = probe.thunkedCalls();
             // (no function with candidates and no call bridged: the code
             // would be the code as made)
-            if (facts.zpBlocks.empty() && facts.convCalls.empty() && facts.inlinedCount == 0) {
+            if (facts.zpBlocks.empty() && facts.convCalls.empty() && facts.inlinedCount == 0 && facts.frameFns.empty()) {
                 linker = asMade;
                 break;
             }

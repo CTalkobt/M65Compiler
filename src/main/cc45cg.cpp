@@ -25,6 +25,9 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
     // call's arguments are the same IR in both conventions (a struct by value
     // the address of a copy); only callConv chooses slots or pushes. A
     // __regparm call keeps its own form
+    if (facts && !facts->frameFns.empty())
+        for (auto& fn : module.functions)
+            if (facts->frameFns.count(fn.name)) fn.isRecurse = true;
     if (facts && !facts->zpConv.empty())
         for (auto& fn : module.functions)
             for (auto& blk : fn.blocks)

@@ -166,7 +166,7 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
   pulls them back (`IRCodeGen::emitSelfCall`; ln45 accepts the self-call of one marked `cc45.selfrec.<f>`;
   `CC45_NO_SELFREC_SAC=1` turns it off). Functions on another call cycle within the file, `__interrupt`
   and runtime-`alloca` functions get stack frames; `#pragma cc45 recurse` forces a frame for the
-  next function. ln45 rejects SAC functions on a cross-module call cycle and
+  next function. ln45 rejects SAC functions on a cross-module call cycle (with LTO, those with IR get frames, #1054) and
   SAC functions reachable from an `__interrupt` handler, and overlays the
   storage (`_f__ar` blocks) of SAC functions never active at the same time
   (a call through a pointer counts as a call to every address-taken

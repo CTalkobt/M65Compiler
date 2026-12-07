@@ -72,6 +72,7 @@ public:
     const std::map<std::string, std::set<std::string>>& getCallGraph() const { return callGraph_; }
     // after a link: each function's convention (true: ZP; its .func_flags),
     // and the calls bridged with a thunk (caller, callee) (LTO B6, #1055)
+    std::set<std::string> recursiveSacFunctions() const;   // B5 (#1054): SAC functions on a call cycle
     std::map<std::string, bool> funcConventions() const;
     std::set<std::pair<std::string, std::string>> thunkedCalls() const;
 
@@ -835,6 +836,7 @@ private:
     void buildZpPlan(std::map<std::string, std::set<std::string>>& reach, uint32_t area);
     std::string zpPlanOut_;
     std::map<std::string, std::vector<ZpCandidate>> zpCandidates_;
+    std::set<std::string> recursiveSac_;   // (verifyStaticAllocSafety: on a call cycle)
     bool zpChoiceOn_ = false;
     std::set<std::string> ltoInputs_;
     uint32_t zarLoFloor_ = 0x30;
