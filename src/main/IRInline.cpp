@@ -54,6 +54,11 @@ void joinBlocks(Function& fn, const std::set<std::string>& made) {
 
 }  // namespace
 
+std::string operandSymbol(const std::string& name) {
+    size_t k = name.find_first_of("+-", 1);
+    return k == std::string::npos ? name : name.substr(0, k);
+}
+
 bool crossInlinable(const Module& m, const Function& callee, int maxSize, std::string* why) {
     if (callee.blocks.empty()) return fail(why, "no body");
     if (callee.isVariadic) return fail(why, "variadic");
@@ -96,7 +101,7 @@ bool crossInlinable(const Module& m, const Function& callee, int maxSize, std::s
                     case OperandKind::NONE: case OperandKind::VREG: case OperandKind::IMM: case OperandKind::LABEL:
                         break;
                     case OperandKind::GLOBAL:
-                        if (local.count(o.name)) bad = "the file's own " + o.name;
+                        if (local.count(operandSymbol(o.name))) bad = "the file's own " + o.name;
                         break;
                     default: bad = "a frame-relative operand"; break;
                 }

@@ -173,8 +173,9 @@ fi
 # lto_inline: main.c calls lib.c's functions. cc45's rule for inlining in its
 # own file (Function::inlineCandidate, -fmax-inline-ir-size) applies across
 # files at link time: clampc, twice, count, pick, widen are inlined into main;
-# get_hidden (a file-static), next_id (a static local) and weak_one (weak) are
-# not. With -fno-inline-small-functions on main.c nothing is. Both conventions,
+# get_shelf_x (a global struct's member, @_shelf+3) too; get_hidden (a
+# file-static), get_hidden_field (a file-static struct's member, @_closet+2,
+# #1084), next_id (a static local) and weak_one (weak) are not. With -fno-inline-small-functions on main.c nothing is. Both conventions,
 # and a ZP callee inlined into stack-convention code
 C=src/test-resources/lto_inline
 inl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
@@ -182,21 +183,22 @@ inl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
     rm -f "$TMP/inl.mem"
     timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/inl.mem" -prg "$1" \
         </dev/null >/dev/null 2>&1
-    od -An -tx1 -j $((0xC0C0)) -N 8 "$TMP/inl.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //'
+    od -An -tx1 -j $((0xC0C0)) -N 9 "$TMP/inl.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //'
 }
 for im in "zp||" "stack|-fno-zpcall|-fno-zpcall" "mixed||-fno-zpcall"; do
     IFS='|' read -r iname lflags mflags <<< "$im"
     if $BIN/cc45 -O2 $lflags -c $C/lib.c -o "$TMP/il.o45" && $BIN/cc45 -O2 $mflags -c $C/main.c -o "$TMP/im.o45" &&
        $BIN/ln45 -basic --lto-report="$TMP/inl.rep" -o "$TMP/inl.prg" "$TMP/il.o45" "$TMP/im.o45" $LIB > "$TMP/inl.log" 2>&1 &&
-       grep -q '^# calls inlined from another object: 6$' "$TMP/inl.rep" &&
+       grep -q '^# calls inlined from another object: 7$' "$TMP/inl.rep" &&
        grep -q '^inline _clampc into _main$' "$TMP/inl.rep" && grep -q '^inline _widen into _main$' "$TMP/inl.rep" &&
-       ! grep -q '^inline _\(get_hidden\|next_id\|weak_one\) ' "$TMP/inl.rep"; then
-        ok "B7 ($iname): five small functions of lib.c inlined into main.c's code, the other three not"
+       grep -q '^inline _get_shelf_x into _main$' "$TMP/inl.rep" &&
+       ! grep -q '^inline _\(get_hidden\|get_hidden_field\|next_id\|weak_one\) ' "$TMP/inl.rep"; then
+        ok "B7 ($iname): six small functions of lib.c inlined into main.c's code, the other four not (#1084: a static struct's member)"
     else
         bad "B7 ($iname): $(head -3 "$TMP/inl.log") $(sed -n '/inlined from/,$p' "$TMP/inl.rep" 2>/dev/null | head -4)"
     fi
     r=$(inl_run "$TMP/inl.prg")
-    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 01 01 aa" ]; then ok "B7 ($iname): lto_inline's results${r:+ (xemu)}"
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 01 01 01 aa" ]; then ok "B7 ($iname): lto_inline's results${r:+ (xemu)}"
     else bad "B7 ($iname): lto_inline's results: $r"; fi
 done
 if $BIN/cc45 -O2 -c $C/lib.c -o "$TMP/il.o45" && $BIN/cc45 -O2 -fno-inline-small-functions -c $C/main.c -o "$TMP/im0.o45" &&

@@ -17,6 +17,10 @@ namespace ir {
 // far, banked, in a section or compiled as written. why: the reason, when not
 bool crossInlinable(const Module& m, const Function& callee, int maxSize, std::string* why = nullptr);
 
+// The symbol a global operand names: "_s" of "_s+2" or "_s-1" (a member of
+// a struct or an element at a constant offset, foldGlobalOffsetAccess), #1084
+std::string operandSymbol(const std::string& name);
+
 // Inlines, in caller, every direct call (call / call_void of a global) of a
 // function in callees: its blocks copied in with vregs and labels of the
 // caller's own, its parameters stored from the arguments, its returns copied

@@ -118,8 +118,9 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
             for (const auto& b : body[callee].blocks)
                 for (const auto& in : b.insts) {
                     for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
-                        if (o->kind == ir::OperandKind::GLOBAL) names.insert(o->name);
-                    for (const auto& a : in.args) if (a.kind == ir::OperandKind::GLOBAL) names.insert(a.name);
+                        if (o->kind == ir::OperandKind::GLOBAL) names.insert(ir::operandSymbol(o->name));
+                    for (const auto& a : in.args)
+                        if (a.kind == ir::OperandKind::GLOBAL) names.insert(ir::operandSymbol(a.name));
                 }
             for (const auto& n : names) {
                 if (defined.count(n)) continue;
