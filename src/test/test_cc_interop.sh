@@ -5,7 +5,8 @@
 #   1. Stack → ZP calls (ALLOWED — fastcall interop)
 #   2. ZP → Stack calls across modules (linker thunk; error with --no-thunks);
 #      a variadic callee, or one with more than 32 bytes of parameters: the
-#      call is a stack call already, no thunk (#1060)
+#      call is a stack call already, no thunk (#1060); with LTO (both objects
+#      with IR) the calls are made in the callee's convention, no thunk (#1055)
 #   3. Indirect calls through function pointers
 #   4. Struct returns across conventions
 #   5. Long (32-bit) returns across conventions
@@ -68,13 +69,14 @@ elif [ -n "$ACTUAL" ]; then
 fi
 
 # Test 2: ZP → Stack calls across modules (thunked; an error with --no-thunks)
+# (-fno-lto: the machine code's calls; with LTO no thunk is needed, Test 2c)
 # ===================================================================
 echo ""
 echo "=== Test 2: ZP → Stack calls (linker thunk; --no-thunks rejects) ==="
 
 ZS=build/test/test_cc_zp_to_stack
-if ./bin/cc45 -O2 -c -fzpcall src/test-resources/test_cc_zp_to_stack.c -o $ZS.o45 >/dev/null 2>$ZS.err &&
-   ./bin/cc45 -O2 -c -fno-zpcall src/test-resources/test_cc_zp_to_stack_callee.c -o ${ZS}_callee.o45 >/dev/null 2>>$ZS.err; then
+if ./bin/cc45 -O2 -fno-lto -c -fzpcall src/test-resources/test_cc_zp_to_stack.c -o $ZS.o45 >/dev/null 2>$ZS.err &&
+   ./bin/cc45 -O2 -fno-lto -c -fno-zpcall src/test-resources/test_cc_zp_to_stack_callee.c -o ${ZS}_callee.o45 >/dev/null 2>>$ZS.err; then
     if $LD --no-thunks -basic -o $ZS.prg "$CRT0" $ZS.o45 ${ZS}_callee.o45 "$LIB" >/dev/null 2>$ZS.lderr; then
         fail "ZP→Stack --no-thunks" "Linker should have rejected the zp_call -> stack_call calls, but succeeded"
     elif grep -q "calling convention mismatch: '_main' calls '_stack_add' (zp_call -> stack_call)" $ZS.lderr; then
@@ -123,6 +125,30 @@ if ./bin/cc45 -O2 -c -fzpcall src/test-resources/test_cc_zp_to_stack_va.c -o $ZV
     fi
 else
     fail "ZP→variadic Stack compilation" "Compiler failed: $(head -1 $ZV.err)"
+fi
+
+# Test 2c: the same with LTO (both objects with IR): ln45 generates the calls
+# in the callee's convention, no thunk (#1055): links with --no-thunks, and
+# the same results
+echo ""
+echo "=== Test 2c: ZP → Stack with LTO (no thunk, #1055) ==="
+ZL=build/test/test_cc_zp_to_stack_lto
+if ./bin/cc45 -O2 -c -fzpcall src/test-resources/test_cc_zp_to_stack.c -o $ZL.o45 >/dev/null 2>$ZL.err &&
+   ./bin/cc45 -O2 -c -fno-zpcall src/test-resources/test_cc_zp_to_stack_callee.c -o ${ZL}_callee.o45 >/dev/null 2>>$ZL.err; then
+    rm -f $ZL.prg $ZL.mem
+    if ! $LD --no-thunks -basic -o $ZL.prg "$CRT0" $ZL.o45 ${ZL}_callee.o45 "$LIB" >/dev/null 2>$ZL.lderr; then
+        fail "ZP→Stack LTO --no-thunks" "Linker rejected it: $(grep -v '^INFO\|^DEBUG' $ZL.lderr | head -1)"
+    else
+        timeout 15 $XEMU -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem $ZL.mem -prg $ZL.prg </dev/null >/dev/null 2>&1
+        ACTUAL=$(xxd -s $((16#4000)) -l 7 -p $ZL.mem 2>/dev/null | sed 's/../& /g; s/ $//' | tr '[:lower:]' '[:upper:]')
+        if [ "$ACTUAL" = "D2 04 73 57 34 12 FF" ]; then
+            pass "ZP→Stack LTO: no thunk (--no-thunks links), the same results"
+        else
+            fail "ZP→Stack LTO execution" "Expected: D2 04 73 57 34 12 FF, Got: $ACTUAL"
+        fi
+    fi
+else
+    fail "ZP→Stack LTO compilation" "Compiler failed: $(head -1 $ZL.err)"
 fi
 
 # Test 3: Struct returns across conventions

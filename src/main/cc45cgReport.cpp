@@ -35,6 +35,13 @@ void cc45cg::printFacts(const ProgramFacts& facts, std::ostream& out) {
     }
     out << "\n# + chosen, - left out (the area or a block active together with it had no room)\n";
     out << "# chosen: about " << chosenValue << " bytes of code saved\n";
+    // B6 (#1055)
+    out << "\n# calls made in the callee's calling convention (no thunk): " << facts.convCalls.size() << "\n";
+    for (const auto& [caller, callee] : facts.convCalls) {
+        auto c = facts.zpConv.find(callee);
+        out << "call " << caller << " -> " << callee
+            << (c == facts.zpConv.end() ? "" : c->second ? "  (ZP convention)" : "  (stack convention)") << "\n";
+    }
 }
 
 bool cc45cg::printIrRecord(const std::vector<uint8_t>& object, std::ostream& out, std::string& error) {

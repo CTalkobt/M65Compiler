@@ -69,6 +69,10 @@ public:
 
     // After a successful link, retrieve the call graph (caller -> set of callees).
     const std::map<std::string, std::set<std::string>>& getCallGraph() const { return callGraph_; }
+    // after a link: each function's convention (true: ZP; its .func_flags),
+    // and the calls bridged with a thunk (caller, callee) (LTO B6, #1055)
+    std::map<std::string, bool> funcConventions() const;
+    std::set<std::pair<std::string, std::string>> thunkedCalls() const;
 
     // After a successful link, retrieve transitive clobber sets (name -> merged O45FuncAttr).
     const std::map<std::string, O45FuncAttr>& getTransitiveClobbers() const { return transitiveClobbers_; }

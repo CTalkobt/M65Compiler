@@ -287,6 +287,15 @@ the payoff of the whole design for #1026, and needs only B1, B2 and the record.
 
 **B6: calling conventions without thunks.**
 
+*Status:* done (#1055). `ProgramFacts::zpConv` holds every function's convention (its `.func_flags`, from every input,
+with IR or not), filled by ln45 after the probe link; `cc45cg::generate` sets each direct call's `callConv` from it
+before the code is generated (the IR of a call is the same in both conventions; `__regparm` calls keep theirs). The
+call markers (`cc45.zpcall.<f>`, `cc45.stackcall.<f>`, #1060) then tell `callNeedsThunk` the call already follows the
+callee. Code is generated again when the probe link bridges a call, as well as when there are base-page blocks.
+`ProgramFacts::convCalls` (the report) lists the calls the machine code bridged that the generated code makes
+directly. Tests: `test_lto.sh` (`lto_conv`, both objects with IR and one without; the test programs whose plan build
+has a thunk differ from it only there), `test_cc_interop.sh` Test 2c.
+
 - When a ZP-convention caller calls a stack-convention callee in another IR object (or the other way round), ln45
   generates the call in the callee's convention directly, instead of bridging it with a thunk.
 - Objects without IR keep the thunks.
@@ -371,7 +380,7 @@ makes every LTO link regenerate the library functions it uses. Measure first.
 | B3 | base-page blocks chosen at link time from the IR; LTO on by default except `-O0` | yes (smaller programs) | medium |
 | B4 | real clobbers across files | yes | medium |
 | B5 | cross-module recursion under SAC | yes (links that failed now succeed) | medium |
-| B6 | conventions without thunks | yes | small |
+| B6 | conventions without thunks (done, #1055) | yes | small |
 | B7 | inlining across files (merged modules, link-time IR passes) | yes | large |
 
 **What closes #1026.** A1 can ship in a v1.x release. B1, B2 and B3 close #1026, with astrocrash as the
