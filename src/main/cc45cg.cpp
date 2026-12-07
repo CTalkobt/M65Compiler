@@ -19,6 +19,21 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
         factOpts.zpPlanHash = 0;
     }
     const CodegenOptions& opts = facts ? factOpts : optsIn;
+    // B6 (#1055): a direct call is made in its callee's convention (ln45
+    // knows every function's, from its object): no thunk between them. The
+    // call's arguments are the same IR in both conventions (a struct by value
+    // the address of a copy); only callConv chooses slots or pushes. A
+    // __regparm call keeps its own form
+    if (facts && !facts->zpConv.empty())
+        for (auto& fn : module.functions)
+            for (auto& blk : fn.blocks)
+                for (auto& inst : blk.insts) {
+                    if ((inst.op != ir::Op::CALL && inst.op != ir::Op::CALL_VOID) || inst.isRegparm ||
+                        inst.src1.kind != ir::OperandKind::GLOBAL)
+                        continue;
+                    auto c = facts->zpConv.find(inst.src1.name);
+                    if (c != facts->zpConv.end()) inst.callConv = c->second ? ir::CallConv::ZP : ir::CallConv::STACK;
+                }
     auto gen = [&](const ir::Module& mod) {
         // #607: a function whose code changes a register or flag the
         // estimate of it did not have (what its .reg_clobbers / .flag_clobbers

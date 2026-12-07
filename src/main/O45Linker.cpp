@@ -2688,6 +2688,22 @@ bool O45Linker::callNeedsThunk(const std::string& callerName, const std::string&
     return callerIsZp != calleeIsZp;
 }
 
+std::map<std::string, bool> O45Linker::funcConventions() const {
+    std::map<std::string, bool> conv;
+    for (const auto& [name, attr] : funcAttrs_) conv[name] = (attr.flags & FUNC_FLAG_ZP_CONV) != 0;
+    return conv;
+}
+
+std::set<std::pair<std::string, std::string>> O45Linker::thunkedCalls() const {
+    std::set<std::pair<std::string, std::string>> calls;
+    for (const auto& [caller, callees] : callGraph_)
+        for (const auto& callee : callees) {
+            bool callerIsZp = false;
+            if (callNeedsThunk(caller, callee, callerIsZp)) calls.insert({caller, callee});
+        }
+    return calls;
+}
+
 // 3.3 — Emit diagnostics: enforce calling convention compatibility.
 // Detect all mismatches (both directions). In THUNK_ERROR mode, report them
 // as errors. In THUNK_AUTO/THUNK_WARN mode, record them for thunk generation.

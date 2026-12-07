@@ -1849,7 +1849,9 @@ NM=$(./bin/nm45 -f build/test_zpmask.o45 2>&1 | grep _two)
 grep -q 'uses:10-11 clobbers:08,30-31,7F,F2-F5 releases:FC' <<< "$NM" || zm_ok=0
 $AS -c build/test_zpmask_bad.s45 -o build/test_zpmask_bad.o45 2>&1 | grep -q 'not a base-page address' || zm_ok=0
 TH=""
-if ./bin/cc45 -O2 -fno-zpcall -c build/test_zpmask_c.c -o build/test_zpmask_c.o45 >/dev/null 2>&1 &&
+# (-fno-lto: the bridge of the machine code's call; with LTO the call is
+# made in the callee's convention, #1055)
+if ./bin/cc45 -O2 -fno-lto -fno-zpcall -c build/test_zpmask_c.c -o build/test_zpmask_c.o45 >/dev/null 2>&1 &&
    ./bin/ln45 -basic -M build/test_zpmask.map -o build/test_zpmask.prg build/test_zpmask_c.o45 build/test_zpmask.o45 lib/build/c45_stack.lib >/dev/null 2>&1; then
     TA=$(grep '__thunk_s2z__two' build/test_zpmask.map | grep -o '\$[0-9A-F]\{4\}' | head -1 | tr -d '$' | tr A-F a-f)
     TH=$(./bin/objdump45 -d build/test_zpmask.prg 2>/dev/null | awk -v a="$TA" '$1 == a":" {p=1} p && /jmp/ {exit} p' | grep -c 'lda	(\$08),y')

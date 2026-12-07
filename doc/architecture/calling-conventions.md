@@ -554,6 +554,9 @@ Limitations:
   with more than 32 bytes of parameters: its arguments are pushed) are marked `cc45.stackcall.<callee>`, and ln45 makes no thunk
   for them when the callee is in a stack-mode object (#1060: it had bridged such a call as a ZP call, and the
   callee read the wrong arguments). Test: `test_cc_interop.sh` (Test 2b).
+- With link-time code generation (#1055), ln45 gives the code generator every function's convention and a call from
+  an object with IR is generated in its callee's: no thunk, either direction, and the markers above say so. A call
+  from an object without IR is bridged as before. Tests: `test_cc_interop.sh` (Test 2c), `test_lto.sh` (`lto_conv`).
 - ln45 decides per object, not per call site, whether a stack-mode object
   calls a function the ZP way (`cc45.zpcall.<callee>`); cc45 therefore rejects
   a `__fastcall__` declaration after a stack-convention call to it (§3.4). A function pointer taken in

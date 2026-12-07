@@ -646,8 +646,13 @@ int main(int argc, char** argv) {
             facts.zpValue = probe.zpPlanValues();
             facts.zpAreaStart = probe.zpAreaStart();
             facts.zpAreaBytes = probe.zpPlanArea();
-            // (no function with candidates: the code would be the code as made)
-            if (facts.zpBlocks.empty()) {
+            // B6 (#1055): each function's convention; the calls the code as
+            // made bridges with a thunk are made in the callee's convention
+            facts.zpConv = probe.funcConventions();
+            facts.convCalls = probe.thunkedCalls();
+            // (no function with candidates and no call bridged: the code
+            // would be the code as made)
+            if (facts.zpBlocks.empty() && facts.convCalls.empty()) {
                 linker = asMade;
                 break;
             }
@@ -717,6 +722,8 @@ int main(int argc, char** argv) {
                 << (lto ? "" : " (--no-lto)") << "\n";
         else {
             ltoFacts.zpPlaced = linker.zpBlocksPlaced();
+            // (the calls still bridged: a caller in an object without IR)
+            for (const auto& c : linker.thunkedCalls()) ltoFacts.convCalls.erase(c);
             cc45cg::printFacts(ltoFacts, rep);
         }
     }

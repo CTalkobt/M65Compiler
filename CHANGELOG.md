@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Link-time code generation, stage B6: calls between calling conventions without thunks (#1055)
+
+- ln45 gives the code generator every function's calling convention (`ProgramFacts::zpConv`, from each input's
+  attribute records, with IR or not); a direct call in an object with IR is generated in its callee's convention.
+  A ZP-convention file and a `-fno-zpcall` one call each other with no thunk (`--no-thunks` links them); an object
+  without IR keeps its calls' thunks. `ln45 --lto-report` lists the calls made that way.
+- Code is generated again when the machine code's link bridges a call, as well as when there are base-page blocks.
+- Tests: `test_lto.sh` (`src/test-resources/lto_conv`, with and without IR on one side; a test program whose plan build
+  has a thunk differs from it only there), `test_cc_interop.sh` Test 2c (Test 2, the thunks, now built `-fno-lto`).
+
 ### cc45: ca45's warnings on the generated assembly shown, at the C line; ca45: each warning once (#1067)
 
 - The loop-rotation trial assembly (#138), which gives the output object, ran ca45 with its messages sent to

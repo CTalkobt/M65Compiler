@@ -16,6 +16,11 @@ struct ProgramFacts {
     // keeps cc45's own rule
     std::map<std::string, std::set<std::string>> zpBlocks;
 
+    // B6 (#1055): each function's calling convention (true: the ZP
+    // convention), from its object's attributes (every input, with IR or
+    // not). A direct call to one of them is made in its convention: no thunk
+    std::map<std::string, bool> zpConv;
+
     // for the report only (ln45 --lto-report; the code does not read them):
     // each candidate's estimated saving in bytes of code (chosen or not),
     // the area the choice had ($80-$F1 less the register pool and the __zp
@@ -23,4 +28,7 @@ struct ProgramFacts {
     std::map<std::string, uint32_t> zpValue;
     uint32_t zpAreaStart = 0, zpAreaBytes = 0;
     std::map<std::string, std::pair<uint32_t, uint32_t>> zpPlaced;   // function -> address, bytes
+    // the calls the machine code bridged with a thunk (caller, callee), made
+    // in the callee's convention by the code generated from IR
+    std::set<std::pair<std::string, std::string>> convCalls;
 };

@@ -11,6 +11,7 @@
 #   - a mixed link: an LTO object, a -fno-lto one, an LTO library member; -O0
 #   - ln45 --no-lto; a record of another toolchain build (a warning, the
 #     machine code linked); a damaged record (an error); nm45 on an LTO object
+#   - calls between the conventions (B6): no thunk when the caller has IR
 cd "$(dirname "$0")/../.." || exit 1
 BIN=./bin
 TMP=$(mktemp -d)
@@ -25,28 +26,31 @@ all=0
 [ "$1" = "--all" ] && all=1
 export BIN TMP
 one() {   # source, convention: SAME / DIFF / NOPLAN (the plan build's first link fails) / (both fail: nothing)
+          # / CONV (different: the plan build bridges a call with a thunk, which LTO makes directly, B6)
     local src=$1 conv=$2 fl=""
     local b; b=$(basename "$src" .c)_$conv
     [ "$conv" = stack ] && fl="-fno-zpcall"
     $BIN/cc45 -O2 $fl "$src" -o "$TMP/$b.l.prg" >/dev/null 2>&1; local rl=$?
     $BIN/cc45 -O2 -fno-lto $fl "$src" -o "$TMP/$b.0.prg" "-Wl,--zp-plan-out=$TMP/$b.plan" >/dev/null 2>&1
-    $BIN/cc45 -O2 -fno-lto $fl "-fzp-plan=$TMP/$b.plan" "$src" -o "$TMP/$b.p.prg" >/dev/null 2>&1; local rp=$?
+    $BIN/cc45 -O2 -fno-lto $fl "-fzp-plan=$TMP/$b.plan" "$src" -o "$TMP/$b.p.prg" -Wl,-v >"$TMP/$b.p.log" 2>&1; local rp=$?
     if [ $rl -ne 0 ] && [ $rp -ne 0 ]; then return 0; fi
     if [ ! -s "$TMP/$b.plan" ]; then echo "NOPLAN $b"
     elif [ $rl -ne $rp ]; then echo "EXIT $b (LTO $rl, plan $rp)"
     elif cmp -s "$TMP/$b.l.prg" "$TMP/$b.p.prg"; then echo "SAME $b"
+    elif grep -q 'calling convention mismatch' "$TMP/$b.p.log"; then echo "CONV $b"
     else echo "DIFF $b"; fi
-    rm -f "$TMP/$b.l.prg" "$TMP/$b.0.prg" "$TMP/$b.p.prg" "$TMP/$b.plan"
+    rm -f "$TMP/$b.l.prg" "$TMP/$b.0.prg" "$TMP/$b.p.prg" "$TMP/$b.plan" "$TMP/$b.p.log"
 }
 export -f one
 ls src/test-resources/*_xemu.c | awk -v all=$all 'all || NR % 3 == 0' |
     while read -r f; do echo "$f zp"; echo "$f stack"; done |
     xargs -P "${TEST_JOBS:-$(nproc)}" -L1 bash -c 'one "$0" "$1"' > "$TMP/progs.txt"
 same=$(grep -c '^SAME' "$TMP/progs.txt")
-if [ "$same" -gt 100 ] && ! grep -qv '^SAME\|^NOPLAN' "$TMP/progs.txt"; then
-    ok "LTO: $same test programs byte-identical to the two-pass base-page plan build"
+conv=$(grep -c '^CONV' "$TMP/progs.txt")
+if [ "$same" -gt 100 ] && ! grep -qv '^SAME\|^NOPLAN\|^CONV' "$TMP/progs.txt"; then
+    ok "LTO: $same test programs byte-identical to the two-pass base-page plan build ($conv without the plan build's thunks)"
 else
-    bad "LTO: programs that differ from the plan build ($same identical): $(grep -v '^SAME\|^NOPLAN' "$TMP/progs.txt" | head -5 | tr '\n' ' ')"
+    bad "LTO: programs that differ from the plan build ($same identical): $(grep -v '^SAME\|^NOPLAN\|^CONV' "$TMP/progs.txt" | head -5 | tr '\n' ' ')"
 fi
 
 # --- a mixed link ------------------------------------------------------------
@@ -117,6 +121,52 @@ if [ $ro -eq 0 ] && cmp -s "$TMP/m_n.prg" "$TMP/o.prg" &&   # (its machine code:
     ok "ln45: a record of another toolchain build links the machine code (a warning); a damaged one is an error"
 else
     bad "ln45: other build ($ro) / damaged record ($rd): $(cat "$TMP/o.log" "$TMP/d.log" | head -3)"
+fi
+
+# --- calls between conventions (B6, #1055) ----------------------------------
+# lto_conv: zp.c (ZP) and stack.c (-fno-zpcall) call each other ten times.
+# Both with IR: every call in the callee's convention, no thunk (--no-thunks
+# links); the report lists them. stack.c without IR: its three calls into zp.c
+# keep their thunks (--no-thunks fails), main's seven need none
+C=src/test-resources/lto_conv
+conv_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
+    command -v xemu-xmega65 >/dev/null || return 0
+    rm -f "$TMP/conv.mem"
+    timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/conv.mem" -prg "$1" \
+        </dev/null >/dev/null 2>&1
+    od -An -tx1 -j $((0xC0C0)) -N 7 "$TMP/conv.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //'
+}
+LIB=lib/build/c45.lib
+if $BIN/cc45 -O2 -c $C/zp.c -o "$TMP/cz.o45" && $BIN/cc45 -O2 -fno-zpcall -c $C/stack.c -o "$TMP/cs.o45" &&
+   $BIN/cc45 -O2 -fno-lto -fno-zpcall -c $C/stack.c -o "$TMP/cs0.o45"; then
+    if $BIN/ln45 -basic --no-thunks --lto-report="$TMP/conv.rep" -o "$TMP/conv.prg" "$TMP/cz.o45" "$TMP/cs.o45" $LIB \
+            > "$TMP/conv.log" 2>&1 &&
+       grep -q "^# calls made in the callee's calling convention (no thunk): 10$" "$TMP/conv.rep" &&
+       grep -q '^call _s_back -> _z_add  (ZP convention)$' "$TMP/conv.rep" &&
+       grep -q '^call _main -> _s_long  (stack convention)$' "$TMP/conv.rep"; then
+        ok "B6: both objects with IR: the ten calls in the callee's convention, no thunk (--no-thunks links)"
+    else
+        bad "B6: both with IR: $(cat "$TMP/conv.log" | head -3) $(grep '^#\|^call' "$TMP/conv.rep" 2>/dev/null | tail -3)"
+    fi
+    r=$(conv_run "$TMP/conv.prg")
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 01 aa" ]; then ok "B6: lto_conv's results${r:+ (xemu)}"
+    else bad "B6: lto_conv's results: $r"; fi
+    $BIN/ln45 -basic --no-thunks -o "$TMP/conv0.prg" "$TMP/cz.o45" "$TMP/cs0.o45" $LIB > "$TMP/conv0.log" 2>&1
+    r0=$?
+    if [ $r0 -ne 0 ] && grep -q "calling convention mismatch: '_s_back' calls '_z_add'" "$TMP/conv0.log" &&
+       ! grep -q "'_main' calls" "$TMP/conv0.log" &&
+       $BIN/ln45 -basic --lto-report="$TMP/conv0.rep" -o "$TMP/conv0.prg" "$TMP/cz.o45" "$TMP/cs0.o45" $LIB \
+            > /dev/null 2>&1 &&
+       grep -q "^# calls made in the callee's calling convention (no thunk): 7$" "$TMP/conv0.rep"; then
+        ok "B6: stack.c without IR keeps its calls' thunks; main's seven calls need none"
+    else
+        bad "B6: mixed link (--no-thunks exit $r0): $(head -3 "$TMP/conv0.log")"
+    fi
+    r=$(conv_run "$TMP/conv0.prg")
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 01 aa" ]; then ok "B6: the mixed link's results${r:+ (xemu)}"
+    else bad "B6: the mixed link's results: $r"; fi
+else
+    bad "B6: lto_conv does not compile"
 fi
 
 # --- the object is still an object -----------------------------------------

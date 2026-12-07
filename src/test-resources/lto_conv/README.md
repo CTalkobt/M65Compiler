@@ -12,8 +12,9 @@ cc45 -O2 -flto -fno-zpcall -c stack.c -o stack.o45
 ln45 -basic -v -o conv.prg zp.o45 stack.o45 c45.lib
 ```
 
-Today (2026-12-07) ln45 bridges the ten calls between the files with thunks
-("calling convention mismatch ... (generating thunk)"), with or without
-`-flto`, and the program passes. With B6, both objects regenerated, the calls
-are made in the callee's convention: no thunk, the same results. Not yet
-registered in a test suite.
+Without IR (`-fno-lto`) ln45 bridges the ten calls between the files with
+thunks ("calling convention mismatch ... (generating thunk)"). With B6 (#1055),
+both objects with IR, the calls are made in the callee's convention: no thunk
+(`--no-thunks` links), the same results; `ln45 --lto-report` lists the ten.
+`src/test/test_lto.sh` runs it, also with `stack.c` compiled `-fno-lto` (its
+three calls keep their thunks).

@@ -4,7 +4,9 @@
 # interrupt-handler check, the calling-convention bridges and the map's
 # "Call Graph". A cycle of tail calls alone is a loop, not a recursion.
 
-CC="./bin/cc45 -O2"
+# (-fno-lto: the machine code's calls; with LTO a call is made in the
+# callee's convention and needs no bridge, #1055)
+CC="./bin/cc45 -O2 -fno-lto"
 LD=./bin/ln45
 LIB=lib/build
 T=$(mktemp -d)
