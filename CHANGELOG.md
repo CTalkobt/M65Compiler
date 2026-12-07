@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Link-time code generation, stage B5: call cycles across files under static allocation (#1054)
+
+- A static-allocation function on a call cycle that crosses objects is generated with a stack frame when its object
+  has IR, as cc45 gives one to a function on a cycle within a file: such programs link without
+  `#pragma cc45 recurse`. A function of the cycle without IR (machine code, `-fno-lto`) is still the link error.
+  `--lto-report` lists them (`frame _f`). Test `test_lto.sh` (`src/test-resources/lto_cycle`, both conventions, xemu).
+
 ### Link-time code generation, stage B7: inlining across files (#1056)
 
 - ln45 inlines a small function from another object into its callers, by cc45's own rule for inlining within a

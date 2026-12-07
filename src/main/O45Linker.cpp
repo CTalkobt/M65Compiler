@@ -2688,6 +2688,9 @@ bool O45Linker::callNeedsThunk(const std::string& callerName, const std::string&
     return callerIsZp != calleeIsZp;
 }
 
+// The static-allocation functions the last link found on a call cycle (B5, #1054)
+std::set<std::string> O45Linker::recursiveSacFunctions() const { return recursiveSac_; }
+
 std::map<std::string, bool> O45Linker::funcConventions() const {
     std::map<std::string, bool> conv;
     for (const auto& [name, attr] : funcAttrs_) conv[name] = (attr.flags & FUNC_FLAG_ZP_CONV) != 0;
@@ -2730,6 +2733,7 @@ void O45Linker::emitDiagnostics() {
 // 3.3b — Verify Static Allocation Convention (SAC) constraints
 // SAC functions must not be recursive (directly or indirectly) and must not be reachable from ISRs
 void O45Linker::verifyStaticAllocSafety() {
+    recursiveSac_.clear();
     // Collect functions using SAC (static allocation convention)
     std::set<std::string> sacFuncs;
     for (const auto& [name, attrs] : funcAttrs_) {
@@ -2800,6 +2804,7 @@ void O45Linker::verifyStaticAllocSafety() {
         }
 
         if (hasRecursion) {
+            recursiveSac_.insert(sacFunc);
             convErrors_.push_back("error: '" + sacFunc + "' uses static allocation but is recursive "
                                   "(add #pragma cc45 recurse before function declaration to opt out)");
         }

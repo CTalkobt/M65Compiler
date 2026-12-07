@@ -207,6 +207,45 @@ else
     bad "B7: -fno-inline-small-functions: $(sed -n '/inlined from/,$p' "$TMP/inl0.rep" 2>/dev/null | head -3)"
 fi
 
+# --- call cycles across files under static allocation (B5, #1054) --------------
+# lto_cycle: a.c and b.c call each other in cycles (even / odd, locals kept
+# across the calls, a three-function cycle) without #pragma cc45 recurse.
+# With IR, ln45 gives the cycles' seven functions stack frames (leaf_sum, on
+# no cycle, keeps static allocation); without it the link is today's error,
+# and with b.c's IR only, b.c's functions on the cycles still are
+C=src/test-resources/lto_cycle
+for cy in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib" "noinline|-fno-inline-small-functions|c45.lib"; do
+    IFS='|' read -r cname cflags clib <<< "$cy"
+    if $BIN/cc45 -O2 $cflags -c $C/a.c -o "$TMP/ya.o45" && $BIN/cc45 -O2 $cflags -c $C/b.c -o "$TMP/yb.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/cyc.rep" -o "$TMP/cyc.prg" "$TMP/ya.o45" "$TMP/yb.o45" lib/build/$clib \
+            > "$TMP/cyc.log" 2>&1 &&
+       grep -q '^# functions on a call cycle across objects, given a stack frame: 7$' "$TMP/cyc.rep" &&
+       ! grep -q '^frame _leaf_sum$' "$TMP/cyc.rep"; then
+        ok "B5 ($cname): the cycles' seven functions given frames; the link succeeds"
+    else
+        bad "B5 ($cname): $(head -3 "$TMP/cyc.log") $(sed -n '/given a stack frame/,$p' "$TMP/cyc.rep" 2>/dev/null | head -2)"
+    fi
+    rm -f "$TMP/cyc.mem"
+    r=""
+    if command -v xemu-xmega65 >/dev/null; then
+        timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/cyc.mem" \
+            -prg "$TMP/cyc.prg" </dev/null >/dev/null 2>&1
+        r=$(od -An -tx1 -j $((0xC0C0)) -N 5 "$TMP/cyc.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //')
+    fi
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 aa" ]; then ok "B5 ($cname): lto_cycle's results${r:+ (xemu)}"
+    else bad "B5 ($cname): lto_cycle's results: $r"; fi
+done
+if $BIN/cc45 -O2 -fno-lto -c $C/a.c -o "$TMP/ya0.o45" && $BIN/cc45 -O2 -fno-lto -c $C/b.c -o "$TMP/yb0.o45" &&
+   ! $BIN/ln45 -basic -o "$TMP/cyc0.prg" "$TMP/ya0.o45" "$TMP/yb0.o45" $LIB > "$TMP/cyc0.log" 2>&1 &&
+   grep -q "'_is_even' uses static allocation but is recursive" "$TMP/cyc0.log" &&
+   ! $BIN/ln45 -basic -o "$TMP/cyc1.prg" "$TMP/ya0.o45" "$TMP/yb.o45" $LIB > "$TMP/cyc1.log" 2>&1 &&
+   grep -q "'_is_even' uses static allocation but is recursive" "$TMP/cyc1.log" &&
+   ! grep -q "'_is_odd' uses static allocation" "$TMP/cyc1.log"; then
+    ok "B5: without IR the cycles are the link's error; with b.c's IR only, a.c's functions still are"
+else
+    bad "B5: without IR: $(head -2 "$TMP/cyc0.log") / $(head -2 "$TMP/cyc1.log")"
+fi
+
 # --- the object is still an object -----------------------------------------
 if $BIN/nm45 "$TMP/p1l.o45" > "$TMP/nm_l.txt" 2>&1 && $BIN/nm45 "$TMP/p1.o45" > "$TMP/nm_n.txt" 2>&1 &&
    diff -q "$TMP/nm_n.txt" "$TMP/nm_l.txt" >/dev/null; then

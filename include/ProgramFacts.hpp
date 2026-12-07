@@ -45,5 +45,9 @@ struct ProgramFacts {
     // B7 (#1056): the calls inlined at link time (caller, callee from another
     // object), each pair once however many calls it had; how many calls
     std::set<std::pair<std::string, std::string>> inlinedCalls;
+    // B5 (#1054): the functions with IR on a call cycle across objects that
+    // would use static allocation: generated with a stack frame, as cc45
+    // gives one to a function on a cycle within a file
+    std::set<std::string> frameFns;
     int inlinedCount = 0;
 };

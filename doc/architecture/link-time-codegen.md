@@ -293,6 +293,16 @@ the payoff of the whole design for #1026, and needs only B1, B2 and the record.
 
 **B5: cross-module recursion under SAC.**
 
+*Status:* done (#1054). After the inlining (B7) and before the base-page rounds, ln45 links the code as made once
+(`O45Linker::recursiveSacFunctions`: the SAC functions `verifyStaticAllocSafety` finds on a cycle, by the call graph
+it already builds, pointers counted). Those defined in an object with IR go into `ProgramFacts::frameFns`;
+`cc45cg::generate` sets their `isRecurse` (a stack frame, as cc45 gives a function on a cycle within a file), their
+base-page candidates are dropped, and the rounds start from that code. A function of the cycle without IR keeps the
+error. Frames, not #1013's save and restore: cc45 itself uses the save and restore only for a function on no cycle but
+its own, and a cycle through several functions would need each one's live bytes saved around each call in it. Test:
+`test_lto.sh` (`lto_cycle`, both conventions, with and without inlining, in xemu; without IR the error, and with one
+object's IR the other's functions still the error).
+
 - #1013's self-call rule (push the static bytes still needed, pull them back) is extended to cycles between files.
   Today ln45 rejects those under SAC, and the user must add `#pragma cc45 recurse`.
 - ln45 sees the cycle in the IR call graph and generates those functions with frames, or with #1013's save and
