@@ -2524,6 +2524,13 @@ for vvmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_vec_xemu.c $vvname (compilation/linking failed)" "src/test-resources/test_vec_xemu.c" "build/test/test_vec_${vvname}_xemu.prg" "$vvflags" -- "test_vec_$vvname" "build/test/test_vec_${vvname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: GCC vector operations in stack-frame functions (#1063): vec_bin's operand pointers
+for vfmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vfname vfflags <<< "$vfmode"
+    echo "Testing test_vec_frame_xemu.c ($vfname)..."
+    xemu_case "FAIL: test_vec_frame_xemu.c $vfname (compilation/linking failed)" "src/test-resources/test_vec_frame_xemu.c" "build/test/test_vec_frame_${vfname}_xemu.prg" "$vfflags" -- "test_vec_frame_$vfname" "build/test/test_vec_frame_${vfname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: <bitset.h> (#408) and <list.h> (#406) against models
 for bsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r bsname bsflags <<< "$bsmode"

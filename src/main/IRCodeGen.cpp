@@ -10392,9 +10392,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 emit("sta " + zp);
                 emit("stx " + zp + "+1");
             };
-            toZp(inst.src1, "__zp_scratch");
-            toZp(inst.src2, "__zp_scratch2");   // B's address, or the scalar value
+            // (__zp_scratch last: loading a frame value, ldax.local, keeps
+            // its high byte there; #1063)
             toZp(inst.args[0], "__zp_scratch3");
+            toZp(inst.src2, "__zp_scratch2");   // B's address, or the scalar value
+            toZp(inst.src1, "__zp_scratch");
             static const char* mn[] = {"adc", "sbc", "and", "ora", "eor"};
             auto element = [&](bool first) {
                 for (int b = 0; b < es; b++) {
