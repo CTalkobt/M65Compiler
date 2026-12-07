@@ -68,6 +68,22 @@ public:
         }
     }
 
+    // A statement a construct must have (a loop's body, a label's statement,
+    // if's then branch): an empty block when the folding removed it (if (0)
+    // without else, while (0)): while (1) if (0) ; crashed the IR builder (#1064)
+    std::unique_ptr<Statement> foldBody(std::unique_ptr<Statement> stmt) {
+        if (!stmt) return nullptr;
+        auto pos = stmt.get();
+        int line = pos->line, col = pos->column;
+        auto r = fold(std::move(stmt));
+        if (!r) {
+            r = std::make_unique<CompoundStatement>();
+            r->line = line;
+            r->column = col;
+        }
+        return r;
+    }
+
     void visit(IntegerLiteral& node) override {
         auto result = copyPos(std::make_unique<IntegerLiteral>(node.value), node);
         result->castType = node.castType;
@@ -523,7 +539,7 @@ public:
     }
 
     void visit(LabelledStatement& node) override {
-        lastStmt = copyPos(std::make_unique<LabelledStatement>(node.label, fold(std::move(node.statement))), node);
+        lastStmt = copyPos(std::make_unique<LabelledStatement>(node.label, foldBody(std::move(node.statement))), node);
     }
 
     void visit(ExpressionStatement& node) override {
@@ -567,7 +583,7 @@ public:
             }
         } else {
             auto preIfConstants = knownConstants;
-            auto thenBranch = fold(std::move(node.thenBranch));
+            auto thenBranch = foldBody(std::move(node.thenBranch));
             auto postThenConstants = knownConstants;
 
             knownConstants = preIfConstants;
@@ -597,7 +613,7 @@ public:
 
     void visit(SwitchStatement& node) override {
         auto expression = fold(std::move(node.expression));
-        auto body = fold(std::move(node.body));
+        auto body = foldBody(std::move(node.body));
         // After a switch, we don't know which case ran, so variable values are unknown.
         // Clear all tracked constants to avoid incorrect propagation after the switch.
         knownConstants.clear();

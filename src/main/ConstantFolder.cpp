@@ -45,17 +45,17 @@ void ConstantFolder::visit(WhileStatement& node) {
     if (lit && litValue(*lit) == 0) {
         lastStmt = nullptr;
     } else {
-        lastStmt = copyPos(std::make_unique<WhileStatement>(std::move(condition), fold(std::move(node.body))), node);
+        lastStmt = copyPos(std::make_unique<WhileStatement>(std::move(condition), foldBody(std::move(node.body))), node);
     }
 }
 
 void ConstantFolder::visit(DoWhileStatement& node) {
     knownConstants.clear();
-    lastStmt = copyPos(std::make_unique<DoWhileStatement>(fold(std::move(node.body)), fold(std::move(node.condition))), node);
+    lastStmt = copyPos(std::make_unique<DoWhileStatement>(foldBody(std::move(node.body)), fold(std::move(node.condition))), node);
 }
 
 void ConstantFolder::visit(RepeatStatement& node) {
-    auto body = fold(std::move(node.body));
+    auto body = foldBody(std::move(node.body));
     auto rep = std::make_unique<RepeatStatement>(node.count, std::move(body));
     rep->varName = node.varName;
     rep->varType = node.varType;
@@ -69,7 +69,7 @@ void ConstantFolder::visit(ForStatement& node) {
     knownConstants.clear(); // Clear before condition/body/increment
     auto condition = fold(std::move(node.condition));
     auto increment = fold(std::move(node.increment));
-    auto body = fold(std::move(node.body));
+    auto body = foldBody(std::move(node.body));
     
     auto* lit = dynamic_cast<IntegerLiteral*>(condition.get());
     if (lit && litValue(*lit) == 0) {

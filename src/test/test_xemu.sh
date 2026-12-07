@@ -2531,6 +2531,14 @@ for vfmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_vec_frame_xemu.c $vfname (compilation/linking failed)" "src/test-resources/test_vec_frame_xemu.c" "build/test/test_vec_frame_${vfname}_xemu.prg" "$vfflags" -- "test_vec_frame_$vfname" "build/test/test_vec_frame_${vfname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: stack frames (-fno-staticalloc) as GTE 20021120-1 and nestfunc-3 use them (#1064):
+# a trampoline in a frame, floats past frame offset 255, a loop body folded away
+for nfmode in "zp|-fno-staticalloc" "stack|-fno-staticalloc -fno-zpcall"; do
+    IFS='|' read -r nfname nfflags <<< "$nfmode"
+    echo "Testing test_frame_nofsac_xemu.c ($nfname)..."
+    xemu_case "FAIL: test_frame_nofsac_xemu.c $nfname (compilation/linking failed)" "src/test-resources/test_frame_nofsac_xemu.c" "build/test/test_frame_nofsac_${nfname}_xemu.prg" "$nfflags" -- "test_frame_nofsac_$nfname" "build/test/test_frame_nofsac_${nfname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: <bitset.h> (#408) and <list.h> (#406) against models
 for bsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r bsname bsflags <<< "$bsmode"
