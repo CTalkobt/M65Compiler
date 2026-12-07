@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // A function's variable that can be kept in its base-page block (#1052):
@@ -50,4 +51,7 @@ struct ProgramFacts {
     // gives one to a function on a cycle within a file
     std::set<std::string> frameFns;
     int inlinedCount = 0;
+    // #1086: an -Os object's calls not inlined because its code would grow:
+    // (object, callee, bytes more with it inlined)
+    std::vector<std::tuple<std::string, std::string, int>> inlineDeclined;
 };

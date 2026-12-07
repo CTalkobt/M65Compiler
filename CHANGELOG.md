@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45 LTO at `-Os`: inlining across files only where the code is no larger (#1086)
+
+- An `-Os` object's record says so (`CodegenOptions::linkInlineNoGrow`), and ln45 inlines another object's function
+  into its code only where that code is no larger: the object's code generated and assembled with and without each
+  callee. A small function called from 17 places (each inlined copy 9 bytes over its `jsr`) made a program 153 bytes
+  larger at `-Os`; it is now as large as without LTO. `--lto-report` lists the calls kept and the bytes inlining
+  would add. `-O2` and up inline as before.
+
 ### ln45 LTO: no inlining of a function that reads a file-static struct's member (#1084)
 
 - B7's check for a callee naming its file's statics compared the operand's whole name, so a static read at an offset
