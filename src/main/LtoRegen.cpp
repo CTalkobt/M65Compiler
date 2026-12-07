@@ -1,5 +1,6 @@
 // ln45's link-time code generation (#1051, #1052): see LtoRegen.hpp
 #include "LtoRegen.hpp"
+#include "AsmDiag.hpp"
 #include "BuildId.hpp"
 #include "O45Reader.hpp"
 #include "O45Types.hpp"
@@ -75,7 +76,14 @@ bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>&
         diag << "ln45: " << unit.name << ": link-time code generation: " << e.what() << std::endl;
         return false;
     }
-    if (!ca45obj::assemble(text, asmName, unit.settings, out, diag)) {
+    // ca45's messages on the code: its warnings are cc45's own, which cc45
+    // showed when it compiled the same source (#1067), so not again (and not
+    // once per round); an error names the source line, as cc45's do
+    std::ostringstream msgs;
+    if (!ca45obj::assemble(text, asmName, unit.settings, out, msgs)) {
+        std::istringstream in(asmdiag::annotate(text, msgs.str()));
+        for (std::string l; std::getline(in, l);)
+            if (!l.empty()) diag << "ln45: " << l << std::endl;
         diag << "ln45: " << unit.name << ": the code generated at link time does not assemble" << std::endl;
         return false;
     }

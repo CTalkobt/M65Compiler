@@ -177,5 +177,22 @@ else
     bad "nm45 on an -flto object: $(diff "$TMP/nm_n.txt" "$TMP/nm_l.txt" | head -3)"
 fi
 
+# --- ca45's messages on the code made at link time -----------------------------
+# (a warning on cc45's code is cc45's, shown when it compiled the file: the link
+# does not show it again, #1067)
+# (f has a base-page block to choose: the link generates its code again)
+cat > "$TMP/w.c" <<'CEOF'
+unsigned char t[8];
+void g(unsigned char *p) { p[0]++; }
+void f(void) { unsigned char i, j = 3; unsigned char *q = t; for (i = 0; i < 8; i++) { g(q + i); j += t[i]; } t[0] = j; asm("lda #300"); }
+int main(void) { f(); return 0; }
+CEOF
+$BIN/cc45 -O2 "$TMP/w.c" -o "$TMP/w.prg" > "$TMP/w.log" 2>&1
+if [ $? -eq 0 ] && [ "$(grep -c "8-bit operand overflow" "$TMP/w.log")" = 1 ] && ! grep -q "^line \|^ln45:" "$TMP/w.log"; then
+    ok "ln45: ca45's warnings on the code generated at link time are not shown again"
+else
+    bad "ln45: warnings of the code generated at link time: $(head -3 "$TMP/w.log")"
+fi
+
 echo "LTO tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

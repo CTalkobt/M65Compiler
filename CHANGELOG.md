@@ -30,6 +30,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Both paths put the C source position first (the `.loc` before the line), with the function and the assembly line:
   `f.c:5: warning: 8-bit operand overflow (value 300 truncated to 44) [cc45's assembly line 65, in _f]`.
 - ca45 printed each warning once per generation pass (twice with `-c`): now once.
+- ln45's link-time code generation printed ca45's warnings on the code it generated again, raw (`line 153:
+  warning: ...`), after cc45 had shown them for the same source: they are no longer shown; an error on that code
+  names the source line as cc45's do. Test: `test_lto.sh`.
 - Test: `test_asm_diag.sh`.
 
 ### cc45: stack-frame fixes: trampolines, floats past frame offset 255 (#1064); a loop body folded away (#1068)
