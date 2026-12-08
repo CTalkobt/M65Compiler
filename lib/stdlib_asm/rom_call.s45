@@ -11,14 +11,15 @@ cc45.icall.__rom_call = 1
 
 .global __rom_call, __rom_calli, __rc_isr_save, __rc_isr_restore
 .extern ___cbm_target, __stack_top, __saved_spl, __saved_sph, __bp_rom, __bp_prog
-; the call itself goes through ram_c000.s45's __romc_gate (crt0 links it,
-; #1090), the routine's address in its __rc_ktgt: it maps the ROM at
-; $C000-$CFFF in around it. Library code __rom_call runs (cbm_rw's
-; loops) calls a KERNAL routine the same way: its address in __rc_ktgt, then
-; jsr __rc_kgate (names only this member defines, so that naming them never
-; links ram_c000.s45)
-.extern __romc_gate, __rc_ktgt
-.global __rc_kgate
+; the call itself goes through __romc_gate (below, in the "init"
+; sub-segment: below $C000, #1090), the routine's address in __rc_ktgt: it
+; maps the ROM at $C000-$CFFF in around it (crt0 maps it out, ram_c000.s45).
+; Library code __rom_call runs (cbm_rw's loops) calls a KERNAL routine the
+; same way: its address in __rc_ktgt, then jsr __rc_kgate. (A program that
+; makes no ROM call does not link this member, nor the gate.)
+.global __rc_kgate, __romc_gate, __rc_ktgt
+
+ROMC = $20                  ; $D030 bit 5: the ROM at $C000-$CFFF
 
 .segment "code"
 ; __rom_calli — __rom_call of the routine whose address is the word after
@@ -135,6 +136,43 @@ __rc_call8:
 ; the gate, for the library code __rom_call runs (cbm_rw.s45)
 __rc_kgate:
     jmp __romc_gate
+
+; (in the "init" sub-segment, which ln45 places first, below $C000: the
+; code runs on while the ROM is mapped in)
+.segment "init"
+
+; __rom_call's call: the routine at __rc_ktgt; a ROM routine ($C000 up)
+; with the ROM mapped in, and out again after it (A, X, Y, Z and the flags
+; passed both ways). The library's own code __rom_call runs (cbm_rw.s45's
+; loops) stays as it is, the ROM out: it reads the program's bytes, and
+; calls each KERNAL routine through here
+__romc_gate:
+    php
+    pha
+    lda __rc_ktgt + 1
+    cmp #$C0
+    bcc __romc_plain
+    lda #ROMC
+    tsb $D030
+    pla
+    plp
+    jsr __romc_plain + 2    ; (the JMP below)
+    php
+    pha
+    lda #ROMC
+    trb $D030
+    pla
+    plp
+    rts
+__romc_plain:
+    pla
+    plp
+    jmp (__rc_ktgt)
+
+__rc_ktgt:
+    .word 0                 ; (__rom_call's: the routine's address)
+
+.segment "code"
 
 .segment "data"
 __re_a:   .byte 0

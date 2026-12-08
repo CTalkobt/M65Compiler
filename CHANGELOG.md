@@ -19,7 +19,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `__chrout`) is in the `init` sub-segment, below `$C000`.
 - Not available: the RESTORE key (the NMI only returns) and `BRK` into the monitor, as with `MEGA65_RAM_C000`.
   ln45 warns of an `__interrupt` handler placed at `$C000`-`$CFFF` (an interrupt during a ROM call would run the ROM).
-- Every program is 93 bytes larger (`ram_c000.s45`), one that prints 161.
+- Every program is 57 bytes larger (`ram_c000.s45`: the ROM out and back, the NMI vector), one that prints 125
+  (`__chrout`); `__rom_call`'s gate, which maps the ROM in around a ROM call, is linked with `__rom_call` only
+  (`rom_call.s45`, in the `init` sub-segment).
 - Tests: `test_ram_c000_xemu.c` without the macro, and the bell; `test_basic45_link_c000_xemu.bas`: `SYS` into C with
   data at `$C200`, a disk file written and read in BASIC, the `SYS` again, `PEEK` of the variable in `BANK 0`. The
   test scripts' "never ran" check reads `$CFF0`-`$CFFF` as well as `$BFF0`-`$BFFF` (`run_xemu_hw.sh`'s datagram

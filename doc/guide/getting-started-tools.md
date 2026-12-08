@@ -123,7 +123,7 @@ $ ca45 -c times.s45 -o times.o45
 Object file: times.o45 (129 bytes)
 $ cc45 -O2 -c main.c -o main.o45
 $ ln45 -basic -o main.prg main.o45 times.o45 -l c45.lib
-Linked 2 objects to main.prg (2428 bytes)
+Linked 2 objects to main.prg (2392 bytes)
 ```
 
 <!-- guide: xemu main.prg screen=TIMES_TEN(42) = 420 -->
@@ -244,13 +244,13 @@ by the file's extension.
 $ disk45 create game.d81 -n "MY GAME" -i 01
 Created D81 (1581) image: game.d81 (80 tracks, 819200 bytes)
 $ disk45 add game.d81 main.prg GAME
-Added "GAME" (2428 bytes, PRG)
+Added "GAME" (2392 bytes, PRG)
 $ disk45 list game.d81
 0 "MY GAME" 01
 10 "GAME" PRG
 3150 blocks free.
 $ disk45 extract game.d81 GAME copy.prg
-Extracted "GAME" (2428 bytes)
+Extracted "GAME" (2392 bytes)
 ```
 
 `disk45 info`, `rename`, `remove`, `convert` (between formats), `mount` (an image as a directory, with FUSE),
@@ -396,7 +396,7 @@ etherload -5 -r main.prg
 $ deploy45 --dry-run m65mount game.d81
 mega65_ftp -c 'put game.d81 GAME.D81' -c 'mount GAME.D81' -c exit
 $ deploy45 --dry-run u64 -i u64.local main.prg
-POST http://u64.local/v1/runners:run_prg (2428 bytes)
+POST http://u64.local/v1/runners:run_prg (2392 bytes)
 ```
 
 ## Putting it together

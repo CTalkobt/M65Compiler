@@ -221,7 +221,7 @@ int main(void)
 $ cc45 -O2 heap.c -o heap.prg
 ln45: warning: no heap: the program ends at $C900, at or above the heap's end $C000 (4096 bytes below the CPU stack top for the stack); malloc returns NULL. A smaller stack share (--stack-size, cc45 -fstack-size) or a heap elsewhere (__heap_start/__heap_end) makes room
 $ cc45 -O2 -DN=37000 heap.c -o heap.prg
-ln45: warning: only 512 bytes for the heap between the program end ($BE00) and $C000
+ln45: warning: only 768 bytes for the heap between the program end ($BD00) and $C000
 ```
 
 The first program prints `NO MEMORY`. A program that needs less stack can give the heap more: `-fstack-size=N`
