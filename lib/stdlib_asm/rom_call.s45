@@ -11,14 +11,14 @@ cc45.icall.__rom_call = 1
 
 .global __rom_call, __rom_calli, __rc_isr_save, __rc_isr_restore
 .extern ___cbm_target, __stack_top, __saved_spl, __saved_sph, __bp_rom, __bp_prog
-; the call itself goes through __romc_gate, the routine's address in
-; __rc_ktgt: here a JMP to it (weak), ram_c000.s45's (MEGA65_RAM_C000) maps
-; the ROM at $C000-$CFFF in around it. Library code __rom_call runs (cbm_rw's
+; the call itself goes through ram_c000.s45's __romc_gate (crt0 links it,
+; #1090), the routine's address in its __rc_ktgt: it maps the ROM at
+; $C000-$CFFF in around it. Library code __rom_call runs (cbm_rw's
 ; loops) calls a KERNAL routine the same way: its address in __rc_ktgt, then
 ; jsr __rc_kgate (names only this member defines, so that naming them never
 ; links ram_c000.s45)
-.weak __romc_gate
-.global __rc_kgate, __rc_ktgt
+.extern __romc_gate, __rc_ktgt
+.global __rc_kgate
 
 .segment "code"
 ; __rom_calli — __rom_call of the routine whose address is the word after
@@ -132,13 +132,9 @@ __rc_call8:
     jsr __romc_gate
     jmp __bp_prog
 
-; the default gate: a JMP to the routine
+; the gate, for the library code __rom_call runs (cbm_rw.s45)
 __rc_kgate:
-    jmp __romc_gate         ; (ram_c000.s45's when it is linked)
-__romc_gate:
-    jmp (__rc_ktgt)
-__rc_ktgt:
-    .word 0
+    jmp __romc_gate
 
 .segment "data"
 __re_a:   .byte 0

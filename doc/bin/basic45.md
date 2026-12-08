@@ -791,8 +791,8 @@ The run-time support is `lib/stdlib_asm/basic_rt.s45` (PRINT, the errors, BASIC'
   `COLLISION` trap turned off forgets a collision not yet taken.
 - A number typed at `INPUT` or read from `DATA` is converted as `strtof` converts it (`basic_fin.s45`; correctly rounded;
   its first 80 characters); the interpreter's own conversion can differ in the last bit, as for numbers in the program.
-- Arrays and strings share the program's heap, from the end of the program to `$BC00` (the CPU stack's 1 KB share is above it, up to `$BFFF`)
-  (some 15–30 KB, as large as the program is not); the interpreter keeps them in bank 1 (about 53 KB). A `DIM` that does not fit is
+- Arrays and strings share the program's heap, from the end of the program to `$CC00` (the CPU stack's 1 KB share is above it, up to `$CFFF`)
+  (some 19–34 KB, as large as the program is not); the interpreter keeps them in bank 1 (about 53 KB). A `DIM` that does not fit is
   `?OUT OF MEMORY`. With `--bank=1` (#580) the arrays and the string variables are in bank 1 as the interpreter's
   (`$2000`–`$F6FF`), with `--bank=4` or `--bank=5` in that bank (`$0100`–`$FFFE`; nothing else may use the bank:
   no `far_malloc`, no code overlays in bank 5, and no graphics `SCREEN`, whose bitplanes are in banks 4 and 5: basic45 warns), which leaves bank 1 to machine code or data of the program's

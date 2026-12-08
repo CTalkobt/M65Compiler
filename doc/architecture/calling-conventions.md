@@ -580,7 +580,7 @@ crt0 (`lib/crt0.s45`) runs these steps:
 5. Saves the caller's flags and switches to a **16-bit stack** whose top
    byte is `__stack_top`:
    `sei`, `cle`, then `tys`/`txs` with `__stack_top`, then restores the
-   caller's I flag. `__stack_top` defaults to `$BFFF` (from the library).
+   caller's I flag. `__stack_top` defaults to `$CFFF` (from the library: crt0 maps the ROM at `$C000` out, #1090).
    - `-fstack-top=ADDR` or `#pragma cc45 stack_top(ADDR)` moves the top.
    - `-fno-stack16` or `#pragma cc45 no_stack16` keeps the ROM's 8-bit
      page-1 stack: the main module then defines `__stack_top = 0`.

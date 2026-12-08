@@ -26,9 +26,9 @@ cc45.icallinfo = 1
 .extern __rom_call, ___cbm_target, ___cbm_read_stdin, __rc_kgate, __rc_ktgt
 
 ; The loops below run as __rom_call's routine; each KERNAL routine they call
-; goes through rom_call.s45's __rc_kgate (a JMP; with <mega65.h>'s
-; MEGA65_RAM_C000 it maps the ROM at $C000-$CFFF in for the routine only, so
-; the loops, their bytes and the buffer may be in the RAM there, #1020)
+; goes through rom_call.s45's __rc_kgate (ram_c000.s45's gate, which crt0
+; links: it maps the ROM at $C000-$CFFF in for the routine only, so
+; the loops, their bytes and the buffer may be in the RAM there, #1020, #1090)
 .macro kcall addr
     pha
     lda #<(addr)

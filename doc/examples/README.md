@@ -670,7 +670,7 @@ shell as an xterm of 80 x 25: vi, less, top, colours; the cursor keys,
 F1-F4, RUN/STOP and CTRL+letter go to the shell. To fit, it puts the
 client's work areas in BASIC's memory (`SSH_LOW_RAM`), the screen in bank 5
 (`vt_screen`), its own buffers at `$1AA0` and `$1D00` and code up to `$CFFF`
-(`MEGA65_RAM_C000`), so it resets the
+(as every program may), so it resets the
 MEGA65 at the end instead of returning to BASIC; host names are not looked
 up (DNS would not fit). `make test` only builds it (it needs a network and
 a server); `demo.sh` (`make demo`) checks it on a MEGA65 unattended: OpenSSH

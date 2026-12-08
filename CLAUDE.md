@@ -222,8 +222,11 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
 ### CPU Stack
 
 16-bit CPU stack by default: crt0 does `CLE` and sets SP to `__stack_top`
-(`$BFFF`; bank 0 `$C000`–`$CFFF` reads as ROM in C65 mode; `<mega65.h>`'s `MEGA65_RAM_C000` maps it out: the
-program may reach `$CFFF`, the stack top is `$CFFF`, ROM calls through `__rom_call` map it in, `ram_c000.s45`, #1020). `-fno-stack16` /
+(`$CFFF`; bank 0 `$C000`–`$CFFF` reads as ROM in C65 mode, and crt0 maps it out for every program: the program may
+reach `$CFFF`; ROM calls through `__rom_call` map it in on the page-1 stack, the bell (`CHR$(7)`) through `__chrout`,
+`__basic_call` maps it in on each return to BASIC; code that runs with it mapped in is in the `init` sub-segment, below
+`$C000`; ln45 warns of an `__interrupt` handler at `$C000`-`$CFFF`; `ram_c000.s45`, `chrout.s45`, #1020, #1090; ln45's
+RAM top is `$D000` when crt0's `___ram_c000` is linked). `-fno-stack16` /
 `#pragma cc45 no_stack16` keep the 8-bit page-1 stack (the main module then
 defines `__stack_top = 0`); `-fstack-top=ADDR` / `#pragma cc45 stack_top(ADDR)`
 move the top. Hand-written asm must read the stack through a pointer
@@ -352,7 +355,7 @@ explicit `-O<n>` in ad-hoc test commands too.
   (0 = pass; `$FFFE` after `abort()`; `$FFFF` = `__exit` never reached).
   xemu's RAM is zero at boot: `test_bss_fill_xemu.c` uses `-fbss-fill=$FF`
   to show the BSS fill runs. So a status of 0 is also a program that never ran: `test_xemu.sh`
-  and `run_gte_all.sh` also want crt0's return address from `main` at `$BFF0`-`$BFFF` (zero
+  and `run_gte_all.sh` also want crt0's return address from `main` at `$CFF0`-`$CFFF` or `$BFF0`-`$BFFF` (zero
   otherwise). A run that times out (never back at `READY.`) fails in `test_xemu.sh` even with its
   results written (unless named in `XEMU_TIMEOUT_OK`): a test program ends with the screen and
   channels as BASIC wants them (`SCREEN CLOSE`, `DCLOSE`).
@@ -438,7 +441,7 @@ totals code bytes by IR operation).
 ## Program Startup and Exit (crt0)
 
 1. Save the caller's SP and flags; enable MEGA65 I/O (`$47 $53` → `$D02F`).
-   Then `jsr __ramc_init` (weak: `<mega65.h>`'s `MEGA65_RAM_C000` links `ram_c000.s45`, RAM at `$C000`-`$CFFF`, #1020).
+   Then `jsr __ramc_init` (`ram_c000.s45`: the ROM at `$C000`-`$CFFF` mapped out, RAM there, #1020, #1090).
 2. Exit status at ROM `$FD/$FE` := `$FFFF`.
 3. Base page → `__zp_page`; 16-bit stack at `__stack_top` (unless disabled);
    BSS filled with `__bss_fill` (DMA).
@@ -448,7 +451,7 @@ totals code bytes by IR operation).
    (`RUN ["NAME"] : [REM] a, b`; keywords need `:REM`).
 5. `__exit` (from `main`'s return or `exit()`): crt0's weak `___exit_hook` (status in A:X; empty unless a
    hardware test run links `src/test/hw/xemu_hw/hw_save.s45`, #782), B = 0, status → `$FD/$FE`
-   (`$FFFE` after `abort()`), restore the caller's stack, `__ramc_exit` (weak: the ROM at `$C000` back), flags, `rts`.
+   (`$FFFE` after `abort()`), restore the caller's stack, `__ramc_exit` (the ROM at `$C000` back), flags, `rts`.
    A BASIC caller reads `PEEK(253)+256*PEEK(254)`.
 
 `__basic_call` (`stdlib_asm/basic_call.s45` with crt0's start-up; linked
@@ -461,10 +464,10 @@ crt0 fills BSS (with the private base page) with `__bss_fill` by a DMA fill
 job after the stack setup: 0, or cc45 `-fbss-fill=V` / ln45 `--bss-fill=V`
 (`$FF` finds code relying on zeroed globals). `exit()` and a return from
 `main` run the `atexit` handlers (`abort`/`_exit` do not). Heap: `__bss_end` to `__stack_size` bytes below the stack top
-(default 4096, so `$B000`, `$C000` with `MEGA65_RAM_C000`; cc45 `-fstack-size=N` / `#pragma cc45 stack_size(N)`,
+(default 4096, so `$C000`; cc45 `-fstack-size=N` / `#pragma cc45 stack_size(N)`,
 ln45 `--stack-size=N`; `__heap_start`/`__heap_end` override), initialized on
 the first `malloc`. ln45 warns when a program using `malloc` leaves no room
-for it (a program ending above `$B000` needs a smaller stack share; `$C000` with `MEGA65_RAM_C000`).
+for it (a program ending above `$C000` needs a smaller stack share).
 
 ## Standard Library (details: `doc/architecture/stdlib.md`)
 

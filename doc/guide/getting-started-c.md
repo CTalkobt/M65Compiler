@@ -109,8 +109,8 @@ $ disk45 create hello.d81 -n HELLO
 $ disk45 add hello.d81 hello.prg HELLO
 $ disk45 list hello.d81
 0 "HELLO" CC
-2 "HELLO" PRG
-3158 blocks free.
+3 "HELLO" PRG
+3157 blocks free.
 ```
 
 In xemu, with the image as drive 8: `xemu-xmega65 -8 hello.d81`, then at the `READY.` prompt

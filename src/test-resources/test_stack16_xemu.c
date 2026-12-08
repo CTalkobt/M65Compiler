@@ -1,7 +1,7 @@
-/* test_stack16_xemu.c — the 16-bit CPU stack (E clear, SP topped at $BFFF)
+/* test_stack16_xemu.c — the 16-bit CPU stack (E clear, SP topped at $CFFF)
  *
  * Results at $C0C0:
- *   [0] SPH inside main ($BF by default, $01 with -fno-stack16)
+ *   [0] SPH inside main ($CF by default, #1090; $01 with -fno-stack16)
  *   [1] the stack's width inside main ($00 16-bit, E clear, by default; $20
  *       8-bit, E set, with -fno-stack16): with SP's low byte at $00 a push
  *       takes SPH down one (16-bit) or wraps within the page (8-bit). Not

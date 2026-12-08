@@ -4,6 +4,31 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `$C000`-`$CFFF` is every program's RAM; `MEGA65_RAM_C000` removed (#1090)
+
+- crt0 maps the ROM at `$C000`-`$CFFF` out for every C program, as `<mega65.h>`'s `MEGA65_RAM_C000` (#1020) did:
+  the program, its data and BSS may reach `$CFFF`, and the default CPU stack top is `$CFFF` (the heap ends at
+  `$C000`), 4 KB more for each program. `MEGA65_RAM_C000` is gone (a program naming it no longer compiles: delete
+  the line). crt0 defines `___ram_c000` and links `ram_c000.s45`; ln45's RAM top is `$D000` for a program with crt0;
+  the library's `__stack_top` is `$CFFF`.
+- The ROM comes back wherever the KERNAL needs it: `__rom_call` (disk and file I/O, `cbm_k_*`, `__jsr` to the ROM)
+  as before; the bell (`CHR$(7)` from `putchar`, `puts`, conio), whose code is in that ROM, through `__chrout`
+  (`chrout.s45`: on the page-1 stack, since the 16-bit stack is under the ROM); `__basic_call`'s return to BASIC
+  (`basic45 --link`: `__ramc_exit` on each return, so BASIC's disk commands work between `SYS` calls); a compiled
+  BASIC program's `DLOAD` chain. Code that runs with the ROM mapped in (`__basic_call`, basic45 `--link`'s thunks,
+  `__chrout`) is in the `init` sub-segment, below `$C000`.
+- Not available: the RESTORE key (the NMI only returns) and `BRK` into the monitor, as with `MEGA65_RAM_C000`.
+  ln45 warns of an `__interrupt` handler placed at `$C000`-`$CFFF` (an interrupt during a ROM call would run the ROM).
+- Every program is 93 bytes larger (`ram_c000.s45`), one that prints 161.
+- Tests: `test_ram_c000_xemu.c` without the macro, and the bell; `test_basic45_link_c000_xemu.bas`: `SYS` into C with
+  data at `$C200`, a disk file written and read in BASIC, the `SYS` again, `PEEK` of the variable in `BANK 0`. The
+  test scripts' "never ran" check reads `$CFF0`-`$CFFF` as well as `$BFF0`-`$BFFF` (`run_xemu_hw.sh`'s datagram
+  carries both). On a MEGA65: 64 of `make test-xemu`'s tests (`run_xemu_hw.sh`: the stack, printf, floats, the
+  heap, interrupts, setjmp, conio…), and programs with data, code and the stack at `$C000`-`$CFFF` and the bell, in
+  both conventions and the 8-bit stack, and the `basic45 --link` case (`SYS`, the ROM back in BASIC, `PEEK`); its
+  disk reads were not checked there (a program started by etherload reads nothing from drive 8 with or without
+  this change), only in xemu.
+
 ### ln45 LTO at `-Os`: inlining across files only where the code is no larger (#1086)
 
 - An `-Os` object's record says so (`CodegenOptions::linkInlineNoGrow`), and ln45 inlines another object's function

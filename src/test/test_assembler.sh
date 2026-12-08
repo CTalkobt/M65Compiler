@@ -226,9 +226,10 @@ else
 fi
 
 echo "Testing ln45's end-of-RAM check (Issue #283)..."
-# a C program reaching $C000 (reads as ROM in C65 mode) fails to link with
-# either stack and with a stack top above $BFFF; --ram-top moves the limit
-printf 'static unsigned char big[41000];\nint main(void) { big[40999] = 1; return big[40999]; }\n' > build/test/big_bss.c
+# a C program reaching $D000 (the I/O; crt0 maps the ROM at $C000 out, #1090)
+# fails to link with either stack and with a stack top above $CFFF;
+# --ram-top moves the limit
+printf 'static unsigned char big[45200];\nint main(void) { big[45199] = 1; return big[45199]; }\n' > build/test/big_bss.c
 printf 'static unsigned char big[30000];\nint main(void) { big[29999] = 1; return big[29999]; }\n' > build/test/fit_bss.c
 rt_ok=1
 ./bin/cc45 -O2 build/test/big_bss.c -o build/test/big_bss.prg >/dev/null 2>&1 && rt_ok=0
@@ -241,7 +242,7 @@ done
 ./bin/cc45 -O2 build/test/fit_bss.c -o build/test/fit_bss.prg >/dev/null 2>&1 || rt_ok=0
 ./bin/cc45 -O2 -fno-stack16 build/test/fit_bss.c -o build/test/fit_bss.prg >/dev/null 2>&1 || rt_ok=0
 if [ $rt_ok -eq 1 ]; then
-    echo "SUCCESS: a C program above \$C000 fails to link"
+    echo "SUCCESS: a C program above \$D000 fails to link"
     passed=$((passed + 1))
 else
     echo "FAIL: ln45 end-of-RAM check"
@@ -249,7 +250,7 @@ else
 fi
 
 echo "Testing ln45 --stack-page..."
-# a page of its own below the program (the heap then ends at $C000) or
+# a page of its own below the program (the heap then ends at $D000) or
 # above it, or BASIC's page-1 stack (__stack_top 0); an overlap with the
 # program, page 0/1 and a page in ROM are errors; no option: as before
 printf '#include <stdlib.h>\nint main(void) { char *p = malloc(100); return p != 0; }\n' > build/test/sp_heap.c
@@ -258,14 +259,14 @@ sp_ok=1
 sp_link() { ./bin/ln45 -basic -M build/test/sp_heap.map -o build/test/sp_heap.prg build/test/sp_heap.o45 lib/build/c45.lib "$@" 2>&1; }
 sp_sym() { grep -E "^ +\\\$[0-9A-F]+ +$1 " build/test/sp_heap.map | awk '{print $1}'; }
 sp_link >/dev/null || sp_ok=0
-[ "$(sp_sym __stack_top)" = '$BFFF' ] && [ "$(sp_sym __stack_size)" = '$1000' ] || sp_ok=0
+[ "$(sp_sym __stack_top)" = '$CFFF' ] && [ "$(sp_sym __stack_size)" = '$1000' ] || sp_ok=0
 sp_link '--stack-page=$17' >/dev/null || sp_ok=0
-[ "$(sp_sym __stack_top)" = '$17FF' ] && [ "$(sp_sym __stack_size)" = '$0100' ] && [ "$(sp_sym __heap_end)" = '$C000' ] || sp_ok=0
+[ "$(sp_sym __stack_top)" = '$17FF' ] && [ "$(sp_sym __stack_size)" = '$0100' ] && [ "$(sp_sym __heap_end)" = '$D000' ] || sp_ok=0
 sp_link '--stack-page=23' >/dev/null && [ "$(sp_sym __stack_top)" = '$17FF' ] || sp_ok=0
 sp_link '--stack-page=0xBF' >/dev/null && [ "$(sp_sym __stack_top)" = '$BFFF' ] && [ "$(sp_sym __heap_end)" = '$0000' ] || sp_ok=0
 sp_link '--stack-page=basic' >/dev/null && [ "$(sp_sym __stack_top)" = '$0000' ] || sp_ok=0
 sp_link '--stack-page=$21' | grep -q "overlaps the program" || sp_ok=0
-sp_link '--stack-page=$C0' | grep -q "above the end of bank 0's RAM" || sp_ok=0
+sp_link '--stack-page=$D0' | grep -q "above the end of bank 0's RAM" || sp_ok=0
 for v in 0 1 '$100' x ''; do sp_link "--stack-page=$v" | grep -q "invalid --stack-page value" || sp_ok=0; done
 if [ $sp_ok -eq 1 ]; then
     echo "SUCCESS: --stack-page places the stack, or BASIC's, and checks the page"

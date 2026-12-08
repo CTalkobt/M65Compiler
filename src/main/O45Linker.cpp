@@ -1530,6 +1530,11 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
         symbolSource_["__stack_size"] = "<linker>";
         symbolWeak_["__stack_size"] = false;
     }
+    // crt0 maps the ROM at $C000 out (ram_c000.s45, #1020; by default,
+    // #1090): $C000-$CFFF is the program's RAM, so bank 0's RAM ends at
+    // $D000 (the library's default stack top is $CFFF; before --stack-page,
+    // whose heap ends at the top of RAM)
+    if (ramC000()) ramTop_ = std::max<uint32_t>(ramTop_, 0xD000);
     // --stack-page: it wins over an object's or the library's __stack_top.
     // A page: the stack is that page (__stack_size 256); below the program,
     // malloc's automatic heap would end below its start (__stack_top + 1 -
@@ -1551,17 +1556,6 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
                 symbolSource_["__heap_end"] = "<linker: --stack-page>";
                 symbolWeak_["__heap_end"] = false;
             }
-        }
-    }
-    // <mega65.h>'s MEGA65_RAM_C000 (ram_c000.s45, #1020): $C000-$CFFF is the
-    // program's RAM, so bank 0's RAM ends at $D000 and the default stack
-    // top ($BFFF) moves to its top
-    if (ramC000()) {
-        ramTop_ = std::max<uint32_t>(ramTop_, 0xD000);
-        auto st = globalSymbols_.find("__stack_top");
-        if (st != globalSymbols_.end() && st->second == 0xBFFF) {
-            st->second = 0xCFFF;
-            symbolSource_["__stack_top"] = "<linker: MEGA65_RAM_C000>";
         }
     }
     // The byte crt0 fills BSS with: --bss-fill (default 0), unless an object
@@ -1688,6 +1682,22 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
             }
         }
     }
+
+    // An interrupt handler in $C000-$CFFF (#1090): crt0 maps the ROM there
+    // out, but a ROM call (__rom_call: disk I/O, cbm_k_*) maps it in while
+    // the routine runs, and an interrupt then would run the ROM's bytes
+    if (warnStream_ && ramC000())
+        for (const auto& input : objects_)
+            for (const auto& exp : input.obj.exports) {
+                if (!exp.hasFuncAttr || !(exp.funcAttr.flags & FUNC_FLAG_ISR) || exp.segmentId() != SEG_TEXT) continue;
+                auto a = globalSymbols_.find(exp.name);
+                if (a == globalSymbols_.end() || a->second < 0xC000 || a->second >= 0xD000) continue;
+                if (!isrC000Warned_.insert(exp.name).second) continue;
+                *warnStream_ << "ln45: warning: interrupt handler '" << exp.name << "' is at $" << std::hex << std::uppercase
+                             << a->second << std::dec << ", in $C000-$CFFF: a ROM call (disk I/O, cbm_k_*) maps the ROM in "
+                             << "there while it runs, and an interrupt then runs the ROM's bytes; keep it below $C000 "
+                             << "(a smaller program, or code in overlays)" << std::endl;
+            }
 
     checkUnpackFormats();
     return true;
@@ -3981,7 +3991,7 @@ void O45Linker::copySectionCode() {
         std::copy(sectCode_[k].begin(), sectCode_[k].end(), mergedText_.begin() + sectCodeImage_[k]);
 }
 
-// A linked object defines ___ram_c000 (<mega65.h>'s MEGA65_RAM_C000)
+// A linked object defines ___ram_c000 (crt0: the ROM at $C000 mapped out, #1090)
 bool O45Linker::ramC000() const {
     for (const auto& input : objects_)
         for (const auto& exp : input.obj.exports)
@@ -4013,7 +4023,7 @@ bool O45Linker::placeOverlayRegion(std::string& errorMsg) {
         }
         return true;
     }
-    uint32_t top = 0xBFFF, size = stackSize_;
+    uint32_t top = 0xCFFF, size = stackSize_;   // (the library's __stack_top)
     bool topStrong = false;
     for (const auto& input : objects_)
         for (const auto& exp : input.obj.exports) {
@@ -4028,10 +4038,7 @@ bool O45Linker::placeOverlayRegion(std::string& errorMsg) {
     if (stackPage_ == STACK_PAGE_BASIC) top = 0;
     else if (stackPage_ >= 0) { top = (uint32_t)stackPage_ * 0x100 + 0xFF; size = 0x100; }
     uint32_t ramEnd = 0xC000;
-    if (ramC000()) {   // (MEGA65_RAM_C000: as resolveSymbols places the stack)
-        ramEnd = 0xD000;
-        if (top == 0xBFFF) top = 0xCFFF;
-    }
+    if (ramC000()) ramEnd = 0xD000;   // (crt0's RAM to $CFFF, #1090)
     uint32_t end = top ? (top + 1 > size ? top + 1 - size : 0) : ramEnd;
     if (stackPage_ >= 0 && top < textBase_) end = ramEnd;
     if (ovlMap_) {

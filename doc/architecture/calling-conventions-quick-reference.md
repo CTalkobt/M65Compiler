@@ -86,7 +86,7 @@ $F2-$F5 32-bit temp     $F6-$FC library temps  $FD-$FE frame pointer
 
 ## Stack
 
-The stack is 16-bit, with its top at `$BFFF`. Change it with
+The stack is 16-bit, with its top at `$CFFF`. Change it with
 `-fstack-top=ADDR` or `#pragma cc45 stack_top(ADDR)`; keep the ROM's page-1
 stack with `-fno-stack16` or `#pragma cc45 no_stack16`.
 

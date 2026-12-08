@@ -1337,6 +1337,10 @@ int main(int argc, char* argv[]) {
             } else {
                 th << ".extern _main\n.segment \"code\"\n";
             }
+            // (the entries BASIC calls, with the ROM at $C000 mapped in:
+            // in the "init" sub-segment, which ln45 places first, below
+            // $C000, #1090)
+            th << ".segment \"init\"\n";
             if (!lowered.compiledProcs.empty()) {
                 // the compiled procs (#577): their entry (the compiled
                 // program's main) and the block a CALL writes: the proc's
@@ -1356,7 +1360,7 @@ int main(int argc, char* argv[]) {
                    << ".segment \"data\"\n__bas_mixon: .byte 1\n__bas_plen: .byte 0\n"
                    << "__bas_psel: .byte 0\n__bas_pkind: .byte 0\n__bas_pres: .word 0\n__bas_parg:";
                 for (size_t k = 0; k < std::max<size_t>(lowered.compiledArgs, 1); k++) th << (k ? ", 0" : " .word 0");
-                th << "\n.segment \"code\"\n";
+                th << "\n.segment \"init\"\n";
             }
             for (const auto& n : sysTargets) {
                 std::string target = n[0] == '_' ? n : "_" + n;
