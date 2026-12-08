@@ -31,6 +31,7 @@ COL = $0C                   ; colour RAM address of the row (32 bits)
 
 .global _clrscr, _gotoxy, _wherex, _wherey, _textcolor, _textbackground
 .global _textattr, _revers, _putch, _cputch, _cputs, _cputsxy, _getch
+.extern __chrout            ; (ram_c000.s45: CHROUT, the ROM mapped in for the bell)
 .global _kbhit, _screenwidth, _screenheight, _cursoron, _cursoroff
 .global _getch_xy, _getattr_xy
 .global _gotox, _gotoy, _cputc, _cputcxy, _cgetc, _cgets, _vcprintf, _vcscanf
@@ -1148,12 +1149,12 @@ proc _videomode
     phz
     jsr __bp_rom
     lda #27
-    jsr $FFD2
+    jsr __chrout
     plz
     plx
     phz
     txa
-    jsr $FFD2
+    jsr __chrout
     jsr __bp_prog
     plz
     lda #0                  ; cleared: the cursor home

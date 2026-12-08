@@ -808,7 +808,7 @@ int main(int argc, char** argv) {
     // base page): make sure there is room
     {
         const auto& syms = linker.getSymbolMap();
-        if (linker.ramC000()) ramTop = std::max<uint32_t>(ramTop, 0xD000);   // (MEGA65_RAM_C000, #1020)
+        if (linker.ramC000()) ramTop = std::max<uint32_t>(ramTop, 0xD000);   // (crt0 maps the ROM at $C000 out, #1020, #1090)
         auto st = syms.find("__stack_top");
         auto zp = syms.find("__zp_page");
         uint32_t end = 0;
@@ -818,17 +818,20 @@ int main(int argc, char** argv) {
         auto zpi = syms.find("__zp_page_isr");
         if (zpi != syms.end() && zpi->second != 0 && zpi->second + 0x100 > end) end = zpi->second + 0x100;
         auto hex = [](uint32_t v) { std::ostringstream o; o << "$" << std::hex << std::uppercase << v; return o.str(); };
+        // (why bank 0's RAM ends there: crt0 maps the ROM at $C000 out, so
+        // the I/O at $D000 is next; without crt0 that ROM)
+        const std::string whyTop = ramTop >= 0xD000 ? "$D000-$DFFF is I/O" : "$C000-$CFFF reads as ROM in C65 mode";
         if (zp != syms.end()) {
             if (stackPage < 0 && st != syms.end() && st->second != 0 && st->second >= ramTop) {
                 std::cerr << "ln45: error: the CPU stack top " << hex(st->second) << " is above the end of bank 0's RAM "
-                          << hex(ramTop - 1) << " ($C000-$CFFF reads as ROM in C65 mode; cc45 -fstack-top=ADDR "
+                          << hex(ramTop - 1) << " (" << whyTop << "; cc45 -fstack-top=ADDR "
                           << "at most " << hex(ramTop - 1) << ", or ln45 --ram-top=ADDR for a program that maps RAM there)"
                           << std::endl;
                 return 1;
             }
             if (end > ramTop) {
                 std::cerr << "ln45: error: program ends at " << hex(end) << ", above the end of bank 0's RAM "
-                          << hex(ramTop - 1) << " ($C000-$CFFF reads as ROM in C65 mode): make it smaller, or move code "
+                          << hex(ramTop - 1) << " (" << whyTop << "): make it smaller, or move code "
                           << "into overlays (#pragma cc45 overlay) or __far functions" << std::endl;
                 return 1;
             }
@@ -843,7 +846,7 @@ int main(int argc, char** argv) {
             if (dataBaseSet) start = std::min(start, dataBase);
             if (hi >= ramTop) {
                 std::cerr << "ln45: error: the CPU stack page " << hex(lo) << "-" << hex(hi) << " (--stack-page) is above the end "
-                          << "of bank 0's RAM " << hex(ramTop - 1) << " ($C000-$CFFF reads as ROM in C65 mode)" << std::endl;
+                          << "of bank 0's RAM " << hex(ramTop - 1) << " (" << whyTop << ")" << std::endl;
                 return 1;
             }
             if (end > 0 && lo < end && hi >= start) {

@@ -60,8 +60,9 @@ if command -v $XEMU &>/dev/null; then
         got=$(od -An -tx1 -j $((0xC0C0)) -N 16 $mem | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')
         status=$(od -An -tu2 --endian=little -j $((0xFD)) -N 2 $mem | tr -d ' ')
         # (a program that never ran also leaves 0 at $FD/$FE: crt0's return
-        # address from main at $BFF0-$BFFF says it did)
-        ran=$(od -An -tx1 -j $((0xBFF0)) -N 16 $mem | tr -d ' 0\n')
+        # address from main at $CFF0-$CFFF, or $BFF0-$BFFF, says it did)
+        ran=$(od -An -tx1 -j $((0xBFF0)) -N 16 $mem; od -An -tx1 -j $((0xCFF0)) -N 16 $mem)
+        ran=$(tr -d ' 0\n' <<< "$ran")
         if [ "$got" = "$EXPECTED" ] && [ "$status" = 0 ] && [ -n "$ran" ]; then
             echo "  -O$lv: PASS ($got)"
         else

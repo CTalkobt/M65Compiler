@@ -1,36 +1,41 @@
-; ram_c000.s45 — <mega65.h>'s MEGA65_RAM_C000: $C000-$CFFF as the
-; program's RAM (#1020)
+; ram_c000.s45 — $C000-$CFFF as the program's RAM (#1020; by default, #1090)
 ;
 ; In C65 mode $C000-$CFFF reads as ROM ($D030 bit 5, ROMC: the KERNAL's
-; serial bus and DOS glue, its fast loader, the monitor's entry, the NMI's
-; end), and the RAM under it is only written to. A program that names
-; MEGA65_RAM_C000 (an .extern of ___ram_c000) links this member, and then:
+; serial bus and DOS glue, its fast loader, the bell, the monitor's entry,
+; the NMI's end), and the RAM under it is only written to. crt0 links this
+; member (its .extern of __ramc_init; crt0 defines ___ram_c000, which ln45
+; looks for), and then:
 ;   - crt0 calls __ramc_init first (before the stack and the base page can
 ;     be there): ROMC off, so $C000-$CFFF reads as RAM; the NMI vector
 ;     ($0318, the RESTORE key) to a handler that only returns (the KERNAL's
 ;     would end in that ROM);
 ;   - every ROM call through __rom_call (<cbm.h>'s file I/O, cbm_k_*,
-;     __jsr to a ROM address) goes through __romc_gate, which maps the ROM
-;     in for the routine and out again (rom_call.s45's default is a plain
-;     JMP); library code that __rom_call runs (cbm_rw.s45's loops) runs with
-;     the ROM out and calls each KERNAL routine through the gate;
-;   - crt0's __exit calls __ramc_exit on the caller's stack: the NMI vector
-;     and ROMC back, so BASIC finds its ROM;
-;   - ln45 lets the program reach $CFFF (its RAM top is $D000 when this is
+;     __jsr to a ROM address) goes through rom_call.s45's __romc_gate, which
+;     maps the ROM in for the routine and out again (linked only with
+;     __rom_call); library code that __rom_call runs (cbm_rw.s45's loops)
+;     runs with the ROM out and calls each KERNAL routine through the gate;
+;   - the library's character output (putchar, puts, conio) calls CHROUT
+;     through __chrout (chrout.s45), which sends the bell (CHR$(7)) through
+;     __rom_call: the ROM in, and the page-1 stack (the 16-bit one is up
+;     here, under the ROM);
+;   - crt0's __exit, and __basic_call's return to BASIC, call __ramc_exit on
+;     the caller's stack: the NMI vector and ROMC back, so BASIC finds its
+;     ROM;
+;   - ln45 lets the program reach $CFFF (its RAM top is $D000 when crt0 is
 ;     linked, as with --ram-top=$D000).
 ; The KERNAL's interrupt handler, its keyboard scan, cursor and clock, and
-; its screen output (putchar, conio) run from $E000-$FFFF and need nothing.
-; Not available: the bell (CHR$(7): the KERNAL's beep is in that ROM), the
-; RESTORE key, BRK into the monitor; __basic_call.
+; its screen output run from $E000-$FFFF and need nothing. Not available:
+; the RESTORE key, BRK into the monitor.
 ;
 ; All of this member's code is in the "init" text sub-segment, which ln45
 ; places with crt0's at the start of the program: below $C000, so it runs
 ; while the ROM is mapped in, and so are the bytes it keeps.
 
-.global ___ram_c000, __ramc_init, __ramc_exit, __romc_gate
-.extern __rc_ktgt           ; (rom_call.s45's: the routine's address)
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
 
-___ram_c000 = 1             ; (what MEGA65_RAM_C000 names; ln45 looks for it)
+.global __ramc_init, __ramc_exit
 
 ROMC = $20                  ; $D030 bit 5: the ROM at $C000-$CFFF
 NMIV = $0318                ; the KERNAL's NMI vector
@@ -73,34 +78,6 @@ __ramc_nmi:
     plx
     pla
     rti
-
-; __rom_call's call: the routine at __rc_ktgt; a ROM routine ($C000 up)
-; with the ROM mapped in, and out again after it (A, X, Y, Z and the flags
-; passed both ways). The library's own code __rom_call runs (cbm_rw.s45's
-; loops) stays as it is, the ROM out: it reads the program's bytes, and
-; calls each KERNAL routine through here
-__romc_gate:
-    php
-    pha
-    lda __rc_ktgt + 1
-    cmp #$C0
-    bcc __romc_plain
-    lda #ROMC
-    tsb $D030
-    pla
-    plp
-    jsr __romc_plain + 2    ; (the JMP below)
-    php
-    pha
-    lda #ROMC
-    trb $D030
-    pla
-    plp
-    rts
-__romc_plain:
-    pla
-    plp
-    jmp (__rc_ktgt)
 
 __ramc_nmiv:
     .word 0                 ; the KERNAL's NMI vector, kept

@@ -102,10 +102,12 @@ xemu_check() {
 
     # an exit status of 0 is also what a program that never ran leaves (xemu's
     # RAM is zero at boot): crt0's jsr main leaves its return address at the
-    # top of the 16-bit stack, $BFF0-$BFFF, which is all zero otherwise
+    # top of the 16-bit stack, $CFF0-$CFFF ($BFF0-$BFFF for a stack top set
+    # there), which is all zero otherwise
     if [ "$expected_upper" = "00 00" ] && { [ $addr_dec -eq 253 ]; } &&
-       [ -z "$(xxd -s $((16#BFF0)) -l 16 -p "$dump_file" | tr -d '0\n')" ]; then
-        echo "FAIL: $name (exit status 0 but the program never ran: \$BFF0-\$BFFF clear)"
+       [ -z "$(xxd -s $((16#BFF0)) -l 16 -p "$dump_file" | tr -d '0\n')" ] &&
+       [ -z "$(xxd -s $((16#CFF0)) -l 16 -p "$dump_file" | tr -d '0\n')" ]; then
+        echo "FAIL: $name (exit status 0 but the program never ran: \$CFF0-\$CFFF and \$BFF0-\$BFFF clear)"
         failed=$((failed + 1))
         return 1
     fi
@@ -564,7 +566,7 @@ xemu_case "FAIL: test_float_func_xemu.c -ffast-float (compilation/linking failed
 
 # Test: 16-bit CPU stack (default) and the 8-bit page-1 stack (-fno-stack16),
 # stack and ZP conventions: deep recursion with IRQs, alloca, setjmp, ROM calls
-for s16mode in "stack|-fno-zpcall|BF 00" "zp||BF 00" "stack8|-fno-zpcall -fno-stack16 -DDEPTH=4 -DVA_N=50|01 20" "zp8|-fno-stack16 -DDEPTH=4 -DVA_N=50|01 20"; do
+for s16mode in "stack|-fno-zpcall|CF 00" "zp||CF 00" "stack8|-fno-zpcall -fno-stack16 -DDEPTH=4 -DVA_N=50|01 20" "zp8|-fno-stack16 -DDEPTH=4 -DVA_N=50|01 20"; do
     IFS='|' read -r s16name s16flags s16sp <<< "$s16mode"
     echo "Testing test_stack16_xemu.c ($s16name)..."
     xemu_case "FAIL: test_stack16_xemu.c $s16name (compilation/linking failed)" "src/test-resources/test_stack16_xemu.c" "build/test/test_stack16_${s16name}_xemu.prg" "$s16flags" -- "test_stack16_$s16name" "build/test/test_stack16_${s16name}_xemu.prg" "C0C0" 9 "$s16sp 01 01 01 01 01 01 AA"
@@ -1684,6 +1686,18 @@ else
     echo "FAIL: test_basic45_link_xemu.bas (basic45 --link failed)"
     failed=$((failed + 1))
 fi
+# basic45 --link with the C code's data at $C000-$CFFF (#1090): the ROM there
+# mapped out on each SYS and in again on each return (BASIC's DOPEN between)
+echo "Testing test_basic45_link_c000_xemu.bas..."
+rm -f build/test/test_basic45_link_c000.d81
+if ./bin/basic45 --strict --link src/test-resources/test_basic45_link_c000_xemu.c \
+       src/test-resources/test_basic45_link_c000_xemu.bas -o build/test/test_basic45_link_c000_xemu.prg >/dev/null 2>&1 &&
+   ./bin/disk45 create build/test/test_basic45_link_c000.d81 -n "LINKC000" >/dev/null 2>&1; then
+    run_xemu_test "test_basic45_link_c000" "build/test/test_basic45_link_c000_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA" -8 "$PWD/build/test/test_basic45_link_c000.d81"
+else
+    echo "FAIL: test_basic45_link_c000_xemu.bas (basic45 --link or disk45 failed)"
+    failed=$((failed + 1))
+fi
 # #656: one bitplane screen drawn by BASIC 65 (LINE, BOX, DOT) and by C's
 # <tgi.h> bitplane driver (basic45 --link): the same plane bytes, each side
 # reading the other's pixels
@@ -1936,7 +1950,7 @@ for dsmode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
-# Test: <mega65.h>'s MEGA65_RAM_C000 (#1020): a section's data, a function
+# Test: $C000-$CFFF as every program's RAM (#1020, #1090): a section's data, a function
 # and the stack at $C000-$CFFF, a file written from there and read back
 # (the KERNAL's disk code in the ROM mapped out); both conventions, the
 # 8-bit stack
@@ -3208,7 +3222,7 @@ fi
 ovd=build/test/overlay_err
 mkdir -p $ovd
 printf '#pragma cc45 overlay(irq)\n__interrupt void handler(void) { }\nint main(void) { return 0; }\n' > $ovd/isr.c
-printf '    .overlay big\n    .code\n.global _big\nproc _big\n    .res 40000\n    rts\n    .func_flags zp_call\nendproc\n' > $ovd/big.s45
+printf '    .overlay big\n    .code\n.global _big\nproc _big\n    .res 46000\n    rts\n    .func_flags zp_call\nendproc\n' > $ovd/big.s45
 printf 'void big(void);\nint main(void) { big(); return 0; }\n' > $ovd/bigmain.c
 if $CC -c $ovd/isr.c -o $ovd/isr.o45 >/dev/null 2>&1 &&
    ! $LD -basic -o $ovd/isr.prg $ovd/isr.o45 $STDLIB > $ovd/isr.log 2>&1 && grep -q "interrupt handler" $ovd/isr.log &&
@@ -4360,7 +4374,7 @@ for ucmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_ucmp_zero_xemu.c $ucname (compilation/linking failed)" "src/test-resources/test_ucmp_zero_xemu.c" "build/test/test_ucmp_zero_${ucname}_xemu.prg" "$ucflags" -- "test_ucmp_zero_$ucname" "build/test/test_ucmp_zero_${ucname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
-# Test: the heap of a program ending above $B000 (#pragma cc45 stack_size);
+# Test: the heap of a program ending above $C000 (#pragma cc45 stack_size);
 # without the pragma ln45 warns that there is no heap
 for hlmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r hlname hlflags <<< "$hlmode"
@@ -4378,10 +4392,10 @@ else
 fi
 # a program ending inside a stack share chosen (cc45 -fstack-size, ln45
 # --stack-size) is an error (#467); one ending below it links
-printf 'char big[40000];\nint main(void){ big[0]=1; return big[0]; }\n' > build/test/test_stack_share_in.c
+printf 'char big[43500];\nint main(void){ big[0]=1; return big[0]; }\n' > build/test/test_stack_share_in.c
 printf 'char big[30000];\nint main(void){ big[0]=1; return big[0]; }\n' > build/test/test_stack_share_ok.c
 if ! $CC -fstack-size=1024 build/test/test_stack_share_in.c -o build/test/test_stack_share_in.prg > build/test/test_stack_share_in.log 2>&1 &&
-   grep -q "ln45: error: program ends at \$BF00, inside the 1024-byte stack share (\$BC00-\$BFFF)" build/test/test_stack_share_in.log &&
+   grep -q "ln45: error: program ends at \$CD00, inside the 1024-byte stack share (\$CC00-\$CFFF)" build/test/test_stack_share_in.log &&
    $CC -fstack-size=1024 build/test/test_stack_share_ok.c -o build/test/test_stack_share_ok.prg >/dev/null 2>&1; then
     echo "SUCCESS: ln45 refuses a program ending inside the stack share"
     passed=$((passed + 1))

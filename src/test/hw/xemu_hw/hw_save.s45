@@ -11,8 +11,9 @@
 ; known before the test runs but for our MAC, copied from $D6E9-$D6EE.
 ; The datagram (__hs_pl):
 ;     +0  SEQ (2)    +2  "SV"    +4  the exit status (A:X)
-;     +6  $BFF0-$BFFF (16): crt0's return address from main
-;     +22 ADDR, LEN bytes: the results (by DMA, from the RAM: the ROM over
+;     +6  $BFF0-$BFFF, $CFF0-$CFFF (32): crt0's return address from main
+;         (the top of the stack: $CFFF by default, #1090)
+;     +38 ADDR, LEN bytes: the results (by DMA, from the RAM: the ROM over
 ;         $C000-$CFFF does not matter)
 ; The frame goes as the library's driver sends one (hw_eth_send_packet):
 ; the controller running ($D6E0 = $03), the transmitter idle (bit 7), the
@@ -25,7 +26,7 @@ cc45.icallinfo = 1
 
 .global ___exit_hook
 
-PL_LEN = 22 + LEN
+PL_LEN = 38 + LEN
 FRAME_LEN0 = 42 + PL_LEN
 FRAME_LEN = FRAME_LEN0 + (FRAME_LEN0 & 1)   ; (even: the controller's length)
 
@@ -39,8 +40,10 @@ proc ___exit_hook
     pha
     phx
     phz
-    ldx #15                 ; $BFF0-$BFFF
+    ldx #15                 ; $BFF0-$BFFF, $CFF0-$CFFF
 @stack:
+    lda $CFF0,x
+    sta __hs_pl+22,x
     lda $BFF0,x
     sta __hs_pl+6,x
     dex
@@ -100,7 +103,7 @@ __hs_job_results:
     .byte 0
     .byte <LEN, >LEN
     .byte <ADDR, >ADDR, 0
-    .byte <(__hs_pl+22), >(__hs_pl+22), 0
+    .byte <(__hs_pl+38), >(__hs_pl+38), 0
     .byte 0, 0, 0
 __hs_job_tx:
     .byte $0B, $80, 0, $81, $FF, $00
@@ -114,4 +117,4 @@ __hs_frame:
 #include "hdr.inc"
 __hs_pl:
     .byte <SEQ, >SEQ, $53, $56, 0, 0
-    .res 16 + LEN + 1
+    .res 32 + LEN + 1

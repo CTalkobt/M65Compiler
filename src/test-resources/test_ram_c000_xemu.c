@@ -1,5 +1,5 @@
-/* test_ram_c000_xemu.c — <mega65.h>'s MEGA65_RAM_C000 (#1020): $C000-$CFFF
- * as the program's RAM
+/* test_ram_c000_xemu.c — $C000-$CFFF as the program's RAM (#1020; by
+ * default, #1090)
  *
  * Results at $C0C0 (01 = pass):
  *   [0] the ROM mapped out ($D030 bit 5 clear); a section's initial values
@@ -10,7 +10,9 @@
  *   [3] a file written from a buffer at $C200 and read back into $C600
  *       (the KERNAL's disk code, in that ROM, called through __rom_call),
  *       the ROM mapped out again after each call
- *   [4] the KERNAL's interrupt keeps the clock going meanwhile
+ *   [4] the KERNAL's interrupt keeps the clock going meanwhile; the bell
+ *       (putchar(7): the KERNAL's beep is in that ROM, #1090) returns, the
+ *       ROM mapped out again
  *   [5] $AA
  */
 #include <mega65.h>
@@ -18,7 +20,6 @@
 #include <string.h>
 #include <time.h>
 
-MEGA65_RAM_C000;
 #ifdef STACK8
 #pragma cc45 no_stack16
 #else
@@ -87,7 +88,8 @@ int main(void) {
 
     while (clock() - t0 < 3)
         ;
-    r[4] = 1;
+    putchar(7);
+    r[4] = rom_out();
 
     for (i = 0; i < 5; i++) OUT[i] = r[i];
     OUT[5] = 0xAA;

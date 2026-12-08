@@ -41,7 +41,9 @@ cc45.icallinfo = 1
 .weak __ovl_exit
 .weak __romram_exit
 .weak __irqhook_exit
-.weak __ramc_init, __ramc_exit  ; (<mega65.h>'s MEGA65_RAM_C000: ram_c000.s45)
+.extern __ramc_init, __ramc_exit  ; (ram_c000.s45: $C000-$CFFF the program's RAM, #1090)
+.global ___ram_c000         ; (ln45: the program's RAM reaches $CFFF)
+___ram_c000 = 1
 .weak ___exit_hook          ; (a hardware test run's: run_xemu_hw.sh's hw_save.s45, #782)
 .weak __ovl_jsave
 .weak __ovl_dma_fix
@@ -112,9 +114,8 @@ __start:
     sta $D02F
     plp
 
-    ; RAM at $C000-$CFFF when the program asks (MEGA65_RAM_C000:
-    ; ram_c000.s45; weak: nothing), before the stack or the base page can be
-    ; there
+    ; RAM at $C000-$CFFF (ram_c000.s45: the ROM there mapped out), before
+    ; the stack or the base page can be there
     jsr __ramc_init
 
     ; "Never reached __exit" until the program exits (B is still 0 here)
@@ -279,7 +280,7 @@ __saved_spl:
 __saved_sph:
     ldy #$01
     tys
-    jsr __ramc_exit         ; (the ROM at $C000 again, on the caller's stack: weak, nothing)
+    jsr __ramc_exit         ; (the ROM at $C000 again, on the caller's stack)
 __saved_p:
     lda #$00
     pha
@@ -317,8 +318,6 @@ __ovl_rom_leave:
 ; Default __romram_exit -- rom_ram.s45 (<rom_ram.h>) protects the ROM area
 ; again when the program left it writable
 __romram_exit:
-__ramc_init:                ; (ram_c000.s45: RAM at $C000-$CFFF, and the ROM back)
-__ramc_exit:
 __irqhook_exit:             ; (basic_spr.s45: the KERNAL's IRQ vector back)
 ___exit_hook:               ; (run_xemu_hw.sh's hw_save.s45: the results saved for the PC, #782)
 __ovl_exit:

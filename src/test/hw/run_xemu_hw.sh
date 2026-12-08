@@ -11,7 +11,7 @@
 # skipped (SKIP). Each is compiled and linked as test_xemu.sh does it, with one object more:
 # src/test/hw/xemu_hw/hw_save.s45 (assembled with the test's results
 # address and length, its number and hdr.py's headers), crt0's ___exit_hook,
-# which at the test's exit sends the PC the exit status, $BFF0-$BFFF and the
+# which at the test's exit sends the PC the exit status, $BFF0-$BFFF / $CFF0-$CFFF and the
 # results as one UDP datagram (port 4590), straight through the Ethernet
 # controller. Then, one test at a time:
 #   1. etherload -5 -r: the MEGA65 reset, the test run (as xemu boots it);
@@ -20,7 +20,7 @@
 #      as soon as it comes; none: "timed out" (a hang, a crash, or a test
 #      that turned the Ethernet controller off)
 #   3. the bytes checked as test_xemu.sh's xemu_check checks xemu's dump:
-#      the results, and $BFF0-$BFFF for a status of 0
+#      the results, and $BFF0-$BFFF and $CFF0-$CFFF for a status of 0
 # A case that gives xemu more arguments (a disk in drive 8, keys typed) is
 # skipped (SKIP). Each result is printed and kept in build/hw/xemu_hw/results.txt;
 # the exit status is 1 when one failed.
@@ -104,7 +104,7 @@ hw_run() {
     local d="$OUT/$name"
     mkdir -p "$d"
     seq=$(( (seq + 1) & 0xFFFF ))
-    python3 -I "$HWDIR/hdr.py" "$d/hdr.inc" "$PC_MAC" "$PC_IP" "$HW_SRC_IP" $((22 + n)) ||
+    python3 -I "$HWDIR/hdr.py" "$d/hdr.inc" "$PC_MAC" "$PC_IP" "$HW_SRC_IP" $((38 + n)) ||
         { report FAIL "$name" "hdr.py failed"; return 0; }
     $AS -c -I"$d" "-DADDR=\$$addr" "-DLEN=$n" "-DSEQ=$seq" "$HWDIR/hw_save.s45" -o "$d/hw_save.o45" > "$d/hw_save.log" 2>&1 ||
         { report FAIL "$name" "hw_save.s45 did not assemble"; return 0; }
@@ -135,7 +135,7 @@ hw_run() {
             report FAIL "$name" "timed out: no result in $HW_TIMEOUT s"; fi
         return 0
     fi
-    # (as xemu_check: the results; a status of 0 with $BFF0-$BFFF clear is a program that never ran)
+    # (as xemu_check: the results; a status of 0 with $BFF0-$BFFF and $CFF0-$CFFF clear is a program that never ran)
     local verdict
     verdict=$(python3 -I - "$d/saved.bin" "$addr" "$n" "$expected" "$name" "${XEMU_TIMEOUT_OK:-}" <<'EOF'
 import sys
@@ -144,15 +144,16 @@ addr, n, expected, name, tok = int(sys.argv[2], 16), int(sys.argv[3]), sys.argv[
 if d[0:2] != b"SV":
     print("FAIL" if name not in tok else "PASS", "timed out: never returned to READY." if name not in tok else "")
     sys.exit()
-status, stack, res = d[2:4], d[4:20], d[20:20 + n]
+status, stack, res = d[2:4], d[4:36], d[36:36 + n]
 mem = bytearray(65536)
 mem[0xFD:0xFF] = status
-mem[0xBFF0:0xC000] = stack
+mem[0xBFF0:0xC000] = stack[:16]
+mem[0xCFF0:0xD000] = stack[16:]
 if addr not in (0xFD, 0xFE):
     mem[addr:addr + n] = res
 actual = ["%02X" % b for b in mem[addr:addr + n]]
 if expected == ["00", "00"] and addr == 0xFD and not any(stack):
-    print("FAIL exit status 0 but the program never ran: $BFF0-$BFFF clear")
+    print("FAIL exit status 0 but the program never ran: $BFF0-$BFFF and $CFF0-$CFFF clear")
 elif actual == expected:
     print("PASS")
 else:

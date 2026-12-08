@@ -17,6 +17,7 @@ cc45.icallinfo = 1
 .global _puts
 .global _putstr
 .extern __bp_rom
+.extern __chrout            ; (ram_c000.s45: CHROUT, the ROM mapped in for the bell)
 .extern __bp_prog
 
 .segment "code"
@@ -44,7 +45,7 @@ proc _putstr
     phz
     phy
     jsr __bp_rom
-    jsr $FFD2
+    jsr __chrout
     jsr __bp_prog
     ply
     plz
@@ -75,7 +76,7 @@ proc _puts
     lda #$0D
     phz
     jsr __bp_rom
-    jsr $FFD2
+    jsr __chrout
     jsr __bp_prog
     plz
     lda #0

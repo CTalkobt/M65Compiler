@@ -405,6 +405,7 @@ __bas_kerr:
 .extern __saved_sph
 .extern __saved_p
 .extern __zp_page
+.extern __ramc_init, __ramc_exit
 __bas_chain:
     jsr __irqhook_exit      ; (the sprites' interrupt hook out: the next program's own)
     lda __saved_spl+1
@@ -441,6 +442,7 @@ __bas_chain:
 @sph:
     ldy #$01
     tys
+    jsr __ramc_exit         ; (the ROM at $C000 and the NMI vector back: the KERNAL's LOAD, #1090)
     cli
     lda #0
     tax
@@ -488,6 +490,7 @@ __bas_chain:
     tys
     lda #>__zp_page
     tab
+    jsr __ramc_init         ; (RAM at $C000 again)
     cli
     tza
     jmp __bas_kerr

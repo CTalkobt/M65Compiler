@@ -362,8 +362,8 @@ public:
     // below the program
     static constexpr int STACK_PAGE_NONE = -1, STACK_PAGE_BASIC = -2;
     void setStackPage(int page, uint32_t ramTop) { stackPage_ = page; ramTop_ = ramTop; }
-    // a linked object defines ___ram_c000 (<mega65.h>'s MEGA65_RAM_C000:
-    // RAM at $C000-$CFFF, #1020)
+    // a linked object defines ___ram_c000 (crt0: the ROM at $C000 mapped out,
+    // RAM at $C000-$CFFF, #1020, #1090)
     bool ramC000() const;
     int stackPage() const { return stackPage_; }
     // the stack's share chosen (--stack-size, or an object's __stack_size:
@@ -587,6 +587,7 @@ private:
     std::vector<uint8_t> linkOnce(std::string& errorMsg, bool isPrg);
     std::set<std::string> zarUnsizedWarned_;
     std::set<std::string> unusedWarned_;       // 'unused global symbol' reported once each (#732)   // <f>__zar without cc45.zarsize.<f> warned about (#716)
+    std::set<std::string> isrC000Warned_;   // (an interrupt handler in $C000-$CFFF warned about, #1090)
     bool warnOverride_ = true;
 
     // Thunk mode and generated thunks

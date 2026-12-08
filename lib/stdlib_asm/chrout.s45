@@ -1,0 +1,70 @@
+; chrout.s45 — __chrout: the KERNAL's CHROUT for the library's character
+; output (putchar, puts, conio), with B = 0 as for CHROUT (#1090)
+;
+; crt0 maps the ROM at $C000-$CFFF out (ram_c000.s45), and the KERNAL's
+; bell (CHR$(7)) is in it: for that one character the ROM is mapped in
+; around the call, which runs on the caller's page-1 stack (the 16-bit
+; stack is in $C000-$CFFF, under the ROM), as __rom_call does; $D030 is
+; put back as it was. Every other character and escape sequence runs from
+; $E000-$FFFF: a plain JMP.
+; A: the character; A, X, Y, Z and the flags as CHROUT leaves them (the
+; bell: A = 7, C clear).
+;
+; In the "init" text sub-segment, which ln45 places first, below $C000: the
+; code runs on while the ROM is mapped in.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global __chrout
+.extern __stack_top, __saved_spl, __saved_sph
+
+ROMC = $20                  ; $D030 bit 5: the ROM at $C000-$CFFF
+
+.segment "init"
+
+; (a plain label, as crt0's __bp_rom: no calling convention, called from asm)
+__chrout:
+    cmp #7
+    beq @bell
+    jmp $FFD2
+@bell:
+    php
+    sei
+    lda $D030
+    sta @d030 + 1
+    lda #>__stack_top
+    beq @rom                ; (the 8-bit stack: already in page 1)
+    tsx                     ; the program's 16-bit stack pointer
+    stx @spl + 1
+    tsy
+    sty @sph + 1
+    see                     ; the caller's page-1 stack
+    ldx __saved_spl + 1
+    txs
+    ldy __saved_sph + 1
+    tys
+@rom:
+    lda #ROMC
+    tsb $D030
+    lda #7
+    jsr $FFD2               ; NOLINT(mega65-rom-call-bp): B is 0, the caller's __bp_rom
+    sei
+@d030:
+    lda #0                  ; (patched: $D030 as it was)
+    sta $D030
+    lda #>__stack_top
+    beq @done
+    cle                     ; back to the 16-bit stack
+@sph:
+    ldy #0
+    tys
+@spl:
+    ldx #0
+    txs
+@done:
+    plp
+    lda #7
+    clc
+    rts

@@ -193,8 +193,8 @@ the same as the file including it.
 ## No heap, or little room for the stack
 
 A program lives in bank 0, from `$2001` to the end of its BSS (with its 256-byte base page last). Above it is
-the heap (`malloc`), up to the **stack share**, 4096 bytes below the stack top `$BFFF` by default: the heap ends
-at `$B000`. ln45 checks what is left when it links (cc45 runs it in a one-step build;
+the heap (`malloc`), up to the **stack share**, 4096 bytes below the stack top `$CFFF` by default: the heap ends
+at `$C000`. ln45 checks what is left when it links (cc45 runs it in a one-step build;
 [ln45.md](../bin/ln45.md#6-stack-room-check)). `heap.c`, a program with a large table that uses `malloc`:
 
 <!-- guide: file heap.c -->
@@ -203,7 +203,7 @@ at `$B000`. ln45 checks what is left when it links (cc45 runs it in a one-step b
 #include <stdlib.h>
 
 #ifndef N
-#define N 36000
+#define N 40000
 #endif
 char table[N];
 
@@ -219,9 +219,9 @@ int main(void)
 <!-- guide: run -->
 ```console
 $ cc45 -O2 heap.c -o heap.prg
-ln45: warning: no heap: the program ends at $B900, at or above the heap's end $B000 (4096 bytes below the CPU stack top for the stack); malloc returns NULL. A smaller stack share (--stack-size, cc45 -fstack-size) or a heap elsewhere (__heap_start/__heap_end) makes room
-$ cc45 -O2 -DN=33000 heap.c -o heap.prg
-ln45: warning: only 768 bytes for the heap between the program end ($AD00) and $B000
+ln45: warning: no heap: the program ends at $C900, at or above the heap's end $C000 (4096 bytes below the CPU stack top for the stack); malloc returns NULL. A smaller stack share (--stack-size, cc45 -fstack-size) or a heap elsewhere (__heap_start/__heap_end) makes room
+$ cc45 -O2 -DN=37000 heap.c -o heap.prg
+ln45: warning: only 768 bytes for the heap between the program end ($BD00) and $C000
 ```
 
 The first program prints `NO MEMORY`. A program that needs less stack can give the heap more: `-fstack-size=N`
@@ -230,7 +230,7 @@ The first program prints `NO MEMORY`. A program that needs less stack can give t
 <!-- guide: run -->
 ```console
 $ cc45 -O2 -fstack-size=1024 heap.c -o heap.prg
-ln45: warning: only 768 bytes for the heap between the program end ($B900) and $BC00
+ln45: warning: only 768 bytes for the heap between the program end ($C900) and $CC00
 ```
 
 <!-- guide: xemu heap.prg screen=GOT IT -->
@@ -239,8 +239,8 @@ With a stack share chosen, a program that reaches into it is an error:
 
 <!-- guide: fails -->
 ```console
-$ cc45 -O2 -DN=37000 -fstack-size=1024 heap.c -o heap.prg
-ln45: error: program ends at $BD00, inside the 1024-byte stack share ($BC00-$BFFF): make the program smaller, or the share smaller (--stack-size, cc45 -fstack-size)
+$ cc45 -O2 -DN=41000 -fstack-size=1024 heap.c -o heap.prg
+ln45: error: program ends at $CD00, inside the 1024-byte stack share ($CC00-$CFFF): make the program smaller, or the share smaller (--stack-size, cc45 -fstack-size)
 ```
 
 A program that does not use `malloc` has no heap to check, but the stack must still fit: ln45 warns when
@@ -251,7 +251,7 @@ reaches it.
 ```c
 #include <stdio.h>
 
-char table[40000];
+char table[43800];
 
 int main(void)
 {
@@ -264,7 +264,7 @@ int main(void)
 <!-- guide: run -->
 ```console
 $ cc45 -O2 stack.c -o stack.prg
-ln45: warning: only 256 bytes left for the CPU stack between the program end ($BF00) and $BFFF
+ln45: warning: only 256 bytes left for the CPU stack between the program end ($CF00) and $CFFF
 ```
 
 Where to find room: `ln45 -M prog.map` (in a one-step build `cc45 -Wl,-M,prog.map`) writes the map, with the
@@ -272,8 +272,9 @@ size of each segment and of each object's part in it; large tables can
 go in banks 4-5 or attic RAM (`__bank(n)`, `far_malloc`: [cc45.md](../bin/cc45.md#__bankn),
 [stdlib.md](../architecture/stdlib.md)); code in overlays or `__far` functions
 ([ln45.md](../bin/ln45.md#code-overlays)). The heap can also be put anywhere with `__heap_start` /
-`__heap_end` ([cc45.md](../bin/cc45.md#heap)). A program can never end above `$BFFF`: `$C000`-`$CFFF` reads as
-ROM in C65 mode, and ln45 stops with *"program ends at $C200, above the end of bank 0's RAM $BFFF"*.
+`__heap_end` ([cc45.md](../bin/cc45.md#heap)). A program can never end above `$CFFF`: the I/O registers are at
+`$D000` (`$C000`-`$CFFF` is ROM in C65 mode, which crt0 maps out for the program), and ln45 stops with
+*"program ends at $D200, above the end of bank 0's RAM $CFFF"*.
 
 ## A 32-bit division by 1 is one too low
 

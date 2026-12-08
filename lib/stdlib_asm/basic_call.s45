@@ -11,9 +11,11 @@ cc45.icall.__basic_call = 1
 
 .global __basic_call, ___bc_target, __bc_run
 .extern __start, __bc_mode, __bc_done, __saved_spl, __saved_sph, __saved_p
-.extern _init_features, __ovl_init
+.extern _init_features, __ovl_init, __ramc_exit
 
-.segment "code"
+; (in the "init" sub-segment, below $C000: BASIC jumps here, and __bc_run
+; returns to it, with the ROM at $C000 mapped in; #1090)
+.segment "init"
 ; __basic_call — run a C function from a BASIC SYS (basic45 --link makes
 ; a thunk per function: it sets ___bc_target and jumps here). The SYS's
 ; A, X and Y are the first three parameters ($10, $12, $14 of the program's
@@ -72,6 +74,7 @@ __bc_jsr:
     txs
     ldy __saved_sph + 1
     tys
+    jsr __ramc_exit         ; (the ROM at $C000 and the NMI vector back, as __exit does)
     lda __saved_p + 1
     pha
     lda __bc_a
