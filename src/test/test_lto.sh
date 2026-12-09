@@ -343,7 +343,9 @@ fi
 # struct passed by value whose address the callee takes, inlined: the
 # parameter kept in memory; lto_split/pta_*: *p of an extern pointer to an
 # array (cc45: the array, also without LTO); lto_split/adf_*: &f of a
-# function only declared (cc45: an extern). Both conventions
+# function only declared (cc45: an extern); lto_split/lr_*: loads of a
+# global after stores into it, the passes run again after inlining (an
+# offset global, @x+6, is x). Both conventions
 C=src/test-resources/lto_split
 spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
     command -v xemu-xmega65 >/dev/null || return 0
@@ -383,6 +385,15 @@ for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
         else bad "B7 ($sname): lto_split/sbv's results: $r"; fi
     else
         bad "B7 ($sname): lto_split/sbv: $(head -2 "$TMP/sv.log")"
+    fi
+    if $BIN/cc45 -O2 $sflags -c $C/lr_lib.c -o "$TMP/sl1.o45" && $BIN/cc45 -O2 $sflags -c $C/lr_main.c -o "$TMP/sl2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sl.rep" -o "$TMP/sl.prg" "$TMP/sl1.o45" "$TMP/sl2.o45" lib/build/$slib > "$TMP/sl.log" 2>&1 &&
+       grep -q '^inline _bump_x into _main$' "$TMP/sl.rep"; then
+        r=$(spl_run "$TMP/sl.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B7 ($sname): a global loaded again after stores into it, inlined across files${r:+ (xemu)}"
+        else bad "B7 ($sname): lto_split/lr's results: $r"; fi
+    else
+        bad "B7 ($sname): lto_split/lr: $(head -2 "$TMP/sl.log")"
     fi
     for plto in "" "-fno-lto"; do
         if $BIN/cc45 -O2 $sflags $plto -c $C/adf_lib.c -o "$TMP/sf1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/adf_main.c -o "$TMP/sf2.o45" &&
