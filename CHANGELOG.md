@@ -61,6 +61,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   without link-time code generation: with LTO's program-wide choice the blocks could reach `$F1` and overlap them. A
   range over the compiled code's own bytes (register pool, parameters, scratch, the temps from `$F2`) is a link error.
   Test `test_lto.sh`.
+### disk45 mount: files are the mounting user's, dated as the image (#1094, #1093)
+
+- The fix of v1.8.2 (from the maintenance branch `v1.8.x`): `getattr` left the owner and the times at 0, so every entry
+  was root's and dated 1 January 1970, and on macOS macFUSE refused the mounting user's writes. Every file and directory
+  is now owned by the mounting user (its uid and gid at mount time) and dated with the image file's modification time.
+
 ### disk45: FUSE 3 support builds on macOS with macFUSE (#1077, #1074)
 
 - The fix of v1.8.1 (from the maintenance branch `v1.8.x`): `disk45_fuse.cpp` includes `<fuse.h>` (pkg-config's include
