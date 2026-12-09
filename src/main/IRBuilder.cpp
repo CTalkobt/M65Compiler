@@ -8927,12 +8927,45 @@ normal_call:
     if (node.callExpr) {
         // Indirect call via function pointer. *fp designates the function fp
         // points to (its value is the same address): (*fp)(...) == fp(...)
+        // So is an element of an array of function pointers, all its
+        // subscripts given ((*t[i])(...); t[i] of a two-dimensional t is
+        // an array, which *t[i] does read through), and a struct's function
+        // pointer member ((*s.f)(...)): they were read through as if they
+        // pointed to a pointer (#1095: GCC's bcp-1 split one function per
+        // file, its tables then not folded away)
+        auto arrayDimsOf = [&](const std::string& name) -> size_t {   // (0: not an array)
+            if (auto it = localArrayDims_.find(name); it != localArrayDims_.end()) return it->second.size();
+            if (auto g = globalArrayDims_.find(name); g != globalArrayDims_.end() && !locals_.count(name))
+                return g->second.size();
+            return 0;
+        };
+        std::function<bool(Expression*)> fnPtrValue = [&](Expression* e) -> bool {
+            // (an array of function pointers is not one: (*t)(...) calls t[0])
+            if (auto* vr = dynamic_cast<VariableReference*>(e))
+                return (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 0) || allFunctions_.count(vr->name) ||
+                       functionReturnTypes_.count(vr->name);
+            // *t of a one-dimensional t: t[0]; *fp (a function, whose value
+            // is fp's): (**fp)(...) == fp(...)
+            if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
+                if (u->op != "*") return false;
+                if (auto* vr = dynamic_cast<VariableReference*>(u->operand.get()))
+                    if (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 1) return true;
+                return fnPtrValue(u->operand.get());
+            }
+            if (auto* aa = dynamic_cast<ArrayAccess*>(e)) {
+                size_t n = 1;
+                Expression* b = aa->arrayExpr.get();
+                while (auto* inner = dynamic_cast<ArrayAccess*>(b)) { b = inner->arrayExpr.get(); n++; }
+                auto* vr = dynamic_cast<VariableReference*>(b);
+                return vr && fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == n;
+            }
+            if (auto* ma = dynamic_cast<MemberAccess*>(e))
+                if (const IRMemberInfo* mi = arrayMemberOf(ma)) return mi->funcPtrSig && mi->arrayDims.empty();
+            return false;
+        };
         Expression* target = node.callExpr.get();
         while (auto* u = dynamic_cast<UnaryOperation*>(target)) {
-            if (u->op != "*") break;
-            auto* vr = dynamic_cast<VariableReference*>(u->operand.get());
-            if (!vr || !(fnPtrSigs_.count(vr->name) || allFunctions_.count(vr->name) ||
-                         functionReturnTypes_.count(vr->name))) break;
+            if (u->op != "*" || !fnPtrValue(u->operand.get())) break;
             target = u->operand.get();
         }
         target->accept(*this);

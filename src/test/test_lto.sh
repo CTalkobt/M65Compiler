@@ -339,7 +339,9 @@ fi
 # address inlined from another object (no .extern for the address);
 # lto_split/cyc_*: report (cyc_b.c) inlined into check (cyc_a.c) turns
 # check's tail call into calls of again, which calls check: check is put on
-# the cycle by the inlining and is given a frame too. Both conventions
+# the cycle by the inlining and is given a frame too; lto_split/sbv_*: a
+# struct passed by value whose address the callee takes, inlined: the
+# parameter kept in memory. Both conventions
 C=src/test-resources/lto_split
 spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
     command -v xemu-xmega65 >/dev/null || return 0
@@ -369,6 +371,16 @@ for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
         else bad "B5+B7 ($sname): lto_split/cyc's results: $r"; fi
     else
         bad "B5+B7 ($sname): lto_split/cyc: $(head -2 "$TMP/sc.log") $(grep -E '^inline|^frame' "$TMP/sc.rep" 2>/dev/null | tr '\n' ' ')"
+    fi
+    if $BIN/cc45 -O2 $sflags -c $C/sbv_lib.c -o "$TMP/sv1.o45" && $BIN/cc45 -O2 $sflags -c $C/sbv_main.c -o "$TMP/sv2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sv.rep" -o "$TMP/sv.prg" "$TMP/sv1.o45" "$TMP/sv2.o45" lib/build/$slib \
+            > "$TMP/sv.log" 2>&1 &&
+       grep -q '^inline _foo into _main$' "$TMP/sv.rep"; then
+        r=$(spl_run "$TMP/sv.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B7 ($sname): a parameter whose address is taken, inlined across files${r:+ (xemu)}"
+        else bad "B7 ($sname): lto_split/sbv's results: $r"; fi
+    else
+        bad "B7 ($sname): lto_split/sbv: $(head -2 "$TMP/sv.log")"
     fi
 done
 

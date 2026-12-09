@@ -153,6 +153,8 @@ LIB_DIR = lib45
 ifeq ($(SANITIZE),1)
   SANITIZE_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g
   EXTRA_CXXFLAGS += $(SANITIZE_FLAGS)
+  # (a test that links a program with the installed libca45.a needs them too)
+  export SANITIZE_FLAGS
   OBJ_DIR = obj-san
   LIB_DIR = lib45-san
   FLAVOR = sanitize
@@ -828,7 +830,9 @@ test-xemu: all lib
 # (obj-san/), then make test and test_lto.sh. Each report is written to a file
 # (log_path), so one from a tool whose stderr a test discards is still seen;
 # fails when there is any. Leaks are not reported (detect_leaks=0: the tools
-# exit without freeing). The plain tools again: `make` (relinks them).
+# exit without freeing). make test runs as from the command line (no -j
+# jobserver, no make -w: a test's own `make lint-lib` prints only findings).
+# The plain tools again: `make` (relinks them).
 SANITIZE_DIR = build/sanitize
 SANITIZE_ENV = ASAN_OPTIONS=detect_leaks=0:abort_on_error=0:log_path=$(CURDIR)/$(SANITIZE_DIR)/asan \
                UBSAN_OPTIONS=print_stacktrace=1:log_path=$(CURDIR)/$(SANITIZE_DIR)/ubsan
@@ -836,7 +840,7 @@ sanitize-test:
 	@$(MAKE) SANITIZE=1 all
 	@$(MAKE) SANITIZE=1 lib $(BIN_DIR)/test_o45 $(BIN_DIR)/test_ast_walker $(BIN_DIR)/test_const_eval $(BIN_DIR)/test_validation
 	@rm -rf $(SANITIZE_DIR); mkdir -p $(SANITIZE_DIR)
-	-@$(SANITIZE_ENV) $(MAKE) SANITIZE=1 test; echo $$? > $(SANITIZE_DIR)/test.status
+	-@$(SANITIZE_ENV) env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL $(MAKE) SANITIZE=1 test; echo $$? > $(SANITIZE_DIR)/test.status
 	-@$(SANITIZE_ENV) bash src/test/test_lto.sh; echo $$? > $(SANITIZE_DIR)/lto.status
 	@bash src/test/sanitize_report.sh $(SANITIZE_DIR)
 

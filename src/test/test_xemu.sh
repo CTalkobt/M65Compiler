@@ -4545,6 +4545,14 @@ for fvmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_fnptr_varargs_xemu.c $fvname (compilation/linking failed)" "src/test-resources/test_fnptr_varargs_xemu.c" "build/test/test_fnptr_varargs_${fvname}_xemu.prg" "$fvflags" -- "test_fnptr_varargs_$fvname" "build/test/test_fnptr_varargs_${fvname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: calls through a dereferenced function pointer that is an array
+# element or a struct member, (*t[i])() (#1095)
+for fdmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r fdname fdflags <<< "$fdmode"
+    echo "Testing test_fnptr_deref_xemu.c ($fdname)..."
+    xemu_case "FAIL: test_fnptr_deref_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fnptr_deref_xemu.c" "build/test/test_fnptr_deref_${fdname}_xemu.prg" "$fdflags" -- "test_fnptr_deref_$fdname" "build/test/test_fnptr_deref_${fdname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: pointer locals and parameters in ZP registers in leaf functions
 for zpmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r zpname zpflags <<< "$zpmode"

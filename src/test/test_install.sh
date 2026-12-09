@@ -108,7 +108,7 @@ int main() {
     return n == 3 && b[0] == 0xEA && b[1] == 0xB2 && b[2] == 0x6C ? 0 : 1;
 }
 EOF
-if ${CXX:-g++} -std=c++17 -I"$PREFIX/include" ca45lib.cpp "$PREFIX/lib/libca45.a" -o ca45lib >ca45lib.log 2>&1 \
+if ${CXX:-g++} ${SANITIZE_FLAGS:-} -std=c++17 -I"$PREFIX/include" ca45lib.cpp "$PREFIX/lib/libca45.a" -o ca45lib >ca45lib.log 2>&1 \
    && ./ca45lib >>ca45lib.log 2>&1; then
     pass "a program linked with the installed libca45.a"
 else
@@ -121,7 +121,7 @@ cat > ca45so.cpp <<'EOF'
 #include <ca45/ca45.hpp>
 extern "C" int ca45so_map(unsigned char* b, int n) { return ca45::assembleLine("map", b, n, 0x2000); }
 EOF
-if ${CXX:-g++} -std=c++17 -fPIC -shared -I"$PREFIX/include" ca45so.cpp "$PREFIX/lib/libca45.a" -o ca45so.so >ca45so.log 2>&1; then
+if ${CXX:-g++} ${SANITIZE_FLAGS:-} -std=c++17 -fPIC -shared -I"$PREFIX/include" ca45so.cpp "$PREFIX/lib/libca45.a" -o ca45so.so >ca45so.log 2>&1; then
     pass "a shared object linked with the installed libca45.a"
 else
     fail "libca45 in a shared object: $(grep -m2 -i 'error\|fPIC' ca45so.log)"
@@ -151,7 +151,7 @@ int main() {
     return r.ok() && n == 3 && b[0] == 0xD3 ? 0 : 1;
 }
 EOF
-if ${CXX:-g++} -std=c++17 -I"$PREFIX/include" ca45names.cpp "$PREFIX/lib/libca45.a" -o ca45names >ca45names.log 2>&1 \
+if ${CXX:-g++} ${SANITIZE_FLAGS:-} -std=c++17 -I"$PREFIX/include" ca45names.cpp "$PREFIX/lib/libca45.a" -o ca45names >ca45names.log 2>&1 \
    && ./ca45names >>ca45names.log 2>&1; then
     pass "a program with its own MachineState and Logger links libca45.a"
 else

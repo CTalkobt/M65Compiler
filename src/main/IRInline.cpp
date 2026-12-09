@@ -161,6 +161,16 @@ int inlineCalls(Function& caller, const std::map<std::string, const Function*>& 
             for (uint32_t v = 0; v < f.paramTypes.size(); v++)
                 if (f.memoryVregs.count(v) || f.vregSizes.count(v)) paramVar.insert(v);
             auto has = [](const auto& set, uint32_t v) { return set.count(v) > 0; };
+            // a variable whose address the callee takes stays in memory in
+            // the caller: a parameter is (in its own function a parameter is
+            // in memory anyway, so not in memoryVregs), and inlined it would
+            // otherwise be a local the allocator may give a register-pool
+            // slot (its address then a base-page byte, its stores dropped;
+            // #1095: GCC's pr89195 split one function per file)
+            std::set<uint32_t> addrTaken;
+            for (const auto& b : f.blocks)
+                for (const auto& in : b.insts)
+                    if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
             for (uint32_t v = 0; v < f.nextVreg; v++) {
                 uint32_t n = vmap[v];
                 if (auto t = f.vregTypes.find(v); t != f.vregTypes.end()) caller.vregTypes[n] = t->second;
@@ -168,7 +178,7 @@ int inlineCalls(Function& caller, const std::map<std::string, const Function*>& 
                 if (auto a = f.vregAlign.find(v); a != f.vregAlign.end()) caller.vregAlign[n] = a->second;
                 if (v < f.paramTypes.size() ? paramVar.count(v) > 0 : has(f.localSlotVregs, v))
                     caller.localSlotVregs.insert(n);
-                if (has(f.memoryVregs, v)) caller.memoryVregs.insert(n);
+                if (has(f.memoryVregs, v) || has(addrTaken, v)) caller.memoryVregs.insert(n);
                 if (has(f.volatileVregs, v)) caller.volatileVregs.insert(n);
                 if (has(f.sretBufVregs, v)) caller.sretBufVregs.insert(n);
                 if (has(f.plainPtrVregs, v)) caller.plainPtrVregs.insert(n);
