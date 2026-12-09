@@ -563,6 +563,7 @@ Mount an image as a Linux directory using FUSE3. Only available when disk45 was 
 - Files are listed with their type as a suffix (`NAME.prg`, `.seq`, `.usr`, `.rel`). A file created under a name with one of those suffixes gets that type; under any other name (`new.txt`, `notes`) it is a PRG named as written (`NEW.TXT`, listed as `NEW.TXT.prg`), and the name it was created under goes on naming it.
 - GEOS files appear as `<name>.cvt`, their Convert (CVT) form (as `extract` writes it). A `.cvt` copied into the mount (or a GEOS file rewritten) is buffered and becomes a GEOS file when it is closed, named after the file (case kept); data that is not a CVT is stored as a USR file. Renaming keeps a GEOS name's case; deleting frees all its sectors.
 - The image path may be relative (it is made absolute; FUSE runs from `/`); a change that cannot be saved fails with an I/O error.
+- Every file and directory is owned by the user who mounted the image and dated with the image file's modification time (the CBM formats keep no dates); macFUSE checks permissions against that owner.
 - `df` reports image blocks.
 
 ```bash

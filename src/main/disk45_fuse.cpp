@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <string>
 #include <vector>
 #include <map>
@@ -34,6 +35,10 @@ static std::unique_ptr<DiskImage> g_img;
 static std::string g_imagePath;
 static std::mutex g_mutex;
 static bool g_readonly = false;
+// The mounting user owns every entry (macFUSE checks permissions against the
+// owner getattr reports: uid 0 refused the user's writes, #1093)
+static uid_t g_uid = 0;
+static gid_t g_gid = 0;
 
 // Map POSIX filename → CBM name and type
 struct CbmEntry {
@@ -245,9 +250,29 @@ static int commitPending(const std::string& path) {
 // FUSE callbacks
 // ============================================================================
 
+// Owner and dates for an entry: the mounting user's, and the image file's
+// modification time (the CBM formats keep no dates; #1093)
+static void fillOwner(struct stat* st) {
+    st->st_uid = g_uid;
+    st->st_gid = g_gid;
+    struct stat img;
+    if (stat(g_imagePath.c_str(), &img) == 0) {
+#ifdef __APPLE__
+        st->st_mtimespec = img.st_mtimespec;
+        st->st_atimespec = img.st_mtimespec;
+        st->st_ctimespec = img.st_mtimespec;
+#else
+        st->st_mtim = img.st_mtim;
+        st->st_atim = img.st_mtim;
+        st->st_ctim = img.st_mtim;
+#endif
+    }
+}
+
 static int cbm_getattr(const char* path, struct stat* st, struct fuse_file_info*) {
     std::lock_guard<std::mutex> lock(g_mutex);
     memset(st, 0, sizeof(struct stat));
+    fillOwner(st);
 
     if (strcmp(path, "/") == 0) {
         st->st_mode = S_IFDIR | 0755;
@@ -572,6 +597,8 @@ int disk45_fuse_main(const std::string& imagePath, const std::string& mountpoint
     // FUSE runs the filesystem from / : the image path must not be relative
     g_imagePath = std::filesystem::absolute(imagePath).string();
     g_readonly = readonly;
+    g_uid = getuid();
+    g_gid = getgid();
 
     // What mounting needs of the machine, asked before anything else (#621:
     // a statically linked disk45 has libfuse in it, and runs where FUSE is

@@ -812,6 +812,15 @@ if $DISK45 2>&1 | grep -q ' mount <image>' && command -v fusermount3 >/dev/null 
     if mountpoint -q "$FM"; then
         cmp -s "$FM/GeoTest App.cvt" "$TMPDIR/vlir.cvt" && [ -f "$FM/TOOL.prg" ] &&
             pass "mount: a GEOS file reads as its CVT" || fail "mount: GEOS read"
+        # every entry is the mounting user's, dated as the image (#1093: owned
+        # by root and dated 1970, macFUSE refused the user's writes)
+        own_ok=1
+        for e in "$FM" "$FM/TOOL.prg" "$FM/GeoTest App.cvt"; do
+            [ "$(stat -c '%u %g' "$e")" = "$(id -u) $(id -g)" ] || own_ok=0
+            [ "$(stat -c '%Y' "$e")" = "$(stat -c '%Y' "$TMPDIR/fuse.d64")" ] || own_ok=0
+        done
+        [ $own_ok = 1 ] && pass "mount: entries owned by the mounting user, dated as the image (#1093)" ||
+            fail "mount: owner / dates ($(stat -c '%u %g %Y' "$FM/TOOL.prg"))"
         cp "$TMPDIR/seq.cvt" "$FM/My Data.cvt"
         mv "$FM/GeoTest App.cvt" "$FM/Renamed App.cvt"
         echo hello > "$FM/note.seq"
