@@ -141,6 +141,30 @@ OBJ_DIR = obj
 BIN_DIR = bin
 LIB_DIR = lib45
 
+# ----------------------------------------------------------------------------
+# Sanitizer build (#1098): `make SANITIZE=1` compiles the tools with
+# AddressSanitizer and UndefinedBehaviorSanitizer, their objects and archives
+# in directories of their own (obj-san/, lib45-san/), so switching back and
+# forth recompiles nothing. The tools are still bin/'s (every test runs them
+# from there): $(BIN_DIR)/.flavor names the build they are from, and a tool is
+# linked again when it changes. `make sanitize-test` builds them and runs
+# make test and test_lto.sh, the reports in build/sanitize/.
+# ----------------------------------------------------------------------------
+ifeq ($(SANITIZE),1)
+  SANITIZE_FLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g
+  EXTRA_CXXFLAGS += $(SANITIZE_FLAGS)
+  OBJ_DIR = obj-san
+  LIB_DIR = lib45-san
+  FLAVOR = sanitize
+else
+  override SANITIZE :=
+  FLAVOR = plain
+endif
+FLAVOR_STAMP = $(BIN_DIR)/.flavor
+$(FLAVOR_STAMP): FORCE
+	@mkdir -p $(BIN_DIR)
+	@[ -f $@ ] && [ "`cat $@`" = '$(FLAVOR)' ] || echo '$(FLAVOR)' > $@
+
 CC_TARGET = $(BIN_DIR)/cc45
 CA_TARGET = $(BIN_DIR)/ca45
 CP_TARGET = $(BIN_DIR)/cp45
@@ -376,6 +400,11 @@ $(OBJ_DIR)/GzipHelper.o $(OBJ_DIR)/ZipArchive.o: $(OBJ_DIR)/disk45.config
 # ============================================================================
 # BINARY BUILD RULES
 # ============================================================================
+
+# (a tool or test program linked by one flavor is linked again by the other)
+$(CC_TARGET) $(CA_TARGET) $(NM_TARGET) $(PACK_TARGET) $(FONT_TARGET) $(LN_TARGET) $(AR_TARGET) $(OD_TARGET) \
+  $(DISK_TARGET) $(ASMCVT45_TARGET) $(BASIC_TARGET) $(TUNE_TARGET) $(DBG45_TARGET) $(DEPLOY_TARGET) \
+  $(BIN_DIR)/test_validation $(BIN_DIR)/test_o45 $(BIN_DIR)/test_ast_walker $(BIN_DIR)/test_const_eval: $(FLAVOR_STAMP)
 
 all: $(CC_TARGET) $(CA_TARGET) $(CP_TARGET) $(AL_TARGET) $(AF_TARGET) $(CL_TARGET) $(NM_TARGET) $(PACK_TARGET) $(FONT_TARGET) $(LN_TARGET) \
      $(AR_TARGET) $(OD_TARGET) $(DISK_TARGET) $(ASMCVT45_TARGET) $(BASIC_TARGET) $(TUNE_TARGET) $(DBG45_TARGET) $(DEPLOY_TARGET) stdlib | $(LIB_DIR)/lib45-audio.a $(LIB_DIR)/lib45-phases.a
@@ -776,7 +805,7 @@ lib: all
 	@$(LIB_MAKE)
 
 clean: lib45-clean
-	rm -rf $(OBJ_DIR) $(BIN_DIR) build
+	rm -rf obj obj-san lib45-san $(BIN_DIR) build
 	@$(MAKE) -C bug clean
 	@$(MAKE) -C lib clean
 
@@ -794,6 +823,22 @@ test: all lib $(BIN_DIR)/test_o45 $(BIN_DIR)/test_ast_walker $(BIN_DIR)/test_con
 # the runtime tests in xemu (parallel runs: XEMU_JOBS)
 test-xemu: all lib
 	@bash src/test/test_xemu.sh
+
+# The tools under AddressSanitizer and UBSan (#1098): built with SANITIZE=1
+# (obj-san/), then make test and test_lto.sh. Each report is written to a file
+# (log_path), so one from a tool whose stderr a test discards is still seen;
+# fails when there is any. Leaks are not reported (detect_leaks=0: the tools
+# exit without freeing). The plain tools again: `make` (relinks them).
+SANITIZE_DIR = build/sanitize
+SANITIZE_ENV = ASAN_OPTIONS=detect_leaks=0:abort_on_error=0:log_path=$(CURDIR)/$(SANITIZE_DIR)/asan \
+               UBSAN_OPTIONS=print_stacktrace=1:log_path=$(CURDIR)/$(SANITIZE_DIR)/ubsan
+sanitize-test:
+	@$(MAKE) SANITIZE=1 all
+	@$(MAKE) SANITIZE=1 lib $(BIN_DIR)/test_o45 $(BIN_DIR)/test_ast_walker $(BIN_DIR)/test_const_eval $(BIN_DIR)/test_validation
+	@rm -rf $(SANITIZE_DIR); mkdir -p $(SANITIZE_DIR)
+	-@$(SANITIZE_ENV) $(MAKE) SANITIZE=1 test; echo $$? > $(SANITIZE_DIR)/test.status
+	-@$(SANITIZE_ENV) bash src/test/test_lto.sh; echo $$? > $(SANITIZE_DIR)/lto.status
+	@bash src/test/sanitize_report.sh $(SANITIZE_DIR)
 
 # What the build needs and what this machine has, with the command that
 # installs what is missing on this distribution (#619); fails only when a
@@ -929,7 +974,7 @@ TEST_O45_OBJECTS = $(OBJ_DIR)/test_o45.o $(OBJ_DIR)/O45Writer.o $(OBJ_DIR)/O45De
 
 $(TEST_O45_TARGET): $(TEST_O45_OBJECTS)
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $(CXXFLAGS) -o $@ $(TEST_O45_OBJECTS)
 
 $(OBJ_DIR)/test_o45.o: src/test/test_o45.cpp
 	@mkdir -p $(OBJ_DIR)
