@@ -8956,17 +8956,25 @@ normal_call:
                 return g->second.size();
             return 0;
         };
+        // (a pointer to a function pointer, fp *pp, is not one: (*pp)(...)
+        // reads the function pointer pp points to)
+        auto ptrLevelOf = [&](const std::string& name) -> int {   // (-1: not known)
+            if (auto it = localPtrLevel_.find(name); it != localPtrLevel_.end()) return it->second;
+            if (locals_.count(name)) return -1;
+            if (auto g = globalPtrLevel_.find(name); g != globalPtrLevel_.end()) return g->second;
+            return -1;
+        };
         std::function<bool(Expression*)> fnPtrValue = [&](Expression* e) -> bool {
             // (an array of function pointers is not one: (*t)(...) calls t[0])
             if (auto* vr = dynamic_cast<VariableReference*>(e))
-                return (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 0) || allFunctions_.count(vr->name) ||
-                       functionReturnTypes_.count(vr->name);
+                return (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 0 && ptrLevelOf(vr->name) <= 1) ||
+                       allFunctions_.count(vr->name) || functionReturnTypes_.count(vr->name);
             // *t of a one-dimensional t: t[0]; *fp (a function, whose value
             // is fp's): (**fp)(...) == fp(...)
             if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
                 if (u->op != "*") return false;
                 if (auto* vr = dynamic_cast<VariableReference*>(u->operand.get()))
-                    if (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 1) return true;
+                    if (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 1 && ptrLevelOf(vr->name) <= 1) return true;
                 return fnPtrValue(u->operand.get());
             }
             if (auto* aa = dynamic_cast<ArrayAccess*>(e)) {
@@ -8974,10 +8982,11 @@ normal_call:
                 Expression* b = aa->arrayExpr.get();
                 while (auto* inner = dynamic_cast<ArrayAccess*>(b)) { b = inner->arrayExpr.get(); n++; }
                 auto* vr = dynamic_cast<VariableReference*>(b);
-                return vr && fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == n;
+                return vr && fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == n && ptrLevelOf(vr->name) <= 1;
             }
             if (auto* ma = dynamic_cast<MemberAccess*>(e))
-                if (const IRMemberInfo* mi = arrayMemberOf(ma)) return mi->funcPtrSig && mi->arrayDims.empty();
+                if (const IRMemberInfo* mi = arrayMemberOf(ma))
+                    return mi->funcPtrSig && mi->arrayDims.empty() && mi->pointerLevel <= 1;
             return false;
         };
         Expression* target = node.callExpr.get();
