@@ -334,6 +334,43 @@ if $BIN/cc45 -O2 -DISR_MIX -c $C/a.c -o "$TMP/iam.o45" && $BIN/cc45 -O2 -c $C/b.
 else
     bad "B5 + interrupt: errors: $(head -2 "$TMP/isrm.log") / $(head -2 "$TMP/isrn.log")"
 fi
+# --- found by splitting the test programs one function per file (#1095) -----------
+# lto_split/addr_*: a compound assignment through a pointer at a constant
+# address inlined from another object (no .extern for the address);
+# lto_split/cyc_*: report (cyc_b.c) inlined into check (cyc_a.c) turns
+# check's tail call into calls of again, which calls check: check is put on
+# the cycle by the inlining and is given a frame too. Both conventions
+C=src/test-resources/lto_split
+spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
+    command -v xemu-xmega65 >/dev/null || return 0
+    rm -f "$TMP/spl.mem"
+    timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/spl.mem" -prg "$1" \
+        </dev/null >/dev/null 2>&1
+    od -An -tx1 -j $((0xC0C0)) -N 2 "$TMP/spl.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //'
+}
+for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
+    IFS='|' read -r sname sflags slib <<< "$sp"
+    if $BIN/cc45 -O2 $sflags -c $C/addr_lib.c -o "$TMP/sa1.o45" && $BIN/cc45 -O2 $sflags -c $C/addr_main.c -o "$TMP/sa2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sa.rep" -o "$TMP/sa.prg" "$TMP/sa1.o45" "$TMP/sa2.o45" lib/build/$slib \
+            > "$TMP/sa.log" 2>&1 &&
+       grep -q '^inline _compound into _main$' "$TMP/sa.rep"; then
+        r=$(spl_run "$TMP/sa.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B7 ($sname): stores at a constant address inlined across files${r:+ (xemu)}"
+        else bad "B7 ($sname): lto_split/addr's results: $r"; fi
+    else
+        bad "B7 ($sname): lto_split/addr: $(head -2 "$TMP/sa.log")"
+    fi
+    if $BIN/cc45 -O2 $sflags -c $C/cyc_a.c -o "$TMP/sc1.o45" && $BIN/cc45 -O2 $sflags -c $C/cyc_b.c -o "$TMP/sc2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sc.rep" -o "$TMP/sc.prg" "$TMP/sc1.o45" "$TMP/sc2.o45" lib/build/$slib \
+            > "$TMP/sc.log" 2>&1 &&
+       grep -q '^inline _report into _check$' "$TMP/sc.rep" && grep -q '^frame _check$' "$TMP/sc.rep"; then
+        r=$(spl_run "$TMP/sc.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B5+B7 ($sname): a function the inlining puts on a cycle given a frame${r:+ (xemu)}"
+        else bad "B5+B7 ($sname): lto_split/cyc's results: $r"; fi
+    else
+        bad "B5+B7 ($sname): lto_split/cyc: $(head -2 "$TMP/sc.log") $(grep -E '^inline|^frame' "$TMP/sc.rep" 2>/dev/null | tr '\n' ' ')"
+    fi
+done
 
 # --- base-page bytes an asm object keeps (.bpreserve, #1075) ---------------------
 # test_wide_shiftdiv_xemu's base-page blocks reach $F1. An asm object with

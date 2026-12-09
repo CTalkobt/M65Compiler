@@ -664,14 +664,33 @@ int main(int argc, char** argv) {
             std::set<std::string> irFns;
             for (const auto& u : ltoUnits)
                 for (const auto& fn : u.unit.record.module.functions) irFns.insert(fn.name);
-            O45Linker probe = asMade;
-            std::ostringstream quiet;
-            std::string probeErr;
-            probe.setWarningStream(&quiet);
-            probe.setZpPlanOut("");
-            probe.link(probeErr, false);
-            for (const auto& f : probe.recursiveSacFunctions())
-                if (irFns.count(f)) facts.frameFns.insert(f);
+            // (the functions with IR a link of that code finds on a cycle,
+            // not yet given a frame)
+            auto onCycle = [&](const O45Linker& made) {
+                O45Linker probe = made;
+                std::ostringstream quiet;
+                std::string probeErr;
+                probe.setWarningStream(&quiet);
+                probe.setZpPlanOut("");
+                probe.link(probeErr, false);
+                std::set<std::string> fns;
+                for (const auto& f : probe.recursiveSacFunctions())
+                    if (irFns.count(f) && !facts.frameFns.count(f)) fns.insert(f);
+                return fns;
+            };
+            for (const auto& f : onCycle(asMade)) facts.frameFns.insert(f);
+            // a call inlined from another object can put its caller on a
+            // cycle: a tail call to the callee was no recursion, a call the
+            // callee makes is (#1095: pr103052 split one function per file).
+            // The code with the inlining is linked, and the functions it
+            // finds on a cycle get a frame too, until there are no more
+            for (int round = 0; facts.inlinedCount > 0 && round < 8; round++) {
+                O45Linker withInlining;
+                if (!build(&facts, withInlining)) return 1;
+                std::set<std::string> more = onCycle(withInlining);
+                if (more.empty()) break;
+                facts.frameFns.insert(more.begin(), more.end());
+            }
             if (!facts.frameFns.empty()) {
                 LOG_INFO("ln45", "link-time code generation: " << facts.frameFns.size()
                                      << " function(s) on a call cycle across objects given a stack frame");

@@ -259,9 +259,52 @@ xemu_case() {
     return 0
 }
 
+# SPLIT=1 (#1095): each C file of a test built by compile_link_test is
+# split one function per file (src/test/split_tu.py) and the parts linked,
+# so the link-time passes that act across files run on the suite (with LTO;
+# LTO=0 SPLIT=1 the same parts without it); the results must be the one-file
+# build's. A file the splitter leaves alone, or whose parts do not build, is
+# built as one file: build/test/split.log says which and why (summed up at
+# the end).
+SPLIT_LOG=build/test/split.log
+[ "${SPLIT:-0}" = 1 ] && : > "$SPLIT_LOG"
+split_link_test() {   # compile_link_test's arguments; 0: the program built from the parts
+    local src="$1" prg_out="$2" flags="${3:-}" extra="${4:-}"
+    local name; name=$(basename "${prg_out%.prg}")
+    local dir="${prg_out%.prg}_split" objs="" s p parts n=0 err
+    rm -rf "$dir"; mkdir -p "$dir"
+    for s in "$src" $extra; do
+        if [[ "$s" != *.c ]]; then
+            local b; b=$(basename "${s%.s45}")
+            $AS -c "$s" -o "$dir/$b.o45" >/dev/null 2>&1 || { echo "WHOLE $name: $s does not assemble" >> "$SPLIT_LOG"; return 1; }
+            objs="$objs $dir/$b.o45"; continue
+        fi
+        if ! parts=$(python3 src/test/split_tu.py --cc "$CC $flags" "$s" "$dir/$(basename "${s%.c}")" 2>"$dir/split.err"); then
+            echo "WHOLE $name: $(basename "$s"): $(head -1 "$dir/split.err" | sed 's/^SKIP: //')" >> "$SPLIT_LOG"
+            return 1
+        fi
+        for p in $parts; do
+            if ! err=$($CC -c $flags "$p" -o "${p%.c}.o45" 2>&1); then
+                echo "WHOLE $name: part $(basename "$p") does not compile: $(echo "$err" | grep -m1 -i error | cut -c1-160)" >> "$SPLIT_LOG"
+                return 1
+            fi
+            objs="$objs ${p%.c}.o45"; n=$((n + 1))
+        done
+    done
+    local lib=$STDLIB
+    [[ "$flags" == *"-fno-zpcall"* ]] && lib=$STDLIB_STACK
+    if ! err=$($LD -basic -o "$prg_out" $CRT0 $objs $lib 2>&1); then
+        echo "WHOLE $name: the parts do not link: $(echo "$err" | grep -m1 -i error | cut -c1-160)" >> "$SPLIT_LOG"
+        return 1
+    fi
+    echo "SPLIT $name: $n parts" >> "$SPLIT_LOG"
+    return 0
+}
+
 # Helper: compile and link test
 compile_link_test() {
     [ -n "${XEMU_CASE_LIST:-}" ] && case_list C "$@"
+    [ "${SPLIT:-0}" = 1 ] && split_link_test "$@" && return 0
     local src="$1"
     local prg_out="$2"
     local flags="${3:-}"
@@ -5734,6 +5777,14 @@ for dbname in zp stack; do
         *) echo "FAIL: dbg45 ($dbname)"; failed=$((failed + 1)) ;;
     esac
 done
+
+if [ "${SPLIT:-0}" = 1 ]; then
+    echo ""
+    echo "SPLIT=1: $(grep -c '^SPLIT' "$SPLIT_LOG") programs built from one file per function," \
+         "$(grep -c '^WHOLE' "$SPLIT_LOG") as one file ($SPLIT_LOG):"
+    grep '^WHOLE' "$SPLIT_LOG" | sed 's/^WHOLE [^:]*: [^:]*: //; s/^WHOLE [^:]*: //' | sed 's/[0-9][0-9]*/N/g' | cut -c1-70 |
+        sort | uniq -c | sort -rn | head -12
+fi
 
 echo ""
 echo "======================================================"

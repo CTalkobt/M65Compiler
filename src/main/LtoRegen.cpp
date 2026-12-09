@@ -8,6 +8,7 @@
 #include "IROptimizer.hpp"
 #include "cc45cg.hpp"
 #include <chrono>
+#include <cctype>
 #include <map>
 #include <sstream>
 
@@ -122,6 +123,9 @@ static int inlineInto(ir::Module& mod, const Unit& unit, const std::vector<Unit*
             }
         for (const auto& n : names) {
             if (defined.count(n)) continue;
+            // (a constant address, `store i8 %4, @$A0D2`, is no symbol: no
+            // .extern for it, which would not assemble; found by #1095)
+            if (n.empty() || !(std::isalpha((unsigned char)n[0]) || n[0] == '_' || n[0] == '.')) continue;
             if (ext.insert(n).second) mod.externs.push_back(n);
             if (auto z = from.zpExterns.find(n); z != from.zpExterns.end()) mod.zpExterns[n] = z->second;
             if (auto z = from.externSizes.find(n); z != from.externSizes.end()) mod.externSizes[n] = z->second;
