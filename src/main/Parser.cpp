@@ -429,10 +429,25 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                 else if (t == TokenType::VOLATILE) vo = true;
                 else break;
             }
-            if (q > pos && q + 2 < tokens.size() &&
+            // (attributes between the keyword and the name: extern struct
+            // __attribute__((packed)) S { ... } s; #1095)
+            size_t r = q + 1;
+            while (r < tokens.size() && (tokens[r].type == TokenType::ATTRIBUTE || tokens[r].type == TokenType::UNPACKED)) {
+                bool attr = tokens[r].type == TokenType::ATTRIBUTE;
+                r++;
+                if (attr && r < tokens.size() && tokens[r].type == TokenType::OPEN_PAREN) {
+                    r++; int p = 1;
+                    while (r < tokens.size() && p > 0) {
+                        if (tokens[r].type == TokenType::OPEN_PAREN) p++;
+                        else if (tokens[r].type == TokenType::CLOSE_PAREN) p--;
+                        r++;
+                    }
+                }
+            }
+            if (q > pos && r + 1 < tokens.size() &&
                 (tokens[q].type == TokenType::STRUCT || tokens[q].type == TokenType::UNION ||
                  tokens[q].type == TokenType::ENUM) &&
-                tokens[q + 1].type == TokenType::IDENTIFIER && tokens[q + 2].type == TokenType::OPEN_BRACE) {
+                tokens[r].type == TokenType::IDENTIFIER && tokens[r + 1].type == TokenType::OPEN_BRACE) {
                 pos = q;
                 defStatic = st; defExtern = ex; defConst = co; defVolatile = vo;
             }
@@ -737,6 +752,18 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                 }
             } else if (tokens[look].type == TokenType::STRUCT || tokens[look].type == TokenType::UNION || tokens[look].type == TokenType::ENUM) {
                 look++; // skip struct/union/enum
+                // extern struct __attribute__((packed)) S { ... } s; (#1095)
+                while (look < tokens.size() && tokens[look].type == TokenType::ATTRIBUTE) {
+                    look++;
+                    if (look < tokens.size() && tokens[look].type == TokenType::OPEN_PAREN) {
+                        look++; int p = 1;
+                        while (look < tokens.size() && p > 0) {
+                            if (tokens[look].type == TokenType::OPEN_PAREN) p++;
+                            else if (tokens[look].type == TokenType::CLOSE_PAREN) p--;
+                            look++;
+                        }
+                    }
+                }
                 if (look < tokens.size() && tokens[look].type == TokenType::IDENTIFIER) {
                     look++; // skip struct/union name
                 } else if (look < tokens.size() && tokens[look].type == TokenType::OPEN_BRACE) {

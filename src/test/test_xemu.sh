@@ -4553,6 +4553,13 @@ for fdmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_fnptr_deref_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fnptr_deref_xemu.c" "build/test/test_fnptr_deref_${fdname}_xemu.prg" "$fdflags" -- "test_fnptr_deref_$fdname" "build/test/test_fnptr_deref_${fdname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: extern / static / const struct __attribute__((packed)) S { ... } v; (#1095)
+for samode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r saname saflags <<< "$samode"
+    echo "Testing test_struct_attr_storage_xemu.c ($saname)..."
+    xemu_case "FAIL: test_struct_attr_storage_xemu.c $saname (compilation/linking failed)" "src/test-resources/test_struct_attr_storage_xemu.c" "build/test/test_struct_attr_storage_${saname}_xemu.prg" "$saflags" -- "test_struct_attr_storage_$saname" "build/test/test_struct_attr_storage_${saname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: pointer locals and parameters in ZP registers in leaf functions
 for zpmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r zpname zpflags <<< "$zpmode"

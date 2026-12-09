@@ -112,10 +112,12 @@ def knr_header(s):
     for k in range(1, len(s)):
         if s[k].text == "(" and s[k - 1].kind == "ident" and s[k - 1].text not in SPEC_WORDS:
             j, names = k + 1, 0
-            while j < len(s) and (s[j].kind == "ident" or s[j].text == ","):
+            while j < len(s) and ((s[j].kind == "ident" and s[j].text not in SPEC_WORDS) or s[j].text == ","):
                 names += s[j].kind == "ident"
                 j += 1
-            return names > 0 and j + 1 < len(s) and s[j].text == ")" and s[j + 1].text not in (";", ",", "=", "(", "[")
+            # (f(void) __attribute__((...)); is a declaration)
+            return names > 0 and j + 1 < len(s) and s[j].text == ")" and \
+                s[j + 1].text not in (";", ",", "=", "(", "[", "__attribute__", "__attribute", "__asm__", "asm", "__asm")
         if s[k].text in ("(", "=", "{"):
             return False
     return False
