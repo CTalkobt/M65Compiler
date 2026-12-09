@@ -419,6 +419,13 @@ makes every LTO link regenerate the library functions it uses. Measure first.
   (`-fno-lto`) is the second way; both must pass, and CI reports the base page's effect: wrapper bytes, and TEXT size
   against the build without LTO.
 - **GTE both ways**, in both conventions.
+- **Split one function per file (#1095).** `SPLIT=1` builds each test of `test_xemu.sh` and `run_gte_all.sh` from
+  one file per function (`src/test/split_tu.py`), with LTO and with `LTO=0`, so inlining across files, cycles across
+  files and calls between conventions run on the whole suite; the results must be the one-file build's. The bugs it
+  found are `test_lto.sh`'s `lto_split/` cases.
+- **Size (#1096).** `src/test/bench_lto.sh`: every example, xemu test program and astrocrash with and without LTO at
+  `-Os` (no program larger) and `-O2` (growth over a threshold reported).
+- **Sanitizers (#1098)** and **Csmith (#1097)**: `make sanitize-test`, `src/test/fuzz/run_csmith.sh`.
 - **`-O0`.** A check that an `-O0` object has no IR record and links its own machine code, beside `-O2` objects that
   are regenerated.
 - **astrocrash.** Its three targets with LTO and no plan: no wrappers, and TEXT no larger than the two-pass plan's
