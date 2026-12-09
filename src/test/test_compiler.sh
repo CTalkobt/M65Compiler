@@ -1898,6 +1898,20 @@ else
     failed=$((failed + 1))
 fi
 
+# A long sum (a + b + c ... is left-nested) compiles in linear time: the
+# type of each operand asked for once, not twice (2^n steps: 18 terms took
+# 15 s, test_sub_ok.c's 18 above 35 s; #1095, found under the sanitizers)
+sum_e="ip[i]"
+for k in $(seq 2 40); do sum_e="$sum_e + ip[i]"; done
+printf 'int t(int *ip) { int i = 1;\n  return %s; }\n' "$sum_e" > build/test/test_long_sum.c
+if timeout 10 ./bin/cc45 -O2 -c build/test/test_long_sum.c -o build/test/test_long_sum.o45 2>/dev/null; then
+    echo "SUCCESS: a 40-term sum compiles in under 10 s"
+    passed=$((passed + 1))
+else
+    echo "FAIL: a 40-term sum did not compile in 10 s (an operand's type computed more than once?)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

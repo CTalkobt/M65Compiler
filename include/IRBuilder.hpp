@@ -691,6 +691,7 @@ private:
     // GCC vectors (struct __vec_<T>_<s|u>_<n> { T e[n]; })
     std::string vecOfType(const std::string& typeName, int ptrLevel);
     std::string vecOf(Expression* e);
+    std::string vecOf(Expression* e, const IRTypeInfo& ti);
     void vecElem(const std::string& vn, std::string& type, bool& isSigned, int& count);
     std::string vecMaskType(const std::string& vn);
     std::string vecTemp(const ir::Operand& v, ir::Type t, const std::string& typeName, int ptrLevel, bool sg);

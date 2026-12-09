@@ -1218,9 +1218,13 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             return getExprTypeInfo(bin->right.get());
         }
         // A vector operation: the vector type (a comparison: the mask vector)
+        // For arithmetic/bitwise ops, result type comes from operands (each
+        // operand's type asked for once: a + b + c ... is left-nested)
+        auto lhs = getExprTypeInfo(bin->left.get());
+        auto rhs = getExprTypeInfo(bin->right.get());
         if (bin->op != "&&" && bin->op != "||") {
-            std::string v = vecOf(bin->left.get());
-            if (v.empty()) v = vecOf(bin->right.get());
+            std::string v = bin->left ? vecOf(bin->left.get(), lhs) : "";
+            if (v.empty() && bin->right) v = vecOf(bin->right.get(), rhs);
             if (!v.empty()) {
                 const std::string& o = bin->op;
                 if (o == "==" || o == "!=" || o == "<" || o == ">" || o == "<=" || o == ">=") v = vecMaskType(v);
@@ -1228,9 +1232,6 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
                 return {mapType(tn, 0), tn, false, ir::Type::VOID, getTypeSize(tn, 0)};
             }
         }
-        // For arithmetic/bitwise ops, result type comes from operands
-        auto lhs = getExprTypeInfo(bin->left.get());
-        auto rhs = getExprTypeInfo(bin->right.get());
         // far and near pointers (#68): p ± n the pointer, p - q a long (two
         // near ones: an int)
         bool lnear = lhs.type == ir::Type::I8 && isNearPointerType(lhs.typeName);
@@ -6681,7 +6682,12 @@ std::string IRBuilder::vecOfType(const std::string& typeName, int ptrLevel) {
 // The vector struct an expression's value has, or ""
 std::string IRBuilder::vecOf(Expression* e) {
     if (!e) return "";
-    IRTypeInfo ti = getExprTypeInfo(e);
+    return vecOf(e, getExprTypeInfo(e));
+}
+
+// (ti: e's type, already known: getExprTypeInfo of a + b + c ... asks for
+// each operand's once, not twice, which took 2^n steps for n terms)
+std::string IRBuilder::vecOf(Expression* e, const IRTypeInfo& ti) {
     // a pointer to vectors or an array of them (PTR) is not one; a vector
     // value is I16/I32 or a by-copy parameter
     if (ti.type == ir::Type::PTR && !isAggCopyParam(e)) return "";
