@@ -81,6 +81,45 @@ class Item:
         self.toks, self.kind, self.origin = toks, kind, origin   # kind: line func decl asm
         self.name = None
 
+def tag_head(s):
+    """s ends with a struct / union / enum head: struct [attributes] [tag]
+    [attributes] (struct __attribute__((packed)) S {)"""
+    k = len(s) - 1
+    while k >= 0:
+        if s[k].text == ")":                 # __attribute__((...)), __aligned(4)...
+            d = 0
+            while k >= 0:
+                d += s[k].text == ")"
+                d -= s[k].text == "("
+                k -= 1
+                if d == 0:
+                    break
+            # (only an attribute's: f(void) of struct S f(void) { is a function's)
+            if k < 0 or s[k].kind != "ident" or not (s[k].text.startswith("__") or s[k].text == "_Alignas"):
+                return False
+            k -= 1
+        elif s[k].text in ("struct", "union", "enum"):
+            return True
+        elif s[k].kind == "ident":
+            k -= 1
+        else:
+            return False
+    return False
+
+def knr_header(s):
+    """s (to a ';') is an old-style definition's header so far: a declarator
+    name(identifiers) followed by parameter declarations (f (a, b) int a;)"""
+    for k in range(1, len(s)):
+        if s[k].text == "(" and s[k - 1].kind == "ident" and s[k - 1].text not in SPEC_WORDS:
+            j, names = k + 1, 0
+            while j < len(s) and (s[j].kind == "ident" or s[j].text == ","):
+                names += s[j].kind == "ident"
+                j += 1
+            return names > 0 and j + 1 < len(s) and s[j].text == ")" and s[j + 1].text not in (";", ",", "=", "(", "[")
+        if s[k].text in ("(", "=", "{"):
+            return False
+    return False
+
 def split_items(toks):
     """file-scope items: a #line marker, a declaration (to its ';') or a
     function definition (to its body's '}')"""
@@ -126,11 +165,9 @@ def split_items(toks):
                     has_eq = any(x.text == "=" for x in top_level(s))
                     p, p2 = prev_sig2(), None
                     ps = s[-1] if s else None
-                    is_type = ps is not None and (ps.text in ("struct", "union", "enum") or
-                              (len(s) >= 2 and s[-2].text in ("struct", "union", "enum")) or
-                              ps.text == ":" )  # enum E : type {
+                    is_type = ps is not None and (tag_head(s) or ps.text == ":")  # enum E : type {
                     if not has_eq and not is_type and any(x.text == "(" for x in s) and \
-                       not (s and s[0].text in ("typedef",)):
+                       not any(x.text == "typedef" for x in top_level(s)):
                         body_start = len(cur) - 1
                 depth += 1
             elif t.text in ")]}":
@@ -141,6 +178,8 @@ def split_items(toks):
                     items.append(Item(cur, "func", origin))
                     items[-1].body = body_start
                     cur, body_start = [], None
+            elif t.text == ";" and depth == 0 and knr_header(sig(cur)):
+                pass                             # a K&R parameter declaration: the body follows
             elif t.text == ";" and depth == 0:
                 s = sig(cur)
                 kind = "asm" if s and s[0].text in ("asm", "__asm__", "__asm") else "decl"
@@ -453,7 +492,8 @@ def main():
             if s and s[0].text == "using" and len(s) > 1 and s[1].kind == "ident":
                 typedefs.add(s[1].text)          # cc45's `using name = type;`
                 continue
-            if s and s[0].text == "typedef":
+            # (typedef anywhere among the specifiers: __extension__ typedef ...)
+            if any(t.text == "typedef" for t in s[:st]):
                 for b, e in ds:
                     ni, _ = declarator_name(s, b, e)
                     if ni is not None: typedefs.add(s[ni].text)

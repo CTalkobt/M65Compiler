@@ -342,7 +342,8 @@ fi
 # the cycle by the inlining and is given a frame too; lto_split/sbv_*: a
 # struct passed by value whose address the callee takes, inlined: the
 # parameter kept in memory; lto_split/pta_*: *p of an extern pointer to an
-# array (cc45: the array, also without LTO). Both conventions
+# array (cc45: the array, also without LTO); lto_split/adf_*: &f of a
+# function only declared (cc45: an extern). Both conventions
 C=src/test-resources/lto_split
 spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
     command -v xemu-xmega65 >/dev/null || return 0
@@ -384,6 +385,14 @@ for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
         bad "B7 ($sname): lto_split/sbv: $(head -2 "$TMP/sv.log")"
     fi
     for plto in "" "-fno-lto"; do
+        if $BIN/cc45 -O2 $sflags $plto -c $C/adf_lib.c -o "$TMP/sf1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/adf_main.c -o "$TMP/sf2.o45" &&
+           $BIN/ln45 -basic -o "$TMP/sf.prg" "$TMP/sf1.o45" "$TMP/sf2.o45" lib/build/$slib > "$TMP/sf.log" 2>&1; then
+            r=$(spl_run "$TMP/sf.prg")
+            if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "cc45 ($sname${plto:+ $plto}): &f of a function defined in another file${r:+ (xemu)}"
+            else bad "cc45 ($sname${plto:+ $plto}): lto_split/adf's results: $r"; fi
+        else
+            bad "cc45 ($sname${plto:+ $plto}): lto_split/adf: $(head -2 "$TMP/sf.log")"
+        fi
         if $BIN/cc45 -O2 $sflags $plto -c $C/pta_lib.c -o "$TMP/sp1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/pta_main.c -o "$TMP/sp2.o45" &&
            $BIN/ln45 -basic -o "$TMP/sp.prg" "$TMP/sp1.o45" "$TMP/sp2.o45" lib/build/$slib > "$TMP/sp.log" 2>&1; then
             r=$(spl_run "$TMP/sp.prg")

@@ -7714,6 +7714,15 @@ void IRBuilder::visit(UnaryOperation& node) {
                 inst.loc = loc(node);
                 emit(inst);
                 lastValue_ = dest;
+            } else if (!globalTypes_.count(vr->name) &&
+                       (functionReturnTypes_.count(vr->name) || staticRenames_.count(vr->name) ||
+                        definedFunctions_.count("_" + vr->name))) {
+                // &f of a function: f's value (its symbol noted, an extern
+                // when f is only declared here; a static function's unique
+                // name; a nested function's trampoline). It was _f with no
+                // .extern: the object did not assemble (#1095, GCC's
+                // 921208-1 split)
+                vr->accept(*this);
             } else {
                 // Global variable
                 auto dest = allocVreg(ir::Type::PTR);
