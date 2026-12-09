@@ -30,7 +30,9 @@ Code from the system headers (lib/include) is copied into every part as
 it is; only the file's own (and its local headers') items are split.
 
 Exit 3, with "SKIP: reason" on stderr, when the file is not split: fewer
-than two functions, or something the splitter does not handle.
+than two functions, something the splitter does not handle, or a comment
+`split_tu: whole: <reason>` in the source (a test whose check only one file
+can give; the reason's first line is logged).
 """
 import argparse, os, re, shlex, subprocess, sys
 
@@ -356,7 +358,9 @@ def array_count(s, b, e):
                 total = 0
                 for t in init:
                     m = re.match(r'(L|u8|u|U|p|s|a|@)?"(.*)"$', t.text, re.S)
-                    if m.group(1) not in (None, "u8"):
+                    # (cc45's encodings, p s a @: a byte a character as
+                    # plain; L u U wide: not counted)
+                    if m.group(1) not in (None, "u8", "p", "s", "a", "@"):
                         total = None; break
                     total += c_strlen(m.group(2))
                 if total is not None:
@@ -457,6 +461,11 @@ def main():
     ap.add_argument("outdir")
     a = ap.parse_args()
     os.makedirs(a.outdir, exist_ok=True)
+    # a test that checks what only one file can give says so in its source:
+    # a comment `split_tu: whole: <reason>` (the reason is logged)
+    m = re.search(r"split_tu:\s*whole:\s*([^\n*]*)", open(a.src, encoding="latin-1").read())
+    if m:
+        skip("the file asks to be built whole: " + m.group(1).strip())
     base = os.path.splitext(os.path.basename(a.src))[0]
     pre = os.path.join(a.outdir, base + ".i")
     r = subprocess.run(shlex.split(a.cc) + ["-E", a.src, "-o", pre],

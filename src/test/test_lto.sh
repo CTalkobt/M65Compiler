@@ -345,7 +345,9 @@ fi
 # array (cc45: the array, also without LTO); lto_split/adf_*: &f of a
 # function only declared (cc45: an extern); lto_split/lr_*: loads of a
 # global after stores into it, the passes run again after inlining (an
-# offset global, @x+6, is x). Both conventions
+# offset global, @x+6, is x); lto_split/rp_*: a pointer live around a
+# loop whose first instruction is a call of another object's function kept
+# out of the register pool (cc45, also without LTO). Both conventions
 C=src/test-resources/lto_split
 spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
     command -v xemu-xmega65 >/dev/null || return 0
@@ -396,6 +398,14 @@ for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
         bad "B7 ($sname): lto_split/lr: $(head -2 "$TMP/sl.log")"
     fi
     for plto in "" "-fno-lto"; do
+        if $BIN/cc45 -O2 $sflags $plto -c $C/rp_lib.c -o "$TMP/sr1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/rp_main.c -o "$TMP/sr2.o45" &&
+           $BIN/ln45 -basic -o "$TMP/sr.prg" "$TMP/sr1.o45" "$TMP/sr2.o45" lib/build/$slib > "$TMP/sr.log" 2>&1; then
+            r=$(spl_run "$TMP/sr.prg")
+            if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "cc45 ($sname${plto:+ $plto}): a value live around a loop that starts with a call kept out of the register pool${r:+ (xemu)}"
+            else bad "cc45 ($sname${plto:+ $plto}): lto_split/rp's results: $r"; fi
+        else
+            bad "cc45 ($sname${plto:+ $plto}): lto_split/rp: $(head -2 "$TMP/sr.log")"
+        fi
         if $BIN/cc45 -O2 $sflags $plto -c $C/adf_lib.c -o "$TMP/sf1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/adf_main.c -o "$TMP/sf2.o45" &&
            $BIN/ln45 -basic -o "$TMP/sf.prg" "$TMP/sf1.o45" "$TMP/sf2.o45" lib/build/$slib > "$TMP/sf.log" 2>&1; then
             r=$(spl_run "$TMP/sf.prg")
