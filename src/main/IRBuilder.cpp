@@ -4978,6 +4978,14 @@ void IRBuilder::visit(VariableDeclaration& node) {
             // T (*p)[M] is indexed like an int a[][M] parameter: its
             // elements are Ts
             globalPtrLevel_[node.name] = node.pointerLevel - (node.ptrArrayDims.empty() ? 0 : 1);
+            // (an extern declaration's too: *p of `extern T (*p)[M]` is the
+            // array, not a T read through p; #1095, GCC's strlen-6 split)
+            if (!node.ptrArrayDims.empty()) {
+                std::vector<int> d{0};
+                d.insert(d.end(), node.ptrArrayDims.begin(), node.ptrArrayDims.end());
+                globalPtrArrayDims_[node.name] = d;
+                paramArrayDims_[node.name] = d;
+            }
             globalSigned_[node.name] = node.isSigned;
             globalPlainUnsigned_[node.name] = node.isPlainUnsigned;
             globalRegister_[node.name] = node.isRegister;
@@ -5010,7 +5018,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         gv.bank = node.bank;
         NoescapeInit noescapeInit(initNoescape_, inStaticInit_, gv.noescape);
         declaredAlign_[node.name] = gv.align;
-        if (!node.ptrArrayDims.empty()) {
+        if (!node.ptrArrayDims.empty()) {   // (before the initializer; recordGlobalType sets them again)
             std::vector<int> d{0};
             d.insert(d.end(), node.ptrArrayDims.begin(), node.ptrArrayDims.end());
             globalPtrArrayDims_[node.name] = d;

@@ -341,7 +341,8 @@ fi
 # check's tail call into calls of again, which calls check: check is put on
 # the cycle by the inlining and is given a frame too; lto_split/sbv_*: a
 # struct passed by value whose address the callee takes, inlined: the
-# parameter kept in memory. Both conventions
+# parameter kept in memory; lto_split/pta_*: *p of an extern pointer to an
+# array (cc45: the array, also without LTO). Both conventions
 C=src/test-resources/lto_split
 spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
     command -v xemu-xmega65 >/dev/null || return 0
@@ -382,6 +383,16 @@ for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
     else
         bad "B7 ($sname): lto_split/sbv: $(head -2 "$TMP/sv.log")"
     fi
+    for plto in "" "-fno-lto"; do
+        if $BIN/cc45 -O2 $sflags $plto -c $C/pta_lib.c -o "$TMP/sp1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/pta_main.c -o "$TMP/sp2.o45" &&
+           $BIN/ln45 -basic -o "$TMP/sp.prg" "$TMP/sp1.o45" "$TMP/sp2.o45" lib/build/$slib > "$TMP/sp.log" 2>&1; then
+            r=$(spl_run "$TMP/sp.prg")
+            if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "cc45 ($sname${plto:+ $plto}): *p of an extern pointer to an array${r:+ (xemu)}"
+            else bad "cc45 ($sname${plto:+ $plto}): lto_split/pta's results: $r"; fi
+        else
+            bad "cc45 ($sname${plto:+ $plto}): lto_split/pta: $(head -2 "$TMP/sp.log")"
+        fi
+    done
 done
 
 # --- base-page bytes an asm object keeps (.bpreserve, #1075) ---------------------
