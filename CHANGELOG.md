@@ -2,6 +2,16 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
+## [v1.8.2] - 2026-12-09
+
+A maintenance release of v1.8.1 (the branch `v1.8.x`).
+
+- **disk45 mount: files are the mounting user's, dated as the image (#1093).** `getattr` left the owner and the
+  times at 0: every entry was root's and dated 1 January 1970. On macOS, macFUSE checks permissions against that
+  owner, so the user who mounted an image could not write to it (`Permission denied`), and root could not either
+  without `allow_other`. Every file and directory is now owned by the mounting user (its uid and gid at mount time) and
+  dated with the image file's modification time.
+
 ## [v1.8.1] - 2026-12-07
 
 A maintenance release of v1.8.0 (the branch `v1.8.x`).

@@ -20,4 +20,4 @@ Checklist for preparing and publishing a release: version bump, clean build, the
 
 ## Status
 
-The suite version is `SUITE_VERSION` in `include/Version.hpp` (currently `1.8.1`; `cc45 --version` prints it with the git hash). The release before it is v1.8.0, then v1.7.0 (and before that v1.5.0; 1.5.1 was an internal version, never released: its changes are in v1.7.0's).
+The suite version is `SUITE_VERSION` in `include/Version.hpp` (currently `1.8.2`; `cc45 --version` prints it with the git hash). The release before it is v1.8.1, then v1.8.0, v1.7.0 (and before that v1.5.0; 1.5.1 was an internal version, never released: its changes are in v1.7.0's).
