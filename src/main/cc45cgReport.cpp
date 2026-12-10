@@ -51,6 +51,14 @@ void cc45cg::printFacts(const ProgramFacts& facts, std::ostream& out) {
     // B5 (#1054)
     out << "\n# functions on a call cycle across objects, given a stack frame: " << facts.frameFns.size() << "\n";
     for (const auto& f : facts.frameFns) out << "frame " << f << "\n";
+    // #1104 (the times change from link to link: the report's last lines)
+    out << "\n# work: " << facts.ltoObjects << " object(s) with IR, their code generated " << facts.generations
+        << " time(s) in " << facts.rounds << " base-page round(s)";
+    if (facts.sizeTrials) out << ", " << facts.sizeTrials << " more to measure -Os inlining";
+    if (!facts.generations) out << " (linked as cc45 made them: nothing chosen changes their code)";
+    out << "\n" << std::fixed << std::setprecision(3) << "time: " << facts.generateSeconds << " s generating and assembling, "
+        << facts.ltoSeconds << " s in link-time code generation\n";
+    out.unsetf(std::ios::floatfield);
 }
 
 bool cc45cg::printIrRecord(const std::vector<uint8_t>& object, std::ostream& out, std::string& error) {

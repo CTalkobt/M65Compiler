@@ -39,6 +39,7 @@ Running debug information tests...|bash src/test/test_debug_info.sh
 Running logging tests...|bash src/test/test_logging.sh
 Running allocation report tests (cc45 -Ralloc, ln45 -M)...|bash src/test/test_alloc_report.sh
 Running link-time code generation tests (cc45 -flto, ln45)...|bash src/test/test_lto.sh
+Checking that builds are reproducible (links twice, the library with -j1 and -jN)...|bash src/test/test_reproducible.sh
 Running configuration tests...|bash src/test/test_config.sh
 Running function-local state tests...|bash src/test/test_function_locals.sh
 Running string escape tests...|bash src/test/test_string_escapes.sh

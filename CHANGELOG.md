@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: builds are reproducible (#1100)
+
+- `src/test/test_reproducible.sh` (a `make test` step) compiles and links multi-file programs twice, the second time
+  in another directory with another `TZ`, locale and `TMPDIR`. They are the `lto_*` tests' programs in both
+  conventions and at `-Os`, and an overlay program, copied and mapped. It checks that the objects, PRG, map, overlay
+  files and `--lto-report` are the same bytes. It also builds the library twice, into directories of its own, with
+  `-j1` and with a job per core, and checks that every library and object matches. Everything matched; so did
+  astrocrash, sshterm and a 23-object game linked twice by hand.
+
+### ln45 `--lto-report`: the work and its time (#1104)
+
+- The report ends with the number of objects with IR, how many times their code was generated, the base-page rounds
+  and any `-Os` size trials. Its last line is the seconds spent generating and assembling, and in link-time code
+  generation altogether. `doc/architecture/link-time-codegen.md` B.11 records the times of the largest programs.
+  astrocrash's link takes 17.5 s with LTO, against 8.6 s to compile all its files and 0.2 s without LTO. The fixes are
+  #1110.
+
 ### An `__interrupt` handler keeps the math unit's inputs (#1108)
 
 - A handler that multiplied or divided could corrupt a multiplication or division the interrupted code was in the

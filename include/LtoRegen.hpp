@@ -19,6 +19,15 @@ struct Stats {
     std::vector<std::string> otherBuild;   // objects whose record another build wrote (linked as compiled)
 };
 
+// #1104: the code generation a link did, for ln45 --lto-report (counted from
+// the start of the process)
+struct Work {
+    int generations = 0;      // objects' code generated and assembled (each round counts again)
+    int sizeTrials = 0;       // -Os objects generated and assembled to measure an inlining (#1086)
+    double seconds = 0;       // spent generating and assembling, both kinds
+};
+Work& work();
+
 enum class Outcome { NO_RECORD, REGENERATED, OTHER_BUILD, FAILED };
 
 // An object's record, read once, its code generated from it as often as the

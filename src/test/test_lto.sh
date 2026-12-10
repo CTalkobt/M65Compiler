@@ -226,6 +226,13 @@ if $BIN/cc45 -Os -c $C/lib.c -o "$TMP/os_l.o45" && $BIN/cc45 -Os -c $C/main.c -o
 else
     bad "B7 -Os (#1086): $(stat -c%s "$TMP/os.prg" 2>/dev/null) vs $(stat -c%s "$TMP/os0.prg" 2>/dev/null) bytes; $(grep -E 'inlined from|^keep' "$TMP/os.rep" 2>/dev/null | head -3)"
 fi
+# #1104: the report's last lines, the work done (the size trials counted) and its time
+if grep -Eq '^# work: 2 object\(s\) with IR, their code generated [0-9]+ time\(s\) in [1-9] base-page round\(s\), [1-9][0-9]* more to measure -Os inlining( \(linked as cc45 made them: nothing chosen changes their code\))?$' "$TMP/os.rep" &&
+   tail -1 "$TMP/os.rep" | grep -Eq '^time: [0-9]+\.[0-9]{3} s generating and assembling, [0-9]+\.[0-9]{3} s in link-time code generation$'; then
+    ok "--lto-report (#1104): the code generated, the -Os size trials and the time"
+else
+    bad "--lto-report (#1104): $(tail -2 "$TMP/os.rep" 2>/dev/null | tr '\n' '|')"
+fi
 if $BIN/cc45 -O2 -c $C/lib.c -o "$TMP/o2_l.o45" && $BIN/cc45 -O2 -c $C/main.c -o "$TMP/o2_m.o45" &&
    $BIN/ln45 -basic --lto-report="$TMP/o2.rep" -o "$TMP/o2.prg" "$TMP/o2_m.o45" "$TMP/o2_l.o45" $LIB >/dev/null 2>&1 &&
    grep -q '^# calls inlined from another object: 17$' "$TMP/o2.rep"; then
