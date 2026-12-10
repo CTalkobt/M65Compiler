@@ -1,5 +1,6 @@
 #include "LinkerLog.hpp"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <cstdlib>
 #include <fstream>
@@ -585,6 +586,7 @@ int main(int argc, char** argv) {
 
     // B7 (#1056): small functions inlined across the objects with IR, in
     // their IR, before any code is generated from it
+    auto ltoStart = std::chrono::steady_clock::now();   // (#1104: the report's time)
     ProgramFacts inlined;
     // (CC45_NO_LTO_INLINE=1: not, for comparing code with and without it)
     if (!ltoUnits.empty() && !getenv("CC45_NO_LTO_INLINE")) {
@@ -688,6 +690,7 @@ int main(int argc, char** argv) {
         }
         uint32_t floor = 0x30;
         for (int round = 0; round < 4; round++) {
+            facts.rounds = round + 1;
             O45Linker probe = asMade;
             std::ostringstream quiet;
             std::string probeErr;
@@ -722,6 +725,11 @@ int main(int argc, char** argv) {
         }
         ltoStats.regenerated = (int)ltoUnits.size();
         ltoFacts = facts;
+        ltoFacts.ltoObjects = (int)ltoUnits.size();
+        ltoFacts.generations = lto::work().generations;
+        ltoFacts.sizeTrials = lto::work().sizeTrials;
+        ltoFacts.generateSeconds = lto::work().seconds;
+        ltoFacts.ltoSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - ltoStart).count();
     }
     if (lto) LOG_INFO("ln45", "link-time code generation: " << ltoStats.regenerated << " object(s)");
 

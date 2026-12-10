@@ -7,10 +7,24 @@
 #include "IRInline.hpp"
 #include "IROptimizer.hpp"
 #include "cc45cg.hpp"
+#include <chrono>
 #include <map>
 #include <sstream>
 
 namespace lto {
+
+Work& work() {
+    static Work w;
+    return w;
+}
+
+// (adds the time from its making to its end to work().seconds)
+namespace {
+struct Timed {
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    ~Timed() { work().seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+};
+}  // namespace
 
 Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& unit, std::ostream& diag) {
     O45File obj;
@@ -186,6 +200,8 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
             // larger with it, measured: generated and assembled both ways
             // (one callee at a time, on what the ones before it kept)
             auto sizeOf = [&](const ir::Module& m) -> long {
+                Timed timed;
+                work().sizeTrials++;
                 ir::Module copy = m;
                 std::vector<cc45cg::TrialResult> res;
                 try {
@@ -237,6 +253,8 @@ bool candidates(const Unit& unit, std::vector<ZpCandidate>& out, std::ostream& d
 }
 
 bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag) {
+    Timed timed;
+    work().generations++;
     const std::string asmName = unit.name + " (lto)";
     cc45cg::SizeTrial trial = trialOf(unit, asmName);
 

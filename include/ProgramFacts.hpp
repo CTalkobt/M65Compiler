@@ -54,4 +54,10 @@ struct ProgramFacts {
     // #1086: an -Os object's calls not inlined because its code would grow:
     // (object, callee, bytes more with it inlined)
     std::vector<std::tuple<std::string, std::string, int>> inlineDeclined;
+    // #1104: the work the link did: the objects with IR, how often their code
+    // was generated (the base-page rounds and B5's frames generate it again)
+    // and measured (-Os inlining, #1086), the rounds, the seconds spent
+    // generating and in link-time code generation altogether
+    int ltoObjects = 0, generations = 0, sizeTrials = 0, rounds = 0;
+    double generateSeconds = 0, ltoSeconds = 0;
 };

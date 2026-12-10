@@ -389,7 +389,8 @@ can run both ways before the default changes.
   objects compiled with `-fzp-plan` are regenerated without it (A1's records tell ln45 which ones).
 - **Inspection.** The back end's own functions print what LTO knows; the tools only call them:
   - `ln45 --lto-report=FILE`: the `ProgramFacts` of the link (each function's base-page variables, with the value
-    that chose each one and the blocks' places), printed by `cc45cg::printFacts`;
+    that chose each one and the blocks' places), printed by `cc45cg::printFacts`. Its last lines are the work done
+    and the time it took (B.11);
   - `nm45 --ir` / `objdump45 --ir`: an object's IR record, read and printed by the back end (`ir::Printer`, as
     `CC45_DUMP_IR` prints it), and the record's header (format, cc45 build, options);
   - `CC45_DUMP_IR` stays cc45's.
@@ -424,6 +425,49 @@ makes every LTO link regenerate the library functions it uses. Measure first.
   8,494 bytes. This is the acceptance measurement for #1026.
 - **Mixed links.** An LTO object, a non-LTO object and the library together, including an object from another cc45
   build hash, which must give the warning and its machine code.
+- **Reproducible output (#1100).** `test_reproducible.sh` (`make test`) compiles and links multi-file programs twice:
+  the `lto_*` tests' programs in both conventions and at `-Os`, and an overlay program copied and mapped. The second
+  time is in another directory, with another `TZ`, locale and `TMPDIR`. The objects, the PRG, the map, the overlay
+  files and the `--lto-report` (less its time line) must be the same bytes. It also builds the library twice, into
+  directories of its own, with `-j1` and with a job per core, and every library and object must match. On
+  2026-12-10, astrocrash, sshterm and a 23-object game also linked to the same bytes twice.
+
+### B.11 Link time (#1104)
+
+LTO makes ln45 generate and assemble again every object that has IR. `--lto-report` ends with what that took:
+
+```
+# work: 45 object(s) with IR, their code generated 45 time(s) in 1 base-page round(s)
+time: 12.369 s generating and assembling, 17.197 s in link-time code generation
+```
+
+The work line also counts an `-Os` object's size trials (#1086): `, 14 more to measure -Os inlining`. The time line
+is the report's last, because it changes from link to link.
+
+Measured on 2026-12-10 on a Ryzen 5 7430U, each the median of three links:
+
+| Program | Objects with IR | LTO link | Generating and assembling | `--no-lto` | Compiling every file, serially |
+|---|---|---|---|---|---|
+| sshterm (example) | 1 | 0.84 s | 0.21 s | 0.16 s | |
+| `test_ssh_xemu.c` | 1 | 0.33 s | 0.19 s | 0.04 s | |
+| `test_tgi_xemu.c` | 1 | 0.77 s | 0.60 s | 0.03 s | |
+| astrocrash, final link | 45 | 17.5 s | 12.4 s | 0.20 s\* | 8.6 s |
+| astrocrash, `--zp-plan-out` link | 45 | 27.6 s | 12.9 s | 7.4 s\* | |
+| a game, `-Os` | 22 | 4.6 s | 3.6 s (2.0 s of it size trials) | 0.07 s\* | 2.5 s |
+
+\* Without LTO these programs don't fit their memory. ln45 stops at the layout error, after the same work as a link
+that succeeds.
+
+Every link took one base-page round, and generated each object's code once. A large program's LTO link takes about
+twice as long as compiling all of its files one after another.
+
+In astrocrash's link the time went to:
+- regenerating the 45 objects, one after another: 12.4 s;
+- the probe link that builds the base-page plan (`buildZpPlan`): 3.6 s;
+- inlining across objects: 0.8 s.
+
+#1110 has the fixes: generate the objects in parallel (they are independent), speed up the plan, make the `-Os`
+trials generate only what changed.
 
 ### B.10 Stages and order
 
