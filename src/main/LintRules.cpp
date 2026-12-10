@@ -50,6 +50,13 @@ void registerRules(lint::Engine& e) {
            "between jsr __bp_rom and jsr __bp_prog, or through __rom_call / __rom_calli (which also switch\n"
            "the stack, as the KERNAL's disk code needs). A routine that sets B itself (tab) and a call whose\n"
            "address a store patches (sta label+1) are not reported."});
+    e.add({"mega65-bp-unreserved", L::Warning, "cc45",
+           "A fixed base-page byte in $80-$F1 with no .bpreserve keeping it clear",
+           "ln45 places the functions' base-page blocks and __zp variables in $80-$F1 of the program's base\n"
+           "page. A module using bytes there at fixed addresses (equates) must say so: .bpreserve lo, hi makes\n"
+           "ln45 end the area below them. Or use the scratch bytes $08-$0F, or a .zar / __zp variable ln45\n"
+           "places. Code running on page 0 (after tab, or between jsr __bp_rom and jsr __bp_prog) is not\n"
+           "reported: there $80-$F1 are the ROM's."});
     e.add({"mega65-unnamed-proc-attrs", L::Warning, "all",
            "Function attributes (.func_flags) in an unnamed proc: ignored",
            ".func_flags attaches to the global symbol 'proc <name>' names; in a bare 'proc' it is dropped.\n"

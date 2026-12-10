@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### al45 `mega65-bp-unreserved`: fixed base-page bytes where ln45 places blocks (#1101)
+
+- A follow-up to #1075. al45 warns when a cc45-profile module uses a base-page byte in `$80`–`$F1` at a fixed
+  address (an equate or a number, in base-page mode) without a `.bpreserve` that keeps it clear. ln45 places the
+  functions' base-page blocks and the `__zp` variables there. Code on page 0 (after `tab`, or between `__bp_rom` and
+  `__bp_prog`) is not reported. An audit of the library's assembly (`lib/stdlib_asm`, crt0) and the C library's
+  inline asm found no such use: the only fixed bytes there are BASIC's and the KERNAL's, used on page 0. `make
+  lint-lib` keeps it so. Test `test_al45.sh` (`bp_unreserved.s45`, `bp_reserved.s45`).
+
 ### `$C000`-`$CFFF` is every program's RAM; `MEGA65_RAM_C000` removed (#1090)
 
 - crt0 maps the ROM at `$C000`-`$CFFF` out for every C program, as `<mega65.h>`'s `MEGA65_RAM_C000` (#1020) did:

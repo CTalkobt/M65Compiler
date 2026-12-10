@@ -1,0 +1,11 @@
+; mega65-bp-unreserved (#1101): .bpreserve $98, $f1 ends ln45's area below
+; $98, so the bytes from $98 up are the module's; below it they are not
+.global f
+    .bpreserve $98, $f1
+MODEL = $98
+    proc f
+    lda MODEL
+    sta $e0
+    lda $90             ; EXPECT mega65-bp-unreserved
+    rts
+    endproc
