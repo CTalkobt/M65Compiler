@@ -23,7 +23,8 @@
 # build's output); --reduce runs creduce (or cvise) on it with a test that
 # keeps the mismatch, when one is installed. A program that does not build
 # with -O0, or does not finish in xemu, is counted and dropped (too large,
-# or what cc45 does not support).
+# or what cc45 does not support); so is one too large for memory in any build
+# (TOOBIG: the stack convention's code is larger).
 #
 # Needs: csmith (CSMITH, else on PATH) and its runtime headers (CSMITH_INC,
 # else found beside the binary: ../include/csmith*, /usr/include/csmith*;
@@ -90,6 +91,8 @@ one() {   # seed -> one line: the seed and its result
         # shellcheck disable=SC2086
         if ! "$ROOT/bin/cc45" $fl -fsigned-default -w -DNO_LONGLONG -I"$W/inc" "$d/p.c" -o "$d/$name.prg" >"$d/$name.log" 2>&1; then
             res=BUILDFAIL
+            # out of memory: not a miscompilation (the stack convention's code is larger)
+            grep -q "above the end of bank 0's RAM" "$d/$name.log" && res=TOOBIG
         else
             rm -f "$d/$name.mem"
             xemu_pref "$d/pref.$name"
@@ -104,7 +107,9 @@ one() {   # seed -> one line: the seed and its result
         line="$line $name=$res"
         if [ -z "$first" ]; then
             first=$res
-            case $res in BUILDFAIL|TIMEOUT|NORESULT) echo "$seed DROP(-O0 $res)$line"; return ;; esac
+            case $res in BUILDFAIL|TOOBIG|TIMEOUT|NORESULT) echo "$seed DROP(-O0 $res)$line"; rm -rf "${d:?}"; return ;; esac
+        elif [ "$res" = TOOBIG ]; then
+            echo "$seed DROP($name TOOBIG)$line"; rm -rf "${d:?}"; return
         elif [ "$res" != "$first" ]; then
             status=MISMATCH
         fi
