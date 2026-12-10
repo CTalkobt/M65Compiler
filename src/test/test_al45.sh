@@ -19,7 +19,7 @@ fail() { echo "FAIL: $1"; failed=$((failed + 1)); }
 for f in $F/*.s45; do
     n=$(basename $f .s45)
     opts=""
-    case $n in rom_call|zp_param|clobber_mismatch) opts="-c" ;; esac
+    case $n in rom_call|zp_param|clobber_mismatch|bp_unreserved|bp_reserved) opts="-c" ;; esac
     want=$(grep -n "EXPECT mega65-" $f | sed -E 's/^([0-9]+):.*EXPECT (mega65-[a-z0-9-]+).*/\1 \2/' | sort)
     got=$($AL $opts $f 2>$D/$n.err | sed -nE 's/^[^:]+:([0-9]+):[0-9]+: [a-z]+: .* \[(mega65-[a-z0-9-]+)\]$/\1 \2/p' | sort)
     if [ "$want" = "$got" ] && [ ! -s $D/$n.err ]; then

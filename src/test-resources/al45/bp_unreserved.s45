@@ -1,0 +1,30 @@
+; mega65-bp-unreserved (cc45 profile: assembled with -c; #1101): fixed
+; base-page bytes in $80-$F1, where ln45 places the functions' blocks and
+; __zp variables, with no .bpreserve keeping them clear
+.extern __bp_rom, __bp_prog
+.global f, g, h
+MODEL = $90             ; (an equate: assembled in base-page mode)
+SCR = $f6               ; (a library temp: not in the area)
+    proc f
+    lda MODEL           ; EXPECT mega65-bp-unreserved
+    sta (MODEL),y       ; EXPECT mega65-bp-unreserved
+    ldq $a0             ; EXPECT mega65-bp-unreserved
+    bbs3 $c0, @x        ; EXPECT mega65-bp-unreserved
+    sta SCR
+    sta $20
+    sta $0090           ; (leading zeros: absolute $0090)
+    lda ($82,sp),y      ; (stack relative)
+@x: rts
+    endproc
+    proc g
+    jsr __bp_rom
+    lda $90             ; (page 0: the ROM's)
+    jsr __bp_prog
+    rts
+    endproc
+    proc h
+    lda #0
+    tab
+    sta $c6             ; (B set to 0 here)
+    rts
+    endproc

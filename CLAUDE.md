@@ -104,7 +104,7 @@ writes a standalone assembly form with its own startup stub.
 module's IR in the object (`OPT_IR`, `IRSerializer.cpp`); ln45 generates its code again with `libcc45cg.a`
 (`LtoRegen.cpp`) and assembles it as `ca45 -c` does (`Ca45Object.cpp`, shared with ca45). Only a record of the same
 toolchain build is used (`obj/buildid.h`, a hash of the sources). A field added to `ir::Module` or `CodegenOptions`
-goes into the serializer too (`test_lto.sh` finds one missing: programs built both ways differ). B3 (#1052): ln45
+goes into the serializer too (`make test`'s `check_ir_serialized.py` names one missing, #1102; `test_lto.sh`: programs built both ways differ). B3 (#1052): ln45
 chooses the base-page blocks for the program (`buildZpPlan` in memory over the candidates of each object's IR,
 `cc45cg::zpCandidates`: what its `cc45.zc.*` records say; `ProgramFacts`, rounds while the register pool grows), so an LTO build is byte for byte the two-pass
 `--zp-plan-out` / `-fzp-plan` build; `ln45 --lto-report`, `nm45 --ir`, `objdump45 --ir`. Rebuild with a full `make`:
@@ -212,7 +212,8 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
 - **Interrupts**: the ROM IRQ handler saves B and sets it to 0. A C
   `__interrupt` handler saves B and switches to `__zp_page_isr` (allocated only
   when the program has an `__interrupt` function) and increments
-  `__isr_depth`, so `__bp_prog` returns to the handler's page after ROM calls.
+  `__isr_depth`, so `__bp_prog` returns to the handler's page after ROM calls. It also pushes the math unit's
+  inputs (`$D770`-`$D777`) and writes them back on return: the interrupted code may be in a multiply or divide (#1108).
 - **Pitfalls** (ca45 warns "has no base-page mode"): instructions without a
   base-page form ignore B — `ldz $xx` (use `ldq`, or `lda`+`taz`),
   `lda/sta $xx,y`, `jmp`/`jsr ($xx)`, `phw $xx`. `.extern` ZP symbols assemble as

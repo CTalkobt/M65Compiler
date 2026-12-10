@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 
+#include "AssemblerOpcodeDatabase.hpp"
 #include "AssemblerParser.hpp"
 #include "AsmStyle.hpp"
 
@@ -162,6 +163,9 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
         dmaTrigger = 0;
     };
     bool bpRom = false;               // jsr __bp_rom since the last label / proc
+    int bpReserveLo = -1;             // the lowest .bpreserve byte (-1: none): ln45's area ends below it
+    for (const auto& [lo, hi] : p.bpReserve)
+        if (bpReserveLo < 0 || lo < bpReserveLo) bpReserveLo = lo;
     for (const auto& sp : p.statements) {
         const ST& s = *sp;
         if (s.deleted) continue;
@@ -233,6 +237,46 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
                 std::snprintf(b, sizeof b, "'jsr $%04X' calls the ROM with the program's base page: "
                               "bracket it with jsr __bp_rom / jsr __bp_prog, or use __rom_call", v);
                 e.report("mega65-rom-call-bp", file, s.line, 1, b);
+            }
+        }
+
+        // a fixed base-page byte where ln45 places the functions' blocks and
+        // __zp variables ($80-$F1) with no .bpreserve keeping it clear (#1101;
+        // the area ends below the lowest reserved byte); not on page 0 (B set
+        // to 0: tab, __bp_rom)
+        if (hasV && !bpRom && e.profile == "cc45" && v >= 0x80 && v <= 0xF1) {
+            // (a symbol's operand is parsed as absolute and assembled in base-page
+            // mode when its value fits; $0090, with leading zeros, stays absolute)
+            AddressingMode md = s.instr.mode;
+            std::string opText = s.instr.operand;
+            bool leadingZeros = false;
+            for (size_t at = opText.find('$'); at != std::string::npos; at = opText.find('$', at + 1)) {
+                size_t n = 0;
+                while (at + 1 + n < opText.size() && std::isxdigit((unsigned char)opText[at + 1 + n])) n++;
+                if (n >= 3) leadingZeros = true;
+            }
+            if (!s.instr.forceMode && !leadingZeros) {
+                AddressingMode bp = md == AddressingMode::ABSOLUTE   ? AddressingMode::BASE_PAGE
+                                  : md == AddressingMode::ABSOLUTE_X ? AddressingMode::BASE_PAGE_X
+                                  : md == AddressingMode::ABSOLUTE_Y ? AddressingMode::BASE_PAGE_Y : md;
+                if (bp != md && AssemblerOpcodeDatabase::isValidMode(s.instr.mnemonic, bp)) md = bp;
+            }
+            // (ldz $90 has no base-page mode: absolute $0090, mega65-no-bp-mode's)
+            if (!AssemblerOpcodeDatabase::isValidMode(s.instr.mnemonic, md)) md = AddressingMode::ABSOLUTE;
+            switch (md) {
+            case AddressingMode::BASE_PAGE: case AddressingMode::BASE_PAGE_X: case AddressingMode::BASE_PAGE_Y:
+            case AddressingMode::BASE_PAGE_X_INDIRECT: case AddressingMode::BASE_PAGE_INDIRECT_Y:
+            case AddressingMode::BASE_PAGE_INDIRECT_Z: case AddressingMode::BASE_PAGE_RELATIVE:
+            case AddressingMode::FLAT_INDIRECT_Z:
+                if (bpReserveLo < 0 || (int)v < bpReserveLo) {
+                    char b[300];
+                    std::snprintf(b, sizeof b, "'%s' uses base-page byte $%02X, where ln45 places the functions' "
+                                  "base-page blocks and __zp variables ($80-$F1): keep it clear with .bpreserve, or "
+                                  "use the scratch bytes $08-$0F", m.c_str(), v);
+                    e.report("mega65-bp-unreserved", file, s.line, 1, b);
+                }
+                break;
+            default: break;
             }
         }
 

@@ -2339,6 +2339,14 @@ for isrmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_isr_page_xemu.c $isrname (compilation/linking failed)" "src/test-resources/test_isr_page_xemu.c" "build/test/test_isr_page_${isrname}_xemu.prg" "$isrflags" -- "test_isr_page_$isrname" "build/test/test_isr_page_${isrname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: an __interrupt handler that multiplies and divides leaves the math
+# unit's inputs as the interrupted code had them (#1108), both conventions
+for imathmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r imname imflags <<< "$imathmode"
+    echo "Testing test_isr_math_xemu.c ($imname)..."
+    xemu_case "FAIL: test_isr_math_xemu.c $imname (compilation/linking failed)" "src/test-resources/test_isr_math_xemu.c" "build/test/test_isr_math_${imname}_xemu.prg" "$imflags" -- "test_isr_math_$imname" "build/test/test_isr_math_${imname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

@@ -129,6 +129,7 @@ ca45's parsing options accepted (`-D`, `-I`, `.cpu`); the Makefile's
 | `mega65-dma-trigger-order` | all | warning | `$D700`/`$D705` written before the list address bytes in the same straight-line code |
 | `mega65-io-personality` | standalone | info | VIC-III/IV registers written with no `$47 $53 → $D02F` knock in the file |
 | `mega65-rom-call-bp` | cc45 | warning | `jsr` to `$E000`+ / KERNAL vectors not bracketed by `__bp_rom`/`__bp_prog` or `__rom_call` |
+| `mega65-bp-unreserved` | cc45 | warning | a fixed base-page byte in `$80`–`$F1` (ln45's area for the functions' blocks and `__zp` variables) with no `.bpreserve` covering it (#1101) |
 | `mega65-unnamed-proc-attrs` | all | warning | function attributes in an unnamed `proc` |
 | `mega65-style-*` | all | off | columns, comment spacing, naming (regexes in the config): implemented (#611; `src/main/AsmStyle.cpp`, from the source text; [al45](../bin/al45.md#style-rules)) |
 

@@ -4,6 +4,38 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### An `__interrupt` handler keeps the math unit's inputs (#1108)
+
+- A handler that multiplied or divided could corrupt a multiplication or division the interrupted code was in the
+  middle of. The math unit's inputs (`$D770`-`$D777`) feed both the product and the quotient, and the prologue did not
+  save them. It now pushes the eight bytes, and the epilogue writes them back before anything else. In a test with
+  three raster interrupts a frame, 126 of 600 interrupts had given a wrong product. Test `test_isr_math_xemu.c`
+  (both conventions).
+
+### Tests: cross-file cycles given frames, with an interrupt handler and overlaid storage (#1103)
+
+- `src/test-resources/lto_isr` (in `test_lto.sh`, both conventions): a raster interrupt runs a cross-file call cycle
+  that LTO gave stack frames (B5) while the main program is in it, with a cross-file function inlined into the handler
+  (B7). A static-allocation function keeps its array across a call through the cycle into another one, and their
+  storage is not overlaid. A handler that reaches a static-allocation function through the cycle is still the link's
+  error. It found #1108.
+
+### Tests: every IR and `CodegenOptions` field is in the LTO record (#1102)
+
+- `src/test/check_ir_serialized.py` (a `make test` step) reads the members of the IR's structs (`Operand`, `Inst`,
+  `Block`, `Function`, `Module` and the structs in it) and of `CodegenOptions` from their headers. It fails naming any
+  member that `IRSerializer.cpp` does not both write and read, unless the script lists it as not needed, with the
+  reason. Before, a missing field showed only when some test program used it and its LTO build differed.
+
+### al45 `mega65-bp-unreserved`: fixed base-page bytes where ln45 places blocks (#1101)
+
+- A follow-up to #1075. al45 warns when a cc45-profile module uses a base-page byte in `$80`–`$F1` at a fixed
+  address (an equate or a number, in base-page mode) without a `.bpreserve` that keeps it clear. ln45 places the
+  functions' base-page blocks and the `__zp` variables there. Code on page 0 (after `tab`, or between `__bp_rom` and
+  `__bp_prog`) is not reported. An audit of the library's assembly (`lib/stdlib_asm`, crt0) and the C library's
+  inline asm found no such use: the only fixed bytes there are BASIC's and the KERNAL's, used on page 0. `make
+  lint-lib` keeps it so. Test `test_al45.sh` (`bp_unreserved.s45`, `bp_reserved.s45`).
+
 ### `$C000`-`$CFFF` is every program's RAM; `MEGA65_RAM_C000` removed (#1090)
 
 - crt0 maps the ROM at `$C000`-`$CFFF` out for every C program, as `<mega65.h>`'s `MEGA65_RAM_C000` (#1020) did:
