@@ -175,7 +175,10 @@ it should come out roughly the size of the object again. With LTO on by default,
 affected (the record is never linked into it).
 
 **The serializer.** The new `IRSerializer` (`include/IRSerializer.hpp`) has one function to write and one to read,
-next to `IR.hpp`, so a field added to the IR fails the round-trip test (§B.9) until it is serialized.
+next to `IR.hpp`, so a field added to the IR fails the round-trip test (§B.9) until it is serialized. `make test` also
+checks it by name (#1102): `src/test/check_ir_serialized.py` reads the members of the IR structs and of
+`CodegenOptions` from their headers and wants each written and read in `IRSerializer.cpp`, or listed there as not
+needed, with the reason; a test program that happens to use the field is not needed for it.
 `O45IRSerializer` and `O45IRMetadata` are deleted (done, with the IPO hints they fed).
 
 **Version mismatch.** A record from another cc45 build (a different build hash) or another format version is not

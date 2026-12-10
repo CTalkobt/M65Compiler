@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Tests: every IR and `CodegenOptions` field is in the LTO record (#1102)
+
+- `src/test/check_ir_serialized.py` (a `make test` step) reads the members of the IR's structs (`Operand`, `Inst`,
+  `Block`, `Function`, `Module` and the structs in it) and of `CodegenOptions` from their headers. It fails naming any
+  member that `IRSerializer.cpp` does not both write and read, unless the script lists it as not needed, with the
+  reason. Before, a missing field showed only when some test program used it and its LTO build differed.
+
 ### al45 `mega65-bp-unreserved`: fixed base-page bytes where ln45 places blocks (#1101)
 
 - A follow-up to #1075. al45 warns when a cc45-profile module uses a base-page byte in `$80`–`$F1` at a fixed
