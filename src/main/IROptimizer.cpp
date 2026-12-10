@@ -608,8 +608,16 @@ void optimizeCSE(Module& mod) {
         }
         // (CC45_NO_LOCAL_LOADS=1: local objects as before #659, to compare the code)
         const bool localObjectsOff = getenv("CC45_NO_LOCAL_LOADS") != nullptr;
+        // (a global with an offset, @x+6, is x: the passes after CSE make
+        // them, and ln45 runs the passes again on such IR after inlining
+        // across files: a load of @x+6 was reused past a store into x;
+        // #1095, test_load_reuse split)
+        auto globalSym = [](const std::string& n) {
+            size_t k = n.find_first_of("+-", 1);
+            return k == std::string::npos ? n : n.substr(0, k);
+        };
         std::function<std::string(const Operand&, int)> baseOf = [&](const Operand& o, int depth) -> std::string {
-            if (o.kind == OperandKind::GLOBAL) return o.name;
+            if (o.kind == OperandKind::GLOBAL) return globalSym(o.name);
             if (o.isVreg() && restrictSlots.count(o.vregId)) return "&r" + std::to_string(o.vregId);
             if (o.isVreg() && depth <= 8 && slots.count(o.vregId)) {
                 auto os = onlyStoreOf.find(o.vregId);
@@ -623,7 +631,7 @@ void optimizeCSE(Module& mod) {
             if (n == nDefs.end() || n->second != 1) return "";
             const Inst& d = *defOf[o.vregId];
             switch (d.op) {
-                case Op::ADDR_GLOBAL: return d.src1.name;
+                case Op::ADDR_GLOBAL: return globalSym(d.src1.name);
                 // (#659: a local is an object as a global is, "#L<slot>": a
                 // load of one of its members is reused until a store into it,
                 // or anything that may write anywhere. Not a local that must

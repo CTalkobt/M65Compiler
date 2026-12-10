@@ -429,10 +429,25 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                 else if (t == TokenType::VOLATILE) vo = true;
                 else break;
             }
-            if (q > pos && q + 2 < tokens.size() &&
+            // (attributes between the keyword and the name: extern struct
+            // __attribute__((packed)) S { ... } s; #1095)
+            size_t r = q + 1;
+            while (r < tokens.size() && (tokens[r].type == TokenType::ATTRIBUTE || tokens[r].type == TokenType::UNPACKED)) {
+                bool attr = tokens[r].type == TokenType::ATTRIBUTE;
+                r++;
+                if (attr && r < tokens.size() && tokens[r].type == TokenType::OPEN_PAREN) {
+                    r++; int p = 1;
+                    while (r < tokens.size() && p > 0) {
+                        if (tokens[r].type == TokenType::OPEN_PAREN) p++;
+                        else if (tokens[r].type == TokenType::CLOSE_PAREN) p--;
+                        r++;
+                    }
+                }
+            }
+            if (q > pos && r + 1 < tokens.size() &&
                 (tokens[q].type == TokenType::STRUCT || tokens[q].type == TokenType::UNION ||
                  tokens[q].type == TokenType::ENUM) &&
-                tokens[q + 1].type == TokenType::IDENTIFIER && tokens[q + 2].type == TokenType::OPEN_BRACE) {
+                tokens[r].type == TokenType::IDENTIFIER && tokens[r + 1].type == TokenType::OPEN_BRACE) {
                 pos = q;
                 defStatic = st; defExtern = ex; defConst = co; defVolatile = vo;
             }
@@ -737,6 +752,18 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
                 }
             } else if (tokens[look].type == TokenType::STRUCT || tokens[look].type == TokenType::UNION || tokens[look].type == TokenType::ENUM) {
                 look++; // skip struct/union/enum
+                // extern struct __attribute__((packed)) S { ... } s; (#1095)
+                while (look < tokens.size() && tokens[look].type == TokenType::ATTRIBUTE) {
+                    look++;
+                    if (look < tokens.size() && tokens[look].type == TokenType::OPEN_PAREN) {
+                        look++; int p = 1;
+                        while (look < tokens.size() && p > 0) {
+                            if (tokens[look].type == TokenType::OPEN_PAREN) p++;
+                            else if (tokens[look].type == TokenType::CLOSE_PAREN) p--;
+                            look++;
+                        }
+                    }
+                }
                 if (look < tokens.size() && tokens[look].type == TokenType::IDENTIFIER) {
                     look++; // skip struct/union name
                 } else if (look < tokens.size() && tokens[look].type == TokenType::OPEN_BRACE) {
@@ -1651,6 +1678,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             int pTypeStars = 0;              // the '*'s parseTypeSpecifier took
             int pTsInner = 0;                // the far pointer's pointee's own levels (#990)
             int pEncoding = -1;              // (#778)
+            bool pTsPtrConst = false;        // T *const read with the type (see below)
 
             {
                 auto ts = parseTypeSpecifier();
@@ -1666,7 +1694,13 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                              (ts.name == "char" || ts.name == "short" || ts.name == "int" || ts.name == "long");
                     pBaseRestrict = ts.lastStarRestrict && ts.starsParsed > 0;
                     if (ts.isVolatile) pIsVolatile = true;
-                    if (ts.isConst) pIsConst = true;
+                    // (T *const p: the const after the last '*' is p's own, not
+                    // what it points to: *p = v is fine; #1097, Csmith's
+                    // int32_t * const p_43 parameters. One after an inner '*'
+                    // still counts as the pointee's, as before)
+                    bool lastConst = ts.starsParsed && ts.lastStarConst;
+                    if (lastConst) pTsPtrConst = true;
+                    if (ts.baseConst || (ts.isConst && !lastConst)) pIsConst = true;
                     if (!ts.arrayDims.empty()) {
                         pBasePtrLevel++; // array dims decay to pointer
                         pTypedefDims = ts.arrayDims;
@@ -1813,6 +1847,9 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
 
             // Handle const/volatile after * (qualifies the pointer itself)
             bool pIsPointerConst = false, pPtrVolatile = false, pRestrict = false;
+            // (a const after the type's own last '*': p's, unless more '*'s follow,
+            // then the pointee's as before)
+            if (pTsPtrConst) { if (pPtrLevel == pBasePtrLevel) pIsPointerConst = true; else pIsConst = true; }
             while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
                 if (match(TokenType::CONST)) pIsPointerConst = true;
                 else if (match(TokenType::VOLATILE)) pPtrVolatile = true;
@@ -5681,6 +5718,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
 
     // Consume pointer stars (the first after a function type, typedef void fn(int):
     // fn * is the function pointer it already is)
+    ts.baseConst = ts.isConst;
     while (match(TokenType::STAR)) {
         if (fnTypeAlias) { fnTypeAlias = false; continue; }
         ts.pointerLevel++;

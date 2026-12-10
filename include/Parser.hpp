@@ -236,6 +236,7 @@ private:
         int starsParsed = 0;    // '*'s after the type consumed here
         int farInner = -1;      // T * __far *: the levels before the far '*' (#990; -1: none)
         bool lastStarConst = false; // a const after the last of them (T *const)
+        bool baseConst = false;     // a const before the first of them (const T *)
         bool lastStarRestrict = false; // a restrict after the last of them (T *restrict)
         bool lastStarVolatile = false; // a volatile after the last of them (T *volatile)
     };

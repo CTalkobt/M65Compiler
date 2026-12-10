@@ -10,6 +10,10 @@
  *   [5] sprintf flags, width, precision and length modifiers
  *   [6] ~ and unary - on long; a long tested for truth in &&
  *   [7] $AA sentinel
+ *
+ * split_tu: whole: [3] needs ra() in the same file as call_ra (cc45 then
+ * keeps call_ra's call of it from becoming a tail jump; across files it is
+ * one, as GCC makes it)
  */
 #include <stdio.h>
 #include <string.h>

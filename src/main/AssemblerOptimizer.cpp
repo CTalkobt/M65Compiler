@@ -2513,7 +2513,14 @@ bool AssemblerOptimizer::optimizeInternal(
             fm.n++;
         }
         if (s->type == AssemblerParser::Statement::INSTRUCTION || s->isSimulatedOp()) prevInstr = s;
-        else if (s->type == AssemblerParser::Statement::DIRECTIVE && !isLocDirective(s)) prevInstr = nullptr;
+        // a label on a line of its own runs on into what follows: a label after
+        // it is fallen into (@sc_false: @sc_done: took the registers of the one
+        // branch to @sc_done, though the branches to @sc_false reach it too; an
+        // ldy #0 went, and && 's false path stored through a stale Y; #1097,
+        // Csmith seed 2122). cc45's .loop / .loop_vars tags emit nothing
+        else if (s->type == AssemblerParser::Statement::NONE && !s->label.empty()) prevInstr = s;
+        else if (s->type == AssemblerParser::Statement::DIRECTIVE && !isLocDirective(s) &&
+                 s->dir.name != "loop" && s->dir.name != "loop_vars") prevInstr = nullptr;
 
         // Skip all optimizations for statements in no-optimize regions and
         // self-modified instructions: emitted as written, and what they do

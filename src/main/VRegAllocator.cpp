@@ -819,9 +819,16 @@ void VRegAllocator::assignLocations(const ir::Function& fn) {
         // convention) or staged there (stack convention) before the JSR: it
         // does not cross it. Not when a stack-convention call's arguments
         // take more than 32 bytes: the staging runs into the register pool.
+        // (A range that starts at a call crosses it too, unless the call
+        // defines the value: a value live around a loop's back edge starts
+        // at the loop's first instruction, which can be a call; #1095: a
+        // pointer kept in the pool over jsr _at in test_vt100's row_is,
+        // split one function per file)
         bool crossesCall = false;
         for (int ci : callIndices) {
-            if (ci > lr.firstDef && (ci < lr.lastUse || (ci == lr.lastUse && !zpCallIndices.count(ci)))) {
+            bool startsHere = ci == lr.firstDef && !(flatInsts_[ci].inst->dest.isVreg() &&
+                                                     flatInsts_[ci].inst->dest.vregId == lr.vregId);
+            if ((ci > lr.firstDef || startsHere) && (ci < lr.lastUse || (ci == lr.lastUse && !zpCallIndices.count(ci)))) {
                 crossesCall = true;
                 break;
             }

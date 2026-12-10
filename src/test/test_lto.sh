@@ -334,6 +334,96 @@ if $BIN/cc45 -O2 -DISR_MIX -c $C/a.c -o "$TMP/iam.o45" && $BIN/cc45 -O2 -c $C/b.
 else
     bad "B5 + interrupt: errors: $(head -2 "$TMP/isrm.log") / $(head -2 "$TMP/isrn.log")"
 fi
+# --- found by splitting the test programs one function per file (#1095) -----------
+# lto_split/addr_*: a compound assignment through a pointer at a constant
+# address inlined from another object (no .extern for the address);
+# lto_split/cyc_*: report (cyc_b.c) inlined into check (cyc_a.c) turns
+# check's tail call into calls of again, which calls check: check is put on
+# the cycle by the inlining and is given a frame too; lto_split/sbv_*: a
+# struct passed by value whose address the callee takes, inlined: the
+# parameter kept in memory; lto_split/pta_*: *p of an extern pointer to an
+# array (cc45: the array, also without LTO); lto_split/adf_*: &f of a
+# function only declared (cc45: an extern); lto_split/lr_*: loads of a
+# global after stores into it, the passes run again after inlining (an
+# offset global, @x+6, is x); lto_split/rp_*: a pointer live around a
+# loop whose first instruction is a call of another object's function kept
+# out of the register pool (cc45, also without LTO). Both conventions
+C=src/test-resources/lto_split
+spl_run() {   # prg -> the results at $C0C0 (xemu), or "" without xemu
+    command -v xemu-xmega65 >/dev/null || return 0
+    rm -f "$TMP/spl.mem"
+    timeout 20 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/spl.mem" -prg "$1" \
+        </dev/null >/dev/null 2>&1
+    od -An -tx1 -j $((0xC0C0)) -N 2 "$TMP/spl.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //'
+}
+for sp in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib"; do
+    IFS='|' read -r sname sflags slib <<< "$sp"
+    if $BIN/cc45 -O2 $sflags -c $C/addr_lib.c -o "$TMP/sa1.o45" && $BIN/cc45 -O2 $sflags -c $C/addr_main.c -o "$TMP/sa2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sa.rep" -o "$TMP/sa.prg" "$TMP/sa1.o45" "$TMP/sa2.o45" lib/build/$slib \
+            > "$TMP/sa.log" 2>&1 &&
+       grep -q '^inline _compound into _main$' "$TMP/sa.rep"; then
+        r=$(spl_run "$TMP/sa.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B7 ($sname): stores at a constant address inlined across files${r:+ (xemu)}"
+        else bad "B7 ($sname): lto_split/addr's results: $r"; fi
+    else
+        bad "B7 ($sname): lto_split/addr: $(head -2 "$TMP/sa.log")"
+    fi
+    if $BIN/cc45 -O2 $sflags -c $C/cyc_a.c -o "$TMP/sc1.o45" && $BIN/cc45 -O2 $sflags -c $C/cyc_b.c -o "$TMP/sc2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sc.rep" -o "$TMP/sc.prg" "$TMP/sc1.o45" "$TMP/sc2.o45" lib/build/$slib \
+            > "$TMP/sc.log" 2>&1 &&
+       grep -q '^inline _report into _check$' "$TMP/sc.rep" && grep -q '^frame _check$' "$TMP/sc.rep"; then
+        r=$(spl_run "$TMP/sc.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B5+B7 ($sname): a function the inlining puts on a cycle given a frame${r:+ (xemu)}"
+        else bad "B5+B7 ($sname): lto_split/cyc's results: $r"; fi
+    else
+        bad "B5+B7 ($sname): lto_split/cyc: $(head -2 "$TMP/sc.log") $(grep -E '^inline|^frame' "$TMP/sc.rep" 2>/dev/null | tr '\n' ' ')"
+    fi
+    if $BIN/cc45 -O2 $sflags -c $C/sbv_lib.c -o "$TMP/sv1.o45" && $BIN/cc45 -O2 $sflags -c $C/sbv_main.c -o "$TMP/sv2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sv.rep" -o "$TMP/sv.prg" "$TMP/sv1.o45" "$TMP/sv2.o45" lib/build/$slib \
+            > "$TMP/sv.log" 2>&1 &&
+       grep -q '^inline _foo into _main$' "$TMP/sv.rep"; then
+        r=$(spl_run "$TMP/sv.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B7 ($sname): a parameter whose address is taken, inlined across files${r:+ (xemu)}"
+        else bad "B7 ($sname): lto_split/sbv's results: $r"; fi
+    else
+        bad "B7 ($sname): lto_split/sbv: $(head -2 "$TMP/sv.log")"
+    fi
+    if $BIN/cc45 -O2 $sflags -c $C/lr_lib.c -o "$TMP/sl1.o45" && $BIN/cc45 -O2 $sflags -c $C/lr_main.c -o "$TMP/sl2.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/sl.rep" -o "$TMP/sl.prg" "$TMP/sl1.o45" "$TMP/sl2.o45" lib/build/$slib > "$TMP/sl.log" 2>&1 &&
+       grep -q '^inline _bump_x into _main$' "$TMP/sl.rep"; then
+        r=$(spl_run "$TMP/sl.prg")
+        if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "B7 ($sname): a global loaded again after stores into it, inlined across files${r:+ (xemu)}"
+        else bad "B7 ($sname): lto_split/lr's results: $r"; fi
+    else
+        bad "B7 ($sname): lto_split/lr: $(head -2 "$TMP/sl.log")"
+    fi
+    for plto in "" "-fno-lto"; do
+        if $BIN/cc45 -O2 $sflags $plto -c $C/rp_lib.c -o "$TMP/sr1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/rp_main.c -o "$TMP/sr2.o45" &&
+           $BIN/ln45 -basic -o "$TMP/sr.prg" "$TMP/sr1.o45" "$TMP/sr2.o45" lib/build/$slib > "$TMP/sr.log" 2>&1; then
+            r=$(spl_run "$TMP/sr.prg")
+            if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "cc45 ($sname${plto:+ $plto}): a value live around a loop that starts with a call kept out of the register pool${r:+ (xemu)}"
+            else bad "cc45 ($sname${plto:+ $plto}): lto_split/rp's results: $r"; fi
+        else
+            bad "cc45 ($sname${plto:+ $plto}): lto_split/rp: $(head -2 "$TMP/sr.log")"
+        fi
+        if $BIN/cc45 -O2 $sflags $plto -c $C/adf_lib.c -o "$TMP/sf1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/adf_main.c -o "$TMP/sf2.o45" &&
+           $BIN/ln45 -basic -o "$TMP/sf.prg" "$TMP/sf1.o45" "$TMP/sf2.o45" lib/build/$slib > "$TMP/sf.log" 2>&1; then
+            r=$(spl_run "$TMP/sf.prg")
+            if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "cc45 ($sname${plto:+ $plto}): &f of a function defined in another file${r:+ (xemu)}"
+            else bad "cc45 ($sname${plto:+ $plto}): lto_split/adf's results: $r"; fi
+        else
+            bad "cc45 ($sname${plto:+ $plto}): lto_split/adf: $(head -2 "$TMP/sf.log")"
+        fi
+        if $BIN/cc45 -O2 $sflags $plto -c $C/pta_lib.c -o "$TMP/sp1.o45" && $BIN/cc45 -O2 $sflags $plto -c $C/pta_main.c -o "$TMP/sp2.o45" &&
+           $BIN/ln45 -basic -o "$TMP/sp.prg" "$TMP/sp1.o45" "$TMP/sp2.o45" lib/build/$slib > "$TMP/sp.log" 2>&1; then
+            r=$(spl_run "$TMP/sp.prg")
+            if [ -z "$r" ] || [ "$r" = "01 aa" ]; then ok "cc45 ($sname${plto:+ $plto}): *p of an extern pointer to an array${r:+ (xemu)}"
+            else bad "cc45 ($sname${plto:+ $plto}): lto_split/pta's results: $r"; fi
+        else
+            bad "cc45 ($sname${plto:+ $plto}): lto_split/pta: $(head -2 "$TMP/sp.log")"
+        fi
+    done
+done
 
 # --- base-page bytes an asm object keeps (.bpreserve, #1075) ---------------------
 # test_wide_shiftdiv_xemu's base-page blocks reach $F1. An asm object with

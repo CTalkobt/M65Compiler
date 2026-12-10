@@ -71,6 +71,32 @@ run_one() {
     if ! $LD -basic -o "$prg" "$CRT0" "$obj" "$LIB" > "$BUILD_DIR/$name.link.log" 2>&1; then
         echo "LINK FAIL: $name"; return
     fi
+    # SPLIT=1 (#1095): the program built again from one file per function
+    # (src/test/split_tu.py) and that one run; one the splitter leaves alone,
+    # or whose parts do not build, runs as one file ($BUILD_DIR/split.log)
+    if [ "${SPLIT:-0}" = 1 ]; then
+        local sd="$BUILD_DIR/$name.split" parts p objs="" err why=""
+        rm -rf "$sd"
+        if ! parts=$(python3 src/test/split_tu.py --cc "$CC -O2 $GTE_CFLAGS -I$GTE_DIR" "$f" "$sd" 2>"$BUILD_DIR/$name.split.err"); then
+            why=$(head -1 "$BUILD_DIR/$name.split.err" | sed 's/^SKIP: //')
+        else
+            for p in $parts; do
+                if ! err=$($CC -c -O2 $GTE_CFLAGS -I"$GTE_DIR" "$p" -o "${p%.c}.o45" 2>&1); then
+                    why="part $(basename "$p") does not compile: $(echo "$err" | grep -m1 -i error | cut -c1-160)"; break
+                fi
+                objs="$objs ${p%.c}.o45"
+            done
+            if [ -z "$why" ] && ! err=$($LD -basic -o "$sd/$name.prg" "$CRT0" $objs "$LIB" 2>&1); then
+                why="the parts do not link: $(echo "$err" | grep -m1 -i error | cut -c1-160)"
+            fi
+        fi
+        if [ -z "$why" ]; then
+            prg="$sd/$name.prg"
+            echo "SPLIT $name: $(echo $parts | wc -w) parts" >> "$BUILD_DIR/split.log"
+        else
+            echo "WHOLE $name: $why" >> "$BUILD_DIR/split.log"
+        fi
+    fi
     local mem="$BUILD_DIR/$name.mem" res status attempt ran
     # A run that times out or leaves no memory dump is retried once: under a
     # fully loaded machine that is the emulator, not the program
@@ -125,6 +151,7 @@ TOTAL=$(echo "$TEST_FILES" | wc -l)
 echo "Running $TOTAL GTE tests ($JOBS parallel)..."
 
 RESULTS="$BUILD_DIR/results.txt"
+[ "${SPLIT:-0}" = 1 ] && : > "$BUILD_DIR/split.log"
 echo "$TEST_FILES" | xargs -P "$JOBS" -I{} bash -c 'run_one "$@"' _ {} | sort -t: -k2 > "$RESULTS"
 grep -v "^PASS" "$RESULTS"
 
@@ -142,6 +169,12 @@ echo "Skipped: $skipped"
 echo "Failed Compile: $failed_compile"
 echo "Failed Link: $failed_link"
 echo "Failed Run: $failed_run"
+if [ "${SPLIT:-0}" = 1 ]; then
+    echo "SPLIT=1: $(grep -c '^SPLIT' "$BUILD_DIR/split.log") run from one file per function," \
+         "$(grep -c '^WHOLE' "$BUILD_DIR/split.log") as one file ($BUILD_DIR/split.log):"
+    grep '^WHOLE' "$BUILD_DIR/split.log" | sed 's/^WHOLE [^:]*: //' | sed 's/[0-9][0-9]*/N/g' | cut -c1-70 |
+        sort | uniq -c | sort -rn | head -12
+fi
 
 if [ $((failed_compile + failed_link + failed_run)) -gt 0 ]; then
     exit 1

@@ -1218,9 +1218,13 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             return getExprTypeInfo(bin->right.get());
         }
         // A vector operation: the vector type (a comparison: the mask vector)
+        // For arithmetic/bitwise ops, result type comes from operands (each
+        // operand's type asked for once: a + b + c ... is left-nested)
+        auto lhs = getExprTypeInfo(bin->left.get());
+        auto rhs = getExprTypeInfo(bin->right.get());
         if (bin->op != "&&" && bin->op != "||") {
-            std::string v = vecOf(bin->left.get());
-            if (v.empty()) v = vecOf(bin->right.get());
+            std::string v = bin->left ? vecOf(bin->left.get(), lhs) : "";
+            if (v.empty() && bin->right) v = vecOf(bin->right.get(), rhs);
             if (!v.empty()) {
                 const std::string& o = bin->op;
                 if (o == "==" || o == "!=" || o == "<" || o == ">" || o == "<=" || o == ">=") v = vecMaskType(v);
@@ -1228,9 +1232,6 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
                 return {mapType(tn, 0), tn, false, ir::Type::VOID, getTypeSize(tn, 0)};
             }
         }
-        // For arithmetic/bitwise ops, result type comes from operands
-        auto lhs = getExprTypeInfo(bin->left.get());
-        auto rhs = getExprTypeInfo(bin->right.get());
         // far and near pointers (#68): p ± n the pointer, p - q a long (two
         // near ones: an int)
         bool lnear = lhs.type == ir::Type::I8 && isNearPointerType(lhs.typeName);
@@ -1297,6 +1298,15 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
         // operation truncate it (a + (b + c) lost the carry of b + c)
         if (t == ir::Type::I8 && (bin->op == "+" || bin->op == "-" || bin->op == "*" || bin->op == "<<"))
             t = ir::Type::I16;
+        // a comparison or && ||: an integer, never the operand's type name (q || y,
+        // q a struct pointer and y a long, was a long named 'struct S': "invalid
+        // operands to binary &" on (q || y) & y; #1097, Csmith seed 1087) nor a
+        // pointer
+        const std::string& o = bin->op;
+        if (o == "==" || o == "!=" || o == "<" || o == ">" || o == "<=" || o == ">=" || o == "&&" || o == "||") {
+            if (t == ir::Type::PTR) t = ir::Type::I16;
+            return {t, "", sig, ir::Type::VOID, ir::typeSize(t)};
+        }
         return {t, lhs.typeName, sig, ir::Type::VOID, ir::typeSize(t)};
     }
 
@@ -4978,6 +4988,14 @@ void IRBuilder::visit(VariableDeclaration& node) {
             // T (*p)[M] is indexed like an int a[][M] parameter: its
             // elements are Ts
             globalPtrLevel_[node.name] = node.pointerLevel - (node.ptrArrayDims.empty() ? 0 : 1);
+            // (an extern declaration's too: *p of `extern T (*p)[M]` is the
+            // array, not a T read through p; #1095, GCC's strlen-6 split)
+            if (!node.ptrArrayDims.empty()) {
+                std::vector<int> d{0};
+                d.insert(d.end(), node.ptrArrayDims.begin(), node.ptrArrayDims.end());
+                globalPtrArrayDims_[node.name] = d;
+                paramArrayDims_[node.name] = d;
+            }
             globalSigned_[node.name] = node.isSigned;
             globalPlainUnsigned_[node.name] = node.isPlainUnsigned;
             globalRegister_[node.name] = node.isRegister;
@@ -5010,7 +5028,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         gv.bank = node.bank;
         NoescapeInit noescapeInit(initNoescape_, inStaticInit_, gv.noescape);
         declaredAlign_[node.name] = gv.align;
-        if (!node.ptrArrayDims.empty()) {
+        if (!node.ptrArrayDims.empty()) {   // (before the initializer; recordGlobalType sets them again)
             std::vector<int> d{0};
             d.insert(d.end(), node.ptrArrayDims.begin(), node.ptrArrayDims.end());
             globalPtrArrayDims_[node.name] = d;
@@ -6673,7 +6691,12 @@ std::string IRBuilder::vecOfType(const std::string& typeName, int ptrLevel) {
 // The vector struct an expression's value has, or ""
 std::string IRBuilder::vecOf(Expression* e) {
     if (!e) return "";
-    IRTypeInfo ti = getExprTypeInfo(e);
+    return vecOf(e, getExprTypeInfo(e));
+}
+
+// (ti: e's type, already known: getExprTypeInfo of a + b + c ... asks for
+// each operand's once, not twice, which took 2^n steps for n terms)
+std::string IRBuilder::vecOf(Expression* e, const IRTypeInfo& ti) {
     // a pointer to vectors or an array of them (PTR) is not one; a vector
     // value is I16/I32 or a by-copy parameter
     if (ti.type == ir::Type::PTR && !isAggCopyParam(e)) return "";
@@ -7706,6 +7729,15 @@ void IRBuilder::visit(UnaryOperation& node) {
                 inst.loc = loc(node);
                 emit(inst);
                 lastValue_ = dest;
+            } else if (!globalTypes_.count(vr->name) &&
+                       (functionReturnTypes_.count(vr->name) || staticRenames_.count(vr->name) ||
+                        definedFunctions_.count("_" + vr->name))) {
+                // &f of a function: f's value (its symbol noted, an extern
+                // when f is only declared here; a static function's unique
+                // name; a nested function's trampoline). It was _f with no
+                // .extern: the object did not assemble (#1095, GCC's
+                // 921208-1 split)
+                vr->accept(*this);
             } else {
                 // Global variable
                 auto dest = allocVreg(ir::Type::PTR);
@@ -8927,12 +8959,54 @@ normal_call:
     if (node.callExpr) {
         // Indirect call via function pointer. *fp designates the function fp
         // points to (its value is the same address): (*fp)(...) == fp(...)
+        // So is an element of an array of function pointers, all its
+        // subscripts given ((*t[i])(...); t[i] of a two-dimensional t is
+        // an array, which *t[i] does read through), and a struct's function
+        // pointer member ((*s.f)(...)): they were read through as if they
+        // pointed to a pointer (#1095: GCC's bcp-1 split one function per
+        // file, its tables then not folded away)
+        auto arrayDimsOf = [&](const std::string& name) -> size_t {   // (0: not an array)
+            if (auto it = localArrayDims_.find(name); it != localArrayDims_.end()) return it->second.size();
+            if (auto g = globalArrayDims_.find(name); g != globalArrayDims_.end() && !locals_.count(name))
+                return g->second.size();
+            return 0;
+        };
+        // (a pointer to a function pointer, fp *pp, is not one: (*pp)(...)
+        // reads the function pointer pp points to)
+        auto ptrLevelOf = [&](const std::string& name) -> int {   // (-1: not known)
+            if (auto it = localPtrLevel_.find(name); it != localPtrLevel_.end()) return it->second;
+            if (locals_.count(name)) return -1;
+            if (auto g = globalPtrLevel_.find(name); g != globalPtrLevel_.end()) return g->second;
+            return -1;
+        };
+        std::function<bool(Expression*)> fnPtrValue = [&](Expression* e) -> bool {
+            // (an array of function pointers is not one: (*t)(...) calls t[0])
+            if (auto* vr = dynamic_cast<VariableReference*>(e))
+                return (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 0 && ptrLevelOf(vr->name) <= 1) ||
+                       allFunctions_.count(vr->name) || functionReturnTypes_.count(vr->name);
+            // *t of a one-dimensional t: t[0]; *fp (a function, whose value
+            // is fp's): (**fp)(...) == fp(...)
+            if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
+                if (u->op != "*") return false;
+                if (auto* vr = dynamic_cast<VariableReference*>(u->operand.get()))
+                    if (fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == 1 && ptrLevelOf(vr->name) <= 1) return true;
+                return fnPtrValue(u->operand.get());
+            }
+            if (auto* aa = dynamic_cast<ArrayAccess*>(e)) {
+                size_t n = 1;
+                Expression* b = aa->arrayExpr.get();
+                while (auto* inner = dynamic_cast<ArrayAccess*>(b)) { b = inner->arrayExpr.get(); n++; }
+                auto* vr = dynamic_cast<VariableReference*>(b);
+                return vr && fnPtrSigs_.count(vr->name) && arrayDimsOf(vr->name) == n && ptrLevelOf(vr->name) <= 1;
+            }
+            if (auto* ma = dynamic_cast<MemberAccess*>(e))
+                if (const IRMemberInfo* mi = arrayMemberOf(ma))
+                    return mi->funcPtrSig && mi->arrayDims.empty() && mi->pointerLevel <= 1;
+            return false;
+        };
         Expression* target = node.callExpr.get();
         while (auto* u = dynamic_cast<UnaryOperation*>(target)) {
-            if (u->op != "*") break;
-            auto* vr = dynamic_cast<VariableReference*>(u->operand.get());
-            if (!vr || !(fnPtrSigs_.count(vr->name) || allFunctions_.count(vr->name) ||
-                         functionReturnTypes_.count(vr->name))) break;
+            if (u->op != "*" || !fnPtrValue(u->operand.get())) break;
             target = u->operand.get();
         }
         target->accept(*this);
