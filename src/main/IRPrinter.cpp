@@ -91,6 +91,13 @@ const char* typeName(Type t) {
     return "?";
 }
 
+// an instruction's i-th extra operand, or none (a damaged IR record, nm45 /
+// objdump45 --ir: printed, not read past the end, #1099)
+static const Operand& argAt(const Inst& inst, size_t i) {
+    static const Operand none{};
+    return i < inst.args.size() ? inst.args[i] : none;
+}
+
 std::string Printer::operandStr(const Operand& op) {
     switch (op.kind) {
         case OperandKind::NONE:   return "_";
@@ -182,13 +189,13 @@ void Printer::print(std::ostream& out, const Inst& inst) {
             return;
 
         case Op::ADDR_UPLEVEL:
-            out << operandStr(inst.dest) << " = addr_uplevel levels=" << operandStr(inst.args[1]) 
-                << ", target=" << inst.args[0].name << "(v" << inst.args[0].vregId << ")" << locComment << "\n";
+            out << operandStr(inst.dest) << " = addr_uplevel levels=" << operandStr(argAt(inst, 1)) 
+                << ", target=" << argAt(inst, 0).name << "(v" << argAt(inst, 0).vregId << ")" << locComment << "\n";
             return;
 
         case Op::ADDR_ELEM:
             out << operandStr(inst.dest) << " = addr_elem " << operandStr(inst.src1)
-                << ", " << operandStr(inst.src2) << ", " << operandStr(inst.args[0]) << locComment << "\n";
+                << ", " << operandStr(inst.src2) << ", " << operandStr(argAt(inst, 0)) << locComment << "\n";
             return;
 
         case Op::GET_FP:
@@ -207,7 +214,7 @@ void Printer::print(std::ostream& out, const Inst& inst) {
 
         case Op::TRAMPOLINE:
             out << operandStr(inst.dest) << " = trampoline target=" << operandStr(inst.src1)
-                << ", link=" << operandStr(inst.src2) << ", buf=" << operandStr(inst.args[0]) << locComment << "\n";
+                << ", link=" << operandStr(inst.src2) << ", buf=" << operandStr(argAt(inst, 0)) << locComment << "\n";
             return;
 
         case Op::PHI:
@@ -247,7 +254,9 @@ void Printer::print(std::ostream& out, const Function& fn) {
     out << "fn " << fn.name << "(";
     for (size_t i = 0; i < fn.paramTypes.size(); i++) {
         if (i > 0) out << ", ";
-        out << typeName(fn.paramTypes[i]) << " " << fn.paramNames[i];
+        out << typeName(fn.paramTypes[i]) << " ";
+        // (fewer names than types: a damaged IR record, #1099)
+        if (i < fn.paramNames.size()) out << fn.paramNames[i];
     }
     out << ") -> " << typeName(fn.returnType);
     if (fn.conv == CallConv::ZP) out << " [fastcall]";

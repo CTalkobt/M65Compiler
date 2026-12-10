@@ -50,6 +50,13 @@ struct In {
             if (!(b & 0x80)) return v;
         }
     }
+    // a count of elements: each takes at least a byte, so one over the bytes
+    // left is a damaged record (not a vector of that size, #1099)
+    size_t n() {
+        uint64_t v = u();
+        if (v > d.size() - at) throw std::runtime_error("a count past the record's end");
+        return (size_t)v;
+    }
     int64_t s() { uint64_t v = u(); return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
     bool b() { return u() != 0; }
     int i() { return (int)s(); }
@@ -301,15 +308,15 @@ void get(In& i, ir::Inst& x) {
     x.resultByteWidth = (uint8_t)i.u();
     x.elemOffset = i.i();
     x.stride = i.i();
-    x.args.resize(i.u());
+    x.args.resize(i.n());
     for (auto& a : x.args) get(i, a);
     x.callConv = i.e<ir::CallConv>();
     x.isRegparm = i.b();
     x.isTailCall = i.b();
     x.callSig = i.str();
-    x.switchCases.resize(i.u());
+    x.switchCases.resize(i.n());
     for (auto& [v, l] : x.switchCases) { v = i.s(); l = i.str(); }
-    x.phiIncoming.resize(i.u());
+    x.phiIncoming.resize(i.n());
     for (auto& [v, l] : x.phiIncoming) { get(i, v); l = i.str(); }
     x.asmText = i.str();
     get(i, x.loc);
@@ -327,9 +334,9 @@ void get(In& i, ir::Function& f) {
     f.name = i.str();
     f.returnType = i.e<ir::Type>();
     f.conv = i.e<ir::CallConv>();
-    f.paramTypes.resize(i.u());
+    f.paramTypes.resize(i.n());
     for (auto& t : f.paramTypes) t = i.e<ir::Type>();
-    f.paramNames.resize(i.u());
+    f.paramNames.resize(i.n());
     for (auto& n : f.paramNames) n = i.str();
     f.isVariadic = i.b();
     f.ptrSig = i.str();
@@ -357,11 +364,11 @@ void get(In& i, ir::Function& f) {
     f.declLine = i.i();
     f.declFile = i.str();
     f.declColumn = i.i();
-    f.blocks.resize(i.u());
+    f.blocks.resize(i.n());
     for (auto& bl : f.blocks) {
         bl.label = i.str();
         bl.cold = i.b();
-        bl.insts.resize(i.u());
+        bl.insts.resize(i.n());
         for (auto& in : bl.insts) get(i, in);
     }
     f.nextVreg = (uint32_t)i.u();
@@ -372,7 +379,7 @@ void get(In& i, ir::Function& f) {
     for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.vregAlign[k] = i.i(); }
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.localNames[k] = (uint32_t)i.u(); }
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.debugTypes[k] = i.str(); }
-    f.localNamesOrder.resize(i.u());
+    f.localNamesOrder.resize(i.n());
     for (auto& n : f.localNamesOrder) n = i.str();
     getSet(i, f.memoryVregs);
     getSet(i, f.volatileVregs);
@@ -395,16 +402,16 @@ void get(In& i, ir::Module::GlobalVar& g) {
     g.isStatic = i.b();
     g.hasInitValue = i.b();
     g.initValue = i.s();
-    g.initList.resize(i.u());
+    g.initList.resize(i.n());
     for (auto& v : g.initList) v = i.s();
-    g.initLabels.resize(i.u());
+    g.initLabels.resize(i.n());
     for (auto& l : g.initLabels) l = i.str();
-    g.vtableMethodNames.resize(i.u());
+    g.vtableMethodNames.resize(i.n());
     for (auto& l : g.vtableMethodNames) l = i.str();
     g.addressSpace = i.i();
     g.align = i.i();
     g.hasImage = i.b();
-    g.initBytes.resize(i.u());
+    g.initBytes.resize(i.n());
     for (auto& v : g.initBytes) v = (uint8_t)i.u();
     for (uint64_t n = i.u(); n; n--) { int k = i.i(); g.initWords[k] = i.str(); }
     for (uint64_t n = i.u(); n; n--) {
@@ -420,9 +427,9 @@ void get(In& i, ir::Module::GlobalVar& g) {
 
 void get(In& i, ir::Module& m) {
     m.sourceFile = i.str();
-    m.debugGlobals.resize(i.u());
+    m.debugGlobals.resize(i.n());
     for (auto& g : m.debugGlobals) { g.name = i.str(); g.symbol = i.str(); g.type = i.str(); g.function = i.str(); g.fileStatic = i.b(); }
-    m.debugTypes.resize(i.u());
+    m.debugTypes.resize(i.n());
     for (auto& t : m.debugTypes) t = i.str();
     m.saveZP = i.b();
     m.fastFloat = i.b();
@@ -430,9 +437,9 @@ void get(In& i, ir::Module& m) {
     m.floatSprintfArg = i.b();
     m.floatScanfArg = i.b();
     m.callsVscanf = i.b();
-    m.fileAsm.resize(i.u());
+    m.fileAsm.resize(i.n());
     for (auto& a : m.fileAsm) a = i.str();
-    m.unpackSites.resize(i.u());
+    m.unpackSites.resize(i.n());
     for (auto& u : m.unpackSites) { u.format = i.i(); u.file = i.str(); u.line = i.i(); u.column = i.i(); u.what = i.str(); }
     m.setBP = i.i();
     m.stackTop = i.i();
@@ -443,16 +450,16 @@ void get(In& i, ir::Module& m) {
     m.maxUnrollBytes = i.i();
     m.functions.clear();
     for (uint64_t n = i.u(); n; n--) { m.functions.emplace_back(); get(i, m.functions.back()); }
-    m.externs.resize(i.u());
+    m.externs.resize(i.n());
     for (auto& x : m.externs) x = i.str();
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); m.zpExterns[k] = i.i(); }
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); m.externSizes[k] = i.i(); }
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); m.pureFunctions[k] = i.i(); }
     getSet(i, m.volatileGlobals);
-    m.globals.resize(i.u());
+    m.globals.resize(i.n());
     for (auto& g : m.globals) get(i, g);
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); m.sections[k] = (long)i.s(); }
-    m.strings.resize(i.u());
+    m.strings.resize(i.n());
     for (auto& s : m.strings) {
         s.label = i.str(); s.value = i.str(); s.escMask = i.str(); s.encoding = i.i();
         s.isAscii = i.b(); s.wide = i.b(); s.noescape = i.b(); s.far = i.b();
@@ -512,10 +519,10 @@ bool irser::read(const std::vector<uint8_t>& data, Record& record, std::string& 
         uint64_t format = i.u();
         if (format != FORMAT) throw std::runtime_error("IR record format " + std::to_string(format) + ", not " +
                                                        std::to_string(FORMAT));
-        i.table.resize(i.u());
+        i.table.resize(i.n());
         for (auto& t : i.table) {
             uint64_t n = i.u();
-            if (i.at + n > data.size()) throw std::runtime_error("the record ends early");
+            if (n > data.size() - i.at) throw std::runtime_error("the record ends early");
             t.assign(data.begin() + i.at, data.begin() + i.at + n);
             i.at += n;
         }

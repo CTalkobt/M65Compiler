@@ -739,7 +739,7 @@ $(LIB_DIR):
 .PHONY: libca45 lib45-libraries lib45-sizes lib45-clean show-lib-deps parallel-build
 .PHONY: all clean test man test-regression stdlib bench bench-optimizer bench-stdlib
 .PHONY: lib install install_local uninstall
-.PHONY: lint-lib check-deps FORCE
+.PHONY: lint-lib check-deps FORCE fuzz fuzz-run
 .PHONY: uninstall_local cppcheck coverage coverage-build coverage-clean
 .PHONY: coverage-report docker docker-runtime test-assembler test-const
 .PHONY: test-restrict test-register test-cast-fold test-o45 test-move-fill
@@ -843,6 +843,17 @@ sanitize-test:
 	-@$(SANITIZE_ENV) env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL $(MAKE) SANITIZE=1 test; echo $$? > $(SANITIZE_DIR)/test.status
 	-@$(SANITIZE_ENV) bash src/test/test_lto.sh; echo $$? > $(SANITIZE_DIR)/lto.status
 	@bash src/test/sanitize_report.sh $(SANITIZE_DIR)
+
+# Fuzzing the readers of object, archive, IR, overlay and PRG files (#1099):
+# src/test/fuzz/fuzz.sh. `make fuzz` builds the targets (libFuzzer with clang,
+# else src/test/fuzz/fuzz_main.cpp's mutator; ASan and UBSan); `make fuzz-run`
+# runs each for FUZZ_TIME seconds (60), crashes in build/fuzz/crashes/. make
+# test replays src/test-resources/fuzz/ (fuzz.sh replay).
+FUZZ_TIME ?= 60
+fuzz:
+	@bash src/test/fuzz/fuzz.sh build
+fuzz-run:
+	@bash src/test/fuzz/fuzz.sh run -t $(FUZZ_TIME)
 
 # What the build needs and what this machine has, with the command that
 # installs what is missing on this distribution (#619); fails only when a

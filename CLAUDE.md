@@ -349,7 +349,9 @@ explicit `-O<n>` in ad-hoc test commands too.
 - `SPLIT=1` (#1095) for `test_xemu.sh` and `run_gte_all.sh` (with `LTO=0` too): each test built one function per
   file (`src/test/split_tu.py`), the results the one-file build's; `build/test/split.log` says which stayed whole and
   why (`split_tu: whole: <reason>` in a test's comment). `src/test/bench_lto.sh` (#1096): sizes with and without
-  LTO; `make sanitize-test` (#1098): the tools under ASan/UBSan; `src/test/fuzz/run_csmith.sh` (#1097).
+  LTO; `make sanitize-test` (#1098): the tools under ASan/UBSan; `src/test/fuzz/run_csmith.sh` (#1097);
+  `make fuzz-run` (#1099): the file readers fuzzed (`src/test/fuzz/fuzz.sh`), regression files in
+  `src/test-resources/fuzz/<target>/` replayed by `make test`.
 - `bash src/test/test_cc_interop.sh` — calling-convention interop (13 checks).
 - **On a real MEGA65** (optional, #782): `src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs `make test-xemu`'s cases on
   a MEGA65 over Ethernet (etherload; each test's results sent back by UDP from crt0's `___exit_hook`) and checks them

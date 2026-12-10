@@ -7209,7 +7209,10 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
     // written through a pointer parameter after this call)
     for (const auto& [l, t] : srtOff_) slots.push_back(t);
     for (const auto& r : alloc_.liveRanges()) {
-        if (!(r.firstDef < ci && r.lastUse > ci)) continue;
+        // (a range that starts at the call: a value live around a loop
+        // whose first instruction is this call, #1107; unless it is the
+        // call's own result, skipped below)
+        if (!(r.firstDef <= ci && r.lastUse > ci)) continue;
         if (inst.dest.isVreg() && r.vregId == inst.dest.vregId) continue;
         if (copied.count(r.vregId)) continue;   // (its value after the call: the buffer's)
         if (!alloc_.hasAlloc(r.vregId)) continue;
