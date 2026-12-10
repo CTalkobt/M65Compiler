@@ -2196,6 +2196,22 @@ else
     failed=$((failed + 1))
 fi
 
+# a label on a line of its own runs on into the label after it: there Y is
+# what the branches to the first label left too, not only what the one branch
+# to the second held (the ldy #0 after @sc_done went: an && whose false path
+# stored through a stale Y; #1097, Csmith seed 2122)
+C=build/test/label_fallin
+mkdir -p $C
+printf '    proc _f, W#@_p_x\n    bra @sc_false\n    ldy #0\n    bra @sc_done\n@sc_false:\n    .loop 0\n@sc_done:\n    ldy #0\n    lda #0\n    sta $1234,y\n    rts\n    endproc\n' > $C/a.s45
+if $AS -O2 -c -o $C/a.o45 $C/a.s45 >/dev/null 2>&1 &&
+   [ "$(./bin/objdump45 -d $C/a.o45 | grep -c 'ldy.*#\$00')" = 2 ]; then
+    echo "SUCCESS: a label after a label-only line is fallen into (its ldy stays)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: label after a label-only line: $(./bin/objdump45 -d $C/a.o45 2>&1 | grep -E '^ +[0-9a-f]+:' | tr '\n' ' ')"
+    failed=$((failed + 1))
+fi
+
 # INW/DEW write both bytes of their word: the optimizer keeps the store
 # before them and the loads after them (the store-load pair and the
 # redundant-load passes once removed both, fixed in 0ba52be0 / 75238d48)
