@@ -24,7 +24,7 @@ struct Stats {
 struct Work {
     int generations = 0;      // objects' code generated and assembled (each round counts again)
     int sizeTrials = 0;       // -Os objects generated and assembled to measure an inlining (#1086)
-    double seconds = 0;       // spent generating and assembling, both kinds
+    double seconds = 0;       // spent generating and assembling, both kinds (waiting for the workers, #1110)
 };
 Work& work();
 
@@ -59,5 +59,11 @@ bool candidates(const Unit& unit, std::vector<ZpCandidate>& out, std::ostream& d
 // The object of the code generated from the unit's IR with the facts
 // (nullptr: as cc45 made it). false: why, in diag
 bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>& out, std::ostream& diag);
+
+// Every unit's object (made[u]: generate's), in worker processes at once
+// (#1110: CC45_LTO_JOBS=N, else one per core); the same bytes as one after
+// another. false: why, in diag (each unit that failed, in order)
+bool generateAll(const std::vector<const Unit*>& units, const ProgramFacts* facts,
+                 std::vector<std::vector<uint8_t>>& made, std::ostream& diag);
 
 }  // namespace lto

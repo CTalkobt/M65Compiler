@@ -3419,20 +3419,72 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
         uint64_t l = (uint64_t)a.value * b.size, r = (uint64_t)b.value * a.size;
         return l != r ? l > r : a.value > b.value;
     });
-    auto fits = [&](const std::map<std::string, uint32_t>& sizes) {
-        std::map<std::string, uint32_t> at;
-        for (const auto& [f, len] : zarOrder(sizes, reach)) {
-            std::vector<std::pair<uint32_t, uint32_t>> busy;
-            for (const auto& [g, gat] : at)
-                if (reach[f].count(g) || reach[g].count(f)) busy.push_back({gat, gat + sizes.at(g)});
+    // Whether the blocks fit the area: zarOrder's order, then each block
+    // first-fit above the blocks of the functions active together with it
+    // (computeZarOverlay's placement). On indices and a reach matrix, since
+    // it runs for every candidate (#1110: astrocrash's 3.6 s); the same
+    // order and places as zarOrder on the names
+    std::vector<std::string> names;   // (every function that can have a block, by name)
+    {
+        std::set<std::string> all;
+        for (const auto& [f, len] : fixedSizes) all.insert(f);
+        for (const auto& c : cands) all.insert(c.fn);
+        names.assign(all.begin(), all.end());
+    }
+    const size_t nf = names.size();
+    std::map<std::string, size_t> index;
+    for (size_t i = 0; i < nf; i++) index[names[i]] = i;
+    // R[i * nf + j]: i reaches j (reach[...] as zarOrder reads it)
+    std::vector<char> R(nf * nf, 0);
+    for (size_t i = 0; i < nf; i++) {
+        const auto& r = reach[names[i]];
+        for (size_t j = 0; j < nf; j++) R[i * nf + j] = r.count(names[j]) ? 1 : 0;
+    }
+    std::vector<uint32_t> len(nf, 0);
+    std::vector<size_t> blocks, ordered;
+    std::vector<char> done(nf);
+    std::vector<uint32_t> at(nf);
+    std::vector<std::pair<uint32_t, uint32_t>> busy;
+    auto fitsIdx = [&]() {
+        // zarOrder: the blocks by size (largest first), then name; a block
+        // after every block function that reaches it (and that it does not reach)
+        blocks.clear();
+        for (size_t i = 0; i < nf; i++) if (len[i]) blocks.push_back(i);
+        std::sort(blocks.begin(), blocks.end(), [&](size_t a, size_t b) {
+            return len[a] != len[b] ? len[a] > len[b] : a < b;
+        });
+        ordered.clear();
+        std::fill(done.begin(), done.end(), 0);
+        while (ordered.size() < blocks.size()) {
+            bool progress = false;
+            for (size_t b : blocks) {
+                if (done[b]) continue;
+                bool ready = true;
+                for (size_t o : blocks)
+                    if (o != b && !done[o] && R[o * nf + b] && !R[b * nf + o]) { ready = false; break; }
+                if (!ready) continue;
+                ordered.push_back(b);
+                done[b] = 1;
+                progress = true;
+            }
+            if (!progress)
+                for (size_t b : blocks)
+                    if (!done[b]) { ordered.push_back(b); done[b] = 1; break; }
+        }
+        std::vector<size_t> placed;
+        for (size_t f : ordered) {
+            busy.clear();
+            for (size_t g : placed)
+                if (R[f * nf + g] || R[g * nf + f]) busy.push_back({at[g], at[g] + len[g]});
             std::sort(busy.begin(), busy.end());
             uint32_t pos = 0;
             for (const auto& [lo, hi] : busy) {
-                if (pos + len <= lo) break;
+                if (pos + len[f] <= lo) break;
                 pos = std::max(pos, hi);
             }
-            if (pos + len > area) return false;
+            if (pos + len[f] > area) return false;
             at[f] = pos;
+            placed.push_back(f);
         }
         return true;
     };
@@ -3442,10 +3494,12 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
     // (a block is assembled at $80 up: at most $80-$F1, less the file's __zp
     // variables, which cc45 then keeps out of it)
     const uint32_t blockMax = 0xF2 - 0x80;
+    for (const auto& [f, l] : fixedSizes) len[index.at(f)] = l;
     for (const auto& c : cands) {
         if (sizes[c.fn] + c.size > blockMax) continue;
         sizes[c.fn] += c.size;
-        if (!fits(sizes)) { sizes[c.fn] -= c.size; continue; }
+        len[index.at(c.fn)] += c.size;
+        if (!fitsIdx()) { sizes[c.fn] -= c.size; len[index.at(c.fn)] -= c.size; continue; }
         chosen[c.fn].push_back(c.sym);
         total += c.value;
         bytes += c.size;

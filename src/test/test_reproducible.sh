@@ -8,7 +8,8 @@
 #     both conventions where they build in both), compiled twice and linked
 #     twice: the objects, the PRG, the map, the overlay files and the
 #     --lto-report (less its time lines) the same. The second time in another
-#     directory, with another TZ, locale and TMPDIR
+#     directory, with another TZ, locale and TMPDIR, and the link's code
+#     generated one object after another instead of in 4 worker processes
 #   - the library (lib/Makefile) built twice into directories of its own,
 #     with -j1 and with a job per core (the second with the environment
 #     changed too): every library and object the same
@@ -27,8 +28,10 @@ bad() { echo "FAIL: $1"; failed=$((failed + 1)); }
 # give the same output)
 LOC=$(locale -a 2>/dev/null | grep -m1 -i '^de_DE\.utf-\?8$\|^fr_FR\.utf-\?8$\|^C\.utf-\?8$')
 mkdir -p "$TMP/tmp1" "$TMP/tmp2"
-first()  { env TZ=UTC LC_ALL=C TMPDIR="$TMP/tmp1" "$@"; }
-second() { env TZ=Pacific/Kiritimati LC_ALL="${LOC:-de_DE.UTF-8}" LANG="${LOC:-de_DE.UTF-8}" TMPDIR="$TMP/tmp2" "$@"; }
+# (#1110: the first run's link generates the objects in 4 worker processes,
+# the second's one after another: the same bytes)
+first()  { env TZ=UTC LC_ALL=C TMPDIR="$TMP/tmp1" CC45_LTO_JOBS=4 "$@"; }
+second() { env CC45_LTO_JOBS=1 TZ=Pacific/Kiritimati LC_ALL="${LOC:-de_DE.UTF-8}" LANG="${LOC:-de_DE.UTF-8}" TMPDIR="$TMP/tmp2" "$@"; }
 
 # compare FILE1 FILE2 WHAT: the same bytes (both missing: the same too)
 same() {
