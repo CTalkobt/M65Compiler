@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: link-time code generation in parallel; a faster base-page plan (#1110)
+
+- ln45 generates and assembles the objects with IR at once, in worker processes (one per core, larger objects first).
+  `CC45_LTO_JOBS=N` sets how many; `1` does the work in ln45 itself. An `-Os` object's size trials (#1086) run in the
+  same workers.
+- The base-page plan (`--zp-plan-out`, and LTO's choice of blocks) checks each candidate on indices and a reach
+  matrix. Before, every candidate re-sorted and re-placed every block through maps keyed by name.
+- The output is the same bytes as before, and the same with any number of workers (`test_reproducible.sh` links with
+  4 and with 1). With the machine busy, astrocrash's link took 20 s instead of 60 s, its `--zp-plan-out` link 17 s
+  instead of 74 s, and the `-Os` game's 9 s instead of 16 s (`link-time-codegen.md` B.11).
+
 ### Tests: builds are reproducible (#1100)
 
 - `src/test/test_reproducible.sh` (a `make test` step) compiles and links multi-file programs twice, the second time

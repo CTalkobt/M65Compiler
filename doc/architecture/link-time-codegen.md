@@ -473,8 +473,31 @@ In astrocrash's link the time went to:
 - the probe link that builds the base-page plan (`buildZpPlan`): 3.6 s;
 - inlining across objects: 0.8 s.
 
-#1110 has the fixes: generate the objects in parallel (they are independent), speed up the plan, make the `-Os`
-trials generate only what changed.
+#1110 made it faster, with the same bytes out:
+- **The objects are generated at once, in worker processes** (`lto::generateAll`), as many as there are cores, larger
+  objects first. `CC45_LTO_JOBS=N` sets the number; 1 generates them in ln45 itself. Processes (`fork`), not threads,
+  because the back end and the assembler run in each as they do in cc45. Each object's bytes come back over a pipe,
+  and its messages are printed in the objects' order.
+- **The `-Os` size trials (#1086) of each object run in the same workers.** One object's trials don't depend on
+  another's: each starts from the objects as they were before any inlining. The workers return which callees were
+  kept.
+- **The base-page plan checks each candidate on indices** (`buildZpPlan`'s `fitsIdx`): functions are numbers and
+  reach is a bit matrix. Before, every candidate re-sorted and re-placed every block through maps keyed by name.
+  The order and places are `zarOrder`'s, so the plan is the same.
+
+Measured again on 2026-12-10, old and new ln45 on the same objects, three links each. The machine was busy with
+other work (load about 17 on 12 cores), so the times are higher than the table above's. What matters is the ratio.
+
+| Program | Before #1110 | After | After, `CC45_LTO_JOBS=1` |
+|---|---|---|---|
+| astrocrash, final link | 60.1 s | 20.2 s | 49.3 s |
+| astrocrash, `--zp-plan-out` link | 74.3 s | 17.4 s | 44.6 s |
+| the game, `-Os` | 16.1 s | 9.2 s | 14.7 s |
+| sshterm, `test_ssh_xemu.c`, `test_tgi_xemu.c` (one object each) | 2.3 / 1.1 / 3.0 s | 2.3 / 1.2 / 2.2 s | |
+
+In astrocrash's serial link, the plan's share fell from 14 s to 4 s. The PRG, overlay files, map, plan and
+`--lto-report` are the same bytes as before #1110, and the same whether ln45 uses 1 worker or 12.
+`test_reproducible.sh` links with 4 workers and with 1, and checks that the bytes match.
 
 ### B.10 Stages and order
 

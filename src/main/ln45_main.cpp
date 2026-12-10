@@ -603,12 +603,16 @@ int main(int argc, char** argv) {
         into = configured;
         // (without facts the code is the object's own: the record holds what
         // cc45 generated it from, #1051)
-        std::vector<std::vector<uint8_t>> made(facts ? ltoUnits.size() : 0);
+        std::vector<std::vector<uint8_t>> made;
         std::map<size_t, size_t> objMade;                       // input -> unit
         std::map<std::pair<size_t, size_t>, size_t> memberMade;  // (library, member) -> unit
-        for (size_t u = 0; facts && u < ltoUnits.size(); u++) {
-            if (!lto::generate(ltoUnits[u].unit, facts, made[u], std::cerr)) return false;
-            (ltoUnits[u].lib ? memberMade[{ltoUnits[u].input, ltoUnits[u].member}] : objMade[ltoUnits[u].input]) = u;
+        if (facts) {
+            // (the units at once, in worker processes: #1110)
+            std::vector<const lto::Unit*> us;
+            for (const auto& u : ltoUnits) us.push_back(&u.unit);
+            if (!lto::generateAll(us, facts, made, std::cerr)) return false;
+            for (size_t u = 0; u < ltoUnits.size(); u++)
+                (ltoUnits[u].lib ? memberMade[{ltoUnits[u].input, ltoUnits[u].member}] : objMade[ltoUnits[u].input]) = u;
         }
         for (size_t i = 0; i < objInputs.size(); i++) {
             auto m = objMade.find(i);

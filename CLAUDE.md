@@ -107,7 +107,7 @@ toolchain build is used (`obj/buildid.h`, a hash of the sources). A field added 
 goes into the serializer too (`make test`'s `check_ir_serialized.py` names one missing, #1102; `test_lto.sh`: programs built both ways differ; `test_reproducible.sh`: two links, and the library with `-j1` and `-jN`, the same bytes, #1100). B3 (#1052): ln45
 chooses the base-page blocks for the program (`buildZpPlan` in memory over the candidates of each object's IR,
 `cc45cg::zpCandidates`: what its `cc45.zc.*` records say; `ProgramFacts`, rounds while the register pool grows), so an LTO build is byte for byte the two-pass
-`--zp-plan-out` / `-fzp-plan` build; `ln45 --lto-report` (its last lines: the code generated and the time, #1104; astrocrash's link 17.5 s, #1110), `nm45 --ir`, `objdump45 --ir`. Rebuild with a full `make`:
+`--zp-plan-out` / `-fzp-plan` build; `ln45 --lto-report` (its last lines: the code generated and the time, #1104); the objects generated at once in worker processes, `fork`, and the `-Os` trials too, `CC45_LTO_JOBS=N` (1: in ln45), the base-page plan on indices (#1110: astrocrash's link 3x faster, the same bytes), `nm45 --ir`, `objdump45 --ir`. Rebuild with a full `make`:
 `make bin/ln45` alone gives ln45 another build id than cc45 (every record then "from another build").
 
 ### Code Overlays (details: `doc/bin/ln45.md#code-overlays`)
@@ -375,7 +375,7 @@ Only these read configuration (`doc/bin/CONFIGURATION.md`):
 
 ln45, ar45, nm45, objdump45, disk45, tune45 and deploy45 have no config files (deploy45: `M65_HOST`,
 `M65_DEVICE`, `M65_SPEED`, `U64_HOST`, `U64_PASSWORD`, `ETHERLOAD`, `M65`, `MEGA65_FTP`). Environment:
-`CC45_INCLUDE`, `CC45_LIB` (ln45 library search), `CC45_DUMP_IR=1` (IR to stderr),
+`CC45_INCLUDE`, `CC45_LIB` (ln45 library search), `CC45_LTO_JOBS` (ln45's LTO workers), `CC45_DUMP_IR=1` (IR to stderr),
 `CC45_OPMARK=1` (IR operation markers in the assembly; `src/test/opsize.py`
 totals code bytes by IR operation).
 

@@ -7,10 +7,18 @@
 #include "IRInline.hpp"
 #include "IROptimizer.hpp"
 #include "cc45cg.hpp"
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <functional>
 #include <map>
 #include <sstream>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace lto {
 
@@ -25,6 +33,116 @@ struct Timed {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     ~Timed() { work().seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 };
+// #1110: the jobs of a link's code generation, in worker processes (fork: the
+// back end and the assembler are used as cc45 uses them, one at a time in a
+// process, and each job's result is the bytes it returns, so the output is
+// the same as one after another). CC45_LTO_JOBS=N sets how many at once
+// (1: in this process), else one per core
+int jobs() {
+    if (const char* e = getenv("CC45_LTO_JOBS")) {
+        int n = atoi(e);
+        if (n >= 1) return n;
+    }
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return n >= 1 ? (int)std::min(n, 64L) : 1;
+}
+
+bool writeAll(int fd, const void* data, size_t len) {
+    const char* p = static_cast<const char*>(data);
+    while (len) {
+        ssize_t w = write(fd, p, len);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return false;
+        p += w;
+        len -= (size_t)w;
+    }
+    return true;
+}
+
+// run(i) for i in [0, n), its result a string: in up to jobs() workers, the
+// larger jobs (weight) first, each to the least loaded worker. false: a worker
+// failed (why, in diag)
+bool parallel(size_t n, const std::vector<size_t>& weight, const std::function<std::string(size_t)>& run,
+              std::vector<std::string>& out, std::ostream& diag) {
+    out.assign(n, std::string());
+    size_t workers = std::min((size_t)jobs(), n);
+    if (workers <= 1) {
+        for (size_t i = 0; i < n; i++) out[i] = run(i);
+        return true;
+    }
+    std::vector<size_t> order(n);
+    for (size_t i = 0; i < n; i++) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return weight[a] > weight[b]; });
+    std::vector<std::vector<size_t>> share(workers);
+    std::vector<size_t> load(workers, 0);
+    for (size_t i : order) {
+        size_t w = (size_t)(std::min_element(load.begin(), load.end()) - load.begin());
+        share[w].push_back(i);
+        load[w] += weight[i] + 1;
+    }
+    std::cout.flush();
+    std::cerr.flush();
+    std::vector<pid_t> pids;
+    std::vector<int> fds;
+    for (size_t w = 0; w < workers; w++) {
+        int pfd[2];
+        if (pipe(pfd) != 0) break;
+        pid_t pid = fork();
+        if (pid < 0) { close(pfd[0]); close(pfd[1]); break; }
+        if (pid == 0) {
+            close(pfd[0]);
+            for (size_t i : share[w]) {
+                std::string r = run(i);
+                uint64_t head[2] = {i, r.size()};
+                if (!writeAll(pfd[1], head, sizeof head) || !writeAll(pfd[1], r.data(), r.size())) _exit(2);
+            }
+            _exit(0);
+        }
+        close(pfd[1]);
+        pids.push_back(pid);
+        fds.push_back(pfd[0]);
+    }
+    // (a worker that could not be started: its jobs here)
+    std::vector<bool> got(n, false);
+    for (size_t w = pids.size(); w < workers; w++)
+        for (size_t i : share[w]) { out[i] = run(i); got[i] = true; }
+    bool ok = true;
+    for (size_t w = 0; w < pids.size(); w++) {
+        FILE* f = fdopen(fds[w], "rb");
+        uint64_t head[2];
+        while (f && fread(head, sizeof head, 1, f) == 1) {
+            if (head[0] >= n) { ok = false; break; }
+            std::string r(head[1], '\0');
+            if (head[1] && fread(&r[0], head[1], 1, f) != 1) { ok = false; break; }
+            out[head[0]] = std::move(r);
+            got[head[0]] = true;
+        }
+        if (f) fclose(f); else close(fds[w]);
+        int status = 0;
+        while (waitpid(pids[w], &status, 0) < 0 && errno == EINTR) {}
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            diag << "ln45: link-time code generation: a worker process ended ("
+                 << (WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status))
+                                         : "status " + std::to_string(WEXITSTATUS(status)))
+                 << ")" << std::endl;
+            ok = false;
+        }
+    }
+    for (size_t i = 0; ok && i < n; i++)
+        if (!got[i]) {
+            diag << "ln45: link-time code generation: a worker process gave no result" << std::endl;
+            ok = false;
+        }
+    return ok;
+}
+
+// (a unit's IR instructions: how long its code takes to make, roughly)
+size_t weightOf(const Unit& u) {
+    size_t n = 0;
+    for (const auto& f : u.record.module.functions)
+        for (const auto& b : f.blocks) n += b.insts.size();
+    return n;
+}
 }  // namespace
 
 Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& unit, std::ostream& diag) {
@@ -189,22 +307,37 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
             break;
         }
     }
-    int total = 0;
+    // each unit's callees from other objects
+    std::vector<std::map<std::string, const ir::Function*>> calleesOf(units.size());
+    std::vector<size_t> trial;   // the -Os units with callees: measured first
     for (size_t u = 0; u < units.size(); u++) {
         int limit = units[u]->record.opts.linkInlineSize;
         if (limit <= 0) continue;
-        std::map<std::string, const ir::Function*> callees;
         for (const auto& [name, f] : body)
             if (owner[name] != (int)u && units[owner[name]]->record.module.overlay == units[u]->record.module.overlay)
-                callees[name] = &f;
-        if (callees.empty()) continue;
-        ir::Module& mod = units[u]->record.module;
-        if (units[u]->record.opts.linkInlineNoGrow) {
-            // -Os (#1086): each callee kept only when the object's code is no
-            // larger with it, measured: generated and assembled both ways
-            // (one callee at a time, on what the ones before it kept)
+                calleesOf[u][name] = &f;
+        if (!calleesOf[u].empty() && units[u]->record.opts.linkInlineNoGrow) trial.push_back(u);
+    }
+    // -Os (#1086): each callee kept only when the object's code is no larger
+    // with it, measured: generated and assembled both ways (one callee at a
+    // time, on what the ones before it kept). The units' trials are
+    // independent (each on its own module, the other objects as they were
+    // before any inlining), so they run in the worker processes at once
+    // (#1110); a result: the callees kept, then the ones declined with the
+    // bytes more, a line each
+    std::vector<std::string> trialRes;
+    {
+        std::vector<size_t> weight;
+        for (size_t u : trial) weight.push_back(weightOf(*units[u]) * calleesOf[u].size());
+        int trialsBefore = work().sizeTrials;
+        double secondsBefore = work().seconds;
+        auto start = std::chrono::steady_clock::now();
+        std::ostringstream err;
+        auto measure = [&](size_t t) {
+            size_t u = trial[t];
+            int countBefore = work().sizeTrials;
+            const ir::Module& mod = units[u]->record.module;
             auto sizeOf = [&](const ir::Module& m) -> long {
-                Timed timed;
                 work().sizeTrials++;
                 ir::Module copy = m;
                 std::vector<cc45cg::TrialResult> res;
@@ -217,9 +350,11 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
                 }
                 return (long)res[0].textSize;
             };
+            std::ostringstream out;
             long best = sizeOf(mod);
             std::map<std::string, const ir::Function*> kept;
-            for (const auto& [name, f] : callees) {
+            std::ostringstream declined;
+            for (const auto& [name, f] : calleesOf[u]) {
                 bool called = false;
                 for (const auto& fn : mod.functions)
                     for (const auto& b : fn.blocks)
@@ -235,7 +370,41 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
                 inlineInto(m, *units[u], units, with, body, owner, unused);
                 long s = sizeOf(m);
                 if (best >= 0 && s >= 0 && s <= best) { kept = std::move(with); best = s; }
-                else facts.inlineDeclined.emplace_back(units[u]->name, name, s >= 0 && best >= 0 ? (int)(s - best) : 0);
+                else declined << "- " << name << " " << (s >= 0 && best >= 0 ? (int)(s - best) : 0) << "\n";
+            }
+            for (const auto& [name, f] : kept) out << "+ " << name << "\n";
+            out << declined.str() << "# " << (work().sizeTrials - countBefore) << "\n";
+            return out.str();
+        };
+        if (!parallel(trial.size(), weight, measure, trialRes, err)) {
+            // (a worker failed: measured here instead)
+            for (size_t t = 0; t < trial.size(); t++) trialRes[t] = measure(t);
+        }
+        // (the trials: counted from the results, the time as waited for)
+        work().sizeTrials = trialsBefore;
+        for (const auto& r : trialRes) {
+            size_t at = r.rfind("# ");
+            if (at != std::string::npos) work().sizeTrials += atoi(r.c_str() + at + 2);
+        }
+        work().seconds = secondsBefore + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    }
+    int total = 0;
+    size_t next = 0;
+    for (size_t u = 0; u < units.size(); u++) {
+        auto& callees = calleesOf[u];
+        if (callees.empty()) continue;
+        ir::Module& mod = units[u]->record.module;
+        if (next < trial.size() && trial[next] == u) {
+            std::map<std::string, const ir::Function*> kept;
+            std::istringstream in(trialRes[next++]);
+            for (std::string tag, name; in >> tag && tag != "#";) {
+                in >> name;
+                if (tag == "+") kept[name] = callees.at(name);
+                else {
+                    int more = 0;
+                    in >> more;
+                    facts.inlineDeclined.emplace_back(units[u]->name, name, more);
+                }
             }
             callees = std::move(kept);
             if (callees.empty()) continue;
@@ -291,6 +460,42 @@ bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>&
         return false;
     }
     return true;
+}
+
+bool generateAll(const std::vector<const Unit*>& units, const ProgramFacts* facts,
+                 std::vector<std::vector<uint8_t>>& made, std::ostream& diag) {
+    made.assign(units.size(), {});
+    if (std::min((size_t)jobs(), units.size()) <= 1) {
+        for (size_t u = 0; u < units.size(); u++)
+            if (!generate(*units[u], facts, made[u], diag)) return false;
+        return true;
+    }
+    // (each result: a byte, 1 for the object, 0 for the messages of a failure)
+    Timed timed;
+    std::vector<size_t> weight;
+    for (const auto* u : units) weight.push_back(weightOf(*u));
+    std::vector<std::string> res;
+    bool ok = parallel(units.size(), weight, [&](size_t u) {
+        std::vector<uint8_t> bytes;
+        std::ostringstream msgs;
+        double before = work().seconds;
+        bool good = generate(*units[u], facts, bytes, msgs);
+        work().seconds = before;   // (the parent counts the time it waited)
+        return good ? "\1" + std::string(bytes.begin(), bytes.end()) : "\0" + msgs.str();
+    }, res, diag);
+    work().generations += (int)units.size();
+    if (!ok) return false;
+    // (the messages of every unit that failed, in the units' order)
+    bool good = true;
+    for (size_t u = 0; u < units.size(); u++) {
+        if (!res[u].empty() && res[u][0] == '\1') {
+            made[u].assign(res[u].begin() + 1, res[u].end());
+            continue;
+        }
+        diag << (res[u].empty() ? std::string() : res[u].substr(1));
+        good = false;
+    }
+    return good;
 }
 
 }  // namespace lto
