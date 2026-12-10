@@ -286,6 +286,48 @@ else
     bad "B5: without IR: $(head -2 "$TMP/cyc0.log") / $(head -2 "$TMP/cyc1.log")"
 fi
 
+# --- cycles given frames with an interrupt and overlaid storage (#1103) ----------
+# lto_isr: a raster __interrupt handler runs a.c / b.c's is_even / is_odd cycle
+# (frames, B5) while the main program is in it, and has b.c's twice inlined
+# (B7); outer (static allocation) keeps an array across a call through the
+# cycle into mix (static allocation): not overlaid. -DISR_LEAF: the handler
+# also runs down_a's cycle, its leaf_sum inlined: it links and runs. ISR_MIX:
+# the handler reaches mix through the cycle: the link's error. (The handler
+# multiplies while the main program does: #1108's math unit save.)
+C=src/test-resources/lto_isr
+for iv in "zp||c45.lib" "stack|-fno-zpcall|c45_stack.lib" "leaf|-DISR_LEAF|c45.lib"; do
+    IFS='|' read -r iname iflags ilib <<< "$iv"
+    bflags=$iflags; [ "$iname" = leaf ] && bflags=""
+    if $BIN/cc45 -O2 $iflags -c $C/a.c -o "$TMP/ia.o45" && $BIN/cc45 -O2 $bflags -c $C/b.c -o "$TMP/ib.o45" &&
+       $BIN/ln45 -basic --lto-report="$TMP/isr.rep" -o "$TMP/isr.prg" "$TMP/ia.o45" "$TMP/ib.o45" lib/build/$ilib \
+            > "$TMP/isr.log" 2>&1 &&
+       grep -q '^frame _is_even$' "$TMP/isr.rep" && grep -q '^frame _is_odd$' "$TMP/isr.rep" &&
+       grep -q '^inline _twice into _isr$' "$TMP/isr.rep"; then
+        ok "B5 + interrupt ($iname): the cycle's functions given frames, twice inlined into the handler; it links"
+    else
+        bad "B5 + interrupt ($iname): $(head -3 "$TMP/isr.log")"
+    fi
+    rm -f "$TMP/isr.mem"
+    r=""
+    if command -v xemu-xmega65 >/dev/null; then
+        timeout 30 xemu-xmega65 -headless -besure -sleepless -prgmode 65 -prgexit -dumpmem "$TMP/isr.mem" \
+            -prg "$TMP/isr.prg" </dev/null >/dev/null 2>&1
+        r=$(od -An -tx1 -j $((0xC0C0)) -N 6 "$TMP/isr.mem" 2>/dev/null | tr -d '\n' | sed 's/^ //')
+    fi
+    if [ -z "$r" ] || [ "$r" = "01 01 01 01 01 aa" ]; then ok "B5 + interrupt ($iname): lto_isr's results${r:+ (xemu)}"
+    else bad "B5 + interrupt ($iname): lto_isr's results: $r"; fi
+done
+if $BIN/cc45 -O2 -DISR_MIX -c $C/a.c -o "$TMP/iam.o45" && $BIN/cc45 -O2 -c $C/b.c -o "$TMP/ib.o45" &&
+   ! $BIN/ln45 -basic -o "$TMP/isrm.prg" "$TMP/iam.o45" "$TMP/ib.o45" $LIB > "$TMP/isrm.log" 2>&1 &&
+   grep -q "'_mix' uses static allocation but is reachable from ISR handler" "$TMP/isrm.log" &&
+   $BIN/cc45 -O2 -fno-inline-small-functions -c $C/a.c -o "$TMP/ian.o45" &&
+   ! $BIN/ln45 -basic -o "$TMP/isrn.prg" "$TMP/ian.o45" "$TMP/ib.o45" $LIB > "$TMP/isrn.log" 2>&1 &&
+   grep -q "'_twice' uses static allocation but is reachable from ISR handler" "$TMP/isrn.log"; then
+    ok "B5 + interrupt: a static-allocation function the handler reaches through the cycle (mix), or not inlined (twice), is the link's error"
+else
+    bad "B5 + interrupt: errors: $(head -2 "$TMP/isrm.log") / $(head -2 "$TMP/isrn.log")"
+fi
+
 # --- base-page bytes an asm object keeps (.bpreserve, #1075) ---------------------
 # test_wide_shiftdiv_xemu's base-page blocks reach $F1. An asm object with
 # fixed base-page variables at $98-$F1 says .bpreserve $98, $f1: the blocks
