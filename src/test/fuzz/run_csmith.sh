@@ -109,9 +109,9 @@ one() {   # seed -> one line: the seed and its result
             status=MISMATCH
         fi
     done
-    [ $status = PASS ] && [ -n "$host" ] && [ "$host" != "$first" ] && status="PASS(host differs: $host)"
+    [ "$status" = PASS ] && [ -n "$host" ] && [ "$host" != "$first" ] && status="PASS(host differs: $host)"
     echo "$seed $status$line"
-    if [ $status = MISMATCH ]; then
+    if [ "$status" = MISMATCH ]; then
         mkdir -p "$ROOT/build/fuzz/fail/$seed"
         cp "$d/p.c" "$d"/*.log "$ROOT/build/fuzz/fail/$seed/"
         echo "$line" > "$ROOT/build/fuzz/fail/$seed/results.txt"

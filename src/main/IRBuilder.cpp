@@ -1298,6 +1298,15 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
         // operation truncate it (a + (b + c) lost the carry of b + c)
         if (t == ir::Type::I8 && (bin->op == "+" || bin->op == "-" || bin->op == "*" || bin->op == "<<"))
             t = ir::Type::I16;
+        // a comparison or && ||: an integer, never the operand's type name (q || y,
+        // q a struct pointer and y a long, was a long named 'struct S': "invalid
+        // operands to binary &" on (q || y) & y; #1097, Csmith seed 1087) nor a
+        // pointer
+        const std::string& o = bin->op;
+        if (o == "==" || o == "!=" || o == "<" || o == ">" || o == "<=" || o == ">=" || o == "&&" || o == "||") {
+            if (t == ir::Type::PTR) t = ir::Type::I16;
+            return {t, "", sig, ir::Type::VOID, ir::typeSize(t)};
+        }
         return {t, lhs.typeName, sig, ir::Type::VOID, ir::typeSize(t)};
     }
 

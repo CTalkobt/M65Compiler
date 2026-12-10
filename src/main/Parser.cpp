@@ -1678,6 +1678,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             int pTypeStars = 0;              // the '*'s parseTypeSpecifier took
             int pTsInner = 0;                // the far pointer's pointee's own levels (#990)
             int pEncoding = -1;              // (#778)
+            bool pTsPtrConst = false;        // T *const read with the type (see below)
 
             {
                 auto ts = parseTypeSpecifier();
@@ -1693,7 +1694,13 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                              (ts.name == "char" || ts.name == "short" || ts.name == "int" || ts.name == "long");
                     pBaseRestrict = ts.lastStarRestrict && ts.starsParsed > 0;
                     if (ts.isVolatile) pIsVolatile = true;
-                    if (ts.isConst) pIsConst = true;
+                    // (T *const p: the const after the last '*' is p's own, not
+                    // what it points to: *p = v is fine; #1097, Csmith's
+                    // int32_t * const p_43 parameters. One after an inner '*'
+                    // still counts as the pointee's, as before)
+                    bool lastConst = ts.starsParsed && ts.lastStarConst;
+                    if (lastConst) pTsPtrConst = true;
+                    if (ts.baseConst || (ts.isConst && !lastConst)) pIsConst = true;
                     if (!ts.arrayDims.empty()) {
                         pBasePtrLevel++; // array dims decay to pointer
                         pTypedefDims = ts.arrayDims;
@@ -1840,6 +1847,9 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
 
             // Handle const/volatile after * (qualifies the pointer itself)
             bool pIsPointerConst = false, pPtrVolatile = false, pRestrict = false;
+            // (a const after the type's own last '*': p's, unless more '*'s follow,
+            // then the pointee's as before)
+            if (pTsPtrConst) { if (pPtrLevel == pBasePtrLevel) pIsPointerConst = true; else pIsConst = true; }
             while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
                 if (match(TokenType::CONST)) pIsPointerConst = true;
                 else if (match(TokenType::VOLATILE)) pPtrVolatile = true;
@@ -5708,6 +5718,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
 
     // Consume pointer stars (the first after a function type, typedef void fn(int):
     // fn * is the function pointer it already is)
+    ts.baseConst = ts.isConst;
     while (match(TokenType::STAR)) {
         if (fnTypeAlias) { fnTypeAlias = false; continue; }
         ts.pointerLevel++;
