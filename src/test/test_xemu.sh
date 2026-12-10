@@ -4560,11 +4560,11 @@ for samode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_struct_attr_storage_xemu.c $saname (compilation/linking failed)" "src/test-resources/test_struct_attr_storage_xemu.c" "build/test/test_struct_attr_storage_${saname}_xemu.prg" "$saflags" -- "test_struct_attr_storage_$saname" "build/test/test_struct_attr_storage_${saname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
-# Test: what run_csmith.sh found: T * const parameters, comparisons' types (#1097)
+# Test: what run_csmith.sh found: T * const parameters, comparisons' types, && arguments (#1097)
 for csmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r csname csflags <<< "$csmode"
     echo "Testing test_csmith_found_xemu.c ($csname)..."
-    xemu_case "FAIL: test_csmith_found_xemu.c $csname (compilation/linking failed)" "src/test-resources/test_csmith_found_xemu.c" "build/test/test_csmith_found_${csname}_xemu.prg" "$csflags" -- "test_csmith_found_$csname" "build/test/test_csmith_found_${csname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+    xemu_case "FAIL: test_csmith_found_xemu.c $csname (compilation/linking failed)" "src/test-resources/test_csmith_found_xemu.c" "build/test/test_csmith_found_${csname}_xemu.prg" "$csflags" -- "test_csmith_found_$csname" "build/test/test_csmith_found_${csname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
 # Test: pointer locals and parameters in ZP registers in leaf functions

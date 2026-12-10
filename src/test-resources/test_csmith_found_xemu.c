@@ -9,12 +9,18 @@
  * long, took q's type name and was "a struct S with no operator&" in
  * (q || y) & y (Csmith seed 1087).
  *
+ * A static-allocation call stored no argument the caller computed by && or
+ * ||: its result is set to 1 on one path and 0 on the other, and the
+ * constant-parameter analysis took the last definition (0) for its value at
+ * every call (stack convention; Csmith seeds 1013 and 1085).
+ *
  * Results at $C0C0 (01 = pass):
  *   [0] *p = v through T * const p     [1] *p |= v, *p += v
  *   [2] p[i] and p->m through T * const p
  *   [3] const T * const p read
  *   [4] (q || y) & y, (q != 0 && y) + y, (q == r) | y with struct pointers
- *   [5] $AA sentinel
+ *   [5] f(v && 3, v), f(v || w, v): the && / || result reaches a char parameter
+ *   [6] $AA sentinel
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
 
@@ -33,7 +39,11 @@ static long logic(const struct pt *q, const struct pt *r, long y) {
     return ((q || y) & y) + ((q != 0 && y) + y) + ((q == r) | y);
 }
 
+static signed char got;
+static void take(signed char a, unsigned char b) { got = (signed char)(a + b); }
+
 int main(void) {
+    volatile unsigned char v = 6, w = 0;
     long a = 0, b = 0x10000L;
     unsigned char buf[5];
     struct pt s = { 1, 2 };
@@ -47,6 +57,12 @@ int main(void) {
     OUT[3] = get(&a) == 123457L;
     /* (1 & 0x10001) + (1 + 0x10001) + (0 | 0x10001) = 1 + 0x10002 + 0x10001 */
     OUT[4] = logic(&s, 0, 0x10001L) == 0x20004L && logic(0, 0, 4) == 0 + 4 + 5;
-    OUT[5] = 0xAA;
+    take(v && 3, v);
+    OUT[5] = got == 7;
+    take(w || w, v);
+    OUT[5] &= got == 6;
+    take(v || w, w);
+    OUT[5] &= got == 1;
+    OUT[6] = 0xAA;
     return 0;
 }

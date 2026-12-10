@@ -12242,10 +12242,17 @@ void IRCodeGen::analyzeConstantParameters(const ir::Module& mod) {
     std::map<std::string, std::map<uint32_t, int64_t>> vregConstVals;
 
     for (const auto& fn : mod.functions) {
+        // a vreg is a constant only with exactly one definition: c && d sets its
+        // result to 1 on one path and 0 on the other (the last, 0, was taken for
+        // every call, and the store of the argument skipped; #1097, Csmith seed 1085)
+        std::map<uint32_t, int> defs;
+        for (const auto& block : fn.blocks)
+            for (const auto& inst : block.insts)
+                if (inst.dest.isVreg()) defs[inst.dest.vregId]++;
         for (const auto& block : fn.blocks) {
             for (const auto& inst : block.insts) {
                 // Track CONST instructions to build vregConstVals map
-                if (inst.op == ir::Op::CONST && inst.dest.isVreg()) {
+                if (inst.op == ir::Op::CONST && inst.dest.isVreg() && defs[inst.dest.vregId] == 1) {
                     vregConstVals[fn.name][inst.dest.vregId] = inst.src1.immVal;
                 }
             }
