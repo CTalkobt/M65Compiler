@@ -26,7 +26,8 @@
 # or what cc45 does not support).
 #
 # Needs: csmith (CSMITH, else on PATH) and its runtime headers (CSMITH_INC,
-# else found beside the binary: ../include/csmith*, /usr/include/csmith*),
+# else found beside the binary: ../include/csmith*, /usr/include/csmith*;
+# Debian / Ubuntu: the libcsmith-dev package),
 # xemu-xmega65, gcc; the tools built (make all).
 cd "$(dirname "$0")/../../.." || exit 1
 ROOT=$(pwd)
@@ -49,7 +50,7 @@ if [ -z "$CSMITH_INC" ]; then
         [ -f "$d/csmith.h" ] && { CSMITH_INC=$(cd "$d" && pwd); break; }
     done
 fi
-[ -f "$CSMITH_INC/csmith.h" ] || { echo "run_csmith.sh: Csmith's csmith.h not found (set CSMITH_INC)" >&2; exit 2; }
+[ -f "$CSMITH_INC/csmith.h" ] || { echo "run_csmith.sh: Csmith's csmith.h not found (Debian/Ubuntu: apt install libcsmith-dev; or set CSMITH_INC)" >&2; exit 2; }
 command -v xemu-xmega65 >/dev/null || { echo "run_csmith.sh: xemu-xmega65 not found" >&2; exit 2; }
 [ -x bin/cc45 ] || { echo "run_csmith.sh: build the tools first (make all)" >&2; exit 2; }
 

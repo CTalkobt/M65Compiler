@@ -41,7 +41,7 @@ distribution are in [README.md](README.md#dependencies) (from `src/deps/deps_tab
 | `SPLIT=1 bash src/test/test_xemu.sh`, `SPLIT=1 bash src/test/run_gte_all.sh` | The same tests built one function per file (`src/test/split_tu.py`), so the link-time passes that act across files run on them; `LTO=0` too. A file the splitter leaves whole is in `build/test/split.log` with the reason (a test that needs one file says `split_tu: whole: <reason>` in a comment) | as the suite |
 | `bash src/test/bench_lto.sh` | Code size with and without LTO at `-Os` and `-O2` over the examples, the xemu test programs and `../astrocrash`: a program LTO makes larger at `-Os` fails; at `-O2` growth over `BENCH_LTO_O2_THRESHOLD` bytes (64) is reported (`--quick`) | minutes |
 | `make sanitize-test` | The tools built with ASan and UBSan (`make SANITIZE=1`: `obj-san/`, `lib45-san/`), then `make test` and `test_lto.sh`; any sanitizer report fails it (`build/sanitize/`). `make` builds the plain tools again | tens of minutes |
-| `bash src/test/fuzz/run_csmith.sh` | Csmith's random programs compiled at `-O0`, `-O2`, `-Os`, `-O2 -fno-lto` and in the stack convention, run in xemu, their checksums compared (needs `csmith`; `--reduce` with creduce or cvise) | as long as wanted |
+| `bash src/test/fuzz/run_csmith.sh` | Csmith's random programs compiled at `-O0`, `-O2`, `-Os`, `-O2 -fno-lto` and in the stack convention, run in xemu, their checksums compared (needs `csmith` and its headers, `libcsmith-dev` on Debian / Ubuntu; `--reduce` with creduce or cvise) | as long as wanted |
 | `bash src/test/test_cc_interop.sh` | Calling-convention interop | seconds |
 | `make lint-lib` | cl45 and al45 over the library: prints nothing when it is clean (keep it so) | seconds |
 
