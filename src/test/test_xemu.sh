@@ -4567,6 +4567,13 @@ for csmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_csmith_found_xemu.c $csname (compilation/linking failed)" "src/test-resources/test_csmith_found_xemu.c" "build/test/test_csmith_found_${csname}_xemu.prg" "$csflags" -- "test_csmith_found_$csname" "build/test/test_csmith_found_${csname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: a self-call that starts a loop saves the values live around the loop (#1107)
+for scmode in "zp|" "stack|-fno-zpcall" "zp_nolocals|-fno-zp-locals" "stack_nolocals|-fno-zp-locals -fno-zpcall"; do
+    IFS='|' read -r scname scflags <<< "$scmode"
+    echo "Testing test_selfcall_loop_xemu.c ($scname)..."
+    xemu_case "FAIL: test_selfcall_loop_xemu.c $scname (compilation/linking failed)" "src/test-resources/test_selfcall_loop_xemu.c" "build/test/test_selfcall_loop_${scname}_xemu.prg" "$scflags" -- "test_selfcall_loop_$scname" "build/test/test_selfcall_loop_${scname}_xemu.prg" "C0C0" 2 "01 AA"
+done
+
 # Test: pointer locals and parameters in ZP registers in leaf functions
 for zpmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r zpname zpflags <<< "$zpmode"
