@@ -15,6 +15,28 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   4 and with 1). With the machine busy, astrocrash's link took 20 s instead of 60 s, its `--zp-plan-out` link 17 s
   instead of 74 s, and the `-Os` game's 9 s instead of 16 s (`link-time-codegen.md` B.11).
 
+### Tests: the file readers fuzzed (#1099)
+
+- `make fuzz` / `make fuzz-run` (`src/test/fuzz/fuzz.sh`) build and run fuzz targets for the `.o45` reader (with the
+  IR record in it), the `.lib` reader, the IR record on its own, pack45's decoder, the overlay description, and
+  objdump45 and nm45 as a whole on objects, archives, PRGs, binaries and overlay files. The seed corpus is the
+  toolchain's own output. With clang they use libFuzzer; without it, `src/test/fuzz/fuzz_main.cpp`, a mutator of our
+  own. Both build with ASan and UBSan. An input that crashes is kept in `src/test-resources/fuzz/<target>/`, and a
+  `make test` step replays those (with `make SANITIZE=1`'s flags under `make sanitize-test`).
+- Fixed what it found:
+  - An `.o45` option with a length byte of 1 was read as a reversed range. That is undefined behaviour, and here it
+    threw an exception nm45, objdump45 and ln45 did not catch, so they aborted. Such an option is now an error.
+  - The IR record's element counts came from the file unchecked, so a damaged record could ask for gigabytes. A count
+    larger than the bytes left in the record is now an error.
+  - `nm45 --ir` / `objdump45 --ir` read past an instruction's operands, or a function's parameter names, when a damaged
+    record gave too few.
+
+### cc45: a self-call that starts a loop saves the values live around it (#1107)
+
+- A function that calls itself as the first instruction of a loop, with static allocation, did not save the values
+  live around the loop's back edge across that call, so the inner call overwrote them (`emitSelfCall`, the same strict
+  comparison #1107 fixed in the register allocator). Test: `test_selfcall_loop_xemu.c`.
+
 ### Tests: builds are reproducible (#1100)
 
 - `src/test/test_reproducible.sh` (a `make test` step) compiles and links multi-file programs twice, the second time

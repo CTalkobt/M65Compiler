@@ -118,6 +118,8 @@ bool O45Reader::read(const std::vector<uint8_t>& data, O45File& out, std::string
     while (off < data.size() && data[off] != 0) {
         uint8_t len = data[off];
         if (off + len > data.size()) { errorMsg = "option overflows file"; return false; }
+        // (a length counts itself and the type byte: 1 is a damaged file, #1099)
+        if (len < 2) { errorMsg = "malformed option (length " + std::to_string(len) + ")"; return false; }
         O45File::Option opt;
         opt.type = data[off + 1];
         opt.data.assign(data.begin() + off + 2, data.begin() + off + len);
