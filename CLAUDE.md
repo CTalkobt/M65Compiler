@@ -212,7 +212,8 @@ overlay is kept in bank n (`far.n`); placed by `placeOverlayStore`; test `src/te
 - **Interrupts**: the ROM IRQ handler saves B and sets it to 0. A C
   `__interrupt` handler saves B and switches to `__zp_page_isr` (allocated only
   when the program has an `__interrupt` function) and increments
-  `__isr_depth`, so `__bp_prog` returns to the handler's page after ROM calls.
+  `__isr_depth`, so `__bp_prog` returns to the handler's page after ROM calls. It also pushes the math unit's
+  inputs (`$D770`-`$D777`) and writes them back on return: the interrupted code may be in a multiply or divide (#1108).
 - **Pitfalls** (ca45 warns "has no base-page mode"): instructions without a
   base-page form ignore B — `ldz $xx` (use `ldq`, or `lda`+`taz`),
   `lda/sta $xx,y`, `jmp`/`jsr ($xx)`, `phw $xx`. `.extern` ZP symbols assemble as

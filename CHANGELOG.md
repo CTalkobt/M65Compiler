@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### An `__interrupt` handler keeps the math unit's inputs (#1108)
+
+- A handler that multiplied or divided could corrupt a multiplication or division the interrupted code was in the
+  middle of. The math unit's inputs (`$D770`-`$D777`) feed both the product and the quotient, and the prologue did not
+  save them. It now pushes the eight bytes, and the epilogue writes them back before anything else. In a test with
+  three raster interrupts a frame, 126 of 600 interrupts had given a wrong product. Test `test_isr_math_xemu.c`
+  (both conventions).
+
+### Tests: cross-file cycles given frames, with an interrupt handler and overlaid storage (#1103)
+
+- `src/test-resources/lto_isr` (in `test_lto.sh`, both conventions): a raster interrupt runs a cross-file call cycle
+  that LTO gave stack frames (B5) while the main program is in it, with a cross-file function inlined into the handler
+  (B7). A static-allocation function keeps its array across a call through the cycle into another one, and their
+  storage is not overlaid. A handler that reaches a static-allocation function through the cycle is still the link's
+  error. It found #1108.
+
 ### Tests: every IR and `CodegenOptions` field is in the LTO record (#1102)
 
 - `src/test/check_ir_serialized.py` (a `make test` step) reads the members of the IR's structs (`Operand`, `Inst`,

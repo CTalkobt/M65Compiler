@@ -6410,6 +6410,17 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // (the library's bytes the interrupted code may be using: __jsr's,
         // __rom_call's; crt0's empty defaults when not linked)
         if (relocMode) { emit("jsr __jsr_isr_save"); emit("jsr __rc_isr_save"); }
+        // The math unit's inputs (MULTINA/MULTINB, $D770-$D777): the
+        // interrupted code may be between writing them and reading the
+        // product or quotient; the handler's own multiplies and divides
+        // (its code's, __mul16's, a callee's in another file) would change
+        // them. Pushed here, written back first in the epilogue (#1108)
+        {
+            std::string l = "@__misv_" + std::to_string(labelCounter_++);
+            emit("ldx #7");
+            emitLabel(l);
+            emit("lda $D770,x"); emit("pha"); emit("dex"); emit("bpl " + l);
+        }
     }
 
     // Frame pointer variable ("cc45.fp" can't clash with a C global named fp)
@@ -6839,6 +6850,15 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
 
         // __interrupt: restore registers and return with RTI
         if (fn.isInterrupt) {
+            // (the math unit's inputs back first: a division restarts, and has
+            // the rest of the epilogue to settle before the interrupted code
+            // reads it)
+            {
+                std::string l = "@__mird_" + std::to_string(labelCounter_++);
+                emit("ldx #0");
+                emitLabel(l);
+                emit("pla"); emit("sta $D770,x"); emit("inx"); emit("cpx #8"); emit("bne " + l);
+            }
             if (relocMode_) { emit("jsr __rc_isr_restore"); emit("jsr __jsr_isr_restore"); }
             emit("dec __isr_depth");
             emit("pla"); emit("tab");

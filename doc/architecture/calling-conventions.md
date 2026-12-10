@@ -497,7 +497,15 @@ tba / pha                  save the interrupted base page
 inc __isr_depth            make __bp_prog return to the handler's page
 lda #>__zp_page_isr        switch to the handler base page
 tab
+jsr __jsr_isr_save         (relocatable code: __jsr's and __rom_call's bytes)
+jsr __rc_isr_save
+ldx #7 / lda $D770,x / pha / dex / bpl   push the math unit's inputs
 ```
+
+The math unit's inputs (MULTINA / MULTINB, `$D770`-`$D777`) are pushed because the interrupted code may be between
+writing them and reading the product or quotient, and the handler's own multiplies and divides (its code's,
+`__mul16`'s, or a callee's) would change them (#1108). The epilogue writes them back first, so a division restarts
+and has the rest of the epilogue to settle before the interrupted code reads it.
 
 `__zp_page_isr` is the page after `__zp_page`. ln45 allocates it only when
 some object has an `__interrupt` function. The epilogue undoes all of this
