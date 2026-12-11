@@ -18,6 +18,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   them, a label on it too (12 bytes to 5 for an absolute `x`); an `ldq x` right after `stq x` goes when a `stq`
   follows it.
 - In a reconstruction of a MEGA65 game's disk and fill routines: 736 bytes to 711 (a far-pointer fill loop 82 to 67).
+### cc45: tighter loops (#1128)
+
+- `while (n--)`: the loop tests `n` and decrements it at the start of the body (and after the loop only when `n` is
+  read there): `dec n` and `lda n` / `bne`, where the old value had to be kept apart from the new (11 bytes).
+- A global that a loop reads and writes is kept in a temporary for the loop (LICM's scalar promotion): loaded before
+  it, stored on each way out. Only in a loop with no call, inline asm, return, or near-pointer load or store, and for
+  a non-volatile scalar accessed whole. Far-pointer stores are taken not to reach it (#1128's proposal).
+- A long global is loaded and stored with one `ldq` / `stq` (5 bytes, not 12). A base-page long plus a byte
+  constant in place is `lda / clc / adc / sta / bcc / inw / bne / inc` (15 bytes, not 20).
+- Far stores one after another through the same pointer keep A when it holds the byte already (a non-volatile
+  value's base-page byte) and step Z with `inz`.
+- The issue's `fill_span` is 53 bytes (67 after #1133, 82 before); its loop is 34 bytes an iteration (79 before).
+- The library is 500 bytes smaller (30 objects, none larger); the examples 495 bytes (28 of 52 programs smaller,
+  none larger: mandelbrot 105, ntptime 82, ext_tour 48).
+- Test `test_loop_globals_xemu.c` (both conventions). `test_compiler.sh`'s `__zp` check: a `__zp long` is read with
+  `ldq` in base-page mode now (`R_LOWX`); an indexed `__zp` array keeps the absolute check (`R_WORD`).
 
 ### crt0: the BSS fill's DMA job is data (#1119)
 

@@ -7859,6 +7859,29 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         emit("ldq " + directByte(inst.src1, 0));
                         emit((add ? "adcq " : "sbcq ") + directByte(inst.src2, 0));
                         emit("stq " + dst);
+                    } else if (nb == 4 && add && directByte(inst.src2, 0)[0] == '#' && directByte(inst.src2, 0) != "#0" &&
+                               directByte(inst.src2, 1) == "#0" && directByte(inst.src2, 2) == "#0" &&
+                               directByte(inst.src2, 3) == "#0" && dst.size() == 3 && dst[0] == '$' &&
+                               directByte(inst.src1, 0) == dst && directByte(inst.src1, 1) == byteOf(dst, 1) &&
+                               directByte(inst.src1, 2) == byteOf(dst, 2) && directByte(inst.src1, 3) == byteOf(dst, 3)) {
+                        // + a byte to a base-page long in place (a far
+                        // pointer stepped, #1128): the low byte added, the
+                        // carry by inw of bytes 1-2 and, when they wrap, inc
+                        // of byte 3 (15 bytes, not 20)
+                        std::string l = "@__addw_" + std::to_string(labelCounter_++);
+                        emit("lda " + dst, irDesc("add a byte to a long in place"));
+                        emit("clc");
+                        emit("adc " + directByte(inst.src2, 0));
+                        emit("sta " + dst);
+                        emit("bcc " + l);
+                        emit("inw " + byteOf(dst, 1));
+                        emit("bne " + l);
+                        emit("inc " + byteOf(dst, 3));
+                        emitLabel(l);
+                        ms_.invalidateAll();
+                        storeCache_.vreg = UINT32_MAX;
+                        resultInAX_ = skipStore ? -2 : -1;
+                        break;
                     } else if (nb == 4 && add && directByte(inst.src1, 0)[0] != '#' && directByte(inst.src2, 0)[0] == '#' &&
                                directByte(inst.src2, 1) == "#0" && directByte(inst.src2, 2) == "#0" &&
                                directByte(inst.src2, 3) == "#0") {
@@ -9738,15 +9761,16 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 } else {
                     // Normal load from parameter storage
                     // Phase 97.5: Apply .zp suffix for __zp globals
-                    emitOptimized("lda " + inst.src1.name);
                     if (inst.resultType == ir::Type::I32) {
-                        emitOptimized("ldx " + inst.src1.name + "+1");
-                        emitOptimized("ldy " + inst.src1.name + "+2");
-                        emitOptimized("ldz " + inst.src1.name + "+3");
+                        // (one ldq: 5 bytes, not 12, #1128)
+                        emit("ldq " + inst.src1.name);
+                        ms_.invalidateAll();
                     } else if (inst.resultType != ir::Type::I8) {
+                        emitOptimized("lda " + inst.src1.name);
                         emitOptimized("ldx " + inst.src1.name + "+1");
-                    } else if (!byteOnlyUses(inst)) {
-                        emit("ldx #0");
+                    } else {
+                        emitOptimized("lda " + inst.src1.name);
+                        if (!byteOnlyUses(inst)) emit("ldx #0");
                     }
                 }
             } else if (inst.src1.isVreg() && vregConstVal_.count(inst.src1.vregId) &&
@@ -10025,13 +10049,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     loadOperand(inst.src1);
                 }
                 // Phase 97.5: Apply .zp suffix for __zp globals
-                emitOptimized("sta " + inst.src2.name, storeR);
                 if (inst.resultType == ir::Type::I32) {
-                    emitOptimized("stx " + inst.src2.name + "+1", storeR);
-                    emitOptimized("sty " + inst.src2.name + "+2", storeR);
-                    emitOptimized("stz " + inst.src2.name + "+3", storeR);
-                } else if (inst.resultType != ir::Type::I8) {
-                    emit("stx " + inst.src2.name + "+1", storeR);
+                    // (one stq: 5 bytes, not 12, #1128)
+                    emit("stq " + inst.src2.name, storeR);
+                    ms_.invalidateAll();
+                } else {
+                    emitOptimized("sta " + inst.src2.name, storeR);
+                    if (inst.resultType != ir::Type::I8) emit("stx " + inst.src2.name + "+1", storeR);
                 }
             } else if (inst.src2.isVreg()) {
                 // Optimization: if the address vreg is a known constant,
@@ -10376,12 +10400,30 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     for (int k = 0; k < 4; k++) bytes.push_back("$" + hex8((uint8_t)(0xF6 + k)));
                 }
             }
+            // (right after a far store through the same pointer: A and Z as
+            // it left them, #1128)
+            bool after = farSeq_ == emitSeq_ && farBp_ == bp;
+            // (A holds that byte still: what the last far store wrote there,
+            // if it wrote there, was A. Only a base-page byte of a value
+            // that is not volatile nor kept in memory: the register pool's,
+            // a parameter's)
+            bool keepA = after && direct && !bytes.empty() && bytes[0] == farA_ && bytes[0].size() == 3 &&
+                         bytes[0][0] == '$' && val.isVreg() && currentFn_ &&
+                         !currentFn_->volatileVregs.count(val.vregId) && !currentFn_->memoryVregs.count(val.vregId);
             for (int k = 0; k < (int)bytes.size(); k++) {
-                emit("lda " + bytes[k]);
-                emit(k ? "inz" : z(k));   // (lda leaves Z)
+                if (!(k == 0 && keepA)) emit("lda " + bytes[k]);
+                if (k) emit("inz");   // (lda leaves Z)
+                else if (after && off == farZ_ + 1) emit("inz");
+                else if (!(after && off == farZ_)) emit(z(k));
                 emit("sta [" + bp + "],z");
             }
             ms_.invalidateAll();
+            if (direct && !bytes.empty()) {
+                farSeq_ = emitSeq_;
+                farBp_ = bp;
+                farA_ = bytes.back();
+                farZ_ = off + (int)bytes.size() - 1;
+            }
             break;
         }
 

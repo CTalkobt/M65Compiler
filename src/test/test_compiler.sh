@@ -1004,14 +1004,16 @@ else
 fi
 
 # __zp globals (#67): base-page operands relocated against the variable
-# (R_LOWX), absolute ones (ldz, lda abs,y) as its full address (R_WORD); ln45
+# (R_LOWX; a long's ldq too, #1128), absolute ones (lda abs,y) as its full
+# address (R_WORD); ln45
 # rejects base-page uses from code an interrupt handler reaches, a variable
 # defined twice, and more than the area can hold (at most $30-$F1, 194 bytes)
 zp_ok=1
-printf '__zp unsigned char z;\n__zp long q;\nunsigned char f(void) { return z; }\nlong g(void) { return q; }\n' > build/test/zpg.c
+printf '__zp unsigned char z;\n__zp long q;\n__zp unsigned char t[8];\nunsigned char f(void) { return z; }\nlong g(void) { return q; }\nunsigned char h(unsigned char i) { return t[i]; }\n' > build/test/zpg.c
 if $CC -c build/test/zpg.c -o build/test/zpg.o45 >/dev/null 2>&1; then
     ./bin/nm45 -r build/test/zpg.o45 | grep -q 'R_LOWX *EXTERN *_z ' || zp_ok=0
-    ./bin/nm45 -r build/test/zpg.o45 | grep -q 'R_WORD *EXTERN *_q' || zp_ok=0
+    ./bin/nm45 -r build/test/zpg.o45 | grep -q 'R_LOWX *EXTERN *_q ' || zp_ok=0
+    ./bin/nm45 -r build/test/zpg.o45 | grep -q 'R_WORD *EXTERN *_t' || zp_ok=0
     ./bin/nm45 build/test/zpg.o45 | grep -q 'A cc45.zpvar._z$' || zp_ok=0
 else
     zp_ok=0
