@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: dead ldx #0 before same-file calls, cmp #0 before rts, quad stores before a label (#1129, #1133)
+
+- The dead-`ldx #imm` liveness follows a call from a cc45 function to another (not weak) of the same file into the
+  callee instead of taking the call as reading X and the flags, and passes over cc45's `.loop`, `.loop_vars`, `.sac`, `.local`, `.zar` and
+  `.dbg_var` lines (no code), which stopped it in every loop and at every function entry. A call to another file's
+  function, or in hand-written assembly, still counts as reading them.
+- `cmp #0` goes before the `rts` of a cc45 function whose caller reads no flags (`lda $D082 / cmp #0 / bmi`).
+- The flag-reload removal (#821) no longer uses its record of the flags in a round after another rewrote the code:
+  `ldx $zp / txa` made `lda $zp` in the `txa`'s place could lose that load before a branch. It was hidden while `.loop`
+  lines stopped the analysis.
+- `sta x` / `stx x+1` / `sty x+2` / `stz x+3` becomes `stq x` when the next instruction sets N/Z without reading
+  them, a label on it too (12 bytes to 5 for an absolute `x`); an `ldq x` right after `stq x` goes when a `stq`
+  follows it.
+- In a reconstruction of a MEGA65 game's disk and fill routines: 736 bytes to 711 (a far-pointer fill loop 82 to 67).
+
 ### crt0: the BSS fill's DMA job is data (#1119)
 
 - crt0 built the 12-byte DMA job that fills BSS on the stack at every start, then pulled it off again. The job is now

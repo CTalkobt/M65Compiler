@@ -2652,7 +2652,8 @@ bool AssemblerOptimizer::optimizeInternal(
                 static const std::set<std::string> between = {"CLC", "SEC", "CLD", "SED", "CLV"};
                 static const std::set<std::string> setsNZ = {"ADCQ", "SBCQ", "ANDQ", "ORAQ", "EORQ", "LDQ", "CMPQ",
                     "ASLQ", "LSRQ", "ROLQ", "RORQ", "ASRQ", "LDA", "LDX", "LDY", "LDZ", "ADC", "SBC", "AND", "ORA",
-                    "EOR", "CMP", "CPX", "CPY", "CPZ", "TAX", "TAY", "TAZ", "TXA", "TYA", "TZA", "PLA"};
+                    "EOR", "CMP", "CPX", "CPY", "CPZ", "TAX", "TAY", "TAZ", "TXA", "TYA", "TZA", "PLA",
+                    "STQ"};     // (its neg / neg prefix sets N and Z from A, reading neither: #865, #1133)
                 auto nextLive = [&](size_t k) -> AssemblerParser::Statement* {
                     for (; k < parser->statements.size(); ++k) {
                         auto* t = parser->statements[k].get();
@@ -2757,6 +2758,18 @@ bool AssemblerOptimizer::optimizeInternal(
                     for (size_t j = i + 1; j < parser->statements.size(); ++j) {
                         auto* next = parser->statements[j].get();
                         if (next->deleted || isLocDirective(next)) continue;
+                        // (a label alone, cc45's loop tags: no code, #1129)
+                        if (next->type == AssemblerParser::Statement::NONE ||
+                            (next->type == AssemblerParser::Statement::DIRECTIVE &&
+                             (next->dir.name == "loop" || next->dir.name == "loop_vars")))
+                            continue;
+                        // (the rts of a cc45 function whose caller reads no
+                        // flags after it, #1129: no .var cc45.retnz, #351;
+                        // any other proc's rts reads them all. A label on it
+                        // joins other paths, this one still ends there)
+                        if (next->type == AssemblerParser::Statement::INSTRUCTION && !next->noOpt &&
+                            upper(next->instr.mnemonic) == "RTS" && !(rtsReads(j) & 1))
+                            break;
                         if (next->type != AssemblerParser::Statement::INSTRUCTION || !next->label.empty()) {
                             safeToElim = false;
                             break;
@@ -3422,7 +3435,8 @@ bool AssemblerOptimizer::optimizeInternal(
             "lbcc", "lbcs", "lbeq", "lbne", "lbmi", "lbpl", "lbvc", "lbvs"};
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
-            "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ"};
+            "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ",
+            "loop", "loop_vars", "dbg_var", "sac", "local", "zar"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;
@@ -3680,6 +3694,23 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
         }
+        // (nzIn describes the statements as they were when it was worked
+        // out: a round below that deletes or rewrites one (#586's ldx $zp /
+        // txa as lda $zp in the txa's place) leaves it stale for the later
+        // rounds, whose flag reloads then wait for the next sweep, #1129)
+        auto nzSig = [&](size_t k) {
+            const auto* t = st[k].get();
+            return t->deleted ? std::string("\x01") : t->instr.mnemonic + "\t" + t->instr.operand + "\t" +
+                                                          std::to_string((int)t->instr.mode);
+        };
+        std::vector<std::string> nzSigAt(n);
+        for (size_t k = 0; k < n; ++k) nzSigAt[k] = nzSig(k);
+        auto nzFresh = [&]() {
+            if (st.size() != n) return false;
+            for (size_t k = 0; k < n; ++k)
+                if (nzSig(k) != nzSigAt[k]) return false;
+            return true;
+        };
         for (char reg : {'X', 'A', 'Y', 'Z'}) {
         if (reg == 'Z' && parser->cpu6502) continue;      // (no Z register on the 6502)
         std::vector<uint8_t> eff(n, 0);
@@ -3730,6 +3761,25 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             bool rmbSmb = m.size() == 4 && (m.compare(0, 3, "rmb") == 0 || m.compare(0, 3, "smb") == 0);
             if (rmbSmb) { e = FALL; continue; }
+            // (a jsr from a cc45 proc to a cc45 proc of this file, #1129: the
+            // callee is followed as a branch is, and the code after the call
+            // as a fall-through: live before the call is what the callee
+            // reads from its entry, and what is live after the call, the
+            // callee perhaps leaving the register as it was. Its rts reads
+            // what its own result has (rtsReads), and data after the jsr,
+            // inline arguments, is OPAQUE. A weak callee may be another
+            // file's at the link. Any other jsr, through a pointer, to a
+            // symbol of another file or in hand-written code, reads
+            // everything)
+            if (m == "jsr" && s->instr.mode == AddressingMode::ABSOLUTE && cc45At[i]) {
+                long t = target(s, s->instr.operand);
+                if (t >= 0 && cc45At[t] && !parser->isWeakSymbol(s->instr.operand) &&
+                    !parser->isWeakSymbol(st[t]->label)) {
+                    jump[i] = t;
+                    e = FALL;
+                    continue;
+                }
+            }
             // (a cc45 function's rts reads X / the flags only when its result
             // has them, #351; A with X: any result; Y: a long's, #586)
             if (m == "rts") {
@@ -3799,7 +3849,7 @@ bool AssemblerOptimizer::optimizeInternal(
         }
         // (#821) a load of a base-page byte, or a transfer, whose N / Z the
         // flags already are (nzIn), into a register not read after it
-        for (size_t i = 0; i < n; ++i) {
+        for (size_t i = 0, fresh = nzFresh(); fresh && i < n; ++i) {
             auto* s = st[i].get();
             if (s->deleted || s->noOpt || s->type != AssemblerParser::Statement::INSTRUCTION || !cc45At[i]) continue;
             const NZ& f = nzIn[i];
@@ -4692,10 +4742,18 @@ bool AssemblerOptimizer::optimizeInternal(
                 auto* n = st[j].get();
                 // (line info is no code: the same with or without it)
                 if (isLocDirective(n) && n->label.empty()) continue;
-                if (n->type != AssemblerParser::Statement::INSTRUCTION || !n->label.empty()) return true;
+                // (a label alone, cc45's loop tags: no code, #1133)
+                if (n->type == AssemblerParser::Statement::NONE ||
+                    (n->type == AssemblerParser::Statement::DIRECTIVE && (n->dir.name == "loop" || n->dir.name == "loop_vars")))
+                    continue;
+                if (n->type != AssemblerParser::Statement::INSTRUCTION) return true;
                 std::string m = n->instr.mnemonic;
                 std::transform(m.begin(), m.end(), m.begin(), ::tolower);
-                if (setsNZ.count(m)) return false;
+                // (a label joins other paths there, but this one runs the
+                // instruction first: one that sets N / Z without reading
+                // them ends the scan with a label on it too, #1133)
+                if (setsNZ.count(m) && !n->isSimulatedOp() && !n->noOpt) return false;
+                if (!n->label.empty()) return true;
                 if (!neutral.count(m)) return true;     // a branch, php, jsr, ... : assume read
             }
             return true;
