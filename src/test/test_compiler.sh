@@ -1931,6 +1931,55 @@ else
     failed=$((failed + 1))
 fi
 
+# ca45 (#1133): sta X / stx X+1 / sty X+2 / stz X+3 is stq X when the next
+# instruction sets N/Z without reading them, a label on it too; then the
+# stq $30 / ldq $30 reload before that stq is left out. Kept as four stores
+# when a branch on a label reads the flags
+printf '    .cpu 45gs02\nproc _t\n    .var cc45.fp = 0\n    stq $30\n    ldq $30\n    sta $1234\n    stx $1235\n    sty $1236\n    stz $1237\n@l:\n    lda $10\n    bne @l\n    rts\nendproc\nproc _u\n    .var cc45.fp = 0\n    sta $2234\n    stx $2235\n    sty $2236\n    stz $2237\n@m:\n    bne @m\n    rts\nendproc\n' > build/test/test_quad_label.s45
+if ./bin/ca45 -O2 -c build/test/test_quad_label.s45 -o build/test/test_quad_label.o45 >/dev/null 2>&1 &&
+   ./bin/objdump45 -d build/test/test_quad_label.o45 > build/test/test_quad_label.txt &&
+   grep -qP '\tstq\t\$1234' build/test/test_quad_label.txt &&
+   ! grep -qP '\tldq\t' build/test/test_quad_label.txt &&
+   grep -qP '\tstz\t\$2237' build/test/test_quad_label.txt; then
+    echo "SUCCESS: ca45 quad store before a labelled lda, its reload left out (#1133)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: ca45 quad store before a labelled lda / stq-ldq reload (#1133)"
+    failed=$((failed + 1))
+fi
+
+# cc45 -O2 (#1129): a dead ldx #0 before a call to a function of the same
+# file (its liveness followed into the callee, past .loop / .zar / .sac /
+# .local), and cmp #0 before the rts of a function whose caller reads no
+# flags, both left out; ldx #0 kept before a call to another file's function
+printf '#define R(a) (*(volatile unsigned char *)(a))\nvoid g(unsigned char c) { R(0xD081) = c; while (R(0xD082) & 0x80) ; }\nvoid f(unsigned char t, unsigned char n) { for (; n && !(R(0xD082) & 1); n--) g(t); }\n' > build/test/test_ldx_call.c
+printf '#define R(a) (*(volatile unsigned char *)(a))\nextern void h(void);\nvoid f(unsigned char n) { for (; n && !(R(0xD082) & 1); n--) h(); }\n' > build/test/test_ldx_ext.c
+if ./bin/cc45 -O2 -c build/test/test_ldx_call.c -o build/test/test_ldx_call.o45 2>/dev/null &&
+   ./bin/cc45 -O2 -c build/test/test_ldx_ext.c -o build/test/test_ldx_ext.o45 2>/dev/null &&
+   ! ./bin/objdump45 -d build/test/test_ldx_call.o45 | grep -qP '\tldx\t#\$00' &&
+   ! ./bin/objdump45 -d build/test/test_ldx_call.o45 | grep -qP '\tcmp\t#\$00' &&
+   ./bin/objdump45 -d build/test/test_ldx_ext.o45 | grep -qP '\tldx\t#\$00'; then
+    echo "SUCCESS: dead ldx #0 before a same-file call and cmp #0 before rts left out (#1129)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: dead ldx #0 before a same-file call / cmp #0 before rts (#1129)"
+    failed=$((failed + 1))
+fi
+
+# ca45 (#1129): the flags' record (#821) is not used in a round after
+# another rewrote the statements: ldx $95 / txa made lda $95 in the txa's
+# place kept its load (it was dropped as "N/Z already from $95", the record
+# of the deleted ldx: bmi then tested $94; test_fixed_xemu.c's b < 0)
+printf '    .cpu 45gs02\nproc _t\n    .var cc45.fp = 0\n    .loop 0\n    lda $94\n    ldx $95\n    txa\n    bmi @n\n    .loop 0\n    lda #1\n    sta $C0C0\n@n:\n    rts\nendproc\n' > build/test/test_nz_stale.s45
+if ./bin/ca45 -O2 -c build/test/test_nz_stale.s45 -o build/test/test_nz_stale.o45 >/dev/null 2>&1 &&
+   ./bin/objdump45 -d build/test/test_nz_stale.o45 | grep -qP '\tlda\t\$95'; then
+    echo "SUCCESS: ca45 keeps a load moved into a transfer's place before its branch (#1129)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: ca45 dropped lda \$95 before bmi: stale flags record (#1129)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
