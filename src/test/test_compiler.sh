@@ -408,12 +408,12 @@ if ./bin/cc45 -O2 -S build/test/test_strlit_cg.c -o build/test/test_strlit_cg.s4
    ./bin/cc45 -O2 -fno-builtin -S build/test/test_strlit_cg.c -o build/test/test_strlit_nb.s45 >/dev/null 2>&1 &&
    ./bin/cc45 -O3 -S build/test/test_strlit_cg.c -o build/test/test_strlit_o3.s45 >/dev/null 2>&1 &&
    ./bin/cc45 -O2 -S build/test/test_strlit_own.c -o build/test/test_strlit_own.s45 >/dev/null 2>&1; then
-    proc_of f1 build/test/test_strlit_cg.s45 | grep -q 'jsr _strlen' && sl_ok=0
+    proc_of f1 build/test/test_strlit_cg.s45 | grep -qE '(jsr|jmp) _strlen' && sl_ok=0
     proc_of f1 build/test/test_strlit_cg.s45 | grep -q 'lda #5' || sl_ok=0
-    proc_of f2 build/test/test_strlit_cg.s45 | grep -q 'jsr _strcmp' && sl_ok=0
+    proc_of f2 build/test/test_strlit_cg.s45 | grep -qE '(jsr|jmp) _strcmp' && sl_ok=0
     proc_of f3 build/test/test_strlit_cg.s45 | grep -q 'jsr _strcmp' || sl_ok=0
     proc_of f4 build/test/test_strlit_cg.s45 | grep -q 'jsr _strcmp' || sl_ok=0    # (3 bytes: the call at -O2)
-    proc_of f4 build/test/test_strlit_o3.s45 | grep -q 'jsr _strcmp' && sl_ok=0    # (inline at -O3)
+    proc_of f4 build/test/test_strlit_o3.s45 | grep -qE '(jsr|jmp) _strcmp' && sl_ok=0    # (inline at -O3)
     proc_of f1 build/test/test_strlit_nb.s45 | grep -q 'jsr _strlen' || sl_ok=0
     proc_of f2 build/test/test_strlit_nb.s45 | grep -q 'jsr _strcmp' || sl_ok=0
     proc_of g build/test/test_strlit_own.s45 | grep -q 'lda #2' && sl_ok=0   # (its own strlen, 7: not folded to 2)
@@ -434,7 +434,7 @@ sx_ok=1
 if ./bin/cc45 -O2 -S build/test/test_stridx_cg.c -o build/test/test_stridx_cg.s45 >/dev/null 2>&1 &&
    ./bin/cc45 -O2 -fno-builtin -S build/test/test_stridx_cg.c -o build/test/test_stridx_nb.s45 >/dev/null 2>&1; then
     sed -n '/proc _c\b/,/endproc/p' build/test/test_stridx_cg.s45 | grep -q 'jsr ___stridx_table' || sx_ok=0
-    sed -n '/proc _c\b/,/endproc/p' build/test/test_stridx_cg.s45 | grep -q 'jsr _stridx\b' && sx_ok=0
+    sed -n '/proc _c\b/,/endproc/p' build/test/test_stridx_cg.s45 | grep -qE '(jsr|jmp) _stridx\b' && sx_ok=0
     sed -n '/proc _k\b/,/endproc/p' build/test/test_stridx_cg.s45 | grep -q 'lda #2' || sx_ok=0
     sed -n '/proc _c\b/,/endproc/p' build/test/test_stridx_nb.s45 | grep -q 'jsr _stridx\b' || sx_ok=0
 else
@@ -1052,7 +1052,7 @@ fi
 printf 'void g(unsigned char a, unsigned char b, unsigned int n);\nvoid f(void) { g(1, 2, 300); }\nunsigned char t(unsigned long v) { if (v) return 1; return 0; }\n' > build/test/codesize.c
 if $CC -S build/test/codesize.c -o build/test/codesize.s45 2>/dev/null &&
    awk '/proc _f/,/endproc/' build/test/codesize.s45 | grep -v '^ *[.;]' | tr -s ' ' | tr '\n' '|' |
-       grep -q 'lda #1| sta \$10| lda #2| sta \$12| lda #44| ldx #1| sta \$14| stx \$15| jsr _g' &&
+       grep -q 'lda #1| sta \$10| lda #2| sta \$12| lda #44| ldx #1| sta \$14| stx \$15| jmp _g' &&
    awk '/proc _t/,/endproc/' build/test/codesize.s45 | grep -q 'ora \$13' &&
    ! awk '/proc _t/,/endproc/' build/test/codesize.s45 | grep -q '__zp_scratch'; then
     echo "SUCCESS: constant arguments and wide zero tests"
@@ -1631,7 +1631,7 @@ fi
 # __float_utof, one multiply each (__f32scale: powers of two, #1011)
 printf 'typedef float real;\nreal r, s;\nvoid g(void) { r = s * (real)(1.0 / 4096.0); }\nvoid h(void) { r = s * (real)(1.0 / 16); }\nvoid k(void) { r = s * (real)0.0625; }\nint n(void) { return (int)(7.5 * 2); }\n' > build/test/test_float_fold.c
 if ./bin/cc45 -O2 -S build/test/test_float_fold.c -o build/test/test_float_fold.s45 2>/dev/null &&
-   ! grep -qE 'jsr __float_(div|utof|ftol|ftoi)' build/test/test_float_fold.s45 &&
+   ! grep -qE '(jsr|jmp) __float_(div|utof|ftol|ftoi)' build/test/test_float_fold.s45 &&
    [ "$(grep -cE 'jsr __(float_mul|f32scale)' build/test/test_float_fold.s45)" = 3 ]; then
     echo "SUCCESS: float constant expressions folded (#1002)"
     passed=$((passed + 1))
@@ -1700,7 +1700,7 @@ fi
 # (__f32scale, #1011), no __float_div / __float_mul
 printf '#pragma cc45 signed_default\ntypedef float real;\nreal pow2_div(long x) { return (real)x / (real)8388608.0; }\nreal pow2_mul(long x) { return (real)x * (real)(1.0 / 8388608.0); }\nreal pow2_lmul(real x) { return (real)65536.0 * x; }\n' > build/test/test_f32scale.c
 if ./bin/cc45 -O2 -S build/test/test_f32scale.c -o build/test/test_f32scale.s45 2>/dev/null &&
-   ! grep -qE 'jsr __float_(div|mul)' build/test/test_f32scale.s45 &&
+   ! grep -qE '(jsr|jmp) __float_(div|mul)' build/test/test_f32scale.s45 &&
    [ "$(grep -c 'jsr __f32scale' build/test/test_f32scale.s45)" = 3 ]; then
     echo "SUCCESS: float * / by a power of two as __f32scale (#1011)"
     passed=$((passed + 1))
