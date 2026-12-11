@@ -2757,6 +2757,13 @@ bool AssemblerOptimizer::optimizeInternal(
                     for (size_t j = i + 1; j < parser->statements.size(); ++j) {
                         auto* next = parser->statements[j].get();
                         if (next->deleted || isLocDirective(next)) continue;
+                        // (cc45's loop tags describe the code: passed over;
+                        // an rts with a label still ends this path, #1129)
+                        if (next->type == AssemblerParser::Statement::DIRECTIVE && next->label.empty() &&
+                            (next->dir.name == "loop" || next->dir.name == "loop_vars")) continue;
+                        if (next->type == AssemblerParser::Statement::NONE) continue;   // (a label alone)
+                        if (next->type == AssemblerParser::Statement::INSTRUCTION && !next->label.empty() &&
+                            upper(next->instr.mnemonic) == "RTS" && !(rtsReads(j) & 1)) break;
                         if (next->type != AssemblerParser::Statement::INSTRUCTION || !next->label.empty()) {
                             safeToElim = false;
                             break;
@@ -2765,6 +2772,9 @@ bool AssemblerOptimizer::optimizeInternal(
                         std::transform(nm.begin(), nm.end(), nm.begin(), ::toupper);
                         if (leavesC.count(nm)) continue;
                         if (setsC.count(nm) && next->instr.mode != AddressingMode::BASE_PAGE_RELATIVE) break;
+                        // (the rts of a cc45 function whose caller reads no
+                        // flags after it, #351: no .var cc45.retnz; #1129)
+                        if (nm == "RTS" && !(rtsReads(j) & 1)) break;
                         safeToElim = false;     // reads C (bcc, adc, rol, php ...) or unknown
                         break;
                     }
@@ -3422,7 +3432,8 @@ bool AssemblerOptimizer::optimizeInternal(
             "lbcc", "lbcs", "lbeq", "lbne", "lbmi", "lbpl", "lbvc", "lbvs"};
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
-            "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ"};
+            "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ",
+            "loop", "loop_vars", "sac", "param_sizes", "zar"};   // (cc45's tags, #1129)
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;
@@ -3473,6 +3484,32 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             if (cc) for (size_t k = i; k < e; ++k) cc45At[k] = true;
         }
+        // The cc45 functions of this file a jsr is followed into (#1129):
+        // name -> its proc statement. Not one that is weak (another
+        // definition may take its place at the link), nor one in another
+        // segment than the call (a __far function's: an overlay's stub
+        // between them), nor hand-written code (.var cc45.fp)
+        std::map<std::string, size_t> calleeAt;
+        {
+            const auto& weakNames = parser->weakSymbols;
+            for (size_t i = 0; i < n; ++i) {
+                auto* s = st[i].get();
+                if (s->deleted || s->type != AssemblerParser::Statement::INSTRUCTION || s->instr.mnemonic != "proc" ||
+                    !cc45At[i]) continue;
+                const std::string& nm = s->label;   // (the proc's name)
+                if (!nm.empty() && !weakNames.count(nm)) calleeAt.emplace(nm, i);
+            }
+        }
+        auto calleeOf = [&](size_t i) -> long {
+            auto* s = st[i].get();
+            if (!cc45At[i] || s->instr.mode != AddressingMode::ABSOLUTE) return -1;
+            std::string op = s->instr.operand;
+            op.erase(0, op.find_first_not_of(" \t"));
+            op.erase(op.find_last_not_of(" \t") + 1);
+            auto it = calleeAt.find(op);
+            if (it == calleeAt.end() || st[it->second]->segmentName != s->segmentName) return -1;
+            return (long)it->second;
+        };
         // an ldax #v whose A, X and flags are all dead (#827: its stores
         // dropped as dead): bit 1 A, 2 X dead after it; 4 / 8 the flags in
         // the X / A pass
@@ -3680,6 +3717,11 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
         }
+        // (nzIn is what N / Z describe before this round's changes: once a
+        // register's pass has deleted or rewritten a statement, the passes
+        // after it leave flag-reload to the next round, #1129: ldx $95 / txa
+        // made lda $95, then dropped as "N/Z already from $95")
+        bool nzStale = false;
         for (char reg : {'X', 'A', 'Y', 'Z'}) {
         if (reg == 'Z' && parser->cpu6502) continue;      // (no Z register on the 6502)
         std::vector<uint8_t> eff(n, 0);
@@ -3730,6 +3772,14 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             bool rmbSmb = m.size() == 4 && (m.compare(0, 3, "rmb") == 0 || m.compare(0, 3, "smb") == 0);
             if (rmbSmb) { e = FALL; continue; }
+            // a call of a cc45 function of this file (#1129): live before it
+            // is what the function reads from its entry, and what is live
+            // after the call (the function may leave the register and the
+            // flags as they were); its rts reads what its result has
+            if (m == "jsr") {
+                long c = calleeOf(i);
+                if (c >= 0) { jump[i] = c; e = FALL; continue; }
+            }
             // (a cc45 function's rts reads X / the flags only when its result
             // has them, #351; A with X: any result; Y: a long's, #586)
             if (m == "rts") {
@@ -3793,7 +3843,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     report("dead-ldax", s, "LDAX " + s->instr.operand + " eliminated (A, X and the flags written before they are read)");
                     s->deleted = true;
                     s->size = 0;
-                    changed = true;
+                    changed = true; nzStale = true;
                 }
             }
         }
@@ -3803,7 +3853,7 @@ bool AssemblerOptimizer::optimizeInternal(
             auto* s = st[i].get();
             if (s->deleted || s->noOpt || s->type != AssemblerParser::Statement::INSTRUCTION || !cc45At[i]) continue;
             const NZ& f = nzIn[i];
-            if (f.top || (liveOut(i) & 1)) continue;
+            if (nzStale || f.top || (liveOut(i) & 1)) continue;
             std::string m = lower(s->instr.mnemonic);
             char r = (char)tolower(reg);
             bool drop = false;
@@ -3825,7 +3875,7 @@ bool AssemblerOptimizer::optimizeInternal(
                                      " not read after; " + why + ")");
             s->deleted = true;
             s->size = 0;
-            changed = true;
+            changed = true;   // (its own deletions: as designed, several in one round)
         }
         const std::string ld = reg == 'X' ? "ldx" : reg == 'Y' ? "ldy" : reg == 'Z' ? "ldz" : "lda";
         const std::string inc = reg == 'X' ? "inx" : reg == 'Z' ? "inz" : "iny";
@@ -3849,7 +3899,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     report("redundant-transfer", s, upper(m) + " eliminated (after " + upper(pm) + ")");
                     s->deleted = true;
                     s->size = 0;
-                    changed = true;
+                    changed = true; nzStale = true;
                     continue;
                 }
                 bool fromR = m[2] == 'a';
@@ -3858,7 +3908,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     report("dead-lda", s, upper(m) + " eliminated (A written before it is read)");
                     s->deleted = true;
                     s->size = 0;
-                    changed = true;
+                    changed = true; nzStale = true;
                     continue;
                 }
                 if (k >= 0 && fromR && !(liveOut(i) & 1) &&
@@ -3866,7 +3916,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     report("redundant-transfer", s, upper(m) + " eliminated (A not read; N/Z from " + upper(pm) + ")");
                     s->deleted = true;
                     s->size = 0;
-                    changed = true;
+                    changed = true; nzStale = true;
                     continue;
                 }
             }
@@ -3877,7 +3927,7 @@ bool AssemblerOptimizer::optimizeInternal(
                                            " written before it is read)");
                     s->deleted = true;
                     s->size = 0;
-                    changed = true;
+                    changed = true; nzStale = true;
                 }
                 continue;
             }
@@ -3965,7 +4015,7 @@ bool AssemblerOptimizer::optimizeInternal(
                         st[i]->instr.mnemonic = up ? upper(newLoad) : std::string(newLoad);
                         st[k]->deleted = true;
                         st[k]->size = 0;
-                        changed = true;
+                        changed = true; nzStale = true;
                         continue;
                     }
                 }
@@ -3982,7 +4032,7 @@ bool AssemblerOptimizer::optimizeInternal(
                                                " eliminated (only flags, not read)");
                     s->deleted = st[j]->deleted = true;
                     s->size = st[j]->size = 0;
-                    changed = true;
+                    changed = true; nzStale = true;
                 }
             }
         }

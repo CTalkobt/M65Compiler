@@ -5157,6 +5157,99 @@ void optimizePostIncrementSink(Module& mod) {
                 useCount[S]++;
             }
         }
+        // A counter tested before its update (#1128): while (n--) is
+        //   %t = deref S; %u = sub %t, k; store %u, S; br_cond %t, @T, @F
+        // with %t read by nothing else: the block branches on S, and the
+        // update moves to the start of @T and of @F (there only when S may
+        // be read after it; each target reached from this block alone). On
+        // the 45GS02 the test is then lda n / beq, the update dec n, where
+        // the old value had to be kept apart from the new (11 bytes)
+        {
+            std::map<std::string, size_t> at;
+            for (size_t b = 0; b < fn.blocks.size(); b++) at[fn.blocks[b].label] = b;
+            std::vector<std::vector<size_t>> succ(fn.blocks.size());
+            std::vector<int> npred(fn.blocks.size(), 0);
+            bool known = true;
+            for (size_t b = 0; b < fn.blocks.size(); b++) {
+                const auto& in = fn.blocks[b].insts;
+                auto edge = [&](const std::string& l) {
+                    auto it = at.find(l);
+                    if (it == at.end()) { known = false; return; }
+                    succ[b].push_back(it->second);
+                    npred[it->second]++;
+                };
+                for (const auto& x : in) {
+                    if (x.op == Op::BR || x.op == Op::BR_COND || x.op == Op::SWITCH) {
+                        for (const Operand* o : {&x.dest, &x.src1, &x.src2}) if (o->kind == OperandKind::LABEL) edge(o->name);
+                        for (const auto& a : x.args) if (a.kind == OperandKind::LABEL) edge(a.name);
+                        for (const auto& c : x.switchCases) edge(c.second);
+                    }
+                    if (x.op == Op::ADDR_LABEL || x.op == Op::BR_INDIRECT) known = false;   // (computed goto)
+                }
+                Op last = in.empty() ? Op::NOP : in.back().op;
+                if (last != Op::BR && last != Op::BR_COND && last != Op::SWITCH && last != Op::RET && last != Op::RET_VOID &&
+                    b + 1 < fn.blocks.size()) { succ[b].push_back(b + 1); npred[b + 1]++; }
+            }
+            for (size_t b = 0; known && b < fn.blocks.size(); b++) {
+                auto& in = fn.blocks[b].insts;
+                size_t k = in.size();
+                if (k < 4) continue;
+                Inst& br = in[k - 1];
+                Inst& d = in[k - 4];
+                Inst& a = in[k - 3];
+                const Inst& st = in[k - 2];
+                if (br.op != Op::BR_COND || !br.src1.isVreg() || d.op != Op::DEREF || !d.dest.isVreg() || !d.src1.isVreg() ||
+                    d.dest.vregId != br.src1.vregId) continue;
+                uint32_t t = d.dest.vregId, S = d.src1.vregId;
+                if ((d.resultType != Type::I8 && d.resultType != Type::I16 && d.resultType != Type::I32) ||
+                    !fn.localSlotVregs.count(S) || fn.memoryVregs.count(S) || fn.localSlotVregs.count(t) ||
+                    defs[t] != 1 || useCount[t] != 2) continue;
+                if ((a.op != Op::ADD && a.op != Op::SUB) || !a.dest.isVreg() || !a.src1.isVreg() || a.src1.vregId != t ||
+                    !a.src2.isImm()) continue;
+                uint32_t u = a.dest.vregId;
+                if (defs[u] != 1 || useCount[u] != 1 || fn.localSlotVregs.count(u)) continue;
+                if (st.op != Op::STORE || !st.src1.isVreg() || st.src1.vregId != u || !st.src2.isVreg() ||
+                    st.src2.vregId != S) continue;
+                if (br.dest.kind != OperandKind::LABEL || br.src2.kind != OperandKind::LABEL ||
+                    br.dest.name == br.src2.name) continue;
+                size_t T = at[br.dest.name], F = at[br.src2.name];
+                if (T == b || F == b || npred[T] != 1 || npred[F] != 1) continue;
+                // S read after @F (before something writes it)? Any block
+                // reached from @F that reads S counts
+                bool liveF = false;
+                {
+                    std::vector<bool> seen(fn.blocks.size(), false);
+                    std::vector<size_t> work = {F};
+                    seen[F] = true;
+                    while (!work.empty() && !liveF) {
+                        size_t c = work.back();
+                        work.pop_back();
+                        for (const auto& x : fn.blocks[c].insts)
+                            if (reads(x, S) || x.op == Op::CALL || x.op == Op::CALL_VOID || x.op == Op::CALL_INDIRECT ||
+                                x.op == Op::ASM_INLINE) { liveF = true; break; }
+                        for (size_t sc : succ[c]) if (!seen[sc]) { seen[sc] = true; work.push_back(sc); }
+                    }
+                }
+                Inst upd = a, sto = st;
+                upd.src1 = Operand::vreg(S, d.resultType);
+                br.src1 = Operand::vreg(S, d.resultType);
+                Inst updF = upd, stoF = sto;
+                in.erase(in.begin() + (k - 4), in.begin() + (k - 1));
+                auto& tin = fn.blocks[T].insts;
+                tin.insert(tin.begin(), {upd, sto});
+                if (liveF) {
+                    uint32_t u2 = fn.allocVreg();
+                    fn.vregTypes[u2] = fn.vregTypes.count(u) ? fn.vregTypes[u] : upd.dest.type;
+                    updF.dest = Operand::vreg(u2, upd.dest.type);
+                    stoF.src1 = Operand::vreg(u2, sto.src1.type);
+                    auto& fin = fn.blocks[F].insts;
+                    fin.insert(fin.begin(), {updF, stoF});
+                }
+                defs[t] = 0;
+                trace("postinc", fn.name, std::string("counter tested before its update") +
+                                              (liveF ? "" : " (not read after the loop)"), br.loc);
+            }
+        }
     }
     for (auto& fn : mod.functions)
         if (runOn(fn, "PostIncrementSink")) incDecInPlace(fn);
@@ -6115,6 +6208,270 @@ void inferPurity(Module& mod) {
     }
 }
 
+// Scalar promotion (#1128, under LICM): a global a loop reads and writes,
+// in nothing but whole loads and stores of it, kept in a temp for the loop
+// -- loaded before it, stored on each way out. For a loop with no call, no
+// inline asm, no load or store through a (near) pointer and no return, one
+// way in (a block that goes only to the header) and ways out to blocks
+// reached only from the loop. Stores through far pointers are taken not to
+// reach the global (a far pointer at a variable's own bytes in bank 0).
+// span_ptr[0] = v; span_ptr[1] = v; span_ptr += 8 in a loop then read the
+// far pointer from a base-page temp, not copied in from its home each time
+void optimizeLoopGlobals(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "LICM")) continue;
+        for (int round = 0; round < 16; round++) {
+            const size_t nb = fn.blocks.size();
+            if (nb < 2) break;
+            std::map<std::string, size_t> blockIndex;
+            for (size_t i = 0; i < nb; i++) blockIndex[fn.blocks[i].label] = i;
+            std::vector<std::vector<size_t>> succs(nb), preds(nb);
+            bool known = true;
+            for (size_t i = 0; i < nb; i++) {
+                std::vector<std::string> targets;
+                collectSuccessors(fn.blocks[i], targets);
+                bool term = false;
+                for (const auto& inst : fn.blocks[i].insts) {
+                    if (inst.op == Op::BR || inst.op == Op::BR_COND || inst.op == Op::BR_INDIRECT ||
+                        inst.op == Op::SWITCH || inst.op == Op::RET || inst.op == Op::RET_VOID) term = true;
+                    if (inst.op == Op::BR_INDIRECT || inst.op == Op::ADDR_LABEL) known = false;
+                }
+                if (!term && i + 1 < nb) { succs[i].push_back(i + 1); preds[i + 1].push_back(i); }
+                for (const auto& t : targets) {
+                    auto it = blockIndex.find(t);
+                    if (it == blockIndex.end()) { known = false; continue; }
+                    succs[i].push_back(it->second);
+                    preds[it->second].push_back(i);
+                }
+            }
+            if (!known) break;
+            bool did = false;
+            for (size_t tail = 0; tail < nb && !did; tail++)
+                for (size_t header : succs[tail]) {
+                    if (header > tail || did) continue;
+                    // the loop: the header and what reaches the tail without it
+                    std::set<size_t> loop = {header};
+                    std::vector<size_t> work;
+                    if (loop.insert(tail).second) work.push_back(tail);
+                    while (!work.empty()) {
+                        size_t b = work.back();
+                        work.pop_back();
+                        for (size_t p : preds[b]) if (loop.insert(p).second) work.push_back(p);
+                    }
+                    // one way in
+                    long pre = -1;
+                    bool ok = true;
+                    for (size_t p : preds[header])
+                        if (!loop.count(p)) { if (pre >= 0) ok = false; pre = (long)p; }
+                    if (!ok || pre < 0 || succs[pre].size() != 1) continue;
+                    // ways out: blocks reached from the loop alone
+                    std::set<size_t> exits;
+                    for (size_t b : loop)
+                        for (size_t sc : succs[b])
+                            if (!loop.count(sc)) exits.insert(sc);
+                    for (size_t e : exits)
+                        for (size_t p : preds[e]) if (!loop.count(p)) ok = false;
+                    if (!ok || exits.empty()) continue;
+                    // what the loop does with memory
+                    struct Use { Type t = Type::VOID; int loads = 0, stores = 0; bool bad = false; };
+                    std::map<std::string, Use> globals;
+                    auto other = [&](const Operand& o) {
+                        if (o.kind == OperandKind::GLOBAL) globals[o.name].bad = true;   // (its address)
+                    };
+                    for (size_t b : loop) {
+                        for (const auto& in : fn.blocks[b].insts) {
+                            switch (in.op) {
+                                case Op::CALL: case Op::CALL_VOID: case Op::CALL_INDIRECT: case Op::ASM_INLINE:
+                                case Op::RET: case Op::RET_VOID: case Op::PHI: case Op::BR_INDIRECT:
+                                    ok = false;
+                                    break;
+                                case Op::LOAD:
+                                    if (in.src1.kind == OperandKind::GLOBAL) {
+                                        Use& u = globals[in.src1.name];
+                                        if (!in.args.empty() || in.elemOffset || in.src2.kind != OperandKind::NONE ||
+                                            (u.t != Type::VOID && u.t != in.resultType)) u.bad = true;
+                                        u.t = in.resultType;
+                                        u.loads++;
+                                    } else if (!(in.src1.isVreg() && fn.localSlotVregs.count(in.src1.vregId) &&
+                                                 !fn.memoryVregs.count(in.src1.vregId))) {
+                                        ok = false;   // (through a pointer)
+                                    }
+                                    for (const auto& a : in.args) other(a);
+                                    break;
+                                case Op::STORE:
+                                    if (in.src2.kind == OperandKind::GLOBAL) {
+                                        Use& u = globals[in.src2.name];
+                                        if (!in.args.empty() || in.elemOffset ||
+                                            (u.t != Type::VOID && u.t != in.resultType)) u.bad = true;
+                                        u.t = in.resultType;
+                                        u.stores++;
+                                    } else if (!(in.src2.isVreg() && fn.localSlotVregs.count(in.src2.vregId) &&
+                                                 !fn.memoryVregs.count(in.src2.vregId))) {
+                                        ok = false;
+                                    }
+                                    other(in.src1);
+                                    for (const auto& a : in.args) other(a);
+                                    break;
+                                case Op::FAR_LOAD: case Op::FAR_STORE:
+                                    other(in.src1);
+                                    other(in.src2);
+                                    break;
+                                default:
+                                    if (!memoryNeutral(in.op) || in.op == Op::LOAD_ZP) ok = false;
+                                    other(in.src1);
+                                    other(in.src2);
+                                    for (const auto& a : in.args) other(a);
+                                    break;
+                            }
+                            if (!ok) break;
+                        }
+                        if (!ok) break;
+                    }
+                    if (!ok) continue;
+                    for (auto& [name, u] : globals) {
+                        if (u.bad || u.stores == 0 || u.loads == 0 || mod.volatileGlobals.count(name)) continue;
+                        if (u.t != Type::I8 && u.t != Type::I16 && u.t != Type::I32 && u.t != Type::PTR) continue;
+                        const Module::GlobalVar* g = nullptr;
+                        for (const auto& x : mod.globals) if (x.name == name) g = &x;
+                        if (!g || g->size != typeSize(u.t) || g->addressSpace == 2 || g->bank >= 0 || !g->section.empty())
+                            continue;
+                        // the temp
+                        uint32_t T = fn.allocVreg();
+                        fn.vregTypes[T] = u.t;
+                        Operand gop = Operand::global(name);
+                        SourceLoc loc;
+                        for (size_t b : loop)
+                            for (auto& in : fn.blocks[b].insts) {
+                                if (in.op == Op::LOAD && in.src1.kind == OperandKind::GLOBAL && in.src1.name == name) {
+                                    gop = in.src1;
+                                    loc = in.loc;
+                                    in.op = Op::COPY;
+                                    in.src1 = Operand::vreg(T, u.t);
+                                } else if (in.op == Op::STORE && in.src2.kind == OperandKind::GLOBAL && in.src2.name == name) {
+                                    in.op = Op::COPY;
+                                    in.dest = Operand::vreg(T, u.t);
+                                    in.src2 = Operand();
+                                }
+                            }
+                        Inst ld;
+                        ld.op = Op::LOAD;
+                        ld.dest = Operand::vreg(T, u.t);
+                        ld.src1 = gop;
+                        ld.resultType = u.t;
+                        ld.loc = loc;
+                        auto& pin = fn.blocks[pre].insts;
+                        size_t at = pin.size();
+                        if (!pin.empty() && (pin.back().op == Op::BR || pin.back().op == Op::BR_COND)) at--;
+                        pin.insert(pin.begin() + at, ld);
+                        for (size_t e : exits) {
+                            Inst st;
+                            st.op = Op::STORE;
+                            st.src1 = Operand::vreg(T, u.t);
+                            st.src2 = gop;
+                            st.resultType = u.t;
+                            st.loc = loc;
+                            auto& ein = fn.blocks[e].insts;
+                            ein.insert(ein.begin(), st);
+                        }
+                        // a load's copy of T read only in its block, before T
+                        // is written again there: T itself (T has several
+                        // definitions, so copy propagation leaves these)
+                        for (size_t b : loop) {
+                            auto& in = fn.blocks[b].insts;
+                            for (size_t i = 0; i < in.size(); i++) {
+                                Inst& c = in[i];
+                                if (c.op != Op::COPY || !c.src1.isVreg() || c.src1.vregId != T || !c.dest.isVreg() ||
+                                    fn.localSlotVregs.count(c.dest.vregId) || fn.memoryVregs.count(c.dest.vregId)) continue;
+                                uint32_t x = c.dest.vregId;
+                                // every read and definition of x
+                                int defsX = 0, usesAll = 0, usesHere = 0;
+                                for (size_t b2 = 0; b2 < fn.blocks.size(); b2++)
+                                    for (size_t j = 0; j < fn.blocks[b2].insts.size(); j++) {
+                                        const Inst& y = fn.blocks[b2].insts[j];
+                                        if (y.dest.isVreg() && y.dest.vregId == x && y.op != Op::BR_COND) defsX++;
+                                        int r = 0;
+                                        for (const Operand* o : {&y.src1, &y.src2}) if (o->isVreg() && o->vregId == x) r++;
+                                        for (const auto& a : y.args) if (a.isVreg() && a.vregId == x) r++;
+                                        for (const auto& ph : y.phiIncoming) if (ph.first.isVreg() && ph.first.vregId == x) r++;
+                                        if (y.op == Op::STORE && y.dest.isVreg() && y.dest.vregId == x) r++;
+                                        usesAll += r;
+                                        if (b2 == b && j > i) usesHere += r;
+                                    }
+                                if (defsX != 1 || usesAll != usesHere || usesAll == 0) continue;
+                                // T not written between the copy and x's last read
+                                size_t lastUse = i;
+                                for (size_t j = i + 1; j < in.size(); j++) {
+                                    const Inst& y = in[j];
+                                    bool r = (y.src1.isVreg() && y.src1.vregId == x) || (y.src2.isVreg() && y.src2.vregId == x);
+                                    for (const auto& a : y.args) if (a.isVreg() && a.vregId == x) r = true;
+                                    if (r) lastUse = j;
+                                }
+                                bool clean = true;
+                                for (size_t j = i + 1; j < lastUse && clean; j++)
+                                    if (in[j].dest.isVreg() && in[j].dest.vregId == T && in[j].op != Op::BR_COND) clean = false;
+                                // (the last read may itself write T: %T = add %x, 8)
+                                if (!clean) continue;
+                                for (size_t j = i + 1; j <= lastUse; j++) {
+                                    Inst& y = in[j];
+                                    for (Operand* o : {&y.src1, &y.src2})
+                                        if (o->isVreg() && o->vregId == x) { Type t = o->type; *o = Operand::vreg(T, t); }
+                                    for (auto& a : y.args)
+                                        if (a.isVreg() && a.vregId == x) { Type t = a.type; a = Operand::vreg(T, t); }
+                                }
+                                c.op = Op::NOP;
+                                c.dest = Operand();
+                                c.src1 = Operand();
+                            }
+                        }
+                        // a store's copy (%T = copy %v) of a value made just
+                        // for it in its block (%v = add %T, 8): made in T
+                        for (size_t b : loop) {
+                            auto& in = fn.blocks[b].insts;
+                            for (size_t i = 0; i < in.size(); i++) {
+                                Inst& c = in[i];
+                                if (c.op != Op::COPY || !c.dest.isVreg() || c.dest.vregId != T || !c.src1.isVreg()) continue;
+                                uint32_t v = c.src1.vregId;
+                                if (fn.localSlotVregs.count(v) || fn.memoryVregs.count(v)) continue;
+                                long d = -1;
+                                for (size_t j = i; j-- > 0; )
+                                    if (in[j].dest.isVreg() && in[j].dest.vregId == v && in[j].op != Op::BR_COND) { d = (long)j; break; }
+                                if (d < 0) continue;
+                                int defsV = 0, usesV = 0;
+                                for (const auto& b2 : fn.blocks)
+                                    for (const auto& y : b2.insts) {
+                                        if (y.dest.isVreg() && y.dest.vregId == v && y.op != Op::BR_COND) defsV++;
+                                        for (const Operand* o : {&y.src1, &y.src2}) if (o->isVreg() && o->vregId == v) usesV++;
+                                        for (const auto& a : y.args) if (a.isVreg() && a.vregId == v) usesV++;
+                                        for (const auto& ph : y.phiIncoming) if (ph.first.isVreg() && ph.first.vregId == v) usesV++;
+                                    }
+                                if (defsV != 1 || usesV != 1) continue;
+                                // T neither read nor written between them
+                                bool clean = true;
+                                for (size_t j = (size_t)d + 1; j < i && clean; j++) {
+                                    const Inst& y = in[j];
+                                    if ((y.dest.isVreg() && y.dest.vregId == T) || (y.src1.isVreg() && y.src1.vregId == T) ||
+                                        (y.src2.isVreg() && y.src2.vregId == T)) clean = false;
+                                    for (const auto& a : y.args) if (a.isVreg() && a.vregId == T) clean = false;
+                                }
+                                if (!clean) continue;
+                                Type t = in[d].dest.type;
+                                in[d].dest = Operand::vreg(T, t);
+                                c.op = Op::NOP;
+                                c.dest = Operand();
+                                c.src1 = Operand();
+                            }
+                        }
+                        trace("licm", fn.name, "global " + name + " kept in a temp for the loop (#1128)", loc);
+                        did = true;
+                        break;
+                    }
+                }
+            if (!did) break;
+        }
+    }
+}
+
+
 
 // The IR passes in cc45's order, and the steps after them (#1056: cc45's
 // CodegenStage and ln45's link-time inlining run the same)
@@ -6136,6 +6493,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // (after CSE: x / 3 and x % 3 of one x, one divide)
         {"StrengthReduction", optimizeShareDivMod},
         {"LICM",              optimizeLICM},
+        // a global the loop reads and writes, in a temp for it (#1128)
+        {"LICM",              optimizeLoopGlobals},
         // after LICM: g[r] hoisted out of an inner loop is reduced in the outer one
         {"LoopStrengthReduction", optimizeLoopStrengthReduction},
         {"CopyPropagation",   optimizeCopyChains},

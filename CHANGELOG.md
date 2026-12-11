@@ -4,6 +4,31 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: tighter loops; dead `ldx #0` before a call, `cmp #0` before `rts` (#1128, #1129)
+
+- `while (n--)`: the loop tests `n` and decrements it at the start of the body (and after the loop only when `n` is
+  read there): `dec n` and `lda n` / `bne`, where the old value had to be kept apart from the new (11 bytes).
+- A global that a loop reads and writes is kept in a temporary for the loop (LICM's scalar promotion): loaded before
+  it, stored on each way out. Only in a loop with no call, inline asm, return, or near-pointer load or store, and for
+  a non-volatile scalar accessed whole. Far-pointer stores are taken not to reach it (#1128's proposal).
+- A long global is loaded and stored with one `ldq` / `stq` (5 bytes, not 12). A base-page long plus a byte
+  constant in place is `lda / clc / adc / sta / bcc / inw / bne / inc` (15 bytes, not 20).
+- Far stores one after another through the same pointer keep A when it holds the byte already (a non-volatile
+  value's base-page byte) and step Z with `inz`.
+- The issue's `fill_span` is 57 bytes, not 82; its loop is 32 bytes an iteration, not 79.
+- ca45's dead-`ldx` liveness follows a `jsr` to a cc45 function of the same file (not weak, in the call's
+  segment): what the function reads from its entry plus what is live after the call. cc45's `.loop` and other tags
+  no longer stop it. `cmp #0` is removed before the `rts` of a cc45 function whose caller reads no flags. A char
+  function keeps its `ldx #0` before `rts`: X is its result's high byte for callers without a prototype.
+- Fixed with it: in one round of that pass, the N/Z reload removal (#821) worked from the flags as they were before
+  the round. After the X pass had turned `ldx $95 … txa` into `lda $95`, the A pass removed that load as "N/Z already
+  from $95" (a fixed-point comparison with LTO). Once a register's pass changes code, the reload removal now waits
+  for the next round.
+- The library is 637 bytes smaller (51 objects, none larger); the examples 757 bytes (35 of 52 programs smaller,
+  none larger: glamlambs 107, mandelbrot 99, ntptime 74, musicgen 60).
+- Test `test_loop_globals_xemu.c` (both conventions). `test_compiler.sh`'s `__zp` check: a `__zp long` is read with
+  `ldq` in base-page mode now (`R_LOWX`); an indexed `__zp` array keeps the absolute check (`R_WORD`).
+
 ### crt0: the BSS fill's DMA job is data (#1119)
 
 - crt0 built the 12-byte DMA job that fills BSS on the stack at every start, then pulled it off again. The job is now
