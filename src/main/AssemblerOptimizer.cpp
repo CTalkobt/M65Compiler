@@ -964,13 +964,15 @@ bool AssemblerOptimizer::optimizeInternal(
             if (j >= parser->statements.size()) continue;
 
             // Step over label-only statements (cc45's "@__return:"): the RTS
-            // after them is a branch target and stays, only the call becomes a jump
+            // after them is a branch target and stays, only the call becomes a jump.
+            // And over .loc lines: cc45 writes the return's line between the
+            // call and its "bra @__return", which becomes the RTS (#1122)
             bool labelled = false;
             while (j < parser->statements.size() &&
-                   (parser->statements[j]->deleted ||
+                   (parser->statements[j]->deleted || isLocDirective(parser->statements[j].get()) ||
                     (parser->statements[j]->type == AssemblerParser::Statement::NONE &&
                      !parser->statements[j]->label.empty()))) {
-                if (!parser->statements[j]->deleted) labelled = true;
+                if (!parser->statements[j]->deleted && !isLocDirective(parser->statements[j].get())) labelled = true;
                 ++j;
             }
             if (j >= parser->statements.size()) continue;
@@ -2780,7 +2782,8 @@ bool AssemblerOptimizer::optimizeInternal(
             // cmp #$FF; beq → bmi (N=1 means A=$FF)
             // cmp #$FF; bne → bpl (N=0 means A=$00 or $01)
             // ONLY when addressing mode is RELATIVE to avoid absolute addressing errors
-            if (parser->optFlags.fcmpOpt && m == "CMP" && isImm && hasNumVal && numVal == 255 && ms.flags.flagsReflect(REG_A)) {
+            if (parser->optFlags.fcmpOpt && m == "CMP" && isImm && hasNumVal && numVal == 255 && ms.flags.flagsReflect(REG_A) &&
+                !ms.flags.nzFromAlu) {
                 size_t j = i + 1;
                 while (j < parser->statements.size() && parser->statements[j]->deleted) ++j;
                 if (j < parser->statements.size()) {
@@ -2847,7 +2850,8 @@ bool AssemblerOptimizer::optimizeInternal(
                         else if (ms.reg[r].isConst() && ms.getZP((uint8_t)addr).isConst()
                                  && ms.reg[r].constVal == ms.getZP((uint8_t)addr).constVal)
                             redundant = true;
-                    } else {
+                    } else if (addr < 0xD000 || addr > 0xDFFF) {
+                        // (not an I/O register: it may read back otherwise, #1121)
                         auto memInfo = ms.getAbsMem(addr);
                         if (memInfo.isSameAs(r)) redundant = true;
                         else if (ms.reg[r].isConst() && memInfo.isConst()
@@ -2863,6 +2867,40 @@ bool AssemblerOptimizer::optimizeInternal(
                 // kept before a label, which a branch inverted onto a shared
                 // rts left referenced, #820)
                 bool isBeforeCFChange = false;
+
+                // A reload of what was just stored from the same register
+                // (#1121): sta x / [sta y ...] / lda x, also for a symbol the
+                // machine state does not follow (a relocatable variable, the
+                // function's base-page block). Between them only stores of
+                // the register (they change neither it nor x but to the same
+                // value), .loc lines and no label. Not an I/O register
+                // ($D000-$DFFF), which may read back otherwise.
+                if (!redundant && !s->noOpt && s->label.empty() && (isZP || isAbs) &&
+                    s->type == AssemblerParser::Statement::INSTRUCTION && !s->isSimulatedOp()) {
+                    bool plainMem = isZP;
+                    if (isAbs) {
+                        if (hasNumVal) plainMem = (numVal & 0xFFFF) < 0xD000 || (numVal & 0xFFFF) > 0xDFFF;
+                        else if (relocOperand()) plainMem = true;
+                        else if (s->instr.operandTokenIndex >= 0) {
+                            try {
+                                uint32_t a = parser->evaluateExpressionAt(s->instr.operandTokenIndex, s->scopePrefix) & 0xFFFF;
+                                plainMem = a < 0xD000 || a > 0xDFFF;
+                            } catch (...) {}
+                        }
+                    }
+                    const std::string st = "ST" + m.substr(2);
+                    for (long k = (long)i - 1; plainMem && k >= 0; --k) {
+                        auto* t = parser->statements[k].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() ||
+                            t->isSimulatedOp() || t->selfModified || upper(t->instr.mnemonic) != st)
+                            break;
+                        if (t->instr.mode == mode && t->instr.operand == op && !op.empty()) {
+                            redundant = true;
+                            break;
+                        }
+                    }
+                }
 
                 // The load also sets N/Z from the register (Issue #282: lda $30
                 // after ldx #0, for a bne): it goes only when the flags already
@@ -3218,18 +3256,22 @@ bool AssemblerOptimizer::optimizeInternal(
             else if (m == "RTS" || m == "RTN" || m == "RTI") { ms.invalidateAll(); }
 
             // --- ALU: modifies A and flags ---
+            // (N / Z then are A's, #1121)
             else if (m == "ADC" || m == "SBC" || m == "AND" || m == "ORA" || m == "EOR") {
                 ms.invalidateReg(REG_A);
                 ms.flags.invalidate();
+                ms.flags.setNZFromAlu();
             }
             else if (m == "ASL" || m == "LSR" || m == "ROL" || m == "ROR" || m == "ASR" ||
                      m == "INC" || m == "DEC" || m == "NEG") {
-                if (mode == AddressingMode::ACCUMULATOR || mode == AddressingMode::IMPLIED) {
+                bool acc = mode == AddressingMode::ACCUMULATOR || mode == AddressingMode::IMPLIED;
+                if (acc) {
                     ms.invalidateReg(REG_A);
                 } else {
                     memWritten(1);
                 }
                 ms.flags.invalidate();
+                if (acc) ms.flags.setNZFromAlu();
             }
             // 32-bit (Q = AXYZ) instructions
             else if (m == "LDQ" || m == "STQ" || m == "ADCQ" || m == "SBCQ" || m == "ANDQ" ||
