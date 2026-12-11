@@ -694,7 +694,7 @@ order after `-O`). `-Roptimizer` prints every change
 
 | `-P` name | Tag in `-Roptimizer` | What it does |
 |---|---|---|
-| `TailCall` | `tail-call` | `JSR x` + `RTS` → `JMP x`. When the `RTS` is a branch target (cc45's `@__return:`) it is kept and only the `JSR` becomes a `JMP`. `.loc` lines between them do not count: cc45's `jsr x` / `.loc` / `bra @__return`, the `bra` an `RTS` by `jump-rts`, is a `JMP x` too (#1122) |
+| `TailCall` | `tail-call` | `JSR x` + `RTS` → `JMP x`. When the `RTS` is a branch target (cc45's `@__return:`) it is kept and only the `JSR` becomes a `JMP`. `.loc` lines between them do not count: cc45's `jsr x` / `.loc` / `bra @__return`, the `bra` an `RTS` by `jump-rts`, is a `JMP x` too (#1122). cc45 writes its own tail calls as `jmp` already (a call with nothing after it but the return, in a function whose return is a plain `rts`); the pass is for hand-written assembly |
 | `NoOpBra` | `no-op-bra` | Removes `BRA` to the next instruction (other labels and line info may lie between it and its target) |
 | `BranchInvert` | `branch-invert` | `Bcc skip / BRA target / skip:` → inverted branch |
 | `JmpBra` | `jmp-bra` | `JMP` → `BRA` when in range |

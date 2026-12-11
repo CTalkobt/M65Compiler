@@ -1431,12 +1431,34 @@ void IRCodeGen::emit(const std::string& line, const std::string& reason) {
         std::string m = line.substr(0, line.find_first_of(" \t"));
         if (m.find('.') != std::string::npos && m != "cmp.16") scratchTouched_ = true;
     }
+    // lda X right after sta X: A holds it (a base-page byte or a function's
+    // static storage, never I/O); the flags then are not A's: stale, as for
+    // the store cache (a branch tests A first)
+    if (staSeq_ == emitSeq_ && line.size() > 4 && line.rfind("lda ", 0) == 0 &&
+        line.substr(4) == staOperand_) {
+        if (flagReg_ != 'A') { staleFlags_ = 'A'; flagReg_ = 'A'; }
+        return;
+    }
+    bool isJsr = line.rfind("jsr ", 0) == 0 && line.find('(') == std::string::npos;
+    std::streampos at = isJsr ? out_.tellp() : std::streampos(-1);
     out_ << "    " << line;
     if (emitReasons_ && !reason.empty()) {
         out_ << "  ; [" << reason << "]";
     }
     out_ << "\n";
     noteEmitted(line);
+    if (isJsr) { jsrPos_ = at; jsrSeq_ = at == std::streampos(-1) ? ~0ull : emitSeq_; }
+    if (line.rfind("sta ", 0) == 0) {
+        std::string o = line.substr(4);
+        auto plain = [](const std::string& x) {   // $XX / $XX+n, or static storage
+            if (x.size() >= 3 && x[0] == '$' && std::isxdigit((unsigned char)x[1]) && std::isxdigit((unsigned char)x[2]) &&
+                (x.size() == 3 || x[3] == '+'))
+                return true;
+            return x.find_first_of("(),[]# ") == std::string::npos &&
+                   (x.find("__local_") != std::string::npos || x.find("__param_") != std::string::npos);
+        };
+        if (plain(o)) { staOperand_ = o; staSeq_ = emitSeq_; } else staSeq_ = ~0ull;
+    }
     if (!measureFn_.empty()) measureLine(line);
 
     // Phase 78: Track instruction offset for SMC parameter access recording
@@ -1919,6 +1941,22 @@ void IRCodeGen::noteEmitted(const std::string& line) {
     else if (m == "ldy" || m == "tay" || m == "iny" || m == "dey" || m == "ply" || m == "tsy") flagReg_ = 'Y';
     else if (m == "ldz" || m == "taz" || m == "inz" || m == "dez" || m == "plz") flagReg_ = 'Z';
     else if (!keeps.count(m)) flagReg_ = 0;
+}
+
+// A return right after a call (nothing emitted since its jsr, no label
+// between: no other way in) in a function whose return is a plain rts: the
+// jsr becomes a jmp (the callee returns to this function's caller) and no
+// branch to @__return follows (#1122; ln45 takes a jmp to a function as a call
+// of it, as it does ca45's tail calls)
+bool IRCodeGen::tailJump() {
+    if (!plainReturn_ || jsrSeq_ != emitSeq_ || jsrPos_ == std::streampos(-1)) return false;
+    std::streampos end = out_.tellp();
+    if (end == std::streampos(-1)) return false;
+    out_.seekp(jsrPos_ + std::streamoff(4));
+    out_ << "jmp";
+    out_.seekp(end);
+    jsrSeq_ = ~0ull;
+    return true;
 }
 
 void IRCodeGen::emitComment(const std::string& text) {
@@ -2576,9 +2614,36 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
     // Runtime index: need to compute address = base + (index * stride)
     // Step 1: Load index into A:X (a byte index loads only A: clear X)
     loadOperand(indexOp);  // Load into A:X
-    if (indexOp.type == ir::Type::I8 ||
-        (indexOp.isVreg() && alloc_.getAlloc(indexOp.vregId).type == ir::Type::I8))
-        emit("ldx #0");
+    const bool byteIdx = indexOp.type == ir::Type::I8 ||
+        (indexOp.isVreg() && alloc_.getAlloc(indexOp.vregId).type == ir::Type::I8);
+    // the base's bytes as operands (an immediate symbol: #< / #>)
+    std::string baseLo = baseStr, baseHi = baseStr + "+1";
+    if (!baseStr.empty() && baseStr[0] == '#') { baseLo = "#<" + baseStr.substr(1); baseHi = "#>" + baseStr.substr(1); }
+    const bool plainBase = !baseStr.empty() && baseStr != ".AX" &&
+        baseStr.find_first_of(" ,()") == std::string::npos;
+
+    // A byte index into bytes: the base plus A, X never widened (#1118)
+    if (byteIdx && stride == 1 && plainBase) {
+        if (!destZP.empty()) {
+            emit("clc", "index + base into " + destZP);
+            emit("adc " + baseLo);
+            emit("sta " + destZP);
+            emit("lda #0");
+            emit("adc " + baseHi);
+            emit("sta " + destZP + "+1");
+        } else {
+            std::string l = "@__ae_" + std::to_string(labelCounter_++);
+            emit("ldx " + baseHi, "index + base");
+            emit("clc");
+            emit("adc " + baseLo);
+            emit("bcc " + l);
+            emit("inx");
+            emitLabel(l);
+        }
+        ms_.invalidateAll();
+        return;
+    }
+    if (byteIdx) emit("ldx #0");
 
     // Step 2: Multiply index by stride if stride > 1: shifts and adds (Y
     // kept) or the hardware multiplier; outside loops (as a multiply, #317)
@@ -2628,27 +2693,22 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
         return;
     }
 
-    // Step 3: Load base address and add the scaled index
-    // Save scaled index first
+    // Step 3: the base added to the scaled index in A:X (#1118: no scratch)
+    if (plainBase) {
+        emit("clc", "index + base");
+        emit("adc " + baseLo);
+        emit("pha");
+        emit("txa");
+        emit("adc " + baseHi);
+        emit("tax");
+        emit("pla");
+        ms_.invalidateAll();
+        return;
+    }
     emit("sta __zp_scratch3");           // Save low byte of scaled index
     emit("stx __zp_scratch3+1");         // Save high byte of scaled index
-
-    // Load base address based on its type
-    if (baseStr[0] == '#') {
-        // Immediate symbol - use ldax with # prefix to load address as immediate
-        std::string symName = baseStr.substr(1);
-        emit("ldax #" + symName);        // Load immediate address of symbol into A:X
-    } else if (baseStr[0] == '$') {
-        // ZP address
-        emit("lda " + baseStr);          // Load from ZP low byte
-        emit("ldx " + baseStr + "+1");   // Load from ZP high byte
-    } else {
-        // Other memory operand
-        emit("lda " + baseStr);
-        emit("ldx " + baseStr + "+1");
-    }
-
-    // Add base + scaled index
+    emit("lda " + baseStr);
+    emit("ldx " + baseStr + "+1");
     emit("clc", "Add low bytes");
     emit("adc __zp_scratch3", "Add scratch3 low");
     emit("pha", "Push A");
@@ -2656,12 +2716,6 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
     emit("adc __zp_scratch3+1", "Add scratch3 high with carry");
     emit("tax", "Transfer A to X");
     emit("pla", "Pop into A");
-
-    // Step 4: Store to destZP if provided
-    if (!destZP.empty()) {
-        emit("sta " + destZP);
-        emit("stx " + destZP + "+1");
-    }
 }
 
 void IRCodeGen::emitStackCleanup(int frameSize) {
@@ -6801,6 +6855,10 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // Common return point — clean up frame, then endproc emits rts. After
     // the blocks, or (cold blocks at the end) before the cold ones, so the
     // expected path falls into it
+    // (the epilogue below is a plain rts: a call before a return may be a jmp)
+    plainReturn_ = !opts_.isOff(CodegenOptions::TAIL_CALL) && !fn.isInterrupt && !fn.noOptimize &&
+                   !(currentFunctionUseSAC_ && sacDebugMode_) && (useSAC || localFrameSize <= 0);
+    jsrSeq_ = ~0ull;
     auto emitEpilogue = [&]() {
         emitLabel("@__return");
 
@@ -8323,7 +8381,10 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     auto byteTo = [&](int k) {
                         if (!byteCode[k].empty()) { emit("lda " + byteCode[k], k ? irDesc("bytes known 0") : ""); return; }
                         emit("lda " + directByte(inst.src1, k), k ? irDesc("bytes known 0") : "");
-                        emit(mn8 + directByte(inst.src2, k));
+                        // (& #255, | #0, ^ #0 change nothing: lda's flags are the same, #1121)
+                        std::string b = directByte(inst.src2, k);
+                        if (b == (inst.op == ir::Op::AND ? "#255" : "#0")) return;
+                        emit(mn8 + b);
                     };
                     // the high byte a plain operand: straight into X (#542: not
                     // through A, which may hold the low byte already)
@@ -8348,6 +8409,16 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 alloc_.getAlloc(inst.src2.vregId).loc == VRegAllocator::IN_FRAME;
             bool src1InFrame = inst.src1.isVreg() &&
                 alloc_.getAlloc(inst.src1.vregId).loc == VRegAllocator::IN_FRAME;
+
+            // x & $00FF: the low byte as it is, the high byte 0 (#1121: not
+            // and.16's and #$FF, kept for the flags; flagReg_ says they are X's)
+            if (inst.op == ir::Op::AND && inst.resultType == ir::Type::I16 && inst.src2.isImm() &&
+                (inst.src2.immVal & 0xFFFF) == 0x00FF && inst.dest.isVreg()) {
+                loadOperand(inst.src1);
+                emit("ldx #0", irDesc("& $FF: the high byte 0"));
+                storeVreg(inst.dest.vregId);
+                break;
+            }
 
             std::string mn;
             if (inst.resultType == ir::Type::I32) {
@@ -9945,24 +10016,9 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                                                                               globalLoadAlias_.count(inst.src1.vregId))) {
                     loadVregA(inst.src1.vregId);
                 } else if (inst.resultType == ir::Type::I8 && inst.src1.isVreg()) {
-                    // I8: only need A, skip ldx #0
-                    auto valAlloc = alloc_.getAlloc(inst.src1.vregId);
-                    if (valAlloc.loc == VRegAllocator::IN_ZP) {
-                        std::stringstream vs;
-                        vs << "$" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << valAlloc.offset;
-                        emit("lda " + vs.str());
-                    } else if (valAlloc.loc == VRegAllocator::IN_FRAME) {
-                        if (vregOffset_.count(inst.src1.vregId)) {
-                            if (currentFunctionUseSAC_) {
-                                std::string sym = sacSymbol(inst.src1.vregId);
-                                emit("lda " + sym);
-                            } else {
-                                emit("lda.local " + std::to_string(vregOffset_[inst.src1.vregId]));
-                            }
-                        }
-                    } else {
-                        loadOperand(inst.src1);
-                    }
+                    // I8: only need A, skip ldx #0 (#1121: not again when A
+                    // holds it from its store)
+                    loadVregA(inst.src1.vregId);
                 } else if (inst.resultType == ir::Type::I8 && inst.src1.isImm()) {
                     emit("lda #" + std::to_string((int)(inst.src1.immVal & 0xFF)));
                 } else {
@@ -10144,23 +10200,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                                                           globalLoadAlias_.count(inst.src1.vregId))) {
                             loadVregA(inst.src1.vregId);
                         } else if (inst.src1.isVreg()) {
-                            auto valAlloc = alloc_.getAlloc(inst.src1.vregId);
-                            if (valAlloc.loc == VRegAllocator::IN_ZP) {
-                                std::stringstream vs;
-                                vs << "$" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << valAlloc.offset;
-                                emit("lda " + vs.str());
-                            } else if (valAlloc.loc == VRegAllocator::IN_FRAME) {
-                                if (vregOffset_.count(inst.src1.vregId)) {
-                                    if (currentFunctionUseSAC_) {
-                                        std::string sym = sacSymbol(inst.src1.vregId);
-                                        emit("lda " + sym);
-                                    } else {
-                                        emit("lda.local " + std::to_string(vregOffset_[inst.src1.vregId]));
-                                    }
-                                }
-                            } else {
-                                loadOperand(inst.src1);
-                            }
+                            loadVregA(inst.src1.vregId);   // (#1121: A may hold it from its store)
                         } else {
                             loadOperand(inst.src1);
                         }
@@ -11125,6 +11165,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // (a char / _Bool result is A alone: calling-conventions.md §2, #342)
             if (currentFn_ && currentFn_->returnType == ir::Type::I8 && inst.src1.type == ir::Type::I8) loadOperandA(inst.src1);
             else loadOperand(inst.src1);
+            if (tailJump()) break;
             // Jump to common return point (endproc handles frame cleanup + rts).
             // Falling through is only safe when nothing follows in this block.
             if (nextBlockLabel_ != "__return" || peekNextInst()) {
@@ -11134,6 +11175,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::RET_VOID: {
+            if (tailJump()) break;
             if (nextBlockLabel_ != "__return" || peekNextInst()) {
                 emit("bra @__return");
             }
@@ -11767,6 +11809,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::ASM_INLINE: {
+            staSeq_ = ~0ull;   // (the asm as written: no load of it dropped)
             emit(inst.asmText);
             break;
         }

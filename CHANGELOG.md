@@ -21,6 +21,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `jmp x`.
 - The examples are 266 bytes smaller in all (glamlambs 67, musicgen 44, invaders 16, the TGI demos 14 each).
 
+### cc45: smaller code of its own, without ca45's clean-up (#1118, #1121, #1122)
+
+- A call with nothing after it but the return is emitted as `jmp f` (the callee returns to the caller's caller), in a
+  function whose return is a plain `rts`: not in an `__interrupt` function or one with a stack frame.
+  `-fno-tail-call-optimization` (and `CC45_NO_TAIL_CALL=1`) keep the `jsr`.
+- No `lda X` right after `sta X` (a base-page byte or a function's static storage, never I/O): A holds the value. The
+  flags then count as not A's, so a following branch tests A first. An `lda` in inline assembly is kept as written. The
+  stores of a byte to a global or through a pointer take the value from A when the instruction before stored it.
+- `x & 0xFF` is `ldx #0` alone; in the byte-by-byte AND / OR / XOR, a byte with `& $FF`, `| 0` or `^ 0` is just loaded.
+- An array element's address with a byte index into bytes: `ldx #>base / clc / adc #<base / bcc / inx`, and a scaled
+  index plus the base without going through scratch.
+- ca45's passes do the same for hand-written assembly (#1123). The examples are 429 bytes smaller than with those
+  passes alone (rogue 102, glamlambs 78, musicgen 60).
+
 ### ln45: link-time code generation in parallel; a faster base-page plan (#1110)
 
 - ln45 generates and assembles the objects with IR at once, in worker processes (one per core, larger objects first).

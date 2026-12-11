@@ -105,7 +105,7 @@ $CC -c -fno-tail-call-optimization $T/tail.c -o $T/tail.o45 >/dev/null 2>&1
 # inline-small-functions: on at -O2, off with -fno-
 printf 'static int sq(int x) { return x * x; }\nint f(int a) { return sq(a) + 1; }\n' > $T/inl.c
 $CC -S -O2 $T/inl.c -o $T/inl.s >/dev/null 2>&1
-grep -q "jsr _sq" $T/inl.s && fail "sq is not inlined at -O2" || pass
+grep -qE "(jsr|jmp) _sq" $T/inl.s && fail "sq is not inlined at -O2" || pass
 $CC -S -O2 -fno-inline-small-functions $T/inl.c -o $T/inl.s >/dev/null 2>&1
 grep -q "jsr _sq" $T/inl.s && pass || fail "-fno-inline-small-functions still inlines"
 
@@ -117,7 +117,7 @@ EOF
 $CC -S $T/dv.c -o $T/dv.s >/dev/null 2>&1
 grep -q "jsr _A__get" $T/dv.s && pass || fail "the virtual call is not devirtualized"
 $CC -S -fno-devirtualization $T/dv.c -o $T/dv.s >/dev/null 2>&1
-grep -q "jsr _A__get" $T/dv.s && fail "-fno-devirtualization still calls directly" || pass
+grep -qE "(jsr|jmp) _A__get" $T/dv.s && fail "-fno-devirtualization still calls directly" || pass
 
 # Diagnostics
 out=$($CC -S --future -fprocedure-inlining $SRC -o $T/t.s 2>&1)
@@ -288,7 +288,7 @@ echo "$out" | grep -qE "^\[[a-z]+\] _(asis|inbody)" && fail "an IR pass ran on a
 echo "$out" | grep -qE "^\[[a-z]+\] _after" && pass || fail "the passes do not run after optimize(on)"
 [ "$(grep -c '\.noopt_start' $T/noopt.s)" = 2 ] && [ "$(grep -c '\.noopt_end' $T/noopt.s)" = 2 ] && pass || fail "optimize(off) functions not in .noopt regions"
 awk '/proc _asis/,/endproc/' $T/noopt.s | grep -q "jsr _twice" && awk '/proc _inbody/,/endproc/' $T/noopt.s | grep -q "jsr _twice" && pass || fail "a call in an optimize(off) function was inlined"
-awk '/proc _after/,/endproc/' $T/noopt.s | grep -q "jsr _twice" && fail "after optimize(on) twice is not inlined" || pass
+awk '/proc _after/,/endproc/' $T/noopt.s | grep -qE "(jsr|jmp) _twice" && fail "after optimize(on) twice is not inlined" || pass
 awk '/proc _after/,/endproc/' $T/noopt.s | grep -q "jsr _asis" && pass || fail "an optimize(off) function was inlined into its caller"
 # ... nor loop rotation, even with -frotate-loops
 printf '#pragma cc45 optimize(off)\nunsigned f(unsigned char n) { unsigned s = 0; unsigned char i; for (i = 0; i < n; i++) s += i; return s; }\n' > $T/noopt2.c
@@ -359,14 +359,29 @@ print(next((b - a for (a, n), (b, _) in zip(s, s[1:]) if n == "_" + sys.argv[1])
 ! grep -qE 'sxt\.8|cmp\.s16|and #128' $T/bytecmp.s && grep -q 'bmi' $T/bytecmp.s && pass ||
     fail "byte compares: sxt.8 / cmp.s16 / and #128 left, or no bmi"
 
+# #1122: a call right before the return is cc45's jmp (the callee returns to
+# the caller's caller); -fno-tail-call-optimization keeps the jsr; not in an
+# __interrupt function (its return is rti)
+printf 'void g(unsigned char a);\nvoid f(unsigned char a) { g(a + 1); }\n__interrupt void h(void) { g(1); }\n' > $T/tail.c
+./bin/cc45 -O2 -c --save-temps $T/tail.c -o $T/tail.o45 >/dev/null 2>&1; mv temp_*[0-9].s45 $T/tail.s 2>/dev/null; rm -f temp_*.s45
+awk '/proc _f(,|$)/,/endproc/' $T/tail.s | grep -q 'jmp _g' && pass || fail "#1122: no jmp _g for the call before f's return"
+awk '/proc _h(,|$)/,/endproc/' $T/tail.s | grep -q 'jmp _g' && fail "#1122: a tail jmp in an __interrupt function" || pass
+./bin/cc45 -O2 -fno-tail-call-optimization -S $T/tail.c -o $T/tail2.s 2>/dev/null
+awk '/proc _f(,|$)/,/endproc/' $T/tail2.s | grep -q 'jmp _g' && fail "#1122: -fno-tail-call-optimization still makes a jmp" || pass
+# #1121: no lda of what the instruction before stored; x & 0xFF: only ldx #0
+printf 'unsigned char g8; unsigned char *p8;\nvoid s(void) { if (g8) { g8--; *p8 = g8 | 8; } }\nunsigned int lo(unsigned int x) { return x & 0xFF; }\n' > $T/reload.c
+./bin/cc45 -O2 -c --save-temps $T/reload.c -o $T/reload.o45 >/dev/null 2>&1; mv temp_*[0-9].s45 $T/reload.s 2>/dev/null; rm -f temp_*.s45
+grep -v '^ *[.;]' $T/reload.s | awk '{print $1, $2}' | awk 'p ~ /^sta / && $1 == "lda" && $2 == substr(p, 5) {bad = 1} {p = $0} END {exit !bad}' && fail "#1121: lda X right after sta X" || pass
+awk '/proc _lo(,|$)/,/endproc/' $T/reload.s | grep -qi 'and #' && fail "#1121: x & 0xFF still an and" || pass
+
 # #822: a function defined after its caller is inlined as one defined before
 # (call7 had a jsr _Proc_7, 27 bytes); not past a global between them
 printf 'void Proc_7(int x, int y, int *r);\nint g7;\nvoid call7(void) { Proc_7(2, 3, &g7); }\nvoid Proc_7(int x, int y, int *r) { int t = x + 2; *r = y + t; }\n' > $T/later.c
 ./bin/cc45 -O3 -S $T/later.c -o $T/later.s 2>/dev/null
-sed -n '/proc _call7$/,/endproc/p' $T/later.s | grep -q 'jsr _Proc_7' && fail "#822: Proc_7, defined after call7, not inlined" || pass
+sed -n '/proc _call7$/,/endproc/p' $T/later.s | grep -qE '(jsr|jmp) _Proc_7' && fail "#822: Proc_7, defined after call7, not inlined" || pass
 printf 'void Proc_7(int x, int y, int *r);\nint g7;\nvoid call7(void) { Proc_7(2, 3, &g7); }\nint between;\nvoid Proc_7(int x, int y, int *r) { int t = x + 2; *r = y + t; }\n' > $T/later2.c
 ./bin/cc45 -O3 -S $T/later2.c -o $T/later2.s 2>/dev/null
-sed -n '/proc _call7$/,/endproc/p' $T/later2.s | grep -q 'jsr _Proc_7' && pass || fail "#822: Proc_7 inlined past a global between it and its caller"
+sed -n '/proc _call7$/,/endproc/p' $T/later2.s | grep -qE '(jsr|jmp) _Proc_7' && pass || fail "#822: Proc_7 inlined past a global between it and its caller"
 
 # #823: a static function's parameters every call passes the same constant
 # for are constants in its body (the issue's p8: A1, A2, 3, 7): smaller than

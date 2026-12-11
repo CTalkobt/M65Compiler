@@ -536,6 +536,17 @@ private:
     // would leave them. emitSeq_ counts emitted instructions and labels;
     // flagReg_ is the register the N/Z flags reflect ('A', 'X', 'Y', 'Z' or 0).
     uint64_t emitSeq_ = 0;
+    // the last "jsr <address>" emitted: where it starts in out_ and emitSeq_
+    // after it; a return with nothing emitted since makes it a jmp when the
+    // function's return is a plain rts (plainReturn_; #1122)
+    std::streampos jsrPos_ = -1;
+    uint64_t jsrSeq_ = ~0ull;
+    bool plainReturn_ = false;
+    bool tailJump();
+    // the operand of the last "sta" and emitSeq_ after it: an "lda" of it
+    // right after is not emitted, A holds it (#1121)
+    std::string staOperand_;
+    uint64_t staSeq_ = ~0ull;
     // #485: the places known to hold the same float as each other (5-byte
     // copies only), valid while emitSeq_ == f32EqSeq_ (nothing emitted since
     // the last copy but directives, comments and a label only the block before

@@ -351,7 +351,7 @@ printf '10 dim e(9),n$(3):e(2)=1:n$(1)="a":print e(2);n$(1)\n20 if n$(1)="a" the
 if $B --compile --asm "$D/ca.s45" "$D/ca.bas" -o "$D/ca.prg" > "$D/ca.log" 2>&1 &&
    [ "$(grep -A1 'jsr __bas_aelf' "$D/ca.s45" | grep -c '\.word __ba_E')" = 2 ] &&
    grep -q 'jsr __bas_aels' "$D/ca.s45" && grep -q 'jsr __bas_prsa' "$D/ca.s45" &&
-   grep -q 'jsr __bas_sseta' "$D/ca.s45" && grep -q 'jsr __bas_scmpa' "$D/ca.s45" && ! grep -qE 'jsr __bas_(prs|sset|scmp|ael1)$' "$D/ca.s45"; then
+   grep -q 'jsr __bas_sseta' "$D/ca.s45" && grep -q 'jsr __bas_scmpa' "$D/ca.s45" && ! grep -qE '(jsr|jmp) __bas_(prs|sset|scmp|ael1)$' "$D/ca.s45"; then
     pass "--compile: array elements, PRINT, string assignment and comparison with their arguments in registers"
 else
     fail "--compile register arguments: $(grep -E 'jsr __bas_(ael|prs|sset|scmp)' "$D/ca.s45" | tr '\n' ' ') $(cat "$D/ca.log")"

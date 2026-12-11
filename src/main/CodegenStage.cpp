@@ -232,7 +232,7 @@ static CodegenOptions codegenOptionsFromEnvironment() {
         {"CC45_NO_LOOP_REGS", CodegenOptions::LOOP_REGS}, {"CC45_NO_KNOWN_BITS", CodegenOptions::KNOWN_BITS},
         {"CC45_NO_ZP_POINTERS", CodegenOptions::ZP_POINTERS}, {"CC45_NO_ZP_PARAMS", CodegenOptions::ZP_PARAMS},
         {"CC45_NO_CONST_ADDR", CodegenOptions::CONST_ADDR}, {"CC45_NO_STORECACHE", CodegenOptions::STORECACHE},
-        {"CC45_NO_INPLACE", CodegenOptions::INPLACE},
+        {"CC45_NO_INPLACE", CodegenOptions::INPLACE}, {"CC45_NO_TAIL_CALL", CodegenOptions::TAIL_CALL},
     };
     for (const auto& [name, step] : steps)
         if (getenv(name)) o.off |= step;
@@ -282,6 +282,7 @@ void CodegenStage::generateAssembly() {
         opts.loopRotation = g != optOverrides_.end() ? (g->second ? CodegenOptions::ROTATE_ALWAYS : CodegenOptions::ROTATE_OFF)
                           : optOn("LoopRotation") ? CodegenOptions::ROTATE_IF_SMALLER : CodegenOptions::ROTATE_OFF;
     }
+    if (!optOn("TailCallOptimization")) opts.off |= CodegenOptions::TAIL_CALL;
     opts.sacSlotSharing = optOn("SacSlotSharing");
     opts.frameSlotSharing = optOn("FrameSlotSharing");
     opts.floatCopyCall = optOn("FloatCopyCall");

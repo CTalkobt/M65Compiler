@@ -74,6 +74,7 @@ struct CodegenOptions {
         MUL_SHAPES = 1u << 4, F32PTR = 1u << 5, SELFREC_SAC = 1u << 6, POOL_PRUNE = 1u << 7,
         LOOP_REGS = 1u << 8, KNOWN_BITS = 1u << 9, ZP_POINTERS = 1u << 10, ZP_PARAMS = 1u << 11,
         CONST_ADDR = 1u << 12, STORECACHE = 1u << 13, INPLACE = 1u << 14,
+        TAIL_CALL = 1u << 15,   // a call before the return as jmp (#1122; -fno-tail-call-optimization)
     };
     uint32_t off = 0;
     bool isOff(Step s) const { return (off & s) != 0; }
