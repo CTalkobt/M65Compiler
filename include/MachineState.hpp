@@ -91,14 +91,21 @@ struct FlagState {
     // Which register last set N/Z flags? -1 = unknown.
     // Enables compare elimination when flags already reflect a register.
     int8_t nzSourceReg = -1;
+    // N/Z set by an ALU instruction on A (adc, eor, rol a ...), not a load
+    // or transfer: the FCMP peephole wants A's value from a load (#1121)
+    bool nzFromAlu = false;
 
-    void invalidate() { n = z = c = v = F_UNKNOWN; nzSourceReg = -1; }
+    void invalidate() { n = z = c = v = F_UNKNOWN; nzSourceReg = -1; nzFromAlu = false; }
+
+    // N/Z from A after an ALU instruction (value unknown)
+    void setNZFromAlu() { n = F_UNKNOWN; z = F_UNKNOWN; nzSourceReg = (int8_t)REG_A; nzFromAlu = true; }
 
     // Record that N/Z flags were set from a value with known properties.
     // If the value is a known constant, derive exact N/Z.
     // If NONZERO, Z is known CLEAR.
     void setNZFromValue(const ValueInfo& val, int8_t srcReg) {
         nzSourceReg = srcReg;
+        nzFromAlu = false;
         if (val.isConst()) {
             uint8_t byte = (uint8_t)(val.constVal & 0xFF);
             z = (byte == 0) ? F_SET : F_CLEAR;
@@ -121,7 +128,7 @@ struct FlagState {
     }
 
     // Simple setNZ when only the register ID is known (no value info).
-    void setNZ(RegId src) { n = F_UNKNOWN; z = F_UNKNOWN; nzSourceReg = (int8_t)src; }
+    void setNZ(RegId src) { n = F_UNKNOWN; z = F_UNKNOWN; nzSourceReg = (int8_t)src; nzFromAlu = false; }
 
     void setCarry(bool set) { c = set ? F_SET : F_CLEAR; }
 

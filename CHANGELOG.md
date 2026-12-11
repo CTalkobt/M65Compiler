@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: fewer reloads after a store; tail calls past cc45's line info (#1121, #1122)
+
+- `sta x` / `lda x`: the reload goes when the N/Z flags are already A's. They now are after `adc`, `sbc`, `and`,
+  `ora`, `eor` and the accumulator's shifts, `inc a`, `dec a` and `neg`, as well as after a load. The reload also goes
+  for a variable's symbol (a relocatable address, a function's base-page block), which the machine state does not
+  follow, with other stores of the register between. An I/O register (`$D000`-`$DFFF`) is always read again, and the
+  existing store-forwarding of absolute addresses now leaves those alone too.
+- `TailCall` looks past `.loc` lines: cc45's `jsr x` / `.loc` / `bra @__return` (the `bra` an `rts` by then) is a
+  `jmp x`.
+- The examples are 266 bytes smaller in all (glamlambs 67, musicgen 44, invaders 16, the TGI demos 14 each).
+
 ### ln45: link-time code generation in parallel; a faster base-page plan (#1110)
 
 - ln45 generates and assembles the objects with IR at once, in worker processes (one per core, larger objects first).

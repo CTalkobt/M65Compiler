@@ -1677,6 +1677,25 @@ else
     failed=$((failed + 1))
 fi
 
+# ca45: sta x / lda x, the reload left out when N/Z are A's (after rol a, eor,
+# adc ...), a symbol too, other stores between (#1121); kept for an I/O
+# register and after a label. jsr / .loc / bra to an rts: a jmp (#1122)
+printf '    .cpu 45gs02\n    .segment "bss"\n_g: .res 1\n    .segment "text"\n    .extern _ext\nproc _t\n    rol a\n    sta $32\n    lda $32\n    beq @a\n    eor #1\n    sta _g\n    sta $34\n    lda _g\n    beq @a\n    adc #1\n    sta $D020\n    lda $D020\n    beq @a\n    asl a\n    sta $36\n@l:\n    lda $36\n    bne @l\n@a:\n    jsr _ext\n    .loc "t.c", 9\n    bra @r\n    inc $20\n@r:\n    rts\nendproc\n' > build/test/test_stalda.s45
+if ./bin/ca45 -c build/test/test_stalda.s45 -o build/test/test_stalda.o45 >/dev/null 2>&1; then
+    stalda=$(./bin/objdump45 -d build/test/test_stalda.o45)
+else
+    stalda=""
+fi
+if [ -n "$stalda" ] && [ "$(grep -cP '\tlda\t' <<<"$stalda")" = 2 ] &&
+   grep -qP '\tlda\tVIC4_BORDER' <<<"$stalda" && grep -qP '\tlda\t\$36' <<<"$stalda" &&
+   grep -qP '\tjmp\t.*<_ext>' <<<"$stalda" && ! grep -qP '\tjsr\t' <<<"$stalda"; then
+    echo "SUCCESS: ca45 sta x / lda x: the reload left out when N/Z are A's (#1121); jsr / bra to rts: jmp (#1122)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: ca45 sta x / lda x reload (#1121), jsr / bra to rts (#1122)"
+    failed=$((failed + 1))
+fi
+
 # A float times / divided by a constant power of two: its exponent adjusted
 # (__f32scale, #1011), no __float_div / __float_mul
 printf '#pragma cc45 signed_default\ntypedef float real;\nreal pow2_div(long x) { return (real)x / (real)8388608.0; }\nreal pow2_mul(long x) { return (real)x * (real)(1.0 / 8388608.0); }\nreal pow2_lmul(real x) { return (real)65536.0 * x; }\n' > build/test/test_f32scale.c
