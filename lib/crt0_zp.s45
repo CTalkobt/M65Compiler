@@ -147,8 +147,8 @@ __start:
 
     ; Fill BSS (__bss_start..__bss_end, which includes the private base
     ; page) with __bss_fill: 0, or ln45 --bss-fill=V / cc45 -fbss-fill=V.
-    ; A DMA fill job, built on the stack (any page: SP+1 is computed in 16
-    ; bits); nothing crt0 keeps is in BSS.
+    ; A DMA fill job, __bss_job below (its count set here); nothing crt0
+    ; keeps is in BSS.
     sec
     lda #<__bss_end
     sbc #<__bss_start
@@ -160,47 +160,17 @@ __start:
     txa
     beq @bss_done           ; no BSS
 @bss_fill:
-    lda #0
-    pha                     ; modulo high
-    pha                     ; modulo low
-    pha                     ; command high
-    pha                     ; destination bank
-    lda #>__bss_start
-    pha
-    lda #<__bss_start
-    pha                     ; destination
-    lda #0
-    pha                     ; source bank
-    pha                     ; source high
-    lda #<__bss_fill
-    pha                     ; fill value (source low)
-    tya
-    pha                     ; count high
-    txa
-    pha                     ; count low
-    lda #$03
-    pha                     ; command: fill
-    tsx                     ; the job list at SP+1 into Y:X
-    tsy
-    txa
-    clc
-    adc #1
-    tax
-    tya
-    adc #0
-    tay
+    stx __bss_job + 1       ; count
+    sty __bss_job + 2
     php                     ; (no interrupt between the DMA register writes)
     sei
     lda #0
     sta $D702               ; list bank
-    sty $D701               ; list address high
-    stx $D700               ; list address low: starts the job
+    lda #>__bss_job
+    sta $D701               ; list address high
+    lda #<__bss_job
+    sta $D700               ; list address low: starts the job
     plp
-    ldx #12
-@bss_drop:
-    pla
-    dex
-    bne @bss_drop
     jsr __zp_init           ; __zp variables' initial values (ln45; weak: none)
 @bss_done:
 
@@ -380,3 +350,14 @@ __bp_prog:
 ; it). Kept in the init code (RAM) so crt0 adds nothing to the data segment.
 __isr_depth:
     .byte 0
+
+; The DMA job that fills BSS (__start sets its count; a count of 0 would be
+; 64 KB, so __start skips the job for an empty BSS). In the init code (RAM),
+; not in BSS, which it clears (#1119: it was built on the stack, 30 bytes more)
+__bss_job:
+    .byte $03               ; command: fill
+    .word 0                 ; count
+    .byte <__bss_fill, 0, 0  ; fill value (source low), source high, source bank
+    .word __bss_start       ; destination
+    .byte 0, 0              ; destination bank, command high
+    .word 0                 ; modulo

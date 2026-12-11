@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### crt0: the BSS fill's DMA job is data (#1119)
+
+- crt0 built the 12-byte DMA job that fills BSS on the stack at every start, then pulled it off again. The job is now
+  12 bytes in crt0's init code (RAM, outside the BSS it clears), with only its count stored at start, in both
+  conventions' crt0. Every program is 21 bytes smaller (an empty `main`: 367 bytes, now 346).
+
 ### ca45: fewer reloads after a store; tail calls past cc45's line info (#1121, #1122)
 
 - `sta x` / `lda x`: the reload goes when the N/Z flags are already A's. They now are after `adc`, `sbc`, `and`,
