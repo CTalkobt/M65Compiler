@@ -5549,6 +5549,41 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // A byte variable's ZEXT whose one use is a 16-bit ADD/SUB, AND/XOR or
         // compare (as its second operand) later in the block: not emitted;
         // the use reads the byte where it lives and 0 for the high byte
+        // #1132: (unsigned)&sym & 0xFF and (unsigned)&sym >> 8 made a byte:
+        // lda #<sym / lda #>sym, not the address in A:X and its AND / shift
+        addrByte_.clear();
+        addrByteSkip_.clear();
+        {
+            std::map<uint32_t, int> nDef, nUse;
+            std::map<uint32_t, const ir::Inst*> defOf;
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts) {
+                    if (in.dest.isVreg()) { nDef[in.dest.vregId]++; defOf[in.dest.vregId] = &in; }
+                    for (const ir::Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUse[o->vregId]++;
+                    for (const auto& a : in.args) if (a.isVreg()) nUse[a.vregId]++;
+                    for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) nUse[ph.first.vregId] += 2;
+                }
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts) {
+                    if (in.op != ir::Op::TRUNC || in.resultType != ir::Type::I8 || !in.dest.isVreg() ||
+                        !in.src1.isVreg() || nDef[in.dest.vregId] != 1) continue;
+                    uint32_t v = in.src1.vregId;
+                    if (nDef[v] != 1 || nUse[v] != 1 || fn.localSlotVregs.count(v) ||
+                        fn.localSlotVregs.count(in.dest.vregId)) continue;
+                    const ir::Inst* d = defOf[v];
+                    if (!d->src1.isNone() && d->src1.kind == ir::OperandKind::GLOBAL && d->src2.isImm() &&
+                        d->args.empty()) {
+                        std::string sym = d->src1.name;
+                        if (sym.find_first_of("+-") != std::string::npos) sym = "(" + sym + ")";
+                        const char* half = nullptr;
+                        if (d->op == ir::Op::AND && (d->src2.immVal & 0xFF) == 0xFF) half = "#<";
+                        else if ((d->op == ir::Op::SHR || d->op == ir::Op::LSR) && d->src2.immVal == 8) half = "#>";
+                        if (!half) continue;
+                        addrByte_[in.dest.vregId] = half + sym;
+                        addrByteSkip_.insert(v);
+                    }
+                }
+        }
         zextAlias_.clear();
         std::set<uint32_t> joinNodes;
         for (const auto& bj : byteJoins_) joinNodes.insert(bj.second.nodes.begin(), bj.second.nodes.end());
@@ -7431,6 +7466,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
     }
     // (a node of a byte join: built by its root)
     if (inst.dest.isVreg() && byteJoinSkip_.count(inst.dest.vregId)) return;
+    // (#1132: an address's AND / shift, made by its byte TRUNC)
+    if (inst.dest.isVreg() && addrByteSkip_.count(inst.dest.vregId)) return;
     // #657: &local + c as the address of a load or store, in a function
     // whose locals have fixed addresses: the load or store of <symbol>+c
     if (!localDirect_.empty()) {
@@ -11792,6 +11829,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::TRUNC: {
+            if (inst.dest.isVreg() && addrByte_.count(inst.dest.vregId)) {
+                emit("lda " + addrByte_.at(inst.dest.vregId), "address byte");
+                ms_.invalidateAll();
+                storeVreg(inst.dest.vregId);
+                break;
+            }
             if (inst.dest.isVreg() && truncAlias_.count(inst.dest.vregId)) {
                 if (!directByte(inst.src1, 0).empty()) break;   // read by its STORE
                 truncAlias_.erase(inst.dest.vregId);            // (a stack frame)

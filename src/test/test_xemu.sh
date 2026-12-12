@@ -792,6 +792,9 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # reads and writes kept in a temp, a base-page long stepped in place,
     # consecutive far stores of one value
     xemu_case "FAIL: test_loop_globals_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_loop_globals_xemu.c" "build/test/test_loop_globals_${fpname}_xemu.prg" "$fpflags" -- "test_loop_globals_$fpname" "build/test/test_loop_globals_${fpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+    # address arithmetic (#1132): a symbol's address bytes as #<sym / #>sym,
+    # p[k + i] as element i of p + k (i + k past 255)
+    xemu_case "FAIL: test_addr_fold_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_addr_fold_xemu.c" "build/test/test_addr_fold_${fpname}_xemu.prg" "$fpflags" -- "test_addr_fold_$fpname" "build/test/test_addr_fold_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
     # code from the bits known to be 0 (#350): byte-wise or/and/xor, adds
     # without impossible carries, far stores of x + c
     xemu_case "FAIL: test_known_bits_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_known_bits_xemu.c" "build/test/test_known_bits_${fpname}_xemu.prg" "$fpflags" -- "test_known_bits_$fpname" "build/test/test_known_bits_${fpname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"

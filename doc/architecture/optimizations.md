@@ -156,6 +156,20 @@ of `a + c*stride` (`Inst::elemOffset`; the code generator writes the base as
 before the access and `x` is not written in between: the add disappears and
 `a[j]` / `a[j + 1]` scale the same index. It runs last because CSE does not
 compare offsets. Validation: `test_elem_offset_xemu.c`. Benchmark: 904 ms.
+With a pointer `p` as the base (#1132): `p[k + i]` (`p[i + k]`) of bytes, `i`
+a byte and `k` a positive constant, becomes element `i` of `add ptr p, k`
+(put just before the access), when `i + k` is defined once in the block
+from a `zext` of `i`, also once there, and `i` is unchanged up to the
+access: `(p'),y` with `Y = i`, not `i + k` worked out in 16 bits and added
+to `p` (27 bytes to 20). `i + k` may pass 255 (into `p`'s next page), so
+`Y = i + k` alone would be wrong. Validation: `test_addr_fold_xemu.c`.
+
+The low and high byte of a symbol's address (#1132): a byte `trunc` of
+`and @sym, 255` or `shr @sym, 8`, the `and` / `shr` used by it alone, is
+`lda #<sym` / `lda #>sym` (`IRCodeGen::addrByte_`); the `and` / `shr` is not
+emitted. `dmajob[12] = (unsigned)secbuf & 0xFF` is `lda #<_secbuf / sta`,
+not the address in A:X, `ldx #0` and `and #$ff`. Validation:
+`test_addr_fold_xemu.c`.
 
 `foldFarOffset` (`IROptimizer.cpp`, after `foldGlobalOffsetAccess`; tag
 `faroff`; under `addr-elem-fusion`'s switch; #348) gives a far load or store

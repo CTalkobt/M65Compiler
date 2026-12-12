@@ -283,6 +283,10 @@ private:
     std::set<uint32_t> zextSkip_;   // ZEXTs whose one use is such an index (not emitted)
     std::string elemYOperand(const ElemY& e);   // Y set, the operand (name+off)
     std::map<uint32_t, ir::Operand> truncAlias_;
+    // #1132: a byte TRUNC of (sym & 255) or (sym >> 8), sym an address:
+    // the TRUNC loads #<sym / #>sym; the AND / SHR (its one use) is not emitted
+    std::map<uint32_t, std::string> addrByte_;
+    std::set<uint32_t> addrByteSkip_;
     // A byte ZEXT used once by a 16-bit add/sub, and/xor or compare: not
     // emitted; the use reads the byte where it lives and 0 above it
     std::map<uint32_t, ir::Operand> zextAlias_;
