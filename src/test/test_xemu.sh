@@ -788,6 +788,10 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # far accesses at constant offsets (#348): Z from the offset, p + $xx00
     # shared, x + c stored as added, a game's map accessors in attic RAM
     xemu_case "FAIL: test_far_offsets_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_offsets_xemu.c" "build/test/test_far_offsets_${fpname}_xemu.prg" "$fpflags" -- "test_far_offsets_$fpname" "build/test/test_far_offsets_${fpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+    # loops (#1128): while (n--) tested before its update, a global the loop
+    # reads and writes kept in a temp, a base-page long stepped in place,
+    # consecutive far stores of one value
+    xemu_case "FAIL: test_loop_globals_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_loop_globals_xemu.c" "build/test/test_loop_globals_${fpname}_xemu.prg" "$fpflags" -- "test_loop_globals_$fpname" "build/test/test_loop_globals_${fpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
     # code from the bits known to be 0 (#350): byte-wise or/and/xor, adds
     # without impossible carries, far stores of x + c
     xemu_case "FAIL: test_known_bits_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_known_bits_xemu.c" "build/test/test_known_bits_${fpname}_xemu.prg" "$fpflags" -- "test_known_bits_$fpname" "build/test/test_known_bits_${fpname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"

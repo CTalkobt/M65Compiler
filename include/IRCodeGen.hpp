@@ -536,6 +536,13 @@ private:
     // would leave them. emitSeq_ counts emitted instructions and labels;
     // flagReg_ is the register the N/Z flags reflect ('A', 'X', 'Y', 'Z' or 0).
     uint64_t emitSeq_ = 0;
+    // after a far store of bytes from where they are (#1128): its pointer's
+    // base-page bytes, what A and Z hold, valid while emitSeq_ == farSeq_
+    // (the next far store right after it: lda of the same byte not again,
+    // Z stepped by inz)
+    uint64_t farSeq_ = ~0ull;
+    std::string farBp_, farA_;
+    int farZ_ = -1;
     // the last "jsr <address>" emitted: where it starts in out_ and emitSeq_
     // after it; a return with nothing emitted since makes it a jmp when the
     // function's return is a plain rts (plainReturn_; #1122)
