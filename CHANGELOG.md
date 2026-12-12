@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: address arithmetic folded (#1132)
+
+- `(unsigned)&sym & 0xFF` and `(unsigned)&sym >> 8` made a byte are `lda #<sym` / `lda #>sym` (a relocation), not
+  the address loaded into A:X and then masked or shifted: a DMA job's address bytes 10 bytes to 5 each.
+- `p[k + i]` with `p` a pointer, `i` a byte and `k` a positive constant reads and writes element `i` of `p + k`:
+  `(p'),y` with `Y = i` (27 bytes to 20), not `i + k` worked out in 16 bits and added to `p`. (`i + k` may pass 255,
+  so `Y = i + k` alone would be wrong.)
+- In the reconstruction of the MEGA65 game's disk routines: 678 bytes to 647 (`read_sector` 217 to 199, `find_file`
+  247 to 234).
+
 ### ca45: dead ldx #0 before same-file calls, cmp #0 before rts, quad stores before a label (#1129, #1133)
 
 - The dead-`ldx #imm` liveness follows a call from a cc45 function to another (not weak) of the same file into the

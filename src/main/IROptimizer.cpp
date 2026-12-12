@@ -5926,6 +5926,62 @@ void foldNegOffset(Module& mod) {
 // Only when x + c is defined once, in the same block before the access, x
 // is not written between, and the add is 16-bit (no 8-bit wraparound). Runs
 // after the other passes (CSE would not see the offset)
+// #1132: p[k + i] with p a pointer, i a byte and k a constant: element i
+// of p + k (add ptr p, k before the access), so the access is (p'),y with
+// Y = i, not i + k worked out in 16 bits and added to p. Only when i + k
+// is defined once in this block, from a ZEXT of i (also once, here), and i
+// is unchanged up to the access; the add goes just before the access, so p
+// is read where the access read it
+static bool ptrIndexByte(Function& fn, Block& b, size_t ui, std::map<uint32_t, int>& defCount) {
+    Inst& use = b.insts[ui];
+    auto defIn = [&](uint32_t v, size_t before) -> long {
+        if (defCount[v] != 1 || fn.localSlotVregs.count(v)) return -1;
+        for (size_t k = 0; k < before; k++)
+            if (b.insts[k].dest.isVreg() && b.insts[k].dest.vregId == v) return (long)k;
+        return -1;
+    };
+    long di = defIn(use.src2.vregId, ui);
+    if (di < 0) return false;
+    const Inst& add = b.insts[di];
+    if (add.op != Op::ADD || (add.resultType != Type::I16 && add.resultType != Type::PTR)) return false;
+    Operand x;
+    int64_t c;
+    if (add.src1.isVreg() && add.src2.isImm()) { x = add.src1; c = add.src2.immVal; }
+    else if (add.src2.isVreg() && add.src1.isImm()) { x = add.src2; c = add.src1.immVal; }
+    else return false;
+    if (c <= 0 || c > 0x7FFF) return false;
+    long zi = defIn(x.vregId, di);
+    if (zi < 0) return false;
+    const Inst& z = b.insts[zi];
+    if (z.op != Op::ZEXT || !z.src1.isVreg() || z.src1.type != Type::I8) return false;
+    Operand y = z.src1;
+    if (fn.memoryVregs.count(y.vregId) || fn.memoryVregs.count(use.src1.vregId)) return false;
+    // i unchanged from the ZEXT to the access
+    for (size_t k = zi + 1; k < ui; k++) {
+        const Inst& w = b.insts[k];
+        if ((w.dest.isVreg() && w.dest.vregId == y.vregId) ||
+            (w.op == Op::STORE && w.src2.isVreg() && w.src2.vregId == y.vregId) ||
+            w.op == Op::CALL || w.op == Op::CALL_VOID || w.op == Op::CALL_INDIRECT || w.op == Op::ASM_INLINE)
+            return false;
+    }
+    trace("elemoff", fn.name, "p[v" + std::to_string(y.vregId) + " + " + std::to_string(c) + "]: (p + " +
+          std::to_string(c) + ")[v" + std::to_string(y.vregId) + "]", use.loc);
+    uint32_t nv = fn.allocVreg();
+    fn.vregTypes[nv] = Type::PTR;
+    defCount[nv] = 1;
+    Inst pa;
+    pa.op = Op::ADD;
+    pa.resultType = Type::PTR;
+    pa.dest = Operand::vreg(nv, Type::PTR);
+    pa.src1 = use.src1;
+    pa.src2 = Operand::imm(c, Type::I16);
+    pa.loc = use.loc;
+    use.src1 = Operand::vreg(nv, Type::PTR);
+    use.src2 = y;
+    b.insts.insert(b.insts.begin() + ui, pa);
+    return true;
+}
+
 void foldElemIndexOffset(Module& mod) {
     for (auto& fn : mod.functions) {
         if (fn.noOptimize) continue;
@@ -5943,6 +5999,11 @@ void foldElemIndexOffset(Module& mod) {
                     base = &use.args[0]; index = &use.args[1]; stride = (int)use.args[2].immVal;
                 } else if (use.op == Op::ADDR_ELEM && !use.args.empty()) {
                     base = &use.src1; index = &use.src2; stride = (int)use.args[0].immVal;
+                }
+                if (base && base->isVreg() && use.op == Op::ADDR_ELEM && stride == 1 && use.elemOffset == 0 &&
+                    index->isVreg() && use.dest.isVreg() && !fn.localSlotVregs.count(use.dest.vregId)) {
+                    if (ptrIndexByte(fn, b, ui, defCount)) ui++;
+                    continue;
                 }
                 if (!base || base->kind != OperandKind::GLOBAL || !index->isVreg() || stride <= 0) continue;
                 uint32_t iv = index->vregId;

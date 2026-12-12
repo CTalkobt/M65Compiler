@@ -1982,6 +1982,33 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (#1132): a symbol's address bytes as #<sym / #>sym (no and #$ff,
+# no txa), p[k + i] as (p + k),y with Y = i (no 16-bit i + k)
+cat > build/test/test_addr_fold.c <<'CEOF'
+unsigned char secbuf[256], dmajob[18];
+void f(void) {
+    dmajob[12] = (unsigned)secbuf & 0xFF;
+    dmajob[13] = (unsigned)secbuf >> 8;
+}
+unsigned char g(unsigned char *ent, unsigned char i) { return ent[5 + i]; }
+CEOF
+if ./bin/cc45 -O2 -c -fno-lto -o build/test/test_addr_fold.o45 build/test/test_addr_fold.c >/dev/null 2>&1; then
+    dis=$(./bin/objdump45 -d build/test/test_addr_fold.o45)
+    fdis=$(echo "$dis" | awk '/<_f>:/{p=1} /<_g>:/{p=0} p')
+    gdis=$(echo "$dis" | awk '/<_g>:/{p=1} p')
+    if ! echo "$fdis" | grep -qP '\t(and|txa|ldx)\b' && echo "$gdis" | grep -qP '\tldy\t\$' &&
+       ! echo "$gdis" | grep -qP '\ttax\b'; then
+        echo "SUCCESS: cc45 folds address bytes and p[k + i] (#1132)"
+        passed=$((passed + 1))
+    else
+        echo "FAIL: cc45 address arithmetic not folded (#1132)"; echo "$dis"
+        failed=$((failed + 1))
+    fi
+else
+    echo "FAIL: cc45 could not compile test_addr_fold.c (#1132)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
