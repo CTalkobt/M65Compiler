@@ -3413,6 +3413,212 @@ bool AssemblerOptimizer::optimizeInternal(
         if (r != SIZE_MAX && fingerprint(r, pb.b) == snap->second.code) changed = true;
     }
 
+    // --- Pass 2a: a constant stored from the register that holds it already
+    // (#1130): cc45 loads each constant for its stores (lda #0 / sta _job+9
+    // with X 0 already). Through straight code, what each register holds
+    // from an immediate load (or a transfer of one). At ld<r> #k with q
+    // holding k: when everything that reads r until r is written again is a
+    // base-page or absolute store (every register has those; the byte stored
+    // is the same, an I/O register's too), with q unchanged, no label, branch
+    // or call between, the stores are st<q> and the load goes. Not a store of
+    // a run of all four registers (sta x / stx x+1 / sty x+2 / stz x+3: the
+    // quad merge's stq), and its N/Z are set again before anything reads
+    // them (r's next write is a load or transfer, which sets them) ---
+    if (parser->optFlags.redundantLoad) {
+        auto& st = parser->statements;
+        auto low = [](std::string m) { std::transform(m.begin(), m.end(), m.begin(), ::tolower); return m; };
+        static const std::set<std::string> quiet = {"loc", "loop", "loop_vars", "dbg_var", "var", "keep", "ref"};
+        auto regOf = [](char c) { return c == 'a' ? 0 : c == 'x' ? 1 : c == 'y' ? 2 : c == 'z' ? 3 : -1; };
+        const char* names = "axyz";
+        auto isQuiet = [&](const AssemblerParser::Statement* t) {
+            return t->label.empty() &&
+                   ((t->type == AssemblerParser::Statement::DIRECTIVE && quiet.count(low(t->dir.name))) ||
+                    (t->type != AssemblerParser::Statement::INSTRUCTION &&
+                     t->type != AssemblerParser::Statement::DIRECTIVE && !t->isSimulatedOp()));
+        };
+        // What an instruction reads and writes of A X Y Z (bits 0-3); false:
+        // not known, or it leaves straight code (a branch, jump, call, return)
+        auto effects = [&](const AssemblerParser::Statement* t, int& rd, int& wr) -> bool {
+            rd = wr = 0;
+            std::string m = low(t->instr.mnemonic);
+            // (cc45's ldax #v: A and X loaded)
+            if (t->isSimulatedOp() && m == "ldax" && !t->noOpt && t->label.empty()) { wr = 3; return true; }
+            if (t->type != AssemblerParser::Statement::INSTRUCTION || t->noOpt || t->isSimulatedOp() || t->selfModified)
+                return false;
+            AddressingMode md = t->instr.mode;
+            bool acc = md == AddressingMode::IMPLIED || md == AddressingMode::ACCUMULATOR;
+            // (an index: the mode says which, the operand is the base alone)
+            switch (md) {
+            case AddressingMode::BASE_PAGE_X: case AddressingMode::ABSOLUTE_X:
+            case AddressingMode::BASE_PAGE_X_INDIRECT: case AddressingMode::ABSOLUTE_X_INDIRECT:
+            case AddressingMode::LINEAR_ABSOLUTE_X:
+                rd |= 2; break;
+            case AddressingMode::BASE_PAGE_Y: case AddressingMode::ABSOLUTE_Y:
+            case AddressingMode::BASE_PAGE_INDIRECT_Y: case AddressingMode::BASE_PAGE_INDIRECT_SP_Y:
+            case AddressingMode::STACK_RELATIVE_INDIRECT_Y: case AddressingMode::LINEAR_ABSOLUTE_Y:
+                rd |= 4; break;
+            case AddressingMode::BASE_PAGE_INDIRECT_Z: case AddressingMode::FLAT_INDIRECT_Z:
+                rd |= 8; break;
+            case AddressingMode::QUAD_Q: case AddressingMode::NONE:
+                return false;
+            default: break;
+            }
+            std::string op = low(t->instr.operand);
+            if (op.find(",x") != std::string::npos) rd |= 2;
+            if (op.find(",y") != std::string::npos) rd |= 4;
+            if (op.find(",z") != std::string::npos) rd |= 8;
+            if (m.size() == 3 && m[0] == 'l' && m[1] == 'd' && regOf(m[2]) >= 0) { wr |= 1 << regOf(m[2]); return true; }
+            if (m.size() == 3 && m[0] == 's' && m[1] == 't' && regOf(m[2]) >= 0) { rd |= 1 << regOf(m[2]); return true; }
+            if (m.size() == 3 && m[0] == 't' && regOf(m[1]) >= 0 && regOf(m[2]) >= 0) {
+                rd |= 1 << regOf(m[1]); wr |= 1 << regOf(m[2]); return true;
+            }
+            if (m == "ldq") { wr |= 15; return true; }
+            if (m == "stq") { rd |= 15; return true; }
+            if (m == "adc" || m == "sbc" || m == "and" || m == "ora" || m == "eor") { rd |= 1; wr |= 1; return true; }
+            if (m == "cmp" || m == "bit" || m == "pha" || m == "trb" || m == "tsb" || m == "tab") { rd |= 1; return true; }
+            if (m == "cpx" || m == "phx") { rd |= 2; return true; }
+            if (m == "cpy" || m == "phy") { rd |= 4; return true; }
+            if (m == "cpz" || m == "phz") { rd |= 8; return true; }
+            if (m == "inc" || m == "dec" || m == "asl" || m == "lsr" || m == "rol" || m == "ror" || m == "asr" || m == "neg") {
+                if (acc || m == "neg") { rd |= 1; wr |= 1; }
+                return true;
+            }
+            if (m == "inx" || m == "dex") { rd |= 2; wr |= 2; return true; }
+            if (m == "iny" || m == "dey") { rd |= 4; wr |= 4; return true; }
+            if (m == "inz" || m == "dez") { rd |= 8; wr |= 8; return true; }
+            if (m == "pla" || m == "tba") { wr |= 1; return true; }
+            if (m == "plx" || m == "tsx") { wr |= 2; return true; }
+            if (m == "ply" || m == "tsy") { wr |= 4; return true; }
+            if (m == "plz") { wr |= 8; return true; }
+            if (m == "clc" || m == "sec" || m == "cld" || m == "sed" || m == "clv" || m == "inw" || m == "dew" ||
+                m == "asw" || m == "row" || m == "phw")
+                return true;
+            return false;
+        };
+        auto plainStore = [&](const AssemblerParser::Statement* t) {
+            std::string m = low(t->instr.mnemonic);
+            return t->type == AssemblerParser::Statement::INSTRUCTION && !t->isSimulatedOp() && t->label.empty() &&
+                   m.size() == 3 && m[0] == 's' && m[1] == 't' && regOf(m[2]) >= 0 &&
+                   (t->instr.mode == AddressingMode::BASE_PAGE || t->instr.mode == AddressingMode::ABSOLUTE);
+        };
+        // a store in a run of stores of all four registers
+        auto inQuadRun = [&](size_t j) {
+            int regs = 0;
+            for (long k = (long)j; k >= 0; --k) {
+                auto* t = st[k].get();
+                if (t->deleted || isQuiet(t)) continue;
+                if (!plainStore(t)) break;
+                regs |= 1 << regOf(low(t->instr.mnemonic)[2]);
+                if (!t->label.empty()) break;
+            }
+            for (size_t k = j + 1; k < st.size(); ++k) {
+                auto* t = st[k].get();
+                if (t->deleted || isQuiet(t)) continue;
+                if (!plainStore(t)) break;
+                regs |= 1 << regOf(low(t->instr.mnemonic)[2]);
+            }
+            return regs == 15;
+        };
+        bool known[4] = {};
+        int64_t val[4] = {};
+        auto forget = [&] { for (bool& k : known) k = false; };
+        for (size_t i = 0; i < st.size(); ++i) {
+            auto* t = st[i].get();
+            if (!t || t->deleted || isQuiet(t)) continue;
+            if (!t->label.empty()) forget();
+            int rd, wr;
+            if (!effects(t, rd, wr)) {
+                // (a branch falls through with the registers as they are)
+                std::string m = low(t->instr.mnemonic);
+                bool cond = t->type == AssemblerParser::Statement::INSTRUCTION && !t->isSimulatedOp() &&
+                            m.size() == 3 && m[0] == 'b' && m != "brk" && m != "bsr" && m != "bit" && m != "bra";
+                if (!cond) forget();
+                continue;
+            }
+            std::string m = low(t->instr.mnemonic);
+            int r = (m.size() == 3 && m[0] == 'l' && m[1] == 'd') ? regOf(m[2]) : -1;
+            if (r >= 0 && t->instr.mode == AddressingMode::IMMEDIATE) {
+                int64_t v = 0;
+                std::string op = t->instr.operand;
+                if (!op.empty() && op[0] == '#') op.erase(0, 1);
+                bool num = parseNum(op, v);
+                v &= 0xFF;
+                for (int q = 0; num && q < 4; ++q) {
+                    if (q == r || !known[q] || val[q] != v || (q == 3 && parser->cpu6502)) continue;
+                    std::vector<size_t> stores;
+                    bool ok = false, qGone = false, nzSet = false;
+                    for (size_t j = i + 1; j < st.size(); ++j) {
+                        auto* u = st[j].get();
+                        if (u->deleted || isQuiet(u)) continue;
+                        int urd, uwr;
+                        // (labels just before an rts: on this path the rts
+                        // reads what it reads, whatever other paths join)
+                        if (!u->label.empty()) {
+                            size_t k = j;
+                            while (k < st.size() && (st[k]->deleted || isQuiet(st[k].get()) ||
+                                   (!st[k]->label.empty() && st[k]->type != AssemblerParser::Statement::INSTRUCTION &&
+                                    st[k]->type != AssemblerParser::Statement::DIRECTIVE && !st[k]->isSimulatedOp())))
+                                ++k;
+                            if (k < st.size() && st[k]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                !st[k]->isSimulatedOp() && low(st[k]->instr.mnemonic) == "rts") {
+                                j = k;
+                                u = st[k].get();
+                            }
+                        }
+                        if (u->type == AssemblerParser::Statement::INSTRUCTION &&
+                            !u->isSimulatedOp() && low(u->instr.mnemonic) == "rts") {
+                            // (what the caller reads after it: r not, N/Z
+                            // not or set since)
+                            int b = rtsReads(j);
+                            int regs = b == 7 ? 15 : ((b & 2) ? 3 : 0) | ((b & 4) ? 12 : 0);
+                            ok = !(regs & (1 << r)) && (!(b & 1) || nzSet);
+                            break;
+                        }
+                        if (!u->label.empty() || !effects(u, urd, uwr)) break;
+                        if (urd & (1 << r)) {
+                            if (qGone || !plainStore(u) || inQuadRun(j) || (urd & ~(1 << r))) break;
+                            stores.push_back(j);
+                            continue;
+                        }
+                        if (uwr & (1 << r)) { ok = true; break; }   // (r written, not read: a load or transfer, N/Z set)
+                        if (uwr & (1 << q)) qGone = true;
+                        std::string um = low(u->instr.mnemonic);
+                        if (uwr || um == "cmp" || um == "cpx" || um == "cpy" || um == "cpz" || um == "bit" ||
+                            um == "inc" || um == "dec" || um == "asl" || um == "lsr" || um == "rol" || um == "ror" ||
+                            um == "asr" || um == "trb" || um == "tsb" || um == "inw" || um == "dew" ||
+                            um == "asw" || um == "row")
+                            nzSet = true;
+                    }
+                    if (!ok) continue;
+                    std::string nm = std::string("st") + names[q];
+                    if (std::isupper((unsigned char)t->instr.mnemonic[0])) nm = upper(nm);
+                    for (size_t j : stores) {
+                        report("const-store", st[j].get(), st[j]->instr.mnemonic + " " + st[j]->instr.operand + " -> " + nm +
+                               " (" + std::string(1, (char)std::toupper(names[q])) + " holds " + std::to_string(v) + ")");
+                        st[j]->instr.mnemonic = nm;
+                    }
+                    report("const-store", t, t->instr.mnemonic + " " + t->instr.operand + " eliminated");
+                    t->deleted = true;
+                    t->size = 0;
+                    changed = true;
+                    num = false;      // (r keeps what it held)
+                    r = -2;
+                }
+                if (r == -2) continue;
+                known[r] = num;
+                val[r] = v;
+                continue;
+            }
+            if (m.size() == 3 && m[0] == 't' && regOf(m[1]) >= 0 && regOf(m[2]) >= 0) {   // tax ... tza
+                known[regOf(m[2])] = known[regOf(m[1])];
+                val[regOf(m[2])] = val[regOf(m[1])];
+                continue;
+            }
+            for (int k = 0; k < 4; ++k)
+                if (wr & (1 << k)) known[k] = false;
+        }
+    }
+
     // --- Pass 2b: dead LDX #imm (cc45's zero extension of a byte value that is
     // used as a byte, #321) ---
     // Removed when neither X nor the N/Z flags it sets are read before they

@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a constant stored from the register that holds it (#1130)
+
+- cc45 loads each constant for its stores: `lda #0 / sta _job+9` while X is 0 already. ca45 now follows what A, X,
+  Y and Z hold from immediate loads through straight code; at `ld<r> #k` with another register holding k, when every
+  read of r until r is written again is a base-page or absolute store, the stores use the other register and the
+  load goes (a load nothing reads goes too). Not inside four stores that the quad merge makes one `stq`; past a
+  label only to an `rts` whose caller reads neither the register nor the flags.
+- A DMA job filled field by field (the issue's case): `clr`-style partial updates 35 to 29 bytes.
+- The library is 326 bytes smaller (67 objects, none larger); the examples 167 bytes (36 of 52 smaller:
+  calc_graph and ntptime 16, invaders 12). bitfield_demo is 7 bytes larger: one changed store no longer matches a
+  sequence SeqExtract shared.
+- Tests `test_const_store_xemu.c` (both conventions) and `test_assembler.sh`'s `test_const_store.s45` (where it
+  must and must not apply). The getting-started tutorial's program is 2368 bytes.
+
 ### cc45 / ca45: conditions branched on, dead pool stores (#1131)
 
 - A `for` or `do`-`while` condition with `&&` / `||` (also under `!`) branches on each side, as `while` and `if`

@@ -441,6 +441,17 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing a constant stored from the register that holds it (#1130)..."
+CS=$($AS -c -O2 -Roptimizer src/test-resources/test_const_store.s45 -o build/test/test_const_store.o45 2>&1 |
+     grep -o 'asm:[0-9]*: \[const-store\] ld[axyz] [0-9]* eliminated' | sed 's/: .*//' | sort | tr '\n' ' ')
+if [ "$CS" = "asm:11 asm:38 asm:58 " ]; then
+    echo "SUCCESS: a constant's load goes when its stores can use a register that holds it"
+    passed=$((passed + 1))
+else
+    echo "FAIL: constant stores from another register (#1130): $CS"
+    failed=$((failed + 1))
+fi
+
 echo "Testing relocatable operands beside a .zpsym range (Issue #660)..."
 # an operand naming an extern or a label of a relocatable segment keeps its
 # offset, whatever its value before linking: with .zpsym _zs, $90, 7,

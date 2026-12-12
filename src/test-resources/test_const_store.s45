@@ -1,0 +1,89 @@
+; test_const_store.s45 — a constant stored from the register that holds it
+; already (#1130): the load goes in _fires (line 11), _qafter (38: the other
+; register changes after the last store) and _byRts (58: a label just before
+; the rts); not when the register is read otherwise (_readA), its flags are
+; read (_flags), the other register changes before a store (_qbefore), the
+; store is one of four into stq (_quad), the caller reads the register
+; (_retx) or a label is between (_label)
+    proc _fires
+    .var cc45.fp = 0
+    ldx #0
+    lda #0
+    sta $0441
+    sta $0442
+    lda $0450
+    rts
+    endproc
+    proc _readA
+    .var cc45.fp = 0
+    ldx #0
+    lda #0
+    sta $0441
+    adc $0450
+    sta $0452
+    rts
+    endproc
+    proc _flags
+    .var cc45.fp = 0
+    ldx #0
+    lda #0
+    sta $0441
+    beq @f
+    inx
+@f: rts
+    endproc
+    proc _qafter
+    .var cc45.fp = 0
+    ldy #7
+    ldx #7
+    stx $0441
+    iny
+    sty $0442
+    ldx $0450
+    rts
+    endproc
+    proc _qbefore
+    .var cc45.fp = 0
+    ldx #0
+    lda #0
+    inx
+    sta $0441
+    lda $0450
+    rts
+    endproc
+    proc _byRts
+    .var cc45.fp = 0
+    lda #1
+    sta $0441
+    ldx #1
+    stx $0442
+@r: rts
+    endproc
+    proc _quad
+    .var cc45.fp = 0
+    lda $0440
+    ldx $0441
+    ldy #0
+    ldz #0
+    sta $0400
+    stx $0401
+    sty $0402
+    stz $0403
+    rts
+    endproc
+    proc _retx
+    .var cc45.fp = 0
+    .var cc45.retx = 1
+    ldy #0
+    lda #0
+    sta $0441
+    rts
+    endproc
+    proc _label
+    .var cc45.fp = 0
+    ldx #0
+    lda #0
+@l: sta $0441
+    lda $0450
+    rts
+    endproc
