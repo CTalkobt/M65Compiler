@@ -114,9 +114,12 @@ int main(void) {
     {
         /* a byte the test changes between reads can't be arranged here: a
          * volatile read of the raster line, 200 times, sums more than 200
-         * reads of one line would unless the line moved (it does) */
+         * reads of one line would unless the line moved (it does). Up to
+         * 5000 reads: a line lasts some 2600 cycles at 40 MHz, which 20
+         * rounds of a tight loop can stay within (#1131's for loop did) */
         unsigned char a = poll((volatile unsigned char *)0xD012, 1), same = 1;
-        for (i = 0; i < 20 && same; i++) if (poll((volatile unsigned char *)0xD012, 1) != a) same = 0;
+        unsigned int j;
+        for (j = 0; j < 5000 && same; j++) if (poll((volatile unsigned char *)0xD012, 1) != a) same = 0;
         OUT[6] = !same;
     }
     {

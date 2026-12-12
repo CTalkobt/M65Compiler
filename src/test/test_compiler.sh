@@ -2009,6 +2009,26 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (#1131): a for loop's && condition branches on each side (no 0 / 1
+# made in $30 and tested); ca45: a store into the pool that sta $30+1 (an
+# expression) overwrites, and one across #<_buf (a bss label), are dead
+cat > build/test/test_for_and.c <<'CEOF'
+#define R (*(volatile unsigned char *)0xD082)
+void f(unsigned char c);
+void s(void) { unsigned char n; for (n = 0x55; n && !(R & 1); n--) f(0x10); }
+CEOF
+printf '    .cpu 45gs02\n    .segment "code"\nproc _t\n    .var cc45.fp = 0\n    lda $10\n    sta $30\n    stx $31\n    lda #<_buf\n    sta $D000\n    lda $12\n    sta $30\n    sta $30+1\n    ldy #0\n    lda ($30),y\n    rts\nendproc\n    .segment "bss"\n_buf:\n    .res 4\n' > build/test/test_dead_scratch.s45
+if ./bin/cc45 -O2 -c -fno-lto -o build/test/test_for_and.o45 build/test/test_for_and.c >/dev/null 2>&1 &&
+   ! ./bin/objdump45 -d build/test/test_for_and.o45 | grep -qP '\tlda\t#\$01' &&
+   ./bin/ca45 -O2 -c build/test/test_dead_scratch.s45 -o build/test/test_dead_scratch.o45 >/dev/null 2>&1 &&
+   [ "$(./bin/objdump45 -d build/test/test_dead_scratch.o45 | grep -cP '\tst[ax]\t\$3[01]\b')" = 2 ]; then
+    echo "SUCCESS: for's && branched on, dead pool stores across #<label and sta \$30+1 left out (#1131)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: for's && made a 0 / 1, or a dead pool store kept (#1131)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
