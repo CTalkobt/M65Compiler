@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### <ssh.h>: a channel without a terminal, its stderr apart (#1126, #1127)
+
+- `ssh_exec(&c, command)` and `ssh_subsystem(&c, name)` open a session channel with an `exec` or `subsystem` request
+  and no pseudo-terminal, so the bytes are not changed (line ends, echo, control keys): what sftp and scp need.
+  `ssh_subsystem(&c, "sftp")` works with an sshd that has only `internal-sftp` or a restricted shell, which the
+  shell-and-`stty` workaround did not.
+- `ssh_eof(&c)` sends CHANNEL_EOF: the command sees the end of its input (`cat` ends; scp's upload ends with it).
+  `ssh_send` fails with `ENOTCONN` after it.
+- On such a channel `ssh_recv` gives the command's output only: stderr can no longer corrupt an SFTP packet or an
+  scp record. Stderr is passed over unless the program calls `ssh_recv_stderr(&c, buf, len)`, which gives what has
+  come on stderr without waiting and, from its first call, keeps it: `ssh_recv` then fails with `EAGAIN` while
+  stderr waits. A shell's stderr still comes through `ssh_recv`, as a terminal shows it.
+- `ssh_t` has two bytes more (`tty`, `ext`; 239), and the client's work area two more (1203 bytes; `SSH_LOW_RAM`'s
+  is `$0400`-`$08B2`). A channel opened again after the server closed one starts with its end, exit status and
+  window count reset.
+- `test_ssh_xemu.c -DEXEC` (zp, stack, `SSH_LOW_RAM`): the conversation from `gen_ssh_test.py exec`, the client's
+  bytes checked; `src/test/hw/sshexec_hw.c`: the issues' checks against OpenSSH on a MEGA65.
+
 ### cc45 / ca45: conditions branched on, dead pool stores (#1131)
 
 - A `for` or `do`-`while` condition with `&&` / `||` (also under `!`) branches on each side, as `while` and `if`

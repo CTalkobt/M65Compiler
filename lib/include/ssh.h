@@ -31,8 +31,8 @@
  * below).
  * ssh_auth_password: the password method (RFC 4252). ssh_shell: a session
  * channel, a pseudo-terminal of the type and size given (no modes), a
- * shell. ssh_send / ssh_recv: the shell's input and its output (stderr's
- * too); ssh_recv returns 0 once the channel has closed, and with a
+ * shell (or ssh_exec / ssh_subsystem: a channel without one, below).
+ * ssh_send / ssh_recv: the shell's input and its output (stderr's too); ssh_recv returns 0 once the channel has closed, and with a
  * non-blocking socket (net_nonblock, after ssh_shell) -1 EAGAIN while
  * nothing has come. ssh_close: the channel closed and a disconnect sent.
  *
@@ -47,7 +47,7 @@
  * that fails its authentication, a host key signature that does not
  * verify), EMSGSIZE (a packet over SSH_PACKET_MAX; the user name and
  * password together over about 200 characters), EACCES (the password
- * refused), ECONNREFUSED (the channel or the shell refused), ENOTCONN (a
+ * refused), ECONNREFUSED (the channel, the shell or the command refused), ENOTCONN (a
  * call out of order), ENOMEM (no far memory for the buffer), and the
  * socket's errors (ECONNRESET when it closes).
  *
@@ -67,7 +67,7 @@
 /* SSH_LOW_RAM; at file scope in one of the program's files: the client's
  * work areas below the program instead of in its BSS, 3.7 KB (with
  * NET_FRAME_SIZE(590), a terminal (<vt100.h>) fits bank 0 beside them):
- *   $0400-$08B0  the client's (1201 bytes: ssh_core.s45)
+ *   $0400-$08B2  the client's (1203 bytes: ssh_core.s45)
  *   $08C0-$0C22  X25519's (867: fe25519.s45)
  *   $0C40-$0F2F  Ed25519's (752: ed25519.s45)
  *   $1170-$1332  SHA-512's (451: sha512_core.s45)
@@ -107,6 +107,8 @@ typedef struct {
     unsigned int rn, rlen;              /* a packet coming: bytes in, its length */
     unsigned char lenb[4];              /*   its length's bytes as they came */
     unsigned int data, left;            /* data come and not yet taken: in the buffer at data */
+    unsigned char tty;                  /* the channel has a terminal (ssh_shell) */
+    unsigned char ext;                  /* 1: the data waiting is stderr; $40 our EOF sent; $80 stderr kept */
 } ssh_t;
 
 __fastcall__ signed int ssh_connect(ssh_t *c, signed int s);
@@ -147,6 +149,44 @@ __fastcall__ signed int ssh_window(ssh_t *c, unsigned int cols, unsigned int row
 __fastcall__ signed int ssh_send(ssh_t *c, const void *buf, unsigned int len);
 __fastcall__ signed int ssh_recv(ssh_t *c, void *buf, unsigned int len);
 __fastcall__ signed int ssh_close(ssh_t *c);
+
+/* A channel without a terminal (#1126), for programs whose output is a
+ * protocol or a file (sftp, scp), in place of ssh_shell after the login:
+ *   ssh_exec(&c, "scp -t dir")      a command (an exec request, RFC 4254
+ *                                   6.5): no pseudo-terminal, so the bytes
+ *                                   are not changed (line ends, echo,
+ *                                   control keys)
+ *   ssh_subsystem(&c, "sftp")       a subsystem (the same with a subsystem
+ *                                   request)
+ *   ssh_eof(&c)                     the end of what is sent (CHANNEL_EOF,
+ *                                   RFC 4254 5.3): the command sees the end
+ *                                   of its input; ssh_send fails after it
+ *                                   (ENOTCONN), ssh_recv goes on
+ * 0, or -1: ECONNREFUSED (the channel, the command or the subsystem
+ * refused: ssh_close then), EMSGSIZE (a command over about 230 characters),
+ * ENOTCONN (not logged in, or a channel open already), EPROTO, the socket's.
+ * The command and the name are cc45's strings, their letters sent as ASCII
+ * as the user name's (above); other bytes as they are. c.exit_status is the
+ * command's once it has come (before ssh_recv's 0).
+ *
+ * Its stderr (#1127): on such a channel ssh_recv gives the command's output
+ * only. What comes on stderr is passed over, unless the program takes it
+ * with ssh_recv_stderr(&c, buf, len): what has come on stderr, without
+ * waiting: its bytes, or 0 when none is waiting. Its first call keeps
+ * stderr from then on (call it once after ssh_exec to keep it all): while
+ * stderr waits, ssh_recv fails with EAGAIN, so a loop
+ *   n = ssh_recv(&c, buf, sizeof buf);
+ *   if (n < 0 && errno == EAGAIN) {
+ *       m = ssh_recv_stderr(&c, err, sizeof err);   (0: the socket's EAGAIN)
+ *       ...
+ *   }
+ * takes both. (A packet is kept until it is taken: the far buffer holds
+ * one.) On ssh_shell's channel stderr comes through ssh_recv, with the rest,
+ * as a terminal shows it, and ssh_recv_stderr gives 0. */
+__fastcall__ signed int ssh_exec(ssh_t *c, const char *command);
+__fastcall__ signed int ssh_subsystem(ssh_t *c, const char *name);
+__fastcall__ signed int ssh_eof(ssh_t *c);
+__fastcall__ signed int ssh_recv_stderr(ssh_t *c, void *buf, unsigned int len);
 
 /* Logging in with a key (#939, RFC 4252 7): ssh_auth_publickey(&c, user,
  * &key) after ssh_connect, as ssh_auth_password (and after a refused one on

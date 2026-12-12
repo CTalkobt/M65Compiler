@@ -3691,6 +3691,15 @@ for shmode in "zp|" "stack|-fno-zpcall" "low|-DLOW"; do
     xemu_case "FAIL: test_ssh_xemu.c -DPUBKEY $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_pk_${sshname}_xemu.prg" "-DPUBKEY $sshflags" -- "test_ssh_pk_$sshname" "build/test/test_ssh_pk_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: a channel without a terminal (#1126) and its stderr (#1127):
+# ssh_exec / ssh_subsystem, ssh_eof, ssh_recv_stderr (stderr kept, or passed
+# over), against the same kind of conversation (gen_ssh_test.py exec)
+for shmode in "zp|" "stack|-fno-zpcall" "low|-DLOW"; do
+    IFS='|' read -r sshname sshflags <<< "$shmode"
+    echo "Testing test_ssh_xemu.c -DEXEC ($sshname)..."
+    xemu_case "FAIL: test_ssh_xemu.c -DEXEC $sshname (compilation/linking failed)" "src/test-resources/test_ssh_xemu.c" "build/test/test_ssh_ex_${sshname}_xemu.prg" "-DEXEC $sshflags" -- "test_ssh_ex_$sshname" "build/test/test_ssh_ex_${sshname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 
 # Test: <ssh.h>'s known-hosts file (#914): ssh_known_host / _add on a disk
 # with OpenSSH lines (src/test-resources/test_ssh_known_hosts.seq as HOSTS)

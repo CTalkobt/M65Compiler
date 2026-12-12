@@ -26,9 +26,9 @@ cc45.icallinfo = 1
 EMSGSIZE = 16
 
 #define SID ___ssh_ram+172
-#define WB ___ssh_ram+495
-#define WN ___ssh_ram+777
-#define MSG ___ssh_ram+783
+#define WB ___ssh_ram+497
+#define WN ___ssh_ram+779
+#define MSG ___ssh_ram+785
 MSGMAX = 235                ; HC to T32
 
 .segment "data"

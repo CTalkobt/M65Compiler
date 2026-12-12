@@ -52,7 +52,7 @@ EIO = 9
 S_HOST = 140                ; the ssh_t's hostkey (ssh_core.s45)
 LINEMAX = 160
 
-; the work area (in ___ssh_ram, 1201 bytes)
+; the work area (in ___ssh_ram, 1203 bytes)
 __o_LN = 0                  ; a line of the file, 0 after it
 __o_KY = __o_LN + LINEMAX + 1   ; "ssh-ed25519 " and the blob in base64, 80
 __o_PT = __o_KY + 81        ; the host as the file names it
@@ -74,7 +74,7 @@ __o_HS = __o_FD + 1         ; a name's start
 __o_D1 = __o_HS + 1         ; the status's digits
 __o_D2 = __o_D1 + 1
 __o_END = __o_D2 + 1
-.assert __o_END <= 1201, "ssh_known.s45's buffers fit the SSH client's work area"
+.assert __o_END <= 1203, "ssh_known.s45's buffers fit the SSH client's work area"
 
 #define LN ___ssh_ram+__o_LN
 #define KY ___ssh_ram+__o_KY
