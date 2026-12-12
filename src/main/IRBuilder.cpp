@@ -9667,6 +9667,17 @@ void IRBuilder::visit(ReturnStatement& node) {
 // Emit condition branches for if/while — chains && and || directly
 // without boolean materialization. For simple conditions, evaluates
 // and emits BR_COND.
+// a condition whose top is && or || (possibly under !): emitConditionBranches
+// gives it a branch per operand (#1131)
+static bool shortCircuit(Expression* cond) {
+    while (auto* u = dynamic_cast<UnaryOperation*>(cond)) {
+        if (u->op != "!") return false;
+        cond = u->operand.get();
+    }
+    auto* b = dynamic_cast<BinaryOperation*>(cond);
+    return b && (b->op == "&&" || b->op == "||");
+}
+
 void IRBuilder::emitConditionBranches(Expression* cond, const std::string& trueLabel,
                                       const std::string& falseLabel, ir::SourceLoc sl) {
     // Check for && / ||
@@ -9877,13 +9888,17 @@ void IRBuilder::visit(DoWhileStatement& node) {
     node.body->accept(*this);
 
     startBlock(condLabel);
-    node.condition->accept(*this);
-    ir::Inst br;
-    br.op = ir::Op::BR_COND;
-    br.src1 = lastValue_;
-    br.dest = ir::Operand::label(bodyLabel);
-    br.src2 = ir::Operand::label(endLabel);
-    emit(br);
+    if (shortCircuit(node.condition.get())) {
+        emitConditionBranches(node.condition.get(), bodyLabel, endLabel, loc(node));   // (#1131)
+    } else {
+        node.condition->accept(*this);
+        ir::Inst br;
+        br.op = ir::Op::BR_COND;
+        br.src1 = lastValue_;
+        br.dest = ir::Operand::label(bodyLabel);
+        br.src2 = ir::Operand::label(endLabel);
+        emit(br);
+    }
 
     loopStack_.pop_back();
     startBlock(endLabel);
@@ -9955,7 +9970,12 @@ void IRBuilder::visit(ForStatement& node) {
     emit(brCond);
 
     startBlock(condLabel);
-    if (node.condition) {
+    if (node.condition && shortCircuit(node.condition.get())) {
+        // (#1131: a && b / a || b branches to the body or out, as while's
+        // does, not 0 / 1 made in a temp and tested; a plain condition keeps
+        // the one compare and branch that loop unrolling recognises)
+        emitConditionBranches(node.condition.get(), bodyLabel, endLabel, loc(node));
+    } else if (node.condition) {
         node.condition->accept(*this);
         ir::Inst br;
         br.op = ir::Op::BR_COND;

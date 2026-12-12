@@ -16,6 +16,20 @@
 #include <iterator>
 #include <functional>
 
+// #<x / #>x of an imported symbol (#544) or of a label of this file's code,
+// data or bss (#<_cols): not the address of a base-page byte, which only the
+// zp segment and numbers give (the liveness of the base page: such an
+// immediate reads no byte of the block; #1131 in the dead-store pass's)
+static bool immAboveBasePage(AssemblerParser* parser, const AssemblerParser::Statement* t) {
+    std::string sym = t->instr.operand;
+    sym.erase(std::remove_if(sym.begin(), sym.end(), [](char c) { return c == '#' || c == '<' || c == '>' || c == ' '; }),
+              sym.end());
+    if (!sym.empty() && parser->isExternSymbol(sym)) return true;
+    std::string base = sym.substr(0, sym.find_first_of("+-"));
+    Symbol* sy = base.empty() ? nullptr : parser->resolveSymbol(base, t->scopePrefix);
+    return sy && sy->isAddress && !sy->isVariable && !sy->isConstant && !sy->segment.empty() && sy->segment != "zp";
+}
+
 // A .loc line (source line info, no label): the passes look past it, so a
 // file assembles to the same code with or without line info
 // line info, or an equate (NAME = expr): no code, nothing the code does
@@ -1418,19 +1432,7 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (t->instr.mode == AddressingMode::IMMEDIATE || t->instr.mode == AddressingMode::IMMEDIATE16) {
                     // (#<x of a block byte: its address taken)
                     if (t->instr.operand.find('<') != std::string::npos || t->instr.operand.find('>') != std::string::npos) {
-                        // (an imported symbol's, #<_map: not a block byte, #544)
-                        std::string sym = t->instr.operand;
-                        sym.erase(std::remove_if(sym.begin(), sym.end(),
-                                                 [](char c) { return c == '#' || c == '<' || c == '>' || c == ' '; }),
-                                  sym.end());
-                        if (!sym.empty() && parser->isExternSymbol(sym)) continue;
-                        // (a label of this file's code, data or bss, #<_cols:
-                        // not in the base page either)
-                        {
-                            std::string base = sym.substr(0, sym.find_first_of("+-"));
-                            Symbol* sy = base.empty() ? nullptr : parser->resolveSymbol(base, t->scopePrefix);
-                            if (sy && sy->isAddress && !sy->isVariable && !sy->isConstant && !sy->segment.empty() && sy->segment != "zp") continue;
-                        }
+                        if (immAboveBasePage(parser, t)) continue;
                         unknown = true; break;
                     }
                     continue;
@@ -2196,8 +2198,9 @@ bool AssemblerOptimizer::optimizeInternal(
                 // what it reads and writes
                 if (md == AddressingMode::IMPLIED || md == AddressingMode::ACCUMULATOR) continue;
                 if (md == AddressingMode::IMMEDIATE || md == AddressingMode::IMMEDIATE16) {
-                    if (t->instr.operand.find('<') != std::string::npos || t->instr.operand.find('>') != std::string::npos)
-                        gen[i].set();   // (a byte's address taken)
+                    if ((t->instr.operand.find('<') != std::string::npos || t->instr.operand.find('>') != std::string::npos) &&
+                        !immAboveBasePage(parser, t))
+                        gen[i].set();   // (a byte's address taken; not an imported symbol's, nor a code, data or bss label's, #1131)
                     continue;
                 }
                 if ((tm.size() == 3 && tm[0] == 'B' && tm != "BIT" && tm != "BRK" && !bit) ||
@@ -2206,7 +2209,14 @@ bool AssemblerOptimizer::optimizeInternal(
                 uint32_t v;
                 if (!opAddr(t, v)) { gen[i].set(); continue; }
                 if (v >= 256) continue;   // (not the base page)
-                if ((tm == "STA" || tm == "STX" || tm == "STY" || tm == "STZ") && md == AddressingMode::BASE_PAGE) {
+                // (sta $30+1: an expression of numbers, parsed as absolute,
+                // assembled as a base-page store, 2 bytes, #1131; not one
+                // naming a symbol: a zp label's value is not its address
+                // until linked)
+                if ((tm == "STA" || tm == "STX" || tm == "STY" || tm == "STZ") &&
+                    (md == AddressingMode::BASE_PAGE || (md == AddressingMode::ABSOLUTE && t->size == 2 &&
+                     std::none_of(t->instr.operand.begin(), t->instr.operand.end(),
+                                  [](char c) { return std::isalpha((unsigned char)c) || c == '_' || c == '.'; })))) {
                     kill[i].set(v);
                     continue;
                 }

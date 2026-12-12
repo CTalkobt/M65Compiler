@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: conditions branched on, dead pool stores (#1131)
+
+- A `for` or `do`-`while` condition with `&&` / `||` (also under `!`) branches on each side, as `while` and `if`
+  did, not 0 / 1 made in `$30` and tested (12 bytes). The right-hand side still runs only when the left does not
+  decide.
+- ca45's base-page liveness (the dead-store pass) no longer takes `#<sym` / `#>sym` of an imported symbol or of the
+  file's code, data or bss as the address of a pool byte, and takes `sta $30+1` (an expression) as the store it is.
+  A store into `$30`-`$7F` that every path overwrites goes across those too.
+- A parameter read only before the first call was already used where it arrives (item 3 of the issue: the copies
+  in its example are of parameters read after calls).
+- In the reconstruction of the MEGA65 game's disk routines: 647 bytes to 621 (`fdc_seek` 97 to 83, `find_file`
+  234 to 222).
+
 ### cc45: address arithmetic folded (#1132)
 
 - `(unsigned)&sym & 0xFF` and `(unsigned)&sym >> 8` made a byte are `lda #<sym` / `lda #>sym` (a relocation), not

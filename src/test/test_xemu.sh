@@ -795,6 +795,9 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # address arithmetic (#1132): a symbol's address bytes as #<sym / #>sym,
     # p[k + i] as element i of p + k (i + k past 255)
     xemu_case "FAIL: test_addr_fold_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_addr_fold_xemu.c" "build/test/test_addr_fold_${fpname}_xemu.prg" "$fpflags" -- "test_addr_fold_$fpname" "build/test/test_addr_fold_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+    # loop conditions with && / || branched on directly (#1131): for and
+    # do-while, the right-hand side run only when the left does not decide
+    xemu_case "FAIL: test_cond_branch_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_cond_branch_xemu.c" "build/test/test_cond_branch_${fpname}_xemu.prg" "$fpflags" -- "test_cond_branch_$fpname" "build/test/test_cond_branch_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
     # code from the bits known to be 0 (#350): byte-wise or/and/xor, adds
     # without impossible carries, far stores of x + c
     xemu_case "FAIL: test_known_bits_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_known_bits_xemu.c" "build/test/test_known_bits_${fpname}_xemu.prg" "$fpflags" -- "test_known_bits_$fpname" "build/test/test_known_bits_${fpname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
