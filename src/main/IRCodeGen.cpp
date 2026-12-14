@@ -4692,12 +4692,19 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
         if (!plain) continue;
         std::vector<std::pair<int, int>> cand;   // (rank, ZP address)
         std::set<int> seen;
+        const uint32_t paramCount = (uint32_t)fn.paramTypes.size();
         for (const auto& [v, n] : uses) {
-            auto t = fn.vregTypes.find(v);
-            if (t == fn.vregTypes.end() || t->second != ir::Type::I8 || fn.memoryVregs.count(v) || !alloc_.hasAlloc(v))
-                continue;
+            // (a ZP-convention parameter in its slot of the callee's block,
+            // $10-$2F, the proc's own: a byte read in the loop kept in a
+            // register, the loop-invariant value of #1140 gap 2)
+            const bool zpParam = v < paramCount && zpCallMode_ && !fn.isVariadic;
+            ir::Type ty = ir::Type::VOID;
+            if (zpParam) ty = fn.paramTypes[v];
+            else if (auto t = fn.vregTypes.find(v); t != fn.vregTypes.end()) ty = t->second;
+            if (ty != ir::Type::I8 || fn.memoryVregs.count(v) || !alloc_.hasAlloc(v)) continue;
             auto a = alloc_.getAlloc(v);
-            if (a.loc != VRegAllocator::IN_ZP || a.offset < 0x30 || a.offset >= 0x80) continue;
+            if (a.loc != VRegAllocator::IN_ZP) continue;
+            if (!(a.offset >= 0x30 && a.offset < 0x80) && !(zpParam && a.offset >= 0x10 && a.offset < 0x30)) continue;
             int rank = n + (stepped.count(v) && compared.count(v) ? 1000 : 0);
             if (!seen.insert(a.offset).second) {
                 for (auto& c : cand) if (c.second == a.offset) c.first += rank;
