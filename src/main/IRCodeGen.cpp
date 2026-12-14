@@ -7904,16 +7904,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         // + a byte to a base-page long in place (a far
                         // pointer stepped, #1128): the low byte added, the
                         // carry by inw of bytes 1-2 and, when they wrap, inc
-                        // of byte 3 (15 bytes, not 20)
+                        // of byte 3 (15 bytes, not 20); a far pointer that
+                        // stays in its 16 MB segment: no byte 3 (11, #1140)
                         std::string l = "@__addw_" + std::to_string(labelCounter_++);
-                        emit("lda " + dst, irDesc("add a byte to a long in place"));
+                        emit("lda " + dst, irDesc(inst.inSeg ? "add a byte to a far pointer in place"
+                                                             : "add a byte to a long in place"));
                         emit("clc");
                         emit("adc " + directByte(inst.src2, 0));
                         emit("sta " + dst);
                         emit("bcc " + l);
                         emit("inw " + byteOf(dst, 1));
-                        emit("bne " + l);
-                        emit("inc " + byteOf(dst, 3));
+                        if (!inst.inSeg) {
+                            emit("bne " + l);
+                            emit("inc " + byteOf(dst, 3));
+                        }
                         emitLabel(l);
                         ms_.invalidateAll();
                         storeCache_.vreg = UINT32_MAX;
@@ -7930,8 +7934,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         emit("adc " + directByte(inst.src2, 0));
                         emit("bcc " + l);
                         emit("inx"); emit("bne " + l);
-                        emit("iny"); emit("bne " + l);
-                        emit("inz");
+                        emit("iny");
+                        if (!inst.inSeg) { emit("bne " + l); emit("inz"); }   // (#1140: Z, byte 3, kept)
                         emitLabel(l);
                         emit("stq " + dst);
                     } else if (add) {

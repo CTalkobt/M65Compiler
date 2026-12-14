@@ -203,6 +203,10 @@ struct Inst {
     int elemOffset = 0;
     // STRIPED_LOAD / STRIPED_STORE: the distance between an element's bytes
     int stride = 0;
+    // ADD / SUB of a far pointer and an offset (#1140): the result stays in
+    // the pointer's 16 MB segment, so the carry may stop at byte 2 (byte 3
+    // kept); not set with -ffar-span / #pragma cc45 far_span
+    bool inSeg = false;
 
     // For CALL/CALL_INDIRECT: argument list and convention
     std::vector<Operand> args;

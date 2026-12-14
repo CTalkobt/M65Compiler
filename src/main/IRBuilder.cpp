@@ -11365,6 +11365,10 @@ void IRBuilder::visit(AsmStatement& node) {
         module_.saveZP = false;
         return;
     }
+    if (node.code == ".far_span") {   // (#pragma cc45 far_span, #1140)
+        farSpan = true;
+        return;
+    }
     if (node.code == ".no_stack16") {
         module_.stackTop = 0;
         return;

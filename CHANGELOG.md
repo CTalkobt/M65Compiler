@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: far pointers in a 16 MB segment, counted loops in a register (#1140)
+
+- Far pointer arithmetic (`p + n`, `p += n`, `p[i]`) may leave the address's top byte alone: an object reached
+  through a far pointer stays in one 16 MB segment, as every MEGA65 memory does (64 KB banks are crossed as before).
+  A byte added in place is `lda/clc/adc/sta/bcc/inw` (11 bytes, not 15); in Q, `inx/bne/iny` without `bne/inz`.
+  `-ffar-span` or `#pragma cc45 far_span` carries through all 32 bits. The IR records it (`Inst::inSeg`; IR object
+  format 3: objects of an earlier build link without link-time code generation).
+- ca45: cc45's `while (n--)` over a byte the body does not use keeps the counter in X (or Y), tests it once on the
+  way in and loops with `dex / bne` (1 byte less, and no `dec`/`lda` of memory in each pass). A function's
+  parameter bytes (`$10`-`$2F`, ZP convention) count as its own for it.
+- ca45's register liveness takes `ldq` as writing X, Y and Z (Z read only as its index).
+- Stalingrad's `fill_span` (#1128's example): 53 → 48 bytes; Stalingrad's own is 34 with the pointer kept in
+  base page by its caller (#1140).
+
 ### cc45 / ca45: conditions branched on, dead pool stores (#1131)
 
 - A `for` or `do`-`while` condition with `&&` / `||` (also under `!`) branches on each side, as `while` and `if`

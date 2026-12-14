@@ -2029,6 +2029,20 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (#1140): a far pointer stepped in place keeps byte 3 (its 16 MB
+# segment): lda/clc/adc/sta/bcc/inw, no inc of byte 3; -ffar-span carries it
+printf 'unsigned char __far *sp;\nvoid f(unsigned char n, unsigned char v) { while (n--) { sp[0] = v; sp += 8; } }\n' > build/test/test_far_seg.c
+if ./bin/cc45 -O2 -S -fno-lto build/test/test_far_seg.c -o build/test/test_far_seg.s >/dev/null 2>&1 &&
+   grep -q 'inw \$31' build/test/test_far_seg.s && ! grep -q 'inc \$33' build/test/test_far_seg.s &&
+   ./bin/cc45 -O2 -S -fno-lto -ffar-span build/test/test_far_seg.c -o build/test/test_far_seg_span.s >/dev/null 2>&1 &&
+   grep -q 'inc \$33' build/test/test_far_seg_span.s; then
+    echo "SUCCESS: a far pointer step stays in its 16 MB segment; -ffar-span carries into byte 3 (#1140)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: far pointer step: byte 3 carried by default, or not with -ffar-span (#1140)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
