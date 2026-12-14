@@ -48,6 +48,10 @@ public:
     bool loopIdioms = false;     // -f[no-]loop-idioms: copy / fill loops as memmove / memset (#323)    // -f[no-]devirtualization: single-implementation virtual calls -> direct calls
     bool futureWarnings = false; // --future: warn when #pragma cc45 optimize(...) names an unimplemented optimization
     bool allowImplicitFunctionDecl = false;  // -fimplicit-function-declaration
+    // -ffar-span / #pragma cc45 far_span (#1140): far pointer ± n carries
+    // through all 32 bits; otherwise the result stays in the pointer's 16 MB
+    // segment (ir::Inst::inSeg)
+    bool farSpan = false;
     bool foldStringBuiltins = true;          // -fno-builtin: strlen("..") etc. from the library
     int stringCompareInlineBytes = 1;        // strcmp(x, "lit") == 0 inline up to this many bytes compared (-O3: 8)
     bool strcpyLiteralAsMemcpy = false;      // strcpy(d, "lit") as memcpy (-O3: faster, 8 bytes more a call)

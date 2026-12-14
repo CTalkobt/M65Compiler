@@ -92,6 +92,7 @@ ir::Operand IRBuilder::farOffset(const ir::Operand& base, const ir::Operand& off
     add.resultType = t;
     add.src1 = base;
     add.src2 = offset;
+    add.inSeg = !near && !farSpan;
     add.loc = loc(at);
     emit(add);
     return r;

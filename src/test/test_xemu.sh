@@ -792,6 +792,12 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # reads and writes kept in a temp, a base-page long stepped in place,
     # consecutive far stores of one value
     xemu_case "FAIL: test_loop_globals_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_loop_globals_xemu.c" "build/test/test_loop_globals_${fpname}_xemu.prg" "$fpflags" -- "test_loop_globals_$fpname" "build/test/test_loop_globals_${fpname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+    # far pointers in their 16 MB segment (#1140): p + n leaves byte 3 alone
+    # unless -ffar-span / #pragma cc45 far_span; counted loops (while (n--)
+    # with the counter in X or Y, tested on the way in)
+    xemu_case "FAIL: test_far_seg_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_far_seg_xemu.c" "build/test/test_far_seg_${fpname}_xemu.prg" "$fpflags" -- "test_far_seg_$fpname" "build/test/test_far_seg_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+    xemu_case "FAIL: test_far_seg_xemu.c pragma far_span $fpname (compilation/linking failed)" "src/test-resources/test_far_seg_xemu.c" "build/test/test_far_seg_pragma_${fpname}_xemu.prg" "$fpflags -DSPAN" -- "test_far_seg_pragma_$fpname" "build/test/test_far_seg_pragma_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+    xemu_case "FAIL: test_far_seg_xemu.c -ffar-span $fpname (compilation/linking failed)" "src/test-resources/test_far_seg_xemu.c" "build/test/test_far_seg_span_${fpname}_xemu.prg" "$fpflags -ffar-span -DSPAN_FLAG" -- "test_far_seg_span_$fpname" "build/test/test_far_seg_span_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
     # address arithmetic (#1132): a symbol's address bytes as #<sym / #>sym,
     # p[k + i] as element i of p + k (i + k past 255)
     xemu_case "FAIL: test_addr_fold_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_addr_fold_xemu.c" "build/test/test_addr_fold_${fpname}_xemu.prg" "$fpflags" -- "test_addr_fold_$fpname" "build/test/test_addr_fold_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
