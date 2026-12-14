@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: loop-invariant bytes in a register, inc / dec pairs cancelled (#1140, follow-up)
+
+- A ZP-convention function's byte parameters (`$10`-`$2F`) are loop-register candidates (#827): one only read in
+  a loop is loaded into a free register once on the way in (`ldx $12` ... `txa`, not `lda $12` each pass), and a
+  byte the loop only reads is not stored back after it. With `-Os` only where that is no larger. A loop's store
+  back is also left out where the byte is dead (an `rts` after the loop).
+- Counted loops (`while (n--)`): the counter may be in Z (`lda b / taz`, when the body uses X and Y or the result
+  is in X), and the register is picked from those not read after the loop. A counter the body reads (`tab[n]`) is
+  kept in a register by #827 instead (`dey` ... `tya / bne`). The rewrite now also requires A not read where the
+  body starts.
+- `++n; ... n--;` and `--n; ... n++;` on a base-page byte (a parameter or a register-pool local) with straight
+  code between that does not write it: both go, a load of `n` between them becomes the load and `inc a` / `inx` /
+  `iny` (`dec`...), and nothing reads the flags after. Globals keep both (a global may be volatile, which the
+  assembly does not say).
+- Stalingrad's `fill_span`: 49 bytes at `-O2` (48 before, `v` in X now: 1 byte for no load in each pass), 49 at
+  `-Os` as before.
+
 ### cc45 / ca45: far pointers in a 16 MB segment, counted loops in a register (#1140)
 
 - Far pointer arithmetic (`p + n`, `p += n`, `p[i]`) may leave the address's top byte alone: an object reached
