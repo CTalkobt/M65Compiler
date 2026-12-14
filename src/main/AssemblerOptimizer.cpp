@@ -3061,6 +3061,139 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
 
+            // --- A constant stored from a register that holds it (#1130) ---
+            // lda #k / sta m with X, Y or Z holding k (the machine state's,
+            // through labels as it merges them): st<R> m, 2 bytes less, when
+            // nothing reads A after the store before it is written again
+            // (straight code: a branch, call or return counts as a read) nor
+            // the flags the lda set. m a single byte: base page or absolute
+            // (stz on the 45GS02 stores Z; not on the 6502)
+            if (parser->optFlags.redundantLoad && m == "LDA" && isImm && hasNumVal && !s->noOpt && !s->selfModified &&
+                s->label.empty()) {
+                auto& sts = parser->statements;
+                size_t j = i + 1;
+                while (j < sts.size() && (sts[j]->deleted || isLocDirective(sts[j].get()))) ++j;
+                auto* sa = j < sts.size() ? sts[j].get() : nullptr;
+                bool fits = sa && sa->type == AssemblerParser::Statement::INSTRUCTION && sa->label.empty() && !sa->noOpt &&
+                            !sa->selfModified && !sa->isSimulatedOp() && upper(sa->instr.mnemonic) == "STA" &&
+                            (sa->instr.mode == AddressingMode::BASE_PAGE || sa->instr.mode == AddressingMode::ABSOLUTE);
+                char R = 0;
+                if (fits) {
+                    static const struct { RegId id; char c; } regs[] = {{REG_X, 'X'}, {REG_Y, 'Y'}, {REG_Z, 'Z'}};
+                    for (const auto& rg : regs) {
+                        if (rg.c == 'Z' && parser->cpu6502) continue;
+                        if (ms.reg[rg.id].isConst() && (ms.reg[rg.id].constVal & 0xFF) == (uint32_t)(numVal & 0xFF)) { R = rg.c; break; }
+                    }
+                }
+                // (no register holds k, but the straight code after stores k
+                // again, lda #k / sta m: the first lda #k becomes ld<R> #k
+                // for a register not read after it before it is written (the
+                // same size, the same flags), and the stores of k from then
+                // on are st<R>, the rule above)
+                bool load = false;
+                if (fits && !R) {
+                    auto regDead = [&](char c, size_t from) {
+                        static const std::set<std::string> other = {"BRK", "RTI", "JSR", "BSR", "JMP", "BRA", "LBRA", "MAP", "PHP"};
+                        for (size_t k = from; k < sts.size() && k < from + 64; ++k) {
+                            auto* t = sts[k].get();
+                            if (t->deleted || isLocDirective(t) || t->type == AssemblerParser::Statement::NONE) continue;
+                            if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp()) return false;
+                            std::string tm = upper(t->instr.mnemonic);
+                            if (tm == "RTS") {
+                                int rr = rtsReads(k);
+                                return c == 'X' ? !(rr & 2) : !(rr & 4);
+                            }
+                            if (other.count(tm) || tm.find('Q') != std::string::npos || tm.rfind("LB", 0) == 0 ||
+                                (tm.size() == 3 && tm[0] == 'B' && tm != "BIT") || (tm.size() == 4 && (tm.compare(0, 3, "BBR") == 0 || tm.compare(0, 3, "BBS") == 0)))
+                                return false;
+                            AddressingMode md = t->instr.mode;
+                            bool byX = md == AddressingMode::BASE_PAGE_X || md == AddressingMode::ABSOLUTE_X ||
+                                       md == AddressingMode::BASE_PAGE_X_INDIRECT || md == AddressingMode::ABSOLUTE_X_INDIRECT ||
+                                       md == AddressingMode::LINEAR_ABSOLUTE_X;
+                            bool byY = md == AddressingMode::BASE_PAGE_Y || md == AddressingMode::ABSOLUTE_Y ||
+                                       md == AddressingMode::BASE_PAGE_INDIRECT_Y || md == AddressingMode::BASE_PAGE_INDIRECT_SP_Y ||
+                                       md == AddressingMode::STACK_RELATIVE_INDIRECT_Y || md == AddressingMode::LINEAR_ABSOLUTE_Y;
+                            bool byZ = md == AddressingMode::BASE_PAGE_INDIRECT_Z || md == AddressingMode::FLAT_INDIRECT_Z;
+                            if ((c == 'X' && byX) || (c == 'Y' && byY) || (c == 'Z' && byZ)) return false;
+                            std::string cs(1, c);
+                            if (tm == "ST" + cs || tm == "T" + cs + "A" || tm == "CP" + cs || tm == "IN" + cs || tm == "DE" + cs ||
+                                tm == "PH" + cs || tm == "T" + cs + "S" || (c == 'X' && tm == "TXY") || (c == 'Y' && tm == "TYX"))
+                                return false;
+                            if (tm == "LD" + cs || tm == "TA" + cs || tm == "PL" + cs || (c != 'Z' && tm == "TS" + cs)) return true;
+                        }
+                        return false;
+                    };
+                    // (another lda #k / sta m ahead in straight code)
+                    bool again = false;
+                    for (size_t k = j + 1; k + 1 < sts.size() && k < j + 48 && !again; ++k) {
+                        auto* t = sts[k].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->isSimulatedOp()) break;
+                        std::string tm = upper(t->instr.mnemonic);
+                        if (tm == "RTS" || tm == "JSR" || tm == "JMP" || tm == "BRA" || (tm.size() == 3 && tm[0] == 'B' && tm != "BIT")) break;
+                        if (tm == "LDA" && t->instr.mode == AddressingMode::IMMEDIATE && t->instr.operand == s->instr.operand) {
+                            size_t q = k + 1;
+                            while (q < sts.size() && (sts[q]->deleted || isLocDirective(sts[q].get()))) ++q;
+                            again = q < sts.size() && sts[q]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                    upper(sts[q]->instr.mnemonic) == "STA" &&
+                                    (sts[q]->instr.mode == AddressingMode::BASE_PAGE || sts[q]->instr.mode == AddressingMode::ABSOLUTE);
+                        }
+                    }
+                    if (again)
+                        for (char c : {'Z', 'Y', 'X'}) {
+                            if (c == 'Z' && parser->cpu6502) continue;
+                            if (regDead(c, j + 1)) { R = c; load = true; break; }
+                        }
+                }
+                if (R) {
+                    // A dead after the store
+                    static const std::set<std::string> writesA = {"LDA", "TXA", "TYA", "TZA", "TBA", "PLA"};
+                    static const std::set<std::string> passA = {
+                        "LDX", "LDY", "LDZ", "STX", "STY", "STZ", "INX", "INY", "INZ", "DEX", "DEY", "DEZ",
+                        "CLC", "SEC", "CLD", "CLV", "NOP", "CPX", "CPY", "CPZ", "INW", "DEW"};
+                    bool dead = false;
+                    for (size_t k = j + 1; k < sts.size() && k < j + 64; ++k) {
+                        auto* t = sts[k].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        if (t->type == AssemblerParser::Statement::NONE) continue;   // (a label alone: on this path, falling through)
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp()) break;
+                        std::string tm = upper(t->instr.mnemonic);
+                        if (writesA.count(tm)) {
+                            // (an indexed load reads only its index)
+                            dead = true;
+                            break;
+                        }
+                        if (tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR" || tm == "ASR" ||
+                            tm == "TSB" || tm == "TRB") {
+                            if (t->instr.mode == AddressingMode::ACCUMULATOR || t->instr.mode == AddressingMode::IMPLIED ||
+                                tm == "TSB" || tm == "TRB")
+                                break;   // (reads A)
+                            continue;
+                        }
+                        if (!passA.count(tm)) break;
+                    }
+                    std::string why;
+                    if (dead && load) {
+                        // (ld<R> #k sets the flags lda #k did)
+                        report("const-store", s, "LDA #" + s->instr.operand + " / STA " + sa->instr.operand + " -> LD" +
+                                                 std::string(1, R) + " / ST" + std::string(1, R) + " (stored again after, #1130)");
+                        s->instr.mnemonic = std::string("LD") + R;
+                        sa->instr.mnemonic = std::string("ST") + R;
+                        changed = true;
+                        // (the machine state: below, as the load it is now)
+                        m = s->instr.mnemonic;
+                    } else if (dead && !nzLiveAfter(j, why)) {
+                        report("const-store", s, "LDA #" + s->instr.operand + " / STA " + sa->instr.operand + " -> ST" +
+                                                 std::string(1, R) + " (" + std::string(1, R) + " holds it, #1130)");
+                        s->deleted = true;
+                        s->size = 0;
+                        sa->instr.mnemonic = std::string("ST") + R;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+
             // --- Redundant load elimination (MachineState-based) ---
             // A load is redundant if the register already holds the same value:
             //   1. Same constant (LDA #5 when A is CONSTANT(5))

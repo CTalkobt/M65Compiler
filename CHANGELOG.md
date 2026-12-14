@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: constants stored from a register that holds them (#1130)
+
+- `lda #k / sta m` with X, Y or Z holding k (the machine state's, through labels) is `stx` / `sty` / `stz m`, 2
+  bytes less, when nothing reads A after the store before it is written again nor the flags the `lda` set.
+- A constant stored again further on in straight code, with no register holding it: the first `lda #k` becomes
+  `ld<R> #k` for an X, Y or Z not read after it (Z first; the same size and flags), and the stores of k from there
+  on use it: a job or struct filled field by field with zeros between other values is `ldz #0` once and `stz`
+  for each zero.
+- Stalingrad's `read_sector`: 199 → 193 bytes (the `ldx #0` already there serves every zero of the DMA job).
+
 ### cc45 / ca45: loop-invariant bytes in a register, inc / dec pairs cancelled (#1140, follow-up)
 
 - A ZP-convention function's byte parameters (`$10`-`$2F`) are loop-register candidates (#827): one only read in

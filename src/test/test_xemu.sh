@@ -801,6 +801,8 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # loop-invariant bytes, counters in X / Y / Z, inc / dec pairs (#1140)
     xemu_case "FAIL: test_loop_inv_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_loop_inv_xemu.c" "build/test/test_loop_inv_${fpname}_xemu.prg" "$fpflags" -- "test_loop_inv_$fpname" "build/test/test_loop_inv_${fpname}_xemu.prg" "C0C0" 3 "01 01 AA"
     xemu_case "FAIL: test_loop_inv_xemu.c -Os $fpname (compilation/linking failed)" "src/test-resources/test_loop_inv_xemu.c" "build/test/test_loop_inv_os_${fpname}_xemu.prg" "$fpflags -Os" -- "test_loop_inv_os_$fpname" "build/test/test_loop_inv_os_${fpname}_xemu.prg" "C0C0" 3 "01 01 AA"
+    # constants stored from a register (#1130)
+    xemu_case "FAIL: test_const_store_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_const_store_xemu.c" "build/test/test_const_store_${fpname}_xemu.prg" "$fpflags" -- "test_const_store_$fpname" "build/test/test_const_store_${fpname}_xemu.prg" "C0C0" 3 "01 01 AA"
     # address arithmetic (#1132): a symbol's address bytes as #<sym / #>sym,
     # p[k + i] as element i of p + k (i + k past 255)
     xemu_case "FAIL: test_addr_fold_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_addr_fold_xemu.c" "build/test/test_addr_fold_${fpname}_xemu.prg" "$fpflags" -- "test_addr_fold_$fpname" "build/test/test_addr_fold_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
