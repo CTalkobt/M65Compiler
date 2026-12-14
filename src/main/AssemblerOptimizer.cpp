@@ -3151,16 +3151,65 @@ bool AssemblerOptimizer::optimizeInternal(
                     static const std::set<std::string> passA = {
                         "LDX", "LDY", "LDZ", "STX", "STY", "STZ", "INX", "INY", "INZ", "DEX", "DEY", "DEZ",
                         "CLC", "SEC", "CLD", "CLV", "NOP", "CPX", "CPY", "CPZ", "INW", "DEW"};
-                    bool dead = false;
+                    bool dead = false, joined = false;
                     for (size_t k = j + 1; k < sts.size() && k < j + 64; ++k) {
                         auto* t = sts[k].get();
                         if (t->deleted || isLocDirective(t)) continue;
-                        if (t->type == AssemblerParser::Statement::NONE) continue;   // (a label alone: on this path, falling through)
+                        if (t->type == AssemblerParser::Statement::NONE) { joined = true; continue; }   // (a label alone: on this path, falling through)
                         if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp()) break;
+                        if (!t->label.empty()) joined = true;
                         std::string tm = upper(t->instr.mnemonic);
                         if (writesA.count(tm)) {
-                            // (an indexed load reads only its index)
+                            // (an indexed load reads only its index; the
+                            // reload after a ?: diamond is left as it is:
+                            // lda #j / sta m / bra L / lda #k / sta m / L: lda m
+                            // becomes lda #j / bra L / lda #k / L:, which st<R>
+                            // would stop, when m is dead after)
                             dead = true;
+                            if (joined && tm == "LDA" && t->instr.operand == sa->instr.operand) {
+                                // (the other path: sta m / bra L just before lda #k)
+                                std::string lbl;
+                                for (size_t q = j + 1; q < k; ++q) {
+                                    auto* u = sts[q].get();
+                                    if (!u->deleted && !isLocDirective(u) && !u->label.empty()) { lbl = u->label; break; }
+                                }
+                                if (lbl.empty()) lbl = t->label;
+                                // (a local label is kept as proc:@name)
+                                auto sameLabel = [](const std::string& op, const std::string& l) {
+                                    return op == l || (!op.empty() && op[0] == '@' && l.size() > op.size() &&
+                                                       l.compare(l.size() - op.size() - 1, std::string::npos, ":" + op) == 0);
+                                };
+                                auto prev = [&](size_t x) -> long {
+                                    while (x-- > 0) {
+                                        auto* u = sts[x].get();
+                                        if (u->deleted || isLocDirective(u) || u->type == AssemblerParser::Statement::NONE) continue;
+                                        return (long)x;
+                                    }
+                                    return -1;
+                                };
+                                long pb = prev(i), ps = pb >= 0 ? prev((size_t)pb) : -1;
+                                bool diamond = !lbl.empty() && pb >= 0 && ps >= 0 &&
+                                               sts[pb]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                               upper(sts[pb]->instr.mnemonic) == "BRA" && sameLabel(sts[pb]->instr.operand, lbl) &&
+                                               sts[ps]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                               upper(sts[ps]->instr.mnemonic) == "STA" && sts[ps]->instr.operand == sa->instr.operand;
+                                // (m dead after the reload: stored again, or a
+                                // call reached first, in straight code; m read
+                                // again, a branch, a label or an rts: kept)
+                                if (diamond)
+                                    for (size_t q = k + 1; q < sts.size() && q < k + 24; ++q) {
+                                        auto* u = sts[q].get();
+                                        if (u->deleted || isLocDirective(u)) continue;
+                                        if (u->type != AssemblerParser::Statement::INSTRUCTION || !u->label.empty() || u->isSimulatedOp()) break;
+                                        std::string um = upper(u->instr.mnemonic);
+                                        if (um == "JMP" || um == "JSR") { dead = false; break; }
+                                        if (um == "RTS" || um == "BRA" || um == "BSR" || (um.size() == 3 && um[0] == 'B' && um != "BIT")) break;
+                                        if (u->instr.operand == sa->instr.operand) {
+                                            if (um == "STA" || um == "STX" || um == "STY" || um == "STZ") dead = false;
+                                            break;
+                                        }
+                                    }
+                            }
                             break;
                         }
                         if (tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR" || tm == "ASR" ||

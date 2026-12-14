@@ -13,6 +13,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   on use it: a job or struct filled field by field with zeros between other values is `ldz #0` once and `stz`
   for each zero.
 - Stalingrad's `read_sector`: 199 → 193 bytes (the `ldx #0` already there serves every zero of the DMA job).
+- Not on the second path of a `?:` / `&&` diamond (`lda #j / sta m / bra L / lda #k / sta m / L: lda m`) when m
+  dies after the reload (stored again, or a call reached first): there the reload goes and each path keeps
+  `lda #k`, which `st<R>` would stop (ext_tour: 4 bytes). The examples: 814596 → 814209 bytes in all (33
+  smaller, 1 larger: `bitfield_demo` +9, a tail no longer shared), the library unchanged.
 
 ### cc45 / ca45: loop-invariant bytes in a register, inc / dec pairs cancelled (#1140, follow-up)
 
