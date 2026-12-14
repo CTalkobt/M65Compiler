@@ -1470,6 +1470,76 @@ else
     failed=$((failed + 1))
 fi
 
+# Constants stored from a register (#1130): _c1 X, Y and Z all read later:
+# no register taken (lda #0 kept); _c2 X holds 0: stx; _c3 0 stored twice,
+# Z free: ldz #0 / stz; _c4 A read after the store: the lda kept
+cat > build/test_cstore.s45 << 'END'
+    .segment "code"
+    .global _c1, _c2, _c3, _c4
+proc _c1
+    .var cc45.fp = 0
+    ldx #9
+    ldy #5
+    ldz #7
+    lda #0
+    sta $0400
+    lda #1
+    sta $0401
+    lda #0
+    sta $0402
+    stx $0403
+    sty $0404
+    stz $0405
+    rts
+endproc
+proc _c2
+    .var cc45.fp = 0
+    ldx #0
+    stx $0420
+    lda #0
+    sta $0421
+    lda #3
+    sta $0422
+    rts
+endproc
+proc _c3
+    .var cc45.fp = 0
+    lda #0
+    sta $0430
+    lda #2
+    sta $0431
+    lda #0
+    sta $0432
+    lda #4
+    sta $0433
+    rts
+endproc
+proc _c4
+    .var cc45.fp = 0
+    ldx #0
+    stx $0440
+    lda #0
+    sta $0441
+    clc
+    adc #1
+    sta $0442
+    rts
+endproc
+END
+D=$($AS -c build/test_cstore.s45 -o build/test_cstore.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_cstore.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+cs_ok=1; cs_why=""
+P=$(proc_of c1); grep -q '^lda #\$00' <<< "$P" && grep -q '^stx \$0403' <<< "$P" && grep -q '^sty \$0404' <<< "$P" && grep -q '^stz \$0405' <<< "$P" && [ "$(grep -c '^st[xyz]' <<< "$P")" -eq 3 ] || { cs_ok=0; cs_why+=" c1"; }
+P=$(proc_of c2); grep -q '^stx \$0421' <<< "$P" && ! grep -q '^lda #\$00' <<< "$P" || { cs_ok=0; cs_why+=" c2"; }
+P=$(proc_of c3); grep -q '^ldz #\$00' <<< "$P" && grep -q '^stz \$0430' <<< "$P" && grep -q '^stz \$0432' <<< "$P" && ! grep -q '^lda #\$00' <<< "$P" || { cs_ok=0; cs_why+=" c3"; }
+P=$(proc_of c4); grep -q '^lda #\$00' <<< "$P" && grep -q '^sta \$0441' <<< "$P" || { cs_ok=0; cs_why+=" c4"; }
+if [ $cs_ok -eq 1 ]; then
+    echo "SUCCESS: constants stored from a register holding them, or loaded once into a free one (#1130)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: constant stores (#1130):$cs_why: $(tr '\n' ';' <<< "$D")"
+    failed=$((failed + 1))
+fi
+
 # Dead base-page stores in an object (#827): a table of the file's own
 # segment indexed (sta _tab,y: its value the offset in DATA until linked) and
 # an ldax of an address read no base-page byte
