@@ -39,13 +39,17 @@
 ;   signed int ssh_send(ssh_t *c, const void *buf, unsigned int len)
 ;   signed int ssh_recv(ssh_t *c, void *buf, unsigned int len)
 ;   signed int ssh_close(ssh_t *c)
+;   signed int ssh_exec(ssh_t *c, const char *command)
+;   signed int ssh_subsystem(ssh_t *c, const char *name)
+;   signed int ssh_eof(ssh_t *c)
+;   signed int ssh_recv_stderr(ssh_t *c, void *buf, unsigned int len)
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
 .global _ssh_connect, _ssh_fingerprint, _ssh_auth_password, _ssh_shell
-.global _ssh_window
+.global _ssh_window, _ssh_exec, _ssh_subsystem, _ssh_eof, _ssh_recv_stderr
 ; for ssh_pubkey.s45 (ssh_auth_publickey, #939)
 .global ___ss_auth_start, ___ss_auth_finish, ___ss_wb, ___ss_ret_fail
 .global _ssh_send, _ssh_recv, _ssh_close
@@ -125,7 +129,14 @@ S_RLEN = 227
 S_LENB = 229
 S_DATA = 233
 S_LEFT = 235
-S_SIZE = 237
+S_TTY = 237
+S_EXT = 238
+S_SIZE = 239
+
+; S_EXT's bits
+X_ERR = $01                 ; the data waiting is stderr (extended data)
+X_OURS = $40                ; our EOF sent (ssh_eof)
+X_KEEP = $80                ; stderr kept for ssh_recv_stderr
 
 ; the server's KEXINIT: what is found in it
 F_KEX = 1
@@ -191,9 +202,9 @@ __o_NEED = __o_LEN + 2
 __o_SENT = __o_NEED + 2
 __o_RET = __o_SENT + 2
 SSH_SIZE = __o_RET + 2
-.assert SSH_SIZE == 1201, "ssh_core_ram.s45 and <ssh.h> SSH_LOW_RAM have 1201 bytes for it"
+.assert SSH_SIZE == 1203, "ssh_core_ram.s45 and <ssh.h> SSH_LOW_RAM have 1203 bytes for it"
 ; ssh_pubkey.s45 uses these (the session ID, the payload, a scratch area free after the key exchange)
-.assert __o_CUR + S_SID == 172 && __o_WB == 495 && __o_WN == 777 && __o_HC == 783 && __o_T32 == 1018, "ssh_pubkey.s45's offsets"
+.assert __o_CUR + S_SID == 172 && __o_WB == 497 && __o_WN == 779 && __o_HC == 785 && __o_T32 == 1020, "ssh_pubkey.s45's offsets"
 ; the caller's ssh_t, while a call runs
 #define CUR ___ssh_ram+__o_CUR
 ; the caller's pointer to it
@@ -311,6 +322,10 @@ N_PTY:      .byte 7
             .ascii "pty-req"
 N_SHELL:    .byte 5
             .ascii "shell"
+N_EXEC:     .byte 4
+            .ascii "exec"
+N_SUBSYS:   .byte 9
+            .ascii "subsystem"
 N_WINCH:    .byte 13
             .ascii "window-change"
 N_EXIT:     .byte 11
@@ -1690,6 +1705,12 @@ proc __ss_chan
     sta CUR+S_LEFT
     lda SLEN+1
     sta CUR+S_LEFT+1
+    lda TYPE                ; X_ERR: stderr's (C set for M_EXT_DATA)
+    cmp #M_EXT_DATA
+    lda CUR+S_EXT
+    and #$FF-X_ERR
+    adc #0
+    sta CUR+S_EXT
     bra @ok
 @not_data:
     cmp #M_EOF              ; the server's EOF: no more data (the exit status
@@ -2412,74 +2433,10 @@ proc _ssh_shell
     lda $17
     sta LEN+1
     jsr __ss_in
-    lda CUR+S_STATE
-    cmp #2
-    beq @user
-    lda #ENOTCONN
-    bra @err
-@user:
-    lda #M_OPEN
-    jsr __ss_begin
-    lda #<N_SESSION
-    ldx #>N_SESSION
-    jsr __ss_wstr
-    lda #0                  ; our channel 0
-    tax
-    jsr __ss_wu16
-    jsr __ss_w8000          ; our window
-    jsr __ss_w8000          ; the largest packet
-    jsr __ss_send_pkt
+    jsr __ss_open
     bcs @fail
-    jsr __ss_next
-    bcs @fail
-    cmp #M_OPEN_CONFIRM
-    beq @open
-    cmp #M_OPEN_FAILURE
-    bne @proto
-    lda #ECONNREFUSED
-    bra @err
-@proto:
-    lda #EPROTO
-@err:
-    jsr __ss_fail
-@fail:
-    jmp __ss_ret_fail
-@open:
-    jsr __ss_get32          ; (ours)
-    jsr __ss_get32          ; theirs
-    ldx #3
-@chan:
-    lda G32,x
-    sta CUR+S_RCHAN,x
-    dex
-    bpl @chan
-    jsr __ss_get32          ; its window
-    ldx #3
-@win:
-    lda G32,x
-    sta CUR+S_RWIN,x
-    dex
-    bpl @win
-    jsr __ss_get32          ; its largest packet: rmax, 1 to SCHUNK
-    lda G32+1
-    ora G32+2
-    ora G32+3
-    bne @max
-    lda G32
-    cmp #SCHUNK
-    bcs @max
-    cmp #0
-    bne @rmax
     lda #1
-    bra @rmax
-@max:
-    lda #SCHUNK
-@rmax:
-    sta CUR+S_RMAX
-    lda #0
-    sta CUR+S_RMAX+1
-    lda #3
-    sta CUR+S_STATE
+    sta CUR+S_TTY
     lda #M_REQUEST          ; pty-req
     jsr __ss_begin
     jsr __ss_wchan
@@ -2522,6 +2479,189 @@ proc _ssh_shell
     jsr __ss_wb
     jsr __ss_answer
     bcs @fail
+    jmp __ss_ret0
+@fail:
+    jmp __ss_ret_fail
+    .func_flags zp_call
+endproc
+
+; a session channel opened (after the user is in: state 2, then 3), the
+; channel's own fields reset; C set (errno) when it fails or is refused
+proc __ss_open
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda CUR+S_STATE
+    cmp #2
+    beq @user
+    failwith ENOTCONN
+@user:
+    lda #0
+    sta CUR+S_EOF
+    sta CUR+S_TTY
+    sta CUR+S_EXT
+    sta CUR+S_LEFT
+    sta CUR+S_LEFT+1
+    sta CUR+S_USED
+    sta CUR+S_USED+1
+    lda #$FF
+    sta CUR+S_EXIT
+    sta CUR+S_EXIT+1
+    sta CUR+S_EXIT+2
+    sta CUR+S_EXIT+3
+    lda #M_OPEN
+    jsr __ss_begin
+    lda #<N_SESSION
+    ldx #>N_SESSION
+    jsr __ss_wstr
+    lda #0                  ; our channel 0
+    tax
+    jsr __ss_wu16
+    jsr __ss_w8000          ; our window
+    jsr __ss_w8000          ; the largest packet
+    jsr __ss_send_pkt
+    bcs @r
+    jsr __ss_next
+    bcs @r
+    cmp #M_OPEN_CONFIRM
+    beq @open
+    cmp #M_OPEN_FAILURE
+    bne @proto
+    failwith ECONNREFUSED
+@proto:
+    failwith EPROTO
+@open:
+    jsr __ss_get32          ; (ours)
+    jsr __ss_get32          ; theirs
+    ldx #3
+@chan:
+    lda G32,x
+    sta CUR+S_RCHAN,x
+    dex
+    bpl @chan
+    jsr __ss_get32          ; its window
+    ldx #3
+@win:
+    lda G32,x
+    sta CUR+S_RWIN,x
+    dex
+    bpl @win
+    jsr __ss_get32          ; its largest packet: rmax, 1 to SCHUNK
+    lda G32+1
+    ora G32+2
+    ora G32+3
+    bne @max
+    lda G32
+    cmp #SCHUNK
+    bcs @max
+    cmp #0
+    bne @rmax
+    lda #1
+    bra @rmax
+@max:
+    lda #SCHUNK
+@rmax:
+    sta CUR+S_RMAX
+    lda #0
+    sta CUR+S_RMAX+1
+    lda #3
+    sta CUR+S_STATE
+    clc
+@r:
+    rts
+endproc
+
+; ssh_t *c $10, const char *command $12: a session channel without a
+; terminal and an exec request (RFC 4254 6.5)
+proc _ssh_exec
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<N_EXEC
+    ldx #>N_EXEC
+    jmp __ss_run
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10, const char *name $12: the same with a subsystem request
+proc _ssh_subsystem
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #<N_SUBSYS
+    ldx #>N_SUBSYS
+    jmp __ss_run
+    .func_flags zp_call
+endproc
+
+; ssh_exec / ssh_subsystem: the request named at A/X (one of the library's
+; strings) with the string at ($12), cc45's, its letters as ASCII
+proc __ss_run
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta P2
+    stx P2+1
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    lda $12
+    sta P
+    lda $13
+    sta P+1
+    jsr __ss_in
+    jsr __ss_open
+    bcs @fail
+    lda #M_REQUEST
+    jsr __ss_begin
+    jsr __ss_wchan
+    lda P2
+    ldx P2+1
+    jsr __ss_wstr
+    lda #1                  ; an answer wanted
+    jsr __ss_wb
+    lda P
+    sta $0C
+    lda P+1
+    sta $0D
+    jsr __ss_wpet
+    jsr __ss_answer
+    bcs @fail
+    jmp __ss_ret0
+@fail:
+    jmp __ss_ret_fail
+endproc
+
+; ssh_t *c $10: the end of what we send (CHANNEL_EOF, RFC 4254 5.3); after
+; it ssh_send fails (ENOTCONN). A second call does nothing.
+proc _ssh_eof
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CPTR
+    lda $11
+    sta CPTR+1
+    jsr __ss_in
+    lda CUR+S_STATE
+    cmp #3
+    beq @open
+    lda #ENOTCONN
+    jsr __ss_fail
+@fail:
+    jmp __ss_ret_fail
+@open:
+    lda CUR+S_EXT
+    and #X_OURS
+    bne @done
+    lda #M_EOF
+    jsr __ss_begin
+    jsr __ss_wchan
+    jsr __ss_send_pkt
+    bcs @fail
+    lda CUR+S_EXT
+    ora #X_OURS
+    sta CUR+S_EXT
+@done:
     jmp __ss_ret0
     .func_flags zp_call
 endproc
@@ -2611,7 +2751,11 @@ proc _ssh_send
     sta SENT+1
     lda CUR+S_STATE
     cmp #3
+    bne @notconn
+    lda CUR+S_EXT
+    and #X_OURS
     beq @loop
+@notconn:
     lda #ENOTCONN
     jsr __ss_fail
     jmp __ss_ret_fail
@@ -2728,6 +2872,75 @@ proc _ssh_recv
     .zp_uses $10, $11, $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    jsr __ss_args
+@wait:
+    lda CUR+S_LEFT
+    ora CUR+S_LEFT+1
+    beq @none
+    lda CUR+S_EXT           ; stderr: the shell's with the rest; a channel
+    lsr                     ;   without a terminal: kept for ssh_recv_stderr
+    bcc @have               ;   (EAGAIN while it waits) or passed over
+    lda CUR+S_TTY
+    bne @have
+    bit CUR+S_EXT
+    bpl @drop
+    lda #EAGAIN
+    jsr __ss_fail
+    jmp __ss_ret_fail
+@drop:
+    lda CUR+S_LEFT          ; (taken: our window counts it)
+    sta LEN
+    lda CUR+S_LEFT+1
+    sta LEN+1
+    jsr __ss_take
+    bcc @wait
+    jmp __ss_ret_fail
+@none:
+    lda CUR+S_EOF
+    bne @end
+    lda CUR+S_STATE
+    cmp #2
+    bcc @end
+    jsr __ss_chan
+    bcc @wait
+    jmp __ss_ret_fail
+@end:
+    jmp __ss_ret0
+@have:
+    jmp __ss_copy
+    .func_flags zp_call
+endproc
+
+; ssh_t *c $10, void *buf $12, unsigned int len $14: the stderr that has
+; come on a channel without a terminal, without waiting: its bytes, or 0 if
+; none is waiting (a shell's comes through ssh_recv). The first call keeps
+; it from then on: ssh_recv then fails with EAGAIN while it waits.
+proc _ssh_recv_stderr
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __ss_args
+    lda CUR+S_EXT
+    ora #X_KEEP
+    sta CUR+S_EXT
+    lda CUR+S_TTY
+    bne @none
+    lda CUR+S_LEFT
+    ora CUR+S_LEFT+1
+    beq @none
+    lda CUR+S_EXT
+    lsr
+    bcc @none
+    jmp __ss_copy
+@none:
+    jmp __ss_ret0
+    .func_flags zp_call
+endproc
+
+; ssh_recv's arguments: CPTR, P (buf), LEN; CUR
+proc __ss_args
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda $10
     sta CPTR
     lda $11
@@ -2740,22 +2953,14 @@ proc _ssh_recv
     sta LEN
     lda $15
     sta LEN+1
-    jsr __ss_in
-@wait:
-    lda CUR+S_LEFT
-    ora CUR+S_LEFT+1
-    bne @have
-    lda CUR+S_EOF
-    bne @end
-    lda CUR+S_STATE
-    cmp #2
-    bcc @end
-    jsr __ss_chan
-    bcc @wait
-    jmp __ss_ret_fail
-@end:
-    jmp __ss_ret0
-@have:
+    jmp __ss_in
+endproc
+
+; the data waiting copied to P, at most LEN bytes (and $7FFF); the call's
+; end: their number, or -1
+proc __ss_copy
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda LEN                 ; n = min(len, left, $7FFF)
     cmp CUR+S_LEFT
     lda LEN+1
@@ -2789,6 +2994,18 @@ proc _ssh_recv
     sta RET+1
     clc
     jsr __ss_dma
+    jsr __ss_take
+    bcc @ret
+    jmp __ss_ret_fail
+@ret:
+    jmp __ss_ret
+endproc
+
+; LEN bytes of the data waiting taken; our window opened again once
+; ADJ_HI pages are taken; C set when that fails
+proc __ss_take
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     clc
     lda CUR+S_DATA
     adc LEN
@@ -2811,10 +3028,10 @@ proc _ssh_recv
     adc LEN+1
     sta CUR+S_USED+1
     cmp #ADJ_HI             ; our window opened again
-    bcc @ret
+    bcc @ok
     lda CUR+S_STATE
     cmp #3
-    bne @ret
+    bne @ok
     lda #M_WINDOW_ADJUST
     jsr __ss_begin
     jsr __ss_wchan
@@ -2824,12 +3041,10 @@ proc _ssh_recv
     lda #0
     sta CUR+S_USED
     sta CUR+S_USED+1
-    jsr __ss_send_pkt
-    bcc @ret
-    jmp __ss_ret_fail
-@ret:
-    jmp __ss_ret
-    .func_flags zp_call
+    jmp __ss_send_pkt
+@ok:
+    clc
+    rts
 endproc
 
 ; ssh_t *c $10

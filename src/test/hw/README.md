@@ -37,6 +37,7 @@ is not a failure.
 | `ssh_hw.c` | `<ssh.h>` against OpenSSH in a container on the PC (#912): a wrong password then the right one, a shell's 17 KB, its exit status; a non-blocking session. |
 | `sshkey_hw.c` | `ssh_auth_publickey` (#939) against OpenSSH in `examples/c/sshterm`'s container: a key it does not know refused (`EACCES`), the one in `authorized_keys` taken (about 5.7 s), a shell's output and exit status. |
 | `sshwin_hw.c` | `ssh_window` (#913): `stty size` 25 80, 30 100, 50 80. |
+| `sshexec_hw.c` | A channel without a terminal (#1126, #1127) against OpenSSH in `examples/c/sshterm`'s container: `ssh_exec("echo hi")`, `ssh_subsystem("sftp")` answering SFTP's INIT with VERSION 3 (its sshd has only `internal-sftp`), `"nonesuch"` refused, `cat` ended by `ssh_eof`, stderr kept by `ssh_recv_stderr` or passed over. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |

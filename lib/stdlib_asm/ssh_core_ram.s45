@@ -4,4 +4,4 @@
 
 .global ___ssh_ram
 .segment "bss"
-___ssh_ram: .res 1201
+___ssh_ram: .res 1203
