@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a constant's load dropped when another register holds it (#1130, from #1138)
+
+- `ld<r> #k` (A, X, Y or Z) with another register q holding k: when every read of r until it is written again (or
+  an `rts` that does not read it, per `cc45.retx` / `rety`) is a plain base-page or absolute store, those stores
+  become `st<q>` and the load goes. `ldx #1 / stx m` with A 1 is `sta m`; `lda #0 / sta m / sta n` with X 0 is
+  `stx m / stx n`. q unchanged up to the last store, no label (but one just before the `rts`), branch or call
+  between, the flags the load set not read; a store among the four of an `stq` run is left to that.
+- #1138's tests: `test_const_store.s45` (three cases where it fires, six where it must not) and its xemu test as
+  `test_const_store2_xemu.c`.
+- The examples 73 bytes smaller (26 of 52; 9 are 1-3 bytes larger, a SeqExtract run no longer shared), the
+  library's code 231 bytes. The getting-started tutorial's program 2368 bytes.
+
 ### cc45 / ca45: the examples that did not shrink (size follow-ups to #1130 / #1140)
 
 - SeqExtract takes runs of 3 to 8 instructions (6+ bytes), not only 4, ranked by the bytes all their occurrences

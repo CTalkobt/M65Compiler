@@ -3061,6 +3061,140 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
 
+            // --- ld<r> #k with another register q holding k (#1130, #1138) ---
+            // every read of r until r is written again (or an rts that does
+            // not read it) is a plain base-page / absolute store: they become
+            // st<q> and the load goes (ldx #1 / stx m with A 1: sta m; lda #0
+            // / sta m / sta n with X 0: stx m / stx n). q unchanged up to the
+            // last store, no label (but one just before the rts), branch or
+            // call between, the flags the load set not read; a store among
+            // the four of an stq run (sta / stx / sty / stz) is left to that
+            if (parser->optFlags.redundantLoad && isImm && hasNumVal && !s->noOpt && !s->selfModified && s->label.empty() &&
+                (m == "LDA" || m == "LDX" || m == "LDY" || m == "LDZ")) {
+                auto& sts = parser->statements;
+                const char r = m[2];
+                char q = 0;
+                static const struct { RegId id; char c; } regs4[] = {{REG_X, 'X'}, {REG_Y, 'Y'}, {REG_Z, 'Z'}, {REG_A, 'A'}};
+                for (const auto& rg : regs4) {
+                    if (rg.c == r || (rg.c == 'Z' && parser->cpu6502)) continue;
+                    if (ms.reg[rg.id].isConst() && (ms.reg[rg.id].constVal & 0xFF) == (uint32_t)(numVal & 0xFF)) { q = rg.c; break; }
+                }
+                // what an instruction does with register c: 1 reads it, 2
+                // writes it without reading, 0 neither, -1 not known
+                auto use = [&](const AssemblerParser::Statement* t, char c) -> int {
+                    std::string tm = upper(t->instr.mnemonic);
+                    if (t->isSimulatedOp() || tm.find('.') != std::string::npos || !isKnownOp([&] { std::string l = tm; std::transform(l.begin(), l.end(), l.begin(), ::tolower); return l; }())) return -1;
+                    if (tm.size() == 4 && tm.back() == 'Q') return -1;
+                    if (tm == "MAP" || tm == "EOM" || tm == "BRK" || tm == "RTI" || tm == "RTN") return -1;
+                    // (control leaves the straight code: what is read there is not known)
+                    if (tm == "JMP" || tm == "JSR" || tm == "BSR" || tm == "BRA" || tm.rfind("LB", 0) == 0 ||
+                        (tm.size() == 3 && tm[0] == 'B' && tm != "BIT") ||
+                        (tm.size() == 4 && (tm.compare(0, 3, "BBR") == 0 || tm.compare(0, 3, "BBS") == 0)) ||
+                        t->instr.mode == AddressingMode::RELATIVE || t->instr.mode == AddressingMode::RELATIVE16)
+                        return -1;
+                    AddressingMode md = t->instr.mode;
+                    bool byX = md == AddressingMode::BASE_PAGE_X || md == AddressingMode::ABSOLUTE_X ||
+                               md == AddressingMode::BASE_PAGE_X_INDIRECT || md == AddressingMode::ABSOLUTE_X_INDIRECT ||
+                               md == AddressingMode::LINEAR_ABSOLUTE_X;
+                    bool byY = md == AddressingMode::BASE_PAGE_Y || md == AddressingMode::ABSOLUTE_Y ||
+                               md == AddressingMode::BASE_PAGE_INDIRECT_Y || md == AddressingMode::BASE_PAGE_INDIRECT_SP_Y ||
+                               md == AddressingMode::STACK_RELATIVE_INDIRECT_Y || md == AddressingMode::LINEAR_ABSOLUTE_Y;
+                    bool byZ = md == AddressingMode::BASE_PAGE_INDIRECT_Z || md == AddressingMode::FLAT_INDIRECT_Z;
+                    if ((c == 'X' && byX) || (c == 'Y' && byY) || (c == 'Z' && byZ)) return 1;
+                    static const std::map<char, std::set<std::string>> reads = {
+                        {'X', {"STX", "TXA", "TXY", "TXS", "CPX", "INX", "DEX", "PHX"}},
+                        {'Y', {"STY", "TYA", "TYX", "TYS", "CPY", "INY", "DEY", "PHY"}},
+                        {'Z', {"STZ", "TZA", "CPZ", "INZ", "DEZ", "PHZ"}}};
+                    static const std::map<char, std::set<std::string>> kills = {
+                        {'X', {"LDX", "PLX", "TAX", "TYX", "TSX"}},
+                        {'Y', {"LDY", "PLY", "TAY", "TXY", "TSY"}},
+                        {'Z', {"LDZ", "PLZ", "TAZ"}},
+                        {'A', {"LDA", "PLA", "TXA", "TYA", "TZA", "TBA"}}};
+                    if (kills.at(c).count(tm)) return 2;
+                    if (c == 'A') {
+                        // (A: only what surely leaves it alone)
+                        static const std::set<std::string> passA = {
+                            "LDX", "LDY", "LDZ", "STX", "STY", "STZ", "INX", "INY", "INZ", "DEX", "DEY", "DEZ",
+                            "CLC", "SEC", "CLD", "CLV", "NOP", "CPX", "CPY", "CPZ", "INW", "DEW", "PHX", "PHY", "PHZ",
+                            "PLX", "PLY", "PLZ", "TXY", "TYX"};
+                        if (passA.count(tm)) return 0;
+                        if ((tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR") &&
+                            md != AddressingMode::ACCUMULATOR && md != AddressingMode::IMPLIED)
+                            return 0;
+                        return 1;
+                    }
+                    if (reads.at(c).count(tm)) return 1;
+                    return 0;
+                };
+                // q changed by it (then no store of r after it may use q)
+                auto changes = [&](const AssemblerParser::Statement* t, char c) -> bool {
+                    std::string tm = upper(t->instr.mnemonic);
+                    int u = use(t, c);
+                    if (u == 2 || u == -1) return true;
+                    if (c == 'A') return u == 1 && tm != "STA" && tm != "PHA" && tm != "CMP" && tm != "BIT" &&
+                                         tm != "TAX" && tm != "TAY" && tm != "TAZ" && tm != "TAB";
+                    return tm == std::string("IN") + c || tm == std::string("DE") + c;
+                };
+                std::vector<AssemblerParser::Statement*> stores;
+                bool ok = q != 0, qChanged = false, ended = false;
+                for (size_t k = i + 1; ok && !ended && k < sts.size() && k < i + 48; ++k) {
+                    auto* t = sts[k].get();
+                    if (t->deleted || isLocDirective(t)) continue;
+                    bool labelled = t->type == AssemblerParser::Statement::NONE || !t->label.empty();
+                    if (labelled) {
+                        // (only a label just before the rts)
+                        size_t n = k + (t->type == AssemblerParser::Statement::NONE ? 1 : 0);
+                        while (n < sts.size() && (sts[n]->deleted || isLocDirective(sts[n].get()))) ++n;
+                        if (!(n < sts.size() && sts[n]->type == AssemblerParser::Statement::INSTRUCTION &&
+                              upper(sts[n]->instr.mnemonic) == "RTS" && (n == k || sts[n]->label.empty()))) {
+                            ok = false;
+                            break;
+                        }
+                        if (t->type == AssemblerParser::Statement::NONE) continue;
+                    }
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || t->noOpt) { ok = false; break; }
+                    std::string tm = upper(t->instr.mnemonic);
+                    if (tm == "RTS") {
+                        int rr = rtsReads(k);
+                        ok = r == 'X' ? !(rr & 2) : (r == 'Y' || r == 'Z') ? !(rr & 4) : false;
+                        ended = true;
+                        break;
+                    }
+                    if (tm == std::string("ST") + r && !t->selfModified &&
+                        (t->instr.mode == AddressingMode::BASE_PAGE || t->instr.mode == AddressingMode::ABSOLUTE)) {
+                        if (qChanged) { ok = false; break; }
+                        stores.push_back(t);
+                        continue;
+                    }
+                    int u = use(t, r);
+                    if (u == 2) { ended = true; break; }
+                    if (u != 0) { ok = false; break; }
+                    if (changes(t, q)) qChanged = true;
+                }
+                if (!ended || stores.empty()) ok = false;
+                // (a store among the four of an stq run: left to that)
+                for (size_t a = 0; ok && a < stores.size(); ++a) {
+                    size_t at = 0;
+                    for (size_t x = i + 1; x < sts.size(); ++x) if (sts[x].get() == stores[a]) { at = x; break; }
+                    std::set<std::string> near;
+                    for (size_t x = at > 3 ? at - 3 : 0; x < sts.size() && x <= at + 3; ++x)
+                        if (!sts[x]->deleted && sts[x]->type == AssemblerParser::Statement::INSTRUCTION)
+                            near.insert(upper(sts[x]->instr.mnemonic));
+                    if (near.count("STA") && near.count("STX") && near.count("STY") && near.count("STZ")) ok = false;
+                }
+                std::string why;
+                if (ok && !nzLiveAfter(i, why)) {
+                    report("const-store", s, upper(s->instr.mnemonic) + " #" + s->instr.operand + " eliminated: its " +
+                                             std::to_string(stores.size()) + " store(s) from " + std::string(1, q) +
+                                             ", which holds it (#1130)");
+                    for (auto* t : stores) t->instr.mnemonic = std::string("ST") + q;
+                    s->deleted = true;
+                    s->size = 0;
+                    changed = true;
+                    continue;
+                }
+            }
+
             // --- The same, the store a few instructions on (#1130) ---
             // lda #k / ldx #j / sta m / stx m+1 (a word constant) with Y, Z
             // or X holding k here: st<R> m in the lda's place, the sta gone,
