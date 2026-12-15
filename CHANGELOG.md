@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### fopen("$", "rb") reads the directory (#1092)
+
+- `fopen` of `"$"`, `"$0"`, `"$:PATTERN"` or `"$0:PATTERN"` in a read mode sends the name to the DOS as given
+  (no `0:`, no `,T,M`) on secondary address 0: the program reads what `LOAD"$"` gives, the load address and the
+  listing's lines; `"$:a*"` lists only the names that match. In a write or append mode it fails with `EINVAL`.
+  `"0:$"` and `"$x"` stay files' names (#785). `cbm_opendir` / `cbm_readdir` are unchanged.
+- Test `test_fopen_dir_xemu.c` (a D81 with two files, both conventions).
+
 ### ca45: a constant's load dropped when another register holds it (#1130, from #1138)
 
 - `ld<r> #k` (A, X, Y or Z) with another register q holding k: when every read of r until it is written again (or

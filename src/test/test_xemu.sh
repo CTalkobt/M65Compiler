@@ -2020,6 +2020,22 @@ for dsmode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
+# Test: fopen("$", "rb") reads the directory as LOAD"$" gives it, "$:a*" only the
+# names that match; a write or append mode fails (EINVAL) (#1092); both conventions
+for fdmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r fdname fdflags <<< "$fdmode"
+    echo "Testing test_fopen_dir_xemu.c ($fdname)..."
+    rm -f "build/test/test_fopen_dir_${fdname}.d81"
+    if ./bin/disk45 create "build/test/test_fopen_dir_${fdname}.d81" -n "DIRTEST" >/dev/null 2>&1 &&
+       ./bin/disk45 add "build/test/test_fopen_dir_${fdname}.d81" src/test-resources/test_mainargs_nop.s45 ALPHA >/dev/null 2>&1 &&
+       ./bin/disk45 add "build/test/test_fopen_dir_${fdname}.d81" src/test-resources/test_mainargs_nop.s45 BETA >/dev/null 2>&1; then
+        xemu_case "FAIL: test_fopen_dir_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fopen_dir_xemu.c" "build/test/test_fopen_dir_${fdname}_xemu.prg" "$fdflags" -- "test_fopen_dir_$fdname" "build/test/test_fopen_dir_${fdname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA" -8 "$PWD/build/test/test_fopen_dir_${fdname}.d81"
+    else
+        echo "FAIL: test_fopen_dir_xemu.c $fdname (its disk: disk45 failed)"
+        failed=$((failed + 1))
+    fi
+done
+
 # Test: $C000-$CFFF as every program's RAM (#1020, #1090): a section's data, a function
 # and the stack at $C000-$CFFF, a file written from there and read back
 # (the KERNAL's disk code in the ROM mapped out); both conventions, the
