@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Size: 16-bit `x += y` on globals, a smaller startup, two pass-order fixes
+
+- cc45: `x += y` / `x -= y` with 16-bit globals is `lda x / clc / adc y / sta x / lda x+1 / adc y+1 / sta x+1`
+  (19 bytes, was 33): the right-hand global is read where it is also when the load of `x` comes between (neither
+  volatile), and the sum is stored byte by byte straight into the global when the result has no other use
+  (not volatile, far, on the base page or a parameter's storage). Test `test_global_addsub_xemu.c`.
+- crt0: `main(argc, argv)`'s setup moved into the library's `mainargs.s45` (linked only when `main` takes
+  parameters: it leaves argc / argv in `$10-$13` and pushes them under its return address); crt0's weak
+  `__mainargs` is an `rts`. The BSS fill's count is ln45's new `__bss_size` (never 0: the base page is in BSS),
+  not computed and tested at run time. Every program 66 bytes smaller (hello_world 507 -> 441).
+- ca45: quad moves (`sta x / stx x+1 / sty x+2 / stz x+3` -> `stq x`) run before SeqExtract, which took such
+  runs into routines as four stores; the constant-store scan (#1138) knows `ldax #v` writes A and X.
+- The examples 4300 bytes smaller (all 52), the library's code 2059. The guides' sizes updated.
+
 ### ca45: a constant's load dropped when another register holds it (#1130, from #1138)
 
 - `ld<r> #k` (A, X, Y or Z) with another register q holding k: when every read of r until it is written again (or

@@ -251,7 +251,7 @@ reaches it.
 ```c
 #include <stdio.h>
 
-char table[43800];
+char table[43866];
 
 int main(void)
 {

@@ -321,6 +321,7 @@ private:
     std::map<uint32_t, int> storeTargets_;
     void findStoreTargets(const ir::Function& fn);
     std::set<std::string> plainExterns_;    // imported data not on the base page
+    std::set<std::string> volatileGlobals_; // globals declared volatile (mod.volatileGlobals)
     // Values put together from bytes of others (a | b << 8 | (long)c << 16):
     // the OR at the root loads each byte from where it lives; the ZEXT /
     // SHL / SHR / AND / TRUNC / OR in between are not emitted

@@ -2,10 +2,10 @@
 ;
 ; Linked only when main is defined with parameters: cc45 then references
 ; ___mainargs_link, which pulls this module in, and its ___mainargs
-; replaces crt0's weak default (argc 0, argv NULL). crt0 calls it before
-; main and copies the result into main's parameters.
-;
-;   struct { int argc; char **argv; } *__mainargs(void);   (pointer in A/X)
+; replaces crt0's weak default (nothing). crt0 calls it just before main:
+; it leaves argc in $10-$11 and argv in $12-$13 (main's parameters in the
+; ZP convention) and pushes them under its return address (the stack
+; convention's: argc at the lower address), so main finds them either way.
 ;
 ; BASIC 65 keeps the line typed at the READY. prompt in its input buffer at
 ; $0200, tokenized in place and ending with a 0 byte; it is still there
@@ -161,16 +161,27 @@ ma_done:
     lda #0
     sta ma_args,x
     sta ma_args+1,x
+    ; main's parameters: argc, argv in the ZP block (base-page stores:
+    ; it is in the program's __zp_page) and under the return address
     lda ma_n
-    sta ma_result           ; argc
+    sta $10                 ; argc
     lda #0
-    sta ma_result+1
+    sta $11
     lda #<ma_args
-    sta ma_result+2         ; argv
+    sta $12                 ; argv
     lda #>ma_args
-    sta ma_result+3
-    lda #<ma_result
-    ldx #>ma_result
+    sta $13
+    plx                     ; (the return address, put back on top)
+    ply
+    pha                     ; argv high, low, argc high, low
+    lda #<ma_args
+    pha
+    lda #0
+    pha
+    lda ma_n
+    pha
+    phy
+    phx
     rts
 
 ; argv[ma_n] = ma_text + X; ma_n++ (X and Y kept)
@@ -206,7 +217,6 @@ ma_skipsp_end:
 
 .segment "bss"
 ___mainargs_link: .res 1    ; referenced by cc45 when main takes parameters
-ma_result: .res 4           ; { int argc; char **argv; }
 ma_args:   .res (MAX_ARGS + 2) * 2
 ma_text:   .res 160 + MAX_ARGS + 2
 ma_n:      .res 1
