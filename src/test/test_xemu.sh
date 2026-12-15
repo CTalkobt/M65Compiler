@@ -809,6 +809,9 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     # a regparm char in A, string addresses pushed by phw (size follow-ups)
     xemu_case "FAIL: test_cmp_sub_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_cmp_sub_xemu.c" "build/test/test_cmp_sub_${fpname}_xemu.prg" "$fpflags" -- "test_cmp_sub_$fpname" "build/test/test_cmp_sub_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
     xemu_case "FAIL: test_cmp_sub_xemu.c -Os $fpname (compilation/linking failed)" "src/test-resources/test_cmp_sub_xemu.c" "build/test/test_cmp_sub_os_${fpname}_xemu.prg" "$fpflags -Os" -- "test_cmp_sub_os_$fpname" "build/test/test_cmp_sub_os_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+    # 16-bit x += y with globals: read and stored where they are
+    xemu_case "FAIL: test_global_addsub_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_global_addsub_xemu.c" "build/test/test_global_addsub_${fpname}_xemu.prg" "$fpflags" -- "test_global_addsub_$fpname" "build/test/test_global_addsub_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+    xemu_case "FAIL: test_global_addsub_xemu.c -Os $fpname (compilation/linking failed)" "src/test-resources/test_global_addsub_xemu.c" "build/test/test_global_addsub_os_${fpname}_xemu.prg" "$fpflags -Os" -- "test_global_addsub_os_$fpname" "build/test/test_global_addsub_os_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
     # address arithmetic (#1132): a symbol's address bytes as #<sym / #>sym,
     # p[k + i] as element i of p + k (i + k past 255)
     xemu_case "FAIL: test_addr_fold_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_addr_fold_xemu.c" "build/test/test_addr_fold_${fpname}_xemu.prg" "$fpflags" -- "test_addr_fold_$fpname" "build/test/test_addr_fold_${fpname}_xemu.prg" "C0C0" 4 "01 01 01 AA"

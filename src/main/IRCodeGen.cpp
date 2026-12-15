@@ -2778,6 +2778,7 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     plainExterns_.clear();
     for (const auto& e : mod.externs)
         if (!mod.zpExterns.count(e)) plainExterns_.insert(e);
+    volatileGlobals_ = mod.volatileGlobals;
     placeZpGlobals(mod);
     placeSections(mod);
 
@@ -5752,8 +5753,11 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         case ir::Op::SEXT: case ir::Op::TRUNC: case ir::Op::ADDR_GLOBAL: case ir::Op::ADDR_LOCAL:
                             break;
                         case ir::Op::LOAD:
+                            // (parameters' storage, or another global neither
+                            // volatile: x += y's load of x between)
                             next = y.args.empty() && y.src1.kind == ir::OperandKind::GLOBAL &&
-                                   y.src1.name.find("__param_") != std::string::npos;
+                                   (y.src1.name.find("__param_") != std::string::npos ||
+                                    (!volatileGlobals_.count(y.src1.name) && !volatileGlobals_.count(g)));
                             break;
                         default: next = false;
                     }
@@ -7906,6 +7910,21 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     !vregUsedOutside(inst.dest.vregId, &inst, nextInst)) {
                     dst = directBase(nextInst->src2.vregId);
                     skipStore = !dst.empty();
+                }
+                // (or a global of this program, not on the base page or far,
+                // nor volatile, nor a parameter's storage: x += y;
+                // byte k written after both operands' byte k are read)
+                if (dst.empty() && nextInst && nextInst->op == ir::Op::STORE &&
+                    nextInst->resultType == inst.resultType && nextInst->args.empty() &&
+                    nextInst->src1.isVreg() && nextInst->src1.vregId == inst.dest.vregId &&
+                    nextInst->src2.kind == ir::OperandKind::GLOBAL) {
+                    const std::string& g = nextInst->src2.name;
+                    bool plain = symbolAddressSpace_.count(g) ? symbolAddressSpace_[g] == 0 : plainExterns_.count(g) > 0;
+                    if (plain && !volatileGlobals_.count(g) && g.find("__param_") == std::string::npos &&
+                        g.rfind("__", 0) != 0 && !vregUsedOutside(inst.dest.vregId, &inst, nextInst)) {
+                        dst = g;
+                        skipStore = true;
+                    }
                 }
                 if (dst.empty() && !localSlotVregs_.count(inst.dest.vregId))
                     dst = directBase(inst.dest.vregId);
@@ -10153,6 +10172,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 break;
             }
             if (inst.src2.kind == ir::OperandKind::GLOBAL) {
+                // (the add / sub before stored it itself: x += y)
+                if (resultInAX_ == -2) {
+                    resultInAX_ = -1;
+                    break;
+                }
                 // Store directly to global address
                 if (inst.resultType == ir::Type::I8 && inst.src1.isVreg() && (truncAlias_.count(inst.src1.vregId) || suppressedVregs_.count(inst.src1.vregId) ||
                                                                               globalLoadAlias_.count(inst.src1.vregId))) {
