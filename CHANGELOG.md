@@ -4,6 +4,51 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: constants stored from a register that holds them (#1130)
+
+- `lda #k / sta m` with X, Y or Z holding k (the machine state's, through labels) is `stx` / `sty` / `stz m`, 2
+  bytes less, when nothing reads A after the store before it is written again nor the flags the `lda` set.
+- A constant stored again further on in straight code, with no register holding it: the first `lda #k` becomes
+  `ld<R> #k` for an X, Y or Z not read after it (Z first; the same size and flags), and the stores of k from there
+  on use it: a job or struct filled field by field with zeros between other values is `ldz #0` once and `stz`
+  for each zero.
+- Stalingrad's `read_sector`: 199 → 193 bytes (the `ldx #0` already there serves every zero of the DMA job).
+- Not on the second path of a `?:` / `&&` diamond (`lda #j / sta m / bra L / lda #k / sta m / L: lda m`) when m
+  dies after the reload (stored again, or a call reached first): there the reload goes and each path keeps
+  `lda #k`, which `st<R>` would stop (ext_tour: 4 bytes). The examples: 814596 → 814209 bytes in all (33
+  smaller, 1 larger: `bitfield_demo` +9, a tail no longer shared), the library unchanged.
+
+### cc45 / ca45: loop-invariant bytes in a register, inc / dec pairs cancelled (#1140, follow-up)
+
+- A ZP-convention function's byte parameters (`$10`-`$2F`) are loop-register candidates (#827): one only read in
+  a loop is loaded into a free register once on the way in (`ldx $12` ... `txa`, not `lda $12` each pass), and a
+  byte the loop only reads is not stored back after it. With `-Os` only where that is no larger. A loop's store
+  back is also left out where the byte is dead (an `rts` after the loop).
+- Counted loops (`while (n--)`): the counter may be in Z (`lda b / taz`, when the body uses X and Y or the result
+  is in X), and the register is picked from those not read after the loop. A counter the body reads (`tab[n]`) is
+  kept in a register by #827 instead (`dey` ... `tya / bne`). The rewrite now also requires A not read where the
+  body starts.
+- `++n; ... n--;` and `--n; ... n++;` on a base-page byte (a parameter or a register-pool local) with straight
+  code between that does not write it: both go, a load of `n` between them becomes the load and `inc a` / `inx` /
+  `iny` (`dec`...), and nothing reads the flags after. Globals keep both (a global may be volatile, which the
+  assembly does not say).
+- Stalingrad's `fill_span`: 49 bytes at `-O2` (48 before, `v` in X now: 1 byte for no load in each pass), 49 at
+  `-Os` as before.
+
+### cc45 / ca45: far pointers in a 16 MB segment, counted loops in a register (#1140)
+
+- Far pointer arithmetic (`p + n`, `p += n`, `p[i]`) may leave the address's top byte alone: an object reached
+  through a far pointer stays in one 16 MB segment, as every MEGA65 memory does (64 KB banks are crossed as before).
+  A byte added in place is `lda/clc/adc/sta/bcc/inw` (11 bytes, not 15); in Q, `inx/bne/iny` without `bne/inz`.
+  `-ffar-span` or `#pragma cc45 far_span` carries through all 32 bits. The IR records it (`Inst::inSeg`; IR object
+  format 3: objects of an earlier build link without link-time code generation).
+- ca45: cc45's `while (n--)` over a byte the body does not use keeps the counter in X (or Y), tests it once on the
+  way in and loops with `dex / bne` (1 byte less, and no `dec`/`lda` of memory in each pass). A function's
+  parameter bytes (`$10`-`$2F`, ZP convention) count as its own for it.
+- ca45's register liveness takes `ldq` as writing X, Y and Z (Z read only as its index).
+- Stalingrad's `fill_span` (#1128's example): 53 → 48 bytes; Stalingrad's own is 34 with the pointer kept in
+  base page by its caller (#1140).
+
 ### <ssh.h>: a channel without a terminal, its stderr apart (#1126, #1127)
 
 - `ssh_exec(&c, command)` and `ssh_subsystem(&c, name)` open a session channel with an `exec` or `subsystem` request

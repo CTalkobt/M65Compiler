@@ -4692,12 +4692,19 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
         if (!plain) continue;
         std::vector<std::pair<int, int>> cand;   // (rank, ZP address)
         std::set<int> seen;
+        const uint32_t paramCount = (uint32_t)fn.paramTypes.size();
         for (const auto& [v, n] : uses) {
-            auto t = fn.vregTypes.find(v);
-            if (t == fn.vregTypes.end() || t->second != ir::Type::I8 || fn.memoryVregs.count(v) || !alloc_.hasAlloc(v))
-                continue;
+            // (a ZP-convention parameter in its slot of the callee's block,
+            // $10-$2F, the proc's own: a byte read in the loop kept in a
+            // register, the loop-invariant value of #1140 gap 2)
+            const bool zpParam = v < paramCount && zpCallMode_ && !fn.isVariadic;
+            ir::Type ty = ir::Type::VOID;
+            if (zpParam) ty = fn.paramTypes[v];
+            else if (auto t = fn.vregTypes.find(v); t != fn.vregTypes.end()) ty = t->second;
+            if (ty != ir::Type::I8 || fn.memoryVregs.count(v) || !alloc_.hasAlloc(v)) continue;
             auto a = alloc_.getAlloc(v);
-            if (a.loc != VRegAllocator::IN_ZP || a.offset < 0x30 || a.offset >= 0x80) continue;
+            if (a.loc != VRegAllocator::IN_ZP) continue;
+            if (!(a.offset >= 0x30 && a.offset < 0x80) && !(zpParam && a.offset >= 0x10 && a.offset < 0x30)) continue;
             int rank = n + (stepped.count(v) && compared.count(v) ? 1000 : 0);
             if (!seen.insert(a.offset).second) {
                 for (auto& c : cand) if (c.second == a.offset) c.first += rank;
@@ -7904,16 +7911,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         // + a byte to a base-page long in place (a far
                         // pointer stepped, #1128): the low byte added, the
                         // carry by inw of bytes 1-2 and, when they wrap, inc
-                        // of byte 3 (15 bytes, not 20)
+                        // of byte 3 (15 bytes, not 20); a far pointer that
+                        // stays in its 16 MB segment: no byte 3 (11, #1140)
                         std::string l = "@__addw_" + std::to_string(labelCounter_++);
-                        emit("lda " + dst, irDesc("add a byte to a long in place"));
+                        emit("lda " + dst, irDesc(inst.inSeg ? "add a byte to a far pointer in place"
+                                                             : "add a byte to a long in place"));
                         emit("clc");
                         emit("adc " + directByte(inst.src2, 0));
                         emit("sta " + dst);
                         emit("bcc " + l);
                         emit("inw " + byteOf(dst, 1));
-                        emit("bne " + l);
-                        emit("inc " + byteOf(dst, 3));
+                        if (!inst.inSeg) {
+                            emit("bne " + l);
+                            emit("inc " + byteOf(dst, 3));
+                        }
                         emitLabel(l);
                         ms_.invalidateAll();
                         storeCache_.vreg = UINT32_MAX;
@@ -7930,8 +7941,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         emit("adc " + directByte(inst.src2, 0));
                         emit("bcc " + l);
                         emit("inx"); emit("bne " + l);
-                        emit("iny"); emit("bne " + l);
-                        emit("inz");
+                        emit("iny");
+                        if (!inst.inSeg) { emit("bne " + l); emit("inz"); }   // (#1140: Z, byte 3, kept)
                         emitLabel(l);
                         emit("stq " + dst);
                     } else if (add) {

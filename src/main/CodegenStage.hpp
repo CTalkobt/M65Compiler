@@ -69,6 +69,7 @@ public:
     void setUnpackSites(std::vector<unpackfmt::Site> s) { unpackSites_ = std::move(s); }
     void setFunctionSections(bool on) { functionSections_ = on; }
     void setDiv1Fix(bool on) { div1Fix_ = on; }
+    void setFarSpan(bool on) { farSpan_ = on; }
     void setFloatCopyCallAlways(bool on) { floatCopyCallAlways_ = on; }   // -ffloat-copy-call=always (#1008)
     bool errorsPrinted() const { return errorsPrinted_; }
     void setBssFill(int v) { bssFill_ = v; }
@@ -109,6 +110,7 @@ private:
     std::vector<unpackfmt::Site> unpackSites_;
     bool functionSections_ = false;
     bool div1Fix_ = false;
+    bool farSpan_ = false;
     bool floatCopyCallAlways_ = false;
     bool errorsPrinted_ = false;
     int bssFill_ = -1;

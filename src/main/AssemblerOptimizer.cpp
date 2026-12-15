@@ -61,9 +61,11 @@ static bool isLocDirective(const AssemblerParser::Statement* s) {
 using LoopRegRtsReads = std::function<int(size_t)>;
 using LoopRegReport = std::function<void(const char*, const AssemblerParser::Statement*, const std::string&)>;
 using LoopRegEval = std::function<bool(const AssemblerParser::Statement*, uint32_t&)>;
+// (a name as an operand's tokens: their index)
+using LoopRegToken = std::function<int(const std::string&)>;
 
 static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads& rtsReads, const LoopRegReport& report,
-                                 const LoopRegEval& opAddr) {
+                                 const LoopRegEval& opAddr, const LoopRegToken& nameToken) {
     using S = AssemblerParser::Statement;
     auto& st = parser->statements;
     auto upper = [](std::string m) { std::transform(m.begin(), m.end(), m.begin(), ::toupper); return m; };
@@ -194,14 +196,34 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             }
             loopOf[k - p] = cur;
         }
-        if (vars.empty()) continue;
         int lo = ps->procCtx->zarStart, hi = lo + ps->procCtx->zarLen - 1;
-        auto ownByte = [&](int a) { return (lo >= 0 && ps->procCtx->zarLen > 0 && a >= lo && a <= hi) || (cc45Proc && a >= 0x30 && a < 0x80); };
+        // (a ZP-convention proc's parameter block, $10-$2F, is its own too:
+        // the loops here have no call, #1140)
+        const bool zpCall = cc45Proc && (ps->procCtx->funcFlags & FUNC_FLAG_ZP_CONV) != 0;
+        static const bool optSize = getenv("CC45_OPT_SIZE") != nullptr;   // (-Os)
+        auto ownByte = [&](int a) {
+            return (lo >= 0 && ps->procCtx->zarLen > 0 && a >= lo && a <= hi) || (cc45Proc && a >= 0x30 && a < 0x80) ||
+                   (zpCall && a >= 0x10 && a < 0x30);
+        };
         auto live = [](const S* t) { return !t->deleted && t->type != S::NONE && !(t->type == S::DIRECTIVE && t->size == 0); };
         // code statements of the proc in order; a label -> the position of
         // the statement it names (the next code statement)
         std::vector<size_t> at;
         std::map<std::string, size_t> labelPos;
+        size_t n = 0;
+        // successors of code statement i: positions (n: out of the proc's
+        // code, the exit); unknown (a jump through a pointer, a label not
+        // found) sets unknown
+        struct Succ { std::vector<size_t> to; bool falls = false; bool unknown = false; bool leaves = false; };
+        std::vector<Succ> succ;
+        // (again after statements are inserted: the counted loops, #1140)
+        auto build = [&]() {
+        end = p + 1;
+        while (end < st.size() && !(st[end]->type == S::INSTRUCTION &&
+                                    (st[end]->instr.mnemonic == "endproc" || st[end]->instr.mnemonic == "proc")))
+            ++end;
+        at.clear();
+        labelPos.clear();
         std::vector<std::string> pending;
         for (size_t k = p + 1; k < end; ++k) {
             auto* t = st[k].get();
@@ -212,13 +234,9 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             pending.clear();
             at.push_back(k);
         }
-        size_t n = at.size();
+        n = at.size();
         for (const auto& l : pending) labelPos[l] = n;
-        // successors of code statement i: positions (n: out of the proc's
-        // code, the exit); unknown (a jump through a pointer, a label not
-        // found) sets unknown
-        struct Succ { std::vector<size_t> to; bool falls = false; bool unknown = false; bool leaves = false; };
-        std::vector<Succ> succ(n);
+        succ.assign(n, Succ{});
         for (size_t i = 0; i < n; ++i) {
             auto* t = st[at[i]].get();
             Succ& s = succ[i];
@@ -249,6 +267,8 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             else s.falls = true;
             if (s.falls) s.to.push_back(i + 1);
         }
+        };
+        build();
         // is register R read on a path from position i before it is written
         // (a path out of the proc: the caller's reads at an rts, everything
         // anywhere else)?
@@ -290,9 +310,11 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 }
                 if (succ[i].unknown || tm == "JSR" || tm == "BSR" || tm == "RTI") return true;
                 // writes R without reading it: dead on this path
+                // (ldq: A, X, Y and Z, Z read only as its index, #1140)
+                bool zIndex = md == AddressingMode::BASE_PAGE_INDIRECT_Z || md == AddressingMode::FLAT_INDIRECT_Z;
                 bool writes = (tm == std::string("LD") + R || tm == std::string("TA") + R || tm == std::string("PL") + R ||
-                               (R == 'X' && tm == "TSX") || (R == 'Y' && (tm == "TSY" || tm == "TXY")));
-                (void)md;
+                               (R == 'X' && tm == "TSX") || (R == 'Y' && (tm == "TSY" || tm == "TXY")) ||
+                               (tm == "LDQ" && !(R == 'Z' && zIndex)));
                 if (writes) continue;
                 if (touchesReg(t, R)) return true;
                 for (size_t x : succ[i].to) todo.push_back(x);
@@ -473,6 +495,35 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) + ": " + h + " kept in memory (" + why + ")");
                 };
                 if (!ownByte(b)) { keep("not one of the proc's own bytes"); continue; }
+                // (the counter of a counted loop, bra Lc / Lb: dec b ... Lc:
+                // lda b / bne Lb: left for the counted-loop rewrite below,
+                // which also moves its test to the bottom, #1140)
+                {
+                    auto isOn = [&](size_t i, const char* m) {
+                        const S* t = st[at[i]].get();
+                        uint32_t a;
+                        return t->type == S::INSTRUCTION && !t->isSimulatedOp() && upper(t->instr.mnemonic) == m &&
+                               t->instr.mode == AddressingMode::BASE_PAGE && opAddr(t, a) && (int)a == b;
+                    };
+                    bool counter = false;
+                    for (size_t i = 1; i < n && !counter; ++i) {
+                        if (!in[i] || in[i - 1] || !isOn(i, "DEC")) continue;
+                        const S* bra = st[at[i - 1]].get();
+                        if (bra->type != S::INSTRUCTION || upper(bra->instr.mnemonic) != "BRA" || succ[i - 1].to.size() != 1) continue;
+                        size_t c = succ[i - 1].to[0];
+                        if (c <= i || c + 1 >= n || !in[c] || !isOn(c, "LDA")) continue;
+                        const S* bne = st[at[c + 1]].get();
+                        if (!(bne->type == S::INSTRUCTION && upper(bne->instr.mnemonic) == "BNE" &&
+                              std::find(succ[c + 1].to.begin(), succ[c + 1].to.end(), i) != succ[c + 1].to.end()))
+                            continue;
+                        // (and only the dec and the test reach b: else the
+                        // rewrite below leaves it, and it is kept here)
+                        counter = true;
+                        for (size_t q = 0; q < n && counter; ++q)
+                            if (in[q] && q != i && q != c && touchesByte(st[at[q]].get(), b) != 0) counter = false;
+                    }
+                    if (counter) { keep("a counted loop's counter"); continue; }
+                }
                 // every access of b in the loop: a plain lda / sta / inc / dec,
                 // or a store of the register b gets
                 std::vector<size_t> acc;
@@ -484,6 +535,22 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     else if (k == 1) acc.push_back(i);
                 }
                 if (!plain || acc.empty()) { keep(acc.empty() ? "not used in the loop" : "used other than by lda / sta / inc / dec"); continue; }
+                // only read in the loop (lda / ldx / ldy / ldz b): a loop-invariant
+                // byte; with -Os kept in a register only where that is no
+                // larger (each lda b one byte less, each load where the loop
+                // is entered two more, #1140)
+                bool writes = false;
+                int ldas = 0;
+                for (size_t i : acc) {
+                    std::string tm = upper(st[at[i]]->instr.mnemonic);
+                    if (tm == "LDA") ldas++;
+                    else if (tm != "LDX" && tm != "LDY" && tm != "LDZ") writes = true;
+                }
+                if (!writes && optSize) {
+                    int loads = 0;
+                    for (const auto& e : entries) if (byteLiveAt(e.to, b)) loads++;
+                    if (ldas <= 2 * loads) { keep("only read in the loop, and -Os: no smaller in a register"); continue; }
+                }
                 char R = 0;
                 std::map<char, std::vector<size_t>> deadLdFor;
                 std::string whyNot;
@@ -649,9 +716,12 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 // stores before each way out (or after the statement falling
                 // out); one at the place the loop leaves to when every way
                 // there comes from the loop (not run each time round)
+                // (none when the loop only reads b: b still holds the
+                // value, a loop-invariant byte kept in the register, #1140)
                 std::set<size_t> sunk;
                 for (const auto& e : exits) {
-                    if (e.to >= n || sunk.count(e.to)) continue;
+                    if (!writes) break;
+                    if (e.to >= n || sunk.count(e.to) || !byteLiveAt(e.to, b)) continue;
                     bool onlyLoop = true;
                     for (size_t q = 0; q < n && onlyLoop; ++q) if (succ[q].unknown) onlyLoop = false;   // (a jump through a pointer may go there)
                     for (size_t q = 0; q < n && onlyLoop; ++q)
@@ -660,7 +730,10 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 }
                 for (size_t t2 : sunk) inserts.push_back({at[t2], make("st" + r, true), true});
                 for (const auto& e : exits) {
-                    if (succ[e.from].leaves || (e.to < n && sunk.count(e.to))) continue;   // (an rts: the byte is dead in the caller)
+                    if (!writes) break;
+                    // (nor where b is dead: an rts after the loop, the
+                    // parameter block's bytes too, #1140)
+                    if (succ[e.from].leaves || (e.to < n && sunk.count(e.to)) || (e.to < n && !byteLiveAt(e.to, b))) continue;   // (an rts: the byte is dead in the caller)
                     if (e.fall) inserts.push_back({at[e.from] + 1, make("st" + r, true), false});
                     else inserts.push_back({at[e.from], make("st" + r, true), true});
                 }
@@ -757,6 +830,161 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             for (size_t c = b; c-- > a;)
                 st.insert(st.begin() + (long)k, std::move(inserts[c].s));
             a = b;
+        }
+        // --- A counted loop (#1140) ---
+        // cc45's while (n--) over a byte the loop reads nowhere else:
+        //     bra Lc / Lb: dec b / <body> / Lc: lda b / bne Lb
+        // becomes, with b in X (or Y) and the test once on the way in,
+        //     ldx b / beq Lx / Lb: <body> / dex / bne Lb / Lx:
+        // (1 byte less; a pass: dex instead of dec b / lda b). The body: no
+        // call, no simulated instruction, no use of the register or of b, its
+        // branches inside it or to the exit; after the loop the register, b
+        // and A are not read before they are written (A is 0 there, b 0, as
+        // the flags are: dex and ldx of 0 set them as lda b did); b one of
+        // the proc's own bytes, or its parameter block ($10-$2F, ZP convention)
+        if (cc45Proc) {
+            build();
+            // is A read on a path from position i0 before it is written?
+            auto aLiveAt = [&](size_t i0) {
+                static const std::set<std::string> setsA = {"LDA", "PLA", "TXA", "TYA", "TZA", "TBA", "LDQ"};
+                static const std::set<std::string> leavesA = {
+                    "LDX", "LDY", "LDZ", "STX", "STY", "STZ", "CLC", "SEC", "CLV", "INX", "INY", "INZ",
+                    "DEX", "DEY", "DEZ", "INW", "DEW", "CPX", "CPY", "CPZ", "BRA", "BRL", "JMP",
+                    "BEQ", "BNE", "BMI", "BPL", "BCC", "BCS", "BVC", "BVS", "LDX", "TXY", "TYX"};
+                std::vector<size_t> todo{i0};
+                std::set<size_t> seen;
+                while (!todo.empty()) {
+                    size_t i = todo.back();
+                    todo.pop_back();
+                    if (!seen.insert(i).second) continue;
+                    if (seen.size() > 200 || i >= n) return true;
+                    auto* t = st[at[i]].get();
+                    if (succ[i].unknown || t->type != S::INSTRUCTION || t->isSimulatedOp()) return true;
+                    std::string tm = upper(t->instr.mnemonic);
+                    AddressingMode md = t->instr.mode;
+                    if (setsA.count(tm)) continue;
+                    bool rmw = (tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR" ||
+                                tm == "ASR") && md != AddressingMode::ACCUMULATOR && md != AddressingMode::IMPLIED;
+                    if (!leavesA.count(tm) && !rmw) return true;   // (rts, jsr, sta, adc ...: read)
+                    for (size_t x : succ[i].to) todo.push_back(x);
+                }
+                return false;
+            };
+            struct Lbl { size_t at; std::unique_ptr<S> s; };
+            std::vector<Lbl> labels;
+            for (size_t i0 = 0; i0 + 1 < n; ++i0) {
+                auto* bra = st[at[i0]].get();
+                if (bra->deleted || bra->noOpt || bra->type != S::INSTRUCTION || upper(bra->instr.mnemonic) != "BRA" ||
+                    succ[i0].unknown || succ[i0].to.size() != 1)
+                    continue;
+                size_t i1 = i0 + 1, c = succ[i0].to[0];
+                if (c <= i1 || c + 1 >= n) continue;
+                auto* dec = st[at[i1]].get();
+                auto* lda = st[at[c]].get();
+                auto* bne = st[at[c + 1]].get();
+                auto plain = [&](const S* t, const char* m) {
+                    return !t->deleted && !t->noOpt && !t->selfModified && t->type == S::INSTRUCTION && !t->isSimulatedOp() &&
+                           upper(t->instr.mnemonic) == m;
+                };
+                if (!plain(dec, "DEC") || dec->instr.mode != AddressingMode::BASE_PAGE || !plain(lda, "LDA") ||
+                    lda->instr.mode != AddressingMode::BASE_PAGE || !plain(bne, "BNE") || succ[c + 1].unknown ||
+                    std::find(succ[c + 1].to.begin(), succ[c + 1].to.end(), i1) == succ[c + 1].to.end())
+                    continue;
+                uint32_t bd, bl;
+                if (!opAddr(dec, bd) || !opAddr(lda, bl) || bd != bl || bd >= 256) continue;
+                int b = (int)bd;
+                if (!ownByte(b)) continue;
+                // the body: i1 + 1 .. c - 1; reached only by falling in from
+                // the dec; Lb (i1) only from the bne, Lc (c) only from the bra
+                size_t x = c + 2;   // (the way out)
+                bool ok = true;
+                int bytes = 0;
+                // (X, Y or Z: not used in the body, nor read after the loop;
+                // Z on the 45GS02 only, loaded as lda b / taz: ldz has no
+                // base-page form, and an absolute one ignores B; the same
+                // size as the loop left as is)
+                char R = 0;
+                for (char cand : {'X', 'Y', 'Z'}) {
+                    if (cand == 'Z' && parser->cpu6502) continue;
+                    bool free = true;
+                    for (size_t i = i1 + 1; i < c && free; ++i)
+                        if (touchesReg(st[at[i]].get(), cand)) free = false;
+                    if (free && !regLiveAt(x, cand)) { R = cand; break; }
+                }
+                if (!R) continue;
+                for (size_t i = i1 + 1; i < c && ok; ++i) {
+                    auto* t = st[at[i]].get();
+                    std::string tm = t->type == S::INSTRUCTION ? upper(t->instr.mnemonic) : "";
+                    if (t->noOpt || t->selfModified || succ[i].unknown || succ[i].leaves || t->type != S::INSTRUCTION ||
+                        t->isSimulatedOp() || tm == "JSR" || tm == "BSR" || tm == "RTI" || touchesByte(t, b) != 0)
+                        ok = false;
+                    // (inside, to the exit, or to the test, a continue: the
+                    // dex there, X being b + 1 in the body, tests what lda b
+                    // did)
+                    for (size_t y : succ[i].to)
+                        if (!(y > i1 && (y <= c || y == x))) ok = false;
+                    bytes += t->size;
+                }
+                for (size_t i = 0; i < n && ok; ++i) {
+                    if (i >= i1 && i <= c + 1) continue;
+                    for (size_t y : succ[i].to)
+                        if (y >= i1 && y <= c + 1 && !(i == i0 && y == c)) ok = false;
+                }
+                if (!ok || bytes > 100) continue;
+                // (nor A read where the body starts: the lda b of the test
+                // left it holding b there, the loop's ld<R> b does not)
+                if (byteLiveAt(x, b) || aLiveAt(x) || aLiveAt(i1 + 1)) continue;
+                std::string r(1, (char)std::tolower(R));
+                report("loop-regs", dec, "a counted loop: " + dec->instr.operand + " in " + std::string(1, R) +
+                       ", tested on the way in, de" + r + " / bne at its end (#1140)");
+                // Lx, the way out: a label of its own (Lc stays on the dex,
+                // for the body's branches to the test)
+                std::string lx = "__cnt_loop_" + std::to_string(parser->tailDedupCounter++);
+                // bra Lc -> ld<R> b; a beq Lx after it
+                auto beq = std::make_unique<S>(*bra);
+                beq->instr.mnemonic = "beq";
+                beq->label.clear();
+                beq->instr.operand = lx;
+                beq->instr.operandTokenIndex = nameToken(lx);
+                bra->instr.mnemonic = R == 'Z' ? "lda" : "ld" + r;
+                bra->instr.mode = AddressingMode::BASE_PAGE;
+                bra->instr.operand = dec->instr.operand;
+                bra->instr.operandTokenIndex = dec->instr.operandTokenIndex;
+                bra->size = 2;
+                labels.push_back({at[i0] + 1, std::move(beq)});
+                if (R == 'Z') {   // (lda b / taz / beq: inserted before the beq)
+                    auto taz = std::make_unique<S>(*bra);
+                    taz->label.clear();
+                    taz->instr.mnemonic = "taz";
+                    taz->instr.mode = AddressingMode::IMPLIED;
+                    taz->instr.operand.clear();
+                    taz->instr.operandTokenIndex = -1;
+                    taz->size = 1;
+                    labels.push_back({at[i0] + 1, std::move(taz)});
+                }
+                // dec b: gone; lda b -> de<R>
+                if (dec->label.empty()) { dec->deleted = true; dec->size = 0; }
+                else { dec->type = S::NONE; dec->size = 0; }
+                lda->instr.mnemonic = "de" + r;
+                lda->instr.mode = AddressingMode::IMPLIED;
+                lda->instr.operand.clear();
+                lda->instr.operandTokenIndex = -1;
+                lda->size = 1;
+                // Lx: before the statement after the bne
+                auto ls = std::make_unique<S>();
+                ls->type = S::DIRECTIVE;
+                ls->label = lx;
+                ls->line = bne->line;
+                ls->segmentName = bne->segmentName;
+                ls->localLabelScope = bne->localLabelScope;
+                ls->scopePrefix = bne->scopePrefix;
+                ls->procCtx = bne->procCtx;
+                labels.push_back({at[c + 1] + 1, std::move(ls)});
+                changed = true;
+                i0 = c + 1;
+            }
+            std::stable_sort(labels.begin(), labels.end(), [](const Lbl& a, const Lbl& b) { return a.at > b.at; });
+            for (auto& l : labels) st.insert(st.begin() + (long)l.at, std::move(l.s));
         }
     }
     // the tags are done with (and say nothing to the other passes)
@@ -2833,6 +3061,188 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
 
+            // --- A constant stored from a register that holds it (#1130) ---
+            // lda #k / sta m with X, Y or Z holding k (the machine state's,
+            // through labels as it merges them): st<R> m, 2 bytes less, when
+            // nothing reads A after the store before it is written again
+            // (straight code: a branch, call or return counts as a read) nor
+            // the flags the lda set. m a single byte: base page or absolute
+            // (stz on the 45GS02 stores Z; not on the 6502)
+            if (parser->optFlags.redundantLoad && m == "LDA" && isImm && hasNumVal && !s->noOpt && !s->selfModified &&
+                s->label.empty()) {
+                auto& sts = parser->statements;
+                size_t j = i + 1;
+                while (j < sts.size() && (sts[j]->deleted || isLocDirective(sts[j].get()))) ++j;
+                auto* sa = j < sts.size() ? sts[j].get() : nullptr;
+                bool fits = sa && sa->type == AssemblerParser::Statement::INSTRUCTION && sa->label.empty() && !sa->noOpt &&
+                            !sa->selfModified && !sa->isSimulatedOp() && upper(sa->instr.mnemonic) == "STA" &&
+                            (sa->instr.mode == AddressingMode::BASE_PAGE || sa->instr.mode == AddressingMode::ABSOLUTE);
+                char R = 0;
+                if (fits) {
+                    static const struct { RegId id; char c; } regs[] = {{REG_X, 'X'}, {REG_Y, 'Y'}, {REG_Z, 'Z'}};
+                    for (const auto& rg : regs) {
+                        if (rg.c == 'Z' && parser->cpu6502) continue;
+                        if (ms.reg[rg.id].isConst() && (ms.reg[rg.id].constVal & 0xFF) == (uint32_t)(numVal & 0xFF)) { R = rg.c; break; }
+                    }
+                }
+                // (no register holds k, but the straight code after stores k
+                // again, lda #k / sta m: the first lda #k becomes ld<R> #k
+                // for a register not read after it before it is written (the
+                // same size, the same flags), and the stores of k from then
+                // on are st<R>, the rule above)
+                bool load = false;
+                if (fits && !R) {
+                    auto regDead = [&](char c, size_t from) {
+                        static const std::set<std::string> other = {"BRK", "RTI", "JSR", "BSR", "JMP", "BRA", "LBRA", "MAP", "PHP"};
+                        for (size_t k = from; k < sts.size() && k < from + 64; ++k) {
+                            auto* t = sts[k].get();
+                            if (t->deleted || isLocDirective(t) || t->type == AssemblerParser::Statement::NONE) continue;
+                            if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp()) return false;
+                            std::string tm = upper(t->instr.mnemonic);
+                            if (tm == "RTS") {
+                                int rr = rtsReads(k);
+                                return c == 'X' ? !(rr & 2) : !(rr & 4);
+                            }
+                            if (other.count(tm) || tm.find('Q') != std::string::npos || tm.rfind("LB", 0) == 0 ||
+                                (tm.size() == 3 && tm[0] == 'B' && tm != "BIT") || (tm.size() == 4 && (tm.compare(0, 3, "BBR") == 0 || tm.compare(0, 3, "BBS") == 0)))
+                                return false;
+                            AddressingMode md = t->instr.mode;
+                            bool byX = md == AddressingMode::BASE_PAGE_X || md == AddressingMode::ABSOLUTE_X ||
+                                       md == AddressingMode::BASE_PAGE_X_INDIRECT || md == AddressingMode::ABSOLUTE_X_INDIRECT ||
+                                       md == AddressingMode::LINEAR_ABSOLUTE_X;
+                            bool byY = md == AddressingMode::BASE_PAGE_Y || md == AddressingMode::ABSOLUTE_Y ||
+                                       md == AddressingMode::BASE_PAGE_INDIRECT_Y || md == AddressingMode::BASE_PAGE_INDIRECT_SP_Y ||
+                                       md == AddressingMode::STACK_RELATIVE_INDIRECT_Y || md == AddressingMode::LINEAR_ABSOLUTE_Y;
+                            bool byZ = md == AddressingMode::BASE_PAGE_INDIRECT_Z || md == AddressingMode::FLAT_INDIRECT_Z;
+                            if ((c == 'X' && byX) || (c == 'Y' && byY) || (c == 'Z' && byZ)) return false;
+                            std::string cs(1, c);
+                            if (tm == "ST" + cs || tm == "T" + cs + "A" || tm == "CP" + cs || tm == "IN" + cs || tm == "DE" + cs ||
+                                tm == "PH" + cs || tm == "T" + cs + "S" || (c == 'X' && tm == "TXY") || (c == 'Y' && tm == "TYX"))
+                                return false;
+                            if (tm == "LD" + cs || tm == "TA" + cs || tm == "PL" + cs || (c != 'Z' && tm == "TS" + cs)) return true;
+                        }
+                        return false;
+                    };
+                    // (another lda #k / sta m ahead in straight code)
+                    bool again = false;
+                    for (size_t k = j + 1; k + 1 < sts.size() && k < j + 48 && !again; ++k) {
+                        auto* t = sts[k].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->isSimulatedOp()) break;
+                        std::string tm = upper(t->instr.mnemonic);
+                        if (tm == "RTS" || tm == "JSR" || tm == "JMP" || tm == "BRA" || (tm.size() == 3 && tm[0] == 'B' && tm != "BIT")) break;
+                        if (tm == "LDA" && t->instr.mode == AddressingMode::IMMEDIATE && t->instr.operand == s->instr.operand) {
+                            size_t q = k + 1;
+                            while (q < sts.size() && (sts[q]->deleted || isLocDirective(sts[q].get()))) ++q;
+                            again = q < sts.size() && sts[q]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                    upper(sts[q]->instr.mnemonic) == "STA" &&
+                                    (sts[q]->instr.mode == AddressingMode::BASE_PAGE || sts[q]->instr.mode == AddressingMode::ABSOLUTE);
+                        }
+                    }
+                    if (again)
+                        for (char c : {'Z', 'Y', 'X'}) {
+                            if (c == 'Z' && parser->cpu6502) continue;
+                            if (regDead(c, j + 1)) { R = c; load = true; break; }
+                        }
+                }
+                if (R) {
+                    // A dead after the store
+                    static const std::set<std::string> writesA = {"LDA", "TXA", "TYA", "TZA", "TBA", "PLA"};
+                    static const std::set<std::string> passA = {
+                        "LDX", "LDY", "LDZ", "STX", "STY", "STZ", "INX", "INY", "INZ", "DEX", "DEY", "DEZ",
+                        "CLC", "SEC", "CLD", "CLV", "NOP", "CPX", "CPY", "CPZ", "INW", "DEW"};
+                    bool dead = false, joined = false;
+                    for (size_t k = j + 1; k < sts.size() && k < j + 64; ++k) {
+                        auto* t = sts[k].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        if (t->type == AssemblerParser::Statement::NONE) { joined = true; continue; }   // (a label alone: on this path, falling through)
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp()) break;
+                        if (!t->label.empty()) joined = true;
+                        std::string tm = upper(t->instr.mnemonic);
+                        if (writesA.count(tm)) {
+                            // (an indexed load reads only its index; the
+                            // reload after a ?: diamond is left as it is:
+                            // lda #j / sta m / bra L / lda #k / sta m / L: lda m
+                            // becomes lda #j / bra L / lda #k / L:, which st<R>
+                            // would stop, when m is dead after)
+                            dead = true;
+                            if (joined && tm == "LDA" && t->instr.operand == sa->instr.operand) {
+                                // (the other path: sta m / bra L just before lda #k)
+                                std::string lbl;
+                                for (size_t q = j + 1; q < k; ++q) {
+                                    auto* u = sts[q].get();
+                                    if (!u->deleted && !isLocDirective(u) && !u->label.empty()) { lbl = u->label; break; }
+                                }
+                                if (lbl.empty()) lbl = t->label;
+                                // (a local label is kept as proc:@name)
+                                auto sameLabel = [](const std::string& op, const std::string& l) {
+                                    return op == l || (!op.empty() && op[0] == '@' && l.size() > op.size() &&
+                                                       l.compare(l.size() - op.size() - 1, std::string::npos, ":" + op) == 0);
+                                };
+                                auto prev = [&](size_t x) -> long {
+                                    while (x-- > 0) {
+                                        auto* u = sts[x].get();
+                                        if (u->deleted || isLocDirective(u) || u->type == AssemblerParser::Statement::NONE) continue;
+                                        return (long)x;
+                                    }
+                                    return -1;
+                                };
+                                long pb = prev(i), ps = pb >= 0 ? prev((size_t)pb) : -1;
+                                bool diamond = !lbl.empty() && pb >= 0 && ps >= 0 &&
+                                               sts[pb]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                               upper(sts[pb]->instr.mnemonic) == "BRA" && sameLabel(sts[pb]->instr.operand, lbl) &&
+                                               sts[ps]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                               upper(sts[ps]->instr.mnemonic) == "STA" && sts[ps]->instr.operand == sa->instr.operand;
+                                // (m dead after the reload: stored again, or a
+                                // call reached first, in straight code; m read
+                                // again, a branch, a label or an rts: kept)
+                                if (diamond)
+                                    for (size_t q = k + 1; q < sts.size() && q < k + 24; ++q) {
+                                        auto* u = sts[q].get();
+                                        if (u->deleted || isLocDirective(u)) continue;
+                                        if (u->type != AssemblerParser::Statement::INSTRUCTION || !u->label.empty() || u->isSimulatedOp()) break;
+                                        std::string um = upper(u->instr.mnemonic);
+                                        if (um == "JMP" || um == "JSR") { dead = false; break; }
+                                        if (um == "RTS" || um == "BRA" || um == "BSR" || (um.size() == 3 && um[0] == 'B' && um != "BIT")) break;
+                                        if (u->instr.operand == sa->instr.operand) {
+                                            if (um == "STA" || um == "STX" || um == "STY" || um == "STZ") dead = false;
+                                            break;
+                                        }
+                                    }
+                            }
+                            break;
+                        }
+                        if (tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR" || tm == "ASR" ||
+                            tm == "TSB" || tm == "TRB") {
+                            if (t->instr.mode == AddressingMode::ACCUMULATOR || t->instr.mode == AddressingMode::IMPLIED ||
+                                tm == "TSB" || tm == "TRB")
+                                break;   // (reads A)
+                            continue;
+                        }
+                        if (!passA.count(tm)) break;
+                    }
+                    std::string why;
+                    if (dead && load) {
+                        // (ld<R> #k sets the flags lda #k did)
+                        report("const-store", s, "LDA #" + s->instr.operand + " / STA " + sa->instr.operand + " -> LD" +
+                                                 std::string(1, R) + " / ST" + std::string(1, R) + " (stored again after, #1130)");
+                        s->instr.mnemonic = std::string("LD") + R;
+                        sa->instr.mnemonic = std::string("ST") + R;
+                        changed = true;
+                        // (the machine state: below, as the load it is now)
+                        m = s->instr.mnemonic;
+                    } else if (dead && !nzLiveAfter(j, why)) {
+                        report("const-store", s, "LDA #" + s->instr.operand + " / STA " + sa->instr.operand + " -> ST" +
+                                                 std::string(1, R) + " (" + std::string(1, R) + " holds it, #1130)");
+                        s->deleted = true;
+                        s->size = 0;
+                        sa->instr.mnemonic = std::string("ST") + R;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+
             // --- Redundant load elimination (MachineState-based) ---
             // A load is redundant if the register already holds the same value:
             //   1. Same constant (LDA #5 when A is CONSTANT(5))
@@ -4049,6 +4459,151 @@ bool AssemblerOptimizer::optimizeInternal(
         }
     }
 
+    // --- inc m ... dec m (dec m ... inc m) in a cc45 proc: the pair
+    // cancels (#1140, ++n; ...; n--;). Straight code between them (no label,
+    // branch, call or return), nothing there that reads N / Z, writes m or may
+    // write it (a store through a pointer, or indexed from m's own symbol),
+    // and N / Z not read after the second. A load of m between (lda / ldx /
+    // ldy m) reads m + 1 (m - 1): the load, then inc a / inx / iny (dec ...),
+    // the same value and flags. m: a base-page byte of the proc's ($10-$7F,
+    // its parameters and register pool) ---
+    if (parser->optFlags.redundantLoad) {
+        using S = AssemblerParser::Statement;
+        auto& st = parser->statements;
+        auto low = [](std::string m) { std::transform(m.begin(), m.end(), m.begin(), ::tolower); return m; };
+        // (the symbol an operand starts from: "_tab" of "_tab+1")
+        auto baseSym = [](const std::string& o) {
+            size_t k = 0;
+            while (k < o.size() && (isalnum((unsigned char)o[k]) || o[k] == '_' || o[k] == '.' || o[k] == '@')) ++k;
+            return o.substr(0, k);
+        };
+        auto numeric = [](const std::string& o) { return !o.empty() && (o[0] == '$' || isdigit((unsigned char)o[0])); };
+        std::vector<bool> cc45At(st.size(), false);
+        for (size_t i = 0; i < st.size(); ++i) {
+            auto* s = st[i].get();
+            if (s->deleted || s->type != S::INSTRUCTION || s->instr.mnemonic != "proc") continue;
+            size_t e = i + 1;
+            bool cc = false;
+            for (; e < st.size(); ++e) {
+                auto* t = st[e].get();
+                if (t->type == S::INSTRUCTION && (t->instr.mnemonic == "endproc" || t->instr.mnemonic == "proc")) break;
+                if (t->type == S::DIRECTIVE && t->dir.name == "var" && t->dir.varName.find("cc45.fp") != std::string::npos) cc = true;
+            }
+            if (cc) for (size_t k = i; k < e; ++k) cc45At[k] = true;
+        }
+        static const std::set<std::string> flow = {"jsr", "bsr", "jmp", "rts", "rti", "rtn", "brk", "bra", "lbra"};
+        static const std::set<std::string> readNZ = {"php"};
+        static const std::set<std::string> rmw = {"inc", "dec", "asl", "lsr", "rol", "ror", "asr", "trb", "tsb", "inw", "dew", "asw", "row"};
+        struct Ins { size_t at; std::unique_ptr<S> s; };
+        std::vector<Ins> ins;
+        for (size_t i = 0; i < st.size(); ++i) {
+            auto* a = st[i].get();
+            if (a->deleted || a->noOpt || a->selfModified || !cc45At[i] || a->type != S::INSTRUCTION || a->isSimulatedOp()) continue;
+            std::string am = low(a->instr.mnemonic);
+            if (am != "inc" && am != "dec") continue;
+            AddressingMode md = a->instr.mode;
+            const std::string& op = a->instr.operand;
+            // (a base-page byte only: cc45's pool and parameter bytes, never
+            // volatile nor reached through a pointer; a global may be
+            // volatile, which the assembly does not say)
+            if (md != AddressingMode::BASE_PAGE || op.empty() || op[0] != '$') continue;
+            {
+                long v = strtol(op.c_str() + 1, nullptr, 16);
+                if (v < 0x10 || v >= 0x80) continue;
+            }
+            const bool bp = md == AddressingMode::BASE_PAGE;
+            if (!bp) {   // (not an I/O register: a read or write may do more)
+                bool io = true;
+                if (a->instr.operandTokenIndex >= 0) {
+                    try {
+                        uint32_t v = parser->evaluateExpressionAt(a->instr.operandTokenIndex, a->scopePrefix) & 0xFFFF;
+                        io = v >= 0xD000 && v <= 0xDFFF;
+                    } catch (...) {}
+                }
+                if (io) continue;
+            }
+            const std::string other = am == "inc" ? "dec" : "inc";
+            const std::string sym = baseSym(op);
+            std::vector<size_t> loads;
+            size_t j = i + 1;
+            bool ok = true, found = false;
+            for (; j < st.size() && ok && j < i + 64; ++j) {
+                auto* t = st[j].get();
+                if (t->deleted || isLocDirective(t)) continue;
+                if (!t->label.empty() || t->type != S::INSTRUCTION || t->noOpt || t->selfModified || t->isSimulatedOp() ||
+                    !cc45At[j]) { ok = false; break; }
+                std::string tm = low(t->instr.mnemonic);
+                AddressingMode tmd = t->instr.mode;
+                if (tm == other && tmd == md && t->instr.operand == op) { found = true; break; }
+                if (flow.count(tm) || readNZ.count(tm) || (tm.size() == 3 && tm[0] == 'b' && tm != "bit") ||
+                    tm.rfind("lb", 0) == 0 || (tm.size() == 4 && (tm.compare(0, 3, "bbr") == 0 || tm.compare(0, 3, "bbs") == 0))) {
+                    ok = false; break;
+                }
+                const std::string& to = t->instr.operand;
+                // m itself: only loaded (lda / ldx / ldy, its own mode)
+                if (to == op) {
+                    if (tmd == md && (tm == "lda" || tm == "ldx" || tm == "ldy") && !(tm == "lda" && parser->cpu6502)) {
+                        loads.push_back(j);
+                        continue;
+                    }
+                    ok = false; break;
+                }
+                bool writes = (tm.size() == 3 && tm[0] == 's' && tm[1] == 't') || tm == "stq" || rmw.count(tm) ||
+                              (tm.size() == 4 && (tm.compare(0, 3, "rmb") == 0 || tm.compare(0, 3, "smb") == 0));
+                if (tm == "inc" || tm == "dec" || tm == "asl" || tm == "lsr" || tm == "rol" || tm == "ror" || tm == "asr")
+                    if (tmd == AddressingMode::ACCUMULATOR || tmd == AddressingMode::IMPLIED) writes = false;
+                if (!writes) {
+                    // (a read of m another way: an indexed or indirect one from its
+                    // symbol, or the same byte by another name)
+                    if (!to.empty() && (bp ? (tmd != AddressingMode::BASE_PAGE && tmd != AddressingMode::ABSOLUTE &&
+                                              tmd != AddressingMode::IMMEDIATE && numeric(to))
+                                           : (!sym.empty() && baseSym(to) == sym && tmd != AddressingMode::IMMEDIATE))) {
+                        ok = false; break;
+                    }
+                    continue;
+                }
+                // a store elsewhere: a single other byte by a plain mode, or one
+                // indexed from another symbol (m a symbol's byte); a base-page
+                // m is a byte of the proc's own block no pointer reaches
+                bool safe = false;
+                if (tmd == AddressingMode::BASE_PAGE) safe = !(bp && numeric(to) == numeric(op) && numeric(to));
+                else if (tmd == AddressingMode::ABSOLUTE || tmd == AddressingMode::ABSOLUTE_X || tmd == AddressingMode::ABSOLUTE_Y)
+                    safe = bp ? !numeric(to) : (!sym.empty() && !baseSym(to).empty() && baseSym(to) != sym && !numeric(to));
+                else safe = bp;   // (through a pointer: not a base-page pool byte)
+                if (bp && tmd == AddressingMode::BASE_PAGE && numeric(to) && numeric(op)) {
+                    long x = strtol(to.c_str() + (to[0] == '$'), nullptr, to[0] == '$' ? 16 : 10);
+                    long y = strtol(op.c_str() + (op[0] == '$'), nullptr, op[0] == '$' ? 16 : 10);
+                    safe = x != y && !(tm == "stq" && y >= x && y < x + 4) && !(tm == "stw" && y == x + 1);
+                }
+                if (bp && !numeric(op)) safe = false;
+                if (!safe) { ok = false; break; }
+            }
+            if (!ok || !found) continue;
+            std::string why;
+            if (nzLiveAfter(j, why)) continue;
+            report("incdec-pair", a, a->instr.mnemonic + " " + op + " ... " + st[j]->instr.mnemonic + " " + op +
+                                     " eliminated (they cancel" + (loads.empty() ? "" : "; its loads between adjusted") + ", #1140)");
+            for (size_t k : loads) {
+                auto* t = st[k].get();
+                std::string tm = low(t->instr.mnemonic);
+                auto s2 = std::make_unique<S>(*t);
+                s2->label.clear();
+                s2->instr.operand.clear();
+                s2->instr.operandTokenIndex = -1;
+                s2->size = 1;
+                if (tm == "lda") { s2->instr.mnemonic = am; s2->instr.mode = AddressingMode::ACCUMULATOR; }
+                else { s2->instr.mnemonic = std::string(am == "inc" ? "in" : "de") + tm[2]; s2->instr.mode = AddressingMode::IMPLIED; }
+                ins.push_back({k + 1, std::move(s2)});
+            }
+            a->deleted = st[j]->deleted = true;
+            a->size = st[j]->size = 0;
+            changed = true;
+            i = j;
+        }
+        std::stable_sort(ins.begin(), ins.end(), [](const Ins& x, const Ins& y) { return x.at > y.at; });
+        for (auto& x : ins) st.insert(st.begin() + (long)x.at, std::move(x.s));
+    }
+
     // --- Loop registers (#827): a loop's byte values in a register cc45's
     // .loop / .loop_vars name, the register picked from those its code
     // leaves alone (promoteLoopRegisters, above); the tags removed either way ---
@@ -4059,7 +4614,15 @@ bool AssemblerOptimizer::optimizeInternal(
             catch (...) { return false; }
             return true;
         };
-        if (promoteLoopRegisters(parser, rtsReads, report, evalOp)) changed = true;
+        auto nameToken = [&](const std::string& name) {
+            AssemblerToken tk; tk.type = AssemblerTokenType::IDENTIFIER; tk.value = name; tk.line = 0;
+            AssemblerToken nl; nl.type = AssemblerTokenType::NEWLINE; nl.value = "\n"; nl.line = 0;
+            int at = (int)parser->tokens.size();
+            parser->tokens.push_back(tk);
+            parser->tokens.push_back(nl);
+            return at;
+        };
+        if (promoteLoopRegisters(parser, rtsReads, report, evalOp, nameToken)) changed = true;
     } else {
         for (auto& t : parser->statements)
             if (!t->deleted && t->type == AssemblerParser::Statement::DIRECTIVE &&

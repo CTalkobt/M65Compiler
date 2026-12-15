@@ -1298,6 +1298,8 @@ void Preprocessor::handlePragma(std::istream& ss, std::ostream& output, const st
             output << "__asm__(\".no_zp_save\");\n";
         } else if (cc45Arg == "no_stack16") {
             output << "__asm__(\".no_stack16\");\n";
+        } else if (cc45Arg == "far_span") {
+            output << "__asm__(\".far_span\");\n";
         } else if (cc45Arg.rfind("section", 0) == 0 && (cc45Arg.size() == 7 || cc45Arg[7] == '(')) {
             std::string rest = cc45Arg.substr(7), tail;
             while (std::getline(ss, tail)) rest += tail;

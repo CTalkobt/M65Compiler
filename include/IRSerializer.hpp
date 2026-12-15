@@ -18,7 +18,7 @@
 namespace irser {
 
 // The stream's format; another format is not read
-constexpr uint32_t FORMAT = 2;   // (2: the rotations kept, #1052)
+constexpr uint32_t FORMAT = 3;   // (2: the rotations kept, #1052; 3: Inst::inSeg, #1140)
 
 // What a record holds: the toolchain build that wrote it (ln45 uses a record
 // only from its own: toolchainBuildId()), ca45's arguments for the object
