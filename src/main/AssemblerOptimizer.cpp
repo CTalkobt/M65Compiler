@@ -3061,6 +3061,105 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
 
+            // --- The same, the store a few instructions on (#1130) ---
+            // lda #k / ldx #j / sta m / stx m+1 (a word constant) with Y, Z
+            // or X holding k here: st<R> m in the lda's place, the sta gone,
+            // 2 bytes less. Between them only ld/st of X, Y, Z, immediate or
+            // base page and not m (no I/O: the stores' order is kept for any
+            // address that could be one); m a base-page byte, A not read
+            // after the sta before it is written, and the flags: a load
+            // between sets them as before, else nothing may read them
+            if (parser->optFlags.redundantLoad && m == "LDA" && isImm && hasNumVal && !s->noOpt && !s->selfModified &&
+                s->label.empty()) {
+                auto& sts = parser->statements;
+                char R = 0;
+                static const struct { RegId id; char c; } regs[] = {{REG_X, 'X'}, {REG_Y, 'Y'}, {REG_Z, 'Z'}};
+                for (const auto& rg : regs) {
+                    if (rg.c == 'Z' && parser->cpu6502) continue;
+                    if (ms.reg[rg.id].isConst() && (ms.reg[rg.id].constVal & 0xFF) == (uint32_t)(numVal & 0xFF)) { R = rg.c; break; }
+                }
+                size_t k = i + 1, between = 0;
+                bool setsFlags = false;
+                std::vector<AssemblerParser::Statement*> mid;
+                AssemblerParser::Statement* sa = nullptr;
+                for (; R && k < sts.size() && k < i + 12; ++k) {
+                    auto* t = sts[k].get();
+                    if (t->deleted || isLocDirective(t)) continue;
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->isSimulatedOp() ||
+                        t->noOpt || t->selfModified)
+                        break;
+                    std::string tm = upper(t->instr.mnemonic);
+                    AddressingMode md = t->instr.mode;
+                    if (tm == "STA") {
+                        if (between > 0 && md == AddressingMode::BASE_PAGE) sa = t;
+                        break;
+                    }
+                    bool ld = tm == "LDX" || tm == "LDY" || tm == "LDZ";
+                    bool stt = tm == "STX" || tm == "STY" || tm == "STZ";
+                    if (!(ld || stt) || (md != AddressingMode::IMMEDIATE && md != AddressingMode::BASE_PAGE) ||
+                        (stt && md == AddressingMode::IMMEDIATE) || between >= 3)
+                        break;
+                    // (st<R> m moves before this one: R must not be written...
+                    // it may: the store reads R where the lda was)
+                    if (ld) setsFlags = true;
+                    mid.push_back(t);
+                    ++between;
+                }
+                int64_t addr = -1;
+                if (sa && sa->instr.operandTokenIndex >= 0) {
+                    try { addr = parser->evaluateExpressionAt(sa->instr.operandTokenIndex, sa->scopePrefix); }
+                    catch (...) {}
+                }
+                bool ok = sa && addr >= 0 && addr < 256;
+                for (auto* t : mid)
+                    if (ok && t->instr.mode == AddressingMode::BASE_PAGE) {
+                        int64_t b = -1;
+                        if (t->instr.operandTokenIndex >= 0) {
+                            try { b = parser->evaluateExpressionAt(t->instr.operandTokenIndex, t->scopePrefix); }
+                            catch (...) {}
+                        }
+                        if (b < 0 || b == addr) ok = false;
+                    }
+                if (ok) {
+                    // A dead after the sta (as below)
+                    static const std::set<std::string> writesA = {"LDA", "TXA", "TYA", "TZA", "TBA", "PLA"};
+                    static const std::set<std::string> passA = {
+                        "LDX", "LDY", "LDZ", "STX", "STY", "STZ", "INX", "INY", "INZ", "DEX", "DEY", "DEZ",
+                        "CLC", "SEC", "CLD", "CLV", "NOP", "CPX", "CPY", "CPZ", "INW", "DEW"};
+                    size_t ka = 0;
+                    for (size_t q = 0; q < sts.size(); ++q) if (sts[q].get() == sa) { ka = q; break; }
+                    bool dead = false;
+                    for (size_t q = ka + 1; q < sts.size() && q < ka + 64; ++q) {
+                        auto* t = sts[q].get();
+                        if (t->deleted || isLocDirective(t)) continue;
+                        if (t->type == AssemblerParser::Statement::NONE) continue;
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp()) break;
+                        std::string tm = upper(t->instr.mnemonic);
+                        if (writesA.count(tm)) { dead = true; break; }
+                        if ((tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR" ||
+                             tm == "ASR") && t->instr.mode != AddressingMode::ACCUMULATOR && t->instr.mode != AddressingMode::IMPLIED)
+                            continue;
+                        if (!passA.count(tm)) break;
+                    }
+                    std::string why;
+                    if (dead && (setsFlags || !nzLiveAfter(ka, why))) {
+                        report("const-store", s, "LDA #" + s->instr.operand + " / ... / STA " + sa->instr.operand + " -> ST" +
+                                                 std::string(1, R) + " first (" + std::string(1, R) + " holds it, #1130)");
+                        s->instr.mnemonic = std::string("ST") + R;
+                        s->instr.mode = AddressingMode::BASE_PAGE;
+                        s->instr.operand = sa->instr.operand;
+                        s->instr.operandTokenIndex = sa->instr.operandTokenIndex;
+                        s->scopePrefix = sa->scopePrefix;
+                        s->size = sa->size;
+                        sa->deleted = true;
+                        sa->size = 0;
+                        ms.invalidateZP((uint8_t)addr);
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+
             // --- A constant stored from a register that holds it (#1130) ---
             // lda #k / sta m with X, Y or Z holding k (the machine state's,
             // through labels as it merges them): st<R> m, 2 bytes less, when
@@ -5150,11 +5249,14 @@ bool AssemblerOptimizer::optimizeInternal(
                 inProc = false; continue;
             }
             if (!inProc || !movable(s)) continue;
-            Run r;   // the window of 4 instructions starting here
+            // the windows of 3 to 8 instructions (6+ bytes) starting here: a
+            // short one repeated often saves as much as a long one (#1130's
+            // sty $30 tails, 6 bytes, 6 times)
+            Run r;
             std::string sig = s->segmentName + "|" + s->scopePrefix + "|";
             int bytes = 0;
             size_t j = i;
-            for (; j < st.size() && r.idx.size() < 4; ++j) {
+            for (; j < st.size() && r.idx.size() < 8; ++j) {
                 auto* t = st[j].get();
                 if (t->deleted) continue;
                 // (line info does not end a run: code is the same with or without it)
@@ -5165,13 +5267,13 @@ bool AssemblerOptimizer::optimizeInternal(
                 sig += lower(t->instr.mnemonic) + " " + t->instr.operand + " " +
                        std::to_string((int)t->instr.mode) + ";";
                 bytes += t->size;
+                if (r.idx.size() < 3 || bytes < 6) continue;
+                sigCount[sig]++;
+                long loop = -1;
+                for (size_t k : r.idx) if (loopBack[k] >= 0) { loop = loopBack[k]; break; }
+                if (loop >= 0) { loopRuns[sig].insert(loop); continue; }
+                procs.back().bySig[sig].push_back(r);
             }
-            if (r.idx.size() < 4 || bytes < 8) continue;
-            sigCount[sig]++;
-            long loop = -1;
-            for (size_t k : r.idx) if (loopBack[k] >= 0) { loop = loopBack[k]; break; }
-            if (loop >= 0) { loopRuns[sig].insert(loop); continue; }
-            procs.back().bySig[sig].push_back(r);
         }
         if (verbose) {
             std::set<long> loops;
@@ -5189,8 +5291,15 @@ bool AssemblerOptimizer::optimizeInternal(
         // its non-overlapping occurrences, left to right
         for (auto& pr : procs) {
             std::vector<std::pair<std::string, std::vector<Run>>> order(pr.bySig.begin(), pr.bySig.end());
+            // (by the bytes all its occurrences would save: the windows of
+            // one place nest, the longest repeated one wins over its prefixes)
+            auto gain = [&](const std::vector<Run>& runs) {
+                int seq = 0;
+                for (size_t k : runs[0].idx) seq += st[k]->size;
+                return seq * (int)runs.size() - (3 * (int)runs.size() + seq + 1);
+            };
             std::stable_sort(order.begin(), order.end(),
-                             [](const auto& a, const auto& b) { return a.second.size() > b.second.size(); });
+                             [&](const auto& a, const auto& b) { return gain(a.second) > gain(b.second); });
             std::set<size_t> used;
             std::map<std::string, std::vector<Run>> chosen;
             for (auto& [sig, runs] : order) {

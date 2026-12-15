@@ -7237,6 +7237,47 @@ bool IRCodeGen::byteOnlyUses(const ir::Inst& inst) const {
     return any;
 }
 
+std::string IRCodeGen::globalAddrOf(uint32_t vreg) const {
+    if (!currentFn_) return "";
+    std::string name;
+    int defs = 0;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts)
+            if (u.op != ir::Op::NOP && u.dest.isVreg() && u.dest.vregId == vreg && u.op != ir::Op::STORE &&
+                u.op != ir::Op::BR_COND) {
+                defs++;
+                if (u.op == ir::Op::ADDR_GLOBAL && u.src1.kind == ir::OperandKind::GLOBAL) name = u.src1.name;
+            }
+    return defs == 1 ? name : "";
+}
+
+bool IRCodeGen::onlyPushedArg(uint32_t vreg) const {
+    if (!currentFn_ || globalAddrOf(vreg).empty()) return false;
+    bool used = false;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts) {
+            if (u.op == ir::Op::NOP) continue;
+            for (const ir::Operand* o : {&u.src1, &u.src2})
+                if (o->isVreg() && o->vregId == vreg) return false;
+            if (u.op == ir::Op::STORE && u.dest.isVreg() && u.dest.vregId == vreg) return false;
+            bool inArgs = false;
+            for (const auto& a : u.args) if (a.isVreg() && a.vregId == vreg) inArgs = true;
+            if (!inArgs) continue;
+            if ((u.op != ir::Op::CALL && u.op != ir::Op::CALL_VOID) || u.callConv == ir::CallConv::ZP) return false;
+            // (a static-allocation callee's arguments are stored, not pushed)
+            if (u.src1.kind != ir::OperandKind::GLOBAL || sacFunctions_.count(u.src1.name)) return false;
+            for (size_t k = 0; k < u.args.size(); ++k) {
+                const auto& a = u.args[k];
+                if (u.isRegparm && k == 0) { if (a.isVreg() && a.vregId == vreg) return false; continue; }
+                bool simple = a.isImm() || a.kind == ir::OperandKind::GLOBAL ||
+                              (a.isVreg() && (vregConstVal_.count(a.vregId) || !globalAddrOf(a.vregId).empty()));
+                if (!simple || a.type == ir::Type::I32 || a.type == ir::Type::F32) return false;
+            }
+            used = true;
+        }
+    return used;
+}
+
 bool IRCodeGen::nextBranchesOn(const ir::Inst& inst) const {
     if (!inst.dest.isVreg() || !currentFn_) return false;
     const auto& blk = currentFn_->blocks[currentBlockIdx_];
@@ -9303,7 +9344,6 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     loadOperand(inst.src1);
                     emit(std::string(isSigned ? "cmp.s32" : "cmp.32") + " .AXYZ, " + src2);
                 } else {
-                    loadOperand(inst.src1);
                     // Signed < / >= by subtraction: C = not less (N xor V of
                     // the high-byte subtraction, into C): 10 bytes, not
                     // cmp.s16's 13-19 (which also keeps Z for = / <= / >)
@@ -9313,6 +9353,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         c++;
                         op = op == ir::Op::CMP_LE ? ir::Op::CMP_LT : ir::Op::CMP_GE;
                     }
+                    // (unsigned <= / > a constant: < / >= the next one)
+                    if (src2IsConst && (op == ir::Op::CMP_LEU || op == ir::Op::CMP_GTU) &&
+                        (src2ConstVal & 0xFFFF) != 0xFFFF) {
+                        c = (long long)((src2ConstVal & 0xFFFF) + 1);
+                        op = op == ir::Op::CMP_LEU ? ir::Op::CMP_LTU : ir::Op::CMP_GEU;
+                    }
                     std::string lo, hi;
                     if (src2IsConst) {
                         lo = "#" + std::to_string((int)(c & 0xFF));
@@ -9321,13 +9367,37 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         lo = src2;
                         hi = src2 + "+1";
                     }
-                    if (isSigned && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE) && !lo.empty()) {
+                    // (the operand's bytes where it is kept, not just computed:
+                    // lda lo / cmp / lda hi / sbc, X not used)
+                    std::string b0, b1;
+                    if (inst.src1.isVreg() && !justStored(inst.src1.vregId)) {
+                        b0 = directByte(inst.src1, 0);
+                        b1 = directByte(inst.src1, 1);
+                        if (b0.empty() || b1.empty() || b0[0] == '#' || b1[0] == '#') b0.clear();
+                    }
+                    bool unsignedSub = (op == ir::Op::CMP_LTU || op == ir::Op::CMP_GEU) && !lo.empty();
+                    bool signedSub = isSigned && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE) && !lo.empty();
+                    if (!((unsignedSub || signedSub) && !b0.empty())) loadOperand(inst.src1);
+                    if (signedSub) {
+                        if (!b0.empty()) emit("lda " + b0);
                         emit("cmp " + lo, irDesc("signed compare: C = not less"));
-                        emit("txa");
+                        if (!b0.empty()) emit("lda " + b1);
+                        else emit("txa");
                         emit("sbc " + hi);
                         emit("bvs *+4");
                         emit("eor #$80");
                         emit("asl a");
+                        ms_.invalidateAll();
+                        cmpOp = op;
+                    } else if (unsignedSub) {
+                        // Unsigned < / >= by subtraction: C = not less, 5
+                        // bytes, not cmp.16's cpx / bne / cmp 6 (or lda lo /
+                        // cmp / lda hi / sbc from where it is kept)
+                        if (!b0.empty()) emit("lda " + b0);
+                        emit("cmp " + lo, irDesc("unsigned compare: C = not less"));
+                        if (!b0.empty()) emit("lda " + b1);
+                        else emit("txa");
+                        emit("sbc " + hi);
                         ms_.invalidateAll();
                         cmpOp = op;
                     } else {
@@ -10748,6 +10818,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::ADDR_GLOBAL: {
+            // (only pushed as a call's argument: phw #sym there)
+            if (inst.dest.isVreg() && onlyPushedArg(inst.dest.vregId)) break;
             emit("ldax #" + inst.src1.name);
             if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
             break;
@@ -11321,7 +11393,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     zpOff += slot;
                 }
                 // __regparm: the first argument goes in A (char) or A:X last
-                if (inst.isRegparm && !inst.args.empty()) loadOperand(inst.args[0]);
+                // (a char only in A, as the stack convention's: the callee
+                // reads no X)
+                if (inst.isRegparm && !inst.args.empty()) {
+                    if (ir::typeSize(inst.args[0].type) == 1) loadOperandA(inst.args[0]);
+                    else loadOperand(inst.args[0]);
+                }
             } else {
                 // STACK convention: Push arguments right-to-left (C convention).
                 //
@@ -11361,6 +11438,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     if (arg.isImm()) return true;
                     if (arg.kind == ir::OperandKind::GLOBAL) return true;
                     if (arg.isVreg() && vregConstVal_.count(arg.vregId)) return true;
+                    if (arg.isVreg() && onlyPushedArg(arg.vregId)) return true;
                     return false;
                 };
 
@@ -11491,6 +11569,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                             pushWordConst(constVal & 0xFFFF);
                         } else if (arg.kind == ir::OperandKind::GLOBAL && arg.type != ir::Type::I32) {
                             pushWordAddr(arg.name);
+                        } else if (arg.isVreg() && onlyPushedArg(arg.vregId)) {
+                            pushWordAddr(globalAddrOf(arg.vregId));
                         } else if (arg.type == ir::Type::F32 && arg.isVreg()) {
                             // Float: push 5 bytes (push byte 4 first, byte 0 last)
                             ms_.invalidateAll();
@@ -11542,6 +11622,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                             pushWordConst((int)(constVal & 0xFFFF));
                         } else if (arg.kind == ir::OperandKind::GLOBAL && arg.type != ir::Type::I32) {
                             pushWordAddr(arg.name);
+                        } else if (arg.isVreg() && onlyPushedArg(arg.vregId)) {
+                            pushWordAddr(globalAddrOf(arg.vregId));
                         } else if (arg.type == ir::Type::F32 && arg.isVreg()) {
                             ms_.invalidateAll();
                             for (int bi = 4; bi >= 0; bi--) {

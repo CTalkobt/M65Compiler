@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: the examples that did not shrink (size follow-ups to #1130 / #1140)
+
+- SeqExtract takes runs of 3 to 8 instructions (6+ bytes), not only 4, ranked by the bytes all their occurrences
+  save: `bitfield_demo`'s `ldy #0 / sta ($36),y / sty $30` (6 times) shared again (it was 9 bytes larger after
+  #1130). The library 13 KB smaller.
+- const-store (#1130) also when the store is a few instructions on: `lda #k / ldx #j / sta m / stx m+1` (a word
+  constant) with a register holding k is `st<R> m / ldx #j / stx m+1` (only X, Y, Z loads and stores between,
+  immediate or base page and not m; m a base-page byte).
+- 16-bit unsigned `<` / `>=` by subtraction, C = not less: `cmp #lo / txa / sbc #hi` (5 bytes, not `cmp.16`'s
+  `cpx / bne / cmp` 6), or `lda lo / cmp #lo / lda hi / sbc #hi` from where the operand is kept (X not used);
+  `<=` / `>` a constant as `<` / `>=` the next one. Signed `<` / `>=` from where the operand is kept the same way.
+- A `__regparm` `char` argument is loaded into A alone in the ZP convention too (no `ldx #0`).
+- A string's (a global's) address passed to a stack-convention call, `printf("...", ...)`, is pushed by
+  `phw #sym`, not loaded, stored in a temporary and pushed as `phx` / `pha`.
+- The examples against main before #1142: 814596 → 807464 bytes (48 of 52 programs smaller; `overlays`'s
+  `.ov1` 867 → 839, `hello_world` all runtime assembly, `far_scroller` +1).
+
 ### ca45: constants stored from a register that holds them (#1130)
 
 - `lda #k / sta m` with X, Y or Z holding k (the machine state's, through labels) is `stx` / `sty` / `stz m`, 2
