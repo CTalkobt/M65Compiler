@@ -1522,6 +1522,13 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
         symbolSource_["__bss_end"] = "<linker>";
         symbolWeak_["__bss_end"] = false;
     }
+    // (its length: crt0's DMA fill job's count; never 0 with crt0, whose
+    // base page, __zp_page, is in BSS)
+    if (!globalSymbols_.count("__bss_size")) {
+        globalSymbols_["__bss_size"] = (globalSymbols_["__bss_end"] - globalSymbols_["__bss_start"]) & 0xFFFF;
+        symbolSource_["__bss_size"] = "<linker>";
+        symbolWeak_["__bss_size"] = false;
+    }
     // The stack's share below __stack_top (malloc's heap ends there):
     // --stack-size (default 4096), unless an object defines it (cc45
     // -fstack-size=N in the module defining main)

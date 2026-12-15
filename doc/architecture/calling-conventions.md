@@ -599,12 +599,11 @@ crt0 (`lib/crt0.s45`) runs these steps:
 7. Calls `_init_features` (weak `rts`; `crt0_mega65.o45`, named on the
    command line, has one that sets 40 MHz, #741), then `__ovl_init` (loads
    the code overlays; weak).
-8. Calls `___mainargs`, which returns a pointer to argc and argv, and then
-   `main`: the two words are written to `$10-$13` and also pushed, so both
-   conventions see them. crt0's weak default gives argc = 0 and argv =
-   NULL; when `main` is defined with parameters the library's `mainargs`
-   member replaces it and parses the BASIC line (see
-   [stdlib.md](stdlib.md)).
+8. Calls `___mainargs`, then `main`. crt0's weak `___mainargs` is an
+   `rts` (`main` takes no parameters); when `main` is defined with them the
+   library's `mainargs` member replaces it: it parses the BASIC line and
+   writes argc and argv to `$10-$13` and pushes them under its return
+   address, so both conventions see them (see [stdlib.md](stdlib.md)).
 9. After `main` returns, runs the `atexit` handlers (`___atexit_run`) and
    falls into `__exit` with `main`'s result in A:X.
 
