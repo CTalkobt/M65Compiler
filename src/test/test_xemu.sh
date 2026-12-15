@@ -803,6 +803,8 @@ for fpmode in "stack|-fno-zpcall" "zp|"; do
     xemu_case "FAIL: test_loop_inv_xemu.c -Os $fpname (compilation/linking failed)" "src/test-resources/test_loop_inv_xemu.c" "build/test/test_loop_inv_os_${fpname}_xemu.prg" "$fpflags -Os" -- "test_loop_inv_os_$fpname" "build/test/test_loop_inv_os_${fpname}_xemu.prg" "C0C0" 3 "01 01 AA"
     # constants stored from a register (#1130)
     xemu_case "FAIL: test_const_store_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_const_store_xemu.c" "build/test/test_const_store_${fpname}_xemu.prg" "$fpflags" -- "test_const_store_$fpname" "build/test/test_const_store_${fpname}_xemu.prg" "C0C0" 3 "01 01 AA"
+    # ld<r> #k with another register holding k: its stores from that one (#1138)
+    xemu_case "FAIL: test_const_store2_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_const_store2_xemu.c" "build/test/test_const_store2_${fpname}_xemu.prg" "$fpflags" -- "test_const_store2_$fpname" "build/test/test_const_store2_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
     # 16-bit compares by subtraction, word constants stored from a register,
     # a regparm char in A, string addresses pushed by phw (size follow-ups)
     xemu_case "FAIL: test_cmp_sub_xemu.c $fpname (compilation/linking failed)" "src/test-resources/test_cmp_sub_xemu.c" "build/test/test_cmp_sub_${fpname}_xemu.prg" "$fpflags" -- "test_cmp_sub_$fpname" "build/test/test_cmp_sub_${fpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
