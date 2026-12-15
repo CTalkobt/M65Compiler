@@ -24,8 +24,11 @@
 ; int _kernal_open(const char *name, unsigned char cbm_type, unsigned char flags);
 ;   The file on drive 8 under the DOS's name for it (__cbm_dos_name:
 ;   "0:NAME,S,R", "@0:NAME,S,W", "0:NAME,S,A"), on its own channel; the
-;   drive's status read (OPEN succeeds for a missing file): the logical
-;   file number, or -1 (an error, >= 20).
+;   directory ("$", "$0", "$:PATTERN", "$0:PATTERN") under its name as
+;   given on secondary address 0, read as LOAD"$" gives it (fopen of it
+;   in a write or append mode: EINVAL, #1092); the drive's status read
+;   (OPEN succeeds for a missing file): the logical file number, or -1
+;   (an error, >= 20).
 ; int _flush_write_buffer(FILE *stream);
 ;   A writing stream's buffer written to its file: 0, or EOF (_IOERR set).
 ;   A '+' stream's buffer holds what it read unless it is writing: 0.
@@ -96,6 +99,7 @@ so_slot:  .res 1
 ko_name:  .res 48           ; _kernal_open: the DOS's name
 ko_type:  .res 1
 ko_fd:    .res 1
+ko_sa:    .res 1            ; _kernal_open: the secondary address
 
 .segment "code"
 
@@ -292,6 +296,15 @@ proc ___stdio_open_stream
     lda #EINVAL
     bra @errno
 @mode:
+    jsr so_name10           ; the directory ("$", "$0:A*", ...): read only
+    jsr so_isdir
+    beq @notdir
+    lda so_flags
+    and #_IOWRITE | _IOAPPEND
+    beq @notdir
+    lda #EINVAL
+    bra @errno
+@notdir:
     jsr so_name10           ; the name kept: malloc(strlen + 1)
     jsr _strlen
     clc
@@ -582,6 +595,40 @@ proc so_freeat
     rts
 endproc
 
+; The name at ($10) the directory's: "$", "$0" (a drive), and either with
+; ":PATTERN" ("$:A*", "$0:A*"); "0:$" and "$X" are files' (#785). A != 0
+; and Z clear if it is; Y changed
+proc so_isdir
+    .func_flags zp_call
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+
+    ldy #0
+    lda ($10),y
+    cmp #'$'
+    bne @no
+    iny
+    lda ($10),y
+    beq @yes
+    cmp #':'
+    beq @yes
+    cmp #'0'
+    bcc @no
+    cmp #'9' + 1
+    bcs @no
+    iny
+    lda ($10),y
+    beq @yes
+    cmp #':'
+    beq @yes
+@no:
+    lda #0
+    rts
+@yes:
+    lda #1
+    rts
+endproc
+
 ; ─── _kernal_open ───────────────────────────────────────────────────────
 
 proc __kernal_open
@@ -594,6 +641,25 @@ proc __kernal_open
 
     lda $12
     sta ko_type
+    lda #$FF                ; (its own channel)
+    sta ko_sa
+    jsr so_isdir
+    beq @file
+    lda #0                  ; the directory: the name as given (at most
+    sta ko_sa               ; 40 characters), secondary address 0, read as
+    tay                     ; LOAD"$" gives it
+@dirname:
+    lda ($10),y
+    sta ko_name,y
+    beq @named
+    iny
+    cpy #40
+    bcc @dirname
+    lda #0
+    sta ko_name,y
+    bra @named
+@file:
+    lda ko_type
     sta $16                 ; __cbm_dos_name(ko_name, name, flags, type)
     lda #0
     sta $17
@@ -606,7 +672,8 @@ proc __kernal_open
     lda #>ko_name
     sta $11
     jsr ___cbm_dos_name
-    lda #DEVICE             ; cbm_open_ext(8, ko_name, type, $FF)
+@named:
+    lda #DEVICE             ; cbm_open_ext(8, ko_name, type, ko_sa)
     sta $10
     lda #0
     sta $11
@@ -618,7 +685,7 @@ proc __kernal_open
     sta $14
     lda #0
     sta $15
-    lda #$FF
+    lda ko_sa
     sta $16
     lda #0
     sta $17
