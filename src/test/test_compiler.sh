@@ -857,12 +857,13 @@ else
 fi
 
 # #657: a member of a local struct whose address was passed on is read at
-# its fixed address (lda _find__ar+..., no pointer built from &L first)
+# its fixed address (lda _find__ar+..., no pointer built from &L first; 152
+# bytes since lo < hi became a subtraction, lo reloaded in the loop body)
 printf 'struct line { unsigned start, y; unsigned char h, asc; };\nvoid get_line(unsigned l, struct line *L);\nunsigned find(unsigned n, unsigned dy) {\n    unsigned lo = 0, hi = n, mid;\n    struct line L;\n    while (lo < hi) {\n        mid = (lo + hi) / 2;\n        get_line(mid, &L);\n        if (L.y + L.h <= dy) lo = mid + 1; else hi = mid;\n    }\n    return lo;\n}\n' > $cs/lstr.c
 if ./bin/cc45 -O2 -c $cs/lstr.c -o $cs/lstr.o45 >/dev/null 2>&1 &&
    CC45_NO_LOCAL_DIRECT=1 ./bin/cc45 -O2 -c $cs/lstr.c -o $cs/lstr0.o45 >/dev/null 2>&1 &&
    [ $(./bin/objdump45 -d $cs/lstr.o45 | sed -n '/lstr.c:9/,/lstr.c:6/p' | grep -c '),y') = 0 ] &&
-   [ $((16#$(./bin/objdump45 -h $cs/lstr.o45 | awk '$2 == "TEXT" {print $3}'))) -le 150 ] &&
+   [ $((16#$(./bin/objdump45 -h $cs/lstr.o45 | awk '$2 == "TEXT" {print $3}'))) -le 154 ] &&
    [ $((16#$(./bin/objdump45 -h $cs/lstr0.o45 | awk '$2 == "TEXT" {print $3}'))) -ge 165 ]; then
     echo "SUCCESS: a local struct's member is read at its fixed address ($((16#$(./bin/objdump45 -h $cs/lstr.o45 | awk '$2 == "TEXT" {print $3}'))) bytes, $((16#$(./bin/objdump45 -h $cs/lstr0.o45 | awk '$2 == "TEXT" {print $3}'))) without)"
 else

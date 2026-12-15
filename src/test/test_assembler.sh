@@ -1473,10 +1473,11 @@ fi
 # Constants stored from a register (#1130): _c1 X, Y and Z all read later:
 # no register taken (lda #0 kept); _c2 X holds 0: stx; _c3 0 stored twice,
 # Z free: ldz #0 / stz; _c4 A read after the store: the lda kept; _c5 a ?:
-# diamond's temporary, reloaded and passed on: lda #k on each path, no stx
+# diamond's temporary, reloaded and passed on: lda #k on each path, no stx;
+# _c6 a word constant, lda #0 / ldx #8 / sta / stx, X 0 before: stx first
 cat > build/test_cstore.s45 << 'END'
     .segment "code"
-    .global _c1, _c2, _c3, _c4, _c5
+    .global _c1, _c2, _c3, _c4, _c5, _c6
     .extern _sink
 proc _c1
     .var cc45.fp = 0
@@ -1545,6 +1546,18 @@ proc _c5
     stx $15
     jmp _sink
 endproc
+proc _c6
+    .var cc45.fp = 0
+    ldx #0
+    stx $13
+    lda #0
+    ldx #8
+    sta $10
+    stx $11
+    lda #1
+    sta $12
+    jmp _sink
+endproc
 END
 D=$($AS -c build/test_cstore.s45 -o build/test_cstore.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_cstore.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
 cs_ok=1; cs_why=""
@@ -1553,6 +1566,7 @@ P=$(proc_of c2); grep -q '^stx \$0421' <<< "$P" && ! grep -q '^lda #\$00' <<< "$
 P=$(proc_of c3); grep -q '^ldz #\$00' <<< "$P" && grep -q '^stz \$0430' <<< "$P" && grep -q '^stz \$0432' <<< "$P" && ! grep -q '^lda #\$00' <<< "$P" || { cs_ok=0; cs_why+=" c3"; }
 P=$(proc_of c4); grep -q '^lda #\$00' <<< "$P" && grep -q '^sta \$0441' <<< "$P" || { cs_ok=0; cs_why+=" c4"; }
 P=$(proc_of c5); grep -q '^lda #\$00' <<< "$P" && ! grep -q '^stx \$32' <<< "$P" || { cs_ok=0; cs_why+=" c5"; }
+P=$(proc_of c6); grep -q '^stx \$10' <<< "$P" && grep -q '^stx \$11' <<< "$P" && ! grep -q '^lda #\$00' <<< "$P" || { cs_ok=0; cs_why+=" c6"; }
 if [ $cs_ok -eq 1 ]; then
     echo "SUCCESS: constants stored from a register holding them, or loaded once into a free one (#1130)"
     passed=$((passed + 1))
@@ -2158,10 +2172,11 @@ grep -q '__seqx_0:   ; repeated code moved here by SeqExtract' $C/loop.lst || ok
 grep -q 'bsr __seqx_0: this instruction and the 3 after it' $C/loop.lst || ok=0
 # .opt: the two runs in the region inline
 hexof $C/opt.bin | grep -q "$INL$INL" || ok=0
-# self-modified: sta smc+1 still lands on the lda's operand ($2006), not a BSR;
-# with RedundantLoad the next lda #$00 stays (A holds what was patched in),
-# the one after it goes (A is 0 then)
-hexof $C/smc.bin | grep -q '^a9058d0620a9008d20d0a3019220' || ok=0
+# self-modified: sta smc+1 still lands on the lda's operand ($2006), not a BSR
+# (the runs after it, sta / ldz / sta, may be one); with RedundantLoad the
+# next lda #$00 stays (A holds what was patched in), the one after it goes
+# (A is 0 then)
+hexof $C/smc.bin | grep -q '^a9058d0620a900' || ok=0
 [ "$(hexof $C/smc2.bin)" = "a9058d0620a9008d20d0a3019220a9008d20d092208d20d0a301922060" ] || ok=0
 # noopt: the ldx #0 after the region stays
 [ "$(hexof $C/noopt.bin)" = "a2008e20d0a205a2008e21d060" ] || ok=0

@@ -649,6 +649,11 @@ private:
     // the instruction after inst (NOPs, which emit nothing, skipped) is a
     // BR_COND on inst's result: the flags inst leaves can be branched on
     bool nextBranchesOn(const ir::Inst& inst) const;
+    // a vreg defined once by ADDR_GLOBAL: its global's name, else ""
+    std::string globalAddrOf(uint32_t vreg) const;
+    // a vreg only ever an argument of stack-convention calls whose arguments
+    // are all pushed inline (phw #sym): its ADDR_GLOBAL need not load it
+    bool onlyPushedArg(uint32_t vreg) const;
     bool byteOnlyUses(const ir::Inst& inst) const;
 
     // Current function, block, and instruction index for peephole lookahead
