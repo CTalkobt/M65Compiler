@@ -905,9 +905,12 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         }
     }
 
-    // __budget's limits (#773), on the bytes and relocations as they are now
+    // __budget's limits (#773), on the bytes and relocations as they are now;
+    // those whose paths leave the object go to ln45 (OPT_BUDGET, below)
+    std::vector<budget::Segment> budgetSegs;
+    budget::Deferred budgetLeft;
     {
-        std::vector<budget::Segment> bs;
+        std::vector<budget::Segment>& bs = budgetSegs;
         for (const auto& [name, b] : segBodies) {
             if (name == "bss") continue;
             budget::Segment g;
@@ -918,7 +921,7 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             g.relocs = r == segRelocs.end() ? nullptr : &r->second;
             bs.push_back(g);
         }
-        budget::check(parser, bs, syms.getImports());
+        budgetLeft = budget::check(parser, bs, syms.getImports());
     }
 
     // --- Step 4: Package into .o45 ---
@@ -1090,6 +1093,43 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                 }
             }
         }
+    }
+
+    // OPT_BUDGET: the budgets ln45 checks, their offsets in the merged text
+    if (!budgetLeft.markers.empty()) {
+        auto textOff = [&](int seg, uint32_t off, uint32_t& out) {
+            auto it = textSubSegOffset.find(budgetSegs[seg].name);
+            if (it == textSubSegOffset.end()) return false;
+            out = it->second + off;
+            return true;
+        };
+        std::vector<budget::Marker> ms;
+        std::vector<std::string> errs;
+        for (auto m : budgetLeft.markers) {
+            uint32_t at;
+            if (!textOff(m.seg, m.off, at)) {
+                errs.push_back(formatDiagnostic(m.file, (int)m.line, (int)std::max(1L, m.column), Severity::Error,
+                                                "__budget: its code is not in a text segment ('" + budgetSegs[m.seg].name +
+                                                    "'): calls out of it cannot be followed"));
+                continue;
+            }
+            for (auto& e : m.ends) textOff(m.seg, e, e);
+            m.off = at;
+            ms.push_back(m);
+        }
+        if (!errs.empty()) throw AsmDiagnostics(errs);
+        std::map<uint32_t, int> lines;
+        std::set<uint32_t> selfMod;
+        for (size_t seg = 0; seg < budgetLeft.lines.size(); seg++)
+            for (const auto& [off, line] : budgetLeft.lines[seg]) {
+                uint32_t at;
+                if (textOff((int)seg, off, at)) lines[at] = line;
+            }
+        for (const auto& [seg, off] : budgetLeft.selfModified) {
+            uint32_t at;
+            if (textOff(seg, off, at)) selfMod.insert(at);
+        }
+        for (auto& rec : budget::encode(ms, lines, selfMod)) writer.addOptionRaw(OPT_BUDGET, rec);
     }
 
     if (segBodies.count("data")) {

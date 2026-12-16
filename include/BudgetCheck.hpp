@@ -1,6 +1,6 @@
 #pragma once
-// __budget(cycles = n, bytes = n, exact) (#773): ca45's check of the limits
-// on the code emitted.
+// __budget(cycles = n, bytes = n, exact) (#773): the check of the limits on
+// the code emitted.
 //
 // cc45 marks a budgeted function with .budget 0, cycles, bytes, exact, line,
 // column, "file" after its .proc, and a budgeted block with .budget N, ...
@@ -10,10 +10,17 @@
 // .endbudget of its number, or to a return. Its cycles are the longest
 // path's (CpuCycles.hpp, 40 MHz; an unknown page crossing counted), its bytes
 // the instructions the paths reach (the code of what it calls not counted).
-// A call to code of the same object adds the callee's longest path.
-// Phase 1: a loop, a call or jump to another object or an absolute address,
-// an indirect jump and `exact` are errors that say so.
+// A call adds the callee's longest path.
+//
+// ca45 follows the calls into code of its own object. A budget whose paths
+// call or jump into another object (another file, the library) is left to
+// ln45: the object carries it (OPT_BUDGET, O45Types.hpp), and ln45 follows
+// its paths through the linked program (O45Linker::checkBudgets).
+// A loop, a jump or call through a pointer or to an address outside the
+// program, and `exact` are errors that say so.
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,15 +30,61 @@ struct O45Reloc;
 namespace budget {
 
 struct Segment {
-    std::string name;                        // the assembler's segment
-    uint32_t base = 0;                       // its address in the assembler's space
+    std::string name;                        // the assembler's segment (ln45: the code's place)
+    uint32_t base = 0;                       // its address
     const std::vector<uint8_t>* body = nullptr;
     const std::vector<O45Reloc>* relocs = nullptr;   // offsets within body
 };
 
-// Errors (one per line: "file:line:col: error: ...") are thrown as
-// AsmDiagnostics; with parser.reportBudget each budget's values are
-// added to the parser's warnings as notes
-void check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports);
+// A budget: where its code starts, and (a block) where it ends
+struct Marker {
+    int seg = 0;
+    uint32_t off = 0;
+    std::vector<uint32_t> ends;              // offsets in seg of its .endbudget (a block)
+    long cycles = 0, bytes = 0;
+    bool exact = false;
+    long line = 0, column = 1;
+    std::string file;
+};
+
+struct Input {
+    std::vector<Segment> segments;
+    std::vector<std::string> imports;        // (ca45: the names of external relocations)
+    std::vector<Marker> markers;
+    std::vector<std::map<uint32_t, int>> lines;   // per segment: an offset -> its C line (0: a function's entry, -1: none)
+    std::set<std::pair<int, uint32_t>> selfModified;   // instructions a store writes into (sta lbl+1)
+    std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start
+    bool linked = false;                     // ln45: the program linked, an operand where it goes (no relocations)
+};
+
+struct Result {
+    std::vector<std::string> errors;         // "file:line:col: error: ..."
+    std::vector<std::string> notes;          // (with notes: each budget met)
+    std::vector<size_t> deferred;            // (ca45) the markers whose paths leave the object: for ln45
+};
+
+Result run(const Input& in, bool notes);
+
+// ca45: the markers of the parser's statements checked. Errors are thrown as
+// AsmDiagnostics; with parser.reportBudget each budget's values are added to
+// the parser's warnings as notes. A budget whose paths leave the object is
+// returned, with the line map and the self-modified instructions, for the
+// object (O45Emitter: OPT_BUDGET)
+struct Deferred {
+    std::vector<Marker> markers;             // seg: an index into the segments given
+    std::vector<std::map<uint32_t, int>> lines;
+    std::set<std::pair<int, uint32_t>> selfModified;
+};
+Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports);
+
+// OPT_BUDGET records: an object's deferred budgets, their offsets in its text
+std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, const std::map<uint32_t, int>& lines,
+                                         const std::set<uint32_t>& selfModified);
+struct ObjectBudgets {
+    std::vector<Marker> markers;             // seg unused: the object's text
+    std::map<uint32_t, int> lines;
+    std::set<uint32_t> selfModified;
+};
+bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out);
 
 }  // namespace budget

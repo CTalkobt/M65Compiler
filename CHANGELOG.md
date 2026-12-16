@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget`: calls into other files and the library, checked by ln45 (#773, phase 3)
+
+- A budget whose code calls or jumps into another object (another file, the library) is checked by ln45 once
+  the program is linked: ca45 puts it in the object (`OPT_BUDGET`, `$1A`: its limits, the line map of its
+  code), and ln45 follows its paths through the program, into the functions called. The error names the
+  function of another object a problem is in and the line of the call (*"(in '_spin', called on line 6)"*).
+  `ln45 -Rbudget` reports each budget met; cc45's `-Rbudget` passes it.
+- With link-time code generation (the default from `-O1`) ln45 checks every budget, on the code it generates
+  for the program: cc45 passes ca45 `--budget-at-link`, so a budget is checked once, on the code that runs, and
+  `cc45 -c` reports budgets only with `-fno-lto` or at `-O0`.
+- Still errors: a loop (also in the function called; an `__interrupt` function's entry and exit loop over the
+  hardware multiplier's registers), a call through a pointer, `exact`.
+- Test `test_budget.sh`: hand-written objects calling each other (the arithmetic), C calling into another file
+  (at -O2, -ffunction-sections with --gc-inputs, -flto) and the library, each budget reported once.
+
 ### `__budget`: limits on a function's or a block's cycles and bytes (#773, phase 1)
 
 - cc45: `__budget(cycles = n, bytes = n)` in front of a function (or its prototype) or of a block in one. The

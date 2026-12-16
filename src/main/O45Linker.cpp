@@ -1,3 +1,4 @@
+#include "BudgetCheck.hpp"
 #include "O45Linker.hpp"
 #include "Pack45.hpp"
 #include "UnpackFormats.hpp"
@@ -2348,6 +2349,7 @@ std::vector<uint8_t> O45Linker::linkOnce(std::string& errorMsg, bool isPrg) {
 
     if (!applyRelocations(errorMsg)) return {};
     copySectionCode();
+    checkBudgets();
 
     // Code overlays: the program (to the end of BSS and its base page) stays
     // below the region; the images go to the overlay file
@@ -5534,3 +5536,116 @@ void O45Linker::writeMap(std::ostream& out) const {
     }
 }
 
+// =============================================================================
+// __budget (#773): the budgets whose paths leave their object (OPT_BUDGET),
+// followed through the linked code (BudgetCheck.hpp). The results are kept
+// (budgetErrors(), budgetNoteList()): ln45 reports them after the link
+// =============================================================================
+void O45Linker::checkBudgets() {
+    budgetErrors_.clear();
+    budgetNoteList_.clear();
+    std::vector<budget::ObjectBudgets> per(objects_.size());
+    bool any = false;
+    for (size_t i = 0; i < objects_.size(); i++) {
+        std::vector<std::vector<uint8_t>> recs;
+        for (const auto& o : objects_[i].obj.options)
+            if (o.type == OPT_BUDGET) recs.push_back(o.data);
+        if (recs.empty()) continue;
+        if (!budget::decode(recs, per[i])) {
+            budgetErrors_.push_back("ln45: error: " + objects_[i].filename + ": malformed __budget record (OPT_BUDGET)");
+            continue;
+        }
+        any = any || !per[i].markers.empty();
+    }
+    if (!any) return;
+
+    // the code's places: the resident text, each section's code, each code overlay's
+    budget::Input in;
+    in.linked = true;
+    in.segments.push_back({"text", textBase_, &mergedText_, nullptr});
+    for (size_t k = 0; k < sectCode_.size(); k++) {
+        auto it = sections_.find(sectCodeNames_[k]);
+        in.segments.push_back({"sect." + sectCodeNames_[k], it != sections_.end() ? it->second.addr : 0, &sectCode_[k], nullptr});
+    }
+    for (size_t k = 0; k < ovlText_.size(); k++)
+        in.segments.push_back({"ovl." + std::to_string(k + 1), isDataOvl((int)k + 1) ? 0xFFFFFFFFu : ovlBase_, &ovlText_[k], nullptr});
+    in.lines.resize(in.segments.size());
+
+    // an offset of an object's text: its place and the offset there (false:
+    // not linked, a section dropped)
+    auto place = [&](const InputObject& ob, uint32_t off, int& seg, uint32_t& at) {
+        if (!ob.textRemaps.empty()) {
+            bool kept = false;
+            for (const auto& r : ob.textRemaps)
+                if (off >= r.srcOffset && off < r.srcOffset + r.srcLen) kept = true;
+            if (!kept) return false;
+        } else if (off >= ob.obj.textBody.size()) {
+            return false;
+        }
+        int sect = ob.sectAt(off), ovl = ob.ovlAt(off);
+        if (isDataOvl(ovl)) return false;
+        seg = sect >= 0 ? 1 + sect : ovl > 0 ? 1 + (int)sectCode_.size() + ovl - 1 : 0;
+        uint32_t addr = textAddrOf(ob, off);
+        const auto& g = in.segments[seg];
+        if (addr < g.base || addr - g.base >= g.body->size()) return false;
+        at = addr - g.base;
+        return true;
+    };
+
+    for (size_t i = 0; i < objects_.size(); i++) {
+        const InputObject& ob = objects_[i];
+        // (the code of another object: no C line of the budget's)
+        auto mark = [&](uint32_t off) {
+            int seg;
+            uint32_t at;
+            if (place(ob, off, seg, at)) in.lines[seg].emplace(at, -1);
+        };
+        if (ob.textRemaps.empty()) mark(0);
+        for (const auto& r : ob.textRemaps) mark(r.srcOffset);
+    }
+    for (size_t i = 0; i < objects_.size(); i++)
+        for (const auto& exp : objects_[i].obj.exports) {
+            int seg;
+            uint32_t at;
+            if (exp.segmentId() == SEG_TEXT && exp.name.find('.') == std::string::npos &&
+                place(objects_[i], exp.offset, seg, at)) {
+                // (of the names at one place the shortest: _f, not _f__sac)
+                auto& n = in.names[{seg, at}];
+                if (n.empty() || exp.name.size() < n.size()) n = exp.name;
+            }
+        }
+    for (size_t i = 0; i < objects_.size(); i++) {
+        const InputObject& ob = objects_[i];
+        const auto& b = per[i];
+        if (b.markers.empty()) continue;
+        for (const auto& [off, line] : b.lines) {
+            int seg;
+            uint32_t at;
+            if (place(ob, off, seg, at)) in.lines[seg][at] = line;
+        }
+        for (uint32_t off : b.selfModified) {
+            int seg;
+            uint32_t at;
+            if (place(ob, off, seg, at)) in.selfModified.insert({seg, at});
+        }
+        for (auto m : b.markers) {
+            int seg;
+            uint32_t at;
+            if (!place(ob, m.off, seg, at)) continue;   // (its code not linked)
+            m.seg = seg;
+            m.off = at;
+            std::vector<uint32_t> ends;
+            for (uint32_t e : m.ends) {
+                int es;
+                uint32_t ea;
+                if (place(ob, e, es, ea) && es == seg) ends.push_back(ea);
+                else if (e > 0 && place(ob, e - 1, es, ea) && es == seg) ends.push_back(ea + 1);   // (the end of its chunk)
+            }
+            m.ends = ends;
+            in.markers.push_back(m);
+        }
+    }
+    budget::Result r = budget::run(in, budgetNotes_);
+    budgetErrors_.insert(budgetErrors_.end(), r.errors.begin(), r.errors.end());
+    budgetNoteList_ = r.notes;
+}

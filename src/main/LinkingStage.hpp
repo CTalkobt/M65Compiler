@@ -33,6 +33,8 @@ public:
     void setDebugFile(bool on) { debugFile_ = on; }
     // -fno-lto: ln45 --no-lto (#1052; the two-step build's behaviour)
     void setNoLto(bool on) { noLto_ = on; }
+    // -Rbudget: ln45 -Rbudget, a note for each __budget the link checks (#773)
+    void setBudgetNotes(bool on) { budgetNotes_ = on; }
     // -Wl,... / -Xlinker: options of ln45's own (--section NAME=ADDR, -m, ...)
     void setLinkerArgs(const std::vector<std::string>& a) { linkerArgs_ = a; }
 private:
@@ -40,6 +42,7 @@ private:
     bool gcInputs_ = false;
     bool debugFile_ = false;
     bool noLto_ = false;
+    bool budgetNotes_ = false;
     std::string objectFile_;
     std::string outputFile_;
     int verboseLevel_;

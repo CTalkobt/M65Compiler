@@ -343,6 +343,11 @@ public:
     void setSacOverlay(bool on) { sacOverlayOn_ = on; }
     // Drop pulled library members nothing live references (default on)
     void setGcObjects(bool on) { gcObjectsOn_ = on; }
+    // __budget (#773): the budgets the objects leave to the link (OPT_BUDGET),
+    // checked on the linked code; -Rbudget: a note for each one met
+    void setBudgetNotes(bool on) { budgetNotes_ = on; }
+    const std::vector<std::string>& budgetErrors() const { return budgetErrors_; }
+    const std::vector<std::string>& budgetNoteList() const { return budgetNoteList_; }
     // --gc-inputs: the input objects are trimmed too (roots: the startup
     // code, .keep sections, -u symbols)
     void setGcInputs(bool on) { gcInputs_ = on; }
@@ -594,6 +599,9 @@ private:
     ThunkMode thunkMode_ = THUNK_AUTO;
     uint8_t bssFill_ = 0;
     bool gcObjectsOn_ = true;
+    bool budgetNotes_ = false;
+    std::vector<std::string> budgetErrors_, budgetNoteList_;
+    void checkBudgets();
     bool gcInputs_ = false;
     std::vector<std::string> keepSymbols_;
     std::vector<std::string> discardedObjects_;  // library members dropped by gcSections
