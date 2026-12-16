@@ -4871,6 +4871,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     measureFn_ = fn.name;
     struct MeasureEnd { std::string& m; ~MeasureEnd() { m.clear(); } } measureEnd{measureFn_};
 
+    loopBounds_.clear();
+    curBlockLabel_.clear();
     // Set current function context (used by loadVreg/storeVreg for SAC addressing)
     currentFunctionName_ = fn.name;
 
@@ -5985,6 +5987,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         emit("proc " + fn.name);
         for (const auto& block : fn.blocks) {
             emitLabel("@" + block.label);
+            curBlockLabel_ = block.label;
             if (fn.addressTakenLabels.count(block.label)) {
                 emit(".global " + fn.labelAlias(block.label));
                 emitLabel(fn.labelAlias(block.label));
@@ -5996,6 +5999,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 currentInstIdx_++;
             }
         }
+        for (const auto& b : loopBounds_) emit(b);
+        loopBounds_.clear();
         emit("endproc");
         flushDebugVars();
         emitBlank();
@@ -6525,6 +6530,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             std::string l = "@__misv_" + std::to_string(labelCounter_++);
             emit("ldx #7");
             emitLabel(l);
+            loopBounds_.push_back(".loopbound 8, \"" + l + "\"");   // (its 8 times, for __budget's check, #773)
             emit("lda $D770,x"); emit("pha"); emit("dex"); emit("bpl " + l);
         }
     }
@@ -6967,6 +6973,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 std::string l = "@__mird_" + std::to_string(labelCounter_++);
                 emit("ldx #0");
                 emitLabel(l);
+                loopBounds_.push_back(".loopbound 8, \"" + l + "\"");
                 emit("pla"); emit("sta $D770,x"); emit("inx"); emit("cpx #8"); emit("bne " + l);
             }
             if (relocMode_) { emit("jsr __rc_isr_restore"); emit("jsr __jsr_isr_restore"); }
@@ -7039,6 +7046,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             auto bl = blockLoop_.find(bi);
             emit(".loop " + std::to_string(bl == blockLoop_.end() ? 0 : bl->second));
         }
+        curBlockLabel_ = fallOnly ? std::string() : block.label;
         if (fallOnly) {
             emitComment("@" + block.label + " (reached by falling through only)");
             carried = ElemCache();
@@ -7114,6 +7122,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         if (fn.originalIsLeaf && !irCallers_.count(fn.name)) funcFlags += ", leaf";
         emit(".func_flags " + funcFlags);
     }
+    for (const auto& b : loopBounds_) emit(b);
+    loopBounds_.clear();
     // Emit parameter sizes so assembler can track actual sizes instead of assuming 2 bytes
     {
         std::string paramSizes;
@@ -12023,6 +12033,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::MARK:   // a tag for ca45 (__budget's block, #773): no code
+            if (inst.asmText.compare(0, 10, ".loopbound") == 0) {
+                // (a loop's bound: its block's label, at the function's end)
+                if (!curBlockLabel_.empty()) loopBounds_.push_back(inst.asmText + ", \"@" + curBlockLabel_ + "\"");
+                break;
+            }
             emit(inst.asmText);
             break;
 

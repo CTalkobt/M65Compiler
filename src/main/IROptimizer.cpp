@@ -4655,7 +4655,8 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
     return false;
 }
 
-bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L) {
+bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
+                  size_t maxTrips = 255) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -4678,7 +4679,7 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     const Inst* cmp = nullptr;
     for (size_t k = 0; k + 1 < cb.insts.size(); k++) {
         const Inst& i = cb.insts[k];
-        if (i.op == Op::CONST) continue;
+        if (i.op == Op::CONST || i.op == Op::MARK) continue;   // (MARK: its .loopbound, #773)
         if ((i.op == Op::DEREF || i.op == Op::COPY || i.op == Op::ZEXT || i.op == Op::SEXT) &&
             i.src1.isVreg() && i.dest.isVreg()) {
             uint32_t s = i.src1.vregId;
@@ -4785,7 +4786,7 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
         if (!go) break;
         if (v < 0) return false;                 // a negative value of a (maybe) unsigned variable
         L.values.push_back(v);
-        if (L.values.size() > 255) return false;
+        if (L.values.size() > maxTrips) return false;
         v += step;
     }
     // An unsigned comparison of a final value below zero would have wrapped
@@ -4795,6 +4796,59 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
 }
 
 } // namespace
+
+// __budget's loops (#773): a counted for loop (matchForLoop: a constant
+// start, end and step, the variable written only by its increment, the
+// body entered only at its top) gets .loopbound N at the start of its
+// condition, N the times the condition runs (its iterations + 1), for the
+// check of the code's time (BudgetCheck.hpp). Always on: a budget in another
+// file can call the function. A copy of the condition (inlined, unrolled)
+// runs at most as often, so the tag stays true where passes copy it.
+void markLoopBounds(Module& mod) {
+    for (auto& fn : mod.functions) {
+        std::map<uint32_t, int> defCount;
+        for (const auto& b : fn.blocks)
+            for (const auto& i : b.insts) {
+                if (i.dest.isVreg()) defCount[i.dest.vregId]++;
+                if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) defCount[i.src2.vregId] += 2;
+            }
+        for (size_t c = 0; c < fn.blocks.size(); c++) {
+            Block& cb = fn.blocks[c];
+            if (!cb.insts.empty() && cb.insts.front().op == Op::MARK &&
+                cb.insts.front().asmText.compare(0, 10, ".loopbound") == 0) continue;   // (link time: tagged)
+            ForLoop L;
+            if (!matchForLoop(fn, c, defCount, L, 1u << 20)) continue;
+            std::set<std::string> bodyLabels;
+            for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
+            bool ok = true;
+            for (size_t b = L.body; b < L.inc && ok; b++) {
+                if (fn.addressTakenLabels.count(fn.blocks[b].label)) ok = false;
+                for (const auto& i : fn.blocks[b].insts) {
+                    if (i.op == Op::ASM_INLINE || i.op == Op::ADDR_LABEL || i.op == Op::BR_INDIRECT) ok = false;
+                    if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg() && i.src2.vregId == L.var) ok = false;
+                    if (i.op == Op::ADDR_LOCAL && i.src1.isVreg() && i.src1.vregId == L.var) ok = false;
+                    if (i.dest.isVreg() && i.dest.vregId == L.var) ok = false;
+                }
+            }
+            for (size_t b = 0; b < fn.blocks.size() && ok; b++) {
+                if (b >= L.body && b < L.inc) continue;
+                for (const auto& i : fn.blocks[b].insts) {
+                    auto into = [&](const std::string& t) { if (bodyLabels.count(t) && t != fn.blocks[L.body].label) ok = false; };
+                    if (i.op == Op::BR) into(i.src1.name);
+                    if (i.op == Op::BR_COND) { into(i.dest.name); into(i.src2.name); }
+                    if (i.op == Op::SWITCH) { into(i.src2.name); for (const auto& sc : i.switchCases) into(sc.second); }
+                }
+            }
+            if (!ok) continue;
+            Inst m;
+            m.op = Op::MARK;
+            m.asmText = ".loopbound " + std::to_string(L.values.size() + 1);
+            if (!cb.insts.empty()) m.loc = cb.insts.front().loc;
+            cb.insts.insert(cb.insts.begin(), m);
+            trace("loopbound", fn.name, cb.label + ": " + std::to_string(L.values.size()) + " iterations", m.loc);
+        }
+    }
+}
 
 void optimizeLoopUnroll(Module& mod) {
     for (auto& fn : mod.functions) {
@@ -6586,7 +6640,13 @@ void runPasses(Module& mod, const PassConfig& cfg) {
                                         return it != f.optOverrides.end() && it->second; }))
         inferPurity(mod);
     bool ranAny = false;
+    bool boundsMarked = false;
     for (const auto& p : passes) {
+        // (after unrolling, which takes the loops it unrolls away; on at every level)
+        if (!boundsMarked && p.run != optimizeLoopUnroll) {
+            markLoopBounds(mod);
+            boundsMarked = true;
+        }
         // (at link time the module holds only the functions that took
         // inlined code: a pass that changes a static function by its calls
         // would not see the others)

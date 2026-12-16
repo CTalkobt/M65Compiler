@@ -1096,7 +1096,9 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
     }
 
     // OPT_BUDGET: the budgets ln45 checks, their offsets in the merged text
-    if (!budgetLeft.markers.empty()) {
+    // (and the loops' bounds, the self-modified instructions: for budgets
+    // elsewhere that call this code)
+    if (!budgetLeft.markers.empty() || !budgetLeft.bounds.empty() || !budgetLeft.selfModified.empty()) {
         auto textOff = [&](int seg, uint32_t off, uint32_t& out) {
             auto it = textSubSegOffset.find(budgetSegs[seg].name);
             if (it == textSubSegOffset.end()) return false;
@@ -1129,7 +1131,12 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             uint32_t at;
             if (textOff(seg, off, at)) selfMod.insert(at);
         }
-        for (auto& rec : budget::encode(ms, lines, selfMod)) writer.addOptionRaw(OPT_BUDGET, rec);
+        std::map<uint32_t, uint32_t> bounds;
+        for (const auto& [where, n] : budgetLeft.bounds) {
+            uint32_t at;
+            if (textOff(where.first, where.second, at)) bounds[at] = n;
+        }
+        for (auto& rec : budget::encode(ms, lines, selfMod, bounds)) writer.addOptionRaw(OPT_BUDGET, rec);
     }
 
     if (segBodies.count("data")) {

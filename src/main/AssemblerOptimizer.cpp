@@ -1404,8 +1404,10 @@ bool AssemblerOptimizer::optimizeInternal(
                 // label and the RTS were dropped, the branch left aimed past
                 // the proc's end, #972)
                 if (u->instr.bitBranchTarget.find(local) != std::string::npos) return true;
-                for (const auto& a : u->dir.arguments)
-                    if (a.find(local) != std::string::npos) return true;
+                // (.loopbound's label: no reference that keeps or reaches it, #773)
+                if (u->dir.name != "loopbound")
+                    for (const auto& a : u->dir.arguments)
+                        if (a.find(local) != std::string::npos) return true;
             }
             return false;
         };
@@ -1505,7 +1507,8 @@ bool AssemblerOptimizer::optimizeInternal(
                 auto* t = st[j].get();
                 if (t->deleted) continue;
                 bool named = t->instr.operand.find(local) != std::string::npos;
-                for (const auto& a : t->dir.arguments) named |= a.find(local) != std::string::npos;
+                if (t->dir.name != "loopbound")   // (#773: no reference)
+                    for (const auto& a : t->dir.arguments) named |= a.find(local) != std::string::npos;
                 if (!named) continue;
                 refs++;
                 if (t->type == AssemblerParser::Statement::INSTRUCTION && t->instr.operand == local &&
@@ -2060,7 +2063,9 @@ bool AssemblerOptimizer::optimizeInternal(
         if (!st->instr.operand.empty()) operandTexts.push_back(st->instr.operand);
         // (a bbs / bbr target: kept apart from the operand, #350)
         if (!st->instr.bitBranchTarget.empty()) operandTexts.push_back(st->instr.bitBranchTarget);
-        for (const auto& a2 : st->dir.arguments) operandTexts.push_back(a2);
+        // (.loopbound names a loop's label for __budget's check, #773: no reference)
+        if (st->dir.name != "loopbound")
+            for (const auto& a2 : st->dir.arguments) operandTexts.push_back(a2);
     }
     // (a local label is named when its text is in an operand, ending a
     // word there: every such text, from each '@' of an operand to each word
@@ -2114,7 +2119,8 @@ bool AssemblerOptimizer::optimizeInternal(
         // (bbs / bbr keep their target apart from the operand, #350: a label
         // a bit branch reaches looked reached by one branch only)
         countRefs(st, st->instr.bitBranchTarget);
-        for (const auto& a2 : st->dir.arguments) countRefs(st, a2);
+        if (st->dir.name != "loopbound")
+            for (const auto& a2 : st->dir.arguments) countRefs(st, a2);
         if (st->type == AssemblerParser::Statement::INSTRUCTION && branchOps.count(upper(st->instr.mnemonic)) &&
             !st->instr.operand.empty() && st->instr.operand[0] == '@')
             branchesTo[keyOf(st, st->instr.operand)].push_back(k);
@@ -2238,7 +2244,7 @@ bool AssemblerOptimizer::optimizeInternal(
             if (n->type == AssemblerParser::Statement::DIRECTIVE) {
                 std::string d = n->dir.name;
                 std::transform(d.begin(), d.end(), d.begin(), ::tolower);
-                if (d == "loc" || d == "loop" || d == "loop_vars" || d == "budget" || d == "endbudget") continue;   // (#827, #773: no code)
+                if (d == "loc" || d == "loop" || d == "loop_vars" || d == "budget" || d == "endbudget" || d == "loopbound") continue;   // (#827, #773: no code)
                 why = "." + d;
                 return true;
             }
@@ -2761,7 +2767,7 @@ bool AssemblerOptimizer::optimizeInternal(
         else if (s->type == AssemblerParser::Statement::NONE && !s->label.empty()) prevInstr = s;
         else if (s->type == AssemblerParser::Statement::DIRECTIVE && !isLocDirective(s) &&
                  s->dir.name != "loop" && s->dir.name != "loop_vars" && s->dir.name != "budget" &&
-                 s->dir.name != "endbudget") prevInstr = nullptr;
+                 s->dir.name != "endbudget" && s->dir.name != "loopbound") prevInstr = nullptr;
 
         // Skip all optimizations for statements in no-optimize regions and
         // self-modified instructions: emitted as written, and what they do
@@ -3000,7 +3006,7 @@ bool AssemblerOptimizer::optimizeInternal(
                         // (a label alone, cc45's loop tags: no code, #1129)
                         if (next->type == AssemblerParser::Statement::NONE ||
                             (next->type == AssemblerParser::Statement::DIRECTIVE &&
-                             (next->dir.name == "loop" || next->dir.name == "loop_vars")))
+                             (next->dir.name == "loop" || next->dir.name == "loop_vars" || next->dir.name == "loopbound")))
                             continue;
                         // (the rts of a cc45 function whose caller reads no
                         // flags after it, #1129: no .var cc45.retnz, #351;
@@ -4093,7 +4099,7 @@ bool AssemblerOptimizer::optimizeInternal(
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
             "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ",
-            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
+            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget", "loopbound"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;
@@ -5267,7 +5273,8 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (isLocDirective(n) && n->label.empty()) continue;
                 // (a label alone, cc45's loop tags: no code, #1133)
                 if (n->type == AssemblerParser::Statement::NONE ||
-                    (n->type == AssemblerParser::Statement::DIRECTIVE && (n->dir.name == "loop" || n->dir.name == "loop_vars")))
+                    (n->type == AssemblerParser::Statement::DIRECTIVE && (n->dir.name == "loop" || n->dir.name == "loop_vars" ||
+                                                                        n->dir.name == "loopbound")))
                     continue;
                 if (n->type != AssemblerParser::Statement::INSTRUCTION) return true;
                 std::string m = n->instr.mnemonic;

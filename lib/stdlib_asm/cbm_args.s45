@@ -43,6 +43,7 @@ __jis_loop:
     dex
     bpl __jis_loop
     rts
+    .loopbound 20, __jis_loop   ; (its 20 times, for __budget's check of an interrupt handler, #773)
 __jsr_isr_restore:
     ldx #19
 __jir_loop:
@@ -51,5 +52,6 @@ __jir_loop:
     dex
     bpl __jir_loop
     rts
+    .loopbound 20, __jir_loop
 .segment "bss"
 __jsr_isr_area: .res 20
