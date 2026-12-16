@@ -1,3 +1,4 @@
+#include "BudgetCheck.hpp"
 #include "O45Emitter.hpp"
 #include "AssemblerOpcodeDatabase.hpp"
 #include "Diagnostic.hpp"
@@ -902,6 +903,22 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             auto* s = parser.resolveSymbol(w);
             if (s) weakUsedValue[w] = s->value;
         }
+    }
+
+    // __budget's limits (#773), on the bytes and relocations as they are now
+    {
+        std::vector<budget::Segment> bs;
+        for (const auto& [name, b] : segBodies) {
+            if (name == "bss") continue;
+            budget::Segment g;
+            g.name = name;
+            g.base = b.base;
+            g.body = &b.bytes;
+            auto r = segRelocs.find(name);
+            g.relocs = r == segRelocs.end() ? nullptr : &r->second;
+            bs.push_back(g);
+        }
+        budget::check(parser, bs, syms.getImports());
     }
 
     // --- Step 4: Package into .o45 ---

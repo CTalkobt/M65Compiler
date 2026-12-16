@@ -68,6 +68,7 @@ bool crossInlinable(const Module& m, const Function& callee, int maxSize, std::s
     if (callee.noOptimize) return fail(why, "optimize(off)");
     if (callee.retAddrSlot >= 0 || !callee.addressTakenLabels.empty()) return fail(why, "return address or label addresses");
     if (!callee.asmRefs.empty()) return fail(why, "symbols referenced from assembly");
+    if (callee.budgetCycles > 0 || callee.budgetBytes > 0) return fail(why, "its __budget");   // (#773)
 
     // what only callee's own file can name
     std::set<std::string> local;
@@ -82,7 +83,7 @@ bool crossInlinable(const Module& m, const Function& callee, int maxSize, std::s
         for (const auto& in : b.insts) {
             switch (in.op) {
                 case Op::NOP: continue;
-                case Op::ASM_INLINE: case Op::BR_INDIRECT: case Op::ADDR_LABEL: case Op::ADDR_UPLEVEL:
+                case Op::ASM_INLINE: case Op::BR_INDIRECT: case Op::ADDR_LABEL: case Op::ADDR_UPLEVEL: case Op::MARK:
                 case Op::GET_FP: case Op::VA_START: case Op::TRAMPOLINE: case Op::PHI:
                 case Op::CPU_REG_READ: case Op::CPU_REG_WRITE: case Op::CPU_FLAG_READ: case Op::CPU_FLAG_WRITE:
                     return fail(why, std::string("its ") + opName(in.op));

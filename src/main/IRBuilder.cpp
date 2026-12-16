@@ -2080,7 +2080,9 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         p = std::max(p, node.purity);
     }
     // (a __far function's code stays in far memory: not copied into its callers)
-    if (node.isNoInline || node.isFar || noOptimizeNames_.count(node.name)) noInlineNames_.insert(node.name);
+    // (a budgeted function, #773: its limits are its own code's, checked where it is)
+    if (node.isNoInline || node.isFar || noOptimizeNames_.count(node.name) || node.budget.set())
+        noInlineNames_.insert(node.name);
     if (alwaysInlineNames_.count(node.name) && noInlineNames_.count(node.name) && node.body) {
         warnings_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Warning,
             "function '" + node.name + "' has both always_inline and noinline; ignoring always_inline"));
@@ -2163,6 +2165,14 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     fn.isRecurse = recurseNextFunction_;
     recurseNextFunction_ = false;
     fn.isInterrupt = node.isInterrupt;
+    if (node.budget.set()) {   // (#773)
+        fn.budgetCycles = node.budget.cycles;
+        fn.budgetBytes = node.budget.bytes;
+        fn.budgetExact = node.budget.exact;
+        fn.budgetFile = node.budget.file;
+        fn.budgetLine = node.budget.line;
+        fn.budgetColumn = node.budget.column;
+    }
     fn.declLine = node.line;
     fn.declFile = node.sourceFile;
     fn.declColumn = node.column;
@@ -4557,8 +4567,29 @@ void IRBuilder::visit(CompoundStatement& node) {
         emit(st);
         vlaBlocks_.push_back({spSlot, loopStack_.size()});
     }
+    // __budget(...) { ... } (#773): its code between two tags for ca45,
+    // .budget N, cycles, bytes, exact, line, column, "file" and .endbudget N (N: this file's
+    // number for it; ca45 follows every path from the first to the second)
+    int budgetId = -1;
+    if (node.budget && currentFunc_) {
+        budgetId = ++budgetBlocks_;
+        ir::Inst m;
+        m.op = ir::Op::MARK;
+        m.asmText = ".budget " + std::to_string(budgetId) + ", " + std::to_string(node.budget->cycles) + ", " +
+                    std::to_string(node.budget->bytes) + ", " + (node.budget->exact ? "1" : "0") + ", " +
+                    std::to_string(node.budget->line) + ", " + std::to_string(node.budget->column) + ", \"" +
+                    node.budget->file + "\"";
+        m.loc = loc(node);
+        emit(m);
+    }
     for (auto& stmt : node.statements) {
         stmt->accept(*this);
+    }
+    if (budgetId >= 0) {
+        ir::Inst m;
+        m.op = ir::Op::MARK;
+        m.asmText = ".endbudget " + std::to_string(budgetId);
+        emit(m);
     }
     if (vla) {
         restoreVlaStack(spSlot);

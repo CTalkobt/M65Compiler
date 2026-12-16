@@ -14,6 +14,8 @@ Option applyOption(const std::string& arg, Settings& s, std::string& error) {
         s.functionSections = true;
     } else if (arg == "-Roptimizer") {
         s.verboseOptimizer = true;
+    } else if (arg == "-Rbudget") {
+        s.reportBudget = true;
     } else if (arg == "-Rmachstate") {
         s.traceMachState = true;
     } else if (arg == "--experimental") {
@@ -143,6 +145,7 @@ bool parse(Unit& unit, const std::string& sourceRaw, const std::string& inputFil
     parser.setTokenFiles(lexer.files());   // (the files of #include'd lines, for messages)
     parser.setBadNumbers(lexer.badNumbers());
     parser.verboseOptimizer = s.verboseOptimizer;
+    parser.reportBudget = s.reportBudget;
     parser.traceMachState = s.traceMachState;
     parser.enableExperimental = s.enableExperimental;
     parser.warnOverflow = s.warnOverflow;

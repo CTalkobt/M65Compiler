@@ -39,6 +39,7 @@ struct CompilationConfig {
     std::map<std::string, bool> optOverrides;
     bool futureWarnings = false; // --future: warn when an unimplemented optimization is requested
     bool traceIROpt = false;     // -Roptir: report IR optimizer actions to stderr
+    bool budgetReport = false;   // -Rbudget: ca45 reports each __budget's values (#773)
 
     // Calling conventions
     bool zpCallMode = true;     // ZP parameter convention (default); -fno-zpcall selects stack parameters

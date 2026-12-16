@@ -71,6 +71,7 @@ const char* opName(Op op) {
         case Op::CPU_FLAG_READ: return "cpu_flag_read";
         case Op::CPU_FLAG_WRITE: return "cpu_flag_write";
         case Op::ASM_INLINE:   return "asm";
+        case Op::MARK:         return "mark";
         case Op::VA_START:     return "va_start";
         case Op::TRAMPOLINE:   return "trampoline";
         case Op::PHI:          return "phi";

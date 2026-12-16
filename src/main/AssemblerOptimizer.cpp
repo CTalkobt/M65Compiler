@@ -2238,7 +2238,7 @@ bool AssemblerOptimizer::optimizeInternal(
             if (n->type == AssemblerParser::Statement::DIRECTIVE) {
                 std::string d = n->dir.name;
                 std::transform(d.begin(), d.end(), d.begin(), ::tolower);
-                if (d == "loc" || d == "loop" || d == "loop_vars") continue;   // (#827: no code)
+                if (d == "loc" || d == "loop" || d == "loop_vars" || d == "budget" || d == "endbudget") continue;   // (#827, #773: no code)
                 why = "." + d;
                 return true;
             }
@@ -2760,7 +2760,8 @@ bool AssemblerOptimizer::optimizeInternal(
         // Csmith seed 2122). cc45's .loop / .loop_vars tags emit nothing
         else if (s->type == AssemblerParser::Statement::NONE && !s->label.empty()) prevInstr = s;
         else if (s->type == AssemblerParser::Statement::DIRECTIVE && !isLocDirective(s) &&
-                 s->dir.name != "loop" && s->dir.name != "loop_vars") prevInstr = nullptr;
+                 s->dir.name != "loop" && s->dir.name != "loop_vars" && s->dir.name != "budget" &&
+                 s->dir.name != "endbudget") prevInstr = nullptr;
 
         // Skip all optimizations for statements in no-optimize regions and
         // self-modified instructions: emitted as written, and what they do
@@ -4092,7 +4093,7 @@ bool AssemblerOptimizer::optimizeInternal(
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
             "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ",
-            "loop", "loop_vars", "dbg_var", "sac", "local", "zar"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
+            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;

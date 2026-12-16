@@ -135,6 +135,12 @@ void put(Out& o, const ir::Function& f) {
     o.b(f.isInterrupt);
     o.b(f.isNaked);
     o.b(f.isRegparm);
+    o.s(f.budgetCycles);
+    o.s(f.budgetBytes);
+    o.b(f.budgetExact);
+    o.str(f.budgetFile);
+    o.s(f.budgetLine);
+    o.s(f.budgetColumn);
     o.b(f.isFar);
     o.s(f.bank);
     o.str(f.section);
@@ -349,6 +355,12 @@ void get(In& i, ir::Function& f) {
     f.isInterrupt = i.b();
     f.isNaked = i.b();
     f.isRegparm = i.b();
+    f.budgetCycles = i.s();
+    f.budgetBytes = i.s();
+    f.budgetExact = i.b();
+    f.budgetFile = i.str();
+    f.budgetLine = (int)i.s();
+    f.budgetColumn = (int)i.s();
     f.isFar = i.b();
     f.bank = i.i();
     f.section = i.str();
