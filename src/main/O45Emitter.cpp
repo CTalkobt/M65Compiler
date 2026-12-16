@@ -921,6 +921,19 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             g.relocs = r == segRelocs.end() ? nullptr : &r->second;
             bs.push_back(g);
         }
+        // (exact: the code padded, then laid out and emitted again, #773)
+        if (budget::pad(parser, bs, syms.getImports())) {
+            if (++parser.budgetPadRounds > 8)
+                throw std::runtime_error("__budget exact: the padding did not settle (the code still changing after 8 rounds)");
+            parser.skipOptimize = true;
+            parser.pass2(false);
+            if (parser.hasErrors()) {
+                std::string all;
+                for (const auto& e : parser.getErrors()) all += (all.empty() ? "" : "\n") + e;
+                throw std::runtime_error(all);
+            }
+            return emitO45(parser, asmVersion);
+        }
         budgetLeft = budget::check(parser, bs, syms.getImports());
     }
 
@@ -1098,7 +1111,8 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
     // OPT_BUDGET: the budgets ln45 checks, their offsets in the merged text
     // (and the loops' bounds, the self-modified instructions: for budgets
     // elsewhere that call this code)
-    if (!budgetLeft.markers.empty() || !budgetLeft.bounds.empty() || !budgetLeft.selfModified.empty()) {
+    if (!budgetLeft.markers.empty() || !budgetLeft.bounds.empty() || !budgetLeft.selfModified.empty() ||
+        !budgetLeft.fill.empty()) {
         auto textOff = [&](int seg, uint32_t off, uint32_t& out) {
             auto it = textSubSegOffset.find(budgetSegs[seg].name);
             if (it == textSubSegOffset.end()) return false;
@@ -1136,7 +1150,12 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             uint32_t at;
             if (textOff(where.first, where.second, at)) bounds[at] = n;
         }
-        for (auto& rec : budget::encode(ms, lines, selfMod, bounds)) writer.addOptionRaw(OPT_BUDGET, rec);
+        std::map<uint32_t, uint32_t> fill;
+        for (const auto& [where, n] : budgetLeft.fill) {
+            uint32_t at;
+            if (textOff(where.first, where.second, at)) fill[at] = n;
+        }
+        for (auto& rec : budget::encode(ms, lines, selfMod, bounds, fill)) writer.addOptionRaw(OPT_BUDGET, rec);
     }
 
     if (segBodies.count("data")) {

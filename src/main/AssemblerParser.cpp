@@ -635,6 +635,21 @@ AssemblerParser::FrameAccessInfo AssemblerParser::resolveFrameAccess(int tokenIn
     return info;
 }
 
+int AssemblerParser::addNameToken(const std::string& name) {
+    AssemblerToken tk;
+    tk.type = AssemblerTokenType::IDENTIFIER;
+    tk.value = name;
+    tk.line = 0;
+    AssemblerToken nl;
+    nl.type = AssemblerTokenType::NEWLINE;
+    nl.value = "\n";
+    nl.line = 0;
+    int at = (int)tokens.size();
+    tokens.push_back(tk);
+    tokens.push_back(nl);
+    return at;
+}
+
 bool AssemblerParser::optimize() { return AssemblerOptimizer::optimize(this, verboseOptimizer, traceMachState); }
 
 void AssemblerParser::emitExpressionCode(std::vector<uint8_t>& binary, const std::string& target, int tokenIndex, const std::string& scopePrefix) {
@@ -2905,6 +2920,7 @@ void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
 
 int AssemblerParser::calculateDirectiveSize(const Directive& dir, uint32_t currentAddr, const Statement* stmt) {
     if (dir.name == "byte") return (int)dir.arguments.size();
+    if (dir.name == "pad") return (int)dir.arguments.size();   // (__budget exact's, #773)
     if (dir.name == "bpbyte") return 1;
     if (dir.name == "word") return (int)dir.arguments.size() * 2;
     if (dir.name == "dword" || dir.name == "long") return (int)dir.arguments.size() * 4;
@@ -3112,7 +3128,7 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
         overallChanged = false;
         lineMap_.clear();  // rebuild each iteration; final iteration's map is kept
         std::vector<std::pair<std::string, int>> pendingLocs;   // .loc lines not yet at an instruction
-        bool optimizerMadeChanges = optimize();
+        bool optimizerMadeChanges = skipOptimize ? false : optimize();
         if (optimizerMadeChanges) overallChanged = true;
         std::deque<std::unique_ptr<Statement>> newStatements;
         for (auto& s : statements) {

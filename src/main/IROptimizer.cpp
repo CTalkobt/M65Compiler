@@ -4656,7 +4656,7 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
 }
 
 bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
-                  size_t maxTrips = 255) {
+                  size_t maxTrips = 255, bool truncInit = false) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -4749,6 +4749,21 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
         const Inst& i = pb.insts[k];
         if (i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == var) {
             haveInit = isConstOperand(fn, i.src1, init, defCount);
+            // (truncInit: a constant truncated, as for (unsigned char i = 0;
+            // ...) stores it; its low bits, which the range check below takes)
+            if (!haveInit && truncInit && i.src1.isVreg()) {
+                auto dc = defCount.find(i.src1.vregId);
+                for (const auto& tb : fn.blocks)
+                    for (const auto& t : tb.insts)
+                        if (dc != defCount.end() && dc->second == 1 && t.op == Op::TRUNC && t.dest.isVreg() &&
+                            t.dest.vregId == i.src1.vregId && isConstOperand(fn, t.src1, init, defCount)) {
+                            int tbits = t.resultType == Type::I8 ? 8 : t.resultType == Type::I16 ? 16 : 0;
+                            if (tbits) {
+                                init &= ((int64_t)1 << tbits) - 1;
+                                haveInit = true;
+                            }
+                        }
+            }
             break;
         }
         if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT || i.op == Op::ASM_INLINE) break;
@@ -4817,7 +4832,7 @@ void markLoopBounds(Module& mod) {
             if (!cb.insts.empty() && cb.insts.front().op == Op::MARK &&
                 cb.insts.front().asmText.compare(0, 10, ".loopbound") == 0) continue;   // (link time: tagged)
             ForLoop L;
-            if (!matchForLoop(fn, c, defCount, L, 1u << 20)) continue;
+            if (!matchForLoop(fn, c, defCount, L, 1u << 20, true)) continue;
             std::set<std::string> bodyLabels;
             for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
             bool ok = true;

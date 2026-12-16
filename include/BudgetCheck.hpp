@@ -21,8 +21,18 @@
 // runs each time the loop is entered). A loop takes at most (N - 1) times
 // its longest way round, plus its longest way out. Loops are found as the
 // machine code's natural loops (a jump back to an instruction that every
-// path to it passes). A loop with no bound, a jump or call through a pointer
-// or to an address outside the program, and `exact` are errors that say so.
+// path to it passes). A loop with no bound, and a jump or call through a
+// pointer or to an address outside the program, are errors that say so.
+//
+// exact: ca45 pads the code (pad(), below) after its optimizer, then lays it
+// out again. With cycles, every path is made as long as the longest: the
+// shorter way from each conditional branch gets NOPs (a taken way: the branch
+// turned round, over the NOPs and a bra to where it went), then the start the
+// rest. With bytes, the gap after the code's last instruction is filled (a
+// function that cannot run on into it), else NOPs at the start, or a bra
+// over the filler. The check then wants every path, and the bytes, exactly at
+// the limit. Not yet: a loop, or a call into another file, in an exact cycles
+// budget.
 #include <cstdint>
 #include <map>
 #include <set>
@@ -50,6 +60,7 @@ struct Marker {
     bool exact = false;
     long line = 0, column = 1;
     std::string file;
+    uint32_t ownEnd = 0xFFFFFFFF;            // (ca45, exact's padding) the end of its function's code in seg
 };
 
 struct Input {
@@ -59,6 +70,8 @@ struct Input {
     std::vector<std::map<uint32_t, int>> lines;   // per segment: an offset -> its C line (0: a function's entry, -1: none)
     std::set<std::pair<int, uint32_t>> selfModified;   // instructions a store writes into (sta lbl+1)
     std::map<std::pair<int, uint32_t>, uint32_t> bounds;   // a loop's first instruction -> .loopbound N
+    std::map<std::pair<int, uint32_t>, uint32_t> fill;     // filler bytes (exact's): where, how many
+    std::set<std::pair<int, uint32_t>> padLabels;          // (ca45) the labels pad() made: reached only by its branch
     std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start
     bool linked = false;                     // ln45: the program linked, an operand where it goes (no relocations)
 };
@@ -82,18 +95,40 @@ struct Deferred {
     std::vector<std::map<uint32_t, int>> lines;
     std::set<std::pair<int, uint32_t>> selfModified;
     std::map<std::pair<int, uint32_t>, uint32_t> bounds;
+    std::map<std::pair<int, uint32_t>, uint32_t> fill;
 };
 Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports);
 
 // OPT_BUDGET records: an object's deferred budgets, their offsets in its text
 std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, const std::map<uint32_t, int>& lines,
-                                         const std::set<uint32_t>& selfModified, const std::map<uint32_t, uint32_t>& bounds);
+                                         const std::set<uint32_t>& selfModified, const std::map<uint32_t, uint32_t>& bounds,
+                                         const std::map<uint32_t, uint32_t>& fill);
 struct ObjectBudgets {
     std::vector<Marker> markers;             // seg unused: the object's text
     std::map<uint32_t, int> lines;
     std::set<uint32_t> selfModified;
     std::map<uint32_t, uint32_t> bounds;
+    std::map<uint32_t, uint32_t> fill;
 };
 bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out);
+
+// exact (ca45): what pad() puts in, the code as it is now. Before: cycles of
+// NOPs before the instruction at off, on the way that runs on into it (after
+// a conditional branch). Taken: the branch at off turned round over cycles of
+// NOPs and a bra to where it went. Entry: bytes (fill: their filler, from that
+// index on) before the instruction at off, after its label: on every path to it.
+struct Pad {
+    enum Kind { Before, Taken, Entry, Fill } kind = Before;
+    int seg = 0;
+    uint32_t off = 0;
+    long cycles = 0;
+    std::vector<uint8_t> bytes;              // (Entry, Fill)
+    int fillFrom = -1;                       // (Entry) the bytes from here on: filler
+};
+std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors);
+
+// ca45, after pass 2: the exact budgets' code padded (a round: the parser's
+// statements changed, laid out again by the caller while it returns true)
+bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports);
 
 }  // namespace budget
