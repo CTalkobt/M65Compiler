@@ -137,6 +137,7 @@ Parser::Parser(const std::vector<Token>& tokens) : tokens(tokens), pos(0) {
             i++;
     }
     rewriteStdAttributes();   // [[...]] (#803)
+    rewriteBudget();          // __budget(...) (#773)
     // constexpr (C23, #804) is a const the parser checks: a CONST token that
     // keeps its text (declIsConstexpr). Only where a declaration's specifier
     // can be: an identifier named constexpr (int constexpr = 1;) stays one
@@ -323,6 +324,9 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
     auto unit = setPos(std::make_unique<TranslationUnit>(), tokens[0]);
     while (peek().type != TokenType::END_OF_FILE) {
         pendingAlwaysInline_ = pendingNoInline_ = false;
+        if (pendingBudget_.set())   // (#773: not taken by a function)
+            throw std::runtime_error(formatDiagnostic(pendingBudget_.file, pendingBudget_.line, pendingBudget_.column,
+                Severity::Error, "__budget(...) applies to a function or to a block in one"));
         // the variables and functions declared so far hide tags of their names
         for (; ordinarySeen_ < unit->topLevelDecls.size(); ordinarySeen_++)
             noteFileOrdinary(unit->topLevelDecls[ordinarySeen_].get());
@@ -1081,6 +1085,9 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
     if (!nsOpen_.empty())
         throw std::runtime_error(formatDiagnostic(peek().sourceFile, peek().line, peek().column, Severity::Error,
             "expected '}' at the end of namespace '" + nsJoin(nsPath_.size(), "::") + "'"));
+    if (pendingBudget_.set())   // (#773: on the file's last declaration, not a function)
+        throw std::runtime_error(formatDiagnostic(pendingBudget_.file, pendingBudget_.line, pendingBudget_.column,
+            Severity::Error, "__budget(...) applies to a function or to a block in one"));
     return unit;
 }
 
@@ -2086,6 +2093,10 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         applyAlias(func->name);
         func->isNoInline = pendingNoInline_ || !func->section.empty();
         pendingAlwaysInline_ = pendingNoInline_ = false;
+        if (pendingBudget_.set()) {   // (#773: the definition's, if it has none of its own)
+            protoBudgets_[protoName] = pendingBudget_;
+            pendingBudget_ = BudgetSpec();
+        }
         // The next declarator is parsed as a declaration of its own: repeat
         // the specifiers in front of it (startToken is not used after this)
         if (moreDeclarators) {
@@ -2128,6 +2139,10 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     applyAlias(func->name);
     func->isNoInline = pendingNoInline_ || !func->section.empty();
     pendingAlwaysInline_ = pendingNoInline_ = false;
+    // __budget(...) (#773): its own, else its prototype's
+    if (pendingBudget_.set()) func->budget = pendingBudget_;
+    else if (auto pb = protoBudgets_.find(fullName); pb != protoBudgets_.end()) func->budget = pb->second;
+    pendingBudget_ = BudgetSpec();
     func->isStatic = isStatic;
     func->isFar = isFar || func->bank >= 0;
 
@@ -2514,6 +2529,27 @@ std::unique_ptr<Statement> Parser::tryCtorDeclaration(bool fileScope) {
 std::unique_ptr<Statement> Parser::parseStatement() {
     // Skip __attribute__ at statement level (e.g., before nested functions)
     while (tryParseAttribute()) {}
+
+    // __budget(...) { ... } (#773): the block's limits
+    if (pendingBudget_.set() && peek().type != TokenType::OPEN_BRACE)
+        throw std::runtime_error(formatDiagnostic(pendingBudget_.file, pendingBudget_.line, pendingBudget_.column,
+                                                  Severity::Error, "__budget(...) in a function applies to a block: { ... }"));
+    if (pendingBudget_.set() && peek().type == TokenType::OPEN_BRACE) {
+        auto spec = std::make_shared<BudgetSpec>(pendingBudget_);
+        pendingBudget_ = BudgetSpec();
+        auto body = parseStatement();
+        auto* cs = dynamic_cast<CompoundStatement*>(body.get());
+        if (!cs) throw std::runtime_error(formatDiagnostic(spec->file, spec->line, spec->column, Severity::Error,
+                                                           "__budget(...) in a function applies to a block: { ... }"));
+        if (cs->budget) {   // (a block in a block: __budget(...) { __budget(...) { } } is two)
+            auto outer = setPos(std::make_unique<CompoundStatement>(), tokens[pos - 1]);
+            outer->statements.push_back(std::move(body));
+            outer->budget = spec;
+            return outer;
+        }
+        cs->budget = spec;
+        return body;
+    }
 
     if (match(TokenType::SEMICOLON)) {
         return setPos(std::make_unique<CompoundStatement>(), tokens[pos-1]); // Null statement
@@ -5918,6 +5954,12 @@ bool Parser::tryParseAttribute() {
                 canonical.substr(canonical.size() - 2) == "__")
                 canonical = canonical.substr(2, canonical.size() - 4);
 
+            // __budget(...) (#773), rewritten to budget(...) by rewriteBudget
+            if (attr == "budget") {
+                parseBudgetArgs();
+                match(TokenType::COMMA);
+                continue;
+            }
             // nodiscard / deprecated / unused (#803): their effects; "why" kept
             if (canonical == "warn_unused_result" || canonical == "nodiscard" || canonical == "deprecated") {
                 std::string msg;
@@ -6798,6 +6840,79 @@ bool Parser::takeDeclAttrs(const std::string& name, bool isFunction) {
 // dropped, unsequenced const, reproducible pure; gnu:: as GCC's, cc45::section
 // and cc45::bank as __section / __bank); an unknown one (or of another vendor)
 // warns and is dropped. [[ starts nothing else in C (a[[b]] is not an index).
+// __budget(...) (#773): rewritten to __attribute__((budget(...))), so that it
+// is taken wherever a function's attributes are; in front of a block, the
+// block's (parseStatement)
+void Parser::rewriteBudget() {
+    auto& t = tokens;
+    for (size_t i = 0; i + 1 < t.size(); i++) {
+        if (t[i].type != TokenType::IDENTIFIER || t[i].value != "__budget" || t[i + 1].type != TokenType::OPEN_PAREN)
+            continue;
+        Token base = t[i];
+        Token at = base; at.type = TokenType::ATTRIBUTE; at.value = "__attribute__";
+        Token op = base; op.type = TokenType::OPEN_PAREN; op.value = "(";
+        Token cp = base; cp.type = TokenType::CLOSE_PAREN; cp.value = ")";
+        Token nm = base; nm.value = "budget";
+        // the ) closing __budget( at depth 0
+        size_t e = i + 2;
+        int depth = 0;
+        for (; e < t.size() && t[e].type != TokenType::END_OF_FILE; e++) {
+            if (t[e].type == TokenType::OPEN_PAREN) depth++;
+            else if (t[e].type == TokenType::CLOSE_PAREN && depth-- == 0) break;
+        }
+        if (e >= t.size() || t[e].type != TokenType::CLOSE_PAREN) return;   // (the parser reports the missing ')')
+        t.insert(t.begin() + (long)e + 1, {cp, cp});
+        t[i] = nm;
+        t.insert(t.begin() + (long)i, {at, op, op});
+        i += 3;
+    }
+}
+
+// The limits of __budget(...) (#773), after "budget": (cycles = n, bytes = n,
+// exact), each named; into pendingBudget_
+void Parser::parseBudgetArgs() {
+    const Token& start = tokens[pos - 1];
+    auto err = [&](const Token& k, const std::string& m) {
+        return std::runtime_error(formatDiagnostic(k.sourceFile, k.line, k.column, Severity::Error, m));
+    };
+    if (!pendingBudget_.file.empty() || pendingBudget_.set())
+        throw err(start, "two __budget(...) on one declaration or block");
+    BudgetSpec b;
+    b.file = start.sourceFile;
+    b.line = start.line;
+    b.column = start.column;
+    expect(TokenType::OPEN_PAREN, "Expected '(' after __budget");
+    bool any = false;
+    while (peek().type != TokenType::CLOSE_PAREN && peek().type != TokenType::END_OF_FILE) {
+        const Token& k = peek();
+        if (k.type != TokenType::IDENTIFIER)
+            throw err(k, "__budget's limits are named: __budget(cycles = n), __budget(bytes = n), or both, and exact");
+        std::string name = advance().value;
+        if (name == "exact") {
+            if (b.exact) throw err(k, "__budget: 'exact' given twice");
+            b.exact = true;
+        } else if (name == "cycles" || name == "bytes") {
+            long& v = name == "cycles" ? b.cycles : b.bytes;
+            if (v > 0) throw err(k, "__budget: '" + name + "' given twice");
+            expect(TokenType::EQUALS, "Expected '=' after '" + name + "' in __budget");
+            const Token& vt = peek();
+            auto e = parseConditional();
+            long n;
+            if (!evalConstInt(e.get(), n)) throw err(vt, "__budget: " + name + " = a constant expression");
+            if (n <= 0 || n > 0xFFFFFF) throw err(vt, "__budget: " + name + " = 1 to 16777215, not " + std::to_string(n));
+            v = n;
+        } else {
+            throw err(k, "__budget: unknown limit '" + name + "' (cycles = n, bytes = n, exact)");
+        }
+        any = true;
+        if (!match(TokenType::COMMA)) break;
+    }
+    expect(TokenType::CLOSE_PAREN, "Expected ')' after __budget's limits");
+    if (!any || !b.set())
+        throw err(start, "__budget needs a limit: __budget(cycles = n), __budget(bytes = n), or both");
+    pendingBudget_ = b;
+}
+
 void Parser::rewriteStdAttributes() {
     auto& t = tokens;
     for (size_t i = 0; i + 1 < t.size(); i++) {

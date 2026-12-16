@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget`: limits on a function's or a block's cycles and bytes (#773, phase 1)
+
+- cc45: `__budget(cycles = n, bytes = n)` in front of a function (or its prototype) or of a block in one. The
+  build fails when the code emitted can take more cycles (the 45GS02 at 40 MHz) or is larger than stated. ca45
+  checks it once the object's code is final (ln45's link-time code generation included): every path from the
+  function's entry or the block's start, through the machine code, to a return or the block's end; a call into
+  the same file adds the callee's longest path, a taken branch its extra cycles, an unknown page crossing one.
+  The error gives the longest path's cycles by source line; `-Rbudget` (cc45 and ca45) reports each budget's
+  values as notes. A budgeted function is not inlined.
+- Not checked yet, each an error that says so: a loop in a budget, a call to another file or the library (an
+  `__interrupt` function's entry calls `__jsr_isr_save`), a call through a pointer, and `exact` (#774, merged into
+  #773: the code padded to exactly the limit).
+- ca45: the directives `.budget N, cycles, bytes, exact, line, column, "file"` and `.endbudget N` (no code).
+  The IR record's format is 4 (a function's budget; the block markers are a new IR operation, `mark`).
+- Test `test_budget.sh` (the arithmetic on hand-written code, cc45's notes and errors at -O0 / -Os /
+  -ffunction-sections / -fno-zpcall / -flto, the syntax's errors).
+
 ### fopen("$", "rb") reads the directory (#1092)
 
 - `fopen` of `"$"`, `"$0"`, `"$:PATTERN"` or `"$0:PATTERN"` in a read mode sends the name to the DOS as given

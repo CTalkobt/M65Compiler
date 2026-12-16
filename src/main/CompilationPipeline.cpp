@@ -294,6 +294,7 @@ CompilationResult CompilationPipeline::compile() {
         // -ffunction-sections: a section per function (ln45 drops unused ones)
         if (config_.functionSections && needRelocatable)
             asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-ffunction-sections";
+        if (config_.budgetReport) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-Rbudget";   // (#773)
         codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
         // Trial assemblies (loop rotation, #138), at once, as the assembly
         // stage would run ca45: where each text's exported code symbols start;

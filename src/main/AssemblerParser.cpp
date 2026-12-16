@@ -2864,7 +2864,7 @@ void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
         "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpbyte", "bpindex", "bpreserve", "bptop", "bss", "byte", "cleanup", "code", "const",
         "cpu", "data", "div1_fix", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
         "fixed_prefix_size", "flag_clobbers", "float", "frame_size", "zar", "frameptr_zp", "func_flags", "function_sections",
-        "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split",
+        "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split", "budget", "endbudget",
         "dbg_type", "dbg_var", "global", "import", "incbin", "init", "loc", "local", "long", "noopt_start", "noopt_end", "org",
         "param_const", "param_sizes", "reg_clobbers", "repeat", "res", "sac", "screencode", "segment",
         "segmentOrder", "space", "text", "var", "var_field_array", "vtable_entry", "weak", "word", "zp", "zp_clobbers", "zpsym",
@@ -3269,7 +3269,9 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
             }
             // data after a return (a table) and .noopt_start end the code left
             // out, as the generator emits them (AssemblerGenerator)
-            if (s->type == Statement::DIRECTIVE && (s->size > 0 || s->dir.name == "noopt_start")) isDeadCode = false;
+            // (and __budget's block, #773: its code is emitted where cc45 put it)
+            if (s->type == Statement::DIRECTIVE && (s->size > 0 || s->dir.name == "noopt_start" || s->dir.name == "budget"))
+                isDeadCode = false;
             if (s->size > 0 && !(s->type == Statement::INSTRUCTION && s->instr.mnemonic == "endproc")) {
                 std::string mnl = s->type == Statement::INSTRUCTION ? s->instr.mnemonic : "";
                 std::transform(mnl.begin(), mnl.end(), mnl.begin(), ::tolower);

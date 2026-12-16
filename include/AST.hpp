@@ -39,6 +39,17 @@ public:
 };
 class Statement : public ASTNode {};
 
+// __budget(cycles = n, bytes = n, exact) (#773): limits on a function's or a
+// block's code, checked by ca45 on the code emitted (0: no limit of that kind)
+struct BudgetSpec {
+    long cycles = 0;
+    long bytes = 0;
+    bool exact = false;
+    std::string file;   // where it is written
+    int line = 0, column = 0;
+    bool set() const { return cycles > 0 || bytes > 0; }
+};
+
 class IntegerLiteral : public Expression {
 public:
     int64_t value;
@@ -473,6 +484,8 @@ public:
     std::vector<std::unique_ptr<Statement>> statements;
     // The declarators of one declaration (int a, b[n];), not a block
     bool isDeclGroup = false;
+    // __budget(...) { ... } (#773): the block's limits
+    std::shared_ptr<BudgetSpec> budget;
     void accept(ASTVisitor& visitor) override;
 };
 
@@ -587,6 +600,7 @@ public:
     bool isInline = false;
     bool isAlwaysInline = false;  // __attribute__((always_inline)) / __forceinline
     bool isNoInline = false;      // __attribute__((noinline))
+    BudgetSpec budget;            // __budget(...) on the function (#773)
     int alignment = 0;            // __attribute__((aligned(N))): code address alignment
     // __pure / __attribute__((pure)): 1, no side effects (may read memory);
     // __attribute__((const)): 2, the result depends only on the arguments

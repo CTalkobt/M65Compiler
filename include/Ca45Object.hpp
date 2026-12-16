@@ -24,6 +24,7 @@ struct Settings {
     bool warnOverflow = false;
     bool warnUnderflow = false;
     bool verboseOptimizer = false;
+    bool reportBudget = false;   // -Rbudget (#773)
     bool traceMachState = false;
     bool enableExperimental = false;
     bool lintMode = false;

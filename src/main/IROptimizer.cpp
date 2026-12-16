@@ -82,7 +82,7 @@ bool memoryNeutral(Op op) {
         case Op::CONST: case Op::FCONST: case Op::LOAD: case Op::LOAD_ZP: case Op::ADDR_LOCAL:
         case Op::ADDR_UPLEVEL: case Op::BFEXT: case Op::COPY: case Op::DEREF: case Op::BR:
         case Op::BR_COND: case Op::SWITCH: case Op::RET: case Op::RET_VOID: case Op::PHI: case Op::GET_FP:
-        case Op::NOP: case Op::CPU_REG_READ: case Op::CPU_FLAG_READ: case Op::FADD: case Op::FSUB:
+        case Op::NOP: case Op::MARK: case Op::CPU_REG_READ: case Op::CPU_FLAG_READ: case Op::FADD: case Op::FSUB:
         case Op::FMUL: case Op::FDIV: case Op::FCMP: case Op::FNEG: case Op::FTOI: case Op::ITOF:
             return true;
         default:

@@ -1224,6 +1224,7 @@ std::unique_ptr<Statement> cloneAndSubstituteStatement(Statement* stmt, const st
         auto cloned = std::make_unique<CompoundStatement>();
         for (auto& s : comp->statements)
             cloned->statements.push_back(cloneAndSubstituteStatement(s.get(), varName, value));
+        cloned->budget = comp->budget;   // (#773)
         return cloned;
     }
     if (auto* expr = dynamic_cast<ExpressionStatement*>(stmt))
@@ -1326,6 +1327,7 @@ std::unique_ptr<Statement> cloneStatement(Statement* stmt) {
         auto cloned = std::make_unique<CompoundStatement>();
         for (auto& s : comp->statements)
             cloned->statements.push_back(cloneStatement(s.get()));
+        cloned->budget = comp->budget;   // (#773)
         return cloned;
     }
     if (auto* expr = dynamic_cast<ExpressionStatement*>(stmt))

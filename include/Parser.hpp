@@ -210,6 +210,12 @@ private:
         pendingAlias_.clear();
     }
     bool pendingNoInline_ = false;
+    // __budget(...) (#773): read by tryParseAttribute, taken by the function
+    // or the block it is in front of; a prototype's is kept for the definition
+    BudgetSpec pendingBudget_;
+    std::map<std::string, BudgetSpec> protoBudgets_;
+    void parseBudgetArgs();
+    void rewriteBudget();
     std::string resolveComplexType(); // consume type after COMPLEX token, return struct name
     std::string resolveIntNType(bool isSigned); // consume (N) after __int/__uint, return type name
     std::shared_ptr<FuncPtrSignature> parseFuncPtrParams(const std::string& returnType, int returnPtrLevel, bool returnIsSigned);

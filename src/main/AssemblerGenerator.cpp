@@ -688,7 +688,7 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                 // .noopt_start marks regions with critical instructions (like ldy #0 for array access)
                 // that must be emitted even if they appear after dead code. Resetting the flag ensures
                 // these marked regions are output to the binary.
-                if (stmt->dir.name == "noopt_start") {
+                if (stmt->dir.name == "noopt_start" || stmt->dir.name == "budget") {   // (budget: #773)
                     isDeadCode = false;
                 }
                 // Data after a return (a table, an inline constant) is not dead

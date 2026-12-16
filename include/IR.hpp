@@ -129,6 +129,7 @@ enum class Op : uint8_t {
     // k * stride + i (asmText: sym; stride: the element count)
     STRIPED_LOAD,   // %d = striped_load <type> <index>
     STRIPED_STORE,  // striped_store <type> <val>, <index>
+    MARK,           // mark "<directive>": a tag for ca45, no code (__budget's block, #773)
 };
 
 // ============================================================================
@@ -260,6 +261,11 @@ struct Function {
     bool isInterrupt = false;
     bool isNaked = false;
     bool isRegparm = false;
+    // __budget(...) (#773): its limits (0: none), ca45 checks them on its code
+    long budgetCycles = 0, budgetBytes = 0;
+    bool budgetExact = false;
+    std::string budgetFile;
+    int budgetLine = 0, budgetColumn = 0;
     bool isFar = false;      // __far: emitted in the "far" text segment
     int bank = -1;           // __bank(n) (#69): "far.n", kept in bank n
     std::string section;     // __section("NAME") (Issue #70): emitted in the text segment "sect.NAME"

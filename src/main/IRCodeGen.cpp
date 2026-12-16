@@ -45,7 +45,7 @@ static bool asmNamesSymbol(const std::string& text, const std::string& sym) {
 // a pointer in ZP: none of them touches __zp_scratch; none may write the
 // cached index variable
 bool IRCodeGen::elemCacheSurvives(const ir::Inst& inst) {
-    if (inst.op == ir::Op::NOP) return true;
+    if (inst.op == ir::Op::NOP || inst.op == ir::Op::MARK) return true;
     if (elemAddrFromCache(inst) >= 0) return true;   // reads __zp_scratch only
     bool fused = (inst.op == ir::Op::LOAD || inst.op == ir::Op::STORE) && inst.args.size() >= 3;
     if (fused) return true;
@@ -425,7 +425,7 @@ void IRCodeGen::findArgTargets(const ir::Function& fn) {
     // code that leaves $10-$2F alone
     auto safe = [&](const ir::Inst& x) {
         switch (x.op) {
-            case ir::Op::NOP: return true;
+            case ir::Op::NOP: case ir::Op::MARK: return true;
             case ir::Op::CONST: case ir::Op::COPY: case ir::Op::ZEXT: case ir::Op::SEXT: case ir::Op::TRUNC:
             case ir::Op::ADD: case ir::Op::SUB: case ir::Op::AND: case ir::Op::OR: case ir::Op::XOR:
             case ir::Op::LSL: case ir::Op::LSR: case ir::Op::ASR: case ir::Op::SHL: case ir::Op::SHR:
@@ -6313,6 +6313,12 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         emit("cc45.zarsize." + fn.name + " = " + std::to_string(zarSize_));
     }
     emit(procLine);
+    // __budget(...) (#773): ca45 follows every path from the entry to its
+    // returns (.budget 0: the function's; cycles, bytes, exact, line, column, "file")
+    if (fn.budgetCycles > 0 || fn.budgetBytes > 0)
+        emit(".budget 0, " + std::to_string(fn.budgetCycles) + ", " + std::to_string(fn.budgetBytes) + ", " +
+             (fn.budgetExact ? "1" : "0") + ", " + std::to_string(fn.budgetLine) + ", " + std::to_string(fn.budgetColumn) +
+             ", \"" + fn.budgetFile + "\"");
     // #pragma cc45 optimize(off): ca45 leaves the body as it is
     if (fn.noOptimize) emit(".noopt_start");
     if (zarSize_ > 0) emit(".zar $" + hex8((uint8_t)ZAR_START) + ", " + std::to_string(zarSize_));
@@ -12015,6 +12021,10 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             emit(inst.asmText);
             break;
         }
+
+        case ir::Op::MARK:   // a tag for ca45 (__budget's block, #773): no code
+            emit(inst.asmText);
+            break;
 
         case ir::Op::VA_START: {
             // Compute stack address of first variadic argument.
