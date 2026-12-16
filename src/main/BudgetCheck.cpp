@@ -908,7 +908,7 @@ private:
         if (c != r.loopCycles.end()) return c->second;
         auto b = in_.bounds.find({segOf(h), offOf(h)});
         if (b == in_.bounds.end() || b->second == 0)
-            throw PathError{"a loop whose number of iterations is not known (cc45 knows it for a for loop with a "
+            throw PathError{"a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a "
                             "constant start, end and step; in assembly: .loopbound N)", h};
         Graph* g = r.g;
         Region*& rr = g->rounds[h];

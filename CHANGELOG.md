@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget`: while and do loops counted (#773)
+
+- cc45 counts a `while` or `do` loop (or a `for` loop its `for` matcher left) whose variable starts at a
+  constant, changes by the same constant each time round and is tested against a constant: `while (i < 10)
+  { ...; i++; }`, `while (n--)`, `do { ... } while (++i < 10)`, `while (1) { ...; if (++i == 7) break; }`;
+  the step may be written on several ways through the body (`i += 2` in both arms of an `if`). From the
+  loop's header every way through it is followed with what was added to the variable: the same at each
+  block whichever way it is reached, and the same at each jump back. A test that every way back passes
+  bounds the loop. Not counted: a step that differs by the way round, or that a loop inside changes, a
+  start or a bound in a variable. Its header gets `.loopbound N`, N the times it runs.
+- The message for a loop not counted says *"cc45 knows it for a loop whose variable has a constant start,
+  end and step"*.
+- The code is the same byte for byte (the examples and the test programs at -O0, -O2 and -Os) but for one
+  program at -Os, whose two zero-page pointers trade places.
+- Tests: `test_budget.sh` (seven loop forms at each level and convention, `while (n--)` counted by hand,
+  three loops not counted).
+
 ### `__budget(..., exact)`: the code padded to its limits (#773, phase 4)
 
 - `exact` makes a budget's limits exact: with `cycles = n` every path takes exactly n cycles, with `bytes = n`
