@@ -6530,7 +6530,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             std::string l = "@__misv_" + std::to_string(labelCounter_++);
             emit("ldx #7");
             emitLabel(l);
-            loopBounds_.push_back(".loopbound 8, \"" + l + "\"");   // (its 8 times, for __budget's check, #773)
+            loopBounds_.push_back(".loopbound 8, \"" + l + "\", exact");   // (its 8 times, for __budget's check, #773)
             emit("lda $D770,x"); emit("pha"); emit("dex"); emit("bpl " + l);
         }
     }
@@ -6973,7 +6973,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 std::string l = "@__mird_" + std::to_string(labelCounter_++);
                 emit("ldx #0");
                 emitLabel(l);
-                loopBounds_.push_back(".loopbound 8, \"" + l + "\"");
+                loopBounds_.push_back(".loopbound 8, \"" + l + "\", exact");
                 emit("pla"); emit("sta $D770,x"); emit("inx"); emit("cpx #8"); emit("bne " + l);
             }
             if (relocMode_) { emit("jsr __rc_isr_restore"); emit("jsr __jsr_isr_restore"); }

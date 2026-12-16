@@ -4855,8 +4855,23 @@ std::vector<std::vector<size_t>> waysOn(const Function& fn) {
     return to;
 }
 
+// Whether the only way out of a loop (its blocks) is the branch ending
+// block t: no other branch out, no return (then a count from t's test is
+// the exact number of times round, for __budget's exact)
+bool onlyWayOut(const Function& fn, const std::set<size_t>& loop, size_t t, const std::vector<std::vector<size_t>>& ways) {
+    for (size_t b : loop) {
+        for (const Inst& i : fn.blocks[b].insts) {
+            if (i.op == Op::RET || i.op == Op::RET_VOID || i.op == Op::BR_INDIRECT) return false;
+            if (i.op == Op::BR || i.op == Op::BR_COND || i.op == Op::SWITCH) break;
+        }
+        if (b == t) continue;
+        for (size_t s : ways[b]) if (s == SIZE_MAX || !loop.count(s)) return false;
+    }
+    return true;
+}
+
 bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, const std::map<uint32_t, int>& defCount,
-               uint32_t var, size_t maxPasses, size_t& passes) {
+               uint32_t var, size_t maxPasses, size_t& passes, bool& exact) {
     size_t n = fn.blocks.size();
     std::map<std::string, size_t> at;
     for (size_t b = 0; b < n; b++) at[fn.blocks[b].label] = b;
@@ -5073,8 +5088,10 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
     }
     if (!haveInit) return false;
     // each test that every way back passes: the passes it allows, the fewest
+    // (exact: the loop's only way out is that test's)
     bool found = false;
     passes = SIZE_MAX;
+    exact = false;
     for (const Test& t : tests) {
         bool every = true;
         for (size_t l : latches) if (!dom[l].count(t.block)) every = false;
@@ -5115,6 +5132,8 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
             if (!ok || p > maxPasses) { ok = false; break; }
         }
         if (!ok) continue;
+        bool only = onlyWayOut(fn, loop, t.block, ways);
+        if (!found || p < passes || (p == passes && only)) exact = only;
         found = true;
         passes = std::min(passes, p);
     }
@@ -5168,9 +5187,13 @@ void markLoopBounds(Module& mod) {
                 }
             }
             if (!ok) continue;
+            // (exact: no break, return or goto out; the condition the only way out)
+            std::set<size_t> forBlocks;
+            for (size_t b = L.cond; b <= L.inc; b++) forBlocks.insert(b);
+            bool exact = onlyWayOut(fn, forBlocks, L.cond, waysOn(fn));
             Inst m;
             m.op = Op::MARK;
-            m.asmText = ".loopbound " + std::to_string(L.values.size() + 1);
+            m.asmText = ".loopbound " + std::to_string(L.values.size() + 1) + (exact ? ", exact" : "");
             if (!cb.insts.empty()) m.loc = cb.insts.front().loc;
             cb.insts.insert(cb.insts.begin(), m);
             trace("loopbound", fn.name, cb.label + ": " + std::to_string(L.values.size()) + " iterations", m.loc);
@@ -5195,14 +5218,18 @@ void markLoopBounds(Module& mod) {
                     if (w != UINT32_MAX && fn.localSlotVregs.count(w) && !fn.memoryVregs.count(w) && !addressed.count(w)) vars.insert(w);
                 }
             size_t best = SIZE_MAX;
+            bool exact = false;
             for (uint32_t v : vars) {
                 size_t p;
-                if (countLoop(fn, h, loop, defCount, v, 1u << 20, p)) best = std::min(best, p);
+                bool ex;
+                if (!countLoop(fn, h, loop, defCount, v, 1u << 20, p, ex)) continue;
+                if (ex) { best = p; exact = true; break; }   // (the number of times: any other count is at least it)
+                best = std::min(best, p);
             }
             if (best == SIZE_MAX) continue;
             Inst m;
             m.op = Op::MARK;
-            m.asmText = ".loopbound " + std::to_string(best);
+            m.asmText = ".loopbound " + std::to_string(best) + (exact ? ", exact" : "");
             if (!hb.insts.empty()) m.loc = hb.insts.front().loc;
             hb.insts.insert(hb.insts.begin(), m);
             trace("loopbound", fn.name, hb.label + ": runs at most " + std::to_string(best) + " times", m.loc);

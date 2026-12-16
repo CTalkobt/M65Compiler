@@ -2442,7 +2442,7 @@ done
 for bxmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os"; do
     IFS='|' read -r bxname bxflags <<< "$bxmode"
     echo "Testing test_budget_exact_xemu.c ($bxname)..."
-    xemu_case "FAIL: test_budget_exact_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_exact_xemu.c" "build/test/test_budget_exact_${bxname}_xemu.prg" "$bxflags" -- "test_budget_exact_$bxname" "build/test/test_budget_exact_${bxname}_xemu.prg" "C000" 17 "01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 AA"
+    xemu_case "FAIL: test_budget_exact_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_exact_xemu.c" "build/test/test_budget_exact_${bxname}_xemu.prg" "$bxflags" -- "test_budget_exact_$bxname" "build/test/test_budget_exact_${bxname}_xemu.prg" "C000" 21 "01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 AA"
 done
 
 # Test: a C global named fp doesn't clash with the frame-pointer variable

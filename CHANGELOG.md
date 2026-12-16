@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget(..., exact)`: loops padded (#773)
+
+- A loop in an `exact` cycles budget is padded now (it was an error). It needs its exact number of times:
+  `.loopbound N, exact` (new: the loop's first instruction runs exactly N times each time it is entered),
+  which cc45 writes for a counted loop whose only way out is its test (no `break`, `return` or `goto` out;
+  also the 8-time loops of an `__interrupt` function's entry and exit). The check follows a loop's ways round
+  and its ways out apart: each is evened (NOPs, a branch turned round), so that the loop takes N - 1 times
+  the one plus the other. Loops in loops, in a block, and in a function called in the same file.
+- ca45 checks that such a loop has one way out. Errors: *"a loop that can end early: exact counts a loop
+  whose only way out is its test (in assembly: .loopbound N, exact)"*, *"a loop with another way out than
+  its test: exact cannot count it"*.
+- The exact count reaches ln45 in the count's top bit (`OPT_BUDGET`'s `N` records, the format unchanged).
+- Tests: `test_budget.sh` (a loop written by hand, its code checked byte for byte; the two errors; C loops
+  at each level and convention, one checked byte for byte), `test_budget_exact_xemu.c` (`for`, `while`,
+  `do` and nested loops run, each convention, with and without LTO).
+
 ### `__budget`: while and do loops counted (#773)
 
 - cc45 counts a `while` or `do` loop (or a `for` loop its `for` matcher left) whose variable starts at a
