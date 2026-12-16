@@ -554,6 +554,64 @@ $BIN/ca45 -c "$TMP/l3.s45" -o "$TMP/l3.o45" > /dev/null 2> "$TMP/l3.err"
 has "ca45 exact: a loop with two ways out" "$TMP/l3.err" \
     "l.c:3:1: error: __budget(cycles = 100, exact): a loop with another way out than its test: exact cannot count it"
 
+# delay loops (19 cycles or more: php phx ldx #n, dex bne *-1, plx plp:
+# 14 + 5n cycles in 9 bytes, the rest NOPs before it).
+# _d: lda zp 4, rts 5: 191 to go: 2 NOPs and n = 35 (14 + 175 = 189).
+# _e: the taken way (beq to the rts) the shorter by far (ca45's optimizer
+# makes the eight lda a routine called twice first): the beq turned round
+# (bne) over 4 NOPs and n = 8 (54 cycles) before the bra to the rts; then 3
+# NOPs and n = 2 (24) at the start.
+# _m's blocks: sta abs (4 cycles, 3 bytes) padded to 300 cycles in 14
+# bytes (2 NOPs, n = 56: 14 + 280 = 294) and to 303 in 12 (n = 57)
+cat > "$TMP/d.s45" <<'EOF'
+    .code
+    proc _d
+    .global _d
+    .budget 0, 200, 0, 1, 3, 1, "d.c"
+    lda $10
+    rts
+    endproc
+    proc _e
+    .global _e
+    .budget 0, 100, 0, 1, 4, 1, "d.c"
+    lda $10
+    beq @t
+    lda $1000
+    lda $1000
+    lda $1000
+    lda $1000
+    lda $1000
+    lda $1000
+    lda $1000
+    lda $1000
+@t: rts
+    endproc
+    proc _m
+    .global _m
+    .budget 1, 300, 14, 1, 7, 5, "d.c"
+    sta $1000
+    .endbudget 1
+    .budget 2, 303, 12, 1, 8, 5, "d.c"
+    sta $1001
+    .endbudget 2
+    rts
+    endproc
+EOF
+if $BIN/ca45 -c -Rbudget "$TMP/d.s45" -o "$TMP/d.o45" > /dev/null 2> "$TMP/d.err"; then ok "ca45: exact with delay loops"
+else bad "ca45: exact with delay loops"; cat "$TMP/d.err"; fi
+has "ca45 exact: a delay loop at the start" "$TMP/d.err" "d.c:3:1: note: __budget(cycles = 200, exact): every path takes 200 cycles; its code is 14 bytes"
+has "ca45 exact: a delay loop on a way turned round" "$TMP/d.err" "d.c:4:1: note: __budget(cycles = 100, exact): every path takes 100 cycles"
+has "ca45 exact: a delay loop in a mix" "$TMP/d.err" "d.c:7:5: note: __budget(cycles = 300, bytes = 14, exact): every path takes 300 cycles; its code is 14 bytes"
+has "ca45 exact: a delay loop alone" "$TMP/d.err" "d.c:8:5: note: __budget(cycles = 303, bytes = 12, exact): every path takes 303 cycles; its code is 12 bytes"
+d=$(hexof "$TMP/d.o45" _d); e=$(hexof "$TMP/d.o45" _e); m=$(hexof "$TMP/d.o45" _m)
+[ "$d" = "eaea08daa223cad0fdfa28a51060" ] && ok "ca45 exact: _d's delay loop" || bad "ca45 exact: _d's delay loop ($d)"
+[[ "$e" == eaeaea08daa202cad0fdfa28a510d00feaeaeaea08daa208cad0fdfa288006* ]] && ok "ca45 exact: _e's way turned round" || bad "ca45 exact: _e's way turned round ($e)"
+[ "$m" = "eaea08daa238cad0fdfa288d001008daa239cad0fdfa288d011060" ] && ok "ca45 exact: _m's delay loops" || bad "ca45 exact: _m's delay loops ($m)"
+# a gap over one loop's 1294 cycles: two loops, the cycles shared
+printf '    .code\n    proc _g\n    .global _g\n    .budget 0, 3009, 0, 1, 3, 1, "g.c"\n    rts\n    endproc\n' > "$TMP/g.s45"
+$BIN/ca45 -c -Rbudget "$TMP/g.s45" -o "$TMP/g.o45" > /dev/null 2> "$TMP/g.err"
+has "ca45 exact: delay loops for a long gap" "$TMP/g.err" "g.c:3:1: note: __budget(cycles = 3009, exact): every path takes 3009 cycles; its code is 35 bytes"
+
 # cc45: loops in exact (for, while, do, nested, a block, a call to a loop)
 cat > "$TMP/xl.c" <<'EOF'
 unsigned char a, b, tab[8];
@@ -573,13 +631,14 @@ for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
     n=$(grep -c "xl.c:[0-9]*:[0-9]*: note: __budget(cycles = [0-9]*, exact): every path takes" "$TMP/xl.err")
     [ "$n" = 7 ] && ok "cc45 $opt: each loop's exact budget met" || bad "cc45 $opt: each loop's exact budget met ($n of 7)"
 done
-# lq at -O2 -fno-lto: 182 NOPs, ldy # 2; the test runs 5 times: 4 ways
+# lq at -O2 -fno-lto: 182 cycles at the start (3 NOPs, a delay loop of n =
+# 33: 14 + 165), ldy # 2; the test runs 5 times: 4 ways
 # round (tya 1, cmp # 2, bcs 2, lda abs,y 5, the if evened to 11, iny 1,
 # bra 4: 26) and the way out (tya, cmp, bcs 4: 7), rts 5: 182 + 2 + 104 +
 # 7 + 5 = 300
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/xl.c" -o "$TMP/xl.o45" 2> "$TMP/xl.err"
 q=$(hexof "$TMP/xl.o45" _lq)
-[ "$q" = "$(printf 'ea%.0s' $(seq 182))a00098c904b012b90200d007eaeaeaeaea8003ee0000c880e960" ] &&
+[ "$q" = "eaeaea08daa221cad0fdfa28a00098c904b012b90200d007eaeaeaeaea8003ee0000c880e960" ] &&
     ok "cc45 exact: lq's loop padded" || bad "cc45 exact: lq's loop padded ($q)"
 
 # cc45: the padding at each level (the code run: test_xemu.sh's

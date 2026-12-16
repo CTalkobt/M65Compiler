@@ -28,7 +28,8 @@
 // out again. With cycles, every path is made as long as the longest: the
 // shorter way from each conditional branch gets NOPs (a taken way: the branch
 // turned round, over the NOPs and a bra to where it went), then the start the
-// rest. With bytes, the gap after the code's last instruction is filled (a
+// rest. 19 cycles or more: a delay loop (php phx ldx #n, dex bne *-1, plx plp:
+// 14 + 5n cycles in 9 bytes, nothing changed), the rest NOPs before it. With bytes, the gap after the code's last instruction is filled (a
 // function that cannot run on into it), else NOPs at the start, or a bra
 // over the filler. A loop needs its exact number of times (.loopbound N,
 // exact: its test its only way out): its ways round are evened, and its ways
@@ -127,8 +128,9 @@ struct Pad {
     int seg = 0;
     uint32_t off = 0;
     long cycles = 0;
-    std::vector<uint8_t> bytes;              // (Entry, Fill)
+    std::vector<uint8_t> bytes;              // (Entry, Fill; Before, Taken: their NOPs)
     int fillFrom = -1;                       // (Entry) the bytes from here on: filler
+    std::vector<std::pair<uint32_t, uint32_t>> loops;   // delay loops in bytes: a dex's offset, its exact times
 };
 std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors);
 

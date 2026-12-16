@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget(..., exact)`: delay loops (#773)
+
+- A gap of 19 cycles or more is padded with a delay loop instead of a NOP per cycle: `php` `phx` `ldx #n`
+  `dex` `bne *-1` `plx` `plp`, 14 + 5n cycles in 9 bytes (n up to 256; one loop for each 1294 cycles, the
+  cycles shared), the rest NOPs before it. No register or flag changes (2 bytes below the stack pointer are
+  written). On a branch's shorter way, on a branch turned round, at the start; with `bytes` too, the loops
+  join `bra *+2` and `php` `plp` when the cycles are many more than the bytes (*"300 cycles in 14 bytes"*).
+  A padding of 182 cycles takes 12 bytes, not 182.
+- ca45 gives each loop its exact count (`.loopbound n, exact`, in the object for ln45): `exact` counts it as
+  any other loop.
+- Tests: `test_budget.sh` (a delay at the start, on a branch turned round, in a mix with `bytes`, three
+  loops for a long gap, each checked byte for byte), `test_budget_exact_xemu.c` (a 600-cycle function and a
+  lopsided `if` run).
+
 ### `__budget(..., exact)`: loops padded (#773)
 
 - A loop in an `exact` cycles budget is padded now (it was an error). It needs its exact number of times:
