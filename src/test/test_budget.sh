@@ -131,7 +131,7 @@ if $BIN/cc45 "$TMP/d.c" -o "$TMP/d.prg" 2> "$TMP/d.err"; then bad "cc45: exceede
 has "cc45: cycles over" "$TMP/d.err" "d.c:4:1: error: __budget(cycles = 10): the longest path takes"
 has "cc45: bytes over" "$TMP/d.err" "d.c:5:1: error: __budget(bytes = 8): its code is"
 has "cc45: a loop with no bound" "$TMP/d.err" \
-    "d.c:6:1: error: __budget(cycles = 500): a loop whose number of iterations is not known (cc45 knows it for a for loop with a constant start, end and step; in assembly: .loopbound N) (line 6)"
+    "d.c:6:1: error: __budget(cycles = 500): a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a constant start, end and step; in assembly: .loopbound N) (line 6)"
 hasnt "cc45: a library call is checked by ln45" "$TMP/d.err" "d.c:7:1"
 hasnt "cc45 -c -fno-lto: a library call is left to ln45" "$TMP/d0.err" "d.c:7:1"
 has "cc45: a call through a pointer" "$TMP/d.err" "d.c:8:1: error: __budget(cycles = 99): a jump or call through a pointer"
@@ -208,7 +208,7 @@ for opt in "" "-O2" "-ffunction-sections" "-flto"; do
     then bad "ln45 $opt: a loop in the code called fails"; else ok "ln45 $opt: a loop in the code called fails"; fi
     has "ln45 $opt: a call into another file" "$TMP/ef.err" "e.c:4:1: note: __budget(cycles = 200): the longest path takes"
     has "ln45 $opt: the loop, in the routine called, and the call" "$TMP/ef.err" \
-        "e.c:5:1: error: __budget(cycles = 200): a loop whose number of iterations is not known (cc45 knows it for a for loop with a constant start, end and step; in assembly: .loopbound N) (in '_spin', called on line 6)"
+        "e.c:5:1: error: __budget(cycles = 200): a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a constant start, end and step; in assembly: .loopbound N) (in '_spin', called on line 6)"
 done
 
 # C: a call through the thunk ln45 makes (stack_call -> zp_call): its code followed too
@@ -350,7 +350,7 @@ for opts in "-O0" "" "-Os" "-O3" "-fno-lto" "-fno-zpcall" "-ffunction-sections";
     has "cc45 $opts: an interrupt handler's loops" "$TMP/n.err" "n.c:12:13: note: __budget(cycles = 500): the longest path takes"
     $BIN/cc45 $opts -Rbudget "$TMP/m.c" -o "$TMP/m.prg" 2> "$TMP/m.err" && bad "cc45 $opts: loops over budget fail"
     has "cc45 $opts: 300 iterations over" "$TMP/m.err" "m.c:2:1: error: __budget(cycles = 1000): the longest path takes"
-    has "cc45 $opts: a while loop has no bound" "$TMP/m.err" "m.c:6:1: error: __budget(cycles = 1000): a loop whose number of iterations is not known"
+    hasnt "cc45 $opts: a while (i--) loop counted" "$TMP/m.err" "m.c:6:1: error"
 done
 # (the inner loop's way round is the longest, the break its way out)
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> "$TMP/n.err"
@@ -365,6 +365,44 @@ printf 'unsigned char tab[8];\n__budget(cycles = 500) void lp(void) { for (unsig
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/lc.c" -o "$TMP/lc.o45" 2> "$TMP/lc.err"
 has "cc45: for (unsigned char i = 0; ...) counted" "$TMP/lc.err" \
     "lc.c:2:1: note: __budget(cycles = 500): the longest path takes 64 cycles; its code is 14 bytes"
+
+# while and do loops that step their variable themselves: counted
+cat > "$TMP/wl.c" <<'EOF'
+unsigned char a[20];
+__budget(cycles = 5000) void w1(void) { unsigned char i = 0; while (i < 10) { a[i] = 1; i++; } }
+__budget(cycles = 5000) void w2(void) { unsigned char n = 10; while (n--) { a[n] = 2; } }
+__budget(cycles = 5000) void w3(void) { int i = 0; do { a[i] = 3; i++; } while (i < 10); }
+__budget(cycles = 5000) void w4(void) { unsigned char i = 0; do { a[i] = 4; } while (++i < 10); }
+__budget(cycles = 5000) void w5(void) { unsigned char i = 0; while (i != 10) { if (a[i]) { i += 2; continue; } i += 2; } }
+__budget(cycles = 5000) void w6(void) { int i = 0, j; while (i < 5) { j = 0; while (j < 3) { a[j] = i; j++; } i++; } }
+__budget(cycles = 5000) void w7(void) { unsigned char i = 0; while (1) { a[i] = 1; if (++i == 7) break; } }
+int main(void) { w1(); w2(); w3(); w4(); w5(); w6(); w7(); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/wl.c" -o "$TMP/wl.prg" 2> "$TMP/wl.err"; then ok "cc45 $opt: while / do loops counted"
+    else bad "cc45 $opt: while / do loops counted"; sed 's/^/    /' "$TMP/wl.err" | grep error | head -5; fi
+    n=$(grep -c "wl.c:[2-8]:1: note: __budget(cycles = 5000): the longest path takes" "$TMP/wl.err")
+    [ "$n" = 7 ] && ok "cc45 $opt: each while / do loop's budget met" || bad "cc45 $opt: each while / do loop's budget met ($n of 7)"
+done
+# while (n--): ldy 2, bra 4; the test runs 11 times: 10 ways round (tya 1,
+# bne 4, dey 1, lda # 2, sta abs,y 4: 12) and the way out (tya, bne 2, rts
+# 5: 8): 6 + 120 + 8 = 134
+$BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/wl.c" -o "$TMP/wl.o45" 2> "$TMP/wl.err"
+has "cc45: while (n--) counted" "$TMP/wl.err" \
+    "wl.c:3:1: note: __budget(cycles = 5000): the longest path takes 134 cycles; its code is 14 bytes"
+# not counted: steps that differ by the way round, a step in a loop inside,
+# a start in a parameter
+cat > "$TMP/wn.c" <<'EOF'
+unsigned char a[20];
+__budget(cycles = 5000) void u1(void) { unsigned char i = 0; while (i < 10) { if (a[i]) i += 2; else i++; } }
+__budget(cycles = 5000) void u2(void) { unsigned char i = 0, j; while (i < 10) { for (j = 0; j < 2; j++) i++; } }
+__budget(cycles = 5000) void u3(unsigned char n) { while (n--) a[n] = 0; }
+int main(void) { u1(); u2(); u3(3); return 0; }
+EOF
+$BIN/cc45 -Rbudget "$TMP/wn.c" -o "$TMP/wn.prg" 2> "$TMP/wn.err"
+for l in 2 3 4; do
+    has "cc45: a while loop not counted (line $l)" "$TMP/wn.err" "wn.c:$l:1: error: __budget(cycles = 5000): a loop whose number of iterations is not known"
+done
 
 # ln45 --gc-inputs compacts an object: its budgets' offsets move with the code
 $BIN/cc45 -c -ffunction-sections -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> /dev/null
@@ -393,7 +431,7 @@ for opt in "-O0" "" "-fno-lto" "-ffunction-sections"; do
     $BIN/ln45 -basic $gc -Rbudget -o "$TMP/pq.prg" "$TMP/q.o45" "$TMP/p.o45" lib/build/c45.lib > /dev/null 2> "$TMP/pq.err"
     has "ln45 $opt: a bounded loop in another file" "$TMP/pq.err" "q.c:3:1: note: __budget(cycles = 2000): the longest path takes"
     has "ln45 $opt: a loop bounded by a parameter" "$TMP/pq.err" \
-        "q.c:4:1: error: __budget(cycles = 2000): a loop whose number of iterations is not known (cc45 knows it for a for loop with a constant start, end and step; in assembly: .loopbound N) (in '_fill', called on line 4)"
+        "q.c:4:1: error: __budget(cycles = 2000): a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a constant start, end and step; in assembly: .loopbound N) (in '_fill', called on line 4)"
 done
 
 # --- exact: padded to the limits -------------------------------------------

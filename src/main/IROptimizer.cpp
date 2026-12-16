@@ -4,6 +4,7 @@
 #include "IROptimizer.hpp"
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <vector>
@@ -4812,11 +4813,323 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
 
 } // namespace
 
+namespace {
+
+// __budget's loops (#773), the others: a natural loop (a while / do loop, a
+// for loop its matcher did not take) whose variable %v (a local in no memory)
+// changes by the same constant on every way round. From its header, every
+// way through the loop is followed with what was added to %v since the
+// header: the same at each block, whichever way it is reached (so a write
+// inside an inner loop, or on only some ways, takes the loop out), and the
+// same, its step, at each jump back. A test of %v (plus a constant) against
+// a constant, with a way out of the loop, that every way back passes,
+// bounds it; %v's value on entry: the constant the one block jumping in
+// last stores into it. Then the header runs once for each test that stays
+// in, plus once. The values that the stores and the test compute are kept
+// below the sign bit of every type they pass through (no wrap).
+size_t typeBits(Type t) { return t == Type::I8 ? 8 : t == Type::I16 || t == Type::PTR ? 16 : t == Type::I32 ? 32 : 0; }
+
+// The ways on from each block: its branches up to the first that ends it
+// (not those after it, which never run), else the next block; SIZE_MAX: out
+// of the function
+std::vector<std::vector<size_t>> waysOn(const Function& fn) {
+    size_t n = fn.blocks.size();
+    std::map<std::string, size_t> at;
+    for (size_t b = 0; b < n; b++) at[fn.blocks[b].label] = b;
+    auto label = [&](const std::string& l) -> size_t { auto it = at.find(l); return it == at.end() ? SIZE_MAX : it->second; };
+    std::vector<std::vector<size_t>> to(n);
+    for (size_t b = 0; b < n; b++) {
+        bool ended = false;
+        for (const Inst& i : fn.blocks[b].insts) {
+            if (i.op == Op::BR) to[b].push_back(label(i.src1.name));
+            else if (i.op == Op::BR_COND) { to[b].push_back(label(i.dest.name)); to[b].push_back(label(i.src2.name)); }
+            else if (i.op == Op::SWITCH) {
+                to[b].push_back(label(i.src2.name));
+                for (const auto& sc : i.switchCases) to[b].push_back(label(sc.second));
+            } else if (i.op != Op::RET && i.op != Op::RET_VOID && i.op != Op::BR_INDIRECT) continue;
+            ended = true;
+            break;
+        }
+        if (!ended) to[b].push_back(b + 1 < n ? b + 1 : SIZE_MAX);
+    }
+    return to;
+}
+
+bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, const std::map<uint32_t, int>& defCount,
+               uint32_t var, size_t maxPasses, size_t& passes) {
+    size_t n = fn.blocks.size();
+    std::map<std::string, size_t> at;
+    for (size_t b = 0; b < n; b++) at[fn.blocks[b].label] = b;
+    // the loop: its blocks that come back to the header by the ways that run
+    // (naturalLoops counts the branches after a block's end too)
+    auto ways = waysOn(fn);
+    std::set<size_t> loop{h};
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t b : natural)
+            if (!loop.count(b))
+                for (size_t s : ways[b])
+                    if (s != SIZE_MAX && loop.count(s) && loop.insert(b).second) more = true;
+    }
+    auto vt = fn.vregTypes.find(var);
+    size_t vbits = typeBits(vt != fn.vregTypes.end() ? vt->second : Type::I16);
+    if (!vbits) return false;
+    using Chain = std::set<std::pair<int64_t, size_t>>;   // (offset from %v at the header, bits): each value computed
+    struct Val { int64_t off; size_t bits; Chain chain; };
+    struct Test { int64_t off; size_t bits; Chain chain; Op op; int64_t bound; bool stayIfTrue; size_t block; };
+    std::map<size_t, std::vector<Test>> testsIn;    // per block (followed again: replaced)
+    std::map<size_t, std::vector<Chain>> storesIn;
+    std::map<size_t, int64_t> delta;          // block -> added to %v since the header, at its start
+    std::map<size_t, Chain> entryChain;       // block -> the values %v at its start was computed from
+    std::vector<std::vector<size_t>> succ(n);   // the ways on (inside the loop or out)
+    std::set<size_t> latches;
+    bool haveStep = false;
+    int64_t step = 0;
+    std::vector<size_t> work{h};
+    delta[h] = 0;
+    entryChain[h] = {{0, vbits}};
+    auto isConst = [&](const Operand& o, int64_t& c) { return isConstOperand(fn, o, c, defCount); };
+    while (!work.empty()) {
+        size_t b = work.back();
+        work.pop_back();
+        int64_t cur = delta[b];
+        Chain curChain = entryChain[b];
+        auto& tests = testsIn[b];
+        auto& stores = storesIn[b];
+        tests.clear();
+        stores.clear();
+        succ[b].clear();
+        std::map<uint32_t, Val> vals;
+        std::map<uint32_t, Test> cmps;
+        auto val = [&](const Operand& o, Val& v) {
+            if (!o.isVreg()) return false;
+            if (o.vregId == var) { v = {cur, vbits, curChain}; return true; }
+            auto it = vals.find(o.vregId);
+            if (it == vals.end()) return false;
+            v = it->second;
+            return true;
+        };
+        // what an instruction computes from %v, if it does
+        auto derive = [&](const Inst& i, Val& out) {
+            Val a;
+            int64_t c;
+            size_t rb = typeBits(i.resultType);
+            switch (i.op) {
+                case Op::DEREF: case Op::COPY: case Op::ZEXT: case Op::SEXT: case Op::TRUNC:
+                    if (!val(i.src1, a)) return false;
+                    out = a;
+                    if (i.op == Op::TRUNC) { if (!rb) return false; out.bits = std::min(out.bits, rb); }
+                    return true;
+                case Op::ADD: case Op::SUB:
+                    if (val(i.src1, a) && isConst(i.src2, c)) out = a;
+                    else if (i.op == Op::ADD && val(i.src2, a) && isConst(i.src1, c)) out = a;
+                    else return false;
+                    if (!rb) return false;
+                    out.off += i.op == Op::ADD ? c : -c;
+                    out.bits = std::min(out.bits, rb);
+                    out.chain.insert({out.off, out.bits});
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        std::vector<size_t> to;
+        bool ended = false;
+        const auto& insts = fn.blocks[b].insts;
+        for (size_t k = 0; k < insts.size() && !ended; k++) {
+            const Inst& i = insts[k];
+            switch (i.op) {
+                case Op::ASM_INLINE: case Op::ADDR_LABEL: case Op::BR_INDIRECT: case Op::STORE_ZP:
+                    return false;
+                default: break;
+            }
+            Val v;
+            if ((i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == var) ||
+                (i.dest.isVreg() && i.dest.vregId == var)) {
+                bool st = i.op == Op::STORE;
+                if (st ? !val(i.src1, v) : !derive(i, v)) return false;
+                cur = v.off;
+                v.chain.insert({v.off, vbits});
+                stores.push_back(v.chain);
+                curChain = v.chain;
+                continue;
+            }
+            if (i.dest.isVreg()) { vals.erase(i.dest.vregId); cmps.erase(i.dest.vregId); }
+            if (i.dest.isVreg() && derive(i, v)) { vals[i.dest.vregId] = v; continue; }
+            if (i.op >= Op::CMP_EQ && i.op <= Op::CMP_GEU && i.dest.isVreg()) {
+                int64_t c;
+                Op op = i.op;
+                bool ok = false;
+                if (val(i.src1, v) && isConst(i.src2, c)) ok = true;
+                else if (val(i.src2, v) && isConst(i.src1, c)) {
+                    ok = true;   // c < v: v > c
+                    switch (op) {
+                        case Op::CMP_LT: op = Op::CMP_GT; break;   case Op::CMP_GT: op = Op::CMP_LT; break;
+                        case Op::CMP_LE: op = Op::CMP_GE; break;   case Op::CMP_GE: op = Op::CMP_LE; break;
+                        case Op::CMP_LTU: op = Op::CMP_GTU; break; case Op::CMP_GTU: op = Op::CMP_LTU; break;
+                        case Op::CMP_LEU: op = Op::CMP_GEU; break; case Op::CMP_GEU: op = Op::CMP_LEU; break;
+                        default: break;
+                    }
+                }
+                size_t cb = typeBits(i.resultType);
+                if (ok && cb) cmps[i.dest.vregId] = {v.off, std::min(v.bits, cb), v.chain, op, c, true, b};
+                continue;
+            }
+            auto label = [&](const std::string& l) -> size_t { auto it = at.find(l); return it == at.end() ? SIZE_MAX : it->second; };
+            if (i.op == Op::BR) { to.push_back(label(i.src1.name)); ended = true; }
+            else if (i.op == Op::BR_COND) {
+                size_t t = label(i.dest.name), f = label(i.src2.name);
+                to.push_back(t);
+                to.push_back(f);
+                ended = true;
+                bool tIn = t != SIZE_MAX && loop.count(t), fIn = f != SIZE_MAX && loop.count(f);
+                if (tIn != fIn) {
+                    auto cm = cmps.find(i.src1.isVreg() ? i.src1.vregId : UINT32_MAX);
+                    if (cm != cmps.end()) { tests.push_back(cm->second); tests.back().stayIfTrue = tIn; }
+                    else if (val(i.src1, v)) tests.push_back({v.off, v.bits, v.chain, Op::CMP_NE, 0, tIn, b});
+                }
+            } else if (i.op == Op::SWITCH) {
+                to.push_back(label(i.src2.name));
+                for (const auto& sc : i.switchCases) to.push_back(label(sc.second));
+                ended = true;
+            } else if (i.op == Op::RET || i.op == Op::RET_VOID) ended = true;
+        }
+        if (!ended) to.push_back(b + 1 < n ? b + 1 : SIZE_MAX);
+        for (size_t s : to) {
+            if (s == SIZE_MAX || !loop.count(s)) continue;   // out of the loop
+            if (s == h) {
+                if (haveStep && step != cur) return false;
+                haveStep = true;
+                step = cur;
+                latches.insert(b);
+                continue;
+            }
+            succ[b].push_back(s);
+            auto d = delta.find(s);
+            if (d != delta.end() && d->second != cur) return false;
+            delta[s] = cur;
+            size_t had = entryChain[s].size();
+            entryChain[s].insert(curChain.begin(), curChain.end());
+            if (d == delta.end() || entryChain[s].size() != had) work.push_back(s);
+        }
+    }
+    std::vector<Test> tests;
+    std::vector<Chain> stores;
+    for (auto& [b, t] : testsIn) tests.insert(tests.end(), t.begin(), t.end());
+    for (auto& [b, c] : storesIn) stores.insert(stores.end(), c.begin(), c.end());
+    if (!haveStep || step == 0 || tests.empty()) return false;
+    // dominators in the loop, from its header (the ways followed above)
+    std::vector<size_t> blocks;
+    for (const auto& [b, d] : delta) blocks.push_back(b);
+    std::map<size_t, std::set<size_t>> dom;
+    std::map<size_t, std::vector<size_t>> pred;
+    for (size_t b : blocks) for (size_t s : succ[b]) pred[s].push_back(b);
+    std::set<size_t> all(blocks.begin(), blocks.end());
+    for (size_t b : blocks) dom[b] = b == h ? std::set<size_t>{h} : all;
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t b : blocks) {
+            if (b == h) continue;
+            std::set<size_t> d = all;
+            for (size_t p : pred[b]) {
+                std::set<size_t> x;
+                std::set_intersection(d.begin(), d.end(), dom[p].begin(), dom[p].end(), std::inserter(x, x.begin()));
+                d = std::move(x);
+            }
+            d.insert(b);
+            if (d != dom[b]) { dom[b] = std::move(d); more = true; }
+        }
+    }
+    // the value on entry: the one block jumping in from outside stores a constant
+    size_t entry = SIZE_MAX;
+    for (size_t b = 0; b < n; b++) {
+        if (loop.count(b)) continue;
+        bool into = std::find(ways[b].begin(), ways[b].end(), h) != ways[b].end();
+        if (!into) continue;
+        if (entry != SIZE_MAX) return false;
+        entry = b;
+    }
+    if (entry == SIZE_MAX) return false;
+    int64_t init = 0;
+    bool haveInit = false;
+    for (const Inst& i : fn.blocks[entry].insts) {
+        if (i.op == Op::BR || i.op == Op::BR_COND || i.op == Op::SWITCH) break;
+        if (i.op == Op::ASM_INLINE) haveInit = false;
+        bool st = i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == var;
+        if (!st && !(i.dest.isVreg() && i.dest.vregId == var) &&
+            !(i.op == Op::STORE_ZP && i.src2.isVreg() && i.src2.vregId == var)) continue;
+        const Operand& src = i.src1;
+        haveInit = (st || i.op == Op::CONST || i.op == Op::COPY) && isConst(src, init);
+        if (!haveInit && st && src.isVreg()) {   // (a constant truncated: for a char)
+            auto dc = defCount.find(src.vregId);
+            for (const auto& tb : fn.blocks)
+                for (const auto& t : tb.insts)
+                    if (dc != defCount.end() && dc->second == 1 && t.op == Op::TRUNC && t.dest.isVreg() &&
+                        t.dest.vregId == src.vregId && isConst(t.src1, init)) {
+                        size_t tbits = typeBits(t.resultType);
+                        if (tbits == 8 || tbits == 16) { init &= ((int64_t)1 << tbits) - 1; haveInit = true; }
+                    }
+        }
+    }
+    if (!haveInit) return false;
+    // each test that every way back passes: the passes it allows, the fewest
+    bool found = false;
+    passes = SIZE_MAX;
+    for (const Test& t : tests) {
+        bool every = true;
+        for (size_t l : latches) if (!dom[l].count(t.block)) every = false;
+        if (!every) continue;
+        int64_t limit = (int64_t)1 << (t.bits - 1);
+        if (t.bound < 0 || t.bound >= limit) continue;
+        // (the stores: on each pass that goes round again; the last one's
+        // only where the test reads them, in its chain)
+        Chain own = t.chain;
+        own.insert({t.off, t.bits});
+        size_t p = 0;
+        bool ok = true;
+        auto fits = [&](const Chain& c, int64_t v) {
+            for (const auto& [off, bits] : c) {
+                int64_t x = v + off;
+                if (x < 0 || x >= ((int64_t)1 << (bits - 1))) return false;
+            }
+            return true;
+        };
+        for (int64_t k = 0;; k++) {
+            int64_t v = init + k * step;
+            if (!fits(own, v)) { ok = false; break; }
+            int64_t x = v + t.off;
+            bool r;
+            switch (t.op) {
+                case Op::CMP_LT: case Op::CMP_LTU: r = x < t.bound; break;
+                case Op::CMP_LE: case Op::CMP_LEU: r = x <= t.bound; break;
+                case Op::CMP_GT: case Op::CMP_GTU: r = x > t.bound; break;
+                case Op::CMP_GE: case Op::CMP_GEU: r = x >= t.bound; break;
+                case Op::CMP_NE: r = x != t.bound; break;
+                case Op::CMP_EQ: r = x == t.bound; break;
+                default: ok = false; r = false; break;
+            }
+            if (!ok) break;
+            p++;
+            if (r != t.stayIfTrue) break;
+            for (const auto& c : stores) if (!fits(c, v)) ok = false;
+            if (!ok || p > maxPasses) { ok = false; break; }
+        }
+        if (!ok) continue;
+        found = true;
+        passes = std::min(passes, p);
+    }
+    return found;
+}
+
+} // namespace
+
 // __budget's loops (#773): a counted for loop (matchForLoop: a constant
 // start, end and step, the variable written only by its increment, the
 // body entered only at its top) gets .loopbound N at the start of its
 // condition, N the times the condition runs (its iterations + 1), for the
-// check of the code's time (BudgetCheck.hpp). Always on: a budget in another
+// check of the code's time (BudgetCheck.hpp); the other loops (while, do)
+// that countLoop counts get .loopbound N at their header, N the times it
+// runs. Always on: a budget in another
 // file can call the function. A copy of the condition (inlined, unrolled)
 // runs at most as often, so the tag stays true where passes copy it.
 void markLoopBounds(Module& mod) {
@@ -4861,6 +5174,38 @@ void markLoopBounds(Module& mod) {
             if (!cb.insts.empty()) m.loc = cb.insts.front().loc;
             cb.insts.insert(cb.insts.begin(), m);
             trace("loopbound", fn.name, cb.label + ": " + std::to_string(L.values.size()) + " iterations", m.loc);
+        }
+        // the other loops: while, do (countLoop)
+        std::set<uint32_t> addressed;
+        for (const auto& b : fn.blocks)
+            for (const auto& i : b.insts)
+                if (i.op == Op::ADDR_LOCAL && i.src1.isVreg()) addressed.insert(i.src1.vregId);
+        for (const auto& [h, loop] : naturalLoops(fn)) {
+            Block& hb = fn.blocks[h];
+            if (!hb.insts.empty() && hb.insts.front().op == Op::MARK &&
+                hb.insts.front().asmText.compare(0, 10, ".loopbound") == 0) continue;
+            bool ok = true;
+            for (size_t b : loop) if (fn.addressTakenLabels.count(fn.blocks[b].label)) ok = false;
+            if (!ok) continue;
+            // the variables written in the loop: each tried
+            std::set<uint32_t> vars;
+            for (size_t b : loop)
+                for (const auto& i : fn.blocks[b].insts) {
+                    uint32_t w = i.op == Op::STORE && i.src2.isVreg() ? i.src2.vregId : i.dest.isVreg() ? i.dest.vregId : UINT32_MAX;
+                    if (w != UINT32_MAX && fn.localSlotVregs.count(w) && !fn.memoryVregs.count(w) && !addressed.count(w)) vars.insert(w);
+                }
+            size_t best = SIZE_MAX;
+            for (uint32_t v : vars) {
+                size_t p;
+                if (countLoop(fn, h, loop, defCount, v, 1u << 20, p)) best = std::min(best, p);
+            }
+            if (best == SIZE_MAX) continue;
+            Inst m;
+            m.op = Op::MARK;
+            m.asmText = ".loopbound " + std::to_string(best);
+            if (!hb.insts.empty()) m.loc = hb.insts.front().loc;
+            hb.insts.insert(hb.insts.begin(), m);
+            trace("loopbound", fn.name, hb.label + ": runs at most " + std::to_string(best) + " times", m.loc);
         }
     }
 }

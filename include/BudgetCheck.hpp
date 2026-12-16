@@ -17,7 +17,7 @@
 // ln45: the object carries it (OPT_BUDGET, O45Types.hpp), and ln45 follows
 // its paths through the linked program (O45Linker::checkBudgets).
 // A loop needs a bound: .loopbound N before its first instruction (cc45
-// puts one on each counted for loop; N: the most times that instruction
+// puts one on each loop it counts: for, while, do; N: the most times that instruction
 // runs each time the loop is entered). A loop takes at most (N - 1) times
 // its longest way round, plus its longest way out. Loops are found as the
 // machine code's natural loops (a jump back to an instruction that every
