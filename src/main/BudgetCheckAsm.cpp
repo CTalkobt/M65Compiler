@@ -43,6 +43,12 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
             uint32_t off;
             if (placeOf(*st, seg, off)) in.fill[{seg, off + (uint32_t)st->padFillFrom}] = (uint32_t)(st->size - st->padFillFrom);
         }
+        if (st->size > 0 && !st->padLoops.empty()) {   // (exact's delay loops: their exact times)
+            int seg;
+            uint32_t off;
+            if (placeOf(*st, seg, off))
+                for (const auto& [o, n] : st->padLoops) in.bounds[{seg, off + o}] = n | kExactBound;
+        }
         if (!st->label.empty() && st->label.rfind(kPadLabel, 0) == 0) {
             int seg;
             uint32_t off;
@@ -264,13 +270,15 @@ bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const st
         n->address = ref.address;
         return n;
     };
-    auto padStatement = [&](const Statement& ref, const std::vector<uint8_t>& bytes, int fillFrom) {
+    auto padStatement = [&](const Statement& ref, const std::vector<uint8_t>& bytes, int fillFrom,
+                            const std::vector<std::pair<uint32_t, uint32_t>>& loops = {}) {
         auto n = like(ref);
         n->type = Statement::DIRECTIVE;
         n->dir.name = "pad";
         for (uint8_t b : bytes) n->dir.arguments.push_back(std::to_string(b));
         n->size = (int)bytes.size();
         n->padFillFrom = fillFrom;
+        n->padLoops = loops;
         n->noOpt = true;
         return n;
     };
@@ -296,13 +304,13 @@ bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const st
                 long i = endingAt(p);
                 if (i < 0) { fail(p, "no place for the padding here"); continue; }
                 put.index = i + 1;
-                put.sts.push_back(padStatement(*sts[i], p.bytes, -1));
+                put.sts.push_back(padStatement(*sts[i], p.bytes, -1, p.loops));
                 break;
             }
             case Pad::Entry: {
                 long i = at(p);
                 if (i < 0) { fail(p, "the padding would go inside an operation of ca45's"); continue; }
-                auto n = padStatement(*sts[i], p.bytes, p.fillFrom);
+                auto n = padStatement(*sts[i], p.bytes, p.fillFrom, p.loops);
                 n->label = sts[i]->label;   // (after the label: on every path to it)
                 sts[i]->label.clear();
                 put.index = i;
@@ -341,7 +349,7 @@ bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const st
                 b->instr.operandTokenIndex = ti;
                 b->hasBranchOffset = false;
                 put.index = i + 1;
-                if (!p.bytes.empty()) put.sts.push_back(padStatement(*b, p.bytes, -1));
+                if (!p.bytes.empty()) put.sts.push_back(padStatement(*b, p.bytes, -1, p.loops));
                 put.sts.push_back(std::move(go));
                 auto l = like(*b);
                 l->type = Statement::NONE;

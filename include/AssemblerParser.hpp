@@ -452,6 +452,7 @@ public:
         bool reportedLoopInline = false; // -Roptimizer said SeqExtract left its loop inline
         bool reportedDead = false; // -Roptimizer has reported it left out after a return (#365)
         int padFillFrom = -1;      // (.pad, __budget exact's, #773) its bytes from here on: filler, not code
+        std::vector<std::pair<uint32_t, uint32_t>> padLoops;   // (.pad) its delay loops: a dex's offset, its times
         std::vector<uint8_t> bytes; // Captured machine code for listing
 
         // Branch offset resolved during pass2 convergence — used by generator

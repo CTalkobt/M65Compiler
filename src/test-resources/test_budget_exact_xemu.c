@@ -3,7 +3,7 @@
 // turned round over them, filler after a routine's return). The padded code
 // must still do what it did, on every path; in a loop, every time round.
 //
-// Expected at $C000: 01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 AA
+// Expected at $C000: 01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 AA
 
 #define RESULT(i) (*(volatile unsigned char *)(0xC000 + (i)))
 
@@ -71,6 +71,15 @@ __budget(cycles = 900, exact) void lnest(void) {
         for (unsigned char j = 0; j < 3; j++) if (t[j] > i) w++;
 }
 
+// a long gap: delay loops (php phx ldx #n, dex bne, plx plp), the
+// parameter kept through them; and in a branch's shorter way
+__budget(cycles = 600, exact) unsigned char __fastcall__ addp(unsigned char a) {
+    return a + 12;
+}
+__budget(cycles = 300, exact) void lopsided(void) {
+    if (v == 3) { t[0] = 1; t[1] = 2; t[2] = 3; t[3] = 4; t[0] = 5; t[1] = 6; t[2] = 7; t[3] = 8; w = 23; }
+}
+
 void main() {
     v = 1; ifelse(); RESULT(0) = w;                          // 1
     v = 0; ifelse(); RESULT(1) = w + t[0] - 3;               // 2
@@ -93,5 +102,7 @@ void main() {
     lwh();   RESULT(17) = w + 0x0D;                          // 1 + 1 + 2 + 2: 19 (0x13)
     ldo();   RESULT(18) = w + 0x13;                          // 1: 20 (0x14)
     lnest(); RESULT(19) = w + 0x10;                          // 3 + 2: 21 (0x15)
-    RESULT(20) = 0xAA;
+    RESULT(20) = addp(10);                                   // 22 (0x16)
+    w = 23; v = 2; lopsided(); RESULT(21) = w;               // 23 (0x17, unchanged)
+    RESULT(22) = 0xAA;
 }

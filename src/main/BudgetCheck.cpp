@@ -264,9 +264,11 @@ public:
             std::string why;
             if (cycles < 0 || (canFill && bytes >= cycles)) {
                 // (bytes only, or room after the code: the cycles at the start, the rest filler)
+                // (bytes only: NOPs, as many as the bytes; cycles: a delay)
                 long c = cycles < 0 ? (canFill ? 0 : bytes) : cycles;
-                if (!delay(c, zpz, p.bytes)) why = "a NOP cannot go before an instruction with a (zp),z operand";
-                long f = bytes - c;
+                bool ok = cycles < 0 ? nopDelay(c, zpz, p.bytes) : delay(c, zpz, p.bytes, p.loops);
+                if (!ok) why = "a NOP cannot go before an instruction with a (zp),z operand";
+                long f = bytes - (long)p.bytes.size();
                 if (why.empty() && f > 0) {
                     Pad fp;
                     fp.kind = Pad::Fill;
@@ -275,8 +277,10 @@ public:
                     fp.bytes.assign((size_t)f, 0xEA);
                     pads.push_back(fp);
                 }
-            } else if (bytes < 0 || bytes == cycles) {
-                if (!delay(cycles, zpz, p.bytes)) why = "a NOP cannot go before an instruction with a (zp),z operand";
+            } else if (bytes < 0) {
+                if (!delay(cycles, zpz, p.bytes, p.loops)) why = "a NOP cannot go before an instruction with a (zp),z operand";
+            } else if (bytes == cycles) {
+                if (!nopDelay(cycles, zpz, p.bytes)) why = "a NOP cannot go before an instruction with a (zp),z operand";
             } else if (bytes > cycles) {
                 // NOPs, then a bra over the filler (4 cycles)
                 long f = bytes - cycles + 2;
@@ -290,19 +294,34 @@ public:
                     p.bytes.insert(p.bytes.end(), (size_t)f, 0xEA);
                 }
             } else {
-                // more cycles than bytes: bra *+2 (2 bytes, 4 cycles) and
-                // php plp (2 bytes, 7 cycles) for the cycles over a NOP's one
-                long e = cycles - bytes;
+                // more cycles than bytes: k delay loops (9 bytes, 19 to 1294
+                // cycles each, 4 more than a multiple of 5), then bra *+2 (2
+                // bytes, 4 cycles) and php plp (2 bytes, 7 cycles) for the
+                // cycles over a NOP's one; the fewest loops
                 bool ok = false;
-                for (long q = e / 5; q >= 0 && !ok; q--) {
-                    long rest = e - 5 * q;
-                    if (rest % 2) continue;
-                    long a = rest / 2, n = bytes - 2 * a - 2 * q;
-                    if (n < 0) continue;
-                    p.bytes.assign((size_t)n, 0xEA);
-                    for (long i = 0; i < a; i++) { p.bytes.push_back(0x80); p.bytes.push_back(0x00); }
-                    for (long i = 0; i < q; i++) { p.bytes.push_back(0x08); p.bytes.push_back(0x28); }
-                    ok = true;
+                for (long k = 0; !ok && 9 * k <= bytes; k++) {
+                    long b = bytes - 9 * k;
+                    for (long e = 0; !ok && 2 * e <= 5 * b; e++) {   // (the mix's cycles over its bytes)
+                        long L = cycles - b - e;                    // (the loops')
+                        if (k == 0 ? L != 0 : (L < 19 * k || L > 1294 * k || (L - 4 * k) % 5 != 0)) continue;
+                        for (long q = e / 5; q >= 0 && !ok; q--) {
+                            long rest = e - 5 * q;
+                            if (rest % 2) continue;
+                            long a = rest / 2, n = b - 2 * a - 2 * q;
+                            if (n < 0) break;   // (fewer php plp: more bytes)
+                            p.bytes.assign((size_t)n, 0xEA);
+                            for (long i = 0; i < a; i++) { p.bytes.push_back(0x80); p.bytes.push_back(0x00); }
+                            for (long i = 0; i < q; i++) { p.bytes.push_back(0x08); p.bytes.push_back(0x28); }
+                            // (the loops' cycles shared: each 19 + 5j)
+                            long extra = (L - 19 * k) / 5;
+                            for (long i = 0; i < k; i++) {
+                                long j = std::min(255L, extra);
+                                extra -= j;
+                                delayLoop(19 + 5 * j, p.bytes, p.loops);
+                            }
+                            ok = true;
+                        }
+                    }
                 }
                 if (!ok) why = std::to_string(cycles) + " more cycles in only " + std::to_string(bytes) + " more bytes";
             }
@@ -377,9 +396,34 @@ private:
         return in.ok && in.op.mode == AddressingMode::BASE_PAGE_INDIRECT_Z;
     }
 
-    // c cycles of code that changes nothing: NOPs; before a (zp),z
-    // instruction (a NOP there would make it [zp],z) the last 4 a bra *+2
-    static bool delay(long c, bool zpz, std::vector<uint8_t>& out) {
+    // a delay loop of c cycles (19 to 1294): php 3, phx 3, ldx #n 2, dex 1
+    // and bne 4 (n - 1) times, then dex and bne 2, plx 4, plp 4: 14 + 5n in
+    // 9 bytes, the registers and flags as they were (2 bytes below the stack
+    // pointer written); the rest (c - 14) % 5 NOPs before it
+    static void delayLoop(long c, std::vector<uint8_t>& out, std::vector<std::pair<uint32_t, uint32_t>>& loops) {
+        long n = (c - 14) / 5, r = (c - 14) % 5;
+        out.insert(out.end(), (size_t)r, 0xEA);
+        loops.push_back({(uint32_t)out.size() + 4, (uint32_t)n});
+        const uint8_t seq[] = {0x08, 0xDA, 0xA2, (uint8_t)(n & 0xFF), 0xCA, 0xD0, 0xFD, 0xFA, 0x28};
+        out.insert(out.end(), seq, seq + sizeof seq);
+    }
+
+    // c cycles of code that changes nothing: NOPs, from 19 delay loops (each
+    // 1294 at most: as many as that needs, the cycles shared); before a
+    // (zp),z instruction (a NOP there would make it [zp],z) the last 4 a bra
+    // *+2 (a loop ends in plp)
+    static bool delay(long c, bool zpz, std::vector<uint8_t>& out, std::vector<std::pair<uint32_t, uint32_t>>& loops) {
+        out.clear();
+        loops.clear();
+        if (c < 19) return nopDelay(c, zpz, out);
+        long k = (c + 1293) / 1294;
+        for (long i = 0; i < k; i++) delayLoop(c / k + (i < c % k ? 1 : 0), out, loops);
+        return true;
+    }
+
+    // c cycles of NOPs (as many bytes; before a (zp),z instruction the last
+    // 4 a bra *+2)
+    static bool nopDelay(long c, bool zpz, std::vector<uint8_t>& out) {
         out.clear();
         if (c <= 0) return true;
         if (!zpz) {
@@ -620,7 +664,7 @@ private:
                         p.seg = segOf(k);
                         p.off = offOf(k);
                         p.cycles = std::max(0L, f - t + 2 * s.taken - 4);
-                        p.bytes.assign((size_t)p.cycles, 0xEA);
+                        delay(p.cycles, false, p.bytes, p.loops);   // (before the bra)
                         pads.push_back(p);
                         v = f + s.taken;
                     }
@@ -647,7 +691,7 @@ private:
             p.seg = segOf(at);
             p.off = offOf(at);
             p.cycles = c;
-            if (delay(c, isZpz(at), p.bytes)) {
+            if (delay(c, isZpz(at), p.bytes, p.loops)) {
                 pads.push_back(p);
                 return;
             }
