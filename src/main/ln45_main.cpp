@@ -94,6 +94,8 @@ static void printUsage(const char* progName) {
     std::cout << "                        again, the base-page blocks chosen for this program)" << std::endl;
     std::cout << "  --lto-report=FILE     What link-time code generation chose: each function's base-page" << std::endl;
     std::cout << "                        variables, what each saves, where the blocks went" << std::endl;
+    std::cout << "  -Rbudget       A note for each __budget the link checks and is met: its longest path's cycles" << std::endl;
+    std::cout << "                 and its code's bytes (cc45's -Rbudget)" << std::endl;
     std::cout << "  -Wthunk        Warn (but still generate thunks) on convention mismatches" << std::endl;
     std::cout << "  -Wno-override  No warning when the program's own definition of a library function" << std::endl;
     std::cout << "                 takes a library object's call (a program's putchar for printf)" << std::endl;
@@ -147,7 +149,7 @@ int main(int argc, char** argv) {
     int stackPage = O45Linker::STACK_PAGE_NONE;   // --stack-page
     std::map<std::string, uint32_t> sectionAddrs;   // --section NAME=ADDR
     uint32_t ramTop = 0xC000;   // bank 0 reads as RAM below $C000 in C65 mode
-    bool gcObjects = true, printGc = false, gcInputs = false;
+    bool gcObjects = true, printGc = false, gcInputs = false, budgetNotes = false;
     std::vector<std::string> keepSyms;
     std::string mapFile;
     bool debugFile = false;   // -g: <output>.dbg
@@ -380,6 +382,7 @@ int main(int argc, char** argv) {
             catch (...) { std::cerr << "ln45: error: invalid --bss-fill value '" << arg.substr(11) << "' (a byte: 0-255, $FF, 0xFF)" << std::endl; return 1; }
             bssFill = (int)fv;
         }
+        else if (arg == "-Rbudget") { budgetNotes = true; }
         else if (arg == "-Wthunk") { thunkMode = O45Linker::THUNK_WARN; }
         else if (arg == "-Wno-override") { warnOverride = false; }
         else if (arg == "-Woverride") { warnOverride = true; }
@@ -420,6 +423,7 @@ int main(int argc, char** argv) {
     linker.setWarnOverride(warnOverride);
     linker.setSacOverlay(sacOverlay);
     linker.setGcObjects(gcObjects);
+    linker.setBudgetNotes(budgetNotes);
     linker.setGcInputs(gcInputs);
     for (const auto& k : keepSyms) linker.addKeepSymbol(k);
     if (bssFill >= 0) linker.setBssFill((uint8_t)bssFill);
@@ -793,6 +797,12 @@ int main(int argc, char** argv) {
     auto binary = linker.link(linkErr, false);
     if (binary.empty()) {
         std::cerr << "ln45: link error: " << linkErr << std::endl;
+        return 1;
+    }
+    // __budget (#773): the limits the objects left to the link
+    for (const auto& n : linker.budgetNoteList()) std::cerr << n << std::endl;
+    if (!linker.budgetErrors().empty()) {
+        for (const auto& e : linker.budgetErrors()) std::cerr << e << std::endl;
         return 1;
     }
     if (!ltoReport.empty()) {

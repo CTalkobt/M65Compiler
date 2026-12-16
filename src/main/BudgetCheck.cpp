@@ -100,10 +100,13 @@ Ins decode(const std::vector<uint8_t>& b, size_t i) {
     return in;
 }
 
-// A problem on a path: its message, at an instruction
+// A problem on a path: its message, at an instruction (external: a call or
+// jump into another object, which ln45 can follow)
 struct PathError {
     std::string msg;
     uint64_t where;
+    bool external = false;
+    int callLine = -1;        // (in code with no line of the budget's) the line of the call that got there
 };
 
 uint64_t key(int seg, uint32_t off) { return ((uint64_t)seg << 32) | off; }
@@ -112,67 +115,15 @@ uint32_t offOf(uint64_t k) { return (uint32_t)k; }
 
 class Checker {
 public:
-    Checker(AssemblerParser& p, const std::vector<Segment>& s, const std::vector<std::string>& imports)
-        : parser_(p), segs_(s), imports_(imports) {
-        for (size_t i = 0; i < segs_.size(); i++) {
-            segIndex_[segs_[i].name] = (int)i;
+    Checker(const Input& in, bool notes) : in_(in), segs_(in.segments), notes_(notes) {
+        for (size_t i = 0; i < segs_.size(); i++)
             if (segs_[i].relocs)
                 for (const auto& r : *segs_[i].relocs) relocAt_[key((int)i, r.offset)] = &r;
-        }
-        lines_.resize(segs_.size());
-        // (a function's code before its first .loc, its entry: line 0, not
-        // the line of the function before it)
-        bool entry = false;
-        for (const auto& st : parser_.statements) {
-            if (st->deleted) continue;
-            if (st->type == AssemblerParser::Statement::INSTRUCTION && st->instr.mnemonic == "proc") entry = true;
-            if (st->type == AssemblerParser::Statement::DIRECTIVE && st->dir.name == "loc") entry = false;
-            if (st->size <= 0 || st->sourceLine <= 0) continue;
-            auto si = segIndex_.find(st->segmentName);
-            if (si == segIndex_.end()) continue;
-            const Segment& g = segs_[si->second];
-            if (st->address < g.base || st->address - g.base >= g.body->size()) continue;
-            lines_[si->second][st->address - g.base] = entry ? 0 : st->sourceLine;
-            if (st->selfModified) selfModified_.insert(key(si->second, st->address - g.base));
-        }
     }
 
-    void run() {
-        struct Marker { const AssemblerParser::Statement* st; int seg; uint32_t off; long id, cycles, bytes, exact, line, column; std::string file; };
-        std::vector<Marker> begins;
-        std::map<long, std::set<uint64_t>> ends;
-        for (const auto& st : parser_.statements) {
-            if (st->deleted || st->type != AssemblerParser::Statement::DIRECTIVE) continue;
-            std::string d = st->dir.name;
-            std::transform(d.begin(), d.end(), d.begin(), ::tolower);
-            if (d != "budget" && d != "endbudget") continue;
-            auto si = segIndex_.find(st->segmentName);
-            if (si == segIndex_.end()) continue;   // (a segment with no code)
-            const Segment& g = segs_[si->second];
-            uint32_t off = st->address - g.base;
-            std::vector<long> a;
-            std::string file;
-            for (const auto& s : st->dir.arguments) {
-                // (numbers, then the file: a string, its quotes kept or not)
-                size_t used = 0;
-                long v = 0;
-                try { v = std::stol(s, &used, 0); } catch (...) { used = 0; }
-                if (used && used == s.size()) { a.push_back(v); continue; }
-                file = s;
-                if (file.size() >= 2 && file.front() == '"' && file.back() == '"') file = file.substr(1, file.size() - 2);
-            }
-            if (d == "endbudget") {
-                if (!a.empty()) ends[a[0]].insert(key(si->second, off));
-                continue;
-            }
-            if (a.size() < 5) {
-                errors_.push_back(where(st.get(), 0) + "error: .budget takes id, cycles, bytes, exact, line, column, \"file\"");
-                continue;
-            }
-            begins.push_back({st.get(), si->second, off, a[0], a[1], a[2], a[3], a[4], a.size() > 5 ? a[5] : 1,
-                              file.empty() ? st->sourceFile : file});
-        }
-        for (const auto& m : begins) {
+    Result run() {
+        for (size_t mi = 0; mi < in_.markers.size(); mi++) {
+            const Marker& m = in_.markers[mi];
             const std::string& file = m.file;
             std::string spec;
             if (m.cycles > 0) spec += "cycles = " + std::to_string(m.cycles);
@@ -182,25 +133,25 @@ public:
             auto report = [&](Severity sev, const std::string& msg) {
                 std::string text = file.empty() ? "cc45: " + std::string(sev == Severity::Error ? "error: " : "note: ") + msg
                                                 : formatDiagnostic(file, (int)m.line, (int)std::max(1L, m.column), sev, msg);
-                if (sev == Severity::Error) errors_.push_back(text);
-                else parser_.addWarning(text);
+                (sev == Severity::Error ? out_.errors : out_.notes).push_back(text);
             };
             if (m.exact) {
                 report(Severity::Error, head + ": 'exact' is not supported yet (#773)");
                 continue;
             }
             Region r;
-            if (m.id != 0) {
-                auto e = ends.find(m.id);
-                if (e != ends.end()) r.stop = e->second;
-            }
+            for (uint32_t e : m.ends) r.stop.insert(key(m.seg, e));
             uint64_t start = key(m.seg, m.off);
             long cycles = 0;
             try {
                 cycles = walk(r, start);
             } catch (const PathError& pe) {
                 calleeOnPath_.clear();
-                report(Severity::Error, head + ": " + pe.msg + lineSuffix(pe.where));
+                if (pe.external && !in_.linked) {   // (ln45 follows it)
+                    out_.deferred.push_back(mi);
+                    continue;
+                }
+                report(Severity::Error, head + ": " + pe.msg + lineSuffix(pe));
                 continue;
             }
             long bytes = 0;
@@ -216,11 +167,11 @@ public:
                                             std::to_string(bytes - m.bytes) + " over");
                 bad = true;
             }
-            if (!bad && parser_.reportBudget)
+            if (!bad && notes_)
                 report(Severity::Note, head + ": the longest path takes " + std::to_string(cycles) + " cycles; its code is " +
                                            std::to_string(bytes) + " bytes" + breakdown(r, start));
         }
-        if (!errors_.empty()) throw AsmDiagnostics(errors_);
+        return out_;
     }
 
 private:
@@ -233,31 +184,39 @@ private:
         std::set<uint64_t> onPath;
     };
 
-    AssemblerParser& parser_;
+    const Input& in_;
     const std::vector<Segment>& segs_;
-    const std::vector<std::string>& imports_;
-    std::map<std::string, int> segIndex_;
+    bool notes_;
+    Result out_;
     std::map<uint64_t, const O45Reloc*> relocAt_;
-    std::vector<std::map<uint32_t, int>> lines_;   // per segment: an offset -> its C line
-    std::set<uint64_t> selfModified_;              // instructions a store writes into (sta lbl+1)
-    std::vector<std::string> errors_;
     std::map<uint64_t, long> calleeCycles_;
     std::set<uint64_t> calleeOnPath_;
 
-    std::string where(const AssemblerParser::Statement* st, int) {
-        return (st->sourceFile.empty() ? std::string("cc45") : st->sourceFile) + ":" + std::to_string(st->sourceLine) + ": ";
-    }
-
     int lineAt(uint64_t k) {
-        const auto& m = lines_[segOf(k)];
+        if ((size_t)segOf(k) >= in_.lines.size()) return -1;
+        const auto& m = in_.lines[segOf(k)];
         auto it = m.upper_bound(offOf(k));
-        if (it == m.begin()) return 0;
+        if (it == m.begin()) return -1;
         return std::prev(it)->second;
     }
 
-    std::string lineSuffix(uint64_t k) {
-        int l = lineAt(k);
-        return l > 0 ? " (line " + std::to_string(l) + ")" : " (the function's entry)";
+    static std::string lineName(int l) {
+        return l > 0 ? "line " + std::to_string(l) : l == 0 ? std::string("entry") : std::string("other code");
+    }
+
+    std::string lineSuffix(const PathError& pe) {
+        int l = lineAt(pe.where);
+        if (l > 0) return " (line " + std::to_string(l) + ")";
+        if (l == 0) return " (the function's entry)";
+        // (code of another object: the routine, and the call that got there)
+        std::string s = " (in ";
+        const std::string* name = nullptr;
+        for (const auto& [at, n] : in_.names)
+            if (at.first == segOf(pe.where) && at.second <= offOf(pe.where)) name = &n;
+        s += name ? "'" + *name + "'" : std::string("code linked from elsewhere");
+        if (pe.callLine > 0) s += ", called on line " + std::to_string(pe.callLine);
+        else if (pe.callLine == 0) s += ", called in the function's entry";
+        return s + ")";
     }
 
     // the longest path's cycles by C line, the most first (at most four)
@@ -274,12 +233,15 @@ private:
         }
         std::vector<std::pair<long, int>> v;
         for (const auto& [l, c] : byLine) v.push_back({c, l});
-        if (v.empty()) return "";
-        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+        if (byLine.empty() || byLine.rbegin()->first <= 0) return "";   // (no C line in it: code written by hand)
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+            if (a.first != b.first) return a.first > b.first;
+            if ((a.second > 0) != (b.second > 0)) return a.second > 0;   // (lines before entry / other code)
+            return a.second > 0 ? a.second < b.second : a.second > b.second;
+        });
         std::string s = " (";
         for (size_t i = 0; i < v.size() && i < 4; i++)
-            s += (i ? ", " : "") + (v[i].second > 0 ? "line " + std::to_string(v[i].second) : std::string("entry")) + ": " +
-                 std::to_string(v[i].first);
+            s += (i ? ", " : "") + lineName(v[i].second) + ": " + std::to_string(v[i].first);
         if (v.size() > 4) s += ", ...";
         return s + ")";
     }
@@ -288,41 +250,52 @@ private:
         return (uint16_t)((*g.body)[off] | ((*g.body)[off + 1] << 8));
     }
 
-    // where a jmp / jsr at k (its operand at k + at + 1) goes: code of this
-    // object (true, into to), else a PathError naming the place
-    bool target(uint64_t k, const Ins& in, uint64_t& to, const char* what) {
+    static std::string hex4(uint16_t a) {
+        char hex[8];
+        snprintf(hex, sizeof hex, "$%04X", a);
+        return hex;
+    }
+
+    // where a jmp / jsr at k (its operand at k + at + 1) goes: into code
+    // given (into to), else a PathError naming the place
+    void target(uint64_t k, const Ins& in, uint64_t& to, const char* what) {
         int si = segOf(k);
         const Segment& g = segs_[si];
         uint32_t opOff = offOf(k) + in.at + 1;
         uint16_t addr = word(g, opOff);
-        auto r = relocAt_.find(key(si, opOff));
-        if (r == relocAt_.end()) {
-            if (selfModified_.count(k))   // (a call through a pointer: its address stored into the jmp)
-                throw PathError{"a jump or call through a pointer: its time is not known", k};
-            char hex[8];
-            snprintf(hex, sizeof hex, "$%04X", addr);
-            throw PathError{std::string(what) + " " + hex + ", outside the program: its time is not known", k};
-        }
-        const O45Reloc& rel = *r->second;
-        if (rel.segment == SEG_EXTERNAL) {
-            std::string name = rel.symbolIndex < imports_.size() ? imports_[rel.symbolIndex] : "?";
-            throw PathError{std::string(what) + " '" + name +
-                                "', which is in another file or the library: not supported in a budget yet (#773)", k};
-        }
+        if (in_.selfModified.count({si, offOf(k)}))   // (a call through a pointer: its address stored into the jmp)
+            throw PathError{"a jump or call through a pointer: its time is not known", k};
         auto inSeg = [&](int s) {
             const Segment& t = segs_[s];
             return addr >= t.base && addr - t.base < t.body->size();
         };
-        int ts = -1;
-        if (!rel.baseSeg.empty()) {
-            auto it = segIndex_.find(rel.baseSeg);
-            if (it != segIndex_.end() && inSeg(it->second)) ts = it->second;
+        if (in_.linked) {
+            // (the program linked: the operand is where it goes, also from the
+            // code ln45 makes, a thunk's; the place running it preferred)
+            int ts = inSeg(si) ? si : -1;
+            for (size_t s = 0; ts < 0 && s < segs_.size(); s++) if (inSeg((int)s)) ts = (int)s;
+            if (ts < 0)
+                throw PathError{std::string(what) + " " + hex4(addr) + ", outside the program: its time is not known", k};
+            to = key(ts, addr - segs_[ts].base);
+            return;
         }
+        auto r = relocAt_.find(key(si, opOff));
+        if (r == relocAt_.end())
+            throw PathError{std::string(what) + " " + hex4(addr) + ", outside the program: its time is not known", k};
+        const O45Reloc& rel = *r->second;
+        if (rel.segment == SEG_EXTERNAL) {
+            std::string name = rel.symbolIndex < in_.imports.size() ? in_.imports[rel.symbolIndex] : "?";
+            throw PathError{std::string(what) + " '" + name + "', which is in another file or the library", k, true};
+        }
+        int ts = -1;
+        if (!rel.baseSeg.empty())
+            for (size_t s = 0; s < segs_.size() && ts < 0; s++)
+                if (segs_[s].name == rel.baseSeg && inSeg((int)s)) ts = (int)s;
         if (ts < 0 && inSeg(si)) ts = si;
         for (size_t s = 0; ts < 0 && s < segs_.size(); s++) if (inSeg((int)s)) ts = (int)s;
-        if (ts < 0) throw PathError{std::string(what) + " an address outside the code", k};
+        if (ts < 0)
+            throw PathError{std::string(what) + " " + hex4(addr) + ", outside the program's code: its time is not known", k};
         to = key(ts, addr - segs_[ts].base);
-        return true;
     }
 
     // a called routine's longest path, to its return
@@ -332,7 +305,14 @@ private:
         if (calleeOnPath_.count(k)) throw PathError{"a recursive call: its time is not known", from};
         calleeOnPath_.insert(k);
         Region r;
-        long v = walk(r, k);
+        long v;
+        try {
+            v = walk(r, k);
+        } catch (PathError& pe) {
+            // (a problem in code of another object: the call into it, from the budget's)
+            if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(from);
+            throw;
+        }
         calleeOnPath_.erase(k);
         calleeCycles_[k] = v;
         return v;
@@ -381,7 +361,13 @@ private:
         } else if (mn == "jmp" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             target(k, in, to, "jumps to");
-            best = own + walk(r, to);
+            try {
+                best = own + walk(r, to);
+            } catch (PathError& pe) {
+                // (a tail call into code of another object: the line of the jump)
+                if (lineAt(pe.where) < 0 && pe.callLine < 0 && lineAt(k) >= 0) pe.callLine = lineAt(k);
+                throw;
+            }
             nx = to;
         } else if (mn == "jsr" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
@@ -403,14 +389,121 @@ private:
     }
 };
 
-}  // namespace
-
-void check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports) {
-    bool any = false;
-    for (const auto& st : parser.statements)
-        if (!st->deleted && st->type == AssemblerParser::Statement::DIRECTIVE && st->dir.name == "budget") { any = true; break; }
-    if (!any) return;
-    Checker(parser, segments, imports).run();
+void put32(std::vector<uint8_t>& p, uint32_t v) { for (int i = 0; i < 4; i++) p.push_back((uint8_t)(v >> (8 * i))); }
+uint32_t get32(const std::vector<uint8_t>& p, size_t& i) {
+    uint32_t v = p[i] | (p[i + 1] << 8) | (p[i + 2] << 16) | ((uint32_t)p[i + 3] << 24);
+    i += 4;
+    return v;
 }
 
+}  // namespace
+
+Result run(const Input& in, bool notes) { return Checker(in, notes).run(); }
+
+// OPT_BUDGET records (O45Types.hpp): a kind byte, then
+//   'F' the file of the budgets after it (NUL-terminated)
+//   'B' a budget: offset(4) cycles(4) bytes(4) flags(1: bit 0 exact) line(4)
+//       column(2) count(1), then count offsets(4) of its ends
+//   'E' more ends of the last budget: offsets(4)
+//   'L' the line map: offset(4) line(4, signed) pairs, where the line changes
+//   'S' the instructions a store writes into: offsets(4)
+std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, const std::map<uint32_t, int>& lines,
+                                         const std::set<uint32_t>& selfModified) {
+    std::vector<std::vector<uint8_t>> recs;
+    const size_t max = O45_OPT_PAYLOAD_MAX;
+    std::string file;
+    bool first = true;
+    for (const auto& m : markers) {
+        if (first || m.file != file) {
+            file = m.file;
+            first = false;
+            std::vector<uint8_t> f{'F'};
+            std::string name = file.size() > max - 2 ? file.substr(file.size() - (max - 2)) : file;
+            f.insert(f.end(), name.begin(), name.end());
+            f.push_back(0);
+            recs.push_back(f);
+        }
+        std::vector<uint8_t> b{'B'};
+        put32(b, m.off);
+        put32(b, (uint32_t)m.cycles);
+        put32(b, (uint32_t)m.bytes);
+        b.push_back(m.exact ? 1 : 0);
+        put32(b, (uint32_t)m.line);
+        b.push_back((uint8_t)m.column);
+        b.push_back((uint8_t)(m.column >> 8));
+        size_t n = std::min(m.ends.size(), (max - b.size() - 1) / 4);
+        b.push_back((uint8_t)n);
+        for (size_t i = 0; i < n; i++) put32(b, m.ends[i]);
+        recs.push_back(b);
+        for (size_t i = n; i < m.ends.size();) {
+            std::vector<uint8_t> e{'E'};
+            for (; i < m.ends.size() && e.size() + 4 <= max; i++) put32(e, m.ends[i]);
+            recs.push_back(e);
+        }
+    }
+    std::vector<uint8_t> l{'L'};
+    int last = -2;
+    for (const auto& [off, line] : lines) {
+        if (line == last) continue;
+        last = line;
+        if (l.size() + 8 > max) { recs.push_back(l); l = {'L'}; }
+        put32(l, off);
+        put32(l, (uint32_t)line);
+    }
+    if (l.size() > 1) recs.push_back(l);
+    std::vector<uint8_t> sm{'S'};
+    for (uint32_t off : selfModified) {
+        if (sm.size() + 4 > max) { recs.push_back(sm); sm = {'S'}; }
+        put32(sm, off);
+    }
+    if (sm.size() > 1) recs.push_back(sm);
+    return recs;
+}
+
+bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out) {
+    std::string file;
+    for (const auto& p : records) {
+        if (p.empty()) return false;
+        size_t i = 1;
+        switch (p[0]) {
+            case 'F':
+                file.clear();
+                while (i < p.size() && p[i]) file += (char)p[i++];
+                break;
+            case 'B': {
+                if (p.size() < 21) return false;
+                Marker m;
+                m.off = get32(p, i);
+                m.cycles = (long)get32(p, i);
+                m.bytes = (long)get32(p, i);
+                m.exact = p[i++] & 1;
+                m.line = (long)get32(p, i);
+                m.column = p[i] | (p[i + 1] << 8);
+                i += 2;
+                size_t n = p[i++];
+                if (i + 4 * n > p.size()) return false;
+                for (size_t k = 0; k < n; k++) m.ends.push_back(get32(p, i));
+                m.file = file;
+                out.markers.push_back(m);
+                break;
+            }
+            case 'E':
+                if (out.markers.empty()) return false;
+                while (i + 4 <= p.size()) out.markers.back().ends.push_back(get32(p, i));
+                break;
+            case 'L':
+                while (i + 8 <= p.size()) {
+                    uint32_t off = get32(p, i);
+                    out.lines[off] = (int)get32(p, i);
+                }
+                break;
+            case 'S':
+                while (i + 4 <= p.size()) out.selfModified.insert(get32(p, i));
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
 }  // namespace budget

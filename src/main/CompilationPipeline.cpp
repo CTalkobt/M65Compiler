@@ -296,6 +296,9 @@ CompilationResult CompilationPipeline::compile() {
             asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-ffunction-sections";
         if (config_.budgetReport) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-Rbudget";   // (#773)
         codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
+        // __budget (#773): with link-time code generation the code that runs is
+        // made at the link, so ln45 checks every budget there, once
+        if (config_.lto && needRelocatable) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--budget-at-link";
         // Trial assemblies (loop rotation, #138), at once, as the assembly
         // stage would run ca45: where each text's exported code symbols start;
         // the objects are kept, and the one of the text codegen keeps is the
@@ -481,6 +484,7 @@ CompilationResult CompilationPipeline::compile() {
         linkStage.setDebugFile(config_.debugFile);
         linkStage.setLinkerArgs(config_.linkerArgs);
         linkStage.setNoLto(config_.noLtoLink);
+        linkStage.setBudgetNotes(config_.budgetReport);
         auto linkResult = runStage(linkStage);
         remove(objectFile.c_str());
 

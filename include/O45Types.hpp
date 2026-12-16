@@ -102,6 +102,7 @@ constexpr uint8_t  OPT_WEAKUSE       = 0x16; // weak absolute symbols the code w
 constexpr uint8_t  OPT_DEBUG_TYPES   = 0x17; // debug info: struct / union layouts (text entries, #202)
 constexpr uint8_t  OPT_DEBUG_VARS    = 0x18; // debug info: variables, their types and locations (text entries)
 constexpr uint8_t  OPT_IR            = 0x19; // the module's IR for link-time code generation (#1026, see below)
+constexpr uint8_t  OPT_BUDGET        = 0x1A; // __budget limits ln45 checks: their paths leave the object (#773, BudgetCheck.hpp)
 
 // OS identifier for MEGA65
 constexpr uint8_t  OPT_OS_MEGA65     = 0x05;

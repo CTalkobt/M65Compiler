@@ -25,6 +25,7 @@ struct Settings {
     bool warnUnderflow = false;
     bool verboseOptimizer = false;
     bool reportBudget = false;   // -Rbudget (#773)
+    bool budgetsToLink = false;  // (ln45's link-time code generation) every __budget left to the link's check
     bool traceMachState = false;
     bool enableExperimental = false;
     bool lintMode = false;

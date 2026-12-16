@@ -48,6 +48,7 @@ int LinkingStage::invokeLinker() {
     if (gcInputs_) cmd += " --gc-inputs";
     if (debugFile_) cmd += " -g";
     if (noLto_) cmd += " --no-lto";
+    if (budgetNotes_) cmd += " -Rbudget";
     for (const auto& a : linkerArgs_) {
         // (through the shell: each one quoted as it is)
         std::string q = "'";

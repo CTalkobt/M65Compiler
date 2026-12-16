@@ -203,6 +203,8 @@ static void printHelpDebugging() {
     std::cout << "                     Example: ca45 -Roptimizer input.s45 2>&1 | grep -i elim\n\n";
     std::cout << "  -Rmachstate        Trace MachineState register/flag tracking\n";
     std::cout << "                     Low-level debugging of optimizer state\n";
+    std::cout << "  -Rbudget           A note for each .budget met: its longest path's cycles and its bytes\n";
+    std::cout << "  --budget-at-link   Leave every .budget to ln45 (cc45's link-time code generation)\n";
 }
 
 static void printHelpPreprocessor() {

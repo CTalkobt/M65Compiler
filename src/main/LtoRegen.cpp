@@ -171,6 +171,9 @@ Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& un
         return Outcome::FAILED;
     }
     ca45obj::addDefaults(unit.settings);
+    // (__budget: checked by the link, on the code as linked, #773)
+    unit.settings.budgetsToLink = true;
+    unit.settings.reportBudget = false;
     return Outcome::REGENERATED;
 }
 

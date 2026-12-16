@@ -94,6 +94,7 @@ option_data   (option_length - 2 bytes)   ; at most 253 bytes
 | `$17`  | `OPT_DEBUG_TYPES`  | with `.dbg_type` (cc45: always) | ln45 `-g`, objdump45 `-g` | Struct / union layouts (1.12) |
 | `$18`  | `OPT_DEBUG_VARS`   | with `.dbg_var` or line info (cc45: always) | ln45 `-g`, objdump45 `-g` | Variables: kind, scope, C name, type, location (1.12) |
 | `$19`  | `OPT_IR`           | cc45 from `-O1` (not `-fno-lto`) | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
+| `$1A`  | `OPT_BUDGET`       | ca45, for a `.budget` it leaves to the link | ln45 (checks it on the program linked) | `__budget` limits and the line map of their code (1.14) |
 | `$50`  | (retired)          | never | skipped | Once the cross-module optimisation hints (1.9) |
 
 Unknown options are skipped.
@@ -263,6 +264,24 @@ of another's with a warning), ca45's arguments for the object (`-P` passes,
 `-ffunction-sections`), the code generator's options (`CodegenOptions`) and the
 module (`ir::Module`: every field of its functions, blocks, instructions, globals
 and literals). An object with the record is about 3 times the size of one without.
+
+### 1.14 Budgets (`OPT_BUDGET`)
+
+cc45's `__budget` limits (`.budget` / `.endbudget`, #773) that ca45 leaves to ln45: those whose
+paths call or jump into another object, and all of them with `ca45 --budget-at-link` (cc45 with
+link-time code generation). Each record's payload (at most 253 bytes) is a kind byte and its data;
+offsets are in the object's text (its sub-segments merged), numbers 4 bytes little-endian:
+
+| Kind | Data |
+|------|------|
+| `F` | The C source file of the budgets that follow (NUL-terminated) |
+| `B` | A budget: its start, cycles, bytes (0: no limit), flags (1 byte; bit 0 `exact`), line, column (2 bytes), a count (1 byte) and that many ends (a block's `.endbudget` offsets; none for a function, whose paths end at a return) |
+| `E` | More ends of the last `B` |
+| `L` | The line map: offset and C line pairs (the line signed; 0 a function's entry), where the line changes |
+| `S` | The offsets of instructions the code stores into (`sta lbl+1`: a call through a pointer) |
+
+ln45 places each offset in the program, follows the paths through the linked code
+(`O45Linker::checkBudgets`, `BudgetCheck.hpp`) and reports at the line and column given.
 
 ## 2. Segment Bodies
 

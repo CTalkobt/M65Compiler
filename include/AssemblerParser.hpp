@@ -89,6 +89,7 @@ public:
     bool optimize();
     bool verboseOptimizer = false;
     bool reportBudget = false;   // -Rbudget: each __budget's values, as notes (#773)
+    bool budgetsToLink = false;  // every __budget left to ln45 (its link-time code generation, #773)
     bool traceMachState = false;
     bool enableExperimental = false;
     int seqExtractCounter = 0;   // SeqExtract routine names, unique over pass 2 iterations
