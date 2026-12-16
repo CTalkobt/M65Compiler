@@ -53,8 +53,20 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
             std::transform(d.begin(), d.end(), d.begin(), ::tolower);
             if (d == "budget") any = true;
             if (d != "loopbound") continue;
-            // (.loopbound N: the next instruction's; .loopbound N, label: the label's, as cc45 writes it)
-            const auto& args = st->dir.arguments;
+            // (.loopbound N: the next instruction's; .loopbound N, label: the
+            // label's, as cc45 writes it; exact, after N: the loop's first
+            // instruction runs exactly N times each time it is entered)
+            std::vector<std::string> args = st->dir.arguments;
+            bool exactBound = false;
+            for (size_t a = 1; a < args.size(); a++) {
+                std::string w = args[a];
+                std::transform(w.begin(), w.end(), w.begin(), ::tolower);
+                if (w == "exact" && !exactBound) {
+                    exactBound = true;
+                    args.erase(args.begin() + (long)a);
+                    break;
+                }
+            }
             long v = 0;
             size_t used = 0;
             if (args.size() == 1 || args.size() == 2) {
@@ -63,13 +75,13 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
             std::string where = (st->sourceFile.empty() ? std::string("ca45") : st->sourceFile) + ":" +
                                 std::to_string(st->sourceLine) + ": error: ";
             if (!used || used != args[0].size() || v < 1 || v > 0x7FFFFFFFL) {
-                errors.push_back(where + ".loopbound takes a number of times, 1 or more (and a label)");
+                errors.push_back(where + ".loopbound takes a number of times, 1 or more (and a label, exact)");
                 continue;
             }
             int seg;
             uint32_t off;
             if (args.size() == 1) {
-                if (placeOf(*st, seg, off)) in.bounds[{seg, off}] = (uint32_t)v;
+                if (placeOf(*st, seg, off)) in.bounds[{seg, off}] = (uint32_t)v | (exactBound ? kExactBound : 0);
                 continue;
             }
             // (the label's name, quoted or not: cc45 quotes it, so that it
@@ -82,7 +94,7 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
             if (si == segIndex.end()) continue;   // (not in code)
             const Segment& g = segments[si->second];
             if (sym->value >= g.base && sym->value - g.base < g.body->size())
-                in.bounds[{si->second, sym->value - g.base}] = (uint32_t)v;
+                in.bounds[{si->second, sym->value - g.base}] = (uint32_t)v | (exactBound ? kExactBound : 0);
             continue;
         }
         if (st->size > 0 && st->selfModified) {

@@ -6,6 +6,7 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <tuple>
 #include <sstream>
 
 #include "AssemblerOpcodeDatabase.hpp"
@@ -204,21 +205,21 @@ public:
                 top = topRegion(start, stop);
                 arrive(*top, start);
                 if (m.cycles > 0) {
-                    if (!top->g->loops.empty())
-                        throw PathError{"a loop: exact does not count loops yet", top->g->loops.begin()->first};
-                    std::map<uint64_t, long> R;
                     std::vector<Pad> edges;
                     ownSeg_ = m.seg;
                     ownLo_ = m.off;
                     ownHi_ = m.ownEnd;
-                    long total = balance(*top->g, start, R, edges);
+                    long total = evenAt(*top, start, edges);
                     if (total <= m.cycles && !edges.empty()) {   // (the start's padding once the ways are even)
-                        pads.insert(pads.end(), edges.begin(), edges.end());
+                        // (a place two regions pad, a loop's ways round and
+                        // out: once; the next round evens what is left)
+                        std::set<std::tuple<int, int, uint32_t>> seen;
+                        for (const Pad& e : edges)
+                            if (seen.insert({(int)e.kind, e.seg, e.off}).second) pads.push_back(e);
                         continue;
                     }
                     if (total > m.cycles) {   // (padding only adds: over now, over then)
-                        std::map<uint64_t, Span> memo;
-                        long longest = span(*top->g, start, memo).hi;
+                        long longest = spanAt(*top, start).hi;
                         report(head + (total == longest ? ": the longest path takes " + std::to_string(total) + " cycles, "
                                                         : ": its paths evened out take " + std::to_string(total) +
                                                               " cycles (the longest " + std::to_string(longest) + "), ") +
@@ -346,6 +347,10 @@ private:
         std::map<uint64_t, Region*> outs;         // a loop's header -> its Out region, in this one
         std::map<uint64_t, Loop> loops;           // a loop's header, reached in this region: how it was counted
         std::map<uint64_t, long> loopCycles;
+        // (exact) the shortest and longest paths on, the cycles on once evened out
+        std::map<uint64_t, std::pair<long, long>> spans;
+        std::set<uint64_t> spanOnPath, evenOnPath;
+        std::map<uint64_t, long> even;
     };
 
     // the budget's bytes: its instructions', and the filler right after them
@@ -388,8 +393,15 @@ private:
         return true;
     }
 
-    // the shortest and the longest path on from k (exact: no loops)
-    struct Span { long lo = 0, hi = 0; };
+    // the shortest and the longest path on from k (exact; none: no path,
+    // as from a loop's way round out of it)
+    struct Span { long lo = 0, hi = 0; bool none = false; };
+    static Span plusSpan(long c, Span s) { return s.none ? s : Span{c + s.lo, c + s.hi}; }
+    static Span either(Span a, Span b) {
+        if (a.none) return b;
+        if (b.none) return a;
+        return {std::min(a.lo, b.lo), std::max(a.hi, b.hi)};
+    }
 
     struct Step {
         enum Kind { Ret, Next, Jump, Cond } kind = Next;
@@ -443,10 +455,8 @@ private:
         calleeOnPath_.insert(k);
         Span v;
         try {
-            Graph* g = graph(k, {});
-            if (!g->loops.empty()) throw PathError{"a call to a routine with a loop: exact does not count loops yet", from};
-            std::map<uint64_t, Span> memo;
-            v = span(*g, k, memo);
+            Region* top = topRegion(k, {});
+            v = spanAt(*top, k);
         } catch (PathError& pe) {
             if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(from);
             throw;
@@ -456,29 +466,77 @@ private:
         return v;
     }
 
-    Span span(const Graph& g, uint64_t k, std::map<uint64_t, Span>& memo) {
-        auto it = memo.find(k);
-        if (it != memo.end()) return it->second;
-        Span v;
-        if (!g.stop.count(k)) {
-            Step s = step(k);
-            switch (s.kind) {
-                case Step::Ret: v = {s.own, s.own}; break;
-                case Step::Jump: { Span t = span(g, s.to, memo); v = {s.own + t.lo, s.own + t.hi}; break; }
-                case Step::Next: {
-                    Span f = span(g, s.fall, memo);
-                    v = {s.own + s.call.lo + f.lo, s.own + s.call.hi + f.hi};
-                    break;
-                }
-                case Step::Cond: {
-                    Span f = span(g, s.fall, memo), t = span(g, s.to, memo);
-                    v = {s.own + std::min(f.lo, s.taken + t.lo), s.own + std::max(f.hi, s.taken + t.hi)};
-                    break;
-                }
-            }
+    // The paths on from reaching k in r, as arrive() follows them: a loop's
+    // as its exact number of times its ways round, then its ways out
+    Span spanAt(Region& r, uint64_t k) {
+        switch (resolve(r, k)) {
+            case Arrival::End: case Arrival::Back: return {};
+            case Arrival::None: return {0, 0, true};
+            case Arrival::Parent: return spanAt(*r.parent, k);
+            case Arrival::Loop: return loopSpan(r, k);
+            case Arrival::Node: break;
         }
-        memo[k] = v;
+        return spanNode(r, k);
+    }
+
+    Span spanNode(Region& r, uint64_t k) {
+        auto it = r.spans.find(k);
+        if (it != r.spans.end()) return it->second.first == NEG ? Span{0, 0, true} : Span{it->second.first, it->second.second};
+        if (r.spanOnPath.count(k))
+            throw PathError{"a loop entered other than at its first instruction: its time is not known", k};
+        r.spanOnPath.insert(k);
+        Step s = step(k);
+        Span v;
+        switch (s.kind) {
+            case Step::Ret: v = r.mode == Region::Round ? Span{0, 0, true} : Span{s.own, s.own}; break;
+            case Step::Jump: v = plusSpan(s.own, spanAt(r, s.to)); break;
+            case Step::Next: {
+                Span f = spanAt(r, s.fall);
+                v = f.none ? f : Span{s.own + s.call.lo + f.lo, s.own + s.call.hi + f.hi};
+                break;
+            }
+            case Step::Cond: v = either(plusSpan(s.own, spanAt(r, s.fall)), plusSpan(s.own + s.taken, spanAt(r, s.to))); break;
+        }
+        r.spanOnPath.erase(k);
+        r.spans[k] = v.none ? std::make_pair(NEG, NEG) : std::make_pair(v.lo, v.hi);
         return v;
+    }
+
+    // a loop in exact's code: its bound the number of times its header runs
+    // (.loopbound N, exact), and its test its only way out
+    long exactTimes(const Region& r, uint64_t h) {
+        auto b = in_.bounds.find({segOf(h), offOf(h)});
+        if (b == in_.bounds.end() || (b->second & ~kExactBound) == 0)
+            throw PathError{"a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a "
+                            "constant start, end and step; in assembly: .loopbound N)", h};
+        if (!(b->second & kExactBound))
+            throw PathError{"a loop that can end early: exact counts a loop whose only way out is its test (in assembly: "
+                            ".loopbound N, exact)", h};
+        const auto& body = r.g->loops.at(h);
+        int outs = 0;
+        for (uint64_t k : body) {
+            auto sv = r.g->succ.find(k);
+            if (sv == r.g->succ.end() || sv->second.empty()) outs += 2;   // (a return, the .endbudget)
+            else for (uint64_t x : sv->second) if (!body.count(x)) outs++;
+        }
+        if (outs != 1)
+            throw PathError{"a loop with another way out than its test: exact cannot count it", h};
+        return (long)(b->second & ~kExactBound);
+    }
+
+    Span loopSpan(Region& r, uint64_t h) {
+        long n = exactTimes(r, h);
+        Region*& rr = r.g->rounds[h];
+        if (!rr) rr = region(Region::Round, r.g, h, nullptr);
+        Region*& ro = r.outs[h];
+        if (!ro) ro = region(Region::Out, r.g, h, &r);
+        Span round = spanNode(*rr, h), out = spanNode(*ro, h);
+        if (round.none) round = {};
+        if (out.none) {
+            if (r.mode == Region::Top) throw PathError{"a loop with no way out: its time is not known", h};
+            return out;
+        }
+        return {round.lo * (n - 1) + out.lo, round.hi * (n - 1) + out.hi};
     }
 
     // the cycles on from k once each conditional branch's ways are even, and
@@ -486,60 +544,94 @@ private:
     int ownSeg_ = 0;
     uint32_t ownLo_ = 0, ownHi_ = 0xFFFFFFFF;   // (plan) the budget's own code: padded; what is jumped to elsewhere, not
 
-    long balance(const Graph& g, uint64_t k, std::map<uint64_t, long>& R, std::vector<Pad>& pads) {
-        auto it = R.find(k);
-        if (it != R.end()) return it->second;
+    // (NEG: no path on, as from a loop's way round out of it)
+    long evenAt(Region& r, uint64_t k, std::vector<Pad>& pads) {
+        switch (resolve(r, k)) {
+            case Arrival::End: case Arrival::Back: return 0;
+            case Arrival::None: return NEG;
+            case Arrival::Parent: return evenAt(*r.parent, k, pads);
+            case Arrival::Loop: {
+                // (its ways round evened, and its ways out: (n - 1) times
+                // the one, then the other)
+                long n = exactTimes(r, k);
+                Region*& rr = r.g->rounds[k];
+                if (!rr) rr = region(Region::Round, r.g, k, nullptr);
+                Region*& ro = r.outs[k];
+                if (!ro) ro = region(Region::Out, r.g, k, &r);
+                long round = evenNode(*rr, k, pads), out = evenNode(*ro, k, pads);
+                if (round == NEG) round = 0;
+                if (out == NEG) {
+                    if (r.mode == Region::Top) throw PathError{"a loop with no way out: its time is not known", k};
+                    return NEG;
+                }
+                return round * (n - 1) + out;
+            }
+            case Arrival::Node: break;
+        }
+        return evenNode(r, k, pads);
+    }
+
+    long evenNode(Region& r, uint64_t k, std::vector<Pad>& pads) {
+        auto it = r.even.find(k);
+        if (it != r.even.end()) return it->second;
+        const Graph& g = *r.g;
         long v = 0;
         if (!g.stop.count(k) && (segOf(k) != ownSeg_ || offOf(k) < ownLo_ || offOf(k) >= ownHi_)) {
             // (code of another routine, jumped to: as a callee, its time fixed)
-            std::map<uint64_t, Span> memo;
-            Span sp = span(g, k, memo);
-            if (sp.lo != sp.hi)
+            Span sp = spanNode(r, k);
+            if (sp.none) v = NEG;
+            else if (sp.lo != sp.hi)
                 throw PathError{"a jump to code outside the function whose paths take " + std::to_string(sp.lo) + " to " +
                                     std::to_string(sp.hi) + " cycles: exact cannot pad it", k};
-            R[k] = sp.hi;
-            return sp.hi;
+            else v = sp.hi;
+            r.even[k] = v;
+            return v;
         }
-        if (!g.stop.count(k)) {
-            Step s = step(k);
-            if (s.call.lo != s.call.hi)
-                throw PathError{"a call to a routine whose paths take " + std::to_string(s.call.lo) + " to " +
-                                    std::to_string(s.call.hi) + " cycles: exact cannot pad it", k};
-            switch (s.kind) {
-                case Step::Ret: v = s.own; break;
-                case Step::Jump: v = s.own + balance(g, s.to, R, pads); break;
-                case Step::Next: v = s.own + s.call.hi + balance(g, s.fall, R, pads); break;
-                case Step::Cond: {
-                    long f = s.own + balance(g, s.fall, R, pads), t = s.own + s.taken + balance(g, s.to, R, pads);
-                    if (f < t) {
-                        edgePad(g, s.fall, Pad::Before, t - f, pads);
-                        v = t;
-                    } else if (t < f) {
-                        if (in_.padLabels.count({segOf(s.to), offOf(s.to)})) {
-                            edgePad(g, s.to, Pad::Entry, f - t, pads);
-                            v = f;
-                        } else if (s.mode == AddressingMode::BASE_PAGE_RELATIVE) {
-                            throw PathError{"a bbr / bbs whose taken way is the shorter: exact cannot pad it", k};
-                        } else {
-                            // (turned round: its taken way now the other's, with
-                            // the NOPs and a bra (4 cycles) on the not-taken one)
-                            Pad p;
-                            p.kind = Pad::Taken;
-                            p.seg = segOf(k);
-                            p.off = offOf(k);
-                            p.cycles = std::max(0L, f - t + 2 * s.taken - 4);
-                            p.bytes.assign((size_t)p.cycles, 0xEA);
-                            pads.push_back(p);
-                            v = f + s.taken;
-                        }
-                    } else {
+        if (r.evenOnPath.count(k))
+            throw PathError{"a loop entered other than at its first instruction: its time is not known", k};
+        r.evenOnPath.insert(k);
+        auto add = [](long c, long x) { return x == NEG ? NEG : c + x; };
+        Step s = step(k);
+        if (s.call.lo != s.call.hi)
+            throw PathError{"a call to a routine whose paths take " + std::to_string(s.call.lo) + " to " +
+                                std::to_string(s.call.hi) + " cycles: exact cannot pad it", k};
+        switch (s.kind) {
+            case Step::Ret: v = r.mode == Region::Round ? NEG : s.own; break;
+            case Step::Jump: v = add(s.own, evenAt(r, s.to, pads)); break;
+            case Step::Next: v = add(s.own + s.call.hi, evenAt(r, s.fall, pads)); break;
+            case Step::Cond: {
+                long f = add(s.own, evenAt(r, s.fall, pads)), t = add(s.own + s.taken, evenAt(r, s.to, pads));
+                if (f == NEG || t == NEG) {
+                    v = f == NEG ? t : f;   // (one way leaves the loop: as its count says)
+                } else if (f < t) {
+                    edgePad(g, s.fall, Pad::Before, t - f, pads);
+                    v = t;
+                } else if (t < f) {
+                    if (in_.padLabels.count({segOf(s.to), offOf(s.to)})) {
+                        edgePad(g, s.to, Pad::Entry, f - t, pads);
                         v = f;
+                    } else if (s.mode == AddressingMode::BASE_PAGE_RELATIVE) {
+                        throw PathError{"a bbr / bbs whose taken way is the shorter: exact cannot pad it", k};
+                    } else {
+                        // (turned round: its taken way now the other's, with
+                        // the NOPs and a bra (4 cycles) on the not-taken one)
+                        Pad p;
+                        p.kind = Pad::Taken;
+                        p.seg = segOf(k);
+                        p.off = offOf(k);
+                        p.cycles = std::max(0L, f - t + 2 * s.taken - 4);
+                        p.bytes.assign((size_t)p.cycles, 0xEA);
+                        pads.push_back(p);
+                        v = f + s.taken;
                     }
-                    break;
+                } else {
+                    v = f;
                 }
+                break;
             }
         }
-        R[k] = v;
+        r.evenOnPath.erase(k);
+        r.even[k] = v;
         return v;
     }
 
@@ -577,10 +669,7 @@ private:
         long cycles = 0;
         if (m.cycles > 0) {
             try {
-                if (!top->g->loops.empty())
-                    throw PathError{"a loop: exact does not count loops yet", top->g->loops.begin()->first};
-                std::map<uint64_t, Span> memo;
-                Span sp = span(*top->g, start, memo);
+                Span sp = spanAt(*top, start);
                 cycles = sp.hi;
                 if (sp.lo != sp.hi) {
                     report(Severity::Error, head + ": its paths take " + std::to_string(sp.lo) + " to " +
@@ -907,7 +996,7 @@ private:
         auto c = r.loopCycles.find(h);
         if (c != r.loopCycles.end()) return c->second;
         auto b = in_.bounds.find({segOf(h), offOf(h)});
-        if (b == in_.bounds.end() || b->second == 0)
+        if (b == in_.bounds.end() || (b->second & ~kExactBound) == 0)
             throw PathError{"a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a "
                             "constant start, end and step; in assembly: .loopbound N)", h};
         Graph* g = r.g;
@@ -920,7 +1009,7 @@ private:
         // (in a loop around it, no way out can mean only that its ways out
         // go back to that loop's header, or out of it: not a path there)
         if (out <= NEG / 2 && r.mode == Region::Top) throw PathError{"a loop with no way out: its time is not known", h};
-        long n = (long)b->second;
+        long n = (long)(b->second & ~kExactBound);
         if (round <= NEG / 2) round = 0;
         r.loops[h] = {rr, ro, n};
         long v = plus(round * (n - 1), out);

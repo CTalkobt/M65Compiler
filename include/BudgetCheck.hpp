@@ -30,9 +30,11 @@
 // turned round, over the NOPs and a bra to where it went), then the start the
 // rest. With bytes, the gap after the code's last instruction is filled (a
 // function that cannot run on into it), else NOPs at the start, or a bra
-// over the filler. The check then wants every path, and the bytes, exactly at
-// the limit. Not yet: a loop, or a call into another file, in an exact cycles
-// budget.
+// over the filler. A loop needs its exact number of times (.loopbound N,
+// exact: its test its only way out): its ways round are evened, and its ways
+// out, so that it takes (N - 1) times the one plus the other. The check then
+// wants every path, and the bytes, exactly at the limit. Not yet: a call into
+// another file in an exact cycles budget.
 #include <cstdint>
 #include <map>
 #include <set>
@@ -43,6 +45,9 @@ class AssemblerParser;
 struct O45Reloc;
 
 namespace budget {
+
+// a loop's bound that is its exact number of times (.loopbound N, exact): its top bit
+constexpr uint32_t kExactBound = 0x80000000u;
 
 struct Segment {
     std::string name;                        // the assembler's segment (ln45: the code's place)
@@ -69,7 +74,7 @@ struct Input {
     std::vector<Marker> markers;
     std::vector<std::map<uint32_t, int>> lines;   // per segment: an offset -> its C line (0: a function's entry, -1: none)
     std::set<std::pair<int, uint32_t>> selfModified;   // instructions a store writes into (sta lbl+1)
-    std::map<std::pair<int, uint32_t>, uint32_t> bounds;   // a loop's first instruction -> .loopbound N
+    std::map<std::pair<int, uint32_t>, uint32_t> bounds;   // a loop's first instruction -> .loopbound N (| kExactBound)
     std::map<std::pair<int, uint32_t>, uint32_t> fill;     // filler bytes (exact's): where, how many
     std::set<std::pair<int, uint32_t>> padLabels;          // (ca45) the labels pad() made: reached only by its branch
     std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start

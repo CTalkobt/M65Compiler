@@ -1,9 +1,9 @@
 // Test: __budget(..., exact) (#773): ca45 pads the code so that every path
 // takes the same time (NOPs on the shorter way from each branch, a branch
 // turned round over them, filler after a routine's return). The padded code
-// must still do what it did, on every path.
+// must still do what it did, on every path; in a loop, every time round.
 //
-// Expected at $C000: 01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 AA
+// Expected at $C000: 01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 AA
 
 #define RESULT(i) (*(volatile unsigned char *)(0xC000 + (i)))
 
@@ -50,6 +50,27 @@ void block(void) {
     w++;
 }
 
+// loops (their exact number of times): the ways round evened, then the start
+__budget(cycles = 400, exact) void lsum(void) {
+    w = 0;
+    for (unsigned char i = 0; i < 4; i++) if (t[i] & 1) w += t[i];
+}
+__budget(cycles = 400, exact) void lwh(void) {
+    unsigned char n = 4;
+    w = 0;
+    while (n--) { if (t[n] > 2) w++; else w += 2; }
+}
+__budget(cycles = 400, exact) void ldo(void) {
+    unsigned char i = 0;
+    w = 0;
+    do { if (t[i] == 2) w = i; } while (++i < 4);
+}
+__budget(cycles = 900, exact) void lnest(void) {
+    w = 0;
+    for (unsigned char i = 0; i < 2; i++)
+        for (unsigned char j = 0; j < 3; j++) if (t[j] > i) w++;
+}
+
 void main() {
     v = 1; ifelse(); RESULT(0) = w;                          // 1
     v = 0; ifelse(); RESULT(1) = w + t[0] - 3;               // 2
@@ -67,5 +88,10 @@ void main() {
     w = 15; v = 0; block(); RESULT(13) = w - 1;              // 15 (0x0F)
     w = 0; v = 9; far(); RESULT(14) = w;                     // 16 (0x10)
     w = 17; v = 8; far(); RESULT(15) = w;                    // 17 (0x11)
-    RESULT(16) = 0xAA;
+    t[0] = 1; t[1] = 2; t[2] = 3; t[3] = 4;
+    lsum();  RESULT(16) = w + 0x0E;                          // 1 + 3: 18 (0x12)
+    lwh();   RESULT(17) = w + 0x0D;                          // 1 + 1 + 2 + 2: 19 (0x13)
+    ldo();   RESULT(18) = w + 0x13;                          // 1: 20 (0x14)
+    lnest(); RESULT(19) = w + 0x10;                          // 3 + 2: 21 (0x15)
+    RESULT(20) = 0xAA;
 }

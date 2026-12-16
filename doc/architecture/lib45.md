@@ -281,7 +281,7 @@ offsets are in the object's text (its sub-segments merged), numbers 4 bytes litt
 | `E` | More ends of the last `B` |
 | `L` | The line map: offset and C line pairs (the line signed; 0 a function's entry), where the line changes |
 | `S` | The offsets of instructions the code stores into (`sta lbl+1`: a call through a pointer) |
-| `N` | The loops' counts: offset (a loop's first instruction) and count pairs (`.loopbound N`) |
+| `N` | The loops' counts: offset (a loop's first instruction) and count pairs (`.loopbound N`; the count's top bit set: its exact number of times, `.loopbound N, exact`) |
 | `P` | `exact`'s filler: offset and count pairs (bytes after a routine's last instruction, or skipped by a `bra`, that count in the budget's bytes) |
 
 ln45 places each offset in the program (`--gc-inputs`, compacting an object, moves them with its

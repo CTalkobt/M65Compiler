@@ -516,6 +516,72 @@ has "ca45 exact: the paths over" "$TMP/e2.err" "e.c:3:1: error: __budget(cycles 
 has "ca45 exact: bytes in too few cycles" "$TMP/e2.err" \
     "e.c:8:5: error: __budget(cycles = 6, bytes = 12, exact): the code cannot be padded to its limits: 9 more bytes in only 2 more cycles"
 
+# a loop in exact (.loopbound N, exact: its header runs exactly N times).
+# _l: ldx # 2; the header (cpx #3) runs 4 times: 3 ways round, cpx 2, beq 2,
+# lda abs,x 5, then bne taken 4 / inc abs 7 after it not taken 2, inx 1,
+# bra 4: 18 / 23. The taken way 5 short: the bne turned round (beq) over 5
+# NOPs and a bra: 25 both ways. The way out: cpx 2, beq 4, rts 5: 11. 2 +
+# 75 + 11 = 88, 12 NOPs at the start: 100
+cat > "$TMP/l.s45" <<'EOF'
+    .code
+    proc _l
+    .global _l
+    .budget 0, 100, 0, 1, 3, 1, "l.c"
+    ldx #0
+    .loopbound 4, exact
+@c: cpx #3
+    beq @o
+    lda $1000,x
+    bne @n
+    inc $1004
+@n: inx
+    bra @c
+@o: rts
+    endproc
+EOF
+if $BIN/ca45 -c -Rbudget "$TMP/l.s45" -o "$TMP/l.o45" > /dev/null 2> "$TMP/l.err"; then ok "ca45: a loop in exact padded"
+else bad "ca45: a loop in exact padded"; cat "$TMP/l.err"; fi
+has "ca45 exact: a loop's ways round evened" "$TMP/l.err" "l.c:3:1: note: __budget(cycles = 100, exact): every path takes 100 cycles; its code is 37 bytes"
+l=$(hexof "$TMP/l.o45" _l)
+[ "$l" = "eaeaeaeaeaeaeaeaeaeaeaea""a200e003f012bd0010f007eaeaeaeaea8003ee0410e880ea60" ] && ok "ca45 exact: _l's code" || bad "ca45 exact: _l's code ($l)"
+# a bound that is not exact; a loop with a second way out
+sed 's/\.loopbound 4, exact/.loopbound 4/' "$TMP/l.s45" > "$TMP/l2.s45"
+sed 's/^@n: inx/@n: bmi @o\n    inx/' "$TMP/l.s45" > "$TMP/l3.s45"
+$BIN/ca45 -c "$TMP/l2.s45" -o "$TMP/l2.o45" > /dev/null 2> "$TMP/l2.err"
+has "ca45 exact: a loop's bound, not its number of times" "$TMP/l2.err" \
+    "l.c:3:1: error: __budget(cycles = 100, exact): a loop that can end early: exact counts a loop whose only way out is its test (in assembly: .loopbound N, exact)"
+$BIN/ca45 -c "$TMP/l3.s45" -o "$TMP/l3.o45" > /dev/null 2> "$TMP/l3.err"
+has "ca45 exact: a loop with two ways out" "$TMP/l3.err" \
+    "l.c:3:1: error: __budget(cycles = 100, exact): a loop with another way out than its test: exact cannot count it"
+
+# cc45: loops in exact (for, while, do, nested, a block, a call to a loop)
+cat > "$TMP/xl.c" <<'EOF'
+unsigned char a, b, tab[8];
+__attribute__((noinline)) void clr(void) { for (unsigned char i = 0; i < 8; i++) tab[i] = 0; }
+__budget(cycles = 500, exact) void lp(void) { for (unsigned char i = 0; i < 4; i++) tab[i] = i; }
+__budget(cycles = 300, exact) void lq(void) { for (unsigned char i = 0; i < 4; i++) { if (tab[i]) a++; } }
+__budget(cycles = 400, exact) void lw(void) { unsigned char n = 5; while (n--) { if (tab[n] & 1) b = n; else a = n; } }
+__budget(cycles = 900, exact) void nest(void) { for (unsigned char i = 0; i < 3; i++) for (unsigned char j = 0; j < 4; j++) { if (tab[j] > i) a++; } }
+__budget(cycles = 300, exact) void dw(void) { unsigned char i = 0; do { if (tab[i]) b++; } while (++i < 6); }
+__budget(cycles = 300, exact) void cl(void) { clr(); if (a) b = 1; }
+void blk(void) { a = 1; __budget(cycles = 200, exact) { for (unsigned char i = 0; i < 3; i++) if (tab[i]) b++; } a = 2; }
+int main(void) { lp(); lq(); lw(); nest(); dw(); cl(); blk(); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/xl.c" -o "$TMP/xl.prg" 2> "$TMP/xl.err"; then ok "cc45 $opt: loops in exact budgets"
+    else bad "cc45 $opt: loops in exact budgets"; sed 's/^/    /' "$TMP/xl.err" | grep error | head -5; fi
+    n=$(grep -c "xl.c:[0-9]*:[0-9]*: note: __budget(cycles = [0-9]*, exact): every path takes" "$TMP/xl.err")
+    [ "$n" = 7 ] && ok "cc45 $opt: each loop's exact budget met" || bad "cc45 $opt: each loop's exact budget met ($n of 7)"
+done
+# lq at -O2 -fno-lto: 182 NOPs, ldy # 2; the test runs 5 times: 4 ways
+# round (tya 1, cmp # 2, bcs 2, lda abs,y 5, the if evened to 11, iny 1,
+# bra 4: 26) and the way out (tya, cmp, bcs 4: 7), rts 5: 182 + 2 + 104 +
+# 7 + 5 = 300
+$BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/xl.c" -o "$TMP/xl.o45" 2> "$TMP/xl.err"
+q=$(hexof "$TMP/xl.o45" _lq)
+[ "$q" = "$(printf 'ea%.0s' $(seq 182))a00098c904b012b90200d007eaeaeaeaea8003ee0000c880e960" ] &&
+    ok "cc45 exact: lq's loop padded" || bad "cc45 exact: lq's loop padded ($q)"
+
 # cc45: the padding at each level (the code run: test_xemu.sh's
 # test_budget_exact_xemu.c). With LTO, ln45 checks it: the filler after a
 # return reaches it in the object (OPT_BUDGET's 'P' records)
@@ -554,7 +620,7 @@ cat > "$TMP/xe.c" <<'EOF'
 unsigned char a, b, tab[8];
 unsigned int w;
 __attribute__((noinline)) void var(void) { if (a) b = 1; }
-__budget(cycles = 500, exact) void lp(void) { for (unsigned char i = 0; i < 4; i++) tab[i] = i; }
+__budget(cycles = 500, exact) void lp(void) { for (unsigned char i = 0; i < 4; i++) { if (tab[i]) break; tab[i] = i; } }
 __budget(cycles = 500, exact) void cv(void) { var(); }
 __budget(cycles = 500, exact) void ext(void) { w = w * (unsigned)b; }
 __budget(cycles = 5, exact) void over(void) { a = b; }
@@ -563,7 +629,7 @@ int main(void) { lp(); cv(); ext(); over(); big(); return 0; }
 EOF
 for opt in "" "-fno-lto"; do
     $BIN/cc45 $opt "$TMP/xe.c" -o "$TMP/xe.prg" 2> "$TMP/xe.err" && bad "cc45 $opt: exact not met fails" || ok "cc45 $opt: exact not met fails"
-    has "cc45 $opt exact: a loop" "$TMP/xe.err" "xe.c:4:1: error: __budget(cycles = 500, exact): a loop: exact does not count loops yet (line 4)"
+    has "cc45 $opt exact: a loop with a break" "$TMP/xe.err" "xe.c:4:1: error: __budget(cycles = 500, exact): a loop that can end early: exact counts a loop whose only way out is its test (in assembly: .loopbound N, exact) (line 4)"
     has "cc45 $opt exact: a tail call whose time varies" "$TMP/xe.err" \
         "xe.c:5:1: error: __budget(cycles = 500, exact): a jump to code outside the function whose paths take 14 to 18 cycles: exact cannot pad it (line 3)"
     has "cc45 $opt exact: a library call" "$TMP/xe.err" \
