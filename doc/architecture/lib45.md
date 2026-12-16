@@ -269,7 +269,9 @@ and literals). An object with the record is about 3 times the size of one withou
 
 cc45's `__budget` limits (`.budget` / `.endbudget`, #773) that ca45 leaves to ln45: those whose
 paths call or jump into another object, and all of them with `ca45 --budget-at-link` (cc45 with
-link-time code generation). Each record's payload (at most 253 bytes) is a kind byte and its data;
+link-time code generation); and, in any object that has them, its loops' counts (`.loopbound`) and
+the instructions it stores into, for the budgets of other objects whose paths come into its code.
+Each record's payload (at most 253 bytes) is a kind byte and its data;
 offsets are in the object's text (its sub-segments merged), numbers 4 bytes little-endian:
 
 | Kind | Data |
@@ -279,8 +281,10 @@ offsets are in the object's text (its sub-segments merged), numbers 4 bytes litt
 | `E` | More ends of the last `B` |
 | `L` | The line map: offset and C line pairs (the line signed; 0 a function's entry), where the line changes |
 | `S` | The offsets of instructions the code stores into (`sta lbl+1`: a call through a pointer) |
+| `N` | The loops' counts: offset (a loop's first instruction) and count pairs (`.loopbound N`) |
 
-ln45 places each offset in the program, follows the paths through the linked code
+ln45 places each offset in the program (`--gc-inputs`, compacting an object, moves them with its
+code), follows the paths through the linked code
 (`O45Linker::checkBudgets`, `BudgetCheck.hpp`) and reports at the line and column given.
 
 ## 2. Segment Bodies

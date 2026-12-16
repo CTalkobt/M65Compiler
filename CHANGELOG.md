@@ -4,6 +4,31 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget`: loops with a known number of iterations (#773, phase 2)
+
+- A loop in a budget's code, or in a function it calls, is counted when its number of iterations is known:
+  at most N - 1 times its longest way round plus its longest way out, N the times its first instruction runs
+  each time the loop is entered. Loops are the machine code's natural loops (a jump back to an instruction
+  every path to the jump passes), found by dominators; nested loops are counted each time round the outer
+  one, and the error's line breakdown multiplies the way round by its count.
+- cc45 tags each counted `for` loop (a constant start, end and step, a variable only its increment changes,
+  the body entered only at its top; up to 2^20 iterations) with `.loopbound N, "@label"` at the function's
+  end, at every level; the code emitted is the same byte for byte (checked on the examples, the test
+  programs and the library at -O0, -O2 and -Os). A tagged function can still be inlined.
+- ca45: `.loopbound N` (the next instruction) and `.loopbound N, label` give a loop's count by hand. Every
+  object carries its loops' counts and its self-modified instructions (`OPT_BUDGET`, new kind `N`), so ln45
+  counts the loops of another file or the library, budget or not. The library's interrupt helpers
+  (`__jsr_isr_save` / `__rc_isr_save` and their restores) are tagged.
+- `__interrupt` functions' entry and exit loops (the hardware multiplier's registers) are tagged: a budget on
+  an interrupt handler now works.
+- Errors: a loop with no known count (*"a loop whose number of iterations is not known ..."*), one entered
+  other than at its first instruction, one with no way out.
+- ln45 `--gc-inputs`: an object compacted keeps its budgets' offsets in step with its code (a budget had been
+  checked at the wrong place).
+- Test `test_budget.sh`: hand-written loops (the arithmetic: 136 and 172 cycles, nested), a loop entered in
+  its middle, `.loopbound` errors; C nested loops with a break at each level, 300 iterations over a budget,
+  a while loop, an interrupt handler, a loop in another file with and without a known count, `--gc-inputs`.
+
 ### `__budget`: calls into other files and the library, checked by ln45 (#773, phase 3)
 
 - A budget whose code calls or jumps into another object (another file, the library) is checked by ln45 once

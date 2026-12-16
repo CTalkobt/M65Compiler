@@ -2864,7 +2864,7 @@ void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
         "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpbyte", "bpindex", "bpreserve", "bptop", "bss", "byte", "cleanup", "code", "const",
         "cpu", "data", "div1_fix", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
         "fixed_prefix_size", "flag_clobbers", "float", "frame_size", "zar", "frameptr_zp", "func_flags", "function_sections",
-        "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split", "budget", "endbudget",
+        "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split", "budget", "endbudget", "loopbound",
         "dbg_type", "dbg_var", "global", "import", "incbin", "init", "loc", "local", "long", "noopt_start", "noopt_end", "org",
         "param_const", "param_sizes", "reg_clobbers", "repeat", "res", "sac", "screencode", "segment",
         "segmentOrder", "space", "text", "var", "var_field_array", "vtable_entry", "weak", "word", "zp", "zp_clobbers", "zpsym",

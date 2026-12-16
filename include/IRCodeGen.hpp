@@ -130,6 +130,12 @@ private:
     std::map<uint32_t, ir::Type> vregType_; // vregId → type
     int frameSize_ = 0;
     int labelCounter_ = 0;
+    // __budget (#773): the loops' bounds, .loopbound N, "@label", emitted at
+    // the function's end (no line between a loop's label and its code, and
+    // the label's name a string, no reference to it: ca45's optimizer is left
+    // as it was); the block whose label is being emitted
+    std::vector<std::string> loopBounds_;
+    std::string curBlockLabel_;
 
     void resetFrame();
 

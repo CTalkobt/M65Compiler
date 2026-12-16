@@ -689,6 +689,41 @@ bool O45Linker::compactObject(const O45File& o, const std::vector<bool>& keepSec
         }
         out.debugVars.push_back(v.substr(0, plus + 1) + std::to_string(no) + tail);
     }
+    // __budget's records (#773): their text offsets move with their sections;
+    // a budget, a line, a loop's bound in a dropped section is gone
+    {
+        std::vector<std::vector<uint8_t>> recs;
+        for (const auto& op : o.options)
+            if (op.type == OPT_BUDGET) recs.push_back(op.data);
+        budget::ObjectBudgets b, nb;
+        if (!recs.empty() && budget::decode(recs, b)) {
+            for (auto m : b.markers) {
+                uint32_t no;
+                if (!siteNew(SEG_TEXT, m.off, no)) continue;
+                m.off = no;
+                std::vector<uint32_t> ends;
+                for (uint32_t e : m.ends) {
+                    if (siteNew(SEG_TEXT, e, no)) ends.push_back(no);
+                    else if (e > 0 && siteNew(SEG_TEXT, e - 1, no)) ends.push_back(no + 1);   // (its section's end)
+                }
+                m.ends = ends;
+                nb.markers.push_back(m);
+            }
+            uint32_t no;
+            for (const auto& [off, line] : b.lines) if (siteNew(SEG_TEXT, off, no)) nb.lines[no] = line;
+            for (uint32_t off : b.selfModified) if (siteNew(SEG_TEXT, off, no)) nb.selfModified.insert(no);
+            for (const auto& [off, n] : b.bounds) if (siteNew(SEG_TEXT, off, no)) nb.bounds[no] = n;
+            out.options.erase(std::remove_if(out.options.begin(), out.options.end(),
+                                             [](const auto& op) { return op.type == OPT_BUDGET; }),
+                              out.options.end());
+            for (auto& rec : budget::encode(nb.markers, nb.lines, nb.selfModified, nb.bounds)) {
+                O45File::Option op;
+                op.type = OPT_BUDGET;
+                op.data = rec;
+                out.options.push_back(op);
+            }
+        }
+    }
     return true;
 }
 
@@ -5557,7 +5592,7 @@ void O45Linker::checkBudgets() {
         }
         any = any || !per[i].markers.empty();
     }
-    if (!any) return;
+    if (!any) return;   // (only loops' bounds: no budget)
 
     // the code's places: the resident text, each section's code, each code overlay's
     budget::Input in;
@@ -5617,16 +5652,21 @@ void O45Linker::checkBudgets() {
     for (size_t i = 0; i < objects_.size(); i++) {
         const InputObject& ob = objects_[i];
         const auto& b = per[i];
+        for (uint32_t off : b.selfModified) {
+            int seg;
+            uint32_t at;
+            if (place(ob, off, seg, at)) in.selfModified.insert({seg, at});
+        }
+        for (const auto& [off, n] : b.bounds) {
+            int seg;
+            uint32_t at;
+            if (place(ob, off, seg, at)) in.bounds[{seg, at}] = n;
+        }
         if (b.markers.empty()) continue;
         for (const auto& [off, line] : b.lines) {
             int seg;
             uint32_t at;
             if (place(ob, off, seg, at)) in.lines[seg][at] = line;
-        }
-        for (uint32_t off : b.selfModified) {
-            int seg;
-            uint32_t at;
-            if (place(ob, off, seg, at)) in.selfModified.insert({seg, at});
         }
         for (auto m : b.markers) {
             int seg;

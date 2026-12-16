@@ -16,8 +16,13 @@
 // call or jump into another object (another file, the library) is left to
 // ln45: the object carries it (OPT_BUDGET, O45Types.hpp), and ln45 follows
 // its paths through the linked program (O45Linker::checkBudgets).
-// A loop, a jump or call through a pointer or to an address outside the
-// program, and `exact` are errors that say so.
+// A loop needs a bound: .loopbound N before its first instruction (cc45
+// puts one on each counted for loop; N: the most times that instruction
+// runs each time the loop is entered). A loop takes at most (N - 1) times
+// its longest way round, plus its longest way out. Loops are found as the
+// machine code's natural loops (a jump back to an instruction that every
+// path to it passes). A loop with no bound, a jump or call through a pointer
+// or to an address outside the program, and `exact` are errors that say so.
 #include <cstdint>
 #include <map>
 #include <set>
@@ -53,6 +58,7 @@ struct Input {
     std::vector<Marker> markers;
     std::vector<std::map<uint32_t, int>> lines;   // per segment: an offset -> its C line (0: a function's entry, -1: none)
     std::set<std::pair<int, uint32_t>> selfModified;   // instructions a store writes into (sta lbl+1)
+    std::map<std::pair<int, uint32_t>, uint32_t> bounds;   // a loop's first instruction -> .loopbound N
     std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start
     bool linked = false;                     // ln45: the program linked, an operand where it goes (no relocations)
 };
@@ -68,22 +74,25 @@ Result run(const Input& in, bool notes);
 // ca45: the markers of the parser's statements checked. Errors are thrown as
 // AsmDiagnostics; with parser.reportBudget each budget's values are added to
 // the parser's warnings as notes. A budget whose paths leave the object is
-// returned, with the line map and the self-modified instructions, for the
-// object (O45Emitter: OPT_BUDGET)
+// returned, with the line map, for the object (O45Emitter: OPT_BUDGET); so
+// are the loops' bounds and the self-modified instructions of every object,
+// for budgets elsewhere that call into it
 struct Deferred {
     std::vector<Marker> markers;             // seg: an index into the segments given
     std::vector<std::map<uint32_t, int>> lines;
     std::set<std::pair<int, uint32_t>> selfModified;
+    std::map<std::pair<int, uint32_t>, uint32_t> bounds;
 };
 Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports);
 
 // OPT_BUDGET records: an object's deferred budgets, their offsets in its text
 std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, const std::map<uint32_t, int>& lines,
-                                         const std::set<uint32_t>& selfModified);
+                                         const std::set<uint32_t>& selfModified, const std::map<uint32_t, uint32_t>& bounds);
 struct ObjectBudgets {
     std::vector<Marker> markers;             // seg unused: the object's text
     std::map<uint32_t, int> lines;
     std::set<uint32_t> selfModified;
+    std::map<uint32_t, uint32_t> bounds;
 };
 bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out);
 

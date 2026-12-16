@@ -195,6 +195,7 @@ __rcs_loop:
     dex
     bpl __rcs_loop
     rts
+    .loopbound 6, __rcs_loop   ; (its 6 times, for __budget, #773)
 __rc_isr_restore:
     ldx #5
 __rcr_loop:
@@ -203,6 +204,7 @@ __rcr_loop:
     dex
     bpl __rcr_loop
     rts
+    .loopbound 6, __rcr_loop
 
 .segment "data"
 __rc_isr_area: .res 6

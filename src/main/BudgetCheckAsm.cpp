@@ -11,16 +11,76 @@ namespace budget {
 
 Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports) {
     Deferred out;
-    bool any = false;
-    for (const auto& st : parser.statements)
-        if (!st->deleted && st->type == AssemblerParser::Statement::DIRECTIVE && st->dir.name == "budget") { any = true; break; }
-    if (!any) return out;
-
-    Input in;
-    in.segments = segments;
-    in.imports = imports;
     std::map<std::string, int> segIndex;
     for (size_t i = 0; i < segments.size(); i++) segIndex[segments[i].name] = (int)i;
+    auto placeOf = [&](const AssemblerParser::Statement& st, int& seg, uint32_t& off) {
+        auto si = segIndex.find(st.segmentName);
+        if (si == segIndex.end()) return false;   // (a segment with no code)
+        const Segment& g = segments[si->second];
+        if (st.address < g.base || st.address - g.base > g.body->size()) return false;
+        seg = si->second;
+        off = st.address - g.base;
+        return true;
+    };
+
+    // the loops' bounds (.loopbound N: the instruction after it runs at most
+    // N times each time the loop is entered) and the self-modified
+    // instructions, for any budget whose paths come here
+    Input in;
+    std::vector<std::string> errors;
+    bool any = false;
+    for (const auto& st : parser.statements) {
+        if (st->deleted) continue;
+        if (st->type == AssemblerParser::Statement::DIRECTIVE) {
+            std::string d = st->dir.name;
+            std::transform(d.begin(), d.end(), d.begin(), ::tolower);
+            if (d == "budget") any = true;
+            if (d != "loopbound") continue;
+            // (.loopbound N: the next instruction's; .loopbound N, label: the label's, as cc45 writes it)
+            const auto& args = st->dir.arguments;
+            long v = 0;
+            size_t used = 0;
+            if (args.size() == 1 || args.size() == 2) {
+                try { v = std::stol(args[0], &used, 0); } catch (...) { used = 0; }
+            }
+            std::string where = (st->sourceFile.empty() ? std::string("ca45") : st->sourceFile) + ":" +
+                                std::to_string(st->sourceLine) + ": error: ";
+            if (!used || used != args[0].size() || v < 1 || v > 0x7FFFFFFFL) {
+                errors.push_back(where + ".loopbound takes a number of times, 1 or more (and a label)");
+                continue;
+            }
+            int seg;
+            uint32_t off;
+            if (args.size() == 1) {
+                if (placeOf(*st, seg, off)) in.bounds[{seg, off}] = (uint32_t)v;
+                continue;
+            }
+            // (the label's name, quoted or not: cc45 quotes it, so that it
+            // is no reference to the label for ca45's optimizer)
+            std::string name = args[1];
+            if (name.size() >= 2 && name.front() == '"' && name.back() == '"') name = name.substr(1, name.size() - 2);
+            Symbol* sym = parser.resolveSymbol(name, st->scopePrefix);
+            if (!sym || !sym->isAddress) continue;   // (a label the optimizer took away: the loop has no bound)
+            auto si = segIndex.find(sym->segment);
+            if (si == segIndex.end()) continue;   // (not in code)
+            const Segment& g = segments[si->second];
+            if (sym->value >= g.base && sym->value - g.base < g.body->size())
+                in.bounds[{si->second, sym->value - g.base}] = (uint32_t)v;
+            continue;
+        }
+        if (st->size > 0 && st->selfModified) {
+            int seg;
+            uint32_t off;
+            if (placeOf(*st, seg, off)) in.selfModified.insert({seg, off});
+        }
+    }
+    if (!errors.empty()) throw AsmDiagnostics(errors);
+    out.bounds = in.bounds;
+    out.selfModified = in.selfModified;
+    if (!any) return out;
+
+    in.segments = segments;
+    in.imports = imports;
     in.lines.resize(segments.size());
     // (a function's code before its first .loc, its entry: line 0, not
     // the line of the function before it)
@@ -36,10 +96,8 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
         if (st->address < g.base || st->address - g.base >= g.body->size()) continue;
         // (no C line, code written by hand: 0, as an entry)
         in.lines[si->second][st->address - g.base] = entry || st->sourceLine <= 0 ? 0 : st->sourceLine;
-        if (st->selfModified) in.selfModified.insert({si->second, st->address - g.base});
     }
 
-    std::vector<std::string> errors;
     std::map<long, std::vector<std::pair<int, uint32_t>>> ends;
     std::vector<long> ids;
     for (const auto& st : parser.statements) {
@@ -100,10 +158,7 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
     if (!errors.empty()) throw AsmDiagnostics(errors);
     for (const auto& n : r.notes) parser.addWarning(n);
     for (size_t i : r.deferred) out.markers.push_back(in.markers[i]);
-    if (!out.markers.empty()) {
-        out.lines = in.lines;
-        out.selfModified = in.selfModified;
-    }
+    if (!out.markers.empty()) out.lines = in.lines;
     return out;
 }
 

@@ -2,6 +2,8 @@
 #include "BudgetCheck.hpp"
 
 #include <algorithm>
+#include <climits>
+#include <deque>
 #include <map>
 #include <set>
 #include <sstream>
@@ -113,6 +115,9 @@ uint64_t key(int seg, uint32_t off) { return ((uint64_t)seg << 32) | off; }
 int segOf(uint64_t k) { return (int)(k >> 32); }
 uint32_t offOf(uint64_t k) { return (uint32_t)k; }
 
+const long NEG = LONG_MIN / 4;   // no such path (in a loop's way round: one that leaves it)
+long plus(long a, long b) { return a <= NEG / 2 || b <= NEG / 2 ? NEG : a + b; }
+
 class Checker {
 public:
     Checker(const Input& in, bool notes) : in_(in), segs_(in.segments), notes_(notes) {
@@ -139,12 +144,14 @@ public:
                 report(Severity::Error, head + ": 'exact' is not supported yet (#773)");
                 continue;
             }
-            Region r;
-            for (uint32_t e : m.ends) r.stop.insert(key(m.seg, e));
+            std::set<uint64_t> stop;
+            for (uint32_t e : m.ends) stop.insert(key(m.seg, e));
             uint64_t start = key(m.seg, m.off);
+            Region* top = nullptr;
             long cycles = 0;
             try {
-                cycles = walk(r, start);
+                top = topRegion(start, stop);
+                cycles = arrive(*top, start);
             } catch (const PathError& pe) {
                 calleeOnPath_.clear();
                 if (pe.external && !in_.linked) {   // (ln45 follows it)
@@ -155,11 +162,11 @@ public:
                 continue;
             }
             long bytes = 0;
-            for (const auto& [k, sz] : r.reached) bytes += sz;
+            for (const auto& [k, sz] : top->g->sizes) bytes += sz;
             bool bad = false;
             if (m.cycles > 0 && cycles > m.cycles) {
                 report(Severity::Error, head + ": the longest path takes " + std::to_string(cycles) + " cycles, " +
-                                            std::to_string(cycles - m.cycles) + " over" + breakdown(r, start));
+                                            std::to_string(cycles - m.cycles) + " over" + breakdown(top, start));
                 bad = true;
             }
             if (m.bytes > 0 && bytes > m.bytes) {
@@ -169,19 +176,43 @@ public:
             }
             if (!bad && notes_)
                 report(Severity::Note, head + ": the longest path takes " + std::to_string(cycles) + " cycles; its code is " +
-                                           std::to_string(bytes) + " bytes" + breakdown(r, start));
+                                           std::to_string(bytes) + " bytes" + breakdown(top, start));
         }
         return out_;
     }
 
 private:
+    struct Region;
+
+    // The instructions a routine's paths (or a budget's, to its .endbudget)
+    // reach, and its natural loops: a jump back to an instruction that every
+    // path to the jump passes (its dominator), the loop's header
+    struct Graph {
+        std::set<uint64_t> stop;                          // the .endbudget's places
+        std::map<uint64_t, std::vector<uint64_t>> succ;
+        std::map<uint64_t, int> sizes;                    // the instructions: their sizes
+        std::map<uint64_t, std::set<uint64_t>> loops;     // a header -> its loop's instructions (the header too)
+        std::map<uint64_t, Region*> rounds;               // a header -> the region of its way round
+    };
+
+    // Where the paths are followed. Top: a routine's (a budget's) paths, to a
+    // return or the .endbudget. Round: a loop's, from its header back to it
+    // (a path out of the loop: none). Out: a loop's, from its header out of it
+    // (then on as the parent region goes; back to the header: none)
+    struct Loop { Region* round; Region* out; long n; };
     struct Region {
-        std::set<uint64_t> stop;                  // the .endbudget's places
-        std::map<uint64_t, long> worst;           // cycles from an instruction to the end
+        enum Mode { Top, Round, Out } mode = Top;
+        Graph* g = nullptr;
+        uint64_t header = ~0ull;
+        const std::set<uint64_t>* body = nullptr;
+        Region* parent = nullptr;
+        std::map<uint64_t, long> worst;           // cycles from an instruction on
         std::map<uint64_t, uint64_t> next;        // the successor the longest path takes (~0: none)
         std::map<uint64_t, long> own;             // an instruction's cycles on that path (with a call's callee)
-        std::map<uint64_t, int> reached;          // the instructions reached: their sizes
         std::set<uint64_t> onPath;
+        std::map<uint64_t, Region*> outs;         // a loop's header -> its Out region, in this one
+        std::map<uint64_t, Loop> loops;           // a loop's header, reached in this region: how it was counted
+        std::map<uint64_t, long> loopCycles;
     };
 
     const Input& in_;
@@ -191,6 +222,8 @@ private:
     std::map<uint64_t, const O45Reloc*> relocAt_;
     std::map<uint64_t, long> calleeCycles_;
     std::set<uint64_t> calleeOnPath_;
+    std::deque<Graph> graphs_;
+    std::deque<Region> regions_;
 
     int lineAt(uint64_t k) {
         if ((size_t)segOf(k) >= in_.lines.size()) return -1;
@@ -219,20 +252,41 @@ private:
         return s + ")";
     }
 
-    // the longest path's cycles by C line, the most first (at most four)
-    std::string breakdown(const Region& r, uint64_t start) {
-        std::map<int, long> byLine;
-        std::set<uint64_t> seen;
-        for (uint64_t k = start; seen.insert(k).second;) {
-            auto o = r.own.find(k);
-            if (o == r.own.end()) break;
-            byLine[lineAt(k)] += o->second;
-            auto n = r.next.find(k);
-            if (n == r.next.end() || n->second == ~0ull) break;
+    // the longest path's cycles by C line (a loop's way round times its
+    // count), the most first (at most four)
+    void addLines(Region* r, uint64_t k, bool atNode, long mult, std::map<int, long>& byLine, long& steps) {
+        while (r && ++steps < 1000000) {
+            if (!atNode) {
+                switch (resolve(*r, k)) {
+                    case Arrival::End: case Arrival::Back: case Arrival::None: return;
+                    case Arrival::Parent: r = r->parent; continue;
+                    case Arrival::Loop: {
+                        auto l = r->loops.find(k);
+                        if (l == r->loops.end()) return;
+                        addLines(l->second.round, k, true, mult * (l->second.n - 1), byLine, steps);
+                        r = l->second.out;
+                        atNode = true;
+                        continue;
+                    }
+                    case Arrival::Node: break;
+                }
+            }
+            auto o = r->own.find(k);
+            if (o == r->own.end()) return;
+            byLine[lineAt(k)] += mult * o->second;
+            auto n = r->next.find(k);
+            if (n == r->next.end() || n->second == ~0ull) return;
             k = n->second;
+            atNode = false;
         }
+    }
+
+    std::string breakdown(Region* top, uint64_t start) {
+        std::map<int, long> byLine;
+        long steps = 0;
+        addLines(top, start, false, 1, byLine, steps);
         std::vector<std::pair<long, int>> v;
-        for (const auto& [l, c] : byLine) v.push_back({c, l});
+        for (const auto& [l, c] : byLine) if (c) v.push_back({c, l});
         if (byLine.empty() || byLine.rbegin()->first <= 0) return "";   // (no C line in it: code written by hand)
         std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
             if (a.first != b.first) return a.first > b.first;
@@ -298,16 +352,200 @@ private:
         to = key(ts, addr - segs_[ts].base);
     }
 
+    long relTarget(const Segment& g, uint32_t off, AddressingMode mode) {
+        long d = mode == AddressingMode::RELATIVE ? (int8_t)(*g.body)[off + 1]
+               : mode == AddressingMode::RELATIVE16 ? (int16_t)word(g, off + 1) : (int8_t)(*g.body)[off + 2];
+        return (long)off + (mode == AddressingMode::BASE_PAGE_RELATIVE ? 3 : 2) + d;
+    }
+
+    static bool isRelative(AddressingMode mode) {
+        return mode == AddressingMode::RELATIVE || mode == AddressingMode::RELATIVE16 ||
+               mode == AddressingMode::BASE_PAGE_RELATIVE;
+    }
+
+    // the instructions a path can run next after k (not into a call: it
+    // returns); none after a return, at the .endbudget, and where the walk
+    // stops with an error (it reports it)
+    std::vector<uint64_t> successors(uint64_t k, const std::set<uint64_t>& stop, int& size) {
+        size = 0;
+        if (stop.count(k)) return {};
+        const Segment& g = segs_[segOf(k)];
+        uint32_t off = offOf(k);
+        if (off >= g.body->size()) return {};
+        Ins in = decode(*g.body, off);
+        if (!in.ok) return {};
+        size = in.size;
+        const std::string& mn = in.op.mn;
+        uint64_t fall = key(segOf(k), off + in.size);
+        if (mn == "rts" || mn == "rti" || mn == "rtn" || mn == "brk") return {};
+        if (isRelative(in.op.mode)) {
+            uint64_t to = key(segOf(k), (uint32_t)relTarget(g, off, in.op.mode));
+            if (mn == "bsr" || mn == "lbsr") return {fall};
+            if (mn == "bra" || mn == "lbra") return {to};
+            return {fall, to};
+        }
+        if (mn == "jmp" && in.op.mode == AddressingMode::ABSOLUTE) {
+            uint64_t to;
+            try { target(k, in, to, "jumps to"); } catch (const PathError&) { return {}; }
+            return {to};
+        }
+        if (mn == "jmp") return {};
+        return {fall};
+    }
+
+    Graph* graph(uint64_t root, const std::set<uint64_t>& stop) {
+        graphs_.emplace_back();
+        Graph& g = graphs_.back();
+        g.stop = stop;
+        // depth first: the order after (reverse postorder) for the dominators
+        std::vector<uint64_t> post;
+        std::vector<std::pair<uint64_t, size_t>> st;
+        int sz;
+        g.succ[root] = successors(root, stop, sz);
+        if (sz) g.sizes[root] = sz;
+        st.push_back({root, 0});
+        while (!st.empty()) {
+            uint64_t n = st.back().first;
+            const auto& sv = g.succ[n];
+            if (st.back().second < sv.size()) {
+                uint64_t s = sv[st.back().second++];
+                if (!g.succ.count(s)) {
+                    g.succ[s] = successors(s, stop, sz);
+                    if (sz) g.sizes[s] = sz;
+                    st.push_back({s, 0});
+                }
+            } else {
+                post.push_back(n);
+                st.pop_back();
+            }
+        }
+        std::vector<uint64_t> order(post.rbegin(), post.rend());
+        std::map<uint64_t, int> num;
+        for (size_t i = 0; i < order.size(); i++) num[order[i]] = (int)i;
+        std::vector<std::vector<int>> preds(order.size());
+        for (size_t i = 0; i < order.size(); i++)
+            for (uint64_t s : g.succ[order[i]]) preds[num[s]].push_back((int)i);
+        // (Cooper, Harvey and Kennedy's iteration)
+        std::vector<int> idom(order.size(), -1);
+        idom[0] = 0;
+        auto meet = [&](int a, int b) {
+            while (a != b) {
+                while (a > b) a = idom[a];
+                while (b > a) b = idom[b];
+            }
+            return a;
+        };
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (size_t b = 1; b < order.size(); b++) {
+                int d = -1;
+                for (int p : preds[b])
+                    if (idom[p] >= 0) d = d < 0 ? p : meet(p, d);
+                if (d != idom[b]) { idom[b] = d; changed = true; }
+            }
+        }
+        auto dominates = [&](int h, int t) {
+            for (;;) {
+                if (t == h) return true;
+                if (t == 0 || idom[t] < 0) return false;
+                t = idom[t];
+            }
+        };
+        for (size_t t = 0; t < order.size(); t++)
+            for (uint64_t hs : g.succ[order[t]]) {
+                int h = num[hs];
+                if (!dominates(h, (int)t)) continue;
+                // the loop: what reaches the jump back without passing the header
+                auto& body = g.loops[hs];
+                body.insert(hs);
+                std::vector<int> work{(int)t};
+                while (!work.empty()) {
+                    int x = work.back();
+                    work.pop_back();
+                    if (!body.insert(order[x]).second) continue;
+                    for (int p : preds[x]) work.push_back(p);
+                }
+            }
+        return &g;
+    }
+
+    Region* region(Region::Mode mode, Graph* g, uint64_t header, Region* parent) {
+        regions_.emplace_back();
+        Region* r = &regions_.back();
+        r->mode = mode;
+        r->g = g;
+        r->header = header;
+        r->parent = parent;
+        if (mode != Region::Top) r->body = &g->loops.at(header);
+        return r;
+    }
+
+    Region* topRegion(uint64_t root, const std::set<uint64_t>& stop) {
+        return region(Region::Top, graph(root, stop), ~0ull, nullptr);
+    }
+
+    enum class Arrival { End, Back, None, Parent, Loop, Node };
+
+    // what reaching k in r means
+    Arrival resolve(const Region& r, uint64_t k) {
+        if (r.g->stop.count(k)) return r.mode == Region::Round ? Arrival::None : Arrival::End;
+        if (r.mode != Region::Top) {
+            if (k == r.header) return r.mode == Region::Round ? Arrival::Back : Arrival::None;
+            if (!r.body->count(k)) return r.mode == Region::Round ? Arrival::None : Arrival::Parent;
+        }
+        if (r.g->loops.count(k)) return Arrival::Loop;
+        return Arrival::Node;
+    }
+
+    // the longest path on from reaching k in r
+    long arrive(Region& r, uint64_t k) {
+        switch (resolve(r, k)) {
+            case Arrival::End: case Arrival::Back: return 0;
+            case Arrival::None: return NEG;
+            case Arrival::Parent: return arrive(*r.parent, k);
+            case Arrival::Loop: return loop(r, k);
+            case Arrival::Node: break;
+        }
+        return node(r, k);
+    }
+
+    // a loop entered at its header h: (n - 1) times its longest way round,
+    // plus its longest way out (n: the most times h runs, .loopbound n)
+    long loop(Region& r, uint64_t h) {
+        auto c = r.loopCycles.find(h);
+        if (c != r.loopCycles.end()) return c->second;
+        auto b = in_.bounds.find({segOf(h), offOf(h)});
+        if (b == in_.bounds.end() || b->second == 0)
+            throw PathError{"a loop whose number of iterations is not known (cc45 knows it for a for loop with a "
+                            "constant start, end and step; in assembly: .loopbound N)", h};
+        Graph* g = r.g;
+        Region*& rr = g->rounds[h];
+        if (!rr) rr = region(Region::Round, g, h, nullptr);
+        Region*& ro = r.outs[h];
+        if (!ro) ro = region(Region::Out, g, h, &r);
+        long round = node(*rr, h);
+        long out = node(*ro, h);
+        // (in a loop around it, no way out can mean only that its ways out
+        // go back to that loop's header, or out of it: not a path there)
+        if (out <= NEG / 2 && r.mode == Region::Top) throw PathError{"a loop with no way out: its time is not known", h};
+        long n = (long)b->second;
+        if (round <= NEG / 2) round = 0;
+        r.loops[h] = {rr, ro, n};
+        long v = plus(round * (n - 1), out);
+        r.loopCycles[h] = v;
+        return v;
+    }
+
     // a called routine's longest path, to its return
     long callee(uint64_t k, uint64_t from) {
         auto c = calleeCycles_.find(k);
         if (c != calleeCycles_.end()) return c->second;
         if (calleeOnPath_.count(k)) throw PathError{"a recursive call: its time is not known", from};
         calleeOnPath_.insert(k);
-        Region r;
         long v;
         try {
-            v = walk(r, k);
+            Region* top = topRegion(k, {});
+            v = arrive(*top, k);
         } catch (PathError& pe) {
             // (a problem in code of another object: the call into it, from the budget's)
             if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(from);
@@ -318,18 +556,17 @@ private:
         return v;
     }
 
-    long walk(Region& r, uint64_t k) {
-        if (r.stop.count(k)) return 0;
+    long node(Region& r, uint64_t k) {
         auto w = r.worst.find(k);
         if (w != r.worst.end()) return w->second;
-        if (r.onPath.count(k)) throw PathError{"a loop: loops in a budget are not supported yet (#773)", k};
+        if (r.onPath.count(k))
+            throw PathError{"a loop entered other than at its first instruction: its time is not known", k};
         r.onPath.insert(k);
         const Segment& g = segs_[segOf(k)];
         uint32_t off = offOf(k);
         if (off >= g.body->size()) throw PathError{"a path runs past the end of the code", k};
         Ins in = decode(*g.body, off);
         if (!in.ok) throw PathError{"a path runs into bytes that are not an instruction", k};
-        r.reached[k] = in.size;
         cpucycles::Timing t = cpucycles::timing(cpucycles::Clock::Fast, in.opcode, in.op.mn, in.op.mode, in.prefix);
         if (t.cycles == 0) throw PathError{"an instruction whose time is not known (" + in.op.mn + ")", k};
         const std::string& mn = in.op.mn;
@@ -337,32 +574,28 @@ private:
         uint64_t fall = key(segOf(k), off + in.size);
         long own = t.cycles, best = 0;
         uint64_t nx = ~0ull;
-        auto rel8 = [&](int pos) { return (int8_t)(*g.body)[off + pos]; };
         if (mn == "rts" || mn == "rti" || mn == "rtn" || mn == "brk") {
-            best = own;
-        } else if (mode == AddressingMode::RELATIVE || mode == AddressingMode::RELATIVE16 ||
-                   mode == AddressingMode::BASE_PAGE_RELATIVE) {
-            long d = mode == AddressingMode::RELATIVE ? rel8(1)
-                   : mode == AddressingMode::RELATIVE16 ? (int16_t)word(g, off + 1) : rel8(2);
-            uint64_t to = key(segOf(k), (uint32_t)((long)off + (mode == AddressingMode::BASE_PAGE_RELATIVE ? 3 : 2) + d));
+            best = r.mode == Region::Round ? NEG : own;   // (out of a loop)
+        } else if (isRelative(mode)) {
+            uint64_t to = key(segOf(k), (uint32_t)relTarget(g, off, mode));
             if (mn == "bsr" || mn == "lbsr") {
                 own += callee(to, k);
-                best = own + walk(r, fall);
+                best = plus(own, arrive(r, fall));
                 nx = fall;
             } else if (mn == "bra" || mn == "lbra") {
-                best = own + walk(r, to);
+                best = plus(own, arrive(r, to));
                 nx = to;
             } else {
                 long taken = t.taken + (t.pageCross ? 1 : 0);
-                long a = walk(r, fall), b = taken + walk(r, to);
-                if (b > a) { best = own + b; nx = to; own += taken; }
-                else { best = own + a; nx = fall; }
+                long a = arrive(r, fall), b = plus(taken, arrive(r, to));
+                if (b > a) { best = plus(own, b); nx = to; own += taken; }
+                else { best = plus(own, a); nx = fall; }
             }
         } else if (mn == "jmp" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             target(k, in, to, "jumps to");
             try {
-                best = own + walk(r, to);
+                best = plus(own, arrive(r, to));
             } catch (PathError& pe) {
                 // (a tail call into code of another object: the line of the jump)
                 if (lineAt(pe.where) < 0 && pe.callLine < 0 && lineAt(k) >= 0) pe.callLine = lineAt(k);
@@ -373,12 +606,12 @@ private:
             uint64_t to;
             target(k, in, to, "calls");
             own += callee(to, k);
-            best = own + walk(r, fall);
+            best = plus(own, arrive(r, fall));
             nx = fall;
         } else if (mn == "jmp" || mn == "jsr") {
             throw PathError{"a jump or call through a pointer: its time is not known", k};
         } else {
-            best = own + walk(r, fall);
+            best = plus(own, arrive(r, fall));
             nx = fall;
         }
         r.onPath.erase(k);
@@ -407,8 +640,9 @@ Result run(const Input& in, bool notes) { return Checker(in, notes).run(); }
 //   'E' more ends of the last budget: offsets(4)
 //   'L' the line map: offset(4) line(4, signed) pairs, where the line changes
 //   'S' the instructions a store writes into: offsets(4)
+//   'N' the loops' bounds: offset(4) count(4) pairs
 std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, const std::map<uint32_t, int>& lines,
-                                         const std::set<uint32_t>& selfModified) {
+                                         const std::set<uint32_t>& selfModified, const std::map<uint32_t, uint32_t>& bounds) {
     std::vector<std::vector<uint8_t>> recs;
     const size_t max = O45_OPT_PAYLOAD_MAX;
     std::string file;
@@ -457,6 +691,13 @@ std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, con
         put32(sm, off);
     }
     if (sm.size() > 1) recs.push_back(sm);
+    std::vector<uint8_t> nb{'N'};
+    for (const auto& [off, n] : bounds) {
+        if (nb.size() + 8 > max) { recs.push_back(nb); nb = {'N'}; }
+        put32(nb, off);
+        put32(nb, n);
+    }
+    if (nb.size() > 1) recs.push_back(nb);
     return recs;
 }
 
@@ -499,6 +740,12 @@ bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out
                 break;
             case 'S':
                 while (i + 4 <= p.size()) out.selfModified.insert(get32(p, i));
+                break;
+            case 'N':
+                while (i + 8 <= p.size()) {
+                    uint32_t off = get32(p, i);
+                    out.bounds[off] = get32(p, i);
+                }
                 break;
             default:
                 return false;
