@@ -4,6 +4,32 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget(..., exact)`: the code padded to its limits (#773, phase 4)
+
+- `exact` makes a budget's limits exact: with `cycles = n` every path takes exactly n cycles, with `bytes = n`
+  the code is exactly n bytes. ca45 pads the code after its optimizer and lays it out again (a few rounds
+  while branch sizes settle): NOPs on the shorter way from each conditional branch; a taken way that is the
+  shorter, the branch turned round over the NOPs and a `bra` to where it went (a label `__budget_pad_N`); then
+  the cycles still missing at the start. With `bytes`, filler after a function's last instruction when it
+  cannot run on (no time), else NOPs at the start, or with `cycles` too a `bra` over the filler, or
+  `bra *+2` and `php` `plp` for more cycles than bytes. No NOP goes right before a `(zp),z` instruction (it
+  would make it `[zp],z`): a `bra *+2` for the last 4 cycles, or the NOPs after that instruction.
+- The check (ca45, or ln45 with link-time code generation) wants every path's cycles, and the bytes with the
+  filler, exactly at the limits: *"every path takes 60 cycles; its code is 64 bytes"*. The filler reaches
+  ln45 in the object (`OPT_BUDGET`, new kind `P`).
+- Errors: a path already over the limit (*"its paths evened out take 38 cycles (the longest 36), 18 over"*),
+  a limit the padding cannot reach (*"9 more bytes in only 2 more cycles"*), a loop (not yet), a call or jump
+  to code of another function whose paths differ, a call into another file or the library. Interrupts are
+  left as they are.
+- Loops: a `for` loop that declares its variable (`for (unsigned char i = 0; ...)`, its start a truncated
+  constant) is counted now; the code is the same byte for byte (the examples, the test programs and the
+  library at -O0, -O2 and -Os).
+- Tests: `test_budget.sh` (hand-written: the `(zp),z` rule both ways, a branch turned round, the mixes of
+  bytes and cycles, the code checked byte for byte; C at each level and convention; the errors),
+  `test_budget_exact_xemu.c` in `test_xemu.sh` (every padded path run: if / else, a branch turned round,
+  switch with filler, a call, a pointer, a long way turned round with 16-bit branches, a block; both
+  conventions, -O0, -Os).
+
 ### `__budget`: loops with a known number of iterations (#773, phase 2)
 
 - A loop in a budget's code, or in a function it calls, is counted when its number of iterations is known:

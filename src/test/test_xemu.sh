@@ -2436,6 +2436,15 @@ for imathmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_isr_math_xemu.c $imname (compilation/linking failed)" "src/test-resources/test_isr_math_xemu.c" "build/test/test_isr_math_${imname}_xemu.prg" "$imflags" -- "test_isr_math_$imname" "build/test/test_isr_math_${imname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: __budget(..., exact) (#773): the code padded so every path takes the
+# same time still does the same on every path (NOPs, a branch turned round,
+# filler after a return), each convention and with -O0 / -Os
+for bxmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os"; do
+    IFS='|' read -r bxname bxflags <<< "$bxmode"
+    echo "Testing test_budget_exact_xemu.c ($bxname)..."
+    xemu_case "FAIL: test_budget_exact_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_exact_xemu.c" "build/test/test_budget_exact_${bxname}_xemu.prg" "$bxflags" -- "test_budget_exact_$bxname" "build/test/test_budget_exact_${bxname}_xemu.prg" "C000" 17 "01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

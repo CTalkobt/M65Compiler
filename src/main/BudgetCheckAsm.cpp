@@ -3,14 +3,21 @@
 #include "BudgetCheck.hpp"
 
 #include <algorithm>
+#include <memory>
 
 #include "AssemblerParser.hpp"
 #include "Diagnostic.hpp"
 
 namespace budget {
 
-Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports) {
-    Deferred out;
+namespace {
+
+const char* const kPadLabel = "__budget_pad_";   // (exact's labels: a branch turned round goes to one)
+
+// the parser's budgets, loops' bounds, self-modified instructions and exact's
+// padding, as the checker takes them (any: a budget in the file)
+Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports,
+             bool& any) {
     std::map<std::string, int> segIndex;
     for (size_t i = 0; i < segments.size(); i++) segIndex[segments[i].name] = (int)i;
     auto placeOf = [&](const AssemblerParser::Statement& st, int& seg, uint32_t& off) {
@@ -28,9 +35,19 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
     // instructions, for any budget whose paths come here
     Input in;
     std::vector<std::string> errors;
-    bool any = false;
+    any = false;
     for (const auto& st : parser.statements) {
         if (st->deleted) continue;
+        if (st->size > 0 && st->padFillFrom >= 0 && st->padFillFrom < st->size) {   // (exact's filler)
+            int seg;
+            uint32_t off;
+            if (placeOf(*st, seg, off)) in.fill[{seg, off + (uint32_t)st->padFillFrom}] = (uint32_t)(st->size - st->padFillFrom);
+        }
+        if (!st->label.empty() && st->label.rfind(kPadLabel, 0) == 0) {
+            int seg;
+            uint32_t off;
+            if (placeOf(*st, seg, off)) in.padLabels.insert({seg, off});
+        }
         if (st->type == AssemblerParser::Statement::DIRECTIVE) {
             std::string d = st->dir.name;
             std::transform(d.begin(), d.end(), d.begin(), ::tolower);
@@ -75,10 +92,6 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
         }
     }
     if (!errors.empty()) throw AsmDiagnostics(errors);
-    out.bounds = in.bounds;
-    out.selfModified = in.selfModified;
-    if (!any) return out;
-
     in.segments = segments;
     in.imports = imports;
     in.lines.resize(segments.size());
@@ -100,8 +113,22 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
 
     std::map<long, std::vector<std::pair<int, uint32_t>>> ends;
     std::vector<long> ids;
+    // (the end of the function each budget is in: exact pads no code after it)
+    std::vector<size_t> open;   // markers in the proc being read
+    int depth = 0;
     for (const auto& st : parser.statements) {
-        if (st->deleted || st->type != AssemblerParser::Statement::DIRECTIVE) continue;
+        if (st->deleted) continue;
+        if (st->type == AssemblerParser::Statement::INSTRUCTION && st->instr.mnemonic == "proc") depth++;
+        if (st->type == AssemblerParser::Statement::INSTRUCTION && st->instr.mnemonic == "endproc" && depth > 0) {
+            if (--depth == 0) {
+                auto si = segIndex.find(st->segmentName);
+                for (size_t mi : open)
+                    if (si != segIndex.end() && si->second == in.markers[mi].seg)
+                        in.markers[mi].ownEnd = st->address + (uint32_t)st->size - segments[si->second].base;
+                open.clear();
+            }
+        }
+        if (st->type != AssemblerParser::Statement::DIRECTIVE) continue;
         std::string d = st->dir.name;
         std::transform(d.begin(), d.end(), d.begin(), ::tolower);
         if (d != "budget" && d != "endbudget") continue;
@@ -137,6 +164,7 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
         m.line = a[4];
         m.column = a.size() > 5 ? a[5] : 1;
         m.file = file.empty() ? st->sourceFile : file;
+        if (depth > 0) open.push_back(in.markers.size());
         in.markers.push_back(m);
         ids.push_back(a[0]);
     }
@@ -147,6 +175,21 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
         for (const auto& [seg, off] : e->second)
             if (seg == in.markers[i].seg) in.markers[i].ends.push_back(off);
     }
+    if (!errors.empty()) throw AsmDiagnostics(errors);
+    return in;
+}
+
+}  // namespace
+
+Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports) {
+    Deferred out;
+    bool any;
+    Input in = gather(parser, segments, imports, any);
+    out.bounds = in.bounds;
+    out.selfModified = in.selfModified;
+    out.fill = in.fill;
+    if (!any) return out;
+    std::vector<std::string> errors;
 
     // (ln45's link-time code generation: checked once, on the program linked)
     Result r;
@@ -160,6 +203,148 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
     for (size_t i : r.deferred) out.markers.push_back(in.markers[i]);
     if (!out.markers.empty()) out.lines = in.lines;
     return out;
+}
+
+
+bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports) {
+    bool any = false;
+    for (const auto& st : parser.statements)
+        if (!st->deleted && st->type == AssemblerParser::Statement::DIRECTIVE && st->dir.name == "budget") {
+            // (.budget id, cycles, bytes, exact, ...)
+            if (st->dir.arguments.size() > 3 && st->dir.arguments[3] != "0") any = true;
+        }
+    if (!any) return false;
+    Input in = gather(parser, segments, imports, any);
+    std::vector<std::string> errors;
+    std::vector<Pad> pads = plan(in, errors);
+    if (!errors.empty()) throw AsmDiagnostics(errors);
+    if (pads.empty()) return false;
+
+    using Statement = AssemblerParser::Statement;
+    auto& sts = parser.statements;
+    auto addrOf = [&](const Pad& p) { return segments[p.seg].base + p.off; };
+    auto inSeg = [&](const Statement& st, const Pad& p) { return st.segmentName == segments[p.seg].name; };
+    // the first statement with bytes at the pad's place; -1: none (the place
+    // is inside a statement's bytes: one of ca45's own operations)
+    auto at = [&](const Pad& p) -> long {
+        for (size_t i = 0; i < sts.size(); i++)
+            if (!sts[i]->deleted && sts[i]->size > 0 && inSeg(*sts[i], p) && sts[i]->address == addrOf(p)) return (long)i;
+        return -1;
+    };
+    // the last statement whose bytes end at the pad's place (before its labels)
+    auto endingAt = [&](const Pad& p) -> long {
+        long found = -1;
+        for (size_t i = 0; i < sts.size(); i++)
+            if (!sts[i]->deleted && sts[i]->size > 0 && inSeg(*sts[i], p) && sts[i]->address + sts[i]->size == addrOf(p))
+                found = (long)i;
+        return found;
+    };
+    auto like = [](const Statement& ref) {
+        auto n = std::make_unique<Statement>();
+        n->line = ref.line;
+        n->scopePrefix = ref.scopePrefix;
+        n->localLabelScope = ref.localLabelScope;
+        n->segmentName = ref.segmentName;
+        n->procCtx = ref.procCtx;
+        n->asmFile = ref.asmFile;
+        n->sourceFile = ref.sourceFile;
+        n->sourceLine = ref.sourceLine;
+        n->address = ref.address;
+        return n;
+    };
+    auto padStatement = [&](const Statement& ref, const std::vector<uint8_t>& bytes, int fillFrom) {
+        auto n = like(ref);
+        n->type = Statement::DIRECTIVE;
+        n->dir.name = "pad";
+        for (uint8_t b : bytes) n->dir.arguments.push_back(std::to_string(b));
+        n->size = (int)bytes.size();
+        n->padFillFrom = fillFrom;
+        n->noOpt = true;
+        return n;
+    };
+    static const std::map<std::string, std::string> inverse = {
+        {"beq", "bne"}, {"bne", "beq"}, {"bcc", "bcs"}, {"bcs", "bcc"}, {"bpl", "bmi"}, {"bmi", "bpl"},
+        {"bvc", "bvs"}, {"bvs", "bvc"}, {"lbeq", "bne"}, {"lbne", "beq"}, {"lbcc", "bcs"}, {"lbcs", "bcc"},
+        {"lbpl", "bmi"}, {"lbmi", "bpl"}, {"lbvc", "bvs"}, {"lbvs", "bvc"}};   // (16 bits where pass 2 needs them)
+
+    // (each pad's place found before any is put in; put in from the last place back)
+    struct Put { long index; std::vector<std::unique_ptr<Statement>> sts; };
+    std::vector<Put> puts;
+    auto fail = [&](const Pad& p, const std::string& what) {
+        long i = at(p);
+        const Statement* st = i >= 0 ? sts[i].get() : nullptr;
+        errors.push_back((st && !st->sourceFile.empty() ? st->sourceFile : std::string("ca45")) + ":" +
+                         std::to_string(st ? st->sourceLine : 0) + ": error: __budget exact: " + what);
+    };
+    static int labels = 0;
+    for (const Pad& p : pads) {
+        Put put;
+        switch (p.kind) {
+            case Pad::Before: {
+                long i = endingAt(p);
+                if (i < 0) { fail(p, "no place for the padding here"); continue; }
+                put.index = i + 1;
+                put.sts.push_back(padStatement(*sts[i], p.bytes, -1));
+                break;
+            }
+            case Pad::Entry: {
+                long i = at(p);
+                if (i < 0) { fail(p, "the padding would go inside an operation of ca45's"); continue; }
+                auto n = padStatement(*sts[i], p.bytes, p.fillFrom);
+                n->label = sts[i]->label;   // (after the label: on every path to it)
+                sts[i]->label.clear();
+                put.index = i;
+                put.sts.push_back(std::move(n));
+                break;
+            }
+            case Pad::Fill: {
+                long i = at(p);
+                if (i < 0) { fail(p, "no place for the filler here"); continue; }
+                put.index = i + 1;
+                put.sts.push_back(padStatement(*sts[i], p.bytes, 0));
+                break;
+            }
+            case Pad::Taken: {
+                long i = at(p);
+                Statement* b = i >= 0 ? sts[i].get() : nullptr;
+                std::string mn = b && b->type == Statement::INSTRUCTION && !b->isSimulatedOp() ? b->instr.mnemonic : "";
+                std::transform(mn.begin(), mn.end(), mn.begin(), ::tolower);
+                auto inv = inverse.find(mn);
+                if (inv == inverse.end() || b->instr.operandTokenIndex < 0 ||
+                    b->instr.operand.find('*') != std::string::npos) {
+                    fail(p, "a branch whose taken way is the shorter cannot be turned round here");
+                    continue;
+                }
+                // bxx T  ->  b(not xx) L; NOPs; bra T; L:
+                std::string name = kPadLabel + std::to_string(++labels);
+                auto go = like(*b);
+                go->type = Statement::INSTRUCTION;
+                go->instr = b->instr;
+                go->instr.mnemonic = "bra";
+                go->size = 2;
+                int ti = parser.addNameToken(name);
+                parser.addLabel(name, b->segmentName, b->address + (uint32_t)b->size);
+                b->instr.mnemonic = inv->second;
+                b->instr.operand = name;
+                b->instr.operandTokenIndex = ti;
+                b->hasBranchOffset = false;
+                put.index = i + 1;
+                if (!p.bytes.empty()) put.sts.push_back(padStatement(*b, p.bytes, -1));
+                put.sts.push_back(std::move(go));
+                auto l = like(*b);
+                l->type = Statement::NONE;
+                l->label = name;
+                put.sts.push_back(std::move(l));
+                break;
+            }
+        }
+        puts.push_back(std::move(put));
+    }
+    if (!errors.empty()) throw AsmDiagnostics(errors);
+    std::stable_sort(puts.begin(), puts.end(), [](const Put& a, const Put& b) { return a.index > b.index; });
+    for (auto& put : puts)
+        for (size_t k = put.sts.size(); k-- > 0;) sts.insert(sts.begin() + put.index, std::move(put.sts[k]));
+    return true;
 }
 
 }  // namespace budget

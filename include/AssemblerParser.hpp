@@ -66,6 +66,16 @@ public:
     friend class AssemblerSimulatedOps;
     friend class AssemblerGenerator;
     friend std::vector<uint8_t> emitO45(AssemblerParser&, const std::string&);
+    // a name as an operand's tokens (code put in after parsing: its index)
+    int addNameToken(const std::string& name);
+    // a label put in after parsing (its value set as pass 2 lays it out)
+    void addLabel(const std::string& name, const std::string& segment, uint32_t value) {
+        Symbol& s = symbolTable[name];
+        s.value = value;
+        s.isAddress = true;
+        s.size = 2;
+        s.segment = segment;
+    }
     AssemblerParser(const std::vector<AssemblerToken>& tokens);
     AssemblerParser(const std::vector<AssemblerToken>& tokens, const std::map<std::string, uint32_t>& predefinedSymbols);
     void setSourceFile(const std::string& filename) { currentSourceFile_ = filename; }
@@ -90,6 +100,8 @@ public:
     bool verboseOptimizer = false;
     bool reportBudget = false;   // -Rbudget: each __budget's values, as notes (#773)
     bool budgetsToLink = false;  // every __budget left to ln45 (its link-time code generation, #773)
+    bool skipOptimize = false;   // pass 2 lays the code out only (__budget exact's padding put in, #773)
+    int budgetPadRounds = 0;     // (__budget exact: the times the code was padded and laid out again)
     bool traceMachState = false;
     bool enableExperimental = false;
     int seqExtractCounter = 0;   // SeqExtract routine names, unique over pass 2 iterations
@@ -439,6 +451,7 @@ public:
         bool noSeqExtract = false; // between .opt NoSeqExtract and .opt SeqExtract (#394)
         bool reportedLoopInline = false; // -Roptimizer said SeqExtract left its loop inline
         bool reportedDead = false; // -Roptimizer has reported it left out after a return (#365)
+        int padFillFrom = -1;      // (.pad, __budget exact's, #773) its bytes from here on: filler, not code
         std::vector<uint8_t> bytes; // Captured machine code for listing
 
         // Branch offset resolved during pass2 convergence — used by generator

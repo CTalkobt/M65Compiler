@@ -122,8 +122,7 @@ __budget(bytes = 8) void big(void) { a = 1; b = 2; c = 3; w = 1234; }
 __budget(cycles = 500) void looping(void) { for (unsigned char i = 0; i < b; i++) tab[i] = i; }
 __budget(cycles = 500) void mul(void) { w = w * (unsigned)b; }
 __budget(cycles = 99) void viaptr(void) { fp(); }
-__budget(cycles = 50, exact) void ex(void) { a = 0; }
-int main(void) { tight(); big(); looping(); mul(); viaptr(); ex(); return 0; }
+int main(void) { tight(); big(); looping(); mul(); viaptr(); return 0; }
 EOF
 if $BIN/cc45 -c -fno-lto "$TMP/d.c" -o "$TMP/d.o45" 2> "$TMP/d0.err"; then bad "cc45 -c -fno-lto: exceeded budgets fail to compile"
 else ok "cc45 -c -fno-lto: exceeded budgets fail to compile"; fi
@@ -136,7 +135,6 @@ has "cc45: a loop with no bound" "$TMP/d.err" \
 hasnt "cc45: a library call is checked by ln45" "$TMP/d.err" "d.c:7:1"
 hasnt "cc45 -c -fno-lto: a library call is left to ln45" "$TMP/d0.err" "d.c:7:1"
 has "cc45: a call through a pointer" "$TMP/d.err" "d.c:8:1: error: __budget(cycles = 99): a jump or call through a pointer"
-has "cc45: exact" "$TMP/d.err" "d.c:9:1: error: __budget(cycles = 50, exact): 'exact' is not supported yet (#773)"
 
 # --- ln45: calls into another object ---------------------------------------
 # _f: jsr 5 + _ext's 10 (lda abs 5, rts 5), sta abs 4, rts 5: 24 cycles, 7
@@ -359,6 +357,15 @@ $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> "$TMP/n.err"
 has "cc45 -O2 -fno-lto: the loops' cycles" "$TMP/n.err" \
     "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 3046 cycles; its code is 57 bytes (line 7: 1082, line 6: 856, line 8: 800, line 5: 308)"
 
+# a for loop that declares its variable (its start a constant truncated):
+# ldy 2, bra 4; the condition runs 5 times: 4 ways round (tya 1, cmp 2,
+# bcc 4, sta abs,y 4, iny 1: 12) and the way out (tya, cmp, bcc 2, rts 5:
+# 10): 6 + 48 + 10 = 64
+printf 'unsigned char tab[8];\n__budget(cycles = 500) void lp(void) { for (unsigned char i = 0; i < 4; i++) tab[i] = i; }\n' > "$TMP/lc.c"
+$BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/lc.c" -o "$TMP/lc.o45" 2> "$TMP/lc.err"
+has "cc45: for (unsigned char i = 0; ...) counted" "$TMP/lc.err" \
+    "lc.c:2:1: note: __budget(cycles = 500): the longest path takes 64 cycles; its code is 14 bytes"
+
 # ln45 --gc-inputs compacts an object: its budgets' offsets move with the code
 $BIN/cc45 -c -ffunction-sections -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> /dev/null
 $BIN/ln45 -basic -Rbudget -o "$TMP/n.prg" "$TMP/n.o45" lib/build/c45.lib > /dev/null 2> "$TMP/n1.err"
@@ -387,6 +394,144 @@ for opt in "-O0" "" "-fno-lto" "-ffunction-sections"; do
     has "ln45 $opt: a bounded loop in another file" "$TMP/pq.err" "q.c:3:1: note: __budget(cycles = 2000): the longest path takes"
     has "ln45 $opt: a loop bounded by a parameter" "$TMP/pq.err" \
         "q.c:4:1: error: __budget(cycles = 2000): a loop whose number of iterations is not known (cc45 knows it for a for loop with a constant start, end and step; in assembly: .loopbound N) (in '_fill', called on line 4)"
+done
+
+# --- exact: padded to the limits -------------------------------------------
+# the bytes of a routine's code, as one hex string
+hexof() { $BIN/objdump45 -d "$1" | awk -F'\t' -v f="<$2>:" '$0 ~ f {on=1; next} /^$/ {on=0} on && /^    [0-9a-f]+:/ {gsub(/ /, "", $2); printf "%s", $2}'; }
+# _z: lda zp 4, bne 2/4; not taken: lda (zp),z 7, rts 5 (the bra to it made
+# an rts): 18; taken: lda abs 5, sta abs 4, inc 1, rts 5: 19 + 4 = 23. The
+# not-taken way 5 short: a NOP and a bra *+2 (no NOP right before (zp),z,
+# which would make it [zp],z), then 7 NOPs at the start: 30.
+# _y: taken 4 + inc 1 + rts 5 = 10, not taken 2 + 7 + 1 + 5 = 15: the
+# taken way 5 short: the bne turned round (beq) over 5 NOPs and a bra.
+# _x: the not-taken way 1 short: the NOP after the (zp),z instruction.
+# _m's blocks: sta abs (4 cycles, 3 bytes) padded to 11 cycles in 5 bytes
+# (php plp), 10 in 12 (2 NOPs, a bra over 5 bytes of filler), 12 in 7 (two
+# bra *+2)
+cat > "$TMP/e.s45" <<'EOF'
+    .code
+    proc _z
+    .global _z
+    .budget 0, 30, 0, 1, 3, 1, "e.c"
+    lda $10
+    bne @t
+    lda ($20),z
+    bra @j
+@t: lda $1000
+    sta $1001
+    inc a
+@j: rts
+    endproc
+    proc _y
+    .global _y
+    .budget 0, 30, 0, 1, 4, 1, "e.c"
+    lda $10
+    bne @t
+    lda ($20),z
+@t: inc a
+    rts
+    endproc
+    proc _x
+    .global _x
+    .budget 0, 30, 0, 1, 5, 1, "e.c"
+    lda $10
+    bne @t
+    lda ($20),z
+    bra @j
+@t: lda $1000
+    inc a
+@j: rts
+    endproc
+    proc _m
+    .global _m
+    lda #0
+    .budget 1, 11, 5, 1, 7, 5, "e.c"
+    sta $1000
+    .endbudget 1
+    .budget 2, 10, 12, 1, 8, 5, "e.c"
+    sta $1001
+    .endbudget 2
+    .budget 3, 12, 7, 1, 9, 5, "e.c"
+    sta $1002
+    .endbudget 3
+    rts
+    endproc
+EOF
+if $BIN/ca45 -c -Rbudget "$TMP/e.s45" -o "$TMP/e.o45" > /dev/null 2> "$TMP/e.err"; then ok "ca45: exact budgets padded"
+else bad "ca45: exact budgets padded"; cat "$TMP/e.err"; fi
+has "ca45 exact: a function's paths" "$TMP/e.err" "e.c:3:1: note: __budget(cycles = 30, exact): every path takes 30 cycles; its code is 25 bytes"
+has "ca45 exact: a branch turned round" "$TMP/e.err" "e.c:4:1: note: __budget(cycles = 30, exact): every path takes 30 cycles"
+has "ca45 exact: a NOP after (zp),z" "$TMP/e.err" "e.c:5:1: note: __budget(cycles = 30, exact): every path takes 30 cycles"
+has "ca45 exact: more cycles than bytes" "$TMP/e.err" "e.c:7:5: note: __budget(cycles = 11, bytes = 5, exact): every path takes 11 cycles; its code is 5 bytes"
+has "ca45 exact: more bytes than cycles" "$TMP/e.err" "e.c:8:5: note: __budget(cycles = 10, bytes = 12, exact): every path takes 10 cycles; its code is 12 bytes"
+has "ca45 exact: bra *+2" "$TMP/e.err" "e.c:9:5: note: __budget(cycles = 12, bytes = 7, exact): every path takes 12 cycles; its code is 7 bytes"
+z=$(hexof "$TMP/e.o45" _z); y=$(hexof "$TMP/e.o45" _y); x=$(hexof "$TMP/e.o45" _x); m=$(hexof "$TMP/e.o45" _m)
+[ "$z" = "eaeaeaeaeaeaeaa510d006ea8000b22060ad00108d01101a60" ] && ok "ca45 exact: _z's code" || bad "ca45 exact: _z's code ($z)"
+[[ "$y" == *a510f007eaeaeaeaea8002b2201a60 ]] && ok "ca45 exact: _y's branch turned round" || bad "ca45 exact: _y's branch turned round ($y)"
+[[ "$x" == *a510d004b220ea60ad00101a60 ]] && ok "ca45 exact: _x's NOP after (zp),z" || bad "ca45 exact: _x's NOP after (zp),z ($x)"
+[ "$m" = "a90008288d0010eaea8005eaeaeaeaea8d011080008000""8d021060" ] && ok "ca45 exact: _m's blocks" || bad "ca45 exact: _m's blocks ($m)"
+# the limits not reachable
+sed 's/\.budget 0, 30, 0, 1, 3, 1/.budget 0, 20, 0, 1, 3, 1/; s/\.budget 2, 10, 12, 1, 8, 5/.budget 2, 6, 12, 1, 8, 5/' "$TMP/e.s45" > "$TMP/e2.s45"
+$BIN/ca45 -c "$TMP/e2.s45" -o "$TMP/e2.o45" > /dev/null 2> "$TMP/e2.err" && bad "ca45 exact: limits not reachable fail" || ok "ca45 exact: limits not reachable fail"
+has "ca45 exact: the paths over" "$TMP/e2.err" "e.c:3:1: error: __budget(cycles = 20, exact): the longest path takes 23 cycles, 3 over"
+has "ca45 exact: bytes in too few cycles" "$TMP/e2.err" \
+    "e.c:8:5: error: __budget(cycles = 6, bytes = 12, exact): the code cannot be padded to its limits: 9 more bytes in only 2 more cycles"
+
+# cc45: the padding at each level (the code run: test_xemu.sh's
+# test_budget_exact_xemu.c). With LTO, ln45 checks it: the filler after a
+# return reaches it in the object (OPT_BUDGET's 'P' records)
+cat > "$TMP/x.c" <<'EOF'
+unsigned char v, w, t[4];
+__budget(cycles = 60, exact) void ifelse(void) {
+    if (v) w = 1;
+    else { w = 2; t[0] = 3; }
+}
+__budget(cycles = 90, exact) void taken(void) {
+    if (v == 7) { w = 3; t[0] = 2; t[1] = 3; t[2] = 4; }
+}
+__budget(cycles = 70, bytes = 100, exact) void sw(void) {
+    switch (v) { case 1: w = 5; break; case 2: w = 9; t[3] = 1; break; default: w = 4; break; }
+}
+__budget(bytes = 32, exact) void slot(void) { w = v; }
+void block(void) {
+    __budget(cycles = 40, exact) {
+        if (v & 1) w++;
+    }
+    w++;
+}
+int main(void) { ifelse(); taken(); sw(); slot(); block(); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/x.c" -o "$TMP/x.prg" 2> "$TMP/x.err"; then ok "cc45 $opt: exact budgets met"
+    else bad "cc45 $opt: exact budgets met"; sed 's/^/    /' "$TMP/x.err" | head; fi
+    has "cc45 $opt: if / else" "$TMP/x.err" "x.c:2:1: note: __budget(cycles = 60, exact): every path takes 60 cycles"
+    has "cc45 $opt: the taken way the shorter" "$TMP/x.err" "x.c:6:1: note: __budget(cycles = 90, exact): every path takes 90 cycles"
+    has "cc45 $opt: switch, both limits" "$TMP/x.err" "x.c:9:1: note: __budget(cycles = 70, bytes = 100, exact): every path takes 70 cycles; its code is 100 bytes"
+    has "cc45 $opt: filler after the return" "$TMP/x.err" "x.c:12:1: note: __budget(bytes = 32, exact): its code is 32 bytes"
+    has "cc45 $opt: a block" "$TMP/x.err" "x.c:14:5: note: __budget(cycles = 40, exact): every path takes 40 cycles"
+done
+# what exact cannot pad
+cat > "$TMP/xe.c" <<'EOF'
+unsigned char a, b, tab[8];
+unsigned int w;
+__attribute__((noinline)) void var(void) { if (a) b = 1; }
+__budget(cycles = 500, exact) void lp(void) { for (unsigned char i = 0; i < 4; i++) tab[i] = i; }
+__budget(cycles = 500, exact) void cv(void) { var(); }
+__budget(cycles = 500, exact) void ext(void) { w = w * (unsigned)b; }
+__budget(cycles = 5, exact) void over(void) { a = b; }
+__budget(bytes = 3, exact) void big(void) { a = b; }
+int main(void) { lp(); cv(); ext(); over(); big(); return 0; }
+EOF
+for opt in "" "-fno-lto"; do
+    $BIN/cc45 $opt "$TMP/xe.c" -o "$TMP/xe.prg" 2> "$TMP/xe.err" && bad "cc45 $opt: exact not met fails" || ok "cc45 $opt: exact not met fails"
+    has "cc45 $opt exact: a loop" "$TMP/xe.err" "xe.c:4:1: error: __budget(cycles = 500, exact): a loop: exact does not count loops yet (line 4)"
+    has "cc45 $opt exact: a tail call whose time varies" "$TMP/xe.err" \
+        "xe.c:5:1: error: __budget(cycles = 500, exact): a jump to code outside the function whose paths take 14 to 18 cycles: exact cannot pad it (line 3)"
+    has "cc45 $opt exact: a library call" "$TMP/xe.err" \
+        "xe.c:6:1: error: __budget(cycles = 500, exact): calls '__mul16', which is in another file or the library: exact pads only code whose callees are in its own file (line 6)"
+    has "cc45 $opt exact: cycles over" "$TMP/xe.err" "xe.c:7:1: error: __budget(cycles = 5, exact): the longest path takes 14 cycles, 9 over"
+    has "cc45 $opt exact: bytes over" "$TMP/xe.err" "xe.c:8:1: error: __budget(bytes = 3, exact): its code is 7 bytes, 4 over"
 done
 
 # --- cc45: the syntax's errors --------------------------------------------

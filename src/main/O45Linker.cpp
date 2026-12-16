@@ -713,10 +713,11 @@ bool O45Linker::compactObject(const O45File& o, const std::vector<bool>& keepSec
             for (const auto& [off, line] : b.lines) if (siteNew(SEG_TEXT, off, no)) nb.lines[no] = line;
             for (uint32_t off : b.selfModified) if (siteNew(SEG_TEXT, off, no)) nb.selfModified.insert(no);
             for (const auto& [off, n] : b.bounds) if (siteNew(SEG_TEXT, off, no)) nb.bounds[no] = n;
+            for (const auto& [off, n] : b.fill) if (siteNew(SEG_TEXT, off, no)) nb.fill[no] = n;
             out.options.erase(std::remove_if(out.options.begin(), out.options.end(),
                                              [](const auto& op) { return op.type == OPT_BUDGET; }),
                               out.options.end());
-            for (auto& rec : budget::encode(nb.markers, nb.lines, nb.selfModified, nb.bounds)) {
+            for (auto& rec : budget::encode(nb.markers, nb.lines, nb.selfModified, nb.bounds, nb.fill)) {
                 O45File::Option op;
                 op.type = OPT_BUDGET;
                 op.data = rec;
@@ -5661,6 +5662,11 @@ void O45Linker::checkBudgets() {
             int seg;
             uint32_t at;
             if (place(ob, off, seg, at)) in.bounds[{seg, at}] = n;
+        }
+        for (const auto& [off, n] : b.fill) {
+            int seg;
+            uint32_t at;
+            if (place(ob, off, seg, at)) in.fill[{seg, at}] = n;
         }
         if (b.markers.empty()) continue;
         for (const auto& [off, line] : b.lines) {

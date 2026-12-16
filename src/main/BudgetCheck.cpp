@@ -140,10 +140,6 @@ public:
                                                 : formatDiagnostic(file, (int)m.line, (int)std::max(1L, m.column), sev, msg);
                 (sev == Severity::Error ? out_.errors : out_.notes).push_back(text);
             };
-            if (m.exact) {
-                report(Severity::Error, head + ": 'exact' is not supported yet (#773)");
-                continue;
-            }
             std::set<uint64_t> stop;
             for (uint32_t e : m.ends) stop.insert(key(m.seg, e));
             uint64_t start = key(m.seg, m.off);
@@ -161,8 +157,11 @@ public:
                 report(Severity::Error, head + ": " + pe.msg + lineSuffix(pe));
                 continue;
             }
-            long bytes = 0;
-            for (const auto& [k, sz] : top->g->sizes) bytes += sz;
+            long bytes = codeBytes(*top->g);
+            if (m.exact) {
+                exactCheck(m, top, start, bytes, head, report);
+                continue;
+            }
             bool bad = false;
             if (m.cycles > 0 && cycles > m.cycles) {
                 report(Severity::Error, head + ": the longest path takes " + std::to_string(cycles) + " cycles, " +
@@ -179,6 +178,140 @@ public:
                                            std::to_string(bytes) + " bytes" + breakdown(top, start));
         }
         return out_;
+    }
+
+    // exact (ca45): the padding that brings each exact budget nearer its
+    // limits (none: they are met, or an error says why they cannot be)
+    std::vector<Pad> plan(std::vector<std::string>& errors) {
+        std::vector<Pad> pads;
+        for (const Marker& m : in_.markers) {
+            if (!m.exact) continue;
+            std::string spec;
+            if (m.cycles > 0) spec += "cycles = " + std::to_string(m.cycles);
+            if (m.bytes > 0) spec += std::string(spec.empty() ? "" : ", ") + "bytes = " + std::to_string(m.bytes);
+            std::string head = "__budget(" + spec + ", exact)";
+            auto report = [&](const std::string& msg) {
+                errors.push_back(m.file.empty() ? "cc45: error: " + msg
+                                                : formatDiagnostic(m.file, (int)m.line, (int)std::max(1L, m.column),
+                                                                   Severity::Error, msg));
+            };
+            std::set<uint64_t> stop;
+            for (uint32_t e : m.ends) stop.insert(key(m.seg, e));
+            uint64_t start = key(m.seg, m.off);
+            Region* top = nullptr;
+            long cycles = -1;
+            try {
+                top = topRegion(start, stop);
+                arrive(*top, start);
+                if (m.cycles > 0) {
+                    if (!top->g->loops.empty())
+                        throw PathError{"a loop: exact does not count loops yet", top->g->loops.begin()->first};
+                    std::map<uint64_t, long> R;
+                    std::vector<Pad> edges;
+                    ownSeg_ = m.seg;
+                    ownLo_ = m.off;
+                    ownHi_ = m.ownEnd;
+                    long total = balance(*top->g, start, R, edges);
+                    if (total <= m.cycles && !edges.empty()) {   // (the start's padding once the ways are even)
+                        pads.insert(pads.end(), edges.begin(), edges.end());
+                        continue;
+                    }
+                    if (total > m.cycles) {   // (padding only adds: over now, over then)
+                        std::map<uint64_t, Span> memo;
+                        long longest = span(*top->g, start, memo).hi;
+                        report(head + (total == longest ? ": the longest path takes " + std::to_string(total) + " cycles, "
+                                                        : ": its paths evened out take " + std::to_string(total) +
+                                                              " cycles (the longest " + std::to_string(longest) + "), ") +
+                               std::to_string(total - m.cycles) + " over" + breakdown(top, start));
+                        continue;
+                    }
+                    cycles = m.cycles - total;
+                }
+            } catch (const PathError& pe) {
+                calleeOnPath_.clear();
+                report(head + ": " + (pe.external ? pe.msg + ": exact pads only code whose callees are in its own file"
+                                                  : pe.msg) + lineSuffix(pe));
+                continue;
+            }
+            long bytes = -1;
+            if (m.bytes > 0) {
+                long b = codeBytes(*top->g);
+                if (b > m.bytes) {
+                    report(head + ": its code is " + std::to_string(b) + " bytes, " + std::to_string(b - m.bytes) + " over");
+                    continue;
+                }
+                bytes = m.bytes - b;
+            }
+            if (cycles <= 0 && bytes <= 0) continue;
+            // (a routine's code whose last instruction cannot run on: the
+            // filler after it; no time)
+            uint64_t last = 0;
+            bool canFill = false;
+            if (m.ends.empty()) {
+                for (const auto& [k, sz] : top->g->sizes)
+                    if (segOf(k) == m.seg && offOf(k) < m.ownEnd) last = std::max(last, k);
+                Ins in = decode(*segs_[segOf(last)].body, offOf(last));
+                const std::string& mn = in.op.mn;
+                canFill = in.ok && (mn == "rts" || mn == "rti" || mn == "rtn" ||
+                                    ((mn == "jmp" || mn == "bra" || mn == "lbra") && !in.prefix));
+            }
+            Pad p;
+            p.kind = Pad::Entry;
+            p.seg = m.seg;
+            p.off = m.off;
+            bool zpz = isZpz(start);
+            std::string why;
+            if (cycles < 0 || (canFill && bytes >= cycles)) {
+                // (bytes only, or room after the code: the cycles at the start, the rest filler)
+                long c = cycles < 0 ? (canFill ? 0 : bytes) : cycles;
+                if (!delay(c, zpz, p.bytes)) why = "a NOP cannot go before an instruction with a (zp),z operand";
+                long f = bytes - c;
+                if (why.empty() && f > 0) {
+                    Pad fp;
+                    fp.kind = Pad::Fill;
+                    fp.seg = segOf(last);
+                    fp.off = offOf(last);
+                    fp.bytes.assign((size_t)f, 0xEA);
+                    pads.push_back(fp);
+                }
+            } else if (bytes < 0 || bytes == cycles) {
+                if (!delay(cycles, zpz, p.bytes)) why = "a NOP cannot go before an instruction with a (zp),z operand";
+            } else if (bytes > cycles) {
+                // NOPs, then a bra over the filler (4 cycles)
+                long f = bytes - cycles + 2;
+                if (cycles < 4 || f > 127) {
+                    why = std::to_string(bytes) + " more bytes in only " + std::to_string(cycles) + " more cycles";
+                } else {
+                    p.bytes.assign((size_t)(cycles - 4), 0xEA);
+                    p.bytes.push_back(0x80);
+                    p.bytes.push_back((uint8_t)f);
+                    p.fillFrom = (int)p.bytes.size();
+                    p.bytes.insert(p.bytes.end(), (size_t)f, 0xEA);
+                }
+            } else {
+                // more cycles than bytes: bra *+2 (2 bytes, 4 cycles) and
+                // php plp (2 bytes, 7 cycles) for the cycles over a NOP's one
+                long e = cycles - bytes;
+                bool ok = false;
+                for (long q = e / 5; q >= 0 && !ok; q--) {
+                    long rest = e - 5 * q;
+                    if (rest % 2) continue;
+                    long a = rest / 2, n = bytes - 2 * a - 2 * q;
+                    if (n < 0) continue;
+                    p.bytes.assign((size_t)n, 0xEA);
+                    for (long i = 0; i < a; i++) { p.bytes.push_back(0x80); p.bytes.push_back(0x00); }
+                    for (long i = 0; i < q; i++) { p.bytes.push_back(0x08); p.bytes.push_back(0x28); }
+                    ok = true;
+                }
+                if (!ok) why = std::to_string(cycles) + " more cycles in only " + std::to_string(bytes) + " more bytes";
+            }
+            if (!why.empty()) {
+                report(head + ": the code cannot be padded to its limits: " + why);
+                continue;
+            }
+            if (!p.bytes.empty()) pads.push_back(p);
+        }
+        return pads;
     }
 
 private:
@@ -214,6 +347,265 @@ private:
         std::map<uint64_t, Loop> loops;           // a loop's header, reached in this region: how it was counted
         std::map<uint64_t, long> loopCycles;
     };
+
+    // the budget's bytes: its instructions', and the filler right after them
+    long codeBytes(const Graph& g) {
+        long bytes = 0;
+        std::set<uint64_t> ends;
+        for (const auto& [k, sz] : g.sizes) {
+            bytes += sz;
+            ends.insert(k + (uint64_t)sz);
+        }
+        for (const auto& [at, n] : in_.fill) {   // (in order: filler after filler too)
+            uint64_t k = key(at.first, at.second);
+            if (!ends.count(k)) continue;
+            bytes += n;
+            ends.insert(k + n);
+        }
+        return bytes;
+    }
+
+    bool isZpz(uint64_t k) {
+        const Segment& g = segs_[segOf(k)];
+        if (offOf(k) >= g.body->size()) return false;
+        Ins in = decode(*g.body, offOf(k));
+        return in.ok && in.op.mode == AddressingMode::BASE_PAGE_INDIRECT_Z;
+    }
+
+    // c cycles of code that changes nothing: NOPs; before a (zp),z
+    // instruction (a NOP there would make it [zp],z) the last 4 a bra *+2
+    static bool delay(long c, bool zpz, std::vector<uint8_t>& out) {
+        out.clear();
+        if (c <= 0) return true;
+        if (!zpz) {
+            out.assign((size_t)c, 0xEA);
+            return true;
+        }
+        if (c < 4) return false;
+        out.assign((size_t)(c - 4), 0xEA);
+        out.push_back(0x80);
+        out.push_back(0x00);
+        return true;
+    }
+
+    // the shortest and the longest path on from k (exact: no loops)
+    struct Span { long lo = 0, hi = 0; };
+
+    struct Step {
+        enum Kind { Ret, Next, Jump, Cond } kind = Next;
+        long own = 0, taken = 0;
+        Span call;                  // (a call: its callee's)
+        uint64_t fall = 0, to = 0;
+        AddressingMode mode = AddressingMode::NONE;
+    };
+
+    Step step(uint64_t k) {
+        Step s;
+        const Segment& g = segs_[segOf(k)];
+        uint32_t off = offOf(k);
+        if (off >= g.body->size()) throw PathError{"a path runs past the end of the code", k};
+        Ins in = decode(*g.body, off);
+        if (!in.ok) throw PathError{"a path runs into bytes that are not an instruction", k};
+        cpucycles::Timing t = cpucycles::timing(cpucycles::Clock::Fast, in.opcode, in.op.mn, in.op.mode, in.prefix);
+        if (t.cycles == 0) throw PathError{"an instruction whose time is not known (" + in.op.mn + ")", k};
+        const std::string& mn = in.op.mn;
+        s.own = t.cycles;
+        s.mode = in.op.mode;
+        s.fall = key(segOf(k), off + in.size);
+        if (mn == "rts" || mn == "rti" || mn == "rtn" || mn == "brk") {
+            s.kind = Step::Ret;
+        } else if (isRelative(in.op.mode)) {
+            s.to = key(segOf(k), (uint32_t)relTarget(g, off, in.op.mode));
+            if (mn == "bsr" || mn == "lbsr") s.call = calleeSpan(s.to, k);
+            else if (mn == "bra" || mn == "lbra") s.kind = Step::Jump;
+            else {
+                s.kind = Step::Cond;
+                s.taken = t.taken + (t.pageCross ? 1 : 0);
+            }
+        } else if (mn == "jmp" && in.op.mode == AddressingMode::ABSOLUTE) {
+            target(k, in, s.to, "jumps to");
+            s.kind = Step::Jump;
+        } else if (mn == "jsr" && in.op.mode == AddressingMode::ABSOLUTE) {
+            uint64_t to;
+            target(k, in, to, "calls");
+            s.call = calleeSpan(to, k);
+        } else if (mn == "jmp" || mn == "jsr") {
+            throw PathError{"a jump or call through a pointer: its time is not known", k};
+        }
+        return s;
+    }
+
+    std::map<uint64_t, Span> calleeSpans_;
+    Span calleeSpan(uint64_t k, uint64_t from) {
+        auto c = calleeSpans_.find(k);
+        if (c != calleeSpans_.end()) return c->second;
+        if (calleeOnPath_.count(k)) throw PathError{"a recursive call: its time is not known", from};
+        calleeOnPath_.insert(k);
+        Span v;
+        try {
+            Graph* g = graph(k, {});
+            if (!g->loops.empty()) throw PathError{"a call to a routine with a loop: exact does not count loops yet", from};
+            std::map<uint64_t, Span> memo;
+            v = span(*g, k, memo);
+        } catch (PathError& pe) {
+            if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(from);
+            throw;
+        }
+        calleeOnPath_.erase(k);
+        calleeSpans_[k] = v;
+        return v;
+    }
+
+    Span span(const Graph& g, uint64_t k, std::map<uint64_t, Span>& memo) {
+        auto it = memo.find(k);
+        if (it != memo.end()) return it->second;
+        Span v;
+        if (!g.stop.count(k)) {
+            Step s = step(k);
+            switch (s.kind) {
+                case Step::Ret: v = {s.own, s.own}; break;
+                case Step::Jump: { Span t = span(g, s.to, memo); v = {s.own + t.lo, s.own + t.hi}; break; }
+                case Step::Next: {
+                    Span f = span(g, s.fall, memo);
+                    v = {s.own + s.call.lo + f.lo, s.own + s.call.hi + f.hi};
+                    break;
+                }
+                case Step::Cond: {
+                    Span f = span(g, s.fall, memo), t = span(g, s.to, memo);
+                    v = {s.own + std::min(f.lo, s.taken + t.lo), s.own + std::max(f.hi, s.taken + t.hi)};
+                    break;
+                }
+            }
+        }
+        memo[k] = v;
+        return v;
+    }
+
+    // the cycles on from k once each conditional branch's ways are even, and
+    // the padding that makes them so (pads)
+    int ownSeg_ = 0;
+    uint32_t ownLo_ = 0, ownHi_ = 0xFFFFFFFF;   // (plan) the budget's own code: padded; what is jumped to elsewhere, not
+
+    long balance(const Graph& g, uint64_t k, std::map<uint64_t, long>& R, std::vector<Pad>& pads) {
+        auto it = R.find(k);
+        if (it != R.end()) return it->second;
+        long v = 0;
+        if (!g.stop.count(k) && (segOf(k) != ownSeg_ || offOf(k) < ownLo_ || offOf(k) >= ownHi_)) {
+            // (code of another routine, jumped to: as a callee, its time fixed)
+            std::map<uint64_t, Span> memo;
+            Span sp = span(g, k, memo);
+            if (sp.lo != sp.hi)
+                throw PathError{"a jump to code outside the function whose paths take " + std::to_string(sp.lo) + " to " +
+                                    std::to_string(sp.hi) + " cycles: exact cannot pad it", k};
+            R[k] = sp.hi;
+            return sp.hi;
+        }
+        if (!g.stop.count(k)) {
+            Step s = step(k);
+            if (s.call.lo != s.call.hi)
+                throw PathError{"a call to a routine whose paths take " + std::to_string(s.call.lo) + " to " +
+                                    std::to_string(s.call.hi) + " cycles: exact cannot pad it", k};
+            switch (s.kind) {
+                case Step::Ret: v = s.own; break;
+                case Step::Jump: v = s.own + balance(g, s.to, R, pads); break;
+                case Step::Next: v = s.own + s.call.hi + balance(g, s.fall, R, pads); break;
+                case Step::Cond: {
+                    long f = s.own + balance(g, s.fall, R, pads), t = s.own + s.taken + balance(g, s.to, R, pads);
+                    if (f < t) {
+                        edgePad(g, s.fall, Pad::Before, t - f, pads);
+                        v = t;
+                    } else if (t < f) {
+                        if (in_.padLabels.count({segOf(s.to), offOf(s.to)})) {
+                            edgePad(g, s.to, Pad::Entry, f - t, pads);
+                            v = f;
+                        } else if (s.mode == AddressingMode::BASE_PAGE_RELATIVE) {
+                            throw PathError{"a bbr / bbs whose taken way is the shorter: exact cannot pad it", k};
+                        } else {
+                            // (turned round: its taken way now the other's, with
+                            // the NOPs and a bra (4 cycles) on the not-taken one)
+                            Pad p;
+                            p.kind = Pad::Taken;
+                            p.seg = segOf(k);
+                            p.off = offOf(k);
+                            p.cycles = std::max(0L, f - t + 2 * s.taken - 4);
+                            p.bytes.assign((size_t)p.cycles, 0xEA);
+                            pads.push_back(p);
+                            v = f + s.taken;
+                        }
+                    } else {
+                        v = f;
+                    }
+                    break;
+                }
+            }
+        }
+        R[k] = v;
+        return v;
+    }
+
+    // c cycles on the way into at (Before: from the instruction before it;
+    // Entry: after its label, which only that way reaches); before a (zp),z
+    // instruction under 4 cycles: after it, while what follows is reached only
+    // from it
+    void edgePad(const Graph& g, uint64_t at, Pad::Kind kind, long c, std::vector<Pad>& pads) {
+        for (int guard = 0; guard < 64; guard++) {
+            if (segOf(at) != ownSeg_ || offOf(at) < ownLo_ || offOf(at) >= ownHi_) break;   // (not its own code)
+            Pad p;
+            p.kind = kind;
+            p.seg = segOf(at);
+            p.off = offOf(at);
+            p.cycles = c;
+            if (delay(c, isZpz(at), p.bytes)) {
+                pads.push_back(p);
+                return;
+            }
+            Step s = step(at);
+            int preds = 0;
+            for (const auto& [n, sv] : g.succ)
+                for (uint64_t x : sv) if (x == s.fall) preds++;
+            if (s.kind != Step::Next || s.call.hi || preds != 1 || g.stop.count(s.fall)) break;
+            at = s.fall;
+            kind = Pad::Before;
+        }
+        throw PathError{"a NOP cannot go before an instruction with a (zp),z operand: exact cannot pad this way", at};
+    }
+
+    // exact: every path, and the bytes, at the limits
+    template <typename Report>
+    void exactCheck(const Marker& m, Region* top, uint64_t start, long bytes, const std::string& head, Report report) {
+        bool bad = false;
+        long cycles = 0;
+        if (m.cycles > 0) {
+            try {
+                if (!top->g->loops.empty())
+                    throw PathError{"a loop: exact does not count loops yet", top->g->loops.begin()->first};
+                std::map<uint64_t, Span> memo;
+                Span sp = span(*top->g, start, memo);
+                cycles = sp.hi;
+                if (sp.lo != sp.hi) {
+                    report(Severity::Error, head + ": its paths take " + std::to_string(sp.lo) + " to " +
+                                                std::to_string(sp.hi) + " cycles, not all " + std::to_string(m.cycles));
+                    bad = true;
+                } else if (sp.hi != m.cycles) {
+                    report(Severity::Error, head + ": every path takes " + std::to_string(sp.hi) + " cycles, not " +
+                                                std::to_string(m.cycles));
+                    bad = true;
+                }
+            } catch (const PathError& pe) {
+                calleeOnPath_.clear();
+                report(Severity::Error, head + ": " + pe.msg + lineSuffix(pe));
+                return;
+            }
+        }
+        if (m.bytes > 0 && bytes != m.bytes) {
+            report(Severity::Error, head + ": its code is " + std::to_string(bytes) + " bytes, not " + std::to_string(m.bytes));
+            bad = true;
+        }
+        if (!bad && notes_)
+            report(Severity::Note, head + ": " + (m.cycles > 0 ? "every path takes " + std::to_string(cycles) + " cycles; "
+                                                               : std::string()) +
+                                       "its code is " + std::to_string(bytes) + " bytes");
+    }
 
     const Input& in_;
     const std::vector<Segment>& segs_;
@@ -633,6 +1025,8 @@ uint32_t get32(const std::vector<uint8_t>& p, size_t& i) {
 
 Result run(const Input& in, bool notes) { return Checker(in, notes).run(); }
 
+std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors) { return Checker(in, false).plan(errors); }
+
 // OPT_BUDGET records (O45Types.hpp): a kind byte, then
 //   'F' the file of the budgets after it (NUL-terminated)
 //   'B' a budget: offset(4) cycles(4) bytes(4) flags(1: bit 0 exact) line(4)
@@ -641,8 +1035,10 @@ Result run(const Input& in, bool notes) { return Checker(in, notes).run(); }
 //   'L' the line map: offset(4) line(4, signed) pairs, where the line changes
 //   'S' the instructions a store writes into: offsets(4)
 //   'N' the loops' bounds: offset(4) count(4) pairs
+//   'P' exact's filler bytes: offset(4) count(4) pairs
 std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, const std::map<uint32_t, int>& lines,
-                                         const std::set<uint32_t>& selfModified, const std::map<uint32_t, uint32_t>& bounds) {
+                                         const std::set<uint32_t>& selfModified, const std::map<uint32_t, uint32_t>& bounds,
+                                         const std::map<uint32_t, uint32_t>& fill) {
     std::vector<std::vector<uint8_t>> recs;
     const size_t max = O45_OPT_PAYLOAD_MAX;
     std::string file;
@@ -698,6 +1094,13 @@ std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, con
         put32(nb, n);
     }
     if (nb.size() > 1) recs.push_back(nb);
+    std::vector<uint8_t> fb{'P'};
+    for (const auto& [off, n] : fill) {
+        if (fb.size() + 8 > max) { recs.push_back(fb); fb = {'P'}; }
+        put32(fb, off);
+        put32(fb, n);
+    }
+    if (fb.size() > 1) recs.push_back(fb);
     return recs;
 }
 
@@ -745,6 +1148,12 @@ bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out
                 while (i + 8 <= p.size()) {
                     uint32_t off = get32(p, i);
                     out.bounds[off] = get32(p, i);
+                }
+                break;
+            case 'P':
+                while (i + 8 <= p.size()) {
+                    uint32_t off = get32(p, i);
+                    out.fill[off] = get32(p, i);
                 }
                 break;
             default:

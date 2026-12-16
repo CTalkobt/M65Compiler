@@ -758,6 +758,9 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                         if (w < 1 || w > 0x100) throw std::runtime_error(".bpbyte: the bytes it reaches must be 1-256");
                         e.emitByte(e.zarOperand((uint8_t)v, w));
                     }
+                    else if (stmt->dir.name == "pad") {   // (__budget exact's NOPs and filler, #773)
+                        for (const auto& a : stmt->dir.arguments) e.emitByte((uint8_t)std::stoi(a));
+                    }
                     else if (stmt->dir.name == "byte") {
                         // a number, or any expression ('A', 5-1, <label, -1)
                         for (size_t ai = 0; ai < stmt->dir.arguments.size(); ++ai) {
