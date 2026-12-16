@@ -117,8 +117,7 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 | Extension | What it gives | Notes |
 |-----------|---------------|-------|
 | Coroutines on static frames (`yield`) (#772) | A function that suspends and resumes: game entities, music drivers and scripted sequences as straight-line code instead of hand-written state machines | A non-recursive function's locals are already in fixed storage (SAC): suspending costs two bytes for the resume address |
-| Cycle budgets (`__budget(cycles)`) (#773) | The build fails when a function can take more than a stated number of cycles: interrupt handlers, per-frame routines | ln45's call graph and `include/CpuCycles.hpp`; loops need bounds (`__assume`) |
-| Cycle-exact blocks (`__cycles(n)`) (#774) | A block padded to an exact length, or an error when it cannot be: raster effects without counting by hand | The same cycle table |
+| Budgets (`__budget(cycles = n, bytes = n, exact)`) (#773, with #774) | Moved to v2.0 (2026-12-15); see the v2.0 table | |
 | Compile-time functions (#775) | A C function evaluated by the compiler when its arguments are constant | Generalises the generated tables; `ConstEval` |
 | Variables in instruction operands (#776) | A variable kept in the immediate operand of the instruction that reads it (`lda #imm`, no storage of its own): the hand-coder's trick for inner loops | Safe for non-recursive functions, whose every read and write the compiler knows; not for code run from ROM |
 | Atomic blocks (`__atomic { ... }`) (#777) | Interrupts off around a block and the state before restored, nesting correctly | Replaces inline `sei` / `cli` |
@@ -240,6 +239,7 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 | `mega65.h` platform library | stdlib | **done** (VIC-IV, SID, CIA, DMA, math accel, audio, FDC, SD, Ethernet, Hypervisor, keyboard) |
 | File I/O wrapper (`disk.h`) | stdlib | **done** (FILE I/O + CBM file handle I/O in `stdio.h`) |
 | Comprehensive validation suite (50+ test programs) | test | **done** (320 test programs) |
+| Budgets: `__budget(cycles = n, bytes = n, exact)` on a function or a block (the build fails when the code can take longer or be larger than stated; `exact` pads to the limit) | parser, codegen, linker | **open** (#773; cycle-exact blocks, #774, are merged into it as `exact`; added 2026-12-15) |
 
 ---
 
