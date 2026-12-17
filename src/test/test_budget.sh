@@ -674,6 +674,56 @@ for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
     has "cc45 $opt: filler after the return" "$TMP/x.err" "x.c:12:1: note: __budget(bytes = 32, exact): its code is 32 bytes"
     has "cc45 $opt: a block" "$TMP/x.err" "x.c:14:5: note: __budget(cycles = 40, exact): every path takes 40 cycles"
 done
+# exact blocks in exact blocks, one at the outer's start (#1159: the outer's
+# start padding before the inner block's .budget, planned once the inner
+# blocks are padded)
+cat > "$TMP/xn.c" <<'EOF'
+#define REG(a) (*(volatile unsigned char *)(a))
+static unsigned char lines, flag;
+void three(void) {
+    __budget(cycles = 900, exact) {
+        __budget(cycles = 400, exact) {
+            __budget(cycles = 100, exact) { REG(0xD020) = 1; }
+            if (flag) REG(0xD021) = 2;
+        }
+        REG(0xD020) = 3;
+    }
+}
+__budget(cycles = 500, exact) void fn(void) {
+    __budget(cycles = 200, exact) { if (flag) REG(0xD020) = 1; else { REG(0xD020) = 2; REG(0xD021) = 2; } }
+    REG(0xD021) = 4;
+}
+void around(void) {
+    unsigned char i;
+    __budget(cycles = 5000, exact) {
+        for (i = 0; i < 10; i++) {
+            __budget(cycles = 300, exact) { REG(0xD020) = i; }
+        }
+    }
+}
+void line(void) {
+    lines = 180;
+    do {
+        __budget(cycles = 2583, exact) {
+            __budget(cycles = 648, exact) { REG(0xD020) = 2; }
+            __budget(cycles = 648, exact) { REG(0xD020) = 3; }
+            __budget(cycles = 648, exact) { REG(0xD020) = 2; }
+            REG(0xD020) = 3; --lines;
+        }
+    } while (lines);
+}
+int main(void) { three(); fn(); around(); line(); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/xn.c" -o "$TMP/xn.prg" 2> "$TMP/xn.err"; then ok "cc45 $opt: nested exact budgets met"
+    else bad "cc45 $opt: nested exact budgets met"; sed 's/^/    /' "$TMP/xn.err" | head; fi
+    for want in "4:5: note: __budget(cycles = 900" "5:9: note: __budget(cycles = 400" "6:13: note: __budget(cycles = 100" \
+                "12:1: note: __budget(cycles = 500" "13:5: note: __budget(cycles = 200" \
+                "18:5: note: __budget(cycles = 5000" "20:13: note: __budget(cycles = 300" \
+                "27:9: note: __budget(cycles = 2583" "28:13: note: __budget(cycles = 648" "30:13: note: __budget(cycles = 648"; do
+        has "cc45 $opt nested: ${want%%: note*}" "$TMP/xn.err" "xn.c:$want, exact): every path takes"
+    done
+done
 # what exact cannot pad
 cat > "$TMP/xe.c" <<'EOF'
 unsigned char a, b, tab[8];

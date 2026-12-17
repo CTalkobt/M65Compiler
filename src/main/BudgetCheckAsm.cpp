@@ -182,6 +182,7 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
         m.line = a[4];
         m.column = a.size() > 5 ? a[5] : 1;
         m.file = file.empty() ? st->sourceFile : file;
+        m.id = a[0];
         if (depth > 0) open.push_back(in.markers.size());
         in.markers.push_back(m);
         ids.push_back(a[0]);
@@ -310,6 +311,27 @@ bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const st
             case Pad::Entry: {
                 long i = at(p);
                 if (i < 0) { fail(p, "the padding would go inside an operation of ca45's"); continue; }
+                // (a budget's start padding, a block in it beginning at the
+                // same place: before the inner block's .budget, so not in
+                // it; the labels before that .budget stay before the
+                // padding, on every path to it, as below)
+                long own = -1, inner = -1;
+                if (p.start)
+                    for (long j = i - 1; j >= 0; j--) {
+                        const Statement& s = *sts[j];
+                        if (s.deleted) continue;
+                        if (s.size > 0 || !inSeg(s, p)) break;
+                        if (s.type != Statement::DIRECTIVE || s.dir.name != "budget" || s.dir.arguments.empty()) continue;
+                        long v = 0;
+                        try { v = std::stol(s.dir.arguments[0], nullptr, 0); } catch (...) { continue; }
+                        if (v == p.marker) { own = j; break; }
+                        inner = j;
+                    }
+                if (own >= 0 && inner >= 0) {
+                    put.index = inner;
+                    put.sts.push_back(padStatement(*sts[i], p.bytes, p.fillFrom, p.loops));
+                    break;
+                }
                 auto n = padStatement(*sts[i], p.bytes, p.fillFrom, p.loops);
                 n->label = sts[i]->label;   // (after the label: on every path to it)
                 sts[i]->label.clear();
