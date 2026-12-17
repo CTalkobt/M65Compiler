@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget(..., exact)`: a block in a block (#1159)
+
+- An `exact` block whose first statement is another `exact` block compiled to an error: the outer block's
+  start padding went in after both `.budget` markers, inside the inner block, which was charged for it
+  (*"the longest path takes 488 cycles, 388 over"*). The outer block was also padded in the same round as
+  the inner ones, from their time before their padding. Now ca45 pads a block once the `exact` blocks in it
+  are padded (a round later), and puts its start padding before the inner block's `.budget`. Code with no
+  such nesting is unchanged (byte for byte).
+- Tests: `test_budget.sh` (three levels, a function's budget with a block at its start, a counted loop of
+  blocks in a block, a raster line of four quarter-line blocks; at -O0, -O2, -Os, -fno-lto, -fno-zpcall).
+
 ### `__budget(..., exact)`: delay loops (#773)
 
 - A gap of 19 cycles or more is padded with a delay loop instead of a NOP per cycle: `php` `phx` `ldx #n`

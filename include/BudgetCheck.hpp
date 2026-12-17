@@ -67,6 +67,7 @@ struct Marker {
     long line = 0, column = 1;
     std::string file;
     uint32_t ownEnd = 0xFFFFFFFF;            // (ca45, exact's padding) the end of its function's code in seg
+    long id = 0;                             // (ca45) its .budget's id (0: none)
 };
 
 struct Input {
@@ -131,6 +132,9 @@ struct Pad {
     std::vector<uint8_t> bytes;              // (Entry, Fill; Before, Taken: their NOPs)
     int fillFrom = -1;                       // (Entry) the bytes from here on: filler
     std::vector<std::pair<uint32_t, uint32_t>> loops;   // delay loops in bytes: a dex's offset, its exact times
+    bool start = false;                      // (Entry) a budget's start padding, marker its .budget's
+    long marker = 0;                         // id: before the first .budget after that one when one
+                                             // comes before the instruction (a block in it, #1159)
 };
 std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors);
 

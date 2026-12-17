@@ -185,8 +185,15 @@ public:
     // limits (none: they are met, or an error says why they cannot be)
     std::vector<Pad> plan(std::vector<std::string>& errors) {
         std::vector<Pad> pads;
-        for (const Marker& m : in_.markers) {
+        std::vector<std::pair<size_t, size_t>> mine(in_.markers.size(), {0, 0});   // each marker's pads
+        for (size_t mi = 0; mi < in_.markers.size(); mi++) {
+            const Marker& m = in_.markers[mi];
             if (!m.exact) continue;
+            mine[mi].first = pads.size();
+            struct Mark {   // (the pads planned for this marker: to the end of its turn)
+                std::vector<std::pair<size_t, size_t>>& v; size_t i; std::vector<Pad>& p;
+                ~Mark() { v[i].second = p.size(); }
+            } mark{mine, mi, pads};
             std::string spec;
             if (m.cycles > 0) spec += "cycles = " + std::to_string(m.cycles);
             if (m.bytes > 0) spec += std::string(spec.empty() ? "" : ", ") + "bytes = " + std::to_string(m.bytes);
@@ -329,9 +336,33 @@ public:
                 report(head + ": the code cannot be padded to its limits: " + why);
                 continue;
             }
+            p.start = true;
+            p.marker = m.id;
             if (!p.bytes.empty()) pads.push_back(p);
         }
-        return pads;
+        // (a budget with an exact block in it that is padded this round:
+        // not yet, its time then is not its time now; the next round, #1159)
+        auto end = [](const Marker& m) {
+            uint32_t e = 0;
+            for (uint32_t x : m.ends) e = std::max(e, x);
+            return m.ends.empty() ? m.ownEnd : e;
+        };
+        std::vector<bool> wait(in_.markers.size(), false);
+        for (size_t o = 0; o < in_.markers.size(); o++) {
+            if (mine[o].first == mine[o].second) continue;
+            const Marker& M = in_.markers[o];
+            for (size_t n = 0; n < in_.markers.size() && !wait[o]; n++) {
+                const Marker& N = in_.markers[n];
+                if (n == o || mine[n].first == mine[n].second || N.seg != M.seg || N.ends.empty()) continue;
+                bool after = N.off > M.off || (N.off == M.off && n > o);
+                if (after && end(N) <= end(M)) wait[o] = true;
+            }
+        }
+        std::vector<Pad> out;
+        for (size_t mi = 0; mi < in_.markers.size(); mi++)
+            if (!wait[mi])
+                for (size_t k = mine[mi].first; k < mine[mi].second; k++) out.push_back(std::move(pads[k]));
+        return out;
     }
 
 private:
