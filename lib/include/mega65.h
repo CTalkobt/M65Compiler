@@ -575,10 +575,10 @@ static void set_mixer_coefficient(unsigned char index, unsigned short volume) {
 /* ===== Floppy Disk Controller ($D080-$D09F) ===== */
 
 struct fdc_regs {
-    unsigned char control;         /* $D080: FDC control / status */
+    unsigned char control;         /* $D080: FDC control (drive, side, motor) */
     unsigned char command;         /* $D081: FDC command register */
-    unsigned char stat2;           /* $D082: FDC status 2 */
-    unsigned char swap;            /* $D083: FDC swap (side/density) */
+    unsigned char stat2;           /* $D082: FDC status (FDC_BUSY, ...) */
+    unsigned char swap;            /* $D083: FDC status 2 */
     unsigned char track;           /* $D084: current track */
     unsigned char sector;          /* $D085: current sector */
     unsigned char side;            /* $D086: current side */
@@ -590,20 +590,22 @@ struct fdc_regs {
 
 #define fdc ((volatile struct fdc_regs *)0xD080)
 
-/* FDC commands */
+/* FDC commands ($D081; the same values as <hw_io.h>'s, #1161) */
 #define FDC_CMD_READ    0x40  /* Read sector */
-#define FDC_CMD_WRITE   0xA0  /* Write sector */
+#define FDC_CMD_WRITE   0x80  /* Write sector */
 #define FDC_CMD_STEP_IN  0x18 /* Step in (toward center) */
 #define FDC_CMD_STEP_OUT 0x10 /* Step out (toward edge) */
-#define FDC_CMD_RESTORE  0x08 /* Seek to track 0 */
+#define FDC_CMD_RESTORE  0x00 /* (no such command: step out until FDC_TK0) */
 
-/* FDC status bits ($D080 read) */
+/* FDC status bits ($D082 read) */
 #define FDC_BUSY      0x80  /* Command in progress */
 #define FDC_DRQ       0x40  /* Data request (byte ready) */
 #define FDC_EQ        0x20  /* Equal (sector found) */
 #define FDC_RNF       0x10  /* Record not found */
-#define FDC_WRPROT    0x04  /* Write protect */
-#define FDC_TK0       0x02  /* Track 0 */
+#define FDC_CRC       0x08  /* CRC error */
+#define FDC_LOST      0x04  /* Lost data */
+#define FDC_WRPROT    0x02  /* Write protect */
+#define FDC_TK0       0x01  /* Track 0 */
 
 /* ===== Hypervisor Traps ($D640-$D67F) ===== */
 
@@ -617,35 +619,40 @@ struct hyper_regs {
 #define HTRAP_SETNAME  0x2E  /* Set current filename for next load/save */
 #define HTRAP_LOADFILE 0x36  /* Load file to address */
 
-/* ===== SD Card Controller ($D680-$D6A0) ===== */
+/* ===== SD Card Controller ($D680-$D689) ===== */
+/* The values agree with <hw_io.h>, which defines the same SD_* names (#1161):
+ * a program may include both. The sector buffer is at $FFD6E00, in the CPU's
+ * view of $FFD6xxx while $D689 bit 7 (SD_BUFSEL) is set, the F011's otherwise. */
 
 struct sd_regs {
-    unsigned char status;          /* $D680: SD status / bus select */
-    unsigned char command;         /* $D681: SD command */
-    unsigned char addr0;           /* $D682: sector address byte 0 (LSB) */
-    unsigned char addr1;           /* $D683: sector address byte 1 */
-    unsigned char addr2;           /* $D684: sector address byte 2 */
-    unsigned char addr3;           /* $D685: sector address byte 3 (MSB) */
-    unsigned char _reserved[2];    /* $D686-$D687 */
-    unsigned char buf_addr_lo;     /* $D688: buffer address low (within SD sector buffer) */
-    unsigned char buf_addr_hi;     /* $D689: buffer address high */
-    unsigned char _reserved2[6];   /* $D68A-$D68F */
-    unsigned char rdata;           /* $D690: read data (from sector buffer) */
+    union {
+        unsigned char status;      /* $D680 read: the status (SD_BUSY, ...) */
+        unsigned char command;     /* $D680 write: a command (SD_CMD_*) */
+    };
+    unsigned char addr0;           /* $D681: sector number byte 0 (LSB) */
+    unsigned char addr1;           /* $D682: sector number byte 1 */
+    unsigned char addr2;           /* $D683: sector number byte 2 */
+    unsigned char addr3;           /* $D684: sector number byte 3 (MSB) */
+    unsigned char _reserved[4];    /* $D685-$D688 */
+    unsigned char bufsel;          /* $D689: bit 7 (SD_BUFSEL) the SD card's sector buffer */
 };
 
 #define sd ((volatile struct sd_regs *)0xD680)
 
-/* SD status bits ($D680) */
-#define SD_BUSY       0x80  /* Controller busy */
-#define SD_RESET      0x40  /* Card reset state */
-#define SD_ERROR      0x20  /* Last command had error */
-#define SD_SDHC       0x10  /* SDHC card detected */
+/* SD status bits ($D680 read) */
+#define SD_BUSY       0x03  /* bits 0-1: the controller / the card busy */
+#define SD_RESET      0x04  /* the card held in reset */
+#define SD_SDHC       0x10  /* the card addressed by block (SDHC) */
+#define SD_ERROR      0x60  /* bits 5-6: the controller's error, the card's error */
 
-/* SD commands ($D681) */
-#define SD_CMD_RESET  0x00  /* Reset SD card */
-#define SD_CMD_READ   0x01  /* Read sector to buffer */
-#define SD_CMD_WRITE  0x02  /* Write buffer to sector */
-#define SD_CMD_FLUSH  0x03  /* Flush write cache */
+/* SD commands ($D680 write) */
+#define SD_CMD_RESET  0x00  /* the card into reset (0x01 takes it out) */
+#define SD_CMD_READ   0x02  /* the sector numbered in $D681-$D684 to the buffer */
+#define SD_CMD_WRITE  0x03  /* the buffer to that sector (write 0x57 first: the write gate) */
+#define SD_CMD_FLUSH  0x0C  /* the card's write cache flushed */
+
+/* $D689 */
+#define SD_BUFSEL     0x80  /* the SD card's sector buffer at $FFD6E00, not the F011's */
 
 /* ===== Ethernet Controller ($D6E0-$D6EE) — per MEGA65 VHDL (ethernet.vhdl) ===== */
 /* RX/TX packet data is at $FFDE800-$FFDEFFF (2KB memory-mapped window),
