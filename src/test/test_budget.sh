@@ -429,6 +429,19 @@ for lb in '.loopbound 201, exact, "@for_cond' '.loopbound 41, exact' '.loopbound
     has "cc45: $lb" "$TMP/us.s45" "$lb"
 done
 has "cc45 exact: a loop to 200 padded" "$TMP/us.err" "us.c:7:1: note: __budget(cycles = 20000, exact): every path takes 20000 cycles"
+# a countdown loop by i > n inside exact: one branch out (#1168)
+cat > "$TMP/gt.c" <<'EOF'
+unsigned char seen[256];
+__budget(cycles = 12000, exact) void dn(void) { for (unsigned char i = 120; i > 10; i--) seen[i] = 2; }
+__budget(cycles = 12000, exact) void up(void) { for (unsigned char i = 0; i <= 100; i++) seen[i] = 3; }
+int main(void) { dn(); up(); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/gt.c" -o "$TMP/gt.prg" 2> "$TMP/gt.err"; then ok "cc45 $opt exact: loops by i > n and i <= n"
+    else bad "cc45 $opt exact: loops by i > n and i <= n"; sed 's/^/    /' "$TMP/gt.err" | grep error | head -3; fi
+    n=$(grep -c "gt.c:[23]:1: note: __budget(cycles = 12000, exact): every path takes 12000 cycles" "$TMP/gt.err")
+    [ "$n" = 2 ] && ok "cc45 $opt exact: each padded" || bad "cc45 $opt exact: each padded ($n of 2)"
+done
 # wrapping round before the end, a bound past the type, a step the wrong way,
 # a signed char past its sign bit: not counted
 cat > "$TMP/uw.c" <<'EOF'

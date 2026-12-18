@@ -234,6 +234,29 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing an 8-bit x > / <= a constant as one branch (#1168)..."
+# x > n as x >= n + 1 (cmp #n+1 / bcs), x <= n as x < n + 1 (cmp #n+1 /
+# bcc) for n below 255, as for 16 bits; no beq beside them
+cat > build/test/test_1168.c <<'C1168'
+unsigned char a[256];
+void g1(void) { for (unsigned char i = 120; i > 10; i--) a[i] = 1; }
+void g2(void) { for (unsigned char i = 0; i <= 100; i++) a[i] = 2; }
+C1168
+ok1168=1
+for o in -O2 -Os; do
+    if ! $CC $o -S build/test/test_1168.c -o build/test/test_1168.s45 2>/dev/null ||
+       ! grep -qx '    cmp #11' build/test/test_1168.s45 || ! grep -qx '    cmp #101' build/test/test_1168.s45 ||
+       grep -q 'beq' build/test/test_1168.s45; then
+        ok1168=0; echo "  ($o)"; grep -E 'cmp #|b(eq|cs|cc)' build/test/test_1168.s45
+    fi
+done
+if [ $ok1168 = 1 ]; then
+    echo "SUCCESS: an 8-bit x > / <= a constant is one branch"
+else
+    echo "FAIL: an 8-bit x > / <= a constant is not one branch"
+    failed=$((failed + 1))
+fi
+
 echo "Testing arithmetic on a struct with no operator..."
 printf 'struct S { int a; };\nint f(struct S x, struct S y) { struct S z; z = x / y; return z.a; }\n' > build/test/test_struct_op.c
 out=$($CC -c build/test/test_struct_op.c -o build/test/test_struct_op.o45 2>&1)
