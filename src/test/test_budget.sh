@@ -404,6 +404,47 @@ for l in 2 3 4; do
     has "cc45: a while loop not counted (line $l)" "$TMP/wn.err" "wn.c:$l:1: error: __budget(cycles = 5000): a loop whose number of iterations is not known"
 done
 
+# loops past the sign bit of an unsigned variable (#1165): counted, their
+# values 0 to 2^bits - 1 (.loopbound: the test runs iterations + 1 times, a
+# do loop's body its passes); still not counted when the variable wraps
+cat > "$TMP/us.c" <<'EOF'
+volatile unsigned char sink;
+__budget(cycles = 20000) void v1(void) { for (unsigned char i = 0; i < 200; i++) sink = i; }
+__budget(cycles = 20000) void v2(void) { for (unsigned int j = 0; j < 40000u; j += 1000) sink = 1; }
+__budget(cycles = 20000) void v3(void) { for (unsigned char i = 250; i > 130; i--) sink = i; }
+__budget(cycles = 20000) void v4(void) { unsigned char i = 0; while (i < 200) { sink = i; i++; } }
+__budget(cycles = 20000) void v5(void) { unsigned char i = 0; do { sink = i; } while (++i != 220); }
+__budget(cycles = 20000, exact) void v6(void) { for (unsigned char i = 0; i < 200; i++) sink = i; }
+int main(void) { v1(); v2(); v3(); v4(); v5(); v6(); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/us.c" -o "$TMP/us.prg" 2> "$TMP/us.err"; then ok "cc45 $opt: loops past the sign bit counted"
+    else bad "cc45 $opt: loops past the sign bit counted"; sed 's/^/    /' "$TMP/us.err" | grep error | head -5; fi
+    n=$(grep -c "us.c:[2-7]:1: note: __budget(cycles = 20000" "$TMP/us.err")
+    [ "$n" = 6 ] && ok "cc45 $opt: each loop's budget met" || bad "cc45 $opt: each loop's budget met ($n of 6)"
+done
+$BIN/cc45 -O2 -fno-lto -S "$TMP/us.c" -o "$TMP/us.s45" 2> /dev/null
+for lb in '.loopbound 201, exact, "@for_cond' '.loopbound 41, exact' '.loopbound 121, exact' \
+          '.loopbound 201, exact, "@while_cond' '.loopbound 220, exact, "@do_body'; do
+    has "cc45: $lb" "$TMP/us.s45" "$lb"
+done
+has "cc45 exact: a loop to 200 padded" "$TMP/us.err" "us.c:7:1: note: __budget(cycles = 20000, exact): every path takes 20000 cycles"
+# wrapping round before the end, a bound past the type, a step the wrong way,
+# a signed char past its sign bit: not counted
+cat > "$TMP/uw.c" <<'EOF'
+volatile unsigned char sink;
+__budget(cycles = 60000) void x1(void) { for (unsigned char i = 0; i != 255; i += 2) sink = i; }
+__budget(cycles = 60000) void x2(void) { for (unsigned char i = 0; i <= 255; i++) sink = i; }
+__budget(cycles = 60000) void x3(void) { unsigned char i = 0; while (i < 300) { sink = i; i++; } }
+__budget(cycles = 60000) void x4(void) { for (unsigned char i = 10; i < 200; i--) sink = i; }
+__budget(cycles = 60000) void x5(void) { for (signed char i = 0; i < 200; i++) sink = i; }
+int main(void) { x1(); x2(); x3(); x4(); x5(); return 0; }
+EOF
+$BIN/cc45 -Rbudget "$TMP/uw.c" -o "$TMP/uw.prg" 2> "$TMP/uw.err"
+for l in 2 3 4 5 6; do
+    has "cc45: a loop that wraps not counted (line $l)" "$TMP/uw.err" "uw.c:$l:1: error: __budget(cycles = 60000): a loop whose number of iterations is not known"
+done
+
 # ln45 --gc-inputs compacts an object: its budgets' offsets move with the code
 $BIN/cc45 -c -ffunction-sections -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> /dev/null
 $BIN/ln45 -basic -Rbudget -o "$TMP/n.prg" "$TMP/n.o45" lib/build/c45.lib > /dev/null 2> "$TMP/n1.err"

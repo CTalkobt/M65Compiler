@@ -4660,8 +4660,11 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
     return false;
 }
 
+// unsignedVals (__budget's count, #1165): a variable tested unsigned (an
+// unsigned compare, or zero-extended and compared) may take any value of its
+// type, 0 to 2^bits - 1, not only those below the sign bit; still no wrap
 bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
-                  size_t maxTrips = 255, bool truncInit = false) {
+                  size_t maxTrips = 255, bool truncInit = false, bool unsignedVals = false) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -4681,6 +4684,7 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
 
     // Condition block: v (through deref/copy/zext/sext) compared with a constant
     std::map<uint32_t, uint32_t> fromVar;   // vreg -> the slot it reads
+    std::map<uint32_t, int> extOf;          // vreg -> 1 zero-extended on the way, 2 sign-extended
     const Inst* cmp = nullptr;
     for (size_t k = 0; k + 1 < cb.insts.size(); k++) {
         const Inst& i = cb.insts[k];
@@ -4689,8 +4693,9 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
             i.src1.isVreg() && i.dest.isVreg()) {
             uint32_t s = i.src1.vregId;
             int64_t cv;
-            if (fn.localSlotVregs.count(s)) fromVar[i.dest.vregId] = s;
-            else if (fromVar.count(s)) fromVar[i.dest.vregId] = fromVar[s];
+            int ext = i.op == Op::ZEXT ? 1 : i.op == Op::SEXT ? 2 : 0;
+            if (fn.localSlotVregs.count(s)) { fromVar[i.dest.vregId] = s; extOf[i.dest.vregId] = ext; }
+            else if (fromVar.count(s)) { fromVar[i.dest.vregId] = fromVar[s]; extOf[i.dest.vregId] = std::max(ext, extOf[s]); }
             else if (!isConstOperand(fn, i.src1, cv, defCount)) return false;   // (zext of the bound)
             continue;
         }
@@ -4701,8 +4706,10 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     if (!cmp) return false;
     int64_t bound;
     uint32_t var;
-    if (cmp->src1.isVreg() && fn.localSlotVregs.count(cmp->src1.vregId)) var = cmp->src1.vregId;
-    else if (cmp->src1.isVreg() && fromVar.count(cmp->src1.vregId)) var = fromVar[cmp->src1.vregId];
+    int ext = 0;   // how the compare reads the variable
+    bool direct = false;
+    if (cmp->src1.isVreg() && fn.localSlotVregs.count(cmp->src1.vregId)) { var = cmp->src1.vregId; direct = true; }
+    else if (cmp->src1.isVreg() && fromVar.count(cmp->src1.vregId)) { var = fromVar[cmp->src1.vregId]; ext = extOf[cmp->src1.vregId]; }
     else return false;
     if (!isConstOperand(fn, cmp->src2, bound, defCount)) return false;
     if (fn.memoryVregs.count(var)) return false;
@@ -4788,11 +4795,23 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     L.varType = vt != fn.vregTypes.end() ? vt->second : Type::I16;
     int bits = L.varType == Type::I8 ? 8 : L.varType == Type::I32 ? 32 : 16;
     int64_t limit = (int64_t)1 << (bits - 1);
-    if (bound < 0 || bound >= limit) return false;
+    // unsigned: an unsigned compare of the variable (not sign-extended), or
+    // the variable zero-extended for the compare; == and != of the variable
+    // itself are the same either way. Its values then 0 to 2^bits - 1
+    // (the start and an == / != bound taken as such); no wrap either way
+    bool uns = unsignedVals && ext != 2 &&
+               (ext == 1 || cmp->op >= Op::CMP_LTU ||
+                (direct && (cmp->op == Op::CMP_EQ || cmp->op == Op::CMP_NE)));
+    if (uns) {
+        int64_t mask = ((int64_t)1 << bits) - 1;
+        init &= mask;
+        if (direct) bound &= mask;
+        if (bound < 0) return false;
+    } else if (bound < 0 || bound >= limit) return false;
     int64_t v = init;
     L.values.clear();
     for (;;) {
-        if (v < -limit || v >= limit) return false;
+        if (uns ? (v < 0 || v >= 2 * limit) : (v < -limit || v >= limit)) return false;
         bool go;
         switch (cmp->op) {
             case Op::CMP_LT: case Op::CMP_LTU: go = v < bound; break;
@@ -4894,8 +4913,9 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
     size_t vbits = typeBits(vt != fn.vregTypes.end() ? vt->second : Type::I16);
     if (!vbits) return false;
     using Chain = std::set<std::pair<int64_t, size_t>>;   // (offset from %v at the header, bits): each value computed
-    struct Val { int64_t off; size_t bits; Chain chain; };
-    struct Test { int64_t off; size_t bits; Chain chain; Op op; int64_t bound; bool stayIfTrue; size_t block; };
+    // ext: 1 zero-extended on the way from %v, 2 sign-extended (#1165)
+    struct Val { int64_t off; size_t bits; Chain chain; int ext = 0; };
+    struct Test { int64_t off; size_t bits; Chain chain; Op op; int64_t bound; bool stayIfTrue; size_t block; int ext = 0; };
     std::map<size_t, std::vector<Test>> testsIn;    // per block (followed again: replaced)
     std::map<size_t, std::vector<Chain>> storesIn;
     std::map<size_t, int64_t> delta;          // block -> added to %v since the header, at its start
@@ -4922,7 +4942,7 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
         std::map<uint32_t, Test> cmps;
         auto val = [&](const Operand& o, Val& v) {
             if (!o.isVreg()) return false;
-            if (o.vregId == var) { v = {cur, vbits, curChain}; return true; }
+            if (o.vregId == var) { v = {cur, vbits, curChain, 0}; return true; }
             auto it = vals.find(o.vregId);
             if (it == vals.end()) return false;
             v = it->second;
@@ -4938,6 +4958,8 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                     if (!val(i.src1, a)) return false;
                     out = a;
                     if (i.op == Op::TRUNC) { if (!rb) return false; out.bits = std::min(out.bits, rb); }
+                    if (i.op == Op::ZEXT) out.ext = std::max(out.ext, 1);
+                    if (i.op == Op::SEXT) out.ext = 2;
                     return true;
                 case Op::ADD: case Op::SUB:
                     if (val(i.src1, a) && isConst(i.src2, c)) out = a;
@@ -4991,7 +5013,7 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                     }
                 }
                 size_t cb = typeBits(i.resultType);
-                if (ok && cb) cmps[i.dest.vregId] = {v.off, std::min(v.bits, cb), v.chain, op, c, true, b};
+                if (ok && cb) cmps[i.dest.vregId] = {v.off, std::min(v.bits, cb), v.chain, op, c, true, b, v.ext};
                 continue;
             }
             auto label = [&](const std::string& l) -> size_t { auto it = at.find(l); return it == at.end() ? SIZE_MAX : it->second; };
@@ -5005,7 +5027,7 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                 if (tIn != fIn) {
                     auto cm = cmps.find(i.src1.isVreg() ? i.src1.vregId : UINT32_MAX);
                     if (cm != cmps.end()) { tests.push_back(cm->second); tests.back().stayIfTrue = tIn; }
-                    else if (val(i.src1, v)) tests.push_back({v.off, v.bits, v.chain, Op::CMP_NE, 0, tIn, b});
+                    else if (val(i.src1, v)) tests.push_back({v.off, v.bits, v.chain, Op::CMP_NE, 0, tIn, b, v.ext});
                 }
             } else if (i.op == Op::SWITCH) {
                 to.push_back(label(i.src2.name));
@@ -5101,7 +5123,17 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
         for (size_t l : latches) if (!dom[l].count(t.block)) every = false;
         if (!every) continue;
         int64_t limit = (int64_t)1 << (t.bits - 1);
-        if (t.bound < 0 || t.bound >= limit) continue;
+        // unsigned (#1165): a test that reads %v unsigned (an unsigned compare,
+        // or zero-extended; == and != at its own width), not sign-extended:
+        // its values 0 to 2^bits - 1, not only below the sign bit (no wrap)
+        bool uns = t.ext != 2 && (t.ext == 1 || t.op >= Op::CMP_LTU || t.op == Op::CMP_EQ || t.op == Op::CMP_NE);
+        int64_t bound = t.bound;
+        int64_t start = init;
+        if (uns) {
+            start &= ((int64_t)1 << vbits) - 1;
+            if (t.ext == 0) bound &= ((int64_t)1 << t.bits) - 1;
+            if (bound < 0) continue;
+        } else if (bound < 0 || bound >= limit) continue;
         // (the stores: on each pass that goes round again; the last one's
         // only where the test reads them, in its chain)
         Chain own = t.chain;
@@ -5111,22 +5143,22 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
         auto fits = [&](const Chain& c, int64_t v) {
             for (const auto& [off, bits] : c) {
                 int64_t x = v + off;
-                if (x < 0 || x >= ((int64_t)1 << (bits - 1))) return false;
+                if (x < 0 || x >= ((int64_t)1 << (uns ? bits : bits - 1))) return false;
             }
             return true;
         };
         for (int64_t k = 0;; k++) {
-            int64_t v = init + k * step;
+            int64_t v = start + k * step;
             if (!fits(own, v)) { ok = false; break; }
             int64_t x = v + t.off;
             bool r;
             switch (t.op) {
-                case Op::CMP_LT: case Op::CMP_LTU: r = x < t.bound; break;
-                case Op::CMP_LE: case Op::CMP_LEU: r = x <= t.bound; break;
-                case Op::CMP_GT: case Op::CMP_GTU: r = x > t.bound; break;
-                case Op::CMP_GE: case Op::CMP_GEU: r = x >= t.bound; break;
-                case Op::CMP_NE: r = x != t.bound; break;
-                case Op::CMP_EQ: r = x == t.bound; break;
+                case Op::CMP_LT: case Op::CMP_LTU: r = x < bound; break;
+                case Op::CMP_LE: case Op::CMP_LEU: r = x <= bound; break;
+                case Op::CMP_GT: case Op::CMP_GTU: r = x > bound; break;
+                case Op::CMP_GE: case Op::CMP_GEU: r = x >= bound; break;
+                case Op::CMP_NE: r = x != bound; break;
+                case Op::CMP_EQ: r = x == bound; break;
                 default: ok = false; r = false; break;
             }
             if (!ok) break;
@@ -5168,7 +5200,7 @@ void markLoopBounds(Module& mod) {
             if (!cb.insts.empty() && cb.insts.front().op == Op::MARK &&
                 cb.insts.front().asmText.compare(0, 10, ".loopbound") == 0) continue;   // (link time: tagged)
             ForLoop L;
-            if (!matchForLoop(fn, c, defCount, L, 1u << 20, true)) continue;
+            if (!matchForLoop(fn, c, defCount, L, 1u << 20, true, true)) continue;
             std::set<std::string> bodyLabels;
             for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
             bool ok = true;

@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__budget`: loops past an unsigned variable's sign bit are counted (#1165)
+
+- A loop was counted only while its variable stayed below its type's sign bit, so
+  `for (unsigned char i = 0; i < 200; i++)`, an `unsigned int` stepped to 40000 and
+  `for (unsigned char i = 250; i > 130; i--)` were *"a loop whose number of iterations is not known"*. A
+  variable tested unsigned (an unsigned compare, or zero-extended for its test, not sign-extended) may now
+  take any value of its type, for `for`, `while` and `do` loops, `exact` too. A loop whose variable would
+  wrap round before its test ends it is still not counted (`i != 255; i += 2`, `i <= 255`), and signed
+  variables keep their rules. Loop unrolling is unchanged; the code emitted is the same (only more
+  `.loopbound` tags).
+- Tests: `test_budget.sh` (the counts, at -O0, -O2, -Os, -fno-lto, -fno-zpcall; the loops that wrap),
+  `test_budget_uloop_xemu.c` (the loops padded by `exact` and run, each convention, -O0, -Os).
+
 ### cc45: stores through a constant address plus an offset are absolute (#1164)
 
 - A store to a member of a register overlay (`R->m = v` with `#define R ((volatile struct r *)0xD680)`, as
