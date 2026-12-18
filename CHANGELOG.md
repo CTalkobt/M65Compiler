@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: stores through a constant address plus an offset are absolute (#1164)
+
+- A store to a member of a register overlay (`R->m = v` with `#define R ((volatile struct r *)0xD680)`, as
+  `<mega65.h>`'s `sd`, `fdc`, `eth`, `cia1`, `SID1_VOICE()`) or to an element of a constant pointer
+  (`((volatile unsigned char *)0xD680)[1] = v`) went through a zero-page pointer (`sta ($30),y`, about 4
+  more instructions and two zero-page bytes); loads were already absolute. At -O1 and up the address is
+  folded now, as for a load: `sta $D681`. The IR optimizer's constant fold counted a store through an
+  address as one of its definitions, so the address was never folded. The library and the examples are
+  775 bytes smaller (10 files of 239; none larger).
+- Tests: `test_compiler.sh` (the stores at -O2 and -Os), `test_overlay_store_xemu.c` (an overlay written and
+  read back at -O2, -Os and -O0, both conventions).
+
 ### `<mega65.h>`: the SD card and floppy registers (#1161)
 
 - The SD card's overlay put the command register at `$D681`, which is the sector number's low byte:

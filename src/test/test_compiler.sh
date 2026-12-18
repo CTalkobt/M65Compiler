@@ -206,6 +206,34 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing stores through a constant address plus an offset (#1164)..."
+# a register overlay's members and a constant pointer's element: absolute
+# stores at -O2 and -Os, as the loads are (no store through a ZP pointer)
+cat > build/test/test_1164.c <<'C1164'
+struct r { unsigned char a; unsigned char b; unsigned char c[4]; unsigned int w; };
+#define R ((volatile struct r *)0xD680)
+void st_b(unsigned char v) { R->b = v; }
+void st_c3(unsigned char v) { R->c[3] = v; }
+void st_w(unsigned int v) { R->w = v; }
+void st_nv(unsigned char v) { ((struct r *)0xD680)->b = v; }
+void st_arr(void) { ((volatile unsigned char *)0xD680)[1] = 5; }
+C1164
+ok1164=1
+for o in -O2 -Os; do
+    if ! $CC $o -S build/test/test_1164.c -o build/test/test_1164.s45 2>/dev/null ||
+       grep -qE 'st[axyz] \(\$[0-9a-fA-F]+\),y' build/test/test_1164.s45 ||
+       [ "$(grep -ciE 'sta \$D681' build/test/test_1164.s45)" -ne 3 ] ||
+       ! grep -qi 'sta \$D685' build/test/test_1164.s45 || ! grep -qi 'stx \$D686+1' build/test/test_1164.s45; then
+        ok1164=0; echo "  ($o)"; grep -E '\),y|\$D68' build/test/test_1164.s45
+    fi
+done
+if [ $ok1164 = 1 ]; then
+    echo "SUCCESS: stores through a constant address plus an offset are absolute"
+else
+    echo "FAIL: a store through a constant address plus an offset is indirect"
+    failed=$((failed + 1))
+fi
+
 echo "Testing arithmetic on a struct with no operator..."
 printf 'struct S { int a; };\nint f(struct S x, struct S y) { struct S z; z = x / y; return z.a; }\n' > build/test/test_struct_op.c
 out=$($CC -c build/test/test_struct_op.c -o build/test/test_struct_op.o45 2>&1)
