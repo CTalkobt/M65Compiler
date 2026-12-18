@@ -193,6 +193,19 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing that <mega65.h> and <hw_io.h> go together (#1161)..."
+# the two define the same SD, floppy and Ethernet names, with the same values:
+# both included, no error or redefinition warning; sd->command at $D680
+printf '#include <mega65.h>\n#include <hw_io.h>\nint main(void) { sd->command = SD_CMD_READ; return SD_BUSY + FDC_CMD_WRITE + ETH_RST; }\n' > build/test/test_1161.c
+out=$($CC -S build/test/test_1161.c -o build/test/test_1161.s45 2>&1)
+if [ $? -eq 0 ] && [ -z "$out" ] && grep -qi 'sta \$D680' build/test/test_1161.s45 \
+   && grep -qE 'lda #\$?(132|84)\b' build/test/test_1161.s45; then
+    echo "SUCCESS: <mega65.h> and <hw_io.h> together"
+else
+    echo "FAIL: <mega65.h> with <hw_io.h>: $out"
+    failed=$((failed + 1))
+fi
+
 echo "Testing arithmetic on a struct with no operator..."
 printf 'struct S { int a; };\nint f(struct S x, struct S y) { struct S z; z = x / y; return z.a; }\n' > build/test/test_struct_op.c
 out=$($CC -c build/test/test_struct_op.c -o build/test/test_struct_op.o45 2>&1)

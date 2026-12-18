@@ -37,39 +37,38 @@
 #ifndef HW_IO_H
 #define HW_IO_H
 
+/* The register values, as macros: <mega65.h> defines the same names with
+ * the same values, so a program may include both headers (#1161). */
+
 /* SD Card Control ($D680 commands) */
-typedef enum {
-    SD_CMD_RESET = 0x00,
-    SD_CMD_READ = 0x02,
-    SD_CMD_WRITE = 0x03,
-    SD_CMD_FLUSH = 0x0C,
-} sd_command_t;
+typedef unsigned char sd_command_t;
+#define SD_CMD_RESET    0x00
+#define SD_CMD_READ     0x02
+#define SD_CMD_WRITE    0x03
+#define SD_CMD_FLUSH    0x0C
 
 /* SD status ($D680 read) */
-typedef enum {
-    SD_BUSY = 0x03,         /* bits 0-1: the SD controller / card busy */
-    SD_RESET = 0x04,
-    SD_SDHC = 0x10,
-    SD_ERROR = 0x60,        /* bits 5-6: the FSM error, an SD error */
-} sd_status_t;
+typedef unsigned char sd_status_t;
+#define SD_BUSY         0x03    /* bits 0-1: the SD controller / card busy */
+#define SD_RESET        0x04
+#define SD_SDHC         0x10
+#define SD_ERROR        0x60    /* bits 5-6: the FSM error, an SD error */
 
 /* Ethernet Control ($D6E0, $D6E1 bits) */
-typedef enum {
-    ETH_RST = 0x01,         /* $D6E0: 0 holds the controller in reset */
-    ETH_TXEN = 0x02,        /* $D6E0: 0 holds the state machines and the receive ring in reset */
-    ETH_TXIDLE = 0x80,      /* $D6E0: a frame can be sent */
-    ETH_RXIRQ = 0x20,       /* $D6E1: a frame received */
-    ETH_TXDONE = 0x10,      /* $D6E1: a frame sent */
-} eth_control_t;
+typedef unsigned char eth_control_t;
+#define ETH_RST         0x01    /* $D6E0: 0 holds the controller in reset */
+#define ETH_TXEN        0x02    /* $D6E0: 0 holds the state machines and the receive ring in reset */
+#define ETH_TXIDLE      0x80    /* $D6E0: a frame can be sent */
+#define ETH_RXIRQ       0x20    /* $D6E1: a frame received */
+#define ETH_TXDONE      0x10    /* $D6E1: a frame sent */
 
 /* Floppy Drive Control ($D081 commands) */
-typedef enum {
-    FDC_CMD_READ = 0x40,
-    FDC_CMD_WRITE = 0x80,
-    FDC_CMD_STEP_IN = 0x18,
-    FDC_CMD_STEP_OUT = 0x10,
-    FDC_CMD_RESTORE = 0x00,     /* (the head to track 0: no such command; seek) */
-} fdc_command_t;
+typedef unsigned char fdc_command_t;
+#define FDC_CMD_READ    0x40
+#define FDC_CMD_WRITE   0x80
+#define FDC_CMD_STEP_IN 0x18
+#define FDC_CMD_STEP_OUT 0x10
+#define FDC_CMD_RESTORE 0x00    /* (the head to track 0: no such command; seek) */
 
 /* ===== SD Card API ===== */
 int hw_sd_init(void);                       /* 1 when the card is ready, no error (the hypervisor set it up) */

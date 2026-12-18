@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<mega65.h>`: the SD card and floppy registers (#1161)
+
+- The SD card's overlay put the command register at `$D681`, which is the sector number's low byte:
+  `sd->command = SD_CMD_READ` wrote 1 there and started nothing. `sd->command` and `sd->status` are now
+  both `$D680` (write: a command, read: the status), `addr0`–`addr3` the sector number at `$D681`–`$D684`,
+  and `bufsel` is `$D689` (bit 7, `SD_BUFSEL`: the SD card's sector buffer in place of the F011's). The
+  "buffer address" and `$D690` "read data" members are gone: the hardware has no such registers.
+- `SD_CMD_*` and `SD_BUSY` / `SD_RESET` / `SD_ERROR` / `SD_SDHC` take the hardware's values (read 2,
+  write 3, busy `0x03`), the ones `<hw_io.h>` and the library already use. `FDC_CMD_WRITE` is `0x80`, not
+  the WD177x's `0xA0`; `FDC_CMD_RESTORE` is 0 (the F011 has no such command); the floppy status bits are
+  `$D082`'s (`FDC_WRPROT` `0x02`, `FDC_TK0` `0x01`, new `FDC_CRC` and `FDC_LOST`).
+- `<mega65.h>` and `<hw_io.h>` can be included together: `<hw_io.h>`'s SD, floppy command and Ethernet
+  values are macros now, the same as `<mega65.h>`'s (its `sd_command_t` and the other type names are
+  `unsigned char`).
+- Tests: `test_compiler.sh` (both headers in one program), `test_mega65_regs_xemu.c` (the new offsets and
+  values, with `<hw_io.h>` included).
+
 ### `__budget(..., exact)`: a block in a block (#1159)
 
 - An `exact` block whose first statement is another `exact` block compiled to an error: the outer block's
