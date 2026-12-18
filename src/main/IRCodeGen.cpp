@@ -9192,7 +9192,16 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     emit("asl a");
                     ms_.invalidateAll();
                 } else {
-                    // as cmp.16: the high bytes decide unless equal
+                    // as cmp.16: the high bytes decide unless equal; unsigned
+                    // <= / > a constant byte below 255 as < / >= the next one
+                    // (X not 0: C set, so >= holds and < does not; #1168)
+                    if ((inst.op == ir::Op::CMP_LEU || inst.op == ir::Op::CMP_GTU) && b.size() > 1 && b[0] == '#') {
+                        long k = std::strtol(b.c_str() + 1, nullptr, 0);
+                        if (k >= 0 && k < 255) {
+                            b = "#" + std::to_string(k + 1);
+                            cmpOp = inst.op == ir::Op::CMP_LEU ? ir::Op::CMP_LTU : ir::Op::CMP_GEU;
+                        }
+                    }
                     std::string l = "@__zx_" + std::to_string(labelCounter_++);
                     emit("cpx #0", irDesc("compare with a zero-extended byte"));
                     emit("bne " + l);
@@ -9374,7 +9383,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     }
                 } else if (inst.src1.type == ir::Type::I8) {
                     loadOperandA(inst.src1); // A-only: preserves N/Z flags for peephole
-                    emit("cmp " + src2);
+                    // (unsigned <= / > a constant below 255: < / >= the next
+                    // one, as for 16 bits: one branch on C, not C and Z (#1168))
+                    if (src2IsConst && (inst.op == ir::Op::CMP_LEU || inst.op == ir::Op::CMP_GTU) &&
+                        (src2ConstVal & 0xFF) != 0xFF) {
+                        emit("cmp #" + std::to_string((int)((src2ConstVal & 0xFF) + 1)));
+                        cmpOp = inst.op == ir::Op::CMP_LEU ? ir::Op::CMP_LTU : ir::Op::CMP_GEU;
+                    } else {
+                        emit("cmp " + src2);
+                    }
                 } else if (inst.src1.type == ir::Type::I32) {
                     loadOperand(inst.src1);
                     emit(std::string(isSigned ? "cmp.s32" : "cmp.32") + " .AXYZ, " + src2);

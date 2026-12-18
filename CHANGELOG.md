@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an 8-bit `x > n` / `x <= n` is one branch (#1168)
+
+- An 8-bit unsigned `x > n` against a constant compiled to `cmp #n` / `beq out` / `bcs in` / `bra out`,
+  two branches out of a loop, so `__budget(..., exact)` refused a countdown loop written `i > n`
+  (*"a loop with another way out than its test"*), whatever its values. It is now `x >= n + 1`
+  (`cmp #n+1` / `bcs`), and `x <= n` is `x < n + 1` (`cmp #n+1` / `bcc`, not `bcc` / `beq`), for `n`
+  below 255, as 16-bit compares already were; also where a 16-bit value is compared with a constant byte
+  (-O0's zero-extended loop variable). As a value (0 / 1), the result is read from the carry, without
+  branches. The library and the examples are 316 bytes smaller (56 files of 239; none larger).
+- Tests: `test_compiler.sh` (the code), `test_budget.sh` (`exact` with `i > n` and `i <= n` loops, at
+  -O0, -O2, -Os, -fno-lto, -fno-zpcall), `test_gt_const_xemu.c` (n = 0, 1, 127, 128, 254, 255 against
+  every byte, and 16-bit values to 511, branched on and as values, -O2 and -O0, both conventions);
+  `test_budget_uloop_xemu.c`'s countdown loop is padded by `exact` now.
+
 ### `__budget`: loops past an unsigned variable's sign bit are counted (#1165)
 
 - A loop was counted only while its variable stayed below its type's sign bit, so

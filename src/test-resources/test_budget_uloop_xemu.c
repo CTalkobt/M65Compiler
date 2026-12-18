@@ -1,7 +1,7 @@
 // Test: __budget loops whose variable goes past its type's sign bit (#1165):
 // counted (unsigned char to 200, an unsigned int to 40000, a countdown from
-// 250, a while and a do loop), padded by exact (all but the countdown), and
-// still doing what they did: each loop's work checked after it ran.
+// 250 (a > test, #1168), a while and a do loop), padded by exact, and still
+// doing what they did: each loop's work checked after it ran.
 //
 // Expected at $C000: 01 01 01 01 01 AA
 
@@ -18,8 +18,7 @@ __budget(cycles = 4000, exact) void big_step(void) {
     for (unsigned int j = 0; j < 40000u; j += 1000) n++;
 }
 
-// (no exact: a > test is two branches, which exact cannot count yet)
-__budget(cycles = 12000) void down(void) {
+__budget(cycles = 12000, exact) void down(void) {
     for (unsigned char i = 250; i > 130; i--) seen[i] = 2;
 }
 
