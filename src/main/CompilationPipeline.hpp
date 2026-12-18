@@ -51,6 +51,7 @@ struct CompilationConfig {
     std::vector<std::string> linkerArgs;   // -Wl,a,b / -Xlinker a: passed to the one-step build's ln45
     bool functionSections = false;  // -ffunction-sections: ca45 writes a section per function         // -fstack-size=N: the CPU stack's share below __stack_top (-1: ln45's default, 4096)
     bool floatCopyCallAlways = false;   // -ffloat-copy-call=always: the copy calls whatever the file's count (#1008)
+    bool osNoRotate = false;            // loop rotation off by -Os, not -fno-rotate-loops (a cycles budget's trial, #1166)
     bool farSpan = false;          // -ffar-span: far pointer arithmetic carries into byte 3 (#1140)
     bool div1Fix = false;          // -fdiv1-fix: 32-bit div / mod check a run-time divisor of 1 (#795)
     int fastFloat = -1;         // -ffast-float=N (0, 1; -fno-fast-float: 0); -1: -Ospeed's choice (1)

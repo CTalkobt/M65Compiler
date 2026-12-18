@@ -219,7 +219,7 @@ void CodegenStage::eliminateDeadCode() {
 // be read is a warning (the local rule then)
 static CodegenOptions codegenOptionsFromEnvironment() {
     CodegenOptions o;
-    if (const char* m = getenv("CC45_MUL_CALL")) o.mulCall = m[0] != '0' ? 1 : 0;
+    if (const char* m = getenv("CC45_MUL_CALL")) o.mulCall = m[0] == 's' ? 2 : m[0] != '0' ? 1 : 0;
     o.linkInlineNoGrow = getenv("CC45_OPT_SIZE") != nullptr;   // (-Os: ln45's inlining no larger, #1086)
     o.zpLocals = !getenv("CC45_NO_ZP_LOCALS");
     if (const char* m = getenv("CC45_ZP_LOCALS_MAX")) o.zpLocalsMax = std::max(0, atoi(m));
@@ -280,7 +280,8 @@ void CodegenStage::generateAssembly() {
     opts.zpArgs = optOn("ZpArgs");
     {
         auto g = optOverrides_.find("LoopRotation");   // (-frotate-loops / -fno-rotate-loops, then the level)
-        opts.loopRotation = g != optOverrides_.end() ? (g->second ? CodegenOptions::ROTATE_ALWAYS : CodegenOptions::ROTATE_OFF)
+        opts.loopRotation = g != optOverrides_.end() ? (g->second ? CodegenOptions::ROTATE_ALWAYS
+                                                      : osNoRotate_ ? CodegenOptions::ROTATE_OFF_OS : CodegenOptions::ROTATE_OFF)
                           : optOn("LoopRotation") ? CodegenOptions::ROTATE_IF_SMALLER : CodegenOptions::ROTATE_OFF;
     }
     if (!optOn("TailCallOptimization")) opts.off |= CodegenOptions::TAIL_CALL;

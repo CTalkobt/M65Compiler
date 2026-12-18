@@ -801,6 +801,89 @@ for opt in "" "-fno-lto"; do
     has "cc45 $opt exact: bytes over" "$TMP/xe.err" "xe.c:8:1: error: __budget(bytes = 3, exact): its code is 7 bytes, 4 over"
 done
 
+# --- a budget's code as its limit prefers (#1166) ---------------------------
+# bytes = n only: as -Os (multiplies as calls), cycles = n only: as -O2 (inline
+# multiplies, loops rotated where no larger), the function's or a block's;
+# both limits, or none: the file's. -fmul-call / -fno-mul-call and
+# -frotate-loops / -fno-rotate-loops still decide outright
+cat > "$TMP/bp.c" <<'EOF'
+unsigned int a[8], b[8], r;
+__budget(bytes = 200) void sz(void) { unsigned char i; for (i = 0; i < 8; i++) r += a[i] * b[i]; }
+__budget(cycles = 3000) void sp(void) { unsigned char i; for (i = 0; i < 8; i++) r += a[i] * b[i]; }
+__budget(cycles = 3000, bytes = 200) void both(void) { unsigned char i; for (i = 0; i < 8; i++) r += a[i] * b[i]; }
+void plain(void) { unsigned char i; for (i = 0; i < 8; i++) r += a[i] * b[i]; }
+void blk(void) { unsigned char i; __budget(bytes = 200) { for (i = 0; i < 8; i++) r += a[i] * b[i]; } }
+void cblk(void) { unsigned char i; __budget(cycles = 3000) { for (i = 0; i < 8; i++) r += a[i] * b[i]; } for (i = 0; i < 8; i++) r += a[i] * b[i]; }
+int main(void) { sz(); sp(); both(); plain(); blk(); cblk(); return 0; }
+EOF
+# (each function's calls of __mul16 / __mul32: "name n ...", in the object's order)
+mulcalls() {
+    $BIN/objdump45 -d "$1" | awk '/^[0-9a-fA-F]+ <_/{f=substr($2, 3, length($2) - 4); if (!(f in c)) { c[f] = 0; o[++n] = f } }
+        /jsr.*__mul(16|32)/{c[f]++} END{for (i = 1; i <= n; i++) if (o[i] != "main") printf "%s %d ", o[i], c[o[i]]}'
+}
+while IFS='|' read -r opt want; do
+    if $BIN/cc45 $opt -fno-lto -c "$TMP/bp.c" -o "$TMP/bp.o45" 2> "$TMP/bp.err"; then
+        got=$(mulcalls "$TMP/bp.o45")
+        [ "$got" = "$want" ] && ok "cc45 $opt: multiplies as each budget prefers" || bad "cc45 $opt: multiplies as each budget prefers (got '$got', want '$want')"
+    else bad "cc45 $opt: bp.c"; sed 's/^/    /' "$TMP/bp.err" | head -5; fi
+done <<'EOF'
+-O2|sz 1 sp 0 both 0 plain 0 blk 1 cblk 0 
+-Os|sz 1 sp 0 both 1 plain 1 blk 1 cblk 1 
+-Os -fmul-call|sz 1 sp 1 both 1 plain 1 blk 1 cblk 2 
+-O2 -fno-mul-call|sz 0 sp 0 both 0 plain 0 blk 0 cblk 0 
+EOF
+# (and through LTO: the cycles function's code as -O2's)
+$BIN/cc45 -O2 -Rbudget "$TMP/bp.c" -o "$TMP/bp.prg" 2> "$TMP/bp2.err"
+$BIN/cc45 -Os -Rbudget "$TMP/bp.c" -o "$TMP/bp.prg" 2> "$TMP/bps.err"
+a1=$(grep 'bp.c:3:1: note' "$TMP/bp2.err"); a2=$(grep 'bp.c:3:1: note' "$TMP/bps.err")
+[ -n "$a1" ] && [ "$a1" = "$a2" ] && ok "cc45 -Os (LTO): a cycles budget's code as -O2's" || bad "cc45 -Os (LTO): a cycles budget's code as -O2's ('$a2', -O2: '$a1')"
+# loop rotation at -Os: a cycles block's loop rotated, not the loop after it;
+# a bytes block in a cycles function: its loop not, the function's other loop
+cat > "$TMP/br.c" <<'EOF'
+unsigned int a[8], r;
+void blk(void) { unsigned char n = 40; __budget(cycles = 3000) { while (n) { r += a[n & 7]; n--; } } n = 40; while (n) { r += a[n & 7]; n--; } }
+__budget(cycles = 9000) void nest(void) { unsigned char n = 40; __budget(bytes = 200) { while (n) { r += a[n & 7]; n--; } } n = 40; while (n) { r += a[n & 7]; n--; } }
+int main(void) { blk(); nest(); return 0; }
+EOF
+# (the line after each budget's tag and after each budget's end: a rotated
+# loop is entered by a branch to its test)
+rot() { awk '/^ *\.(end)?budget [12]/{getline x; sub(/^ +/, "", x); split(x, w, " "); printf "%s ", w[1]}' "$1"; }
+while IFS='|' read -r opt want; do
+    $BIN/cc45 $opt -fno-lto -S "$TMP/br.c" -o "$TMP/br.s" 2> "$TMP/br.err"
+    got=$(rot "$TMP/br.s")
+    [ "$got" = "$want" ] && ok "cc45 $opt: loops rotated as each budget prefers" || bad "cc45 $opt: loops rotated as each budget prefers (got '$got', want '$want')"
+done <<'EOF'
+-Os|bra lda .loop lda 
+-Os -fno-rotate-loops|.loop lda .loop lda 
+EOF
+$BIN/cc45 -Os -fno-lto -S "$TMP/br.c" -o "$TMP/br.s" 2> /dev/null
+awk '/proc _nest/{f=1} f && /\.endbudget 2/{getline; getline; getline; print; exit}' "$TMP/br.s" | grep -q 'bra @while_cond' \
+    && ok "cc45 -Os: the cycles function's loop after a bytes block rotated" || bad "cc45 -Os: the cycles function's loop after a bytes block rotated"
+# ca45: a byte only read in a loop kept in a register only where no larger
+# with -Os or in a bytes budget; as -O2 in a cycles budget
+gen() {
+    printf '    .segment "code"\n    proc %s\n    .var cc45.fp = 0\n%s\n    .loop_vars 1, $30, $32\n    .loop 0\n@entry:\n    lda #0\n    sta $30\n    lda #7\n    sta $32\n%s\n' "$1" "$2" "$3"
+    printf '    .loop 1\n@cond:\n    lda $30\n    cmp #40\n    bcc @body\n    bra @end\n    .loop 1\n@body:\n    ldy $30\n    lda $32\n    sta _a,y\n    lda $32\n    sta _b,y\n    inc $30\n    bra @cond\n    .loop 0\n@end:\n%s\n    rts\n    .loopbound 41, exact, "@cond"\n    endproc\n' "$4"
+}
+{ printf '    .segment "bss"\n_a: .res 64\n_b: .res 64\n'
+  gen _plain "" "" ""
+  gen _cyc '    .budget 0, 9000, 0, 0, 3, 1, "x.c"' "" ""
+  gen _byt '    .budget 0, 0, 900, 0, 3, 1, "x.c"' "" ""
+  gen _blk "" '    .budget 1, 9000, 0, 0, 4, 1, "x.c"' '    .endbudget 1'
+} > "$TMP/lr.s"
+# (the procs whose byte $32 stayed in memory, by the remark's line)
+inmem() { grep -o 'asm:[0-9]*: \[loop-regs\] loop 1: \$32 kept in memory (only read' "$1" | cut -d: -f2 | tr '\n' ' '; }
+env -u CC45_OPT_SIZE $BIN/ca45 -O -Roptimizer "$TMP/lr.s" -o "$TMP/lr.prg" > "$TMP/lr2.err" 2>&1
+CC45_OPT_SIZE=1 $BIN/ca45 -O -Roptimizer "$TMP/lr.s" -o "$TMP/lr.prg" > "$TMP/lrs.err" 2>&1
+procline() { grep -n "proc $1\$" "$TMP/lr.s" | cut -d: -f1; }
+p_plain=$(procline _plain); p_byt=$(procline _byt)
+got2=$(inmem "$TMP/lr2.err"); gots=$(inmem "$TMP/lrs.err")
+# (the remark is on the proc's first code statement: its line, after the proc's)
+first() { local p=$1 l; for l in $2; do [ "$l" -gt "$p" ] && [ "$l" -lt $((p + 12)) ] && { echo yes; return; }; done; echo no; }
+[ "$(echo $got2 | wc -w)" = 1 ] && [ "$(first $p_byt "$got2")" = yes ] && ok "ca45: a bytes budget's loop byte as -Os's" || bad "ca45: a bytes budget's loop byte as -Os's (lines '$got2', proc at $p_byt)"
+[ "$(echo $gots | wc -w)" = 2 ] && [ "$(first $p_plain "$gots")" = yes ] && [ "$(first $p_byt "$gots")" = yes ] \
+    && ok "ca45 -Os: a cycles budget's loop byte (the function's, a block's) as -O2's" || bad "ca45 -Os: a cycles budget's loop byte as -O2's (lines '$gots')"
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do

@@ -272,6 +272,7 @@ CompilationResult CompilationPipeline::compile() {
         codegenStage.setDiv1Fix(config_.div1Fix);
         codegenStage.setFarSpan(config_.farSpan);
         codegenStage.setFloatCopyCallAlways(config_.floatCopyCallAlways);
+        codegenStage.setOsNoRotate(config_.osNoRotate);
         codegenStage.setBssFill(config_.bssFill);
         codegenStage.setFastFloat(config_.fastFloat == 1);
         codegenStage.setStackSize(config_.stackSize);

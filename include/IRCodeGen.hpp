@@ -665,6 +665,26 @@ private:
 
     // Current function, block, and instruction index for peephole lookahead
     const ir::Function* currentFn_ = nullptr;
+    // __budget's preference for its code (#1166): 1 size (only bytes = n,
+    // as -Os), 2 speed (only cycles = n, as -O2), 0 the file's; a budget
+    // with both limits keeps the one around it. The function's, and its
+    // blocks' as their .budget / .endbudget tags are emitted
+    int fnBudgetPref_ = 0;
+    std::vector<int> budgetPrefs_;
+    static int budgetPrefOf(long cycles, long bytes, int around) {
+        if (bytes > 0 && cycles <= 0) return 1;
+        if (cycles > 0 && bytes <= 0) return 2;
+        return around;
+    }
+    int budgetPref() const { return budgetPrefs_.empty() ? fnBudgetPref_ : budgetPrefs_.back(); }
+    // multiplies as calls here (CodegenOptions::mulCall's values): a size
+    // preference calls (unless -fno-mul-call), a speed one leaves -Os's
+    int mulCallNow() const {
+        int m = opts_.mulCall, p = budgetPref();
+        if (p == 1) return m == 0 ? 0 : 1;
+        if (p == 2) return m == 2 ? -1 : m;
+        return m;
+    }
     const ir::Module* currentModule_ = nullptr;
     // 5-byte floats read and written in place (planF32Aliases): a vreg whose
     // only definition is a float constant (its value in data, f32Konst_), or a

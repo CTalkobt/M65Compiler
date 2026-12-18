@@ -200,7 +200,28 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
         // (a ZP-convention proc's parameter block, $10-$2F, is its own too:
         // the loops here have no call, #1140)
         const bool zpCall = cc45Proc && (ps->procCtx->funcFlags & FUNC_FLAG_ZP_CONV) != 0;
-        static const bool optSize = getenv("CC45_OPT_SIZE") != nullptr;   // (-Os)
+        static const bool optSizeFile = getenv("CC45_OPT_SIZE") != nullptr;   // (-Os)
+        // code size over speed at statement k: -Os's, or the innermost
+        // __budget with one limit around it (.budget id, cycles, bytes, ...:
+        // bytes only as -Os, cycles only as -O2, #1166)
+        auto optSizeAt = [&](size_t k) {
+            std::vector<int> pref{optSizeFile ? 1 : 2};
+            for (size_t q = p + 1; q < k && q < st.size(); ++q) {
+                const auto* t = st[q].get();
+                if (t->deleted || t->type != S::DIRECTIVE) continue;
+                std::string d = lowerDir(t);
+                if (d == "budget") {
+                    long v[3] = {0, 0, 0};
+                    for (size_t a = 0; a < 3 && a < t->dir.arguments.size(); a++) {
+                        try { v[a] = std::stol(t->dir.arguments[a], nullptr, 0); } catch (...) { v[a] = 0; }
+                    }
+                    pref.push_back(v[2] > 0 && v[1] <= 0 ? 1 : v[1] > 0 && v[2] <= 0 ? 2 : pref.back());
+                } else if (d == "endbudget" && pref.size() > 1) {
+                    pref.pop_back();
+                }
+            }
+            return pref.back() == 1;
+        };
         auto ownByte = [&](int a) {
             return (lo >= 0 && ps->procCtx->zarLen > 0 && a >= lo && a <= hi) || (cc45Proc && a >= 0x30 && a < 0x80) ||
                    (zpCall && a >= 0x10 && a < 0x30);
@@ -546,10 +567,12 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     if (tm == "LDA") ldas++;
                     else if (tm != "LDX" && tm != "LDY" && tm != "LDZ") writes = true;
                 }
-                if (!writes && optSize) {
+                size_t first = 0;
+                while (first < n && !in[first]) first++;
+                if (!writes && first < n && optSizeAt(at[first])) {
                     int loads = 0;
                     for (const auto& e : entries) if (byteLiveAt(e.to, b)) loads++;
-                    if (ldas <= 2 * loads) { keep("only read in the loop, and -Os: no smaller in a register"); continue; }
+                    if (ldas <= 2 * loads) { keep("only read in the loop, and code size first (-Os, __budget(bytes = n)): no smaller in a register"); continue; }
                 }
                 char R = 0;
                 std::map<char, std::vector<size_t>> deadLdFor;

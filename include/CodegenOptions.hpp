@@ -25,7 +25,8 @@ struct CodegenOptions {
     bool f32PtrCall = false;        // floats through a pointer as calls (float-copy-call)
 
     // multiplies as calls of __mul16 / __mul32 (CC45_MUL_CALL: -fmul-call,
-    // -Os, -fno-mul-call): -1 outside loops only, 0 never, 1 always
+    // -Os, -fno-mul-call): -1 outside loops only, 0 never, 1 always, 2 always
+    // as -Os's (a __budget(cycles = n) code's as -1, #1166; IRCodeGen::mulCallNow)
     int mulCall = -1;
 
     // base-page blocks: -fno-zp-locals (CC45_NO_ZP_LOCALS), -fzp-locals-max
@@ -43,7 +44,9 @@ struct CodegenOptions {
     // -f / -fno- and the -O level; a function's #pragma cc45 optimize(...)
     // in its IR wins)
     bool zpArgs = true;             // ZpArgs: parameter copy lists (#359)
-    enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS };
+    // (ROTATE_OFF_OS: off as -Os's, which a __budget(cycles = n) function's
+    // code leaves for the trial, #1166)
+    enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS, ROTATE_OFF_OS };
     Rotation loopRotation = ROTATE_OFF;   // LoopRotation (#138): if smaller is the level's, -frotate-loops always
     bool sacSlotSharing = false;    // SacSlotSharing (#324)
     bool frameSlotSharing = false;  // FrameSlotSharing (#65)

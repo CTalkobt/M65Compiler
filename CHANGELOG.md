@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: a budget's code is optimized for its limit (#1166)
+
+- `__budget(bytes = n)` alone compiles its code as `-Os` (multiplies as calls, in loops too), and
+  `__budget(cycles = n)` alone as `-O2` (multiplies inline, loops rotated where no larger), whatever the
+  file's level: a function's budget for the function, a block's for its own statements, the innermost
+  deciding. ca45 does the same for its `-Os` choice (a loop's read-only byte in a register) inside
+  `.budget` regions. Both limits, or none: the file's. `-fmul-call` / `-frotate-loops` (and `-fno-`)
+  still win. Kept through link-time code generation. Part of #773.
+
 ### cc45: an 8-bit `x > n` / `x <= n` is one branch (#1168)
 
 - An 8-bit unsigned `x > n` against a constant compiled to `cmp #n` / `beq out` / `bcs in` / `bra out`,

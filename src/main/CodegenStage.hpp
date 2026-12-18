@@ -71,6 +71,7 @@ public:
     void setDiv1Fix(bool on) { div1Fix_ = on; }
     void setFarSpan(bool on) { farSpan_ = on; }
     void setFloatCopyCallAlways(bool on) { floatCopyCallAlways_ = on; }   // -ffloat-copy-call=always (#1008)
+    void setOsNoRotate(bool v) { osNoRotate_ = v; }
     bool errorsPrinted() const { return errorsPrinted_; }
     void setBssFill(int v) { bssFill_ = v; }
     void setFastFloat(bool on) { fastFloat_ = on; }   // -ffast-float: Module::fastFloat
@@ -112,6 +113,7 @@ private:
     bool div1Fix_ = false;
     bool farSpan_ = false;
     bool floatCopyCallAlways_ = false;
+    bool osNoRotate_ = false;
     bool errorsPrinted_ = false;
     int bssFill_ = -1;
     bool fastFloat_ = false;

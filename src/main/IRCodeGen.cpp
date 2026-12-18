@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "CompilerLog.hpp"
 #include "IRCodeGen.hpp"
 #include "OpEffect.hpp"
@@ -2653,7 +2654,7 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
         bool byteIndex = indexOp.type == ir::Type::I8 ||
                          (indexOp.isVreg() && alloc_.getAlloc(indexOp.vregId).type == ir::Type::I8);
         bool call = relocMode_ && baseStr.find("__zp_scratch") == std::string::npos &&
-                    (opts_.mulCall >= 0 ? opts_.mulCall != 0 : !loopBlocks_.count(currentBlockIdx_));
+                    (mulCallNow() >= 0 ? mulCallNow() != 0 : !loopBlocks_.count(currentBlockIdx_));
         bool byteFactor = !(stride & 0xFF00);
         std::string why = "index * " + std::to_string(stride);
         if (byteIndex && mulcUse_.count(stride) && baseStr.find("__zp_scratch") == std::string::npos) {
@@ -6889,6 +6890,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // Emit blocks (with instruction index tracking for allocator queries)
     currentInstIdx_ = 0;
     currentFn_ = &fn;
+    budgetPrefs_.clear();
+    fnBudgetPref_ = budgetPrefOf(fn.budgetCycles, fn.budgetBytes, 0);
     loopBlocks_ = ir::loopBlocks(fn);
     planLoopRegisters(fn);
     // how often each label is a jump target (inline asm may name any: none
@@ -8923,19 +8926,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // constant factor is shifts and adds only when they are no bigger
             // than the call. As for division: not without a library, nor for
             // a 32-bit multiplicand in a stack frame
-            bool mulCallForced = opts_.mulCall > 0;
+            const int mulCall = mulCallNow();   // (the file's, or a budget's preference, #1166)
+            bool mulCallForced = mulCall > 0;
             bool mulCallOk = relocMode_ &&
                 (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR || inst.resultType == ir::Type::I32) &&
                 !(inst.resultType == ir::Type::I32 && mi.src1.isVreg() &&
                   alloc_.getAlloc(mi.src1.vregId).loc == VRegAllocator::IN_FRAME && !currentFunctionUseSAC_);
-            bool mulCallHere = mulCallOk && opts_.mulCall < 0 && !loopBlocks_.count(currentBlockIdx_);
+            bool mulCallHere = mulCallOk && mulCall < 0 && !loopBlocks_.count(currentBlockIdx_);
             bool constFactor = inst.resultType != ir::Type::I32 && (mi.src2.isImm() || mi.src1.isImm());
             // A value that fits 16 bits (a 16-bit index widened) times a
             // byte constant (a far array's element size, #585): the
             // 24-bit product by __mul16y32, the factor in Y, instead of
             // both factors as 32-bit ones (in loops too: the inline
             // 32-bit multiply is 50 bytes; not with -fno-mul-call)
-            if (relocMode_ && opts_.mulCall != 0 && inst.resultType == ir::Type::I32 &&
+            if (relocMode_ && mulCall != 0 && inst.resultType == ir::Type::I32 &&
                 mi.src1.isImm() != mi.src2.isImm()) {
                 const ir::Operand& v = mi.src2.isImm() ? mi.src1 : mi.src2;
                 long long c = mi.src2.isImm() ? mi.src2.immVal : mi.src1.immVal;
@@ -12054,6 +12058,14 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 // (a loop's bound: its block's label, at the function's end)
                 if (!curBlockLabel_.empty()) loopBounds_.push_back(inst.asmText + ", \"@" + curBlockLabel_ + "\"");
                 break;
+            }
+            // a budgeted block's preference (#1166): .budget N, cycles, bytes, ...
+            if (inst.asmText.compare(0, 8, ".budget ") == 0) {
+                long cyc = 0, byt = 0;
+                std::sscanf(inst.asmText.c_str() + 8, "%*ld , %ld , %ld", &cyc, &byt);
+                budgetPrefs_.push_back(budgetPrefOf(cyc, byt, budgetPrefs_.empty() ? fnBudgetPref_ : budgetPrefs_.back()));
+            } else if (inst.asmText.compare(0, 11, ".endbudget ") == 0 && !budgetPrefs_.empty()) {
+                budgetPrefs_.pop_back();
             }
             emit(inst.asmText);
             break;

@@ -96,6 +96,13 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
     // when its code is no larger, both ways assembled by ca45 (and the file's
     // code no larger as a whole)
     std::set<std::string> forced, trial;
+    // (-Os: the loops of a function's __budget(cycles = n) blocks tried as
+    // -O2's, only those, #1166)
+    std::map<std::string, std::set<std::string>> onlyLoops;
+    auto loopOn = [&](const ir::Function& f, const std::string& head) {
+        auto it = onlyLoops.find(f.name);
+        return it == onlyLoops.end() || it->second.count(head) > 0;
+    };
     for (const auto& fn : module.functions) {
         if (fn.noOptimize) continue;    // (#pragma cc45 optimize(off))
         // (a pragma, then -f / -fno-, decide outright; otherwise the level)
@@ -106,6 +113,10 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
             forced.insert(fn.name);
         } else if (opts.loopRotation == CodegenOptions::ROTATE_IF_SMALLER) {
             trial.insert(fn.name);
+        } else if (opts.loopRotation == CodegenOptions::ROTATE_OFF_OS) {
+            // (-Os: __budget(cycles = n) code as -O2's, the function's or a block's, #1166)
+            auto heads = ir::speedBudgetBlocks(fn);
+            if (!heads.empty()) { trial.insert(fn.name); onlyLoops[fn.name] = std::move(heads); }
         }
     }
     ir::optTrace = trace;
@@ -121,7 +132,7 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
         ir::Module rot = module;
         auto done = ir::optimizeLoopRotation(rot, [&](const ir::Function& f) {
             return trial.count(f.name) > 0 && rotations->count(f.name) > 0;
-        });
+        }, loopOn);
         if (!done.empty()) {
             output = gen(rot);
             outCands = lastCands;
@@ -129,7 +140,7 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
         }
     } else if (!trial.empty() && sizeTrial && !opts.lint) {
         ir::Module rot = module;
-        auto rotated = ir::optimizeLoopRotation(rot, [&](const ir::Function& f) { return trial.count(f.name) > 0; });
+        auto rotated = ir::optimizeLoopRotation(rot, [&](const ir::Function& f) { return trial.count(f.name) > 0; }, loopOn);
         // each function's code bytes: from its start (its name, or its SAC
         // entry) to the next function's, the last to the end of the code
         auto sizesOf = [&](const cc45cg::TrialResult& r) {
