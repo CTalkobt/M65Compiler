@@ -8135,6 +8135,10 @@ std::shared_ptr<FuncPtrSignature> IRBuilder::callSignature(FunctionCall& node, s
 }
 
 void IRBuilder::visit(FunctionCall& node) {
+    if (!node.callExpr && node.name == "__assume" && node.arguments.size() == 1 && !locals_.count("__assume")) {
+        emitAssume(node);
+        return;
+    }
     if (!node.callExpr && foldStringCall(node, node.name)) return;
     noteFormatNeeds(node);
     if (node.name == "__builtin_shuffle" && (node.arguments.size() == 2 || node.arguments.size() == 3) && currentFunc_ &&
@@ -9802,6 +9806,119 @@ void IRBuilder::emitConditionBranches(Expression* cond, const std::string& trueL
     br.src2 = ir::Operand::label(falseLabel);
     br.loc = sl;
     emit(br);
+}
+
+// __assume(e) (#768): e is not evaluated. Its facts, joined by &&: a local
+// variable or parameter (an integer, not volatile) compared with a constant
+// (< <= > >= ==, either way round); each variable's interval goes to an
+// assume instruction, true from here until the variable is next written
+// (IROptimizer: loop counts, known bits, narrowing). Anything else: a
+// warning, not used. -fassume-check: e tested first, __builtin_trap() when
+// it is false (the facts then hold)
+void IRBuilder::emitAssume(FunctionCall& node) {
+    Expression* e = node.arguments[0].get();
+    auto warn = [&](Expression* at, const std::string& msg) {
+        ASTNode* w = at ? static_cast<ASTNode*>(at) : static_cast<ASTNode*>(&node);
+        warnings_.push_back(formatDiagnostic(w->sourceFile.empty() ? node.sourceFile : w->sourceFile,
+                                             w->line ? w->line : node.line, w->line ? w->column : node.column,
+                                             Severity::Warning, "__assume: " + msg));
+    };
+    std::function<bool(Expression*)> effects = [&](Expression* x) -> bool {
+        if (!x) return false;
+        if (dynamic_cast<Assignment*>(x) || dynamic_cast<FunctionCall*>(x)) return true;
+        if (auto* u = dynamic_cast<UnaryOperation*>(x))
+            return u->op.find("++") != std::string::npos || u->op.find("--") != std::string::npos || effects(u->operand.get());
+        if (auto* b = dynamic_cast<BinaryOperation*>(x)) return effects(b->left.get()) || effects(b->right.get());
+        if (auto* c = dynamic_cast<CastExpression*>(x)) return effects(c->expression.get());
+        if (auto* c = dynamic_cast<ConditionalExpression*>(x))
+            return effects(c->condition.get()) || effects(c->thenExpr.get()) || effects(c->elseExpr.get());
+        if (auto* a = dynamic_cast<ArrayAccess*>(x)) return effects(a->arrayExpr.get()) || effects(a->indexExpr.get());
+        if (auto* m = dynamic_cast<MemberAccess*>(x)) return effects(m->structExpr.get());
+        return false;
+    };
+    if (effects(e)) {
+        warn(e, "the expression has side effects; not used (it is never evaluated)");
+        return;
+    }
+    if (assumeCheck && currentFunc_) {
+        std::string okLabel = newLabel("assume_ok"), badLabel = newLabel("assume_fail");
+        emitConditionBranches(e, okLabel, badLabel, loc(node));
+        coldDepth_++;
+        startBlock(badLabel);
+        FunctionCall trap("__builtin_trap");
+        trap.sourceFile = node.sourceFile; trap.line = node.line; trap.column = node.column;
+        visit(trap);
+        ir::Inst br;
+        br.op = ir::Op::BR;
+        br.src1 = ir::Operand::label(okLabel);
+        br.loc = loc(node);
+        emit(br);
+        coldDepth_--;
+        startBlock(okLabel);
+    }
+    if (!currentFunc_) return;
+    struct Fact { ir::Operand v; ir::Type t; bool sgn; int64_t lo, hi; };
+    std::map<std::string, Fact> facts;
+    std::vector<std::string> order;
+    std::function<void(Expression*)> collect = [&](Expression* x) {
+        auto* b = dynamic_cast<BinaryOperation*>(x);
+        if (b && b->op == "&&") { collect(b->left.get()); collect(b->right.get()); return; }
+        static const std::set<std::string> cmps = {"<", "<=", ">", ">=", "=="};
+        auto* var = b ? dynamic_cast<VariableReference*>(b->left.get()) : nullptr;
+        Expression* other = b ? b->right.get() : nullptr;
+        std::string op = b ? b->op : "";
+        if (b && !var) {
+            // (the constant first: c < v is v > c)
+            var = dynamic_cast<VariableReference*>(b->right.get());
+            other = b->left.get();
+            static const std::map<std::string, std::string> flip = {{"<", ">"}, {"<=", ">="}, {">", "<"}, {">=", "<="}, {"==", "=="}};
+            auto f = flip.find(op);
+            op = f == flip.end() ? "" : f->second;
+        }
+        int64_t c = 0;
+        auto lt = var ? locals_.find(var->name) : locals_.end();
+        auto ty = var ? localTypes_.find(var->name) : localTypes_.end();
+        // (a parameter of an inlined copy bound to a constant: nothing to assume)
+        if (b && cmps.count(op) && var && lt != locals_.end() && lt->second.isImm()) return;
+        // (a variable's slot, or an inlined copy's parameter: the argument's
+        // value, a temporary; neither in memory nor volatile)
+        if (!b || !cmps.count(op) || !var || var->constexprValue || lt == locals_.end() || !lt->second.isVreg() ||
+            currentFunc_->memoryVregs.count(lt->second.vregId) || currentFunc_->volatileVregs.count(lt->second.vregId) ||
+            ty == localTypes_.end() || (ty->second != ir::Type::I8 && ty->second != ir::Type::I16 && ty->second != ir::Type::I32) ||
+            !evalConstInt(other, c)) {
+            warn(x, "not used: the optimizer uses a local variable or parameter compared with a constant (v < 40, 2 <= v && v <= 9)");
+            return;
+        }
+        bool sgn = localSigned_.count(var->name) && localSigned_[var->name];
+        int w = ty->second == ir::Type::I8 ? 8 : ty->second == ir::Type::I16 ? 16 : 32;
+        int64_t dlo = sgn ? -(int64_t(1) << (w - 1)) : 0, dhi = sgn ? (int64_t(1) << (w - 1)) - 1 : (int64_t(1) << w) - 1;
+        auto it = facts.find(var->name);
+        if (it == facts.end()) {
+            it = facts.emplace(var->name, Fact{ir::Operand::vreg(lt->second.vregId, ty->second), ty->second, sgn, dlo, dhi}).first;
+            order.push_back(var->name);
+        }
+        usedVregs_.insert(lt->second.vregId);   // (named in a fact: no "unused" warning)
+        Fact& f = it->second;
+        // (a constant beyond the type's values: no bound from it)
+        if (op == "<" && c <= dhi + 1) f.hi = std::min(f.hi, c - 1);
+        else if (op == "<=" && c <= dhi) f.hi = std::min(f.hi, c);
+        else if (op == ">" && c >= dlo - 1) f.lo = std::max(f.lo, c + 1);
+        else if (op == ">=" && c >= dlo) f.lo = std::max(f.lo, c);
+        else if (op == "==" && c >= dlo && c <= dhi) { f.lo = std::max(f.lo, c); f.hi = std::min(f.hi, c); }
+    };
+    collect(e);
+    for (const auto& name : order) {
+        const Fact& f = facts[name];
+        if (f.lo > f.hi) { warn(e, "'" + name + "' can have no value that makes it true"); continue; }
+        ir::Inst a;
+        a.op = ir::Op::ASSUME;
+        a.src1 = f.v;
+        a.resultType = ir::Type::VOID;
+        a.args = {ir::Operand::imm(f.lo, ir::Type::I32), ir::Operand::imm(f.hi, ir::Type::I32), ir::Operand::imm(f.sgn ? 1 : 0, ir::Type::I8)};
+        a.loc = loc(node);
+        emit(a);
+    }
+    lastValue_ = ir::Operand::imm(0, ir::Type::I16);
 }
 
 void IRBuilder::visit(IfStatement& node) {

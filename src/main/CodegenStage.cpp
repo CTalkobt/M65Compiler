@@ -96,6 +96,7 @@ void CodegenStage::generateIR() {
     builder.maxInlineIRSize = maxInlineIRSize_;
     builder.maxUnrollBytes = maxUnrollBytes_;
     builder.allowImplicitFunctionDecl = allowImplicitFuncDecl_;
+    builder.assumeCheck = assumeCheck_;
     builder.farSpan = farSpan_;
 
     // Phase 102: Pass typedef mappings from parser

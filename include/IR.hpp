@@ -130,6 +130,10 @@ enum class Op : uint8_t {
     STRIPED_LOAD,   // %d = striped_load <type> <index>
     STRIPED_STORE,  // striped_store <type> <val>, <index>
     MARK,           // mark "<directive>": a tag for ca45, no code (__budget's block, #773)
+    // __assume(...) (#768): assume <v>, args {lo, hi, signed}: v's value is
+    // in [lo, hi] from here until v is next written. No code; the optimizer
+    // reads it and runPasses removes it (code generation never sees one)
+    ASSUME,
 };
 
 // ============================================================================
@@ -305,6 +309,9 @@ struct Function {
     std::map<uint32_t, int> vregOffsets; // vregId -> final frame offset
     std::map<uint32_t, Type> vregTypes;
     std::map<uint32_t, int> vregSizes;
+    // __assume's facts (#768) for values defined once: vreg -> bits known 0
+    // (KnownBits starts from them)
+    std::map<uint32_t, uint64_t> assumedZero;
     std::map<uint32_t, int> vregAlign;  // locals with _Alignas / aligned (> 1)
  // override sizes for array vRegs (bytes)
     std::map<std::string, uint32_t> localNames; // name (without _l_ or _p_ prefix) -> vregId

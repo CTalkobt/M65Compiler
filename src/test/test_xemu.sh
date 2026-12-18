@@ -2249,6 +2249,28 @@ for tmode in "stack|-fno-zpcall" "zp|"; do
     fi
 done
 
+# Test: __assume(e) (#768): code compiled with its facts (bytes read for a
+# wide variable, Y-indexed elements, shifts / adds / compares in one byte,
+# loops counted from a fact in budgets) does what the same code without them
+# does over every value the facts allow; -fassume-check: true facts go on, a
+# false one traps (exit status $FFFE, nothing after it)
+for amode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "nolto|-fno-lto"; do
+    IFS='|' read -r aname aflags <<< "$amode"
+    echo "Testing test_assume_xemu.c ($aname)..."
+    xemu_case "FAIL: test_assume_xemu.c $aname (compilation/linking failed)" "src/test-resources/test_assume_xemu.c" "build/test/test_assume_${aname}_xemu.prg" "$aflags" -- "test_assume_$aname" "build/test/test_assume_${aname}_xemu.prg" "C000" 10 "01 01 01 01 01 01 01 01 01 AA"
+done
+for amode in "zp|-fassume-check" "stack|-fassume-check -fno-zpcall" "o0|-fassume-check -O0"; do
+    IFS='|' read -r aname aflags <<< "$amode"
+    echo "Testing test_assume_check_xemu.c ($aname)..."
+    if compile_link_test "src/test-resources/test_assume_check_xemu.c" "build/test/test_assume_check_${aname}_xemu.prg" "$aflags"; then
+        run_xemu_test "test_assume_check_$aname" "build/test/test_assume_check_${aname}_xemu.prg" "C0C0" 5 "01 01 01 AA 00"
+        run_xemu_test "test_assume_check_${aname}_status" "build/test/test_assume_check_${aname}_xemu.prg" "00FD" 2 "FE FF"
+    else
+        echo "FAIL: test_assume_check_xemu.c $aname (build failed)"
+        failed=$((failed + 1))
+    fi
+done
+
 # Test: a REL file made by disk45 on a D81, used by BASIC 65's DOS (and the
 # records BASIC wrote read back by disk45)
 echo "Testing test_disk45_rel_xemu.bas..."

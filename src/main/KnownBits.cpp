@@ -134,6 +134,8 @@ KnownBits computeKnownBits(const Function& fn) {
                     default:
                         break;
                 }
+                // (__assume's facts about the value, #768)
+                if (auto af = fn.assumedZero.find(in.dest.vregId); af != fn.assumedZero.end()) z |= af->second;
                 z &= M;
                 auto it = kb.zero.find(in.dest.vregId);
                 if (it == kb.zero.end() ? z != 0 : it->second != z) { kb.zero[in.dest.vregId] = z; changed = true; }

@@ -53,6 +53,7 @@ namespace ir {
 
     // Type narrowing: replace wide ops with I8 when result is truncated
     void optimizeTypeNarrowing(Module& mod);
+    void optimizeAssumeFacts(Module& mod);   // __assume's facts (#768)
 
     // Branch folding and dead block elimination
     void optimizeBranchFold(Module& mod);

@@ -884,6 +884,42 @@ first() { local p=$1 l; for l in $2; do [ "$l" -gt "$p" ] && [ "$l" -lt $((p + 1
 [ "$(echo $gots | wc -w)" = 2 ] && [ "$(first $p_plain "$gots")" = yes ] && [ "$(first $p_byt "$gots")" = yes ] \
     && ok "ca45 -Os: a cycles budget's loop byte (the function's, a block's) as -O2's" || bad "ca45 -Os: a cycles budget's loop byte as -O2's (lines '$gots')"
 
+# --- loops counted from __assume's facts (#768) -----------------------------
+# a bound or a start in a variable whose interval a fact gives: counted at
+# each end of it, the most, never exact; no fact, or one ended by a write
+# before the loop: not counted
+cat > "$TMP/af.c" <<'EOF'
+unsigned char buf[64];
+unsigned int s;
+__budget(cycles = 9000) void w1(unsigned char n) { __assume(n <= 40); while (n--) buf[n] = 1; }
+__budget(cycles = 9000) void w2(unsigned char n) { unsigned char i = 0; __assume(n < 30); while (i < n) { buf[i] = 2; i++; } }
+__budget(cycles = 9000) void w3(unsigned char n) { __assume(n >= 1 && n <= 20); unsigned char i = n; do { s += i; } while (--i); }
+__budget(cycles = 9000) void w4(unsigned char a, unsigned char b) { __assume(a <= 10 && b <= 50); for (unsigned char i = a; i < b; i++) buf[i] = 3; }
+__budget(cycles = 9000) void w5(unsigned char n) { __assume(n <= 40); for (unsigned char i = 0; i < n; i++) buf[i] = i; }
+int main(void) { w1(3); w2(3); w3(3); w4(1, 5); w5(2); return 0; }
+EOF
+for opt in "-O0" "" "-Os" "-fno-lto"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/af.c" -o "$TMP/af.prg" 2> "$TMP/af.err"; then ok "cc45 $opt: loops counted from __assume"
+    else bad "cc45 $opt: loops counted from __assume"; sed 's/^/    /' "$TMP/af.err" | grep error | head -3; fi
+    n=$(grep -c "af.c:[3-7]:1: note: __budget(cycles = 9000): the longest path takes" "$TMP/af.err")
+    [ "$n" = 5 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 5)"
+done
+$BIN/cc45 -O2 -fno-lto -S "$TMP/af.c" -o "$TMP/af.s45" 2> /dev/null
+for lb in '.loopbound 41, "@while_cond' '.loopbound 30, "@while_cond' '.loopbound 20, "@do_body' '.loopbound 51, "@for_cond' '.loopbound 41, "@for_cond'; do
+    has "cc45: $lb (from a fact, not exact)" "$TMP/af.s45" "$lb"
+done
+cat > "$TMP/an.c" <<'EOF'
+unsigned char buf[64];
+__budget(cycles = 9000) void nofact(unsigned char n) { for (unsigned char i = 0; i < n; i++) buf[i] = i; }
+__budget(cycles = 9000) void gone(unsigned char n) { __assume(n <= 40); n = buf[0]; for (unsigned char i = 0; i < n; i++) buf[i] = i; }
+__budget(cycles = 9000) void inloop(unsigned char n) { __assume(n <= 40); for (unsigned char i = 0; i < n; i++) { buf[i] = i; n = buf[i + 1]; } }
+int main(void) { nofact(1); gone(1); inloop(1); return 0; }
+EOF
+$BIN/cc45 -O2 -fno-lto -c "$TMP/an.c" -o "$TMP/an.o45" 2> "$TMP/an.err" && bad "cc45: loops without a fact fail" || ok "cc45: loops without a fact fail"
+for l in 2 3 4; do
+    has "cc45: line $l not counted" "$TMP/an.err" "an.c:$l:1: error: __budget(cycles = 9000): a loop whose number of iterations is not known"
+done
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do

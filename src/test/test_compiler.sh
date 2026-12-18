@@ -257,6 +257,58 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing __assume (#768)..."
+# __assume(e): its facts used (a 16-bit index below 100: base,y; a shift and
+# an add that fit a byte; a compare of a sum with its high byte 0: one cmp),
+# not with -fno-assume-facts; -fassume-check: the test and a trap; the
+# warnings for what is not used; __has_builtin(__builtin_assume)
+cat > build/test/test_768.c <<'C768'
+unsigned int big[1000];
+unsigned int pick(unsigned int k) { __assume(k < 100); return big[k]; }
+unsigned int scale(unsigned char i) { __builtin_assume(i < 40); return i * 4 + 3; }
+unsigned char low(unsigned int a, unsigned int b) { __assume(a < 100 && b < 100); return a + b < 150; }
+#if !__has_builtin(__builtin_assume)
+#error no __builtin_assume
+#endif
+C768
+ok768=1
+fnbody() { awk -v f="proc $2," '$0 ~ f {p=1} p && /@entry/ {q=1} q && !/^ *\./ {print} q && /rts/ {exit}' "$1"; }
+for o in -O2 -Os; do
+    if ! $CC $o -fno-lto -S build/test/test_768.c -o build/test/test_768.s45 2>build/test/test_768.err; then
+        ok768=0; echo "  ($o: compile failed)"; head -3 build/test/test_768.err; continue
+    fi
+    fnbody build/test/test_768.s45 _pick | grep -q 'lda _big,y' || { ok768=0; echo "  ($o: pick not _big,y)"; }
+    fnbody build/test/test_768.s45 _scale | grep -qE 'rol|inc \$' && { ok768=0; echo "  ($o: scale not in one byte)"; }
+    fnbody build/test/test_768.s45 _low | grep -q 'sbc' && { ok768=0; echo "  ($o: low's compare not one byte)"; }
+    [ -s build/test/test_768.err ] && { ok768=0; echo "  ($o: warnings)"; head -3 build/test/test_768.err; }
+done
+$CC -O2 -fno-lto -fno-assume-facts -S build/test/test_768.c -o build/test/test_768n.s45 2>/dev/null
+fnbody build/test/test_768n.s45 _pick | grep -q 'lda _big,y' && { ok768=0; echo "  (-fno-assume-facts: facts used)"; }
+$CC -O2 -fno-lto -fassume-check -S build/test/test_768.c -o build/test/test_768c.s45 2>/dev/null
+[ "$(grep -c 'jsr ___builtin_trap' build/test/test_768c.s45)" = 3 ] || { ok768=0; echo "  (-fassume-check: not 3 traps)"; }
+cat > build/test/test_768w.c <<'C768W'
+int g;
+void f(unsigned char n, unsigned int k) {
+    __assume(n++ < 3);
+    __assume(g < 5);
+    __assume(n > 9 && n < 3);
+    __assume(k < 300 && (k & 1) == 0);
+}
+C768W
+$CC -O2 -c build/test/test_768w.c -o build/test/test_768w.o45 2>build/test/test_768w.err
+for w in "3:18: warning: __assume: the expression has side effects; not used (it is never evaluated)" \
+         "4:16: warning: __assume: not used: the optimizer uses a local variable or parameter compared with a constant" \
+         "5:20: warning: __assume: 'n' can have no value that makes it true" \
+         "6:33: warning: __assume: not used: the optimizer uses a local variable"; do
+    grep -qF "test_768w.c:$w" build/test/test_768w.err || { ok768=0; echo "  (no '$w')"; }
+done
+if [ $ok768 = 1 ]; then
+    echo "SUCCESS: __assume's facts are used; -fno-assume-facts, -fassume-check and its warnings"
+else
+    echo "FAIL: __assume"
+    failed=$((failed + 1))
+fi
+
 echo "Testing arithmetic on a struct with no operator..."
 printf 'struct S { int a; };\nint f(struct S x, struct S y) { struct S z; z = x / y; return z.a; }\n' > build/test/test_struct_op.c
 out=$($CC -c build/test/test_struct_op.c -o build/test/test_struct_op.o45 2>&1)

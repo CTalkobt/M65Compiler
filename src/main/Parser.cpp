@@ -4965,6 +4965,17 @@ std::unique_ptr<Expression> Parser::parsePrimary() {
         expect(TokenType::CLOSE_PAREN, "Expected ')' after __builtin_offsetof");
         expr = setPos(std::make_unique<CastExpression>("int", 0, false,
             setPos(std::make_unique<UnaryOperation>("&", std::move(cur)), bToken)), bToken);
+    } else if (peek().type == TokenType::IDENTIFIER && (peek().value == "__assume" || peek().value == "__builtin_assume") &&
+               pos + 1 < tokens.size() && tokens[pos + 1].type == TokenType::OPEN_PAREN) {
+        // __assume(e) / __builtin_assume(e) (#768): a fact for the optimizer,
+        // not evaluated (-fassume-check: tested, a trap when false); void
+        const Token& bToken = advance();
+        expect(TokenType::OPEN_PAREN, "Expected '('");
+        auto fact = parseExpression();
+        expect(TokenType::CLOSE_PAREN, "Expected ')'");
+        auto call = std::make_unique<FunctionCall>("__assume");
+        call->arguments.push_back(std::move(fact));
+        expr = setPos(std::move(call), bToken);
     } else if (peek().type == TokenType::IDENTIFIER && peek().value == "__builtin_expect") {
         // __builtin_expect(x, v) → evaluates to x (branch prediction hint, no-op)
         const Token& bToken = advance();
