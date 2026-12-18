@@ -1916,9 +1916,12 @@ void optimizeAlgebraic(Module& mod) {
         std::map<uint32_t, int64_t> constVals = singleDefConsts(fn);
         // (vregs are not SSA: only a single definition becomes a constant)
         std::map<uint32_t, int> defCount;
+        // the definitions alone: a store through a vreg assigns it only when
+        // it is a variable's slot (localSlotVregs, memoryVregs), never folded
+        std::map<uint32_t, int> destDefs;
         for (const auto& b : fn.blocks)
             for (const auto& i : b.insts) {
-                if (i.dest.isVreg()) defCount[i.dest.vregId]++;
+                if (i.dest.isVreg()) { defCount[i.dest.vregId]++; destDefs[i.dest.vregId]++; }
                 if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) defCount[i.src2.vregId] += 2;
             }
 
@@ -2082,13 +2085,14 @@ void optimizeAlgebraic(Module& mod) {
                 }
 
                 // Both operands constant (c + 1 on a pointer assigned a
-                // constant address): the result, as a constant
+                // constant address): the result, as a constant; also an
+                // address stored through (R->m = v on a register overlay, #1164)
                 int64_t c1, c2;
                 bool fold = false;
                 int64_t r = 0;
                 if (inst.dest.isVreg() && inst.args.empty() && inst.resultType != Type::F32 &&
                     !fn.localSlotVregs.count(inst.dest.vregId) && !fn.memoryVregs.count(inst.dest.vregId) &&
-                    defCount[inst.dest.vregId] == 1 && getConst(inst.src1, c1)) {
+                    destDefs[inst.dest.vregId] == 1 && getConst(inst.src1, c1)) {
                     if (inst.op == Op::COPY) { r = c1; fold = true; }
                     else if (getConst(inst.src2, c2)) {
                         int64_t m = fullMask(inst.resultType);
