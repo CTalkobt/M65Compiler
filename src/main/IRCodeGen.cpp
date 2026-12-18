@@ -148,6 +148,13 @@ std::string IRCodeGen::foldedPtr(uint32_t addrVreg, const std::string& scratch, 
     return scratch;
 }
 
+// An element index never negative and index * stride below $10000 (its
+// bound, indexBound_): base + c + index * stride is (base + c),y (#1173)
+bool IRCodeGen::indexNoWrap(uint32_t vreg, int stride) const {
+    auto it = indexBound_.find(vreg);
+    return it != indexBound_.end() && it->second * stride <= 0xFFFF;
+}
+
 // Y for an element address kept as base+off,y (elemAbsY_): the byte index,
 // or index * stride; the operand
 std::string IRCodeGen::elemYOperand(const ElemY& e) {
@@ -163,9 +170,20 @@ std::string IRCodeGen::elemYOperand(const ElemY& e) {
         emit("ldy " + directBase(e.index.vregId), "the index (" + e.base.name + "+off,y: no address built)");
     } else {
         // (a byte index: A alone, no zero-extension into X)
-        if (alloc_.getAlloc(e.index.vregId).type == ir::Type::I8) loadVregA(e.index.vregId);
+        bool byteIdx = alloc_.getAlloc(e.index.vregId).type == ir::Type::I8;
+        if (byteIdx) loadVregA(e.index.vregId);
         else loadOperand(e.index);
         for (int k = e.stride; k > 1; k >>= 1) emit("asl");
+        if (!byteIdx && e.elemOffset && !indexNoWrap(e.index.vregId, e.stride)) {
+            // a wider index may be negative (sign-extended, or wrapping): the
+            // offset is added to Y, the in-bounds byte offset exact mod 256 (#1173)
+            emit("clc");
+            emit("adc #" + std::to_string(e.elemOffset));
+            emit("tay", "index * " + std::to_string(e.stride) + " + offset (" + e.base.name + " is at most 256 bytes)");
+            ms_.invalidateAll();
+            elemCache_.valid = false;
+            return e.base.name;
+        }
         emit("tay", "index * " + std::to_string(e.stride) + " (" + e.base.name + " is at most 256 bytes)");
     }
     ms_.invalidateAll();
@@ -2004,6 +2022,16 @@ bool IRCodeGen::smallArrayY(const ir::Operand& base, const ir::Operand& index, i
     } else {
         loadOperand(index);
         for (int k = stride; k > 1; k >>= 1) emit("asl");
+        if (elemOffset && alloc_.getAlloc(index.vregId).type != ir::Type::I8 && !indexNoWrap(index.vregId, stride)) {
+            // a wider index may be negative (sign-extended, or wrapping): the
+            // offset is added to Y, the in-bounds byte offset exact mod 256 (#1173)
+            emit("clc");
+            emit("adc #" + std::to_string(elemOffset));
+            emit("tay", "index * " + std::to_string(stride) + " + offset (" + base.name + " is at most 256 bytes)");
+            operand = base.name;
+            elemCache_.valid = false;
+            return true;
+        }
         emit("tay", "index * " + std::to_string(stride) + " (" + base.name + "+off,y)");
     }
     operand = elemOffset ? base.name + "+" + std::to_string(elemOffset) : base.name;
@@ -5593,6 +5621,56 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         multiDefVregs_.clear();
         for (const auto& [v, n] : defCount)
             if (n > 1) { multiDefVregs_.insert(v); constDefs.erase(v); }
+        // An upper bound of a value made from bytes and constants (one
+        // definition each: zext, +, *, <<, >>, &, |, ^): such an element index
+        // is never negative, and base + c + it is name+c,y; one that may be
+        // negative (a signed byte widened, an int) adds c to Y instead (#1173)
+        indexBound_.clear();
+        {
+            std::map<uint32_t, const ir::Inst*> def1;
+            for (const auto& blk : fn.blocks)
+                for (const auto& inst : blk.insts)
+                    if (inst.dest.isVreg() && defCount[inst.dest.vregId] == 1 &&
+                        !fn.localSlotVregs.count(inst.dest.vregId) && !fn.memoryVregs.count(inst.dest.vregId))
+                        def1[inst.dest.vregId] = &inst;
+            auto bound = [&](const ir::Operand& o, long& b) {
+                if (o.isImm()) { b = (long)o.immVal; return o.immVal >= 0 && o.immVal <= 0xFFFF; }
+                if (!o.isVreg()) return false;
+                auto it = indexBound_.find(o.vregId);
+                if (it != indexBound_.end()) { b = it->second; return true; }
+                if (o.type == ir::Type::I8 && !def1.count(o.vregId)) { b = 255; return true; }
+                return false;
+            };
+            for (bool changed = true; changed;) {
+                changed = false;
+                for (const auto& [v, in] : def1) {
+                    if (indexBound_.count(v)) continue;
+                    long a = 0, c = 0, r = -1;
+                    bool ha = bound(in->src1, a), hc = bound(in->src2, c);
+                    switch (in->op) {
+                        case ir::Op::CONST: if (in->src1.isImm() && ha) r = a; break;
+                        case ir::Op::ZEXT: case ir::Op::COPY:
+                            if (ha) r = a; else if (in->src1.type == ir::Type::I8) r = 255;
+                            break;
+                        case ir::Op::ADD: if (ha && hc) r = a + c; break;
+                        case ir::Op::MUL: if (ha && hc) r = a * c; break;
+                        case ir::Op::SHL: case ir::Op::LSL:
+                            if (ha && in->src2.isImm() && c < 16) r = a << c;
+                            break;
+                        case ir::Op::SHR: case ir::Op::LSR: if (ha) r = a; break;
+                        case ir::Op::AND:
+                            if (ha && hc) r = std::min(a, c); else if (ha) r = a; else if (hc) r = c;
+                            break;
+                        case ir::Op::OR: case ir::Op::XOR:
+                            if (ha && hc) { long m = 1; while (m <= std::max(a, c)) m <<= 1; r = m - 1; }
+                            break;
+                        default: break;
+                    }
+                    if (r < 0 && in->resultType == ir::Type::I8) r = 255;
+                    if (r >= 0 && r <= 0xFFFF) { indexBound_[v] = r; changed = true; }
+                }
+            }
+        }
         // Pass 2: identify CALL instructions where all args are simple
         // (const vregs or immediates). Mark those args' local slot vregs as dead.
         auto isSimpleArg = [&](const ir::Operand& arg) -> bool {
@@ -9183,8 +9261,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     if (onlyUse) {
                         loadOperand(index);
                         emit("asl");
+                        // (a wider index may be negative: the offset in X, #1173)
+                        bool addOff = inst.elemOffset && alloc_.getAlloc(index.vregId).type != ir::Type::I8 &&
+                                      !indexNoWrap(index.vregId, 2);
+                        if (addOff) { emit("clc"); emit("adc #" + std::to_string(inst.elemOffset)); }
                         emit("tax", "dispatch through " + base.name);
-                        std::string op = inst.elemOffset ? base.name + "+" + std::to_string(inst.elemOffset) : base.name;
+                        std::string op = inst.elemOffset && !addOff ? base.name + "+" + std::to_string(inst.elemOffset)
+                                                                    : base.name;
                         emit("jmp (" + op + ",x)");
                         skipBrIndirect_ = true;
                         elemCache_.valid = false;
@@ -9927,7 +10010,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         // bytes from where they are, after Y is set
                         op = elemYOperand(ea);
                         std::string b0 = directByte(inst.src1, 0), b1 = directByte(inst.src1, 1);
-                        std::string op1 = ea.base.name + "+" + std::to_string(ea.elemOffset + 1);
+                        std::string op1 = op + "+1";   // (op: name+off, or name when Y has the offset)
                         if (!b0.empty() && !b1.empty()) {
                             emit("lda " + b0);
                             emit("sta " + op + ",y");

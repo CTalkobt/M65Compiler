@@ -10115,6 +10115,10 @@ void IRBuilder::visit(ArrayAccess& node) {
         add.loc = loc(node);
         emit(add);
     } else {
+    // A byte index is read as unsigned (0..255): a signed one is widened
+    // first, p[c] with c = -3 being p - 3 (#1173)
+    if (index.isVreg() && index.type == ir::Type::I8 && getExprTypeInfo(node.indexExpr.get()).isSigned)
+        index = emitCast(index, ir::Type::I16, true);
     ir::Inst inst;
     inst.op = ir::Op::ADDR_ELEM;
     inst.dest = addr;
