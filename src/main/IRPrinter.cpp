@@ -72,6 +72,7 @@ const char* opName(Op op) {
         case Op::CPU_FLAG_WRITE: return "cpu_flag_write";
         case Op::ASM_INLINE:   return "asm";
         case Op::MARK:         return "mark";
+        case Op::ASSUME:       return "assume";
         case Op::VA_START:     return "va_start";
         case Op::TRAMPOLINE:   return "trampoline";
         case Op::PHI:          return "phi";
@@ -127,6 +128,13 @@ void Printer::print(std::ostream& out, const Inst& inst) {
         case Op::CONST:
             out << operandStr(inst.dest) << " = const " << typeName(inst.resultType)
                 << " " << inst.src1.immVal << locComment << "\n";
+            return;
+
+        case Op::ASSUME:   // (#768)
+            out << "assume " << operandStr(inst.src1);
+            if (inst.args.size() >= 3)
+                out << " in [" << inst.args[0].immVal << ", " << inst.args[1].immVal << "]" << (inst.args[2].immVal ? " signed" : "");
+            out << locComment << "\n";
             return;
 
         case Op::BR:

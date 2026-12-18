@@ -473,7 +473,7 @@ std::vector<Preprocessor::PPTok> Preprocessor::expandPP(std::vector<PPTok> in, i
                     static const std::set<std::string> knownBuiltins = {
                         "__builtin_va_list", "__builtin_va_start", "__builtin_va_end", "__builtin_va_arg",
                         "__builtin_constant_p", "__builtin_offsetof", "__builtin_expect", "__builtin_trap", "__builtin_choose_expr",
-                        "__builtin_unreachable", "__builtin_conjf",
+                        "__builtin_unreachable", "__builtin_conjf", "__builtin_assume",
                         "__builtin_printf", "__builtin_sprintf", "__builtin_puts", "__builtin_putstr", "__builtin_putchar",
                         "__builtin_malloc", "__builtin_free", "__builtin_calloc", "__builtin_realloc",
                         "__builtin_strlen", "__builtin_strcmp", "__builtin_strcpy", "__builtin_strncpy",

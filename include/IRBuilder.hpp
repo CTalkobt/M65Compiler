@@ -48,6 +48,7 @@ public:
     bool loopIdioms = false;     // -f[no-]loop-idioms: copy / fill loops as memmove / memset (#323)    // -f[no-]devirtualization: single-implementation virtual calls -> direct calls
     bool futureWarnings = false; // --future: warn when #pragma cc45 optimize(...) names an unimplemented optimization
     bool allowImplicitFunctionDecl = false;  // -fimplicit-function-declaration
+    bool assumeCheck = false;   // -fassume-check: each __assume tested, a trap when false (#768)
     // -ffar-span / #pragma cc45 far_span (#1140): far pointer ± n carries
     // through all 32 bits; otherwise the result stays in the pointer's 16 MB
     // segment (ir::Inst::inSeg)
@@ -318,6 +319,9 @@ private:
     // labels
     bool evalConstFloat(Expression* e, double& out);
     bool evalConstInt(Expression* e, int64_t& out);
+    // __assume(e) (#768): its facts as assume instructions (and with
+    // -fassume-check its test first)
+    void emitAssume(FunctionCall& node);
     // sizeof as a compile-time constant (not of a variable-length array or
     // a struct with run-time member sizes): a static initializer's value
     bool constSizeof(SizeofExpression& node, int64_t& out);

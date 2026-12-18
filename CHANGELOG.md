@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `__assume(e)`, facts for the optimizer (#768)
+
+- `__assume(e)` / `__builtin_assume(e)`: a local variable or parameter compared with constants (joined by
+  `&&`), true from there until the variable is next assigned; no code, `e` not evaluated. Other expressions
+  are a warning and not used.
+- `__budget` counts a loop whose bound or start is such a variable, at its interval's worst end (not
+  `exact`): `__assume(n <= 40); for (i = 0; i < n; i++)` (part of #773).
+- From `-O1` (`-fassume-facts`): the interval's top bits known 0 for reads of the variable, a 16/32-bit
+  variable that fits a byte (16 bits) read in fewer bytes; the code generator indexes with Y when the
+  index times the element size stays within 256 bytes, shifts and adds in one byte when the result fits,
+  and compares low bytes when both high bytes are 0.
+- `-fassume-check`: each `__assume` tested at run time, `__builtin_trap()` when false.
+- The code generator's byte-by-byte add no longer counts a carry into a byte after `clc` when the bytes
+  below cannot overflow.
+- A truncation reads only the bytes it keeps, where they are (not the whole value first), unless A
+  holds the value already: the library and examples 1413 bytes smaller at `-O2`.
+
 ### cc45 / ca45: a budget's code is optimized for its limit (#1166)
 
 - `__budget(bytes = n)` alone compiles its code as `-Os` (multiplies as calls, in loops too), and

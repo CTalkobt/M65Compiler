@@ -84,7 +84,7 @@ bool memoryNeutral(Op op) {
         case Op::CONST: case Op::FCONST: case Op::LOAD: case Op::LOAD_ZP: case Op::ADDR_LOCAL:
         case Op::ADDR_UPLEVEL: case Op::BFEXT: case Op::COPY: case Op::DEREF: case Op::BR:
         case Op::BR_COND: case Op::SWITCH: case Op::RET: case Op::RET_VOID: case Op::PHI: case Op::GET_FP:
-        case Op::NOP: case Op::MARK: case Op::CPU_REG_READ: case Op::CPU_FLAG_READ: case Op::FADD: case Op::FSUB:
+        case Op::NOP: case Op::MARK: case Op::ASSUME: case Op::CPU_REG_READ: case Op::CPU_FLAG_READ: case Op::FADD: case Op::FSUB:
         case Op::FMUL: case Op::FDIV: case Op::FCMP: case Op::FNEG: case Op::FTOI: case Op::ITOF:
             return true;
         default:
@@ -4640,7 +4640,99 @@ struct ForLoop {
     std::vector<int64_t> values;   // the variable's value in each iteration
     int64_t finalValue;
     Type varType;
+    bool assumedBound = false;     // the bound a variable's, its __assume value (#768)
 };
+
+// __assume's facts (#768): a variable's interval, from an assume
+// instruction until the variable is next written. The facts in force at
+// each block's start: on every way into it (an interval: the smallest
+// holding each way's); none at the entry, at a block reached by a computed
+// goto, or after inline assembly. A variable whose address is taken, in
+// memory or volatile has none
+struct AssumedRange { int64_t lo, hi; };
+using AssumeFacts = std::map<uint32_t, AssumedRange>;
+
+static std::set<uint32_t> noAssumeFacts(const Function& fn) {
+    std::set<uint32_t> no(fn.memoryVregs.begin(), fn.memoryVregs.end());
+    no.insert(fn.volatileVregs.begin(), fn.volatileVregs.end());
+    for (const auto& b : fn.blocks)
+        for (const auto& i : b.insts)
+            if (i.op == Op::ADDR_LOCAL && i.src1.isVreg()) no.insert(i.src1.vregId);
+    return no;
+}
+
+// the facts after instruction i
+static void stepAssumeFacts(const Inst& i, AssumeFacts& f, const std::set<uint32_t>& no) {
+    if (i.op == Op::ASM_INLINE) { f.clear(); return; }
+    if (i.op == Op::ASSUME) {
+        if (!i.src1.isVreg() || i.args.size() < 2 || no.count(i.src1.vregId)) return;
+        AssumedRange r{i.args[0].immVal, i.args[1].immVal};
+        auto it = f.find(i.src1.vregId);
+        if (it != f.end()) { r.lo = std::max(r.lo, it->second.lo); r.hi = std::min(r.hi, it->second.hi); }
+        if (r.lo <= r.hi) f[i.src1.vregId] = r;
+        return;
+    }
+    if (i.op != Op::STORE && i.op != Op::STORE_ZP && i.dest.isVreg()) f.erase(i.dest.vregId);
+    if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) f.erase(i.src2.vregId);
+}
+
+static std::vector<AssumeFacts> assumeFactsIn(const Function& fn) {
+    size_t n = fn.blocks.size();
+    std::vector<AssumeFacts> in(n);
+    bool any = false;
+    for (const auto& b : fn.blocks)
+        for (const auto& i : b.insts) if (i.op == Op::ASSUME) any = true;
+    if (!any || n == 0) return in;
+    std::set<uint32_t> no = noAssumeFacts(fn);
+    std::map<std::string, size_t> at;
+    for (size_t b = 0; b < n; b++) at[fn.blocks[b].label] = b;
+    std::vector<std::vector<size_t>> succ(n);
+    std::vector<bool> open(n, false);   // (reached by a computed goto: no facts)
+    for (size_t b = 0; b < n; b++) {
+        const auto& insts = fn.blocks[b].insts;
+        auto to = [&](const std::string& l) { auto it = at.find(l); if (it != at.end()) succ[b].push_back(it->second); };
+        const Inst* t = insts.empty() ? nullptr : &insts.back();
+        if (fn.addressTakenLabels.count(fn.blocks[b].label)) open[b] = true;
+        if (t && t->op == Op::BR) to(t->src1.name);
+        else if (t && t->op == Op::BR_COND) { to(t->dest.name); to(t->src2.name); }
+        else if (t && t->op == Op::SWITCH) { to(t->src2.name); for (const auto& c : t->switchCases) to(c.second); }
+        else if (t && (t->op == Op::RET || t->op == Op::RET_VOID || t->op == Op::BR_INDIRECT)) {}
+        else if (b + 1 < n) succ[b].push_back(b + 1);
+    }
+    std::vector<bool> seen(n, false);
+    seen[0] = true;
+    for (int round = 0; round < 64; round++) {
+        bool changed = false;
+        std::vector<AssumeFacts> next(n);
+        std::vector<bool> got(n, false);
+        for (size_t b = 0; b < n; b++) {
+            if (!seen[b]) continue;
+            AssumeFacts f = in[b];
+            for (const auto& i : fn.blocks[b].insts) stepAssumeFacts(i, f, no);
+            for (size_t s : succ[b]) {
+                if (!got[s]) { next[s] = f; got[s] = true; continue; }
+                for (auto it = next[s].begin(); it != next[s].end();) {
+                    auto o = f.find(it->first);
+                    if (o == f.end()) { it = next[s].erase(it); continue; }
+                    it->second.lo = std::min(it->second.lo, o->second.lo);
+                    it->second.hi = std::max(it->second.hi, o->second.hi);
+                    ++it;
+                }
+            }
+        }
+        for (size_t b = 1; b < n; b++) {
+            if (!got[b]) continue;
+            if (open[b]) next[b].clear();
+            if (!seen[b] || next[b].size() != in[b].size() ||
+                !std::equal(next[b].begin(), next[b].end(), in[b].begin(), [](const auto& x, const auto& y) {
+                    return x.first == y.first && x.second.lo == y.second.lo && x.second.hi == y.second.hi; })) {
+                in[b] = next[b]; seen[b] = true; changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    return in;
+}
 
 bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
                     const std::map<uint32_t, int>& defCount) {
@@ -4665,7 +4757,8 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
 // unsigned compare, or zero-extended and compared) may take any value of its
 // type, 0 to 2^bits - 1, not only those below the sign bit; still no wrap
 bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
-                  size_t maxTrips = 255, bool truncInit = false, bool unsignedVals = false) {
+                  size_t maxTrips = 255, bool truncInit = false, bool unsignedVals = false,
+                  const std::map<uint32_t, int64_t>* assumed = nullptr) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -4712,7 +4805,18 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     if (cmp->src1.isVreg() && fn.localSlotVregs.count(cmp->src1.vregId)) { var = cmp->src1.vregId; direct = true; }
     else if (cmp->src1.isVreg() && fromVar.count(cmp->src1.vregId)) { var = fromVar[cmp->src1.vregId]; ext = extOf[cmp->src1.vregId]; }
     else return false;
-    if (!isConstOperand(fn, cmp->src2, bound, defCount)) return false;
+    L.assumedBound = false;
+    if (!isConstOperand(fn, cmp->src2, bound, defCount)) {
+        // (a variable bound: its value from assumed, an end of its
+        // __assume interval in force at the test, #768)
+        uint32_t bv = UINT32_MAX;
+        if (cmp->src2.isVreg() && fn.localSlotVregs.count(cmp->src2.vregId)) bv = cmp->src2.vregId;
+        else if (cmp->src2.isVreg() && fromVar.count(cmp->src2.vregId)) bv = fromVar[cmp->src2.vregId];
+        auto a = assumed && bv != UINT32_MAX && bv != var ? assumed->find(bv) : std::map<uint32_t, int64_t>::const_iterator{};
+        if (!assumed || bv == UINT32_MAX || bv == var || a == assumed->end()) return false;
+        bound = a->second;
+        L.assumedBound = true;
+    }
     if (fn.memoryVregs.count(var)) return false;
     L.var = var;
 
@@ -4894,8 +4998,40 @@ bool onlyWayOut(const Function& fn, const std::set<size_t>& loop, size_t t, cons
     return true;
 }
 
+// (factsIn: __assume's facts, #768: a test's bound in a variable, or the
+// start copied from one, taken at an end of its interval: pick bit 0 the
+// start's (0 low, 1 high), bit 1 the bounds'; *assumedUsed set when one was)
 bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, const std::map<uint32_t, int>& defCount,
-               uint32_t var, size_t maxPasses, size_t& passes, bool& exact) {
+               uint32_t var, size_t maxPasses, size_t& passes, bool& exact,
+               const std::vector<AssumeFacts>* factsIn = nullptr, int pick = 0, bool* assumedUsed = nullptr) {
+    const std::set<uint32_t> noFacts = factsIn ? noAssumeFacts(fn) : std::set<uint32_t>{};
+    // (a read of a variable with a fact: its interval; the copies, zero-
+    // extensions and sign-extensions that keep its value)
+    auto factRead = [&](const Inst& i, const AssumeFacts& f, std::map<uint32_t, AssumedRange>& from) {
+        if (!factsIn || !i.dest.isVreg()) return;
+        from.erase(i.dest.vregId);
+        if ((i.op != Op::DEREF && i.op != Op::COPY && i.op != Op::ZEXT && i.op != Op::SEXT) || !i.src1.isVreg()) return;
+        auto s = f.find(i.src1.vregId);
+        AssumedRange r;
+        if (s != f.end() && i.src1.vregId != var) r = s->second;
+        else if (auto d = from.find(i.src1.vregId); d != from.end()) r = d->second;
+        else return;
+        size_t sb = typeBits(i.src1.type);
+        if (i.op == Op::ZEXT && r.lo < 0) return;
+        if (i.op == Op::SEXT && (r.lo < 0 || !sb || r.hi >= ((int64_t)1 << (sb - 1)))) return;
+        from[i.dest.vregId] = r;
+    };
+    auto factValue = [&](const Operand& o, const AssumeFacts& f, const std::map<uint32_t, AssumedRange>& from,
+                         bool start, int64_t& c) {
+        if (!factsIn || !o.isVreg() || o.vregId == var) return false;
+        const AssumedRange* r = nullptr;
+        if (auto s = f.find(o.vregId); s != f.end()) r = &s->second;
+        else if (auto d = from.find(o.vregId); d != from.end()) r = &d->second;
+        if (!r) return false;
+        c = (pick & (start ? 1 : 2)) ? r->hi : r->lo;
+        if (assumedUsed) *assumedUsed = true;
+        return true;
+    };
     size_t n = fn.blocks.size();
     std::map<std::string, size_t> at;
     for (size_t b = 0; b < n; b++) at[fn.blocks[b].label] = b;
@@ -4978,8 +5114,11 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
         std::vector<size_t> to;
         bool ended = false;
         const auto& insts = fn.blocks[b].insts;
+        AssumeFacts bf = factsIn ? (*factsIn)[b] : AssumeFacts{};   // (#768: before insts[k])
+        std::map<uint32_t, AssumedRange> fromFact;
         for (size_t k = 0; k < insts.size() && !ended; k++) {
             const Inst& i = insts[k];
+            if (factsIn && k > 0) stepAssumeFacts(insts[k - 1], bf, noFacts);
             switch (i.op) {
                 case Op::ASM_INLINE: case Op::ADDR_LABEL: case Op::BR_INDIRECT: case Op::STORE_ZP:
                     return false;
@@ -4997,13 +5136,15 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                 continue;
             }
             if (i.dest.isVreg()) { vals.erase(i.dest.vregId); cmps.erase(i.dest.vregId); }
+            factRead(i, bf, fromFact);
             if (i.dest.isVreg() && derive(i, v)) { vals[i.dest.vregId] = v; continue; }
             if (i.op >= Op::CMP_EQ && i.op <= Op::CMP_GEU && i.dest.isVreg()) {
                 int64_t c;
                 Op op = i.op;
                 bool ok = false;
-                if (val(i.src1, v) && isConst(i.src2, c)) ok = true;
-                else if (val(i.src2, v) && isConst(i.src1, c)) {
+                auto bnd = [&](const Operand& o, int64_t& x) { return isConst(o, x) || factValue(o, bf, fromFact, false, x); };
+                if (val(i.src1, v) && bnd(i.src2, c)) ok = true;
+                else if (val(i.src2, v) && bnd(i.src1, c)) {
                     ok = true;   // c < v: v > c
                     switch (op) {
                         case Op::CMP_LT: op = Op::CMP_GT; break;   case Op::CMP_GT: op = Op::CMP_LT; break;
@@ -5094,14 +5235,21 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
     if (entry == SIZE_MAX) return false;
     int64_t init = 0;
     bool haveInit = false;
-    for (const Inst& i : fn.blocks[entry].insts) {
+    AssumeFacts ef = factsIn ? (*factsIn)[entry] : AssumeFacts{};   // (#768: before the instruction)
+    std::map<uint32_t, AssumedRange> efrom;
+    for (size_t k = 0; k < fn.blocks[entry].insts.size(); k++) {
+        const Inst& i = fn.blocks[entry].insts[k];
+        if (factsIn && k > 0) stepAssumeFacts(fn.blocks[entry].insts[k - 1], ef, noFacts);
         if (i.op == Op::BR || i.op == Op::BR_COND || i.op == Op::SWITCH) break;
+        factRead(i, ef, efrom);
         if (i.op == Op::ASM_INLINE) haveInit = false;
         bool st = i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == var;
         if (!st && !(i.dest.isVreg() && i.dest.vregId == var) &&
             !(i.op == Op::STORE_ZP && i.src2.isVreg() && i.src2.vregId == var)) continue;
         const Operand& src = i.src1;
         haveInit = (st || i.op == Op::CONST || i.op == Op::COPY) && isConst(src, init);
+        // (i = n, n with a fact: an end of its interval, #768)
+        if (!haveInit && (st || i.op == Op::COPY)) haveInit = factValue(src, ef, efrom, true, init);
         if (!haveInit && st && src.isVreg()) {   // (a constant truncated: for a char)
             auto dc = defCount.find(src.vregId);
             for (const auto& tb : fn.blocks)
@@ -5111,6 +5259,15 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                         size_t tbits = typeBits(t.resultType);
                         if (tbits == 8 || tbits == 16) { init &= ((int64_t)1 << tbits) - 1; haveInit = true; }
                     }
+        }
+    }
+    // (its own fact where the block jumps in: the facts there follow the
+    // block's writes, n = count; __assume(n <= 40), #768)
+    if (!haveInit && factsIn) {
+        if (auto f = ef.find(var); f != ef.end()) {
+            init = (pick & 1) ? f->second.hi : f->second.lo;
+            if (assumedUsed) *assumedUsed = true;
+            haveInit = true;
         }
     }
     if (!haveInit) return false;
@@ -5188,8 +5345,144 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
 // runs. Always on: a budget in another
 // file can call the function. A copy of the condition (inlined, unrolled)
 // runs at most as often, so the tag stays true where passes copy it.
+// __assume's facts in the code (#768), where a variable's interval is in
+// force (assumeFactsIn): a value that copies or extends the variable,
+// defined once, has the interval's top bits known 0 (fn.assumedZero, for
+// KnownBits: x << 2 of an x below 40 fits a byte); a 16-bit (32-bit)
+// variable whose interval, not negative, fits a byte (16 bits) is read as
+// zext(trunc v) in arithmetic, compares and element addresses, which
+// TypeNarrowing and the code generator then do in fewer bytes (the low
+// byte of a variable costs nothing to read)
+void optimizeAssumeFacts(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "AssumeFacts")) continue;
+        const std::vector<AssumeFacts> factsIn = assumeFactsIn(fn);
+        if (std::all_of(factsIn.begin(), factsIn.end(), [](const AssumeFacts& f) { return f.empty(); }) &&
+            std::none_of(fn.blocks.begin(), fn.blocks.end(), [](const Block& b) {
+                return std::any_of(b.insts.begin(), b.insts.end(), [](const Inst& i) { return i.op == Op::ASSUME; }); }))
+            continue;
+        const std::set<uint32_t> no = noAssumeFacts(fn);
+        std::map<uint32_t, int> defs;
+        for (const auto& b : fn.blocks)
+            for (const auto& i : b.insts)
+                if (i.dest.isVreg() && i.op != Op::STORE && i.op != Op::STORE_ZP) defs[i.dest.vregId]++;
+        auto bitLen = [](int64_t v) { int n = 0; while (v > 0) { n++; v >>= 1; } return n; };
+        auto widthOf = [](Type t) { return t == Type::I8 ? 8 : t == Type::I16 || t == Type::PTR ? 16 : t == Type::I32 ? 32 : 0; };
+        auto zeroAbove = [&](int64_t hi, int w) -> uint64_t {
+            int n = bitLen(hi);
+            if (w <= 0 || n >= w) return 0;
+            uint64_t m = w >= 64 ? ~0ULL : ((1ULL << w) - 1);
+            return ~((1ULL << n) - 1) & m;
+        };
+        auto note = [&](uint32_t v, uint64_t z) { if (z) fn.assumedZero[v] |= z; };
+        for (size_t b = 0; b < fn.blocks.size(); b++) {
+            AssumeFacts f = factsIn[b];
+            auto& insts = fn.blocks[b].insts;
+            for (size_t k = 0; k < insts.size(); k++) {
+                // (the facts before insts[k]; insts[k] stays the instruction
+                // being looked at as reads are inserted before it)
+                Inst& i = insts[k];
+                if (i.op == Op::ASSUME || f.empty()) { stepAssumeFacts(i, f, no); continue; }
+                auto factOf = [&](const Operand& o) -> const AssumedRange* {
+                    if (!o.isVreg()) return nullptr;
+                    auto it = f.find(o.vregId);
+                    return it == f.end() ? nullptr : &it->second;
+                };
+                // a copy or an extension of the variable: known top bits
+                if ((i.op == Op::ZEXT || i.op == Op::COPY || i.op == Op::DEREF || i.op == Op::TRUNC || i.op == Op::SEXT) &&
+                    i.dest.isVreg() && defs[i.dest.vregId] == 1 && !fn.localSlotVregs.count(i.dest.vregId) &&
+                    !fn.memoryVregs.count(i.dest.vregId)) {
+                    const AssumedRange* r = factOf(i.src1);
+                    int sw = widthOf(i.src1.type);
+                    if (r && r->lo >= 0 && (i.op != Op::SEXT || (sw && r->hi < ((int64_t)1 << (sw - 1))))) {
+                        note(i.dest.vregId, zeroAbove(r->hi, widthOf(i.resultType)));
+                        trace("assume", fn.name, "%" + std::to_string(i.dest.vregId) + " below " + std::to_string(r->hi + 1), i.loc);
+                    }
+                }
+                // a wide variable read in fewer bytes
+                bool narrowUse = false;
+                switch (i.op) {
+                    case Op::ADD: case Op::SUB: case Op::MUL: case Op::MUL_U: case Op::DIV_U: case Op::MOD_U:
+                    case Op::AND: case Op::OR: case Op::XOR: case Op::SHL: case Op::LSL: case Op::SHR: case Op::LSR:
+                    case Op::ADDR_ELEM:
+                        narrowUse = true; break;
+                    default:
+                        narrowUse = i.op >= Op::CMP_EQ && i.op <= Op::CMP_GEU;
+                }
+                if (narrowUse) {
+                    std::vector<Operand*> ops;
+                    if (i.op == Op::ADDR_ELEM) ops = {&i.src2};
+                    else if (i.op == Op::SHL || i.op == Op::LSL || i.op == Op::SHR || i.op == Op::LSR) ops = {&i.src1};
+                    else ops = {&i.src1, &i.src2};
+                    std::map<uint32_t, Operand> made;   // (a variable read twice: once)
+                    std::vector<Inst> before;
+                    for (Operand* o : ops) {
+                        const AssumedRange* r = factOf(*o);
+                        Type wt = o->type;
+                        if (!r || r->lo < 0 || !fn.localSlotVregs.count(o->vregId)) continue;
+                        // (a byte variable as an element's index: zext(v), which
+                        // costs nothing, carries what is known of it)
+                        if (wt == Type::I8 && i.op == Op::ADDR_ELEM && r->hi < 0xFF) {
+                            uint32_t z = fn.allocVreg();
+                            fn.vregTypes[z] = Type::I16;
+                            Inst ze;
+                            ze.op = Op::ZEXT;
+                            ze.resultType = Type::I16;
+                            ze.dest = Operand::vreg(z, Type::I16);
+                            ze.src1 = *o;
+                            ze.loc = i.loc;
+                            note(z, zeroAbove(r->hi, 16));
+                            trace("assume", fn.name, "%" + std::to_string(o->vregId) + " an index below " + std::to_string(r->hi + 1), i.loc);
+                            *o = ze.dest;
+                            before.push_back(ze);
+                            continue;
+                        }
+                        Type nt = wt == Type::I16 && r->hi <= 0xFF ? Type::I8
+                                : wt == Type::I32 && r->hi <= 0xFF ? Type::I8
+                                : wt == Type::I32 && r->hi <= 0xFFFF ? Type::I16 : Type::VOID;
+                        if (nt == Type::VOID) continue;
+                        auto m = made.find(o->vregId);
+                        if (m != made.end()) { *o = m->second; continue; }
+                        uint32_t t = fn.allocVreg(), z = fn.allocVreg();
+                        fn.vregTypes[t] = nt;
+                        fn.vregTypes[z] = wt;
+                        Inst tr;
+                        tr.op = Op::TRUNC;
+                        tr.resultType = nt;
+                        tr.dest = Operand::vreg(t, nt);
+                        tr.src1 = *o;
+                        tr.loc = i.loc;
+                        Inst ze;
+                        ze.op = Op::ZEXT;
+                        ze.resultType = wt;
+                        ze.dest = Operand::vreg(z, wt);
+                        ze.src1 = Operand::vreg(t, nt);
+                        ze.loc = i.loc;
+                        note(t, zeroAbove(r->hi, widthOf(nt)));
+                        note(z, zeroAbove(r->hi, widthOf(wt)));
+                        trace("assume", fn.name, "%" + std::to_string(o->vregId) + " read in " + std::to_string(widthOf(nt)) +
+                              " bits (below " + std::to_string(r->hi + 1) + ")", i.loc);
+                        made[o->vregId] = ze.dest;
+                        *o = ze.dest;
+                        before.push_back(tr);
+                        before.push_back(ze);
+                    }
+                    if (!before.empty()) {
+                        Inst cur = insts[k];
+                        insts.insert(insts.begin() + k, before.begin(), before.end());
+                        k += before.size();
+                        (void)cur;
+                    }
+                }
+                stepAssumeFacts(insts[k], f, no);
+            }
+        }
+    }
+}
+
 void markLoopBounds(Module& mod) {
     for (auto& fn : mod.functions) {
+        const std::vector<AssumeFacts> factsIn = assumeFactsIn(fn);   // (#768)
         std::map<uint32_t, int> defCount;
         for (const auto& b : fn.blocks)
             for (const auto& i : b.insts) {
@@ -5201,7 +5494,18 @@ void markLoopBounds(Module& mod) {
             if (!cb.insts.empty() && cb.insts.front().op == Op::MARK &&
                 cb.insts.front().asmText.compare(0, 10, ".loopbound") == 0) continue;   // (link time: tagged)
             ForLoop L;
-            if (!matchForLoop(fn, c, defCount, L, 1u << 20, true, true)) continue;
+            if (!matchForLoop(fn, c, defCount, L, 1u << 20, true, true)) {
+                // (a bound in a variable: counted at each end of its
+                // __assume interval, the larger count; never exact, #768)
+                if (factsIn[c].empty()) continue;
+                std::map<uint32_t, int64_t> lo, hi;
+                for (const auto& [v, r] : factsIn[c]) { lo[v] = r.lo; hi[v] = r.hi; }
+                ForLoop La, Lb;
+                bool a = matchForLoop(fn, c, defCount, La, 1u << 20, true, true, &lo);
+                bool b = matchForLoop(fn, c, defCount, Lb, 1u << 20, true, true, &hi);
+                if (!a && !b) continue;
+                L = !b || (a && La.values.size() >= Lb.values.size()) ? La : Lb;
+            }
             std::set<std::string> bodyLabels;
             for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
             bool ok = true;
@@ -5227,7 +5531,7 @@ void markLoopBounds(Module& mod) {
             // (exact: no break, return or goto out; the condition the only way out)
             std::set<size_t> forBlocks;
             for (size_t b = L.cond; b <= L.inc; b++) forBlocks.insert(b);
-            bool exact = onlyWayOut(fn, forBlocks, L.cond, waysOn(fn));
+            bool exact = !L.assumedBound && onlyWayOut(fn, forBlocks, L.cond, waysOn(fn));
             Inst m;
             m.op = Op::MARK;
             m.asmText = ".loopbound " + std::to_string(L.values.size() + 1) + (exact ? ", exact" : "");
@@ -5259,7 +5563,25 @@ void markLoopBounds(Module& mod) {
             for (uint32_t v : vars) {
                 size_t p;
                 bool ex;
-                if (!countLoop(fn, h, loop, defCount, v, 1u << 20, p, ex)) continue;
+                if (!countLoop(fn, h, loop, defCount, v, 1u << 20, p, ex)) {
+                    // (a bound or a start from __assume's facts: counted at
+                    // each end of the intervals, the most; never exact, #768)
+                    bool counted = false;
+                    size_t most = 0;
+                    for (int pick = 0; pick < 4; pick++) {
+                        size_t q;
+                        bool e2, used = false;
+                        if (!countLoop(fn, h, loop, defCount, v, 1u << 20, q, e2, &factsIn, pick, &used) || !used) {
+                            counted = false;
+                            break;
+                        }
+                        counted = true;
+                        most = std::max(most, q);
+                    }
+                    if (!counted) continue;
+                    p = most;
+                    ex = false;
+                }
                 if (ex) { best = p; exact = true; break; }   // (the number of times: any other count is at least it)
                 best = std::min(best, p);
             }
@@ -7045,6 +7367,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // a static function's parameters every call passes the same constant for (#823)
         {"ConstArgs",         optimizeConstArgs},
         {"ParamNarrowing",    optimizeParamNarrowing},
+        // (__assume's facts, #768: before the passes that narrow)
+        {"AssumeFacts",       optimizeAssumeFacts},
         {"StrengthReduction", optimizeStrengthReduction},
         {"AlgebraicSimplify", optimizeAlgebraic},
         {"TypeNarrowing",     optimizeTypeNarrowing},
@@ -7138,6 +7462,11 @@ void runPasses(Module& mod, const PassConfig& cfg) {
     // last: the blocks __unlikely / __likely say are cold at the end (loop
     // rotation follows in generateAssembly)
     optimizeBlockReorder(mod);
+    // __assume's instructions (#768): read by the passes above; no code
+    for (auto& fn : mod.functions)
+        for (auto& b : fn.blocks)
+            b.insts.erase(std::remove_if(b.insts.begin(), b.insts.end(), [](const Inst& i) { return i.op == Op::ASSUME; }),
+                          b.insts.end());
     passEnabled = nullptr;
     optTrace = nullptr;
 }

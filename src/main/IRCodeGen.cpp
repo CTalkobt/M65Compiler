@@ -2090,8 +2090,14 @@ bool IRCodeGen::arrayYOk(const ir::Operand& base, const ir::Operand& index, int 
                          int elemSize) const {
     if (base.kind != ir::OperandKind::GLOBAL || !index.isVreg() || elemOffset < 0) return false;
     if (stride == 1 && elemSize == 1 && alloc_.getAlloc(index.vregId).type == ir::Type::I8) return true;
-    return smallGlobals_.count(base.name) && (stride == 1 || stride == 2 || stride == 4) &&
-           elemOffset + elemSize <= 256;
+    if (stride != 1 && stride != 2 && stride != 4) return false;
+    if (smallGlobals_.count(base.name) && elemOffset + elemSize <= 256) return true;
+    // an index known small enough (known bits: __assume, #768): the
+    // elements it reaches within 256 bytes of the base, whatever its size
+    int iw = index.type == ir::Type::I8 ? 8 : index.type == ir::Type::I16 || index.type == ir::Type::PTR ? 16 : 0;
+    if (!iw) return false;
+    uint64_t mx = kb_.maxOf(index, iw);
+    return mx <= 0xFF && mx * (uint64_t)stride + (uint64_t)elemOffset + (uint64_t)elemSize <= 256;
 }
 
 bool IRCodeGen::smallArrayY(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset,
@@ -8048,7 +8054,9 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                             // sizeof, #548): the low byte added, the carry by inc
                             bool lowOnly = directByte(inst.src2, 0) != "#0";
                             for (int k = 1; k < nb && lowOnly; k++) lowOnly = directByte(inst.src2, k) == "#0";
-                            if (!(single && one >= 0) && lowOnly) {
+                            // (no carry out of the low byte possible: the loop below, #768)
+                            bool canCarry = (ma & 0xFF) + (mb & 0xFF) > 0xFF;
+                            if (!(single && one >= 0) && lowOnly && canCarry) {
                                 std::string l = "@__inc_" + std::to_string(labelCounter_++);
                                 emit("lda " + byteOf(dst, 0), r);
                                 emit("clc");
@@ -8099,7 +8107,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                                 if (!carryIn && !cleared) { emit("clc"); cleared = true; }
                                 else if (!carryIn) emit("clc");
                                 emit("adc " + sb);
-                                carryIn = a + b + 1 > 255;
+                                carryIn = a + b + (carryIn ? 1 : 0) > 255;   // (after clc: none in)
                                 emit("sta " + byteOf(dst, k));
                                 continue;
                             }
@@ -8696,7 +8704,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     emit("taz"); emit("lda #0"); emit("ldx #0"); emit("ldy #0");
                 }
             };
-            if (shiftCount >= 0 && inst.resultType == ir::Type::I8) {
+            // a 16-bit result known to fit a byte (known bits: __assume,
+            // #768): the low byte shifted, the high byte 0
+            bool fitsByte = shiftCount >= 0 && shiftCount < 8 && !is32 && inst.dest.isVreg() &&
+                            (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR) &&
+                            kb_.byteZero(inst.dest, 16, 1);
+            if (fitsByte) {
+                for (int i = 0; i < shiftCount; i++) emit("asl", i ? "" : "<< " + std::to_string(shiftCount) + " (fits a byte)");
+                emit("ldx #0");
+            } else if (shiftCount >= 0 && inst.resultType == ir::Type::I8) {
                 // a byte: A alone
                 if (shiftCount >= 8) emit("lda #0");
                 else for (int i = 0; i < shiftCount; i++) emit("asl", i ? "" : "<< " + std::to_string(shiftCount));
@@ -9399,6 +9415,21 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 } else if (inst.src1.type == ir::Type::I32) {
                     loadOperand(inst.src1);
                     emit(std::string(isSigned ? "cmp.s32" : "cmp.32") + " .AXYZ, " + src2);
+                } else if ((inst.src1.type == ir::Type::I16 || inst.src1.type == ir::Type::PTR) && !isSigned &&
+                           (inst.op == ir::Op::CMP_EQ || inst.op == ir::Op::CMP_NE || inst.op >= ir::Op::CMP_LTU) &&
+                           kb_.byteZero(inst.src1, 16, 1) &&
+                           (src2IsConst ? (src2ConstVal & 0xFFFF) <= 0xFF
+                                        : kb_.byteZero(inst.src2, 16, 1) && !directByte(inst.src2, 0).empty())) {
+                    // both high bytes known 0 (known bits: __assume, #768):
+                    // the low bytes compared (<= / > a constant: < / >= the next)
+                    std::string rhs = src2IsConst ? "#" + std::to_string((int)(src2ConstVal & 0xFF)) : directByte(inst.src2, 0);
+                    loadOperandA(inst.src1);
+                    if (src2IsConst && (inst.op == ir::Op::CMP_LEU || inst.op == ir::Op::CMP_GTU) && (src2ConstVal & 0xFF) != 0xFF) {
+                        emit("cmp #" + std::to_string((int)((src2ConstVal & 0xFF) + 1)), irDesc("high bytes 0: the low ones"));
+                        cmpOp = inst.op == ir::Op::CMP_LEU ? ir::Op::CMP_LTU : ir::Op::CMP_GEU;
+                    } else {
+                        emit("cmp " + rhs, irDesc("high bytes 0: the low ones"));
+                    }
                 } else {
                     // Signed < / >= by subtraction: C = not less (N xor V of
                     // the high-byte subtraction, into C): 10 bytes, not
@@ -11992,6 +12023,26 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             if (inst.dest.isVreg() && truncAlias_.count(inst.dest.vregId)) {
                 if (!directByte(inst.src1, 0).empty()) break;   // read by its STORE
                 truncAlias_.erase(inst.dest.vregId);            // (a stack frame)
+            }
+            // (only the bytes kept, read where they are: a variable's low
+            // byte, #768; a temporary keeps the path below, which knows
+            // when A holds it already)
+            if (inst.src1.isVreg() && alloc_.getAlloc(inst.src1.vregId).loc != VRegAllocator::IN_AX &&
+                !justStored(inst.src1.vregId)) {
+                std::string b0 = directByte(inst.src1, 0), b1 = directByte(inst.src1, 1);
+                if (inst.resultType == ir::Type::I8 && !b0.empty() && inst.src1.type != ir::Type::I8) {
+                    emit("lda " + b0);
+                    ms_.invalidateAll();
+                    if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                    break;
+                }
+                if (inst.resultType == ir::Type::I16 && inst.src1.type == ir::Type::I32 && !b0.empty() && !b1.empty()) {
+                    emit("lda " + b0);
+                    emit("ldx " + b1);
+                    ms_.invalidateAll();
+                    if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                    break;
+                }
             }
             loadOperand(inst.src1);
             // Truncation: just keep the low byte(s) — already in A

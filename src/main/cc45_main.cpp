@@ -589,6 +589,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -fsigned-char     With -fsigned-default, make plain char signed" << std::endl;
                 std::cout << "  -fimplicit-function-declaration  Allow calls of undeclared functions, with a warning" << std::endl;
                 std::cout << "                 (default: an error)" << std::endl;
+                std::cout << "  -fassume-check Test each __assume(e) at run time: __builtin_trap() when e is false" << std::endl;
                 std::cout << "  -f<opt> / -fno-<opt>  Enable / disable an optimization (e.g. -fno-cse,"
                           << " -floop-invariant-code-motion; see doc/architecture/optimizations.md)" << std::endl;
                 std::cout << "  --future       Warn when an optimization that is not implemented yet is requested" << std::endl;
@@ -737,6 +738,9 @@ int main(int argc, char** argv) {
             }
             config.prgBase = (uint32_t)a;
             config.prgBaseSet = true;
+        } else if (arg == "-fassume-check" || arg == "-fno-assume-check") {
+            // each __assume(e) tested: __builtin_trap() when e is false (#768)
+            config.assumeCheck = arg == "-fassume-check";
         } else if (arg == "-fimplicit-function-declaration") {
             config.allowImplicitFunctionDecl = true;
         } else if (arg == "-fno-implicit-function-declaration") {

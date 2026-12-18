@@ -174,6 +174,8 @@ void put(Out& o, const ir::Function& f) {
     for (const auto& [k, v] : f.vregTypes) { o.u(k); o.e(v); }
     o.u(f.vregSizes.size());
     for (const auto& [k, v] : f.vregSizes) { o.u(k); o.s(v); }
+    o.u(f.assumedZero.size());
+    for (const auto& [k, v] : f.assumedZero) { o.u(k); o.u(v); }
     o.u(f.vregAlign.size());
     for (const auto& [k, v] : f.vregAlign) { o.u(k); o.s(v); }
     o.u(f.localNames.size());
@@ -390,6 +392,7 @@ void get(In& i, ir::Function& f) {
     for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.vregOffsets[k] = i.i(); }
     for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.vregTypes[k] = i.e<ir::Type>(); }
     for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.vregSizes[k] = i.i(); }
+    for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.assumedZero[k] = i.u(); }
     for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.vregAlign[k] = i.i(); }
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.localNames[k] = (uint32_t)i.u(); }
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.debugTypes[k] = i.str(); }

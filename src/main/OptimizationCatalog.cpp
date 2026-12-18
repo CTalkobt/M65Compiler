@@ -270,6 +270,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "AssumeFacts", "Assumed Facts",
+        "Use __assume(...)'s facts: a variable's top bits known 0, a wide variable whose values fit a byte read in fewer bytes",
+        OptimizationCategory::BOTH, 1, -1, "-fassume-facts", false, 2
+    });
+
+    catalog_.push_back({
         "ConstArgs", "Constant Arguments",
         "A static function's parameter every call passes the same constant (an integer, a global's address) for is that constant in its body",
         OptimizationCategory::BOTH, 1, -1, "-fconst-args", false, 2
@@ -336,6 +342,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"ConstArgs",            OptimizationImpl::IR_PASS,   "", 1},
         {"ParamNarrowing",       OptimizationImpl::IR_PASS,   "", 1},
         {"TypeNarrowing",        OptimizationImpl::IR_PASS,   "", 1},
+        {"AssumeFacts",          OptimizationImpl::IR_PASS,   "", 1},
         {"BranchFolding",        OptimizationImpl::IR_PASS,   "", 1},
         {"CommonSubexprElim",    OptimizationImpl::IR_PASS,   "", 1},
         {"LICM",                 OptimizationImpl::IR_PASS,   "", 1},
