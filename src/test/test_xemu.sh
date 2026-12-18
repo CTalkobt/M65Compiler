@@ -5395,6 +5395,13 @@ for ss in "zp|" "stack|-fno-zpcall" "O0|-O0" "nosac|-fno-staticalloc"; do
     xemu_case "FAIL: test_shadow_slot_xemu.c $ssname (compilation/linking failed)" "src/test-resources/test_shadow_slot_xemu.c" "build/test/test_shadow_slot_${ssname}_xemu.prg" "$ssflags" -- "test_shadow_slot_$ssname" "build/test/test_shadow_slot_${ssname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
+# a negative index: a signed char widened, the constant of tab[i + 5] added
+# to Y when the index may be negative (#1173)
+for si in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
+    siname=${si%%|*}; siflags=${si#*|}
+    xemu_case "FAIL: test_signed_index_xemu.c $siname (compilation/linking failed)" "src/test-resources/test_signed_index_xemu.c" "build/test/test_signed_index_${siname}_xemu.prg" "$siflags" -- "test_signed_index_$siname" "build/test/test_signed_index_${siname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: ca45 simulated instructions (assembled directly with ca45, no linker)
 # Test: ca45 forgets register/base-page knowledge after Q, indexed/indirect and RMW instructions
 echo "Testing test_ca45_tracking_xemu.s45 (ca45 machine-state tracking)..."

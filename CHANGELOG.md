@@ -2,6 +2,27 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
+## [v1.8.4] - 2026-12-18
+
+A maintenance release of v1.8.3 (the branch `v1.8.x`).
+
+### cc45: a negative array index (#1173)
+
+- `p[c]` with a `signed char` `c` used `c` as an unsigned byte index: `p[-3]` read `p + 253`, at every
+  optimization level. The index is now sign-extended to 16 bits before the address is formed.
+- `tab[i + 5]`, with an index that may be negative (a `signed char`, an `int`), read `tab + 5 + i` with
+  `Y = i`: for `i = -3` that is `tab + 258`, not `tab[2]`, because the `abs,y` and `(zp),y` modes treat Y
+  as unsigned. When the index cannot be shown to be non-negative, the constant is now added to Y
+  (`clc; adc #c`) and the access is `tab,y`. That is exact for every in-bounds element of an array of at
+  most 256 bytes. An index made from unsigned bytes and constants (`u + 5`, `chip * 0x20 + reg`) keeps
+  the folded `tab+5,y`, so the common `unsigned char` (plain `char`) case is unchanged. The same applies
+  to a computed `goto` through a label table, `jmp (table+c,x)`.
+- Size: of the `*_xemu.c` test programs, those indexing with a `signed char` or an `int` plus a constant
+  grow by 1 to 57 bytes; others are unchanged. In the library, `tgi_bpsetup.c` and `basic_gfx.c` (a
+  `signed char` loop index through a pointer) grow.
+- Test: `test_signed_index_xemu.c` (negative indexes into arrays and through pointers, byte and word
+  elements, loads and stores; ZP, stack, `-O0`, `-O1`).
+
 ## [v1.8.3] - 2026-12-17
 
 A maintenance release of v1.8.2 (the branch `v1.8.x`).

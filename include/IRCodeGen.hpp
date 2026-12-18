@@ -299,6 +299,8 @@ private:
     // CONST vregs only used as STORE addresses — skip emission and frame allocation
     std::set<uint32_t> suppressedVregs_;
     std::set<uint32_t> multiDefVregs_;  // vregs with more than one definition (never constants)
+    std::map<uint32_t, long> indexBound_;  // values never negative: an upper bound (#1173)
+    bool indexNoWrap(uint32_t vreg, int stride) const;
     struct FoldedAddr { uint32_t base; int offset; };
     std::map<uint32_t, FoldedAddr> foldedAddrs_;  // vreg = base + offset, used only as load/store address
     // An element address of a global used only as load/store addresses, its
