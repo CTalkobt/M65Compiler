@@ -90,7 +90,13 @@ void orderCommutativeOperands(Module& mod);
 // const / pure functions of the module, inferred (-fipa-pure-const)
 void inferPurity(Module& mod);
 // the cold blocks (__unlikely branches) moved to the function's end
-std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool(const Function&)>& on);
+// (loop: given, only the loops whose test block it names, #1166)
+std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool(const Function&)>& on,
+                                           const std::function<bool(const Function&, const std::string&)>& loop = nullptr);
+// The blocks of a function in __budget(cycles = n) code: the function's
+// or a block's (only cycles: code as -O2's, #1166; the innermost budget
+// with one limit decides)
+std::set<std::string> speedBudgetBlocks(const Function& fn);
 void optimizeBlockReorder(Module& mod);
 // The blocks (indices) inside a loop of fn: the natural loops of its back
 // edges (a branch to a block at or before the branch's, as cc45 lays out

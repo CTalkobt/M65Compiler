@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "Logger.hpp"
 #include <functional>
 #include <optional>
@@ -6536,7 +6537,29 @@ void foldElemIndexOffset(Module& mod) {
 // The functions on decides; returns those it changed. (Run by CodegenStage
 // on the finished IR, which keeps a function's rotation only when it is no
 // larger in the assembled object.)
-std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool(const Function&)>& on) {
+std::set<std::string> speedBudgetBlocks(const Function& fn) {
+    std::set<std::string> in;
+    // (1 size, 2 speed, 0 neither: the one around; first the function's)
+    auto prefOf = [](long cyc, long byt, int around) { return byt > 0 && cyc <= 0 ? 1 : cyc > 0 && byt <= 0 ? 2 : around; };
+    std::vector<int> pref{prefOf(fn.budgetCycles, fn.budgetBytes, 0)};
+    for (const auto& b : fn.blocks) {
+        if (pref.back() == 2) in.insert(b.label);
+        for (const auto& i : b.insts) {
+            if (i.op != Op::MARK) continue;
+            if (i.asmText.compare(0, 8, ".budget ") == 0) {
+                long cyc = 0, byt = 0;
+                std::sscanf(i.asmText.c_str() + 8, "%*ld , %ld , %ld", &cyc, &byt);
+                pref.push_back(prefOf(cyc, byt, pref.back()));
+            } else if (i.asmText.compare(0, 11, ".endbudget ") == 0 && pref.size() > 1) {
+                pref.pop_back();
+            }
+        }
+    }
+    return in;
+}
+
+std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool(const Function&)>& on,
+                                           const std::function<bool(const Function&, const std::string&)>& loop) {
     std::set<std::string> rotated;
     auto ends = [](const Block& b) {
         if (b.insts.empty()) return false;
@@ -6554,6 +6577,7 @@ std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool
         for (size_t h = 1; h + 1 < fn.blocks.size(); h++) {
             Block& H = fn.blocks[h];
             if (done.count(H.label) || H.insts.empty() || H.insts.back().op != Op::BR_COND) continue;
+            if (loop && !loop(fn, H.label)) continue;
             const Inst& bc = H.insts.back();
             // the latch: the last block branching back to H
             size_t latch = 0;

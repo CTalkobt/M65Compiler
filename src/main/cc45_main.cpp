@@ -790,9 +790,9 @@ int main(int argc, char** argv) {
                 // -Os: -O2, and code size over speed (multiplies as calls, no
                 // loop rotation unless -frotate-loops)
                 config.optimizationLevel = 2;
-                setenv("CC45_MUL_CALL", "1", 1);
+                setenv("CC45_MUL_CALL", "s", 1);   // (as 1; "s": -Os's, which a cycles budget's code leaves, #1166)
                 setenv("CC45_OPT_SIZE", "1", 1);   // (ln45 inlines into it only where no larger, #1086)
-                config.optOverrides.emplace("LoopRotation", false);
+                if (config.optOverrides.emplace("LoopRotation", false).second) config.osNoRotate = true;
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;
@@ -845,6 +845,7 @@ int main(int argc, char** argv) {
             std::string name = enable ? arg.substr(2) : arg.substr(5);
             if (const OptimizationInfo* o = OptimizationCatalog::find(name)) {
                 config.optOverrides[o->name] = enable;
+                if (o->name == std::string("LoopRotation")) config.osNoRotate = false;   // (-f / -fno- wins over -Os's, #1166)
                 requestedOpts.push_back(o->name);
             } else {
                 std::cerr << programName << ": warning: unknown option '" << arg << "' ignored" << std::endl;
