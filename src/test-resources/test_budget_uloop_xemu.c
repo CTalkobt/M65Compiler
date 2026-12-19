@@ -1,14 +1,18 @@
 // Test: __budget loops whose variable goes past its type's sign bit (#1165):
 // counted (unsigned char to 200, an unsigned int to 40000, a countdown from
 // 250 (a > test, #1168), a while and a do loop), padded by exact, and still
-// doing what they did: each loop's work checked after it ran.
+// doing what they did: each loop's work checked after it ran. And a
+// rotated while (n--) loop, which ca45 rewrites to test n on the way in
+// and dec / bne at its end (#1140): its bound moved to the loop's new first
+// instruction (#1174), in exact and in a limit from __assume.
 //
-// Expected at $C000: 01 01 01 01 01 AA
+// Expected at $C000: 01 01 01 01 01 01 01 AA
 
 #define RESULT(i) (*(volatile unsigned char *)(0xC000 + (i)))
 
 unsigned char seen[256];
 unsigned int sum, n;
+unsigned char count, got;
 
 __budget(cycles = 12000, exact) void up200(void) {
     for (unsigned char i = 0; i < 200; i++) seen[i] = 1;
@@ -30,6 +34,21 @@ __budget(cycles = 12000, exact) void wloop(void) {
 __budget(cycles = 12000, exact) void dloop(void) {
     unsigned char i = 0;
     do { n++; } while (++i != 220);
+}
+
+#pragma cc45 optimize(rotate-loops)
+__budget(cycles = 2000, exact) void cdown(void) {
+    unsigned char c = 0, m = 40;
+    while (m--) c++;
+    got = c;
+}
+
+#pragma cc45 optimize(rotate-loops)
+__budget(cycles = 2000) unsigned char cfact(void) {
+    unsigned char c = 0, m = count;
+    __assume(m <= 40);
+    while (m--) { c++; seen[m] = c; }
+    return c;
 }
 
 int main(void) {
@@ -56,6 +75,15 @@ int main(void) {
     dloop();
     RESULT(4) = n == 220;
 
-    RESULT(5) = 0xAA;
+    got = 0;
+    cdown();
+    RESULT(5) = got == 40;
+
+    count = 0;  k = cfact() == 0;
+    count = 1;  k &= cfact() == 1 && seen[0] == 1;
+    count = 40; k &= cfact() == 40 && seen[0] == 40 && seen[39] == 1;
+    RESULT(6) = k;
+
+    RESULT(7) = 0xAA;
     return 0;
 }
