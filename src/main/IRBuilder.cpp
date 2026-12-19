@@ -2168,6 +2168,8 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     if (node.budget.set()) {   // (#773)
         fn.budgetCycles = node.budget.cycles;
         fn.budgetBytes = node.budget.bytes;
+        fn.budgetStack = node.budget.stack;
+        fn.budgetZp = node.budget.zp;
         fn.budgetExact = node.budget.exact;
         fn.budgetFile = node.budget.file;
         fn.budgetLine = node.budget.line;
@@ -4578,7 +4580,9 @@ void IRBuilder::visit(CompoundStatement& node) {
         m.asmText = ".budget " + std::to_string(budgetId) + ", " + std::to_string(node.budget->cycles) + ", " +
                     std::to_string(node.budget->bytes) + ", " + (node.budget->exact ? "1" : "0") + ", " +
                     std::to_string(node.budget->line) + ", " + std::to_string(node.budget->column) + ", \"" +
-                    node.budget->file + "\"";
+                    node.budget->file + "\"" +
+                    (node.budget->stack > 0 || node.budget->zp > 0
+                         ? ", " + std::to_string(node.budget->stack) + ", " + std::to_string(node.budget->zp) : std::string());
         m.loc = loc(node);
         emit(m);
     }

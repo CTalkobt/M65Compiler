@@ -12,6 +12,15 @@
 // the instructions the paths reach (the code of what it calls not counted).
 // A call adds the callee's longest path.
 //
+// stack = n: the most bytes a path puts below the stack pointer it starts
+// with (pushes; a call's return address and its callee's most; cc45's frame,
+// tsx txa sec sbc #n ... tax txs, and its epilogue, tay txs tys), loops as for
+// the cycles (one that pushes more than it pulls each time round needs its
+// bound). zp = n: the base-page bytes the instructions read or write, their
+// callees' too. Both always maximums; a call to a library helper that
+// returns after a list following its jsr (__sac_args, __zp_args, __f32cpy,
+// __f32cpz's forms) goes on after the list, in every walk.
+//
 // ca45 follows the calls into code of its own object. A budget whose paths
 // call or jump into another object (another file, the library) is left to
 // ln45: the object carries it (OPT_BUDGET, O45Types.hpp), and ln45 follows
@@ -63,6 +72,7 @@ struct Marker {
     uint32_t off = 0;
     std::vector<uint32_t> ends;              // offsets in seg of its .endbudget (a block)
     long cycles = 0, bytes = 0;
+    long stack = 0, zp = 0;                  // the most stack bytes, base-page bytes (0: no limit)
     bool exact = false;
     long line = 0, column = 1;
     std::string file;

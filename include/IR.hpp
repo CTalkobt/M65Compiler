@@ -267,6 +267,7 @@ struct Function {
     bool isRegparm = false;
     // __budget(...) (#773): its limits (0: none), ca45 checks them on its code
     long budgetCycles = 0, budgetBytes = 0;
+    long budgetStack = 0, budgetZp = 0;   // (#773: stack = n, zp = n)
     bool budgetExact = false;
     std::string budgetFile;
     int budgetLine = 0, budgetColumn = 0;

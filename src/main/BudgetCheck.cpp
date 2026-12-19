@@ -134,6 +134,8 @@ public:
             std::string spec;
             if (m.cycles > 0) spec += "cycles = " + std::to_string(m.cycles);
             if (m.bytes > 0) spec += std::string(spec.empty() ? "" : ", ") + "bytes = " + std::to_string(m.bytes);
+            if (m.stack > 0) spec += std::string(spec.empty() ? "" : ", ") + "stack = " + std::to_string(m.stack);
+            if (m.zp > 0) spec += std::string(spec.empty() ? "" : ", ") + "zp = " + std::to_string(m.zp);
             if (m.exact) spec += ", exact";
             std::string head = "__budget(" + spec + ")";
             auto report = [&](Severity sev, const std::string& msg) {
@@ -145,12 +147,25 @@ public:
             for (uint32_t e : m.ends) stop.insert(key(m.seg, e));
             uint64_t start = key(m.seg, m.off);
             Region* top = nullptr;
-            long cycles = 0;
+            long cycles = 0, stack = 0;
+            std::set<int> zp;
+            // (cycles and bytes: their limits; stack and zp: theirs, a budget
+            // of only those not timed)
+            bool timed = m.cycles > 0 || m.bytes > 0;
             try {
                 top = topRegion(start, stop);
-                cycles = arrive(*top, start);
+                if (timed) cycles = arrive(*top, start);
+                if (m.stack > 0) {
+                    Depth d = stackArrive(*top, start);
+                    stack = none(d) ? 0 : d.peak;
+                }
+                if (m.zp > 0) {
+                    std::set<uint64_t> done;
+                    footprint(top->g, zp, done);
+                }
             } catch (const PathError& pe) {
                 calleeOnPath_.clear();
+                calleeStackOnPath_.clear();
                 if (pe.external && !in_.linked) {   // (ln45 follows it)
                     out_.deferred.push_back(mi);
                     continue;
@@ -159,11 +174,32 @@ public:
                 continue;
             }
             long bytes = codeBytes(*top->g);
+            // (stack and zp: always the most, exact or not)
+            bool over = false;
+            if (m.stack > 0 && stack > m.stack) {
+                report(Severity::Error, head + ": its stack use is " + std::to_string(stack) + " bytes, " +
+                                            std::to_string(stack - m.stack) + " over");
+                over = true;
+            }
+            if (m.zp > 0 && (long)zp.size() > m.zp) {
+                report(Severity::Error, head + ": it uses " + std::to_string(zp.size()) + " base-page bytes (" + zpRanges(zp) +
+                                            "), " + std::to_string((long)zp.size() - m.zp) + " over");
+                over = true;
+            }
+            std::string extra;   // (a note's: the stack's and the base page's)
+            if (m.stack > 0) extra += "its stack use is " + std::to_string(stack) + " bytes";
+            if (m.zp > 0)
+                extra += std::string(extra.empty() ? "" : "; ") + "it uses " + std::to_string(zp.size()) + " base-page byte" +
+                         (zp.size() == 1 ? "" : "s") + (zp.empty() ? std::string() : " (" + zpRanges(zp) + ")");
             if (m.exact) {
-                exactCheck(m, top, start, bytes, head, report);
+                exactCheck(m, top, start, bytes, head, report, over, extra);
                 continue;
             }
-            bool bad = false;
+            if (!timed) {
+                if (!over && notes_) report(Severity::Note, head + ": " + extra);
+                continue;
+            }
+            bool bad = over;
             if (m.cycles > 0 && cycles > m.cycles) {
                 report(Severity::Error, head + ": the longest path takes " + std::to_string(cycles) + " cycles, " +
                                             std::to_string(cycles - m.cycles) + " over" + breakdown(top, start));
@@ -176,7 +212,8 @@ public:
             }
             if (!bad && notes_)
                 report(Severity::Note, head + ": the longest path takes " + std::to_string(cycles) + " cycles; its code is " +
-                                           std::to_string(bytes) + " bytes" + breakdown(top, start));
+                                           std::to_string(bytes) + " bytes" + (extra.empty() ? "" : "; " + extra) +
+                                           breakdown(top, start));
         }
         return out_;
     }
@@ -401,6 +438,10 @@ private:
         std::map<uint64_t, std::pair<long, long>> spans;
         std::set<uint64_t> spanOnPath, evenOnPath;
         std::map<uint64_t, long> even;
+        // (stack = n) from an instruction on: the most bytes below the stack
+        // pointer it had there, and (a way round) the most pushed once back
+        std::map<uint64_t, std::pair<long, long>> stack, loopStack;
+        std::set<uint64_t> stackOnPath;
     };
 
     // the budget's bytes: its instructions', and the filler right after them
@@ -516,6 +557,7 @@ private:
             uint64_t to;
             target(k, in, to, "calls");
             s.call = calleeSpan(to, k);
+            s.fall += (uint64_t)listAfter(to, s.fall);
         } else if (mn == "jmp" || mn == "jsr") {
             throw PathError{"a jump or call through a pointer: its time is not known", k};
         }
@@ -739,8 +781,8 @@ private:
 
     // exact: every path, and the bytes, at the limits
     template <typename Report>
-    void exactCheck(const Marker& m, Region* top, uint64_t start, long bytes, const std::string& head, Report report) {
-        bool bad = false;
+    void exactCheck(const Marker& m, Region* top, uint64_t start, long bytes, const std::string& head, Report report,
+                    bool bad = false, const std::string& extra = "") {
         long cycles = 0;
         if (m.cycles > 0) {
             try {
@@ -768,7 +810,7 @@ private:
         if (!bad && notes_)
             report(Severity::Note, head + ": " + (m.cycles > 0 ? "every path takes " + std::to_string(cycles) + " cycles; "
                                                                : std::string()) +
-                                       "its code is " + std::to_string(bytes) + " bytes");
+                                       "its code is " + std::to_string(bytes) + " bytes" + (extra.empty() ? "" : "; " + extra));
     }
 
     const Input& in_;
@@ -946,7 +988,47 @@ private:
             return {to};
         }
         if (mn == "jmp") return {};
+        if (mn == "jsr" && in.op.mode == AddressingMode::ABSOLUTE) {
+            uint64_t to;
+            try {
+                target(k, in, to, "calls");
+                fall += (uint64_t)listAfter(to, fall);
+            } catch (const PathError&) {}
+        }
         return {fall};
+    }
+
+    // A call whose callee returns after a list of bytes that follow the jsr
+    // (the library's: __sac_args' and __zp_args' parameters, __f32cpy's and
+    // __f32cpz's forms' addresses): the list's size; the base-page bytes it
+    // names (__f32cpz's, a float's 5 each) into bp. The callee known by its
+    // name: in the program linked (in another object, before: ln45's)
+    long listAfter(uint64_t to, uint64_t fall, std::set<int>* bp = nullptr) {
+        auto nm = in_.names.find({segOf(to), offOf(to)});
+        if (nm == in_.names.end()) return 0;
+        const std::string& n = nm->second;
+        const std::vector<uint8_t>& b = *segs_[segOf(fall)].body;
+        size_t at = offOf(fall);
+        auto byte = [&](size_t i) -> int {
+            if (at + i >= b.size()) throw PathError{"a call's list after it runs past the end of the code", fall};
+            return b[at + i];
+        };
+        auto bpb = [&](size_t i) {
+            int z = byte(i);
+            if (bp) for (int j = 0; j < 5; j++) bp->insert((z + j) & 0xFF);
+        };
+        if (n == "__sac_args" || n == "__zp_args") {   // (size, word)..., 0; __zp_args' size | $80: no word
+            size_t i = 0;
+            for (int v; (v = byte(i)) != 0;) i += (n == "__zp_args" && (v & 0x80)) ? 1 : 3;
+            return (long)i + 1;
+        }
+        if (n == "__f32cpy" || n == "__f32ldab") return 4;
+        if (n == "__f32lda" || n == "__f32ldb" || n == "__f32sta") return 2;
+        if (n == "__f32ldaz" || n == "__f32ldbz" || n == "__f32staz" || n == "__f32stbz") { bpb(0); return 1; }
+        if (n == "__f32cpzz") { bpb(0); bpb(1); return 2; }
+        if (n == "__f32cpwz") { bpb(2); return 3; }
+        if (n == "__f32cpzw") { bpb(0); return 3; }
+        return 0;
     }
 
     Graph* graph(uint64_t root, const std::set<uint64_t>& stop) {
@@ -1162,6 +1244,7 @@ private:
             uint64_t to;
             target(k, in, to, "calls");
             own += callee(to, k);
+            fall += (uint64_t)listAfter(to, fall);
             best = plus(own, arrive(r, fall));
             nx = fall;
         } else if (mn == "jmp" || mn == "jsr") {
@@ -1175,6 +1258,265 @@ private:
         r.next[k] = nx;
         r.own[k] = own;
         return best;
+    }
+
+    // --- stack = n (#773) ---------------------------------------------------
+    // The most bytes a path puts below the stack pointer the budget starts
+    // with: its pushes, a call's return address and its callee's most, a
+    // frame cc45 makes (tsx txa sec sbc #n ... tax txs). As the cycles are
+    // followed: a loop's way round taken as often as its bound when it
+    // pushes more than it pulls (no bound needed when it does not)
+    struct Depth { long peak = 0, net = 0; };   // (net: a way round's, to its header)
+    static Depth noDepth() { return {NEG, NEG}; }
+    static bool none(const Depth& d) { return d.peak <= NEG / 2; }
+
+    // a stack error's message, for one the cycles' code made: "its time" is
+    // the stack use here
+    static PathError forStack(PathError pe) {
+        size_t p = pe.msg.find("its time is not known");
+        if (p != std::string::npos) pe.msg.replace(p, 21, "its stack use is not known");
+        return pe;
+    }
+
+    // what the instruction at k does to the stack pointer, when it does more
+    // than push or pull: the frame's tsx txa sec sbc #n [bcc] tax txs (n
+    // more), and the epilogue's tay txs tys back to the frame pointer (no
+    // more: the frame's bytes then pulled are not counted again); else not known
+    bool spWrite(uint64_t k, const std::string& mn, long& d) {
+        const std::vector<uint8_t>& b = *segs_[segOf(k)].body;
+        long o = (long)offOf(k);
+        auto at = [&](long i, uint8_t v) { return i >= 0 && (size_t)i < b.size() && b[i] == v; };
+        d = 0;
+        if (mn == "txs") {
+            if (at(o - 1, 0xA8) && at(o + 1, 0x2B)) return true;   // (tay txs tys)
+            if (!at(o - 1, 0xAA)) return false;                    // (tax)
+            long i = o - 1;
+            if (at(i - 2, 0x90)) i -= 2;                           // (bcc: the slow way's pushes)
+            if (!at(i - 2, 0xE9) || !at(i - 3, 0x38) || !at(i - 4, 0x8A) || !at(i - 5, 0xBA)) return false;
+            d = b[i - 1];
+            return true;
+        }
+        if (mn == "tys") return at(o - 1, 0x9A) && at(o - 2, 0xA8);   // (the epilogue's)
+        return false;
+    }
+
+    Depth stackArrive(Region& r, uint64_t k) {
+        switch (resolve(r, k)) {
+            case Arrival::End: case Arrival::Back: return {0, 0};
+            case Arrival::None: return noDepth();
+            case Arrival::Parent: return stackArrive(*r.parent, k);
+            case Arrival::Loop: return stackLoop(r, k);
+            case Arrival::Node: break;
+        }
+        return stackNode(r, k);
+    }
+
+    Depth stackLoop(Region& r, uint64_t h) {
+        auto c = r.loopStack.find(h);
+        if (c != r.loopStack.end()) return {c->second.first, c->second.second};
+        Graph* g = r.g;
+        Region*& rr = g->rounds[h];
+        if (!rr) rr = region(Region::Round, g, h, nullptr);
+        Region*& ro = r.outs[h];
+        if (!ro) ro = region(Region::Out, g, h, &r);
+        Depth round = stackNode(*rr, h);
+        Depth out = stackNode(*ro, h);
+        if (none(out) && r.mode == Region::Top) throw PathError{"a loop with no way out: its stack use is not known", h};
+        Depth v = out;
+        if (!none(round)) {
+            if (round.net <= 0) {
+                // (each time round as deep as the first, or less)
+                v.peak = std::max(round.peak, out.peak);
+            } else {
+                auto b = in_.bounds.find({segOf(h), offOf(h)});
+                if (b == in_.bounds.end() || (b->second & ~kExactBound) == 0)
+                    throw PathError{"a loop that pushes more than it pulls, whose number of iterations is not known "
+                                    "(in assembly: .loopbound N): its stack use is not known", h};
+                long n = (long)(b->second & ~kExactBound);
+                // (after i times round, i * net deeper: the last way round
+                // the (n - 1)th, then the way out)
+                long last = n >= 2 ? plus((n - 2) * round.net, round.peak) : NEG;
+                v.peak = std::max(last, plus((n - 1) * round.net, out.peak));
+                v.net = plus((n - 1) * round.net, out.net);
+            }
+        }
+        r.loopStack[h] = {v.peak, v.net};
+        return v;
+    }
+
+    std::map<uint64_t, long> calleeStack_;
+    std::set<uint64_t> calleeStackOnPath_;
+    long calleeStack(uint64_t k, uint64_t from) {
+        auto c = calleeStack_.find(k);
+        if (c != calleeStack_.end()) return c->second;
+        if (calleeStackOnPath_.count(k)) throw PathError{"a recursive call: its stack use is not known", from};
+        calleeStackOnPath_.insert(k);
+        long v;
+        try {
+            Region* top = topRegion(k, {});
+            Depth d = stackArrive(*top, k);
+            v = none(d) ? 0 : d.peak;
+        } catch (PathError& pe) {
+            if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(from);
+            throw;
+        }
+        calleeStackOnPath_.erase(k);
+        calleeStack_[k] = v;
+        return v;
+    }
+
+    Depth stackNode(Region& r, uint64_t k) {
+        auto w = r.stack.find(k);
+        if (w != r.stack.end()) return {w->second.first, w->second.second};
+        if (r.stackOnPath.count(k))
+            throw PathError{"a loop entered other than at its first instruction: its stack use is not known", k};
+        r.stackOnPath.insert(k);
+        const Segment& g = segs_[segOf(k)];
+        uint32_t off = offOf(k);
+        if (off >= g.body->size()) throw PathError{"a path runs past the end of the code", k};
+        Ins in = decode(*g.body, off);
+        if (!in.ok) throw PathError{"a path runs into bytes that are not an instruction", k};
+        const std::string& mn = in.op.mn;
+        AddressingMode mode = in.op.mode;
+        uint64_t fall = key(segOf(k), off + in.size);
+        long d = 0, call = 0;   // (call: a call's return address and its callee's most, while it runs)
+        std::vector<uint64_t> next;
+        bool ret = false;
+        if (mn == "rts" || mn == "rti" || mn == "rtn" || mn == "brk") {
+            ret = true;
+        } else if (mn == "pha" || mn == "php" || mn == "phx" || mn == "phy" || mn == "phz") {
+            d = 1;
+        } else if (mn == "phw") {
+            d = 2;
+        } else if (mn == "pla" || mn == "plp" || mn == "plx" || mn == "ply" || mn == "plz") {
+            d = -1;
+        } else if (mn == "txs" || mn == "tys") {
+            if (!spWrite(k, mn, d))
+                throw PathError{"the stack pointer set (" + mn + "): its stack use is not known", k};
+        }
+        if (ret) {
+        } else if (isRelative(mode)) {
+            uint64_t to = key(segOf(k), (uint32_t)relTarget(g, off, mode));
+            if (mn == "bsr" || mn == "lbsr") { call = 2 + calleeStack(to, k); next = {fall}; }
+            else if (mn == "bra" || mn == "lbra") next = {to};
+            else next = {fall, to};
+        } else if (mn == "jmp" && mode == AddressingMode::ABSOLUTE) {
+            uint64_t to;
+            try { target(k, in, to, "jumps to"); } catch (const PathError& pe) { throw forStack(pe); }
+            next = {to};
+        } else if (mn == "jsr" && mode == AddressingMode::ABSOLUTE) {
+            uint64_t to;
+            try { target(k, in, to, "calls"); } catch (const PathError& pe) { throw forStack(pe); }
+            call = 2 + calleeStack(to, k);
+            next = {fall + (uint64_t)listAfter(to, fall)};
+        } else if (mn == "jmp" || mn == "jsr") {
+            throw PathError{"a jump or call through a pointer: its stack use is not known", k};
+        } else {
+            next = {fall};
+        }
+        Depth v;
+        if (ret) {
+            v = r.mode == Region::Round ? noDepth() : Depth{0, 0};   // (out of a loop)
+        } else {
+            Depth best = noDepth();
+            for (uint64_t n : next) {
+                Depth x;
+                try {
+                    x = stackArrive(r, n);
+                } catch (PathError& pe) {
+                    if (mn == "jmp" && lineAt(pe.where) < 0 && pe.callLine < 0 && lineAt(k) >= 0) pe.callLine = lineAt(k);
+                    throw;
+                }
+                if (none(x)) continue;
+                best.peak = std::max(best.peak, x.peak);
+                best.net = std::max(best.net, x.net);
+            }
+            if (!none(best)) v = {std::max({0L, call, d + best.peak}), d + best.net};
+            else v = noDepth();
+        }
+        r.stackOnPath.erase(k);
+        r.stack[k] = {v.peak, v.net};
+        return v;
+    }
+
+    // --- zp = n (#773) ------------------------------------------------------
+    // The base-page bytes the instructions the paths reach read or write,
+    // and their callees': the operand's byte, its pointer's 2 ((zp),y), 4
+    // ([zp],z, a quad's); of the base page in use (B). Before the link, a
+    // base-page operand ln45 places is left to ln45
+    void footprint(Graph* g, std::set<int>& out, std::set<uint64_t>& done) {
+        for (const auto& [k, sz] : g->sizes) {
+            const Segment& sg = segs_[segOf(k)];
+            uint32_t off = offOf(k);
+            Ins in = decode(*sg.body, off);
+            if (!in.ok) continue;
+            const std::string& mn = in.op.mn;
+            AddressingMode mode = in.op.mode;
+            int w = 0;
+            switch (mode) {
+                case AddressingMode::BASE_PAGE: case AddressingMode::BASE_PAGE_RELATIVE:
+                    w = (in.prefix & 2) ? 4 : (mn == "inw" || mn == "dew") ? 2 : 1;
+                    break;
+                case AddressingMode::BASE_PAGE_INDIRECT_Y: case AddressingMode::BASE_PAGE_INDIRECT_Z:
+                    w = (in.prefix & 1) ? 4 : 2;
+                    break;
+                case AddressingMode::BASE_PAGE_X: case AddressingMode::BASE_PAGE_Y:
+                case AddressingMode::BASE_PAGE_X_INDIRECT:
+                    throw PathError{"a base-page access indexed by " +
+                                    std::string(mode == AddressingMode::BASE_PAGE_Y ? "Y" : "X") +
+                                    ": the base-page bytes it uses are not known", k};
+                default: break;
+            }
+            if (w) {
+                uint32_t opOff = off + (uint32_t)in.at + 1;
+                if (!in_.linked && relocAt_.count(key(segOf(k), opOff)))
+                    throw PathError{"a base-page address that ln45 places", k, true};
+                uint8_t a = (*sg.body)[opOff];
+                for (int i = 0; i < w; i++) out.insert((a + i) & 0xFF);
+            }
+            // (the callees'; a jump's target is in the graph already, or in
+            // another object: ln45's)
+            bool call = (mn == "jsr" || mn == "jmp") && mode == AddressingMode::ABSOLUTE;
+            if (call || mn == "bsr" || mn == "lbsr") {
+                uint64_t to;
+                if (call) {
+                    try {
+                        target(k, in, to, mn == "jsr" ? "calls" : "jumps to");
+                    } catch (PathError pe) {
+                        size_t p = pe.msg.find("its time is not known");
+                        if (p != std::string::npos) pe.msg.replace(p, 21, "the base-page bytes it uses are not known");
+                        throw pe;
+                    }
+                } else {
+                    to = key(segOf(k), (uint32_t)relTarget(sg, off, mode));
+                }
+                if (mn == "jmp") continue;
+                if (mn == "jsr") listAfter(to, key(segOf(k), off + (uint32_t)in.size), &out);
+                if (done.insert(to).second) {
+                    try {
+                        footprint(graph(to, {}), out, done);
+                    } catch (PathError& pe) {
+                        if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(k);
+                        throw;
+                    }
+                }
+            } else if ((mn == "jmp" || mn == "jsr") && mode != AddressingMode::ABSOLUTE) {
+                throw PathError{"a jump or call through a pointer: the base-page bytes it uses are not known", k};
+            }
+        }
+    }
+
+    static std::string zpRanges(const std::set<int>& z) {
+        std::string s;
+        char buf[16];
+        for (auto it = z.begin(); it != z.end();) {
+            int a = *it, b = a;
+            while (++it != z.end() && *it == b + 1) b++;
+            if (a == b) snprintf(buf, sizeof buf, "$%02X", a);
+            else snprintf(buf, sizeof buf, "$%02X-$%02X", a, b);
+            s += (s.empty() ? "" : ", ") + std::string(buf);
+        }
+        return s;
     }
 };
 
@@ -1196,6 +1538,7 @@ std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors) { retur
 //   'B' a budget: offset(4) cycles(4) bytes(4) flags(1: bit 0 exact) line(4)
 //       column(2) count(1), then count offsets(4) of its ends
 //   'E' more ends of the last budget: offsets(4)
+//   'Z' the last budget's stack(4) and zp(4) limits (when either is set)
 //   'L' the line map: offset(4) line(4, signed) pairs, where the line changes
 //   'S' the instructions a store writes into: offsets(4)
 //   'N' the loops' bounds: offset(4) count(4) pairs
@@ -1229,6 +1572,12 @@ std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, con
         b.push_back((uint8_t)n);
         for (size_t i = 0; i < n; i++) put32(b, m.ends[i]);
         recs.push_back(b);
+        if (m.stack > 0 || m.zp > 0) {   // (the last budget's stack = n, zp = n)
+            std::vector<uint8_t> z{'Z'};
+            put32(z, (uint32_t)m.stack);
+            put32(z, (uint32_t)m.zp);
+            recs.push_back(z);
+        }
         for (size_t i = n; i < m.ends.size();) {
             std::vector<uint8_t> e{'E'};
             for (; i < m.ends.size() && e.size() + 4 <= max; i++) put32(e, m.ends[i]);
@@ -1298,6 +1647,11 @@ bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out
             case 'E':
                 if (out.markers.empty()) return false;
                 while (i + 4 <= p.size()) out.markers.back().ends.push_back(get32(p, i));
+                break;
+            case 'Z':
+                if (out.markers.empty() || p.size() < 9) return false;
+                out.markers.back().stack = (long)get32(p, i);
+                out.markers.back().zp = (long)get32(p, i);
                 break;
             case 'L':
                 while (i + 8 <= p.size()) {

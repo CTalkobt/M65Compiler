@@ -969,6 +969,241 @@ for opt in "-O0" "-O0 -fno-lto" "-O1" "" "-fno-lto" "-Os" "-O3"; do
     [ "$n" = 5 ] && ok "cc45 $opt: each padded to its limit" || bad "cc45 $opt: each padded to its limit ($n of 5)"
 done
 
+# --- stack = n, zp = n (#773) ----------------------------------------------
+# stack: the most bytes below the stack pointer the budget starts with (its
+# pushes, a call's return address and its callee's most). _s1: pha 1, phw 3,
+# jsr 2 + _g2's (phx phy 2, jsr 2 + _g3's 0: 4): 9. _s2: a loop pushing 4
+# times (its bound), then one pulling (no bound needed): 4. _s3: the frame's
+# tsx txa sec sbc #20 ... tax txs, its slow way 10 phw #0 (.loopbound): 20
+# either way; the epilogue's tay txs tys back to the frame pointer.
+# zp: the base-page bytes read or written, the callees' too: _s1 $20 and
+# (zp),y's 2 ($40-$41); _s3 $FD-$FE; _s4 ldq's 4, inw's 2, [zp],z's 4, bbr's 1
+sz() {
+    cat <<EOF
+    .segment "code"
+    proc _g3
+    .global _g3
+    lda \$20
+    sta (\$40),y
+    rts
+    endproc
+    proc _g2
+    .global _g2
+    phx
+    phy
+    jsr _g3
+    ply
+    plx
+    rts
+    endproc
+    proc _s1
+    .global _s1
+    .budget 0, 0, 0, 0, 10, 1, "t.c", $1, $2
+    pha
+    phw #\$1234
+    jsr _g2
+    pla
+    pla
+    pla
+    rts
+    endproc
+    proc _s2
+    .global _s2
+    .budget 0, 0, 0, 0, 20, 1, "t.c", $3, 1
+    ldx #4
+    .loopbound 4, exact
+@l: pha
+    dex
+    bne @l
+    ldx #4
+@m: pla
+    dex
+    bne @m
+    rts
+    endproc
+    proc _s3
+    .global _s3
+    .budget 0, 0, 0, 0, 30, 1, "t.c", $4, $5
+    tsx
+    txa
+    sec
+    sbc #20
+    bcc @slow
+    tax
+    txs
+    bra @done
+@slow:
+    ldz #10
+    .loopbound 10, exact
+@p: phw #0
+    dez
+    bne @p
+@done:
+    lda \$FD
+    clc
+    adc #19
+    tax
+    lda \$FE
+    adc #0
+    tay
+    txs
+    tys
+    rts
+    endproc
+    proc _s4
+    .global _s4
+    .budget 0, 0, 0, 0, 40, 1, "t.c", 1, $6
+    ldq \$50
+    inw \$60
+    lda [\$70],z
+    bbr0 \$80, @x
+@x: rts
+    endproc
+EOF
+}
+sz 9 3 4 20 2 11 > "$TMP/sz.s45"
+if $BIN/ca45 -c -Rbudget "$TMP/sz.s45" -o "$TMP/sz.o45" > /dev/null 2> "$TMP/sz.err"; then ok "ca45: stack and zp budgets met"
+else bad "ca45: stack and zp budgets met"; cat "$TMP/sz.err"; fi
+has "ca45 stack: pushes, a call's return address, its callees'" "$TMP/sz.err" \
+    "t.c:10:1: note: __budget(stack = 9, zp = 3): its stack use is 9 bytes; it uses 3 base-page bytes (\$20, \$40-\$41)"
+has "ca45 stack: a loop that pushes, times its bound" "$TMP/sz.err" \
+    "t.c:20:1: note: __budget(stack = 4, zp = 1): its stack use is 4 bytes; it uses 0 base-page bytes"
+has "ca45 stack: a frame (tsx ... txs, or phw in a loop)" "$TMP/sz.err" \
+    "t.c:30:1: note: __budget(stack = 20, zp = 2): its stack use is 20 bytes; it uses 2 base-page bytes (\$FD-\$FE)"
+has "ca45 zp: quads, words, [zp],z, bbr" "$TMP/sz.err" \
+    "t.c:40:1: note: __budget(stack = 1, zp = 11): its stack use is 0 bytes; it uses 11 base-page bytes (\$50-\$53, \$60-\$61, \$70-\$73, \$80)"
+sz 8 2 3 19 2 10 > "$TMP/sz2.s45"
+$BIN/ca45 -c "$TMP/sz2.s45" -o "$TMP/sz2.o45" > /dev/null 2> "$TMP/sz2.err" && bad "ca45: stack and zp over fail" || ok "ca45: stack and zp over fail"
+has "ca45: stack over" "$TMP/sz2.err" "t.c:10:1: error: __budget(stack = 8, zp = 2): its stack use is 9 bytes, 1 over"
+has "ca45: zp over" "$TMP/sz2.err" "t.c:10:1: error: __budget(stack = 8, zp = 2): it uses 3 base-page bytes (\$20, \$40-\$41), 1 over"
+has "ca45: a loop's stack over" "$TMP/sz2.err" "t.c:20:1: error: __budget(stack = 3, zp = 1): its stack use is 4 bytes, 1 over"
+has "ca45: a frame's stack over" "$TMP/sz2.err" "t.c:30:1: error: __budget(stack = 19, zp = 2): its stack use is 20 bytes, 1 over"
+has "ca45: the zp ranges over" "$TMP/sz2.err" "t.c:40:1: error: __budget(stack = 1, zp = 10): it uses 11 base-page bytes (\$50-\$53, \$60-\$61, \$70-\$73, \$80), 1 over"
+# what they cannot count; a loop that pushes nothing needs no bound (_e6)
+cat > "$TMP/se.s45" <<'EOF'
+    .segment "code"
+    proc _e1
+    .global _e1
+    .budget 0, 0, 0, 0, 10, 1, "t.c", 9, 0
+@l: pha
+    dex
+    bne @l
+    rts
+    endproc
+    proc _e2
+    .global _e2
+    .budget 0, 0, 0, 0, 20, 1, "t.c", 9, 0
+    ldx #$F0
+    txs
+    rts
+    endproc
+    proc _e3
+    .global _e3
+    .budget 0, 0, 0, 0, 30, 1, "t.c", 9, 9
+    jmp ($1234)
+    endproc
+    proc _e4
+    .global _e4
+    .budget 0, 0, 0, 0, 40, 1, "t.c", 9, 0
+    jsr _e4
+    inx
+    rts
+    endproc
+    proc _e5
+    .global _e5
+    .budget 0, 0, 0, 0, 50, 1, "t.c", 0, 9
+    lda $10,x
+    rts
+    endproc
+    proc _e6
+    .global _e6
+    .budget 0, 0, 0, 0, 60, 1, "t.c", 9, 0
+@w: dex
+    bne @w
+    rts
+    endproc
+EOF
+$BIN/ca45 -c "$TMP/se.s45" -o "$TMP/se.o45" > /dev/null 2> "$TMP/se.err" && bad "ca45: stack and zp not known fail" || ok "ca45: stack and zp not known fail"
+has "ca45 stack: a loop that pushes, no bound" "$TMP/se.err" \
+    "t.c:10:1: error: __budget(stack = 9): a loop that pushes more than it pulls, whose number of iterations is not known (in assembly: .loopbound N): its stack use is not known"
+has "ca45 stack: the stack pointer set" "$TMP/se.err" "t.c:20:1: error: __budget(stack = 9): the stack pointer set (txs): its stack use is not known"
+has "ca45 stack: a jump through a pointer" "$TMP/se.err" \
+    "t.c:30:1: error: __budget(stack = 9, zp = 9): a jump or call through a pointer: its stack use is not known"
+has "ca45 stack: recursion" "$TMP/se.err" "t.c:40:1: error: __budget(stack = 9): a recursive call: its stack use is not known"
+has "ca45 zp: an indexed base-page access" "$TMP/se.err" \
+    "t.c:50:1: error: __budget(zp = 9): a base-page access indexed by X: the base-page bytes it uses are not known"
+hasnt "ca45 stack: a loop pushing nothing, no bound needed" "$TMP/se.err" "t.c:60:1"
+# ln45: a call into another object, and a helper returning after the list
+# that follows its jsr (__sac_args'): the list skipped, not run as code
+cat > "$TMP/sx.s45" <<'EOF'
+    .segment "code"
+    proc _sx
+    .global _sx
+    .budget 0, 0, 0, 0, 70, 1, "t.c", 5, 4
+    .extern __sac_args
+    .extern _sy
+    jsr __sac_args
+    .byte 1
+    .word $1234
+    .byte 0
+    pha
+    jsr _sy
+    pla
+    rts
+    endproc
+EOF
+cat > "$TMP/sy.s45" <<'EOF'
+    .segment "code"
+    proc __sac_args
+    .global __sac_args
+    phx
+    lda $0A
+    plx
+    rts
+    endproc
+    proc _sy
+    .global _sy
+    phy
+    lda $20
+    sta $21
+    ply
+    rts
+    endproc
+EOF
+$BIN/ca45 -c "$TMP/sy.s45" -o "$TMP/sy.o45" > /dev/null
+if $BIN/ca45 -c -Rbudget "$TMP/sx.s45" -o "$TMP/sx.o45" > /dev/null 2> "$TMP/sx.err"; then ok "ca45: stack and zp across objects left to ln45"
+else bad "ca45: stack and zp across objects left to ln45"; cat "$TMP/sx.err"; fi
+hasnt "ca45: no note for a budget left to ln45" "$TMP/sx.err" "t.c:70:1"
+# (__sac_args: 2 + its phx; then pha 1 + jsr 2 + _sy's phy 1: 4; zp $0A, $20, $21: 3)
+if $BIN/ln45 -prg -t 2000 -Rbudget -o "$TMP/sxy.prg" "$TMP/sx.o45" "$TMP/sy.o45" > /dev/null 2> "$TMP/sxy.err"; then ok "ln45: stack and zp budgets met link"
+else bad "ln45: stack and zp budgets met link"; cat "$TMP/sxy.err"; fi
+has "ln45: stack and zp through the linked program, a call's list skipped" "$TMP/sxy.err" \
+    "t.c:70:1: note: __budget(stack = 5, zp = 4): its stack use is 4 bytes; it uses 3 base-page bytes (\$0A, \$20-\$21)"
+# cc45: a function's and a block's, with cycles, exact, an __interrupt
+# handler, in both conventions
+cat > "$TMP/sc.c" <<'EOF'
+unsigned char c, t[8];
+void leaf(void) { c++; }
+__budget(stack = 64, zp = 64) __interrupt void isr(void) { c++; }
+__budget(cycles = 400, stack = 8, exact) void ex(void) { if (c) t[0] = 1; }
+__budget(stack = 16, zp = 16) void lp(unsigned char n) { while (n--) leaf(); }
+__budget(cycles = 2000, stack = 16) void cy(void) { for (unsigned char i = 0; i < 8; i++) t[i] = i; leaf(); }
+void blk(void) { __budget(stack = 8, zp = 8) { leaf(); t[1] = c; } }
+int main(void) { isr(); ex(); lp(3); cy(); blk(); return 0; }
+EOF
+for opt in "" "-fno-lto" "-O0" "-Os" "-fno-zpcall" "-fno-zpcall -fno-lto"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/sc.c" -o "$TMP/sc.prg" 2> "$TMP/sc.err"; then ok "cc45 $opt: stack and zp budgets met"
+    else bad "cc45 $opt: stack and zp budgets met"; sed 's/^/    /' "$TMP/sc.err" | grep error | head -3; fi
+    n=$(grep -cE "sc.c:[0-9]+:[0-9]+: note: __budget\(.*stack = [0-9]+.*\): .*its stack use is [0-9]+ bytes" "$TMP/sc.err")
+    # (5, or more where blk's block is also inlined into main: each copy's)
+    [ "$n" -ge 5 ] && ok "cc45 $opt: each one's stack counted" || bad "cc45 $opt: each one's stack counted ($n of 5)"
+    grep -qE "sc.c:4:1: note: __budget\(cycles = 400, stack = 8, exact\): every path takes 400 cycles; its code is [0-9]+ bytes; its stack use is 2 bytes" "$TMP/sc.err" &&
+        ok "cc45 $opt: exact's padding counted (its delay loop's php phx)" || bad "cc45 $opt: exact's padding counted (its delay loop's php phx)"
+done
+sed -i 's/stack = 64, zp = 64/stack = 4/' "$TMP/sc.c"
+$BIN/cc45 "$TMP/sc.c" -o "$TMP/sc.prg" 2> "$TMP/sc2.err" && bad "cc45: an __interrupt handler's stack over fails" || ok "cc45: an __interrupt handler's stack over fails"
+has "cc45: an __interrupt handler's saves counted" "$TMP/sc2.err" "sc.c:3:1: error: __budget(stack = 4): its stack use is"
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do
@@ -984,6 +1219,10 @@ __budget() void f(void) {}|__budget needs a limit
 int n; __budget(cycles = n) void f(void) {}|cycles = a constant expression
 __budget(cycles = 5) int x;|__budget(...) applies to a function or to a block in one
 int a; void f(void) { __budget(cycles = 5) a = 1; }|__budget(...) in a function applies to a block: { ... }
+__budget(stack = 0) void f(void) {}|stack = 1 to 65535, not 0
+__budget(zp = 257) void f(void) {}|zp = 1 to 256, not 257
+__budget(stack = 4, stack = 8) void f(void) {}|'stack' given twice
+__budget(stack = 8, zp = 4, exact) void f(void) {}|exact pads to cycles = n and bytes = n; stack and zp are always the most
 EOF
 
 echo ""
