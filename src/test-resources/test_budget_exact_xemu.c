@@ -3,7 +3,7 @@
 // turned round over them, filler after a routine's return). The padded code
 // must still do what it did, on every path; in a loop, every time round.
 //
-// Expected at $C000: 01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 AA
+// Expected at $C000: 01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 18 AA
 
 #define RESULT(i) (*(volatile unsigned char *)(0xC000 + (i)))
 
@@ -80,6 +80,16 @@ __budget(cycles = 300, exact) void lopsided(void) {
     if (v == 3) { t[0] = 1; t[1] = 2; t[2] = 3; t[3] = 4; t[0] = 5; t[1] = 6; t[2] = 7; t[3] = 8; w = 23; }
 }
 
+// a block that begins with its loop (at -O0 the loop's header is the block's
+// first instruction): the padding run once on the way in, not each time
+// round; the block's every path its 600 cycles (#1178)
+void lblk(void) {
+    unsigned char n = 5;
+    __budget(cycles = 600, exact) {
+        while (n--) w += 3;
+    }
+}
+
 void main() {
     v = 1; ifelse(); RESULT(0) = w;                          // 1
     v = 0; ifelse(); RESULT(1) = w + t[0] - 3;               // 2
@@ -104,5 +114,6 @@ void main() {
     lnest(); RESULT(19) = w + 0x10;                          // 3 + 2: 21 (0x15)
     RESULT(20) = addp(10);                                   // 22 (0x16)
     w = 23; v = 2; lopsided(); RESULT(21) = w;               // 23 (0x17, unchanged)
-    RESULT(22) = 0xAA;
+    w = 1; lblk(); RESULT(22) = w + 8;                       // 1 + 5 * 3: 24 (0x18)
+    RESULT(23) = 0xAA;
 }

@@ -944,6 +944,31 @@ $BIN/ca45 -c -Roptimizer "$TMP/rl.s45" -o "$TMP/rl.o45" 2> "$TMP/rl.opt"
 n=$(grep -c "\[loop-regs\] .loopbound 41 @while_cond[0-9]* -> 40 @while_body[0-9]* (the loop's first instruction now, #1174)" "$TMP/rl.opt")
 [ "$n" = 3 ] && ok "ca45: each bound moved to the loop's start, one less" || bad "ca45: each bound moved ($n of 3)"
 
+# --- exact: a budget that begins with its loop (#1178) ----------------------
+# at -O0 a block's first instruction is its loop's header: the start's
+# padding goes before the header's label, run once on the way in (not each
+# time round, the budget then over by the iterations times the padding);
+# labels before it, a function's entry for its callers, stay before the
+# padding
+cat > "$TMP/eb.c" <<'EOF'
+unsigned char c;
+void f(void) { unsigned char n = 40; __budget(cycles = 2000, exact) { while (n--) c++; } }
+void g(void) { __budget(cycles = 800, exact) { unsigned char q = 0; do { c++; } while (++q != 30); } }
+void h(unsigned char m) {
+    __budget(cycles = 3000, exact) {
+        for (unsigned char j = 0; j < 20; j++) { __budget(cycles = 100, exact) { c += m; } }
+    }
+}
+__budget(cycles = 900, exact) void k(void) { for (unsigned char i = 0; i < 30; i++) c++; }
+int main(void) { f(); g(); h(3); k(); return 0; }
+EOF
+for opt in "-O0" "-O0 -fno-lto" "-O1" "" "-fno-lto" "-Os" "-O3"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/eb.c" -o "$TMP/eb.prg" 2> "$TMP/eb.err"; then ok "cc45 $opt: exact budgets beginning with a loop met"
+    else bad "cc45 $opt: exact budgets beginning with a loop met"; sed 's/^/    /' "$TMP/eb.err" | grep error | head -3; fi
+    n=$(grep -cE "eb.c:[0-9]+:[0-9]+: note: __budget\(cycles = ([0-9]+), exact\): every path takes \1 cycles" "$TMP/eb.err")
+    [ "$n" = 5 ] && ok "cc45 $opt: each padded to its limit" || bad "cc45 $opt: each padded to its limit ($n of 5)"
+done
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do

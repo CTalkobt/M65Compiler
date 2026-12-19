@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: an `exact` budget that begins with a loop (#1178)
+
+- An `exact` budget's start padding went after the label at its first instruction. When that label was
+  a loop's header (an `exact` block around a loop at `-O0`, where the block's first instruction is the
+  loop's test), the jump back ran the padding on every pass: the check then reported the loop's time plus
+  its iterations times the padding (`__budget(cycles = 2000, exact) { while (n--) c++; }` with `n = 40`:
+  52840 cycles) and failed. The padding now goes before the first label there that a jump from later in
+  the code goes back to; the labels before it (a function's entry for its callers) stay before the
+  padding.
+- Test: `test_budget.sh` (blocks and a function beginning with a loop, nested `exact` blocks, `-O0` to
+  `-O3`), `test_budget_exact_xemu.c` (a block beginning with its loop, run).
+
 ### cc45: a negative array index (#1173; also v1.8.4)
 
 - `p[c]` with a `signed char` `c` used `c` as an unsigned byte index: `p[-3]` read `p + 253`, at every
