@@ -2473,7 +2473,7 @@ for bxmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os"; do
     IFS='|' read -r bxname bxflags <<< "$bxmode"
     echo "Testing test_budget_exact_xemu.c ($bxname)..."
     xemu_case "FAIL: test_budget_exact_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_exact_xemu.c" "build/test/test_budget_exact_${bxname}_xemu.prg" "$bxflags" -- "test_budget_exact_$bxname" "build/test/test_budget_exact_${bxname}_xemu.prg" "C000" 23 "01 02 03 04 05 06 07 09 0A 0B 0C 0D 0E 0F 10 11 12 13 14 15 16 17 AA"
-    xemu_case "FAIL: test_budget_uloop_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_uloop_xemu.c" "build/test/test_budget_uloop_${bxname}_xemu.prg" "$bxflags" -- "test_budget_uloop_$bxname" "build/test/test_budget_uloop_${bxname}_xemu.prg" "C000" 6 "01 01 01 01 01 AA"
+    xemu_case "FAIL: test_budget_uloop_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_uloop_xemu.c" "build/test/test_budget_uloop_${bxname}_xemu.prg" "$bxflags" -- "test_budget_uloop_$bxname" "build/test/test_budget_uloop_${bxname}_xemu.prg" "C000" 8 "01 01 01 01 01 01 01 AA"
     xemu_case "FAIL: test_budget_pref_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_pref_xemu.c" "build/test/test_budget_pref_${bxname}_xemu.prg" "$bxflags" -- "test_budget_pref_$bxname" "build/test/test_budget_pref_${bxname}_xemu.prg" "C000" 7 "01 01 01 01 01 01 AA"
 done
 

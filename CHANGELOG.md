@@ -21,6 +21,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Test: `test_signed_index_xemu.c` (negative indexes into arrays and through pointers, byte and word
   elements, loads and stores; ZP, stack, `-O0`, `-O1`).
 
+### ca45: budgets of rotated `while (n--)` loops (#1174)
+
+- ca45's counted-loop rewrite (`ld n / beq out / body / de<r> / bne`, #1140) left a `__budget`'s
+  `.loopbound` on the old test, which is no longer the loop's first instruction: the loop was reported
+  as one "whose number of iterations is not known" (by default, under LTO; with `-fno-lto` the rotated
+  loop was given up). The bound now moves to the loop's start, one less (a count of 0 ends the loop on
+  the way in).
+- In an `exact` budget, the same rewrite's exit label was lost when the padding was laid out
+  (`undefined symbol '__cnt_loop_0'`).
+
 ### cc45: `__assume(e)`, facts for the optimizer (#768)
 
 - `__assume(e)` / `__builtin_assume(e)`: a local variable or parameter compared with constants (joined by

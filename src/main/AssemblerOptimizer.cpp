@@ -963,6 +963,9 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 // Lx, the way out: a label of its own (Lc stays on the dex,
                 // for the body's branches to the test)
                 std::string lx = "__cnt_loop_" + std::to_string(parser->tailDedupCounter++);
+                // (in the symbol table at once: a reference to it is sized
+                // before pass 2 reaches the label, as after exact's padding)
+                parser->addLabel(lx, bne->segmentName, 0);
                 // bra Lc -> ld<R> b; a beq Lx after it
                 auto beq = std::make_unique<S>(*bra);
                 beq->instr.mnemonic = "beq";
@@ -984,6 +987,53 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     taz->instr.operandTokenIndex = -1;
                     taz->size = 1;
                     labels.push_back({at[i0] + 1, std::move(taz)});
+                }
+                // a __budget's .loopbound N on Lc (cc45 counts the test: N
+                // times, the last one out) moves to Lb, the loop's first
+                // instruction now, which runs N - 1 times at most: a count of
+                // 0 now ends the loop on the way in (#1174)
+                {
+                    // (the labels at a statement: its own, and those of the
+                    // statements of no code just before it)
+                    auto labelsAt = [&](size_t k) {
+                        std::vector<std::string> ls;
+                        // (as a .loopbound names it: without the proc's scope)
+                        auto name = [&](const S* t) {
+                            const std::string& l = t->label;
+                            const std::string& p = lda->scopePrefix;
+                            return !p.empty() && l.compare(0, p.size(), p) == 0 ? l.substr(p.size()) : l;
+                        };
+                        if (!st[k]->label.empty()) ls.push_back(name(st[k].get()));
+                        while (k-- > 0) {
+                            const S* t = st[k].get();
+                            if (t->deleted) continue;
+                            if (t->type == S::INSTRUCTION || t->size > 0) break;
+                            if (!t->label.empty()) ls.push_back(name(t));
+                        }
+                        return ls;
+                    };
+                    auto lcs = labelsAt(at[c]), lbs = labelsAt(at[i1]);
+                    if (!lcs.empty() && !lbs.empty())
+                        for (auto& t : st) {
+                            if (t->deleted || t->type != S::DIRECTIVE || lowerDir(t.get()) != "loopbound" ||
+                                t->scopePrefix != lda->scopePrefix)
+                                continue;
+                            auto& args = t->dir.arguments;
+                            size_t li = args.size() >= 2 && upper(args[1]) == "EXACT" ? 2 : 1;
+                            if (args.size() != li + 1) continue;
+                            std::string name = args[li];
+                            bool quoted = name.size() >= 2 && name.front() == '"' && name.back() == '"';
+                            if (quoted) name = name.substr(1, name.size() - 2);
+                            if (std::find(lcs.begin(), lcs.end(), name) == lcs.end()) continue;
+                            long v = 0;
+                            size_t used = 0;
+                            try { v = std::stol(args[0], &used, 0); } catch (...) { used = 0; }
+                            if (!used || used != args[0].size()) continue;
+                            args[0] = std::to_string(std::max(1L, v - 1));
+                            args[li] = quoted ? "\"" + lbs[0] + "\"" : lbs[0];
+                            report("loop-regs", dec, ".loopbound " + std::to_string(v) + " " + name + " -> " + args[0] + " " +
+                                   lbs[0] + " (the loop's first instruction now, #1174)");
+                        }
                 }
                 // dec b: gone; lda b -> de<R>
                 if (dec->label.empty()) { dec->deleted = true; dec->size = 0; }

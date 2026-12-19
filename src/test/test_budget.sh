@@ -920,6 +920,30 @@ for l in 2 3 4; do
     has "cc45: line $l not counted" "$TMP/an.err" "an.c:$l:1: error: __budget(cycles = 9000): a loop whose number of iterations is not known"
 done
 
+# --- a rotated while (n--) loop through ca45's counted-loop rewrite (#1174)
+# bra Lc / Lb: dec n / body / Lc: lda n / bne Lb becomes ld n / beq out /
+# Lb: body / de<r> / bne Lb (#1140): the loop starts at Lb now, which runs
+# once less than the test did; its .loopbound moved there (and the rewrite's
+# exit label kept through exact's padding)
+cat > "$TMP/rl.c" <<'EOF'
+unsigned char k, sink;
+__budget(cycles = 20000) unsigned char a(void) { unsigned char c = 0, n = 40; while (n--) c++; return c; }
+__budget(cycles = 20000) unsigned char b(void) { unsigned char c = 0, n = k; __assume(n <= 40); while (n--) c++; return c; }
+#pragma cc45 optimize(rotate-loops)
+__budget(cycles = 2000, exact) void e(void) { unsigned char c = 0, n = 40; while (n--) c++; sink = c; }
+int main(void) { e(); return a() + b(); }
+EOF
+for opt in "" "-fno-lto" "-Os" "-O3" "-frotate-loops" "-fno-lto -frotate-loops"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/rl.c" -o "$TMP/rl.prg" 2> "$TMP/rl.err"; then ok "cc45 $opt: rotated while (n--) loops counted"
+    else bad "cc45 $opt: rotated while (n--) loops counted"; sed 's/^/    /' "$TMP/rl.err" | grep error | head -3; fi
+    n=$(grep -cE "rl.c:[23]:1: note: __budget\(cycles = 20000\): the longest path takes|rl.c:5:1: note: __budget\(cycles = 2000, exact\): every path takes 2000 cycles" "$TMP/rl.err")
+    [ "$n" = 3 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 3)"
+done
+$BIN/cc45 -O2 -fno-lto -frotate-loops -S "$TMP/rl.c" -o "$TMP/rl.s45" 2> /dev/null
+$BIN/ca45 -c -Roptimizer "$TMP/rl.s45" -o "$TMP/rl.o45" 2> "$TMP/rl.opt"
+n=$(grep -c "\[loop-regs\] .loopbound 41 @while_cond[0-9]* -> 40 @while_body[0-9]* (the loop's first instruction now, #1174)" "$TMP/rl.opt")
+[ "$n" = 3 ] && ok "ca45: each bound moved to the loop's start, one less" || bad "ca45: each bound moved ($n of 3)"
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do
