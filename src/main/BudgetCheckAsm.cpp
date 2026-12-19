@@ -332,6 +332,33 @@ bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const st
                     put.sts.push_back(padStatement(*sts[i], p.bytes, p.fillFrom, p.loops));
                     break;
                 }
+                // (a budget's start padding, a label there that a jump from
+                // later on goes back to, a loop's header: before that label,
+                // so the padding is run once on the way in, not each time
+                // round; the labels before it, a callee's entry, stay before
+                // the padding, #1178)
+                if (own >= 0) {
+                    auto back = [&](const std::string& l) {
+                        if (l.empty()) return false;
+                        for (const auto& s : sts) {
+                            if (s->deleted || s->type != Statement::INSTRUCTION || !inSeg(*s, p) ||
+                                s->address < addrOf(p))
+                                continue;
+                            const std::string& o = s->instr.operand;
+                            if (!o.empty() && (o == l || s->scopePrefix + o == l)) return true;
+                        }
+                        return false;
+                    };
+                    long put_at = -1;
+                    for (long j = own + 1; j < i && put_at < 0; j++)
+                        if (!sts[j]->deleted && sts[j]->size == 0 && back(sts[j]->label)) put_at = j;
+                    if (put_at < 0 && back(sts[i]->label)) put_at = i;
+                    if (put_at >= 0) {
+                        put.index = put_at;
+                        put.sts.push_back(padStatement(*sts[i], p.bytes, p.fillFrom, p.loops));
+                        break;
+                    }
+                }
                 auto n = padStatement(*sts[i], p.bytes, p.fillFrom, p.loops);
                 n->label = sts[i]->label;   // (after the label: on every path to it)
                 sts[i]->label.clear();
