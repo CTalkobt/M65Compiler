@@ -6404,11 +6404,14 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     }
     emit(procLine);
     // __budget(...) (#773): ca45 follows every path from the entry to its
-    // returns (.budget 0: the function's; cycles, bytes, exact, line, column, "file")
-    if (fn.budgetCycles > 0 || fn.budgetBytes > 0)
+    // returns (.budget 0: the function's; cycles, bytes, exact, line, column,
+    // "file", then stack and zp when either is set)
+    if (fn.budgetCycles > 0 || fn.budgetBytes > 0 || fn.budgetStack > 0 || fn.budgetZp > 0)
         emit(".budget 0, " + std::to_string(fn.budgetCycles) + ", " + std::to_string(fn.budgetBytes) + ", " +
              (fn.budgetExact ? "1" : "0") + ", " + std::to_string(fn.budgetLine) + ", " + std::to_string(fn.budgetColumn) +
-             ", \"" + fn.budgetFile + "\"");
+             ", \"" + fn.budgetFile + "\"" +
+             (fn.budgetStack > 0 || fn.budgetZp > 0
+                  ? ", " + std::to_string(fn.budgetStack) + ", " + std::to_string(fn.budgetZp) : std::string()));
     // #pragma cc45 optimize(off): ca45 leaves the body as it is
     if (fn.noOptimize) emit(".noopt_start");
     if (zarSize_ > 0) emit(".zar $" + hex8((uint8_t)ZAR_START) + ", " + std::to_string(zarSize_));
@@ -6728,6 +6731,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 emit("phw #0");
                 emit("dez");
                 emit("bne " + lbl);
+                // (its times, for __budget's check: the frame's pushes, #773)
+                loopBounds_.push_back(".loopbound " + std::to_string(words) + ", \"" + lbl + "\", exact");
                 if (localFrameSize % 2 == 1) emit("pha");
                 emitLabel(done);
                 words = 0;
@@ -6740,6 +6745,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     emit("phw #0");
                     emit("dez");
                     emit("bne " + lbl);
+                    loopBounds_.push_back(".loopbound " + std::to_string(n) + ", \"" + lbl + "\", exact");
                     done += n;
                 }
             } else {

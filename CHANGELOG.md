@@ -4,6 +4,29 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45 / ln45: `__budget(stack = n, zp = n)` (#773)
+
+- `stack = n`: the most bytes a path puts below the stack pointer it starts with. Pushes count, as does
+  each call's return address with the most its callee uses (in any file or the library), and the frame
+  cc45 makes for a function with one. A loop that pushes more than it pulls each time round counts as
+  often as its bound; one that pushes as much as it pulls needs no bound. Errors: such a loop with no
+  bound, `txs` / `tys` other than cc45's frames (`alloca`, `longjmp`), a call through a pointer,
+  recursion.
+- `zp = n`: the base-page bytes the code and its callees read or write (a pointer's 2, a quad's or
+  `[zp],z`'s 4, the bytes a float copy's list names), listed by `-Rbudget`. A base-page access indexed by
+  X or Y is an error (which bytes it reaches is not known). Before the link, a base-page address ln45
+  places (a function's block, a `__zp` variable) leaves the budget to ln45.
+- Both are always maximums: `exact` needs `cycles` or `bytes` too, and its padding's pushes count. They
+  are checked where `cycles` is: by ca45, or by ln45 for code that calls into another object. In
+  assembly: `.budget N, cycles, bytes, exact, line, column, "file", stack, zp`; the object's
+  `OPT_BUDGET` carries them in a `Z` record. The LTO IR record format is now 6.
+- cc45's frame-push loops (a frame of 8 bytes or more) carry `.loopbound`, so budgets count them.
+- Every budget walk (cycles too) goes on after the list that follows a call of `__sac_args`, `__zp_args`,
+  `__f32cpy` or `__f32cpz`'s forms, instead of reading the list as instructions.
+- Test: `test_budget.sh` (hand-counted assembly for each limit and each error, ln45 through another
+  object and a helper's list, C functions and blocks with `cycles`, `exact` and an `__interrupt` handler,
+  both conventions).
+
 ### ca45: an `exact` budget that begins with a loop (#1178)
 
 - An `exact` budget's start padding went after the label at its first instruction. When that label was

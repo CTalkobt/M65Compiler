@@ -44,10 +44,12 @@ class Statement : public ASTNode {};
 struct BudgetSpec {
     long cycles = 0;
     long bytes = 0;
+    long stack = 0;     // the most stack bytes (#773): pushes, calls' return addresses, their callees'
+    long zp = 0;        // the most base-page bytes the code and its callees read or write
     bool exact = false;
     std::string file;   // where it is written
     int line = 0, column = 0;
-    bool set() const { return cycles > 0 || bytes > 0; }
+    bool set() const { return cycles > 0 || bytes > 0 || stack > 0 || zp > 0; }
 };
 
 class IntegerLiteral : public Expression {

@@ -68,7 +68,7 @@ bool crossInlinable(const Module& m, const Function& callee, int maxSize, std::s
     if (callee.noOptimize) return fail(why, "optimize(off)");
     if (callee.retAddrSlot >= 0 || !callee.addressTakenLabels.empty()) return fail(why, "return address or label addresses");
     if (!callee.asmRefs.empty()) return fail(why, "symbols referenced from assembly");
-    if (callee.budgetCycles > 0 || callee.budgetBytes > 0) return fail(why, "its __budget");   // (#773)
+    if (callee.budgetCycles > 0 || callee.budgetBytes > 0 || callee.budgetStack > 0 || callee.budgetZp > 0) return fail(why, "its __budget");   // (#773)
 
     // what only callee's own file can name
     std::set<std::string> local;

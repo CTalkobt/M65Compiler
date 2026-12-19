@@ -137,6 +137,8 @@ void put(Out& o, const ir::Function& f) {
     o.b(f.isRegparm);
     o.s(f.budgetCycles);
     o.s(f.budgetBytes);
+    o.s(f.budgetStack);
+    o.s(f.budgetZp);
     o.b(f.budgetExact);
     o.str(f.budgetFile);
     o.s(f.budgetLine);
@@ -359,6 +361,8 @@ void get(In& i, ir::Function& f) {
     f.isRegparm = i.b();
     f.budgetCycles = i.s();
     f.budgetBytes = i.s();
+    f.budgetStack = i.s();
+    f.budgetZp = i.s();
     f.budgetExact = i.b();
     f.budgetFile = i.str();
     f.budgetLine = (int)i.s();
