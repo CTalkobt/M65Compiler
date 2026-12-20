@@ -555,9 +555,97 @@ bool irser::read(const std::vector<uint8_t>& data, Record& record, std::string& 
         record.rotated.clear();
         for (uint64_t n = i.u(); n > 0; n--) record.rotated.insert(i.str());
         if (i.at != data.size()) throw std::runtime_error("bytes after the module");
+        validate(record.module);
         return true;
     } catch (const std::exception& e) {
         error = e.what();
         return false;
+    }
+}
+
+// --- validate (#1114) ------------------------------------------------------
+// The checks of a read module that the code generator assumes of cc45's IR
+namespace {
+
+[[noreturn]] void invalid(const ir::Function* f, const std::string& what) {
+    throw std::runtime_error((f ? "function '" + f->name + "': " : std::string()) + what);
+}
+
+void checkType(const ir::Function* f, ir::Type t) {
+    if ((unsigned)t > (unsigned)ir::Type::F32) invalid(f, "a type out of range");
+}
+
+void checkOperand(const ir::Function& f, const ir::Operand& o) {
+    if ((unsigned)o.kind > (unsigned)ir::OperandKind::FRAME_RELATIVE) invalid(&f, "an operand kind out of range");
+    checkType(&f, o.type);
+    if (o.kind == ir::OperandKind::VREG && o.vregId >= f.nextVreg)
+        invalid(&f, "virtual register %" + std::to_string(o.vregId) + " out of range");
+}
+
+}  // namespace
+
+void irser::validate(const ir::Module& m) {
+    for (const auto& g : m.globals) checkType(nullptr, g.type);
+    for (const auto& f : m.functions) {
+        checkType(&f, f.returnType);
+        if ((unsigned)f.conv > (unsigned)ir::CallConv::STATIC) invalid(&f, "a convention out of range");
+        for (auto t : f.paramTypes) checkType(&f, t);
+        if (f.paramNames.size() != f.paramTypes.size()) invalid(&f, "its parameters' names and types differ in number");
+        if (f.blocks.empty()) invalid(&f, "no blocks");
+        std::set<std::string> labels;
+        for (const auto& b : f.blocks)
+            if (!labels.insert(b.label).second) invalid(&f, "block '" + b.label + "' twice");
+        auto vreg = [&](uint32_t v, const char* what) {
+            if (v >= f.nextVreg) invalid(&f, std::string(what) + " %" + std::to_string(v) + " out of range");
+        };
+        for (const auto& [k, v] : f.vregTypes) { vreg(k, "a virtual register's type:"); checkType(&f, v); }
+        for (const auto& [k, v] : f.vregSizes) vreg(k, "a virtual register's size:");
+        for (const auto& [k, v] : f.vregOffsets) vreg(k, "a virtual register's offset:");
+        for (const auto& [k, v] : f.vregAlign) vreg(k, "a virtual register's alignment:");
+        for (const auto& [k, v] : f.assumedZero) vreg(k, "an assumption's virtual register");
+        for (const auto& [k, v] : f.localNames) vreg(v, "a local's virtual register");
+        for (const auto* s : {&f.localSlotVregs, &f.memoryVregs, &f.volatileVregs, &f.sretBufVregs, &f.plainPtrVregs,
+                              &f.restrictVregs, &f.registerVregs, &f.registerXVregs, &f.registerYVregs,
+                              &f.registerZVregs})
+            for (uint32_t v : *s) vreg(v, "a virtual register");
+        if (f.staticLinkVreg >= 0) vreg((uint32_t)f.staticLinkVreg, "the static link's virtual register");
+        auto label = [&](const ir::Operand& o, const char* what) {
+            if (o.kind != ir::OperandKind::LABEL) invalid(&f, std::string(what) + " not a label");
+            if (!labels.count(o.name)) invalid(&f, std::string(what) + " '" + o.name + "' not a block of it");
+        };
+        auto need = [&](const ir::Operand& o, const char* what) {
+            if (o.isNone()) invalid(&f, std::string("an instruction without its ") + what);
+        };
+        for (const auto& b : f.blocks)
+            for (const auto& in : b.insts) {
+                if ((unsigned)in.op > (unsigned)ir::Op::ASSUME) invalid(&f, "an instruction out of range");
+                checkType(&f, in.resultType);
+                if ((unsigned)in.callConv > (unsigned)ir::CallConv::STATIC) invalid(&f, "a convention out of range");
+                checkOperand(f, in.dest);
+                checkOperand(f, in.src1);
+                checkOperand(f, in.src2);
+                for (const auto& a : in.args) checkOperand(f, a);
+                for (const auto& [v, l] : in.phiIncoming) {
+                    checkOperand(f, v);
+                    if (!labels.count(l)) invalid(&f, "a phi's block '" + l + "' not a block of it");
+                }
+                for (const auto& [v, l] : in.switchCases)
+                    if (!labels.count(l)) invalid(&f, "a switch's case '" + l + "' not a block of it");
+                switch (in.op) {
+                    case ir::Op::BR: label(in.src1, "a branch's target"); break;
+                    case ir::Op::BR_COND:
+                        need(in.src1, "condition");
+                        label(in.dest, "a branch's target");
+                        label(in.src2, "a branch's target");
+                        break;
+                    case ir::Op::SWITCH: need(in.src1, "value"); label(in.src2, "a switch's default"); break;
+                    case ir::Op::ADDR_UPLEVEL: if (in.args.size() < 2) invalid(&f, "addr_uplevel without its operands"); break;
+                    case ir::Op::ADDR_ELEM: case ir::Op::TRAMPOLINE:
+                        if (in.args.empty()) invalid(&f, std::string(ir::opName(in.op)) + " without its operands");
+                        break;
+                    case ir::Op::ASSUME: if (in.args.size() < 3) invalid(&f, "assume without its range"); break;
+                    default: break;
+                }
+            }
     }
 }

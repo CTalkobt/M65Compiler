@@ -490,5 +490,27 @@ else
     bad "ln45: warnings of the code generated at link time: $(head -3 "$TMP/w.log")"
 fi
 
+# #1114: a damaged record that still reads (a block's label made another's:
+# two blocks of one name) is refused, not generated from: irser::validate
+cat > "$TMP/v.c" <<'CEOF'
+unsigned char t[4];
+int main(void) { for (unsigned char i = 0; i < 4; i++) if (t[i]) t[i]--; else t[i] = 9; return t[0]; }
+CEOF
+$BIN/cc45 -O2 -c "$TMP/v.c" -o "$TMP/v.o45"
+python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); assert d.count(b"if_else5") == 1
+open(sys.argv[2], "wb").write(d.replace(b"if_else5", b"if_then4"))' "$TMP/v.o45" "$TMP/vb.o45"
+if $BIN/ln45 -prg -o "$TMP/vb.prg" "$TMP/vb.o45" lib/build/c45.lib > "$TMP/vb.log" 2>&1; then
+    bad "ln45: a damaged IR record refused (linked)"
+elif grep -qF "ln45: $TMP/vb.o45: the IR record cannot be read: function '_main': block 'if_then4' twice" "$TMP/vb.log"; then
+    ok "ln45: a damaged IR record refused"
+else
+    bad "ln45: a damaged IR record refused: $(head -3 "$TMP/vb.log")"
+fi
+for t in objdump45 nm45; do
+    $BIN/$t --ir "$TMP/vb.o45" > "$TMP/vb.$t" 2>&1 && bad "$t --ir: a damaged IR record refused (printed)" ||
+    { grep -qF "block 'if_then4' twice" "$TMP/vb.$t" && ok "$t --ir: a damaged IR record refused" ||
+      bad "$t --ir: a damaged IR record refused: $(head -2 "$TMP/vb.$t")"; }
+done
+
 echo "LTO tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

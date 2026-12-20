@@ -1,7 +1,8 @@
 #!/bin/bash
 # Fuzzing the readers of untrusted files (#1099): the .o45 reader, the .lib
-# reader, the IR record (IRSerializer), pack45's decoder, the overlay
-# description, and objdump45 / nm45 as a whole (PRGs, binaries, --ir...).
+# reader, the IR record (IRSerializer), ln45's link-time code generation from
+# it, pack45's decoder, the overlay description, and objdump45 / nm45 as a
+# whole (PRGs, binaries, --ir...).
 # The targets are src/test/fuzz/targets/fuzz_*.cpp (libFuzzer's
 # LLVMFuzzerTestOneInput).
 #
@@ -18,14 +19,15 @@
 #                            src/test-resources/fuzz/<target>/, inputs that once
 #                            crashed it; fails on a crash
 #
-# Targets: o45 lib ir unpack overlay objdump45 nm45. A crash found becomes a
+# Targets: o45 lib ir lto unpack overlay objdump45 nm45. A crash found becomes a
 # regression file: copy it to src/test-resources/fuzz/<target>/ with a name
 # saying what it was (the fix's issue).
 set -u
 cd "$(dirname "$0")/../../.." || exit 1
 F=build/fuzz
-ALL_TARGETS="o45 lib ir unpack overlay objdump45 nm45"
-ARCHIVES="libcc45cg.a lib45-ir.a lib45-codegen.a lib45-basic.a lib45-common.a"
+ALL_TARGETS="o45 lib ir lto unpack overlay objdump45 nm45"
+ARCHIVES="libcc45cg.a lib45-opt.a lib45-ir.a lib45-codegen.a libca45-int.a lib45-basic.a lib45-common.a"
+LTO_OBJS="LtoRegen.o"
 OD_OBJS="objdump45_html.o objdump45_tree.o objdump45_analysis.o"
 CXX=${CXX:-g++}
 
@@ -47,12 +49,18 @@ compile_targets() {
             [ -f "$objdir/$a" ] || { echo "fuzz.sh: $objdir/$a missing (make all first)" >&2; return 1; }
             extra="$extra $objdir/$a"
         done
+        # (ln45's code generation: its archives again, as ln45 links them)
+        [ "$t" = lto ] && { for a in $LTO_OBJS; do
+            [ -f "$objdir/$a" ] || { echo "fuzz.sh: $objdir/$a missing (make all first)" >&2; return 1; }
+            extra="$extra $objdir/$a"
+        done; extra="$extra $libs"; }
         local src=src/test/fuzz/targets/fuzz_$t.cpp bin=$out/fuzz_$t
         if [ -f "$bin" ] && [ "$bin" -nt "$src" ] && [ "$bin" -nt src/test/fuzz/targets/fuzz_common.hpp ] &&
            [ "$bin" -nt "$libdir/lib45-common.a" ] && [ "$bin" -nt "$libdir/libcc45cg.a" ] &&
            { [ "$driver" = 0 ] || [ "$bin" -nt "$out/fuzz_main.o" ]; } &&
            { [ "$t" != objdump45 ] || [ "$bin" -nt src/main/objdump45_main.cpp ]; } &&
-           { [ "$t" != nm45 ] || [ "$bin" -nt src/main/nm45_main.cpp ]; }; then
+           { [ "$t" != nm45 ] || [ "$bin" -nt src/main/nm45_main.cpp ]; } &&
+           { [ "$t" != lto ] || [ "$bin" -nt "$objdir/LtoRegen.o" ]; }; then
             continue
         fi
         echo "fuzz.sh: building $bin"
@@ -78,7 +86,7 @@ build() {
     # the toolchain's archives compiled for it (the Makefile's rules, another
     # compiler and directories)
     make --no-print-directory CXX="$fcxx" EXTRA_CXXFLAGS="$aflags" OBJ_DIR="$o" LIB_DIR="$l" \
-        $(for a in $ARCHIVES; do echo "$l/$a"; done) $(for a in $OD_OBJS; do echo "$o/$a"; done) >/dev/null || return 1
+        $(for a in $ARCHIVES; do echo "$l/$a"; done) $(for a in $OD_OBJS $LTO_OBJS; do echo "$o/$a"; done) >/dev/null || return 1
     FBIN=$F/$FLAVOR
     if [ "$FLAVOR" = libfuzzer ]; then
         compile_targets "$fcxx" "$aflags" "-fsanitize=fuzzer" "$o" "$l" "$FBIN" 0
@@ -94,7 +102,7 @@ prefixed() {   # dir index file
 
 seeds() {
     local s=$F/seeds w=$F/seeds/work
-    [ -f "$s/.done" ] && return 0
+    [ -f "$s/.done" ] && [ -d "$s/lto" ] && return 0
     rm -rf "${s:?}"; mkdir -p "$w"
     for t in $ALL_TARGETS; do mkdir -p "$s/$t"; done
     local cc="bin/cc45 -O2" n=0 f
@@ -118,6 +126,7 @@ seeds() {
     cp "$w"/*.ovd "$s/overlay/" 2>/dev/null
     cp "$w"/packed.raw "$s/unpack/" 2>/dev/null; cp "$w"/ovlp.ov1 "$s/unpack/" 2>/dev/null
     $F/seed_ir "$s/ir" "$w"/*.o45 >/dev/null
+    cp "$s"/ir/* "$s/lto/"
     # objdump45: .o45 -a, --ir, --json; .lib -a; .prg -a, --source, -bas; .ovd -a; .bin -d; .o45 -d --cycles
     for f in "$w"/test_*_zp.o45 "$w"/test_*_stack.o45; do
         for i in 0 1 2 9; do prefixed "$s/objdump45" $i "$f"; done

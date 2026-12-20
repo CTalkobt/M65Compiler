@@ -39,6 +39,13 @@ std::vector<uint8_t> write(const ir::Module& module, const CodegenOptions& opts,
                            const std::string& assemblerArgs, const std::set<std::string>& rotated = {});
 
 // Read back. false (and why, in error): not a record of this format, or damaged
+// (validate's checks included)
 bool read(const std::vector<uint8_t>& data, Record& record, std::string& error);
+
+// What the code generator assumes of the IR cc45 builds, checked on a module
+// read (#1114): enums in range, virtual registers below nextVreg, branch,
+// switch and phi labels blocks of the function, the operands an instruction
+// needs, as many parameter names as types. Throws std::runtime_error (why)
+void validate(const ir::Module& module);
 
 }  // namespace irser
