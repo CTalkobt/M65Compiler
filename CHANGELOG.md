@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Docs: `__budget` leaves interrupts to the programmer (#773)
+
+- cc45.md's `__budget` section says so outright: `exact` does not turn interrupts off, and no budget counts
+  the time of an interrupt taken during its code. Mask them around the code (`sei` / `cli` outside the budget)
+  or budget the handler itself. In an `__interrupt` handler IRQs stay masked, so only an NMI can delay it.
+
 ### cc45: `__budget` counts loops whose step differs between passes (#773)
 
 - A loop whose variable changes by different amounts on different ways round, all up or all down
