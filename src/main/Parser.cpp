@@ -320,10 +320,34 @@ void Parser::nsDeclaration() {
     }
 }
 
+// __carry (#770): the function's bool result is the carry flag. Only a
+// function returning bool (a value, not a pointer to one); not an interrupt
+// handler (its rti restores the flags) nor main (crt0 reads A:X)
+void Parser::unusedCarry() {
+    if (!pendingCarry_) return;
+    pendingCarry_ = false;
+    throw std::runtime_error(formatDiagnostic(pendingCarryAt_.sourceFile, pendingCarryAt_.line, pendingCarryAt_.column,
+        Severity::Error, "__carry applies to a function returning bool (not to a pointer to one, nor a variable)"));
+}
+
+void Parser::applyCarry(FunctionDeclaration& f) {
+    if (!pendingCarry_) return;
+    pendingCarry_ = false;
+    auto err = [&](const std::string& m) {
+        throw std::runtime_error(formatDiagnostic(f.sourceFile, f.line, f.column, Severity::Error, m));
+    };
+    if (f.returnPointerLevel != 0 || (f.returnType != "_Bool" && f.returnType != "bool"))
+        err("__carry needs a function returning bool: '" + f.name + "' returns " +
+            (f.returnType.empty() ? std::string("int") : f.returnType) + std::string(f.returnPointerLevel, '*'));
+    if (f.name == "main") err("main cannot be __carry (crt0 reads its result from A and X)");
+    f.returnsCarry = true;
+}
+
 std::unique_ptr<TranslationUnit> Parser::parse() {
     auto unit = setPos(std::make_unique<TranslationUnit>(), tokens[0]);
     while (peek().type != TokenType::END_OF_FILE) {
         pendingAlwaysInline_ = pendingNoInline_ = false;
+        unusedCarry();
         if (pendingBudget_.set())   // (#773: not taken by a function)
             throw std::runtime_error(formatDiagnostic(pendingBudget_.file, pendingBudget_.line, pendingBudget_.column,
                 Severity::Error, "__budget(...) applies to a function or to a block in one"));
@@ -1088,6 +1112,7 @@ std::unique_ptr<TranslationUnit> Parser::parse() {
     if (pendingBudget_.set())   // (#773: on the file's last declaration, not a function)
         throw std::runtime_error(formatDiagnostic(pendingBudget_.file, pendingBudget_.line, pendingBudget_.column,
             Severity::Error, "__budget(...) applies to a function or to a block in one"));
+    unusedCarry();
     return unit;
 }
 
@@ -2093,6 +2118,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         applyAlias(func->name);
         func->isNoInline = pendingNoInline_ || !func->section.empty();
         pendingAlwaysInline_ = pendingNoInline_ = false;
+        applyCarry(*func);
         if (pendingBudget_.set()) {   // (#773: the definition's, if it has none of its own)
             protoBudgets_[protoName] = pendingBudget_;
             pendingBudget_ = BudgetSpec();
@@ -2139,6 +2165,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     applyAlias(func->name);
     func->isNoInline = pendingNoInline_ || !func->section.empty();
     pendingAlwaysInline_ = pendingNoInline_ = false;
+    applyCarry(*func);
     // __budget(...) (#773): its own, else its prototype's
     if (pendingBudget_.set()) func->budget = pendingBudget_;
     else if (auto pb = protoBudgets_.find(fullName); pb != protoBudgets_.end()) func->budget = pb->second;
@@ -2256,6 +2283,7 @@ std::unique_ptr<CompoundStatement> Parser::parseCompoundStatement() {
         declareLocals(stmt.get());
         compound->statements.push_back(std::move(stmt));
     }
+    unusedCarry();   // (#770: a local declaration's)
     expect(TokenType::CLOSE_BRACE, "Expected '}'");
     return compound;
 }
@@ -2527,6 +2555,7 @@ std::unique_ptr<Statement> Parser::tryCtorDeclaration(bool fileScope) {
 }
 
 std::unique_ptr<Statement> Parser::parseStatement() {
+    unusedCarry();
     // Skip __attribute__ at statement level (e.g., before nested functions)
     while (tryParseAttribute()) {}
 
@@ -3603,6 +3632,11 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
     decl->section = takePendingSection(true);
     decl->bank = takePendingBank();
     pendingPurity_ = 0;   // (on a variable: no effect)
+    if (pendingCarry_) {   // (#770: a function's; not a pointer's, whose calls could not know it)
+        pendingCarry_ = false;
+        throw std::runtime_error(formatDiagnostic(decl->sourceFile, decl->line, decl->column, Severity::Error,
+            "__carry applies to a function returning bool, not to '" + decl->name + "'"));
+    }
     if (takeDeclAttrs(decl->name, false)) decl->isMaybeUnused = true;   // (#803)
     applyAlias(decl->name);
     applyVectorMode(decl->type, decl->pointerLevel, decl->isSigned);
@@ -5990,6 +6024,7 @@ bool Parser::tryParseAttribute() {
             }
             if (canonical == "always_inline") pendingAlwaysInline_ = true;
             if (canonical == "noinline") pendingNoInline_ = true;
+            if (canonical == "carry") { pendingCarry_ = true; pendingCarryAt_ = tokens[pos - 1]; }   // (#770)
             // noescape on an object: keep it with its code (Issue #301); on
             // a parameter (Clang's meaning) it has no effect
             if (canonical == "noescape") pendingNoescape_ = true;
@@ -6072,7 +6107,7 @@ bool Parser::tryParseAttribute() {
 
             // Recognized — silently accept
             if (canonical == "noinline" || canonical == "noclone" || canonical == "packed" || canonical == "noescape" ||
-                canonical == "always_inline" || canonical == "gnu_inline" ||
+                canonical == "always_inline" || canonical == "gnu_inline" || canonical == "carry" ||
                 canonical == "unused" || canonical == "used" || canonical == "weak" ||
                 canonical == "const" || canonical == "pure" || canonical == "flatten" ||
                 canonical == "cold" || canonical == "hot" || canonical == "nothrow" ||

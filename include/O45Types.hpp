@@ -321,6 +321,7 @@ constexpr uint8_t FUNC_FLAG_ZP_CONV      = 0x04;  // ZP calling convention (0 = 
 constexpr uint8_t FUNC_FLAG_STATIC_ALLOC = 0x08;  // uses SAC (static activation record)
 constexpr uint8_t FUNC_FLAG_ISR          = 0x10;  // interrupt handler
 constexpr uint8_t FUNC_FLAG_ZERO_ALLOC   = 0x20;  // SAC leaf with no locals and all constant params
+constexpr uint8_t FUNC_FLAG_RET_CARRY    = 0x40;  // __carry: its bool result is the carry flag, not A (#770)
 
 // --- Patch sizes per relocation type ---
 constexpr int o45RelocPatchSize(uint8_t rtype) {

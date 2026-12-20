@@ -540,6 +540,7 @@ private:
     std::map<std::string, FunctionDeclaration*> inlineCandidates_;
     std::set<std::string> alwaysInlineNames_;   // always_inline: bypass size limits
     std::set<std::string> noInlineNames_;       // noinline: never expand
+    std::map<std::string, bool> carryDecl_;     // __carry or not, as first declared (#770)
     int budgetBlocks_ = 0;                      // __budget blocks so far: their numbers (#773)
     std::set<std::string> noOptimizeNames_;     // #pragma cc45 optimize(off): as written
     std::set<std::string> warnedRecursiveInline_;

@@ -2486,6 +2486,7 @@ void O45Linker::buildFuncAttrs() {
     funcObjMode_.clear();
     funcZpCalls_.clear();
     funcStackCalls_.clear();
+    funcCarryCalls_.clear();
     for (const auto& input : objects_) {
         int mode = -1;
         for (const auto& exp : input.obj.exports) {
@@ -2495,9 +2496,11 @@ void O45Linker::buildFuncAttrs() {
         if (mode < 0) continue;
         std::set<std::string> zpCalls;   // cc45.zpcall.<callee>: __fastcall__ calls of a stack-mode object
         std::set<std::string> stackCalls;   // cc45.stackcall.<callee>: stack-convention calls of a ZP-mode object (#1060)
+        std::set<std::string> carryCalls;   // cc45.carrycall.<callee>: calls that read a __carry result (#770)
         for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.zpcall.", 0) == 0) zpCalls.insert(exp.name.substr(12));
             if (exp.name.rfind("cc45.stackcall.", 0) == 0) stackCalls.insert(exp.name.substr(15));
+            if (exp.name.rfind("cc45.carrycall.", 0) == 0) carryCalls.insert(exp.name.substr(15));
         }
         for (const auto& exp : input.obj.exports) {
             if (exp.segmentId() != SEG_TEXT) continue;
@@ -2507,6 +2510,7 @@ void O45Linker::buildFuncAttrs() {
             funcObjMode_[exp.name] = mode;
             if (!zpCalls.empty()) funcZpCalls_[exp.name] = zpCalls;
             if (!stackCalls.empty()) funcStackCalls_[exp.name] = stackCalls;
+            funcCarryCalls_[exp.name] = carryCalls;
         }
     }
 
@@ -2781,6 +2785,34 @@ void O45Linker::emitDiagnostics() {
             } else if (warnStream_) {
                 *warnStream_ << "ln45: warning: " << msg << " (generating thunk)" << std::endl;
             }
+        }
+    }
+
+    // __carry (#770): a call reads the result from the carry when its file's
+    // declaration says __carry, from A when it does not; the definition must
+    // say the same (.func_flags ret_carry). A cc45 caller (its object has a
+    // mode marker) against a callee with attributes; a hand-written routine
+    // with no attributes is taken as its C declaration says
+    std::set<std::pair<std::string, std::string>> carryReported;
+    for (const auto& [callerName, callees] : callGraph_) {
+        std::string caller = callerName;
+        if (!funcCarryCalls_.count(caller) && caller.size() > 5 && caller.compare(caller.size() - 5, 5, "__sac") == 0)
+            caller = caller.substr(0, caller.size() - 5);
+        auto cc = funcCarryCalls_.find(caller);
+        if (cc == funcCarryCalls_.end()) continue;   // (not a cc45 object's function)
+        for (const auto& callee : callees) {
+            auto ca = funcAttrs_.find(callee);
+            if (ca == funcAttrs_.end()) continue;
+            bool defCarry = (ca->second.flags & FUNC_FLAG_RET_CARRY) != 0;
+            bool callCarry = cc->second.count(callee) > 0;
+            if (defCarry == callCarry || !carryReported.insert({caller, callee}).second) continue;
+            std::string c = callee.size() > 1 && callee[0] == '_' ? callee.substr(1) : callee;
+            std::string r = caller.size() > 1 && caller[0] == '_' ? caller.substr(1) : caller;
+            convErrors_.push_back(defCarry
+                ? "error: '" + r + "' calls '" + c + "', which is defined __carry (its result is the carry), but '" + r +
+                      "''s file declares it without __carry and reads its result from A"
+                : "error: '" + r + "' calls '" + c + "' as __carry (its file's declaration), but '" + c +
+                      "' is not defined __carry: its result is in A, not the carry");
         }
     }
 }

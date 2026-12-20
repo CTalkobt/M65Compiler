@@ -4,6 +4,28 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `__carry`, a bool result in the carry flag (#770)
+
+- `__carry bool f(...)` (`__attribute__((carry))`) returns its result in the carry flag, not A, as ROM
+  routines and hand-written assembly report a status. Its returns are `sec` / `clc`, the carry a `>=`
+  compare leaves (`return a >= 5;` is `lda $10` / `cmp #5` / `rts`), a `clc`, a branch and a `sec` for
+  `==` / `!=`, else `cmp #1`. With a stack frame, the result stays in A through the epilogue and `cmp #1` comes
+  just before the `rts`. Callers branch on the carry (`if (f())`, `!f()`, `&&`, `while`, `do … while (!f())`:
+  `jsr _f` / `bcs`); a stored value is `lda #0` / `rol`; `return g(x);` of another `__carry` function
+  passes the carry on.
+- `__naked __carry` functions and hand-written routines (`.func_flags ret_carry`, or no attributes) work as
+  the C declaration says.
+- Every declaration agrees, or it is an error. Across files the definition's attributes carry
+  `FUNC_FLAG_RET_CARRY` (`ret_carry` in `nm45 -f`, objdump45), calls that read the carry are marked
+  `cc45.carrycall.<f>`, and ln45 fails the link when a call and the definition disagree, each way.
+- Errors: not a `bool` function, a pointer to a function or a variable, `__interrupt`, `main`, a struct
+  method or nested function, and taking the function's address.
+- IR format 8 (the function's flag and the module's `__carry` functions): objects compiled before link
+  without link-time code generation until they are compiled again.
+- Docs: cc45.md (Results in the carry), calling-conventions.md, ca45.md, ln45.md, nm45.md, cp45.md,
+  lib45.md. Tests: `test_carry_xemu.c` (both conventions, -O0, -Os, stack frames; with and without
+  link-time code generation), `src/test/test_carry.sh`.
+
 ### Docs: `__budget` leaves interrupts to the programmer (#773)
 
 - cc45.md's `__budget` section says so outright: `exact` does not turn interrupts off, and no budget counts

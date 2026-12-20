@@ -39,6 +39,7 @@ Return values work the same way in every mode (§2).
 | `char`, `_Bool` (8-bit) | A |
 | `short`, `int`, pointers (16-bit) | A = low byte, X = high byte |
 | `long` (32-bit) | Q register: A = byte 0, X = byte 1, Y = byte 2, Z = byte 3 |
+| `bool` of a `__carry` function (#770) | the carry flag; A is not part of the result |
 | `float` / `double` / `long double` (5-byte CBM float), `struct`, `union`, `long long` (which is `struct __int64`) | memory, through a hidden result pointer (sret) |
 
 **Hidden result pointer (sret).** For a float or aggregate return, the caller
@@ -49,6 +50,18 @@ callee writes the value through that pointer and returns the pointer in A:X.
 
 No struct is returned in registers, whatever its size. There is no shared
 static return temporary.
+
+**`__carry` (#770).** A function declared `__carry` returns its `bool` in the
+carry flag, as ROM routines do: its returns end in `sec` / `clc`, a compare's
+carry or `cmp #1` (with a stack frame: after the epilogue, the value carried
+through it in A), and its callers branch with `bcs` / `bcc`. Both conventions
+are the same here, and what ln45 puts between a call and its callee keeps the
+carry: the thunks (their `pla` / `lda` touch only N and Z), the base-page
+wrappers (loads and stores) and the overlays' return (`__ovl_ret` restores the
+flags). The definition's attribute record has `FUNC_FLAG_RET_CARRY`
+(`.func_flags ret_carry`); an object whose calls read the carry exports
+`cc45.carrycall.<callee>`, and ln45 checks each call from a cc45 object
+against a callee with attributes, both ways ([cc45](../bin/cc45.md#results-in-the-carry-__carry)).
 
 ## 3. Parameters
 
