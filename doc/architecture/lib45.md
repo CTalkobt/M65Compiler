@@ -442,6 +442,7 @@ The masks are the base-page addresses themselves (`$00`–`$FF`, #360), as range
 | 3 | `FUNC_FLAG_STATIC_ALLOC` (`$08`) | Uses a static activation record (SAC) |
 | 4 | `FUNC_FLAG_ISR` (`$10`) | `__interrupt` handler |
 | 5 | `FUNC_FLAG_ZERO_ALLOC` (`$20`) | SAC leaf with no locals and all-constant parameters |
+| 6 | `FUNC_FLAG_RET_CARRY` (`$40`) | `__carry`: its `bool` result is the carry flag, not A (#770; `.func_flags ret_carry`) |
 
 A record means the convention is known; exports without one are never convention-checked by the linker. The linker bridges ZP/stack mismatches in **both** directions with thunks (an error with `ln45 --no-thunks`), and rejects SAC functions that are recursive or reachable from an ISR — see [ln45](../bin/ln45.md#calling-convention-thunks).
 
@@ -513,6 +514,7 @@ cc45 objects also contain:
 | `cc45.unpackfmt.<N>.<line>.<file in hex>` | weak absolute (1) | A pack45 stream of format N that the file unpacks at that line (`<unpack.h>`); ln45 warns when no linked object defines `___unpack_formatN` (#666, [ln45 Diagnostics](../bin/ln45.md#diagnostics)) |
 | `cc45.zpcall.<callee>` | weak absolute | A stack-mode object calls `<callee>` with the ZP convention (`__fastcall__`) |
 | `cc45.stackcall.<callee>` | weak absolute | A ZP-mode object calls `<callee>` with the stack convention (a variadic function, or over 32 bytes of parameters; #1060) |
+| `cc45.carrycall.<callee>` | weak absolute | The object's calls of `<callee>` read its result from the carry (its declaration is `__carry`, #770); ln45 checks them against the callee's `FUNC_FLAG_RET_CARRY` |
 | `cc45.noescape.<sym>`, `cc45.nesc.<caller>.<callee>` | — | `__noescape` data kept with an overlay's code, and where its address is passed to a function (ln45's checks) |
 | `cc45.mode_zp` / `cc45.mode_stack` | weak absolute (1) | Calling convention of the object (used by ln45) |
 | `cc45.zeroPageStart` | weak absolute | First ZP address of the code generator (`$08`). It was the base of the older `$FA` record's masks; the `$F9` record holds addresses (4.3) |

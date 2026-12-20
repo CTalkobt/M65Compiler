@@ -3463,6 +3463,22 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
                 emit("cc45.zpcall." + c + " = 1");
             }
         }
+        // its calls that read a __carry function's result from the carry
+        // (#770): cc45.carrycall.<callee>; ln45 checks each against the
+        // callee's definition (.func_flags ret_carry)
+        {
+            std::set<std::string> carryCallees;
+            for (const auto& fn : mod.functions)
+                for (const auto& blk : fn.blocks)
+                    for (const auto& inst : blk.insts)
+                        if ((inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) &&
+                            inst.src1.kind == ir::OperandKind::GLOBAL && mod.carryFunctions.count(inst.src1.name))
+                            carryCallees.insert(inst.src1.name);
+            for (const auto& c : carryCallees) {
+                emit(".weak cc45.carrycall." + c);
+                emit("cc45.carrycall." + c + " = 1");
+            }
+        }
         // A ZP-mode module's stack-convention calls (to a variadic function,
         // or one with more than 32 bytes of parameters): cc45.stackcall.<callee>
         // tells the linker those calls already push their arguments, whatever
@@ -6637,10 +6653,13 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 if (in.op == ir::Op::ASM_INLINE || in.op == ir::Op::CPU_REG_WRITE || in.op == ir::Op::CPU_FLAG_WRITE)
                     asmBody = true;
         if (fn.returnType == ir::Type::I8 || asmBody || fn.isInterrupt) emit(".var cc45.retnz = 1");
+        // (a __carry function's result is C: its caller reads the flags, and
+        // not X, #770)
+        if (fn.retCarry) emit(".var cc45.retc = 1");
         // (and X: any result, a char's too: a caller without its prototype,
         // -fimplicit-function-declaration, takes it for an int; inline asm,
         // an interrupt's)
-        if (fn.returnType != ir::Type::VOID || asmBody || fn.isInterrupt)
+        if ((fn.returnType != ir::Type::VOID && !fn.retCarry) || asmBody || fn.isInterrupt)
             emit(".var cc45.retx = 1");
         // (and Y / Z: a long's, #586)
         if ((fn.returnType != ir::Type::VOID && fn.returnType != ir::Type::I8 && fn.returnType != ir::Type::I16 &&
@@ -7012,6 +7031,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     plainReturn_ = !opts_.isOff(CodegenOptions::TAIL_CALL) && !fn.isInterrupt && !fn.noOptimize &&
                    !(currentFunctionUseSAC_ && sacDebugMode_) && (useSAC || localFrameSize <= 0);
     jsrSeq_ = ~0ull;
+    carryInRet_ = fn.retCarry && !(currentFunctionUseSAC_ && sacDebugMode_) && (useSAC || localFrameSize <= 0);
+    carryPending_ = 0;
     auto emitEpilogue = [&]() {
         emitLabel("@__return");
 
@@ -7081,6 +7102,9 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             // (Plain rts without plz for SAC; with plz cleanup for stack-based
             // functions above; none after an interrupt's rti: al45 found it
             // unreachable)
+            // (__carry with epilogue code: A, the result 0 or 1, to the carry
+            // after it, #770)
+            if (fn.retCarry && !carryInRet_) emit("cmp #1", "__carry: the result to C");
             emit("rts");
         }
     };
@@ -7214,6 +7238,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         if (useSAC) funcFlags += ", static_alloc";
         if (zeroAllocLeaves_.count(fn.name)) funcFlags += ", zeroalloc";
         if (fn.isInterrupt) funcFlags += ", isr";
+        if (fn.retCarry) funcFlags += ", ret_carry";
         if (fn.originalIsLeaf && !irCallers_.count(fn.name)) funcFlags += ", leaf";
         emit(".func_flags " + funcFlags);
     }
@@ -7404,6 +7429,45 @@ bool IRCodeGen::nextBranchesOn(const ir::Inst& inst) const {
         return false;
     // the branch is the result's only reader: a fused result is not stored
     // (a switch's and is compared again by the next case)
+    uint32_t v = inst.dest.vregId;
+    int uses = 0;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts) {
+            for (const ir::Operand* o : {&u.src1, &u.src2})
+                if (o->isVreg() && o->vregId == v) uses++;
+            for (const auto& a : u.args) if (a.isVreg() && a.vregId == v) uses++;
+            if (u.op == ir::Op::STORE && u.dest.isVreg() && u.dest.vregId == v) uses++;
+        }
+    return uses == 1;
+}
+
+int IRCodeGen::vregUseCount(uint32_t v) const {
+    int uses = 0;
+    if (!currentFn_) return 0;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts) {
+            for (const ir::Operand* o : {&u.src1, &u.src2})
+                if (o->isVreg() && o->vregId == v) uses++;
+            for (const auto& a : u.args) if (a.isVreg() && a.vregId == v) uses++;
+            if (u.op == ir::Op::STORE && u.dest.isVreg() && u.dest.vregId == v) uses++;
+        }
+    return uses;
+}
+
+bool IRCodeGen::callsCarry(const ir::Inst& inst) const {
+    return currentModule_ && (inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) &&
+           inst.src1.kind == ir::OperandKind::GLOBAL && currentModule_->carryFunctions.count(inst.src1.name);
+}
+
+bool IRCodeGen::nextReturnsCarry(const ir::Inst& inst) const {
+    if (!inst.dest.isVreg() || !currentFn_ || !currentFn_->retCarry || !carryInRet_) return false;
+    const auto& blk = currentFn_->blocks[currentBlockIdx_];
+    if (blk.insts.empty() || &inst < &blk.insts.front() || &inst > &blk.insts.back()) return false;
+    size_t j = (size_t)(&inst - &blk.insts[0]) + 1;
+    while (j < blk.insts.size() && blk.insts[j].op == ir::Op::NOP) j++;
+    if (!(j < blk.insts.size() && blk.insts[j].op == ir::Op::RET && blk.insts[j].src1.isVreg() &&
+          blk.insts[j].src1.vregId == inst.dest.vregId))
+        return false;
     uint32_t v = inst.dest.vregId;
     int uses = 0;
     for (const auto& b : currentFn_->blocks)
@@ -9275,6 +9339,14 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::CMP_LEU:
         case ir::Op::CMP_GTU:
         case ir::Op::CMP_GEU: {
+            // a __carry call's result compared with 0 (#770): C, set when
+            // it is true; = 0 branches on C clear
+            if (carryCmp_ && inst.src1.isVreg() && carryCmp_ == inst.src1.vregId + 1) {
+                carryCmp_ = 0;
+                if (nextBranchesOn(inst)) lastCmp_ = {inst.op == ir::Op::CMP_EQ ? ir::Op::CMP_LTU : ir::Op::CMP_GEU, inst.dest.vregId, true};
+                else carryPending_ = inst.dest.vregId + 1;
+                break;
+            }
             // Load src1, compare with src2, set result to 0 or 1
             // (cmpOp: the comparison the flags answer; <= / > against a
             // constant may become < / >= with the next constant)
@@ -9594,7 +9666,23 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                          (da.loc == VRegAllocator::IN_ZP || da.loc == VRegAllocator::IN_FRAME));
             };
 
-            if (canFuse) {
+            bool toCarry = !canFuse && nextReturnsCarry(inst) &&
+                           (cmpOp == ir::Op::CMP_GE || cmpOp == ir::Op::CMP_GEU ||
+                            cmpOp == ir::Op::CMP_EQ || cmpOp == ir::Op::CMP_NE);
+            if (toCarry) {
+                // a __carry function's result (#770): C is not less already;
+                // Z to C for = and <>
+                lastCmp_.valid = false;
+                if (cmpOp == ir::Op::CMP_EQ || cmpOp == ir::Op::CMP_NE) {
+                    std::string l = "@__cmp_c_" + std::to_string(stringCount_++);
+                    emit("clc");
+                    emit(std::string(cmpOp == ir::Op::CMP_EQ ? "bne " : "beq ") + l);
+                    emit("sec");
+                    emitLabel(l);
+                    ms_.invalidateAll();
+                }
+                carryPending_ = inst.dest.vregId + 1;
+            } else if (canFuse) {
                 // Record for the following BR_COND to use
                 lastCmp_ = {cmpOp, inst.dest.vregId, true};
                 lastCmp_.flagBranch = signFlag;
@@ -11507,6 +11595,21 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::RET: {
+            // __carry (#770): the result in C. A constant: sec / clc; a
+            // compare or a __carry call just before: C already; else A (0 or
+            // 1) to C (with epilogue code: A through it, its cmp #1 after)
+            if (currentFn_ && currentFn_->retCarry && carryInRet_) {
+                if (inst.src1.kind == ir::OperandKind::IMM) emit(inst.src1.immVal ? "sec" : "clc", "__carry result");
+                else if (!(inst.src1.isVreg() && carryPending_ == inst.src1.vregId + 1)) {
+                    if (inst.src1.type == ir::Type::I8) loadOperandA(inst.src1);
+                    else loadOperand(inst.src1);
+                    emit("cmp #1", "__carry: the result to C");
+                }
+                carryPending_ = 0;
+                if (tailJump()) break;
+                if (nextBlockLabel_ != "__return" || peekNextInst()) emit("bra @__return");
+                break;
+            }
             // (a char / _Bool result is A alone: calling-conventions.md §2, #342)
             if (currentFn_ && currentFn_->returnType == ir::Type::I8 && inst.src1.type == ir::Type::I8) loadOperandA(inst.src1);
             else loadOperand(inst.src1);
@@ -12026,6 +12129,29 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 ms_.invalidateSelectiveWithFlags(regClobberMask, flagClobberMask);
             }
 
+            // a __carry function's result is C (#770): a branch on it or the
+            // caller's own __carry return takes it there; else A = C
+            if (inst.op == ir::Op::CALL && inst.dest.isVreg() && callsCarry(inst)) {
+                if (nextBranchesOn(inst)) {
+                    lastCmp_ = {ir::Op::CMP_GEU, inst.dest.vregId, true};
+                } else if (nextReturnsCarry(inst)) {
+                    carryPending_ = inst.dest.vregId + 1;
+                } else if (const ir::Inst* nx = peekNextInst();
+                           nx && (nx->op == ir::Op::CMP_EQ || nx->op == ir::Op::CMP_NE) && nx->src1.isVreg() &&
+                           nx->src1.vregId == inst.dest.vregId && nx->src2.kind == ir::OperandKind::IMM &&
+                           nx->src2.immVal == 0 && vregUseCount(inst.dest.vregId) == 1 &&
+                           (nextBranchesOn(*nx) || (nx->op == ir::Op::CMP_NE && nextReturnsCarry(*nx)))) {
+                    // (!f(), f() != 0: the compare takes C, below)
+                    carryCmp_ = inst.dest.vregId + 1;
+                } else {
+                    emit("lda #0");
+                    emit("rol", "__carry result: C");
+                    ms_.invalidateAll();
+                    if (ir::typeSize(alloc_.getAlloc(inst.dest.vregId).type) >= 2) emit("ldx #0");
+                    storeVreg(inst.dest.vregId);
+                }
+                break;
+            }
             // Return value is in A,X,Y,Z (for 32-bit) or A:X (for 16-bit)
             // Skip storeVreg if the return value is never used (dead vreg).
             if (inst.op != ir::Op::CALL_VOID && inst.dest.isVreg()) {

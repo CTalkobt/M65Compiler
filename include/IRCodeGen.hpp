@@ -562,6 +562,21 @@ private:
     std::streampos jsrPos_ = -1;
     uint64_t jsrSeq_ = ~0ull;
     bool plainReturn_ = false;
+    // __carry (#770): the function's returns set the carry themselves (no
+    // epilogue code after them: carryInRet_), else A holds the result through
+    // the epilogue and a cmp #1 before its rts sets it. carryPending_: the
+    // vreg (+1) whose value the carry already is, for the return that follows
+    bool carryInRet_ = false;
+    uint32_t carryPending_ = 0;
+    // a __carry call's result (vreg + 1) only compared with 0 by the next
+    // instruction, itself branched on or returned: the compare reads C (#770)
+    uint32_t carryCmp_ = 0;
+    int vregUseCount(uint32_t v) const;
+    // a direct call of a __carry function (#770)
+    bool callsCarry(const ir::Inst& inst) const;
+    // the instruction after inst (NOPs skipped) is a return of inst's result,
+    // its only use, in a function whose returns set the carry (#770)
+    bool nextReturnsCarry(const ir::Inst& inst) const;
     bool tailJump();
     // the operand of the last "sta" and emitSeq_ after it: an "lda" of it
     // right after is not emitted, A holds it (#1121)

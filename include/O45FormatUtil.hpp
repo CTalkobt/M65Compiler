@@ -15,6 +15,7 @@ inline std::string formatFuncAttr(const O45FuncAttr& fa) {
     if (fa.flags & FUNC_FLAG_STATIC_ALLOC) result += "static_alloc ";
     if (fa.flags & FUNC_FLAG_ZERO_ALLOC) result += "zeroalloc ";
     if (fa.flags & FUNC_FLAG_ISR)      result += "isr ";
+    if (fa.flags & FUNC_FLAG_RET_CARRY) result += "ret_carry ";
 
     // the base-page addresses (#360)
     result += "uses:" + fa.zpUses.str();

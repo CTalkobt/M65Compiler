@@ -265,6 +265,7 @@ struct Function {
     bool isInterrupt = false;
     bool isNaked = false;
     bool isRegparm = false;
+    bool retCarry = false;   // __carry (#770): its bool result is the carry flag, not A
     // __budget(...) (#773): its limits (0: none), ca45 checks them on its code
     long budgetCycles = 0, budgetBytes = 0;
     long budgetStack = 0, budgetZp = 0;   // (#773: stack = n, zp = n)
@@ -397,6 +398,9 @@ struct Module {
     // __pure / __attribute__((pure)) functions: 1; __attribute__((const)):
     // 2 (calls with the same arguments give the same result; Issue #76)
     std::map<std::string, int> pureFunctions;
+    // __carry functions declared or defined here ("_name", #770): a call's
+    // result is the carry flag
+    std::set<std::string> carryFunctions;
     // globals declared volatile ("_name"): CSE never reuses a load of one (#320)
     std::set<std::string> volatileGlobals;
 

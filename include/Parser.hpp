@@ -210,6 +210,12 @@ private:
         pendingAlias_.clear();
     }
     bool pendingNoInline_ = false;
+    // __carry / __attribute__((carry)) (#770), taken by the function
+    bool pendingCarry_ = false;
+    Token pendingCarryAt_;
+    void applyCarry(FunctionDeclaration& f);
+    // a __carry no function took (a pointer's, a variable's): an error
+    void unusedCarry();
     // __budget(...) (#773): read by tryParseAttribute, taken by the function
     // or the block it is in front of; a prototype's is kept for the definition
     BudgetSpec pendingBudget_;

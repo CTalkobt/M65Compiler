@@ -48,6 +48,8 @@ Preprocessor::Preprocessor(bool isCompiler) : isCompiler(isCompiler) {
     macros["__bank"] = Macro{true, false, {"n"}, "__attribute__((cc45_bank(n)))"};
     // __pure: a function without side effects (Issue #76)
     macros["__pure"] = Macro{false, false, {}, "__attribute__((pure))"};
+    // __carry: a bool function whose result is the carry flag (#770)
+    macros["__carry"] = Macro{false, false, {}, "__attribute__((carry))"};
     macros["__45GS02__"] = Macro{false, false, {}, "1"};
     macros["__6502__"] = Macro{false, false, {}, "1"};
 

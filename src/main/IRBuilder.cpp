@@ -1919,6 +1919,31 @@ void IRBuilder::visit(TranslationUnit& node) {
         fl.splice(fl.end(), head);
         for (auto& pr : parts) fl.splice(fl.end(), pr.second);
     }
+    // a __carry function is only called by name (#770): through a pointer
+    // the call could not know its result is the carry
+    if (!module_.carryFunctions.empty()) {
+        auto addrErr = [&](const std::string& name, const ir::SourceLoc& at) {
+            errors_.push_back(formatDiagnostic(at.file, at.line, at.column, Severity::Error,
+                "the address of the __carry function '" + name.substr(1) +
+                "' cannot be taken (a call through a pointer reads its result from A)"));
+        };
+        for (const auto& fn : module_.functions)
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts) {
+                    if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) continue;
+                    for (const ir::Operand* o : {&in.src1, &in.src2})
+                        if (o->kind == ir::OperandKind::GLOBAL && module_.carryFunctions.count(o->name)) addrErr(o->name, in.loc);
+                }
+        for (const auto& g : module_.globals) {
+            std::set<std::string> ls(g.initLabels.begin(), g.initLabels.end());
+            for (const auto& [off, l] : g.initWords) ls.insert(l);
+            for (const auto& l : ls)
+                if (module_.carryFunctions.count(l))
+                    errors_.push_back("error: the address of the __carry function '" + l.substr(1) + "' cannot be taken (in the initializer of '" +
+                                      (g.name.size() > 1 && g.name[0] == '_' ? g.name.substr(1) : g.name) +
+                                      "'; a call through a pointer reads its result from A)");
+        }
+    }
 }
 
 // ============================================================================
@@ -2083,6 +2108,22 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     // (a budgeted function, #773: its limits are its own code's, checked where it is)
     if (node.isNoInline || node.isFar || noOptimizeNames_.count(node.name) || node.budget.set())
         noInlineNames_.insert(node.name);
+    // __carry (#770): every declaration of the function says it, or none
+    // does (a caller reads the carry or A as its prototype says)
+    {
+        auto [cd, fresh] = carryDecl_.emplace(node.name, node.returnsCarry);
+        if (!fresh && cd->second != node.returnsCarry)
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                "'" + node.name + "' is declared " + (node.returnsCarry ? "__carry here but not before" : "without __carry here but __carry before") +
+                " (its callers read its result from the carry or from A as their declaration says)"));
+        if (node.returnsCarry && node.isInterrupt)
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                "an __interrupt function cannot be __carry (its rti restores the flags)"));
+        if (node.returnsCarry && (node.isMethod || node.isNested))
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                std::string("a ") + (node.isMethod ? "struct method" : "nested function") + " cannot be __carry"));
+        if (node.returnsCarry) module_.carryFunctions.insert("_" + node.name);
+    }
     if (alwaysInlineNames_.count(node.name) && noInlineNames_.count(node.name) && node.body) {
         warnings_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Warning,
             "function '" + node.name + "' has both always_inline and noinline; ignoring always_inline"));
@@ -2181,6 +2222,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     fn.declColumn = node.column;
     fn.isNaked = node.isNaked;
     fn.isRegparm = node.isRegparm;
+    fn.retCarry = node.returnsCarry;
     fn.isFar = node.isFar;
     fn.section = node.section;
     fn.bank = node.bank;
@@ -2856,7 +2898,10 @@ bool IRBuilder::isBooleanValue(const ir::Operand& v) const {
     if (!currentBlock_) return false;
     for (auto it = currentBlock_->insts.rbegin(); it != currentBlock_->insts.rend(); ++it) {
         if (it->dest.kind == ir::OperandKind::VREG && it->dest.vregId == v.vregId)
-            return it->op >= ir::Op::CMP_EQ && it->op <= ir::Op::CMP_GEU;
+            return (it->op >= ir::Op::CMP_EQ && it->op <= ir::Op::CMP_GEU) ||
+                   // (a __carry function's result: the carry, 0 or 1, #770)
+                   (it->op == ir::Op::CALL && it->src1.kind == ir::OperandKind::GLOBAL &&
+                    module_.carryFunctions.count(it->src1.name));
     }
     return false;
 }
@@ -8394,6 +8439,8 @@ void IRBuilder::visit(FunctionCall& node) {
 
                         startBlock(inlineReturnLabel_);
                         lastValue_ = inlineResult;
+                        // (a bool function's: each return converted it to 0 or 1)
+                        if (returnsBool()) boolVregs_.insert({currentFunc_, inlineResult.vregId});
                         inlineReturnTarget_ = savedInlineReturnTarget;
                         inlineReturnLabel_ = savedInlineReturnLabel;
                         inlineSourceFunc_ = savedInlineSourceFunc;
@@ -9246,6 +9293,8 @@ normal_call:
 
             // Emit merge block
             startBlock(mergeLabel);
+            // (a bool function's result: each return converted it to 0 or 1)
+            if (returnsBool() && resultVreg.isVreg()) boolVregs_.insert({currentFunc_, resultVreg.vregId});
             inlineSourceFunc_ = savedInlineSourceFunc;
 
             // Restore caller state

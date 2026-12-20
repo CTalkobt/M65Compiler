@@ -596,6 +596,9 @@ public:
     // starts: its unsuffixed literals are signed ints (#612)
     bool signedDefault = false;
     bool isNaked = false;
+    // __carry (#770): a bool function whose result is the carry flag (A is
+    // not set), as ROM routines and hand-written assembly report a status
+    bool returnsCarry = false;
     bool isRegparm = false;
     bool isFar = false;           // __far: kept in far memory, run through the mapped window (ln45)
     std::string section;          // __section("NAME") (Issue #70): its code runs in the section

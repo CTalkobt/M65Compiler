@@ -2477,6 +2477,16 @@ for bxmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os"; do
     xemu_case "FAIL: test_budget_pref_xemu.c $bxname (compilation/linking failed)" "src/test-resources/test_budget_pref_xemu.c" "build/test/test_budget_pref_${bxname}_xemu.prg" "$bxflags" -- "test_budget_pref_$bxname" "build/test/test_budget_pref_${bxname}_xemu.prg" "C000" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: __carry (#770): a bool function whose result is the carry flag; its
+# returns (constants, compares, another __carry call, a stack frame's
+# epilogue) and its callers (a branch, !f(), &&, the value stored), each
+# convention, -O0 and -Os
+for cymode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "frame|-fno-staticalloc"; do
+    IFS='|' read -r cyname cyflags <<< "$cymode"
+    echo "Testing test_carry_xemu.c ($cyname)..."
+    xemu_case "FAIL: test_carry_xemu.c $cyname (compilation/linking failed)" "src/test-resources/test_carry_xemu.c" "build/test/test_carry_${cyname}_xemu.prg" "$cyflags" -- "test_carry_$cyname" "build/test/test_carry_${cyname}_xemu.prg" "C0C0" 24 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"
