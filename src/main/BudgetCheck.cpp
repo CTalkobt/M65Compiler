@@ -675,8 +675,8 @@ private:
             throw PathError{"a loop whose number of iterations is not known (cc45 knows it for a loop whose variable has a "
                             "constant start, end and step; in assembly: .loopbound N)", h};
         if (!(b->second & kExactBound))
-            throw PathError{"a loop that can end early: exact counts a loop whose only way out is its test (in assembly: "
-                            ".loopbound N, exact)", h};
+            throw PathError{"a loop that can end early or whose step differs between passes: exact counts a loop whose "
+                            "only way out is its test and whose step is the same each time (in assembly: .loopbound N, exact)", h};
         const auto& body = r.g->loops.at(h);
         int outs = 0;
         for (uint64_t k : body) {

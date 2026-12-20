@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `__budget` counts loops whose step differs between passes (#773)
+
+- A loop whose variable changes by different amounts on different ways round, all up or all down
+  (`if (c) i += 2; else i++;`, a `for` loop that skips one when a condition holds), is counted: at its
+  smallest step, as if every pass took it, for a test that ends the loop once the variable passes a bound
+  (`<`, `<=`, `>`, `>=`). Every value it can take, at the largest step too, must fit its type. A `do` loop
+  whose test is its only way back starts each pass from the value the test read, so its values stay within
+  the bound. Never `exact`.
+- Still not counted: such a loop tested with `!=` or `==` (a larger step can jump past the bound), and a
+  variable changed by a loop inside the loop.
+- `exact`'s error for such a loop: *"a loop that can end early or whose step differs between passes: exact
+  counts a loop whose only way out is its test and whose step is the same each time"*.
+
 ### cc45 / ca45 / ln45: `__budget(total_bytes = n)` (#773)
 
 - `total_bytes = n`: the bytes of the budget's own code and of every routine it can reach, in any file
