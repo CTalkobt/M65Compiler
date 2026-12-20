@@ -32,6 +32,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the time of an interrupt taken during its code. Mask them around the code (`sei` / `cli` outside the budget)
   or budget the handler itself. In an `__interrupt` handler IRQs stay masked, so only an NMI can delay it.
 
+### cc45: `__budget` counts loops whose variable a loop inside steps (#773)
+
+- A loop whose variable an inner loop changes (`while (i < 60) { for (j = 0; j < 4; j++) i++; }`) is
+  counted when the inner loop is: the inner loop taken as one step, what it adds each time round times
+  the times round its count allows (all of them when its count is exact, else from none to all), plus
+  what its last pass adds on the way out. Several levels deep too. Exact when every count and step is
+  fixed (the example: 16 times, `exact`), else counted at the smallest step as for steps that differ.
+- Still not counted: an inner loop that is not counted, or that can add nothing (a `break` before its
+  step), or that is entered other than at its top.
+- Tests: `test_budget.sh` (16, 61 and 21 passes, an exact budget padded, at -O0/-O2/-Os/-fno-lto/
+  -fno-zpcall); `test_budget_steps_xemu.c` (both kinds of loop, steps that differ and steps by a loop
+  inside, run and their work checked, an exact one padded; four builds).
+
 ### cc45: `__budget` counts loops whose step differs between passes (#773)
 
 - A loop whose variable changes by different amounts on different ways round, all up or all down

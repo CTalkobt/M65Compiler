@@ -4998,12 +4998,27 @@ bool onlyWayOut(const Function& fn, const std::set<size_t>& loop, size_t t, cons
     return true;
 }
 
+// What a loop does to a variable of the loop around it (#773): the step of
+// each way round (the least, the most), and on each way out what was added
+// since the header on that pass, with the values computed from it (offsets
+// from it at the header, bits) and those stored
+using LoopChain = std::set<std::pair<int64_t, size_t>>;
+struct LoopWalk {
+    bool haveStep = false;
+    int64_t stepLo = 0, stepHi = 0;
+    struct Exit { size_t to; int64_t lo, hi; LoopChain chain; };
+    std::vector<Exit> exits;
+    std::vector<LoopChain> stores;
+};
+
 // (factsIn: __assume's facts, #768: a test's bound in a variable, or the
 // start copied from one, taken at an end of its interval: pick bit 0 the
-// start's (0 low, 1 high), bit 1 the bounds'; *assumedUsed set when one was)
+// start's (0 low, 1 high), bit 1 the bounds'; *assumedUsed set when one was;
+// walkOut: only what the loop does to var, for the loop around it, #773)
 bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, const std::map<uint32_t, int>& defCount,
                uint32_t var, size_t maxPasses, size_t& passes, bool& exact,
-               const std::vector<AssumeFacts>* factsIn = nullptr, int pick = 0, bool* assumedUsed = nullptr) {
+               const std::vector<AssumeFacts>* factsIn = nullptr, int pick = 0, bool* assumedUsed = nullptr,
+               LoopWalk* walkOut = nullptr, const std::map<size_t, std::set<size_t>>* loopsIn = nullptr) {
     const std::set<uint32_t> noFacts = factsIn ? noAssumeFacts(fn) : std::set<uint32_t>{};
     // (a read of a variable with a fact: its interval; the copies, zero-
     // extensions and sign-extensions that keep its value)
@@ -5049,7 +5064,78 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
     auto vt = fn.vregTypes.find(var);
     size_t vbits = typeBits(vt != fn.vregTypes.end() ? vt->second : Type::I16);
     if (!vbits) return false;
-    using Chain = std::set<std::pair<int64_t, size_t>>;   // (offset from %v at the header, bits): each value computed
+    using Chain = LoopChain;   // (offset from %v at the header, bits): each value computed
+    // the loops inside that change %v (#773): each taken as one step, from
+    // its header to its ways out: what it adds each time round (its own
+    // walk) times the times round its count allows (exact: all of them; else
+    // 0 to all), plus what its last pass adds to the way out
+    struct Inner { LoopWalk w; int64_t rmin, rmax; };
+    std::map<size_t, Inner> inner;
+    {
+        std::map<size_t, std::set<size_t>> own;
+        if (!loopsIn) own = naturalLoops(fn);
+        const auto& nl = loopsIn ? *loopsIn : own;
+        std::vector<std::pair<size_t, std::set<size_t>>> cands;
+        for (const auto& [ih, nat] : nl) {
+            if (ih == h || !loop.count(ih)) continue;
+            std::set<size_t> L{ih};
+            for (bool more = true; more;) {
+                more = false;
+                for (size_t b : nat)
+                    if (!L.count(b))
+                        for (size_t s : ways[b])
+                            if (s != SIZE_MAX && L.count(s) && L.insert(b).second) more = true;
+            }
+            if (L.count(h) || !std::includes(loop.begin(), loop.end(), L.begin(), L.end())) continue;
+            bool writes = false;
+            for (size_t b : L)
+                for (const Inst& i : fn.blocks[b].insts)
+                    if ((i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == var) ||
+                        (i.op != Op::STORE && i.dest.isVreg() && i.dest.vregId == var)) writes = true;
+            if (writes) cands.push_back({ih, L});
+        }
+        std::set<uint32_t> addressed;
+        for (const auto& b : fn.blocks)
+            for (const auto& i : b.insts)
+                if (i.op == Op::ADDR_LOCAL && i.src1.isVreg()) addressed.insert(i.src1.vregId);
+        for (const auto& [ih, L] : cands) {
+            bool nested = false;   // (inside another: that one's walk takes it)
+            for (const auto& [oh, O] : cands)
+                if (oh != ih && O.count(ih) && O.size() > L.size()) nested = true;
+            if (nested) continue;
+            // entered only at its header
+            for (size_t b : loop)
+                if (!L.count(b))
+                    for (size_t s : ways[b])
+                        if (s != ih && s != SIZE_MAX && L.count(s)) return false;
+            Inner in;
+            size_t ip;
+            bool ie;
+            if (!countLoop(fn, ih, nl.at(ih), defCount, var, maxPasses, ip, ie, nullptr, 0, nullptr, &in.w, &nl) || !in.w.haveStep)
+                return false;
+            // its count: by any variable it steps (markLoopBounds' way)
+            size_t best = SIZE_MAX;
+            bool bestExact = false;
+            std::set<uint32_t> vs;
+            for (size_t b : L)
+                for (const Inst& i : fn.blocks[b].insts) {
+                    uint32_t w = i.op == Op::STORE && i.src2.isVreg() ? i.src2.vregId : i.dest.isVreg() ? i.dest.vregId : UINT32_MAX;
+                    if (w != UINT32_MAX && w != var && fn.localSlotVregs.count(w) && !fn.memoryVregs.count(w) && !addressed.count(w))
+                        vs.insert(w);
+                }
+            for (uint32_t v : vs) {
+                size_t p;
+                bool ex;
+                if (!countLoop(fn, ih, nl.at(ih), defCount, v, maxPasses, p, ex, nullptr, 0, nullptr, nullptr, &nl)) continue;
+                if (ex) { best = p; bestExact = true; break; }
+                best = std::min(best, p);
+            }
+            if (best == SIZE_MAX || best == 0) return false;
+            in.rmax = (int64_t)best - 1;
+            in.rmin = bestExact ? in.rmax : 0;
+            inner[ih] = std::move(in);
+        }
+    }
     // ext: 1 zero-extended on the way from %v, 2 sign-extended (#1165)
     // (off to hi: what was added to %v since the header, the least and the
     // most, as the ways to a block add different amounts, #773)
@@ -5069,6 +5155,65 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
     delta[h] = {0, 0};
     entryChain[h] = {{0, vbits}};
     auto isConst = [&](const Operand& o, int64_t& c) { return isConstOperand(fn, o, c, defCount); };
+    // a way on from block `from` with lo to hi added: out (a way out, for
+    // walkOut), back to the header, into a block (followed), or into a loop
+    // inside (its ways out followed with what it adds)
+    std::function<bool(size_t, size_t, int64_t, int64_t, const Chain&)> goTo =
+        [&](size_t from, size_t s, int64_t lo, int64_t hi, const Chain& ch) -> bool {
+        if (s == SIZE_MAX || !loop.count(s)) {
+            if (walkOut) walkOut->exits.push_back({s, lo, hi, ch});
+            return true;
+        }
+        if (s == h) {
+            stepLo = haveStep ? std::min(stepLo, lo) : lo;
+            stepHi = haveStep ? std::max(stepHi, hi) : hi;
+            haveStep = true;
+            latches.insert(from);
+            return true;
+        }
+        if (std::find(succ[from].begin(), succ[from].end(), s) == succ[from].end()) succ[from].push_back(s);
+        auto d = delta.find(s);
+        bool grew = d == delta.end();
+        if (grew) delta[s] = {lo, hi};
+        else if (lo < d->second.first || hi > d->second.second) {
+            d->second = {std::min(d->second.first, lo), std::max(d->second.second, hi)};
+            grew = true;
+            if (++regrown[s] > 4 * n + 16) return false;   // (a loop inside adds to %v each time round)
+        }
+        size_t had = entryChain[s].size();
+        entryChain[s].insert(ch.begin(), ch.end());
+        if (!grew && entryChain[s].size() == had) return true;
+        auto in = inner.find(s);
+        if (in == inner.end()) { work.push_back(s); return true; }
+        const LoopWalk& w = in->second.w;
+        const int64_t rmin = in->second.rmin, rmax = in->second.rmax;
+        const auto D = delta[s];
+        const Chain base = entryChain[s];
+        // (its values: r times round, r from 0 to the most; at a way out, r
+        // the times round it can have made then)
+        auto span = [&](int64_t r0, int64_t r1, int64_t& a, int64_t& b) {
+            a = std::min(r0 * w.stepLo, r1 * w.stepLo);
+            b = std::max(r0 * w.stepHi, r1 * w.stepHi);
+        };
+        auto shift = [&](const Chain& c, int64_t a, int64_t b) {
+            Chain o;
+            for (const auto& [off, bits] : c) { o.insert({D.first + a + off, bits}); o.insert({D.second + b + off, bits}); }
+            return o;
+        };
+        int64_t ma, mb, ea, eb;
+        span(0, rmax, ma, mb);
+        span(rmin, rmax, ea, eb);
+        auto& st = storesIn[s];
+        st.clear();
+        for (const auto& c : w.stores) st.push_back(shift(c, ma, mb));
+        for (const auto& e : w.exits) {
+            Chain c = base;
+            Chain sc = shift(e.chain, ea, eb);
+            c.insert(sc.begin(), sc.end());
+            if (!goTo(s, e.to, D.first + ea + e.lo, D.second + eb + e.hi, c)) return false;
+        }
+        return true;
+    };
     while (!work.empty()) {
         size_t b = work.back();
         work.pop_back();
@@ -5193,33 +5338,20 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
             } else if (i.op == Op::RET || i.op == Op::RET_VOID) ended = true;
         }
         if (!ended) to.push_back(b + 1 < n ? b + 1 : SIZE_MAX);
-        for (size_t s : to) {
-            if (s == SIZE_MAX || !loop.count(s)) continue;   // out of the loop
-            if (s == h) {
-                stepLo = haveStep ? std::min(stepLo, cur) : cur;
-                stepHi = haveStep ? std::max(stepHi, curHi) : curHi;
-                haveStep = true;
-                latches.insert(b);
-                continue;
-            }
-            succ[b].push_back(s);
-            auto d = delta.find(s);
-            bool grew = d == delta.end();
-            if (grew) delta[s] = {cur, curHi};
-            else if (cur < d->second.first || curHi > d->second.second) {
-                d->second = {std::min(d->second.first, cur), std::max(d->second.second, curHi)};
-                grew = true;
-                if (++regrown[s] > 4 * n + 16) return false;   // (an inner loop adds to %v each time round)
-            }
-            size_t had = entryChain[s].size();
-            entryChain[s].insert(curChain.begin(), curChain.end());
-            if (grew || entryChain[s].size() != had) work.push_back(s);
-        }
+        for (size_t s : to)
+            if (!goTo(b, s, cur, curHi, curChain)) return false;
     }
     std::vector<Test> tests;
     std::vector<Chain> stores;
     for (auto& [b, t] : testsIn) tests.insert(tests.end(), t.begin(), t.end());
     for (auto& [b, c] : storesIn) stores.insert(stores.end(), c.begin(), c.end());
+    if (walkOut) {   // (what the loop does to %v, for the loop around it)
+        walkOut->haveStep = haveStep;
+        walkOut->stepLo = stepLo;
+        walkOut->stepHi = stepHi;
+        walkOut->stores = stores;
+        return true;
+    }
     // (every way round steps the same way: up, or down)
     if (!haveStep || (stepLo <= 0 && stepHi >= 0) || tests.empty()) return false;
     const int64_t step = stepLo;   // (when every way round steps the same)
@@ -5618,7 +5750,8 @@ void markLoopBounds(Module& mod) {
         for (const auto& b : fn.blocks)
             for (const auto& i : b.insts)
                 if (i.op == Op::ADDR_LOCAL && i.src1.isVreg()) addressed.insert(i.src1.vregId);
-        for (const auto& [h, loop] : naturalLoops(fn)) {
+        const auto loops = naturalLoops(fn);
+        for (const auto& [h, loop] : loops) {
             Block& hb = fn.blocks[h];
             if (!hb.insts.empty() && hb.insts.front().op == Op::MARK &&
                 hb.insts.front().asmText.compare(0, 10, ".loopbound") == 0) continue;
@@ -5637,7 +5770,7 @@ void markLoopBounds(Module& mod) {
             for (uint32_t v : vars) {
                 size_t p;
                 bool ex;
-                if (!countLoop(fn, h, loop, defCount, v, 1u << 20, p, ex)) {
+                if (!countLoop(fn, h, loop, defCount, v, 1u << 20, p, ex, nullptr, 0, nullptr, nullptr, &loops)) {
                     // (a bound or a start from __assume's facts: counted at
                     // each end of the intervals, the most; never exact, #768)
                     bool counted = false;
@@ -5645,7 +5778,7 @@ void markLoopBounds(Module& mod) {
                     for (int pick = 0; pick < 4; pick++) {
                         size_t q;
                         bool e2, used = false;
-                        if (!countLoop(fn, h, loop, defCount, v, 1u << 20, q, e2, &factsIn, pick, &used) || !used) {
+                        if (!countLoop(fn, h, loop, defCount, v, 1u << 20, q, e2, &factsIn, pick, &used, nullptr, &loops) || !used) {
                             counted = false;
                             break;
                         }

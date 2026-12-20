@@ -392,11 +392,11 @@ has "cc45: while (n--) counted" "$TMP/wl.err" \
     "wl.c:3:1: note: __budget(cycles = 5000): the longest path takes 134 cycles; its code is 14 bytes"
 # not counted: steps that differ by the way round tested by != (a larger
 # step can jump past it; by < they are counted, below), a step in a loop
-# inside, a start in a parameter
+# inside that can add nothing (a break before it), a start in a parameter
 cat > "$TMP/wn.c" <<'EOF'
 unsigned char a[20];
 __budget(cycles = 5000) void u1(void) { unsigned char i = 0; while (i != 10) { if (a[i]) i += 2; else i++; } }
-__budget(cycles = 5000) void u2(void) { unsigned char i = 0, j; while (i < 10) { for (j = 0; j < 2; j++) i++; } }
+__budget(cycles = 5000) void u2(void) { unsigned char i = 0, j; while (i < 10) { for (j = 0; j < 2; j++) { if (a[j]) break; i++; } } }
 __budget(cycles = 5000) void u3(unsigned char n) { while (n--) a[n] = 0; }
 int main(void) { u1(); u2(); u3(3); return 0; }
 EOF
@@ -1074,6 +1074,31 @@ done
 printf 'unsigned char buf[256];\nvolatile unsigned char c;\n__budget(cycles = 3000, exact) void f(void) { unsigned char i; for (i = 0; i < 20; ) { buf[i] = 1; if (c) i += 2; else i++; } }\nint main(void) { f(); return 0; }\n' > "$TMP/vx.c"
 if $BIN/cc45 -O2 -fno-lto -c "$TMP/vx.c" -o "$TMP/vx.o45" 2> "$TMP/vx.err"; then bad "cc45 exact: a loop whose step differs"
 else has "cc45 exact: a loop whose step differs" "$TMP/vx.err" "vx.c:3:1: error: __budget(cycles = 3000, exact): a loop that can end early or whose step differs between passes"; fi
+
+# --- loops whose variable a loop inside steps (#773) ----------------------
+# the loop inside taken as one step: what it adds each time round times the
+# times round its count allows (exact: all; else 0 to all), plus what its
+# last pass adds on the way out. h: +4 a pass (16, exact); k: the loop inside
+# may break, then i++ (1 to 4 a pass: 61); n2: two deep, +6 (21, exact)
+cat > "$TMP/il.c" <<'EOF'
+unsigned char buf[256];
+volatile unsigned char c;
+__budget(cycles = 30000) void h(void) { unsigned char i = 0; while (i < 60) { unsigned char j; for (j = 0; j < 4; j++) { buf[i] = j; i++; } } }
+__budget(cycles = 30000) void k(void) { unsigned char i = 0; while (i < 60) { unsigned char j; for (j = 0; j < 3; j++) { if (c) break; i++; } i++; } }
+__budget(cycles = 60000) void n2(void) { unsigned char i = 0; while (i < 120) { unsigned char j, q; for (j = 0; j < 2; j++) for (q = 0; q < 3; q++) i++; } }
+__budget(cycles = 9000, exact) void e(void) { unsigned char i = 0; while (i < 60) { unsigned char j; for (j = 0; j < 4; j++) { buf[i] = j; i++; } } }
+int main(void) { h(); k(); n2(); e(); return 0; }
+EOF
+for opt in "-O0" "-O2" "-Os" "-O2 -fno-lto" "-O2 -fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/il.c" -o "$TMP/il.prg" 2> "$TMP/il.err"; then ok "cc45 $opt: loops stepped by a loop inside counted"
+    else bad "cc45 $opt: loops stepped by a loop inside counted"; sed 's/^/    /' "$TMP/il.err" | grep error | head -5; fi
+    n=$(grep -cE "il.c:[3-5]:1: note: __budget\(cycles = [0-9]+\): the longest path takes|il.c:6:1: note: __budget\(cycles = 9000, exact\): every path takes 9000 cycles" "$TMP/il.err")
+    [ "$n" = 4 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 4)"
+done
+$BIN/cc45 -O2 -fno-lto -S "$TMP/il.c" -o "$TMP/il.s45" 2> /dev/null
+for lb in '.loopbound 16, exact, "@while_cond' '.loopbound 61, "@while_cond' '.loopbound 21, exact, "@while_cond'; do
+    has "cc45: $lb" "$TMP/il.s45" "$lb"
+done
 
 # --- exact: a budget that begins with its loop (#1178) ----------------------
 # at -O0 a block's first instruction is its loop's header: the start's
