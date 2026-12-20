@@ -17,9 +17,12 @@
 // tsx txa sec sbc #n ... tax txs, and its epilogue, tay txs tys), loops as for
 // the cycles (one that pushes more than it pulls each time round needs its
 // bound). zp = n: the base-page bytes the instructions read or write, their
-// callees' too. Both always maximums; a call to a library helper that
+// callees' too. total_bytes = n: the bytes of the instructions the paths reach
+// and of every routine they call, shared or not, each once (a call outside the
+// program, the ROM's, adds none). All three always maximums; a call to a library helper that
 // returns after a list following its jsr (__sac_args, __zp_args, __f32cpy,
-// __f32cpz's forms) goes on after the list, in every walk.
+// __f32cpz's forms) goes on after the list, in every walk; the list's bytes
+// count in the call's.
 //
 // ca45 follows the calls into code of its own object. A budget whose paths
 // call or jump into another object (another file, the library) is left to
@@ -80,6 +83,7 @@ struct Marker {
     std::vector<uint32_t> ends;              // offsets in seg of its .endbudget (a block)
     long cycles = 0, bytes = 0;
     long stack = 0, zp = 0;                  // the most stack bytes, base-page bytes (0: no limit)
+    long total = 0;                          // total_bytes: the most bytes of its code and its callees' (0: no limit)
     bool exact = false;
     long line = 0, column = 1;
     std::string file;
@@ -105,7 +109,7 @@ struct Input {
     std::map<std::pair<int, uint32_t>, uint32_t> bounds;   // a loop's first instruction -> .loopbound N (| kExactBound)
     std::map<std::pair<int, uint32_t>, uint32_t> fill;     // filler bytes (exact's): where, how many
     std::set<std::pair<int, uint32_t>> padLabels;          // (ca45) the labels pad() made: reached only by its branch
-    std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start
+    std::map<std::pair<int, uint32_t>, std::string> names;   // the routines' names, where they start (ca45: its procs')
     bool linked = false;                     // ln45: the program linked, an operand where it goes (no relocations)
     std::map<std::string, CallTime> callTimes;   // (ca45, exact's padding) routines of other objects, by name
 };

@@ -136,6 +136,7 @@ public:
             if (m.bytes > 0) spec += std::string(spec.empty() ? "" : ", ") + "bytes = " + std::to_string(m.bytes);
             if (m.stack > 0) spec += std::string(spec.empty() ? "" : ", ") + "stack = " + std::to_string(m.stack);
             if (m.zp > 0) spec += std::string(spec.empty() ? "" : ", ") + "zp = " + std::to_string(m.zp);
+            if (m.total > 0) spec += std::string(spec.empty() ? "" : ", ") + "total_bytes = " + std::to_string(m.total);
             if (m.exact) spec += ", exact";
             std::string head = "__budget(" + spec + ")";
             auto report = [&](Severity sev, const std::string& msg) {
@@ -147,8 +148,9 @@ public:
             for (uint32_t e : m.ends) stop.insert(key(m.seg, e));
             uint64_t start = key(m.seg, m.off);
             Region* top = nullptr;
-            long cycles = 0, stack = 0;
+            long cycles = 0, stack = 0, total = 0;
             std::set<int> zp;
+            std::string parts;   // (total_bytes: the routines' bytes)
             // (cycles and bytes: their limits; stack and zp: theirs, a budget
             // of only those not timed)
             bool timed = m.cycles > 0 || m.bytes > 0;
@@ -163,6 +165,7 @@ public:
                     std::set<uint64_t> done;
                     footprint(top->g, zp, done);
                 }
+                if (m.total > 0) total = totalBytes(top->g, start, parts);
             } catch (const PathError& pe) {
                 calleeOnPath_.clear();
                 calleeStackOnPath_.clear();
@@ -186,11 +189,19 @@ public:
                                             "), " + std::to_string((long)zp.size() - m.zp) + " over");
                 over = true;
             }
-            std::string extra;   // (a note's: the stack's and the base page's)
+            if (m.total > 0 && total > m.total) {
+                report(Severity::Error, head + ": its code and the routines it calls are " + std::to_string(total) +
+                                            " bytes, " + std::to_string(total - m.total) + " over (" + parts + ")");
+                over = true;
+            }
+            std::string extra;   // (a note's: the stack's, the base page's and the code's in all)
             if (m.stack > 0) extra += "its stack use is " + std::to_string(stack) + " bytes";
             if (m.zp > 0)
                 extra += std::string(extra.empty() ? "" : "; ") + "it uses " + std::to_string(zp.size()) + " base-page byte" +
                          (zp.size() == 1 ? "" : "s") + (zp.empty() ? std::string() : " (" + zpRanges(zp) + ")");
+            if (m.total > 0)
+                extra += std::string(extra.empty() ? "" : "; ") + "its code and the routines it calls are " +
+                         std::to_string(total) + " bytes (" + parts + ")";
             if (m.exact) {
                 exactCheck(m, top, start, bytes, head, report, over, extra);
                 continue;
@@ -1018,7 +1029,8 @@ private:
 
     // the instructions a path can run next after k (not into a call: it
     // returns); none after a return, at the .endbudget, and where the walk
-    // stops with an error (it reports it)
+    // stops with an error (it reports it). size: the instruction's bytes, a
+    // call's with the list after it
     std::vector<uint64_t> successors(uint64_t k, const std::set<uint64_t>& stop, int& size) {
         size = 0;
         if (stop.count(k)) return {};
@@ -1048,7 +1060,9 @@ private:
             uint64_t to;
             try {
                 target(k, in, to, "calls");
-                fall += (uint64_t)listAfter(to, fall);
+                long list = listAfter(to, fall);   // (its bytes the call's: in the budget's code)
+                fall += (uint64_t)list;
+                size += (int)list;
             } catch (const PathError&) {}
         }
         return {fall};
@@ -1772,6 +1786,98 @@ private:
         }
     }
 
+    // --- total_bytes = n (#773) ---------------------------------------------
+    // The bytes of the instructions the paths reach and of every routine they
+    // call (its own paths', and on), shared with other code or not, each
+    // instruction once; exact's filler after them too. A call outside the
+    // program (the ROM's) adds none: that code is not the program's. parts:
+    // the budget's own bytes, then the routines' by name, the most first
+    std::string routineName(uint64_t k) {
+        auto n = in_.names.find({segOf(k), offOf(k)});
+        if (n != in_.names.end()) return n->second;
+        char buf[32];
+        snprintf(buf, sizeof buf, "the routine at $%04X", (unsigned)(segs_[segOf(k)].base + offOf(k)));
+        return buf;
+    }
+
+    long totalBytes(Graph* top, uint64_t start, std::string& parts) {
+        std::map<uint64_t, int> all;              // the instructions counted: their bytes
+        std::map<uint64_t, size_t> owner;         // ... and the routine (an index into roots) they count in
+        std::vector<std::pair<uint64_t, Graph*>> roots{{start, top}};
+        std::vector<std::pair<uint64_t, size_t>> from{{0, 0}};   // a routine's first call: where, in which routine
+        std::set<uint64_t> seen{start};
+        // (an error in code of no line of the budget's: the line of the call that got there)
+        auto callLine = [&](PathError& pe, size_t r) {
+            if (lineAt(pe.where) >= 0 || pe.callLine >= 0) return;
+            for (; r > 0; r = from[r].second)
+                if (lineAt(from[r].first) >= 0) { pe.callLine = lineAt(from[r].first); return; }
+        };
+        for (size_t r = 0; r < roots.size(); r++) {
+            for (const auto& [k, sz] : roots[r].second->sizes) {
+                if (!all.emplace(k, sz).second) continue;
+                owner[k] = r;
+                const Segment& sg = segs_[segOf(k)];
+                uint32_t off = offOf(k);
+                Ins in = decode(*sg.body, off);
+                if (!in.ok) continue;
+                const std::string& mn = in.op.mn;
+                AddressingMode mode = in.op.mode;
+                uint64_t to;
+                if ((mn == "jsr" || mn == "jmp") && mode == AddressingMode::ABSOLUTE) {
+                    try {
+                        target(k, in, to, mn == "jsr" ? "calls" : "jumps to");
+                    } catch (PathError pe) {
+                        if (pe.external) throw;
+                        if (pe.msg.find(", outside the program: ") != std::string::npos) continue;   // (the ROM's)
+                        size_t p = pe.msg.find("its time is not known");
+                        if (p != std::string::npos) pe.msg.replace(p, 21, "its size is not known");
+                        callLine(pe, r);
+                        throw pe;
+                    }
+                    if (mn == "jmp") continue;   // (its code on the paths: in the graph already)
+                } else if (mn == "bsr" || mn == "lbsr") {
+                    to = key(segOf(k), (uint32_t)relTarget(sg, off, mode));
+                } else if (mn == "jmp" || mn == "jsr") {
+                    PathError pe{"a jump or call through a pointer: its size is not known", k};
+                    callLine(pe, r);
+                    throw pe;
+                } else {
+                    continue;
+                }
+                if (!seen.insert(to).second) continue;
+                roots.push_back({to, graph(to, {})});
+                from.push_back({k, r});
+            }
+        }
+        // (exact's filler right after counted code: that code's routine's)
+        std::vector<long> own(roots.size(), 0);
+        for (const auto& [k, sz] : all) own[owner[k]] += sz;
+        std::map<uint64_t, size_t> ends;
+        for (const auto& [k, sz] : all) ends[k + (uint64_t)sz] = owner[k];
+        for (const auto& [at, n] : in_.fill) {
+            auto e = ends.find(key(at.first, at.second));
+            if (e == ends.end()) continue;
+            own[e->second] += n;
+            ends[e->first + n] = e->second;
+        }
+        long total = 0;
+        for (long b : own) total += b;
+        // (the routines by their bytes, the most first: at most four by name)
+        std::vector<std::pair<long, std::string>> called;
+        for (size_t r = 1; r < roots.size(); r++)
+            if (own[r] > 0) called.push_back({own[r], routineName(roots[r].first)});
+        std::stable_sort(called.begin(), called.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        parts = "its own " + std::to_string(own[0]);
+        long rest = 0;
+        for (size_t i = 0; i < called.size(); i++) {
+            if (i < 4) parts += (i ? ", " : "; ") + called[i].second + " " + std::to_string(called[i].first);
+            else rest += called[i].first;
+        }
+        if (called.size() > 4)
+            parts += ", " + std::to_string(called.size() - 4) + " more " + std::to_string(rest);
+        return total;
+    }
+
     static std::string zpRanges(const std::set<int>& z) {
         std::string s;
         char buf[16];
@@ -1863,7 +1969,7 @@ bool decodeTimes(const std::vector<uint8_t>& p, std::vector<CallTime>& out) {
 //   'B' a budget: offset(4) cycles(4) bytes(4) flags(1: bit 0 exact) line(4)
 //       column(2) count(1), then count offsets(4) of its ends
 //   'E' more ends of the last budget: offsets(4)
-//   'Z' the last budget's stack(4) and zp(4) limits (when either is set)
+//   'Z' the last budget's stack(4) and zp(4) limits, then total_bytes(4) (when one is set)
 //   'L' the line map: offset(4) line(4, signed) pairs, where the line changes
 //   'S' the instructions a store writes into: offsets(4)
 //   'N' the loops' bounds: offset(4) count(4) pairs
@@ -1897,10 +2003,11 @@ std::vector<std::vector<uint8_t>> encode(const std::vector<Marker>& markers, con
         b.push_back((uint8_t)n);
         for (size_t i = 0; i < n; i++) put32(b, m.ends[i]);
         recs.push_back(b);
-        if (m.stack > 0 || m.zp > 0) {   // (the last budget's stack = n, zp = n)
+        if (m.stack > 0 || m.zp > 0 || m.total > 0) {   // (the last budget's stack = n, zp = n, total_bytes = n)
             std::vector<uint8_t> z{'Z'};
             put32(z, (uint32_t)m.stack);
             put32(z, (uint32_t)m.zp);
+            put32(z, (uint32_t)m.total);
             recs.push_back(z);
         }
         for (size_t i = n; i < m.ends.size();) {
@@ -1977,6 +2084,7 @@ bool decode(const std::vector<std::vector<uint8_t>>& records, ObjectBudgets& out
                 if (out.markers.empty() || p.size() < 9) return false;
                 out.markers.back().stack = (long)get32(p, i);
                 out.markers.back().zp = (long)get32(p, i);
+                if (p.size() >= 13) out.markers.back().total = (long)get32(p, i);
                 break;
             case 'L':
                 while (i + 8 <= p.size()) {

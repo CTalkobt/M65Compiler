@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45 / ln45: `__budget(total_bytes = n)` (#773)
+
+- `total_bytes = n`: the bytes of the budget's own code and of every routine it can reach, in any file
+  or the library, shared with other code or not, each once: the size of the code to copy elsewhere as one
+  self-contained unit. A call outside the program (the ROM's) adds nothing; data is not counted.
+  `-Rbudget` lists the routines by size. A call or jump through a pointer is an error. Always a maximum
+  (`exact` pads to `cycles` and `bytes` only); it leaves optimization to the file's options.
+- Checked where the other limits are: by ca45 when every routine is in the object, else by ln45. In
+  assembly: `.budget N, cycles, bytes, exact, line, column, "file", stack, zp, total_bytes`; `OPT_BUDGET`'s
+  `Z` record carries it. The LTO IR record format is now 7. ca45's budget notes name its procs.
+- The list after a call of `__sac_args`, `__zp_args`, `__f32cpy` or `__f32cpz`'s forms is now counted in
+  the code's bytes (`bytes = n` too): it was skipped as if it were not there.
+- Test: `test_budget.sh` (hand-counted assembly in one object and across two, a routine shared and a ROM
+  call, a block, over by one; C with library calls, a helper's list and `putchar` in both conventions, a
+  call through a pointer, the syntax's errors).
+
 ### ca45 / cc45 / ln45: `exact` with calls into another file or the library (#1185)
 
 - An `exact` cycles budget may now call a routine of another object whose time is fixed: `x * y`

@@ -6880,8 +6880,8 @@ void Parser::rewriteBudget() {
 }
 
 // The limits of __budget(...) (#773), after "budget": (cycles = n, bytes = n,
-// stack = n, zp = n, exact), each named; into pendingBudget_. exact is for
-// cycles and bytes: stack and zp are always the most
+// stack = n, zp = n, total_bytes = n, exact), each named; into pendingBudget_.
+// exact is for cycles and bytes: stack, zp and total_bytes are always the most
 void Parser::parseBudgetArgs() {
     const Token& start = tokens[pos - 1];
     auto err = [&](const Token& k, const std::string& m) {
@@ -6898,13 +6898,14 @@ void Parser::parseBudgetArgs() {
     while (peek().type != TokenType::CLOSE_PAREN && peek().type != TokenType::END_OF_FILE) {
         const Token& k = peek();
         if (k.type != TokenType::IDENTIFIER)
-            throw err(k, "__budget's limits are named: cycles = n, bytes = n, stack = n, zp = n, and exact");
+            throw err(k, "__budget's limits are named: cycles = n, bytes = n, stack = n, zp = n, total_bytes = n, and exact");
         std::string name = advance().value;
         if (name == "exact") {
             if (b.exact) throw err(k, "__budget: 'exact' given twice");
             b.exact = true;
-        } else if (name == "cycles" || name == "bytes" || name == "stack" || name == "zp") {
-            long& v = name == "cycles" ? b.cycles : name == "bytes" ? b.bytes : name == "stack" ? b.stack : b.zp;
+        } else if (name == "cycles" || name == "bytes" || name == "stack" || name == "zp" || name == "total_bytes") {
+            long& v = name == "cycles" ? b.cycles : name == "bytes" ? b.bytes : name == "stack" ? b.stack
+                    : name == "zp" ? b.zp : b.totalBytes;
             // (the base page's 256 bytes; the stack's 64 KB, 16-bit)
             long most = name == "zp" ? 256 : name == "stack" ? 0xFFFF : 0xFFFFFF;
             if (v > 0) throw err(k, "__budget: '" + name + "' given twice");
@@ -6917,16 +6918,16 @@ void Parser::parseBudgetArgs() {
                 throw err(vt, "__budget: " + name + " = 1 to " + std::to_string(most) + ", not " + std::to_string(n));
             v = n;
         } else {
-            throw err(k, "__budget: unknown limit '" + name + "' (cycles = n, bytes = n, stack = n, zp = n, exact)");
+            throw err(k, "__budget: unknown limit '" + name + "' (cycles = n, bytes = n, stack = n, zp = n, total_bytes = n, exact)");
         }
         any = true;
         if (!match(TokenType::COMMA)) break;
     }
     expect(TokenType::CLOSE_PAREN, "Expected ')' after __budget's limits");
     if (!any || !b.set())
-        throw err(start, "__budget needs a limit: cycles = n, bytes = n, stack = n or zp = n");
+        throw err(start, "__budget needs a limit: cycles = n, bytes = n, stack = n, zp = n or total_bytes = n");
     if (b.exact && b.cycles <= 0 && b.bytes <= 0)
-        throw err(start, "__budget: exact pads to cycles = n and bytes = n; stack and zp are always the most");
+        throw err(start, "__budget: exact pads to cycles = n and bytes = n; stack, zp and total_bytes are always the most");
     pendingBudget_ = b;
 }
 
