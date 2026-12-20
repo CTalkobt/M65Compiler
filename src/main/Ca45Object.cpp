@@ -18,6 +18,12 @@ Option applyOption(const std::string& arg, Settings& s, std::string& error) {
         s.reportBudget = true;
     } else if (arg == "--budget-at-link") {
         s.budgetsToLink = true;
+    } else if (arg.rfind("--call-times=", 0) == 0) {
+        if (arg.size() == 13) {
+            error = "--call-times= takes an object or a library";
+            return Option::BAD;
+        }
+        s.callTimeFiles.push_back(arg.substr(13));
     } else if (arg == "-Rmachstate") {
         s.traceMachState = true;
     } else if (arg == "--experimental") {
@@ -149,6 +155,7 @@ bool parse(Unit& unit, const std::string& sourceRaw, const std::string& inputFil
     parser.verboseOptimizer = s.verboseOptimizer;
     parser.reportBudget = s.reportBudget;
     parser.budgetsToLink = s.budgetsToLink;
+    parser.callTimeFiles = s.callTimeFiles;
     parser.traceMachState = s.traceMachState;
     parser.enableExperimental = s.enableExperimental;
     parser.warnOverflow = s.warnOverflow;

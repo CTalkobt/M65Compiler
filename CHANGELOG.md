@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45 / cc45 / ln45: `exact` with calls into another file or the library (#1185)
+
+- An `exact` cycles budget may now call a routine of another object whose time is fixed: `x * y`
+  (`__mul16`, `__mul32`), or a function of another file whose paths all take the same time. Its time
+  is counted when the padding is planned; ln45's check after the link has the last word.
+- ca45 records in each object the time of each routine its text exports (`OPT_CALLTIME`, `$1B`:
+  shortest and longest cycles, or why it is not known) and reads them with `--call-times=FILE`
+  (an object or a library, repeatable). cc45 passes the standard library's, those of `-Wl,` objects
+  and libraries, and its own `--call-times=FILE`; ln45's link-time code generation passes its inputs'.
+- A callee whose time is not fixed is an error that says why: *"calls '__divu16', whose time is not
+  known (a loop whose number of iterations is not known)"*, *"a call to '_h', a routine whose paths
+  take 13 to 16 cycles: exact cannot pad it"*. A call into an object not named says how to name it.
+- Tests: `test_budget.sh` (16- and 32-bit multiplies, one on a single way of an `if`, in both conventions, at `-O0`, `-Os`,
+  `-fno-lto`, `-fmul-call`; another file's function in one step and compiled alone, then linked;
+  a tail `jmp` into another object; the errors).
+
 ### ln45 / nm45 / objdump45: a damaged IR record refused (#1114)
 
 - `irser::validate` (run by `irser::read`) checks a read IR record against what link-time code generation

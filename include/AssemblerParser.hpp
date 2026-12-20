@@ -102,6 +102,7 @@ public:
     bool budgetsToLink = false;  // every __budget left to ln45 (its link-time code generation, #773)
     bool skipOptimize = false;   // pass 2 lays the code out only (__budget exact's padding put in, #773)
     int budgetPadRounds = 0;     // (__budget exact: the times the code was padded and laid out again)
+    std::vector<std::string> callTimeFiles;   // --call-times=FILE: objects and libraries whose routines' times exact's padding uses (#1185)
     bool traceMachState = false;
     bool enableExperimental = false;
     int seqExtractCounter = 0;   // SeqExtract routine names, unique over pass 2 iterations

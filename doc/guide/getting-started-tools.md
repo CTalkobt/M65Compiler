@@ -120,7 +120,7 @@ int main(void)
 <!-- guide: run -->
 ```console
 $ ca45 -c times.s45 -o times.o45
-Object file: times.o45 (129 bytes)
+Object file: times.o45 (151 bytes)
 $ cc45 -O2 -c main.c -o main.o45
 $ ln45 -basic -o main.prg main.o45 times.o45 -l c45.lib
 Linked 2 objects to main.prg (2302 bytes)
@@ -136,9 +136,9 @@ map of where everything went.
 <!-- guide: run -->
 ```console
 $ ar45 c mymath.lib times.o45
-Created mymath.lib (1 member, 2 symbols, 187 bytes)
+Created mymath.lib (1 member, 2 symbols, 209 bytes)
 $ ar45 t mymath.lib
-times.o45 (129 bytes)
+times.o45 (151 bytes)
 $ ln45 -basic -o main.prg main.o45 mymath.lib -l c45.lib
 ```
 
@@ -377,7 +377,7 @@ _wait_frame:
 @loop:
 ...
 $ ca45 -c wait.s45 -o wait.o45
-Object file: wait.o45 (103 bytes)
+Object file: wait.o45 (165 bytes)
 ```
 
 `.export` became `.global`, and ca65's `.proc` a plain label. What a dialect has and ca45 has not is warned about;

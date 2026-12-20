@@ -49,6 +49,7 @@ struct CompilationConfig {
     std::string overlayName;        // -foverlay=name: the code goes in that code overlay
     bool debugFile = false;         // -g: the one-step build's ln45 writes <program>.dbg
     std::vector<std::string> linkerArgs;   // -Wl,a,b / -Xlinker a: passed to the one-step build's ln45
+    std::vector<std::string> callTimeFiles;   // --call-times=FILE: routines' times for exact budgets (#1185)
     bool functionSections = false;  // -ffunction-sections: ca45 writes a section per function         // -fstack-size=N: the CPU stack's share below __stack_top (-1: ln45's default, 4096)
     bool floatCopyCallAlways = false;   // -ffloat-copy-call=always: the copy calls whatever the file's count (#1008)
     bool assumeCheck = false;           // -fassume-check: each __assume tested at run time (#768)

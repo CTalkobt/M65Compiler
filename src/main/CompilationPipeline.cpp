@@ -301,6 +301,27 @@ CompilationResult CompilationPipeline::compile() {
         // __budget (#773): with link-time code generation the code that runs is
         // made at the link, so ln45 checks every budget there, once
         if (config_.lto && needRelocatable) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--budget-at-link";
+        // (exact budgets: the times of the routines of the libraries and
+        // objects the program links, the standard library last, #1185)
+        {
+            auto addTimes = [&](const std::string& f) {
+                if (f.empty() || f[0] == '-' || f.find(' ') != std::string::npos || access(f.c_str(), R_OK) != 0) return;
+                asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--call-times=" + f;
+            };
+            for (const auto& f : config_.callTimeFiles) {
+                if (access(f.c_str(), R_OK) != 0) throw std::runtime_error("--call-times=" + f + ": cannot be read");
+                addTimes(f);
+            }
+            for (const auto& f : config_.linkerArgs) {   // (-Wl,b.o45: an object the program links)
+                size_t n = f.size();
+                if ((n > 4 && f.compare(n - 4, 4, ".o45") == 0) || (n > 4 && f.compare(n - 4, 4, ".lib") == 0)) addTimes(f);
+            }
+            std::string lib = config_.zpCallMode ? "c45.lib" : "c45_stack.lib";
+            for (const char* dir : {"../lib/build/", "../lib/cc45/"}) {
+                std::string path = config_.toolDir + dir + lib;
+                if (access(path.c_str(), R_OK) == 0) { addTimes(path); break; }
+            }
+        }
         // Trial assemblies (loop rotation, #138), at once, as the assembly
         // stage would run ca45: where each text's exported code symbols start;
         // the objects are kept, and the one of the text codegen keeps is the

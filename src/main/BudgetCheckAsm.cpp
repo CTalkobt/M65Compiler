@@ -7,12 +7,52 @@
 
 #include "AssemblerParser.hpp"
 #include "Diagnostic.hpp"
+#include "O45Archive.hpp"
+#include "O45Reader.hpp"
+#include "O45Types.hpp"
+
+#include <fstream>
+#include <iterator>
 
 namespace budget {
 
 namespace {
 
 const char* const kPadLabel = "__budget_pad_";   // (exact's labels: a branch turned round goes to one)
+
+// --call-times=FILE (#1185): the routines' times an object or a library (its
+// members') records (OPT_CALLTIME), the first file naming a routine first;
+// read once per file
+void addTimes(const O45File& obj, std::map<std::string, CallTime>& out) {
+    for (const auto& o : obj.options) {
+        if (o.type != OPT_CALLTIME) continue;
+        std::vector<CallTime> ts;
+        if (!decodeTimes(o.data, ts)) continue;
+        for (auto& t : ts) out.emplace(t.name, std::move(t));
+    }
+}
+
+const std::map<std::string, CallTime>& timesOf(const std::string& path) {
+    static std::map<std::string, std::map<std::string, CallTime>> cache;
+    auto c = cache.find(path);
+    if (c != cache.end()) return c->second;
+    std::map<std::string, CallTime>& out = cache[path];
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw AsmDiagnostics({"ca45: error: --call-times=" + path + ": cannot be read"});
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string err;
+    Ar45Archive lib;
+    O45File obj;
+    if (Ar45Reader::read(data, lib, err)) {
+        for (const auto& m : lib.members)
+            if (O45Reader::read(m.data, obj = O45File(), err)) addTimes(obj, out);
+    } else if (O45Reader::read(data, obj, err)) {
+        addTimes(obj, out);
+    } else {
+        throw AsmDiagnostics({"ca45: error: --call-times=" + path + ": neither an object nor a library"});
+    }
+    return out;
+}
 
 // the parser's budgets, loops' bounds, self-modified instructions and exact's
 // padding, as the checker takes them (any: a budget in the file)
@@ -112,6 +152,8 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
     if (!errors.empty()) throw AsmDiagnostics(errors);
     in.segments = segments;
     in.imports = imports;
+    for (const auto& f : parser.callTimeFiles)
+        for (const auto& [n, t] : timesOf(f)) in.callTimes.emplace(n, t);
     in.lines.resize(segments.size());
     // (a function's code before its first .loc, its entry: line 0, not
     // the line of the function before it)
@@ -227,6 +269,26 @@ Deferred check(AssemblerParser& parser, const std::vector<Segment>& segments, co
     return out;
 }
 
+
+std::vector<CallTime> routineTimes(AssemblerParser& parser, const std::vector<Segment>& segments,
+                                   const std::vector<std::string>& imports, const std::vector<std::string>& exports) {
+    if (exports.empty()) return {};
+    bool any;
+    Input in = gather(parser, segments, imports, any);
+    in.markers.clear();
+    std::vector<std::pair<std::string, std::pair<int, uint32_t>>> rs;
+    for (const auto& name : exports) {
+        Symbol* sym = parser.resolveSymbol(name);
+        if (!sym || !sym->isAddress) continue;
+        for (size_t i = 0; i < segments.size(); i++) {
+            const Segment& g = segments[i];
+            if (g.name != sym->segment || sym->value < g.base || sym->value - g.base >= g.body->size()) continue;
+            rs.push_back({name, {(int)i, sym->value - g.base}});
+            break;
+        }
+    }
+    return times(in, rs);
+}
 
 bool pad(AssemblerParser& parser, const std::vector<Segment>& segments, const std::vector<std::string>& imports) {
     bool any = false;

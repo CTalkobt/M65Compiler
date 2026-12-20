@@ -95,6 +95,7 @@ option_data   (option_length - 2 bytes)   ; at most 253 bytes
 | `$18`  | `OPT_DEBUG_VARS`   | with `.dbg_var` or line info (cc45: always) | ln45 `-g`, objdump45 `-g` | Variables: kind, scope, C name, type, location (1.12) |
 | `$19`  | `OPT_IR`           | cc45 from `-O1` (not `-fno-lto`) | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
 | `$1A`  | `OPT_BUDGET`       | ca45, for a `.budget` it leaves to the link | ln45 (checks it on the program linked) | `__budget` limits and the line map of their code (1.14) |
+| `$1B`  | `OPT_CALLTIME`     | ca45, for the routines its text exports | ca45 `--call-times` (`exact`'s padding), ln45's link-time code generation | Each exported routine's time, or why it is not known (1.15) |
 | `$50`  | (retired)          | never | skipped | Once the cross-module optimisation hints (1.9) |
 
 Unknown options are skipped.
@@ -288,6 +289,20 @@ offsets are in the object's text (its sub-segments merged), numbers 4 bytes litt
 ln45 places each offset in the program (`--gc-inputs`, compacting an object, moves them with its
 code), follows the paths through the linked code
 (`O45Linker::checkBudgets`, `BudgetCheck.hpp`) and reports at the line and column given.
+
+### 1.15 Routines' times (`OPT_CALLTIME`)
+
+The time of each routine the object's text exports (#1185), for `exact` budgets in other objects
+whose code calls it: ca45 follows the routine's paths from its first instruction to its return as
+it follows a budget's (`BudgetCheck.hpp`; an unknown page crossing counted, so a routine whose
+branches may cross a page has a shortest and a longest). ca45 `--call-times=FILE` reads them, and
+so does ln45's link-time code generation from its inputs. Each record's payload (at most 253 bytes)
+is a run of entries, each a kind byte and its data (numbers 4 bytes little-endian):
+
+| Kind | Data |
+|------|------|
+| `T` | A routine's time: its name (NUL-terminated), the shortest and the longest path's cycles (at 40 MHz, the `rts` included, not the caller's `jsr`) |
+| `U` | A routine whose time is not known: its name, then why (each NUL-terminated; *"a loop whose number of iterations is not known"*) |
 
 ## 2. Segment Bodies
 
