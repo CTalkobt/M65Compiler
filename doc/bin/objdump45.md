@@ -117,7 +117,7 @@ SYMBOL TABLE (math.o45):
 00000000 B _add__param_a
 ```
 
-Imports, then exports in file order. Letters as in [nm45](nm45.md): `U`, `T`, `D`, `B`, `Z`, `A`, `W` (weak); functions with an attribute record show it in brackets (as `nm45 -f`: the convention, the `leaf`, `reentrant`, `static_alloc`, `zeroalloc` and `isr` flags, the base-page bytes used, clobbered and released as hex address ranges, the registers and flags clobbered).
+Imports, then exports in file order. Letters as in [nm45](nm45.md): `U`, `T`, `D`, `B`, `Z`, `A`, `W` (weak); functions with an attribute record show it in brackets (as `nm45 -f`: the convention, the `leaf`, `reentrant`, `static_alloc`, `zeroalloc`, `isr`, `ret_carry` (`__carry`) and `ret_regs` (`__regs`) flags, the base-page bytes used, clobbered and released as hex address ranges, the registers and flags clobbered).
 
 ### Relocation Entries (`-r`)
 

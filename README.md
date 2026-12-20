@@ -42,13 +42,20 @@ The compilation process follows a multi-pass pipeline (`cc45 file.c -o file.prg`
   stack frame for every function not on a call cycle, and for most that only call themselves (SAC), with ln45 overlaying the storage of functions
   never active at once; the stack convention for the rest, and ln45 bridging calls between the two
   ([calling conventions](doc/architecture/calling-conventions.md)).
+- **The whole program optimized at link time**: each object carries its IR, and ln45 generates the code
+  again for the program it links (on by default): the base page chosen for the whole program, inlining
+  and call cycles across files, calls between conventions without thunks
+  ([link-time code generation](doc/architecture/link-time-codegen.md)).
 - **A program that leaves the machine alone**: it runs in a base page of its own, so the ROM's page 0 is
   untouched, and returns to BASIC with its exit status.
 - **Larger than bank 0**: code overlays and `__far` functions kept in banks 4-5 or attic RAM, brought in by
   DMA or MAP when called; `__bank(n)` data.
 - **C, with extensions where the hardware wants them**: C99/C11 and the GCC extensions most code uses,
-  plus `__zp`, `__bit`, `__far` / `__near` pointers, `__interrupt`, fixed point, struct methods and
-  operator overloading, `__jsr` for ROM calls ([cc45](doc/bin/cc45.md)). One deliberate difference: plain
+  plus `__zp`, `__bit`, `__far` / `__near` pointers, `__interrupt`, fixed point, packed BCD (`__bcd(D)`),
+  `__striped` arrays, PETSCII / screen-code / ASCII character types, struct methods, constructors and
+  operator overloading, namespaces, `__jsr` for ROM calls, results in the carry or in registers
+  (`__carry`, `__regs`), facts for the optimizer (`__assume`), and `__budget` limits on a function's or a
+  block's cycles and bytes, checked at build time, cycle-exact with `exact` ([cc45](doc/bin/cc45.md)). One deliberate difference: plain
   `char`/`int`/`long` are unsigned unless declared `signed` (`-fsigned-default` for standard C).
 - **One toolchain**: compiler, assembler, linker and librarian share one object format (`.o45`) with
   function attributes the linker checks; linters, a formatter, inspectors, a debugger, disk images, data

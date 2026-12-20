@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Docs: the overview pages brought up to date
+
+- ROADMAP.md: the extensions and v2.0 tasks done since it was written marked done (`__striped`, `__assume`,
+  `__carry` / `__regs`, `__bcd`, budgets, encoding-typed characters, inter-TU optimization as link-time code
+  generation, LTO), and the queued issues since closed.
+- README.md: the design section names the new extensions and link-time code generation.
+- glossary.md (`__carry`, `__regs`, `__budget`, LTO), getting-started-c.md, ir.md (the `striped_load` /
+  `striped_store`, `mark` and `assume` opcodes; the budget, `__assume`, `__carry` and `__regs` fields),
+  calling-conventions-quick-reference.md (the `__carry` and `__regs` results), objdump45.md (`ret_carry`,
+  `ret_regs`), link-time-codegen.md (the record's format version).
+
 ### cc45: `__regs`, a small struct result in A, X, Y, Z (#770)
 
 - `__regs struct pt f(...)` (`__attribute__((regs))`) returns a struct or union of 1, 2 or 4 bytes in

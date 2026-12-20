@@ -92,9 +92,10 @@ Also in the release: `__builtin_trap` (#761), `cbm_delete` / `cbm_rename` / `cbm
 
 ## Queued
 
-Moved to the milestones. Open there: #622 (release housekeeping, v1.5); #645 (the future headers), #656 (bitplane screens),
-#756 / #757 (software sprites, particles), #248 (pluggable allocation) for v1.7.0; #59 (inter-TU optimization), #65
-(graph-colouring allocation) for v2.0; #143 (the C64IDE AI integration on Linux) for v2.2.
+Moved to the milestones. Open there: #143 (the C64IDE AI integration on Linux) for v2.2. Since done: #622 (release
+housekeeping, v1.5); #645 (the future headers), #656 (bitplane screens), #756 / #757 (software sprites, particles), #248
+(allocation reports) for v1.7.0; #59 (inter-TU optimization, as link-time code generation) and #65 (locals never live
+together share bytes) for v2.0.
 
 Done since v1.1.0 and formerly listed here: `__zp` globals (#67), `break N` (#71), `__likely` / `__unlikely` (#75), `__pure` / `__const` (#76), the Docker images on a registry (#625), al45 style rules and af45 (#611), basic45 mixed programs (#577).
 
@@ -102,26 +103,26 @@ Done since v1.1.0 and formerly listed here: `__zp` globals (#67), `break N` (#71
 
 ## Language Extension Candidates
 
-Extensions that would make C convert to shorter or faster 45GS02 code. Not assigned to a release (milestone `Future`); in the order they would pay.
+Extensions that would make C convert to shorter or faster 45GS02 code. Open ones are not assigned to a release (milestone `Future`); in the order they would pay. Done since the list was made (in the next release, see `CHANGELOG.md`): `__striped` arrays (#767), `__assume` (#768), results in flags and registers (`__carry` and `__regs`, #770), the BCD type `__bcd(D)` (#771), budgets (#773, with #774) and encoding-typed characters (#778).
 
 | Extension | What it gives | Notes |
 |-----------|---------------|-------|
-| `__striped` arrays (#767) | An array of structs or 16-bit values stored as one byte array per byte of the element: `a[i].hp` is `ldx i` / `lda a_hp,x`, with no multiply and no pointer | The keyword is reserved (no effect yet); design in `doc/architecture/striped-arrays.md`. An element has no plain address (`&a[i]`, `memcpy` over the array); arrays over 256 elements need a second scheme |
-| `__assume(expr)` and value ranges (#768) | A fact the compiler cannot derive (`__assume(i < 40)`): an index kept in X or Y, no high-byte arithmetic, no carry propagation | Feeds the known-bits tracking (#350) and type narrowing; makes `__striped` more useful |
+| `__striped` arrays (#767) | An array of structs or 16-bit values stored as one byte array per byte of the element: `a[i].hp` is `ldx i` / `lda a_hp,x`, with no multiply and no pointer | **Done** ([cc45](doc/bin/cc45.md), `doc/architecture/striped-arrays.md`) |
+| `__assume(expr)` and value ranges (#768) | A fact the compiler cannot derive (`__assume(i < 40)`): an index kept in X or Y, no high-byte arithmetic, no carry propagation | **Done** ([cc45](doc/bin/cc45.md)) |
 | Compile-time generated tables (#769) | A `static const` array written as a formula of its index, evaluated by the compiler: the lookup tables that replace multiply, divide, sine and row addresses | A loop around `ConstEval` in an initializer |
-| Results in flags and registers (#770) | A function that returns a status in the carry flag, or two small values in A and X, as the ROM and hand-written assembly do | Touches the calling convention, the function records of `.o45` and ln45's convention thunks |
-| A BCD type (#771) | Decimal-mode arithmetic for scores and counters: no division by ten to print | Small and self-contained |
+| Results in flags and registers (#770) | A function that returns a status in the carry flag, or two small values in A and X, as the ROM and hand-written assembly do | **Done**: `__carry` (a `bool` in the carry) and `__regs` (a struct of 1, 2 or 4 bytes in A, X, Y, Z); ln45 checks each call against the definition ([cc45](doc/bin/cc45.md#results-in-the-carry-__carry)) |
+| A BCD type (#771) | Decimal-mode arithmetic for scores and counters: no division by ten to print | **Done**: `__bcd(D)` ([cc45](doc/bin/cc45.md)) |
 
 Less conventional ones, which fit what cc45 already has (static frames, ln45's call graph, the measured cycle table). None has been checked against the source for parts that exist.
 
 | Extension | What it gives | Notes |
 |-----------|---------------|-------|
 | Coroutines on static frames (`yield`) (#772) | A function that suspends and resumes: game entities, music drivers and scripted sequences as straight-line code instead of hand-written state machines | A non-recursive function's locals are already in fixed storage (SAC): suspending costs two bytes for the resume address |
-| Budgets (`__budget(cycles = n, bytes = n, exact)`) (#773, with #774) | Moved to v2.0 (2026-12-15); see the v2.0 table | |
+| Budgets (`__budget(cycles = n, bytes = n, exact)`) (#773, with #774) | Moved to v2.0 (2026-12-15); see the v2.0 table | **Done** |
 | Compile-time functions (#775) | A C function evaluated by the compiler when its arguments are constant | Generalises the generated tables; `ConstEval` |
 | Variables in instruction operands (#776) | A variable kept in the immediate operand of the instruction that reads it (`lda #imm`, no storage of its own): the hand-coder's trick for inner loops | Safe for non-recursive functions, whose every read and write the compiler knows; not for code run from ROM |
 | Atomic blocks (`__atomic { ... }`) (#777) | Interrupts off around a block and the state before restored, nesting correctly | Replaces inline `sei` / `cli` |
-| Encoding-typed characters (#778) | PETSCII, screen codes and ASCII as distinct character types: a screen-code string passed to a PETSCII routine is a compile error | The string prefixes exist (`p"…"`, `s"…"`, `a"…"`); the encoding is lost once the literal has its type |
+| Encoding-typed characters (#778) | PETSCII, screen codes and ASCII as distinct character types: a screen-code string passed to a PETSCII routine is a compile error | **Done** ([cc45](doc/bin/cc45.md)) |
 
 ---
 
@@ -234,12 +235,13 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 |------|----------|--------|
 | `long long` / `unsigned long long` (64-bit) | parser, codegen | **done** (maps to `struct __int64` + `__intN_*` runtime) |
 | Variable-Length Arrays (VLA) | parser, codegen | **done** (stack allocation through `alloca`) |
-| Inter-TU optimization (Phase 4) | optimizer | **open** (#59: the Phase 91/96.5/99/100 code is in `lib45-phases.a`, linked by no tool; live across objects: ln45's convention thunks, SAC checks and storage overlaying) |
+| Inter-TU optimization (Phase 4) | optimizer | **done** (#59) as link-time code generation, on by default: the base page chosen for the program (#1052), call cycles across files (#1054), calls between conventions without thunks (#1055), inlining across files (#1056); the old Phase 91/96.5/99/100 code removed (#1083) ([design](doc/architecture/link-time-codegen.md)) |
+| Results in flags and registers: `__carry`, `__regs` | parser, codegen, linker | **done** (#770) |
 | Assembler peephole optimizer (Phase 5) | asm | **done** (AssemblerOptimizer + MachineState tracking) |
 | `mega65.h` platform library | stdlib | **done** (VIC-IV, SID, CIA, DMA, math accel, audio, FDC, SD, Ethernet, Hypervisor, keyboard) |
 | File I/O wrapper (`disk.h`) | stdlib | **done** (FILE I/O + CBM file handle I/O in `stdio.h`) |
 | Comprehensive validation suite (50+ test programs) | test | **done** (320 test programs) |
-| Budgets: `__budget(cycles = n, bytes = n, exact)` on a function or a block (the build fails when the code can take longer or be larger than stated; `exact` pads to the limit) | parser, codegen, linker | **open** (#773; cycle-exact blocks, #774, are merged into it as `exact`; added 2026-12-15) |
+| Budgets: `__budget(cycles = n, bytes = n, exact)` on a function or a block (the build fails when the code can take longer or be larger than stated; `exact` pads to the limit) | parser, codegen, linker | **done** (#773; cycle-exact blocks, #774, merged into it as `exact`; also `stack`, `zp` and `total_bytes`) |
 
 ---
 
@@ -247,7 +249,7 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 
 - ~~Floating-point support~~ — **done** (CBM 40-bit via BASIC 65 ROM; 27 math functions)
 - Lambda expressions — #779
-- Link-Time Code Generation (LTO) — #780; the Phase 100 LTCO code exists but is not connected (`doc/architecture/cross-module-optimization.md`)
+- ~~Link-Time Code Generation (LTO)~~ — **done** in v2.0 (#780, replaced by #1051–#1056; `doc/architecture/link-time-codegen.md`)
 - Static analysis & sanitizers — static analysis **done** as the linters cl45 and al45 (v1.5.0); sanitizers #781
 
 ### Optimizer — Remaining Items

@@ -154,7 +154,7 @@ Unknown options are already skipped, so existing readers are unaffected.
 **The stream.**
 
 ```
-header:   "IR45", format version (1), cc45 build hash (the hash cc45.sum is made from), options digest
+header:   "IR45", format version (`IRSerializer.hpp`'s `FORMAT`: 9), cc45 build hash (the hash cc45.sum is made from), options digest
 strings:  count, then each string (varint length + bytes); everything below names strings by index
 options:  the codegen inputs (§B.4)
 module:   ir::Module's fields (globals, initializers, string literals, sections, overlay, externs,

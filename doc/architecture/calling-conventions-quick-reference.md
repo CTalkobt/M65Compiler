@@ -29,6 +29,10 @@ document for details and examples.
 char / _Bool          A
 int / short / ptr     A (lo), X (hi)
 long                  A X Y Z (Q)
+bool of a __carry function
+                      the carry flag (A is not part of it)
+struct / union of 1, 2 or 4 bytes of a __regs function
+                      A; A X; A X Y Z (first byte in A), no __sret
 float, struct, union, long long
                       the caller passes a hidden __sret pointer as the
                       first parameter; the callee writes through it and
