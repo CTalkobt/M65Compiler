@@ -825,6 +825,7 @@ private:
     int64_t bssLenBeforeZpPage_ = -1;  // BSS length before the __zp_page block was added
     std::map<std::string, int> funcObjMode_;  // function -> its object's cc45 mode (1 zp, 0 stack)
     std::map<std::string, std::set<std::string>> funcZpCalls_;  // function -> callees its object calls with the ZP convention (cc45.zpcall.<callee>)
+    std::map<std::string, std::set<std::string>> funcRegsCalls_;   // ... the __regs callees it reads A, X, Y, Z of (cc45.regscall.<callee>, #770)
     std::map<std::string, std::set<std::string>> funcCarryCalls_;  // function -> the __carry callees its object reads the carry of (cc45.carrycall.<callee>, #770)
     std::map<std::string, std::set<std::string>> funcStackCalls_;  // function -> callees its ZP-mode object calls with the stack convention (cc45.stackcall.<callee>, #1060)
     int funcMode(const std::string& fn) const;

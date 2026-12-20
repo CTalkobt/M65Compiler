@@ -1143,6 +1143,10 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             const std::string& rt = fit->second->returnType;
             return {mapType(rt, 0), rt, false, ir::Type::VOID, sit->second};
         }
+        if (structReturningFunctions_.count(cname) && fit != allFunctions_.end()) {   // (__regs, #770)
+            const std::string& rt = fit->second->returnType;
+            return {mapType(rt, 0), rt, false, ir::Type::VOID, getTypeSize(rt, 0)};
+        }
         auto it = functionReturnTypes_.find(cname);
         if (it != functionReturnTypes_.end()) {
             bool sig = false; // unsigned by default
@@ -1919,29 +1923,38 @@ void IRBuilder::visit(TranslationUnit& node) {
         fl.splice(fl.end(), head);
         for (auto& pr : parts) fl.splice(fl.end(), pr.second);
     }
-    // a __carry function is only called by name (#770): through a pointer
-    // the call could not know its result is the carry
-    if (!module_.carryFunctions.empty()) {
+    // a __carry or __regs function is only called by name (#770): through
+    // a pointer the call could not know its result is the carry (or in the
+    // registers, not through __sret)
+    auto special = [&](const std::string& n) { return module_.carryFunctions.count(n) || module_.regsFunctions.count(n); };
+    auto why = [&](const std::string& n) {
+        return module_.carryFunctions.count(n) ? std::string("__carry function '") + n.substr(1) + "' cannot be taken"
+                                               : std::string("__regs function '") + n.substr(1) + "' cannot be taken";
+    };
+    auto how = [&](const std::string& n) {
+        return module_.carryFunctions.count(n) ? std::string("a call through a pointer reads its result from A")
+                                               : std::string("a call through a pointer passes __sret and reads its result there");
+    };
+    if (!module_.carryFunctions.empty() || !module_.regsFunctions.empty()) {
         auto addrErr = [&](const std::string& name, const ir::SourceLoc& at) {
             errors_.push_back(formatDiagnostic(at.file, at.line, at.column, Severity::Error,
-                "the address of the __carry function '" + name.substr(1) +
-                "' cannot be taken (a call through a pointer reads its result from A)"));
+                "the address of the " + why(name) + " (" + how(name) + ")"));
         };
         for (const auto& fn : module_.functions)
             for (const auto& blk : fn.blocks)
                 for (const auto& in : blk.insts) {
                     if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID) continue;
                     for (const ir::Operand* o : {&in.src1, &in.src2})
-                        if (o->kind == ir::OperandKind::GLOBAL && module_.carryFunctions.count(o->name)) addrErr(o->name, in.loc);
+                        if (o->kind == ir::OperandKind::GLOBAL && special(o->name)) addrErr(o->name, in.loc);
                 }
         for (const auto& g : module_.globals) {
             std::set<std::string> ls(g.initLabels.begin(), g.initLabels.end());
             for (const auto& [off, l] : g.initWords) ls.insert(l);
             for (const auto& l : ls)
-                if (module_.carryFunctions.count(l))
-                    errors_.push_back("error: the address of the __carry function '" + l.substr(1) + "' cannot be taken (in the initializer of '" +
+                if (special(l))
+                    errors_.push_back("error: the address of the " + why(l) + " (in the initializer of '" +
                                       (g.name.size() > 1 && g.name[0] == '_' ? g.name.substr(1) : g.name) +
-                                      "'; a call through a pointer reads its result from A)");
+                                      "'; " + how(l) + ")");
         }
     }
 }
@@ -2124,6 +2137,21 @@ void IRBuilder::visit(FunctionDeclaration& node) {
                 std::string("a ") + (node.isMethod ? "struct method" : "nested function") + " cannot be __carry"));
         if (node.returnsCarry) module_.carryFunctions.insert("_" + node.name);
     }
+    // __regs (#770): likewise every declaration or none (a caller passes
+    // __sret or reads A, X, Y, Z as its prototype says)
+    {
+        auto [rd, fresh] = regsDecl_.emplace(node.name, node.returnsRegs);
+        if (!fresh && rd->second != node.returnsRegs)
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                "'" + node.name + "' is declared " + (node.returnsRegs ? "__regs here but not before" : "without __regs here but __regs before") +
+                " (its callers read its result from the registers or through __sret as their declaration says)"));
+        if (node.returnsRegs && node.isInterrupt)
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                "an __interrupt function cannot be __regs (it returns nothing)"));
+        if (node.returnsRegs && (node.isMethod || node.isNested))
+            errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                std::string("a ") + (node.isMethod ? "struct method" : "nested function") + " cannot be __regs"));
+    }
     if (alwaysInlineNames_.count(node.name) && noInlineNames_.count(node.name) && node.body) {
         warnings_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Warning,
             "function '" + node.name + "' has both always_inline and noinline; ignoring always_inline"));
@@ -2141,6 +2169,27 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         bool retFloat = node.returnPointerLevel == 0 &&
                         mapType(node.returnType, 0) == ir::Type::F32;
         bool retAggregate = node.returnPointerLevel == 0 && structs_.count(getAggregateName(node.returnType));
+        // __regs (#770): a struct/union of 1, 2 or 4 bytes comes back in A,
+        // X, Y, Z as an integer of its size, with no __sret
+        if (node.returnsRegs) {
+            int rsz = retAggregate ? getTypeSize(node.returnType, 0) : 0;
+            if (!retAggregate)
+                errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                    "__regs needs a function returning a struct or union: '" + node.name + "' returns " +
+                    (node.returnType.empty() ? std::string("int") : node.returnType)));
+            else if (rsz != 1 && rsz != 2 && rsz != 4)
+                errors_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Error,
+                    "__regs needs a result of 1, 2 or 4 bytes (A; A and X; A, X, Y and Z): '" + node.name + "' returns " +
+                    node.returnType + ", " + std::to_string(rsz) + " bytes"));
+            else {
+                structReturningFunctions_.insert(node.name);
+                module_.regsFunctions.insert("_" + node.name);
+                retAggregate = false;
+                if (!node.parameters.empty() && node.parameters[0].name == "__sret")
+                    node.parameters.erase(node.parameters.begin());
+                sretSize_.erase(node.name);
+            }
+        }
         if (retFloat || retAggregate) {
             sretSize_[node.name] = retFloat ? 5 : getTypeSize(node.returnType, 0);
             if (retFloat) sretFloat_.insert(node.name);
@@ -2172,6 +2221,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         functionParamTypes_[node.name] = ptypes;
         functionParamSigned_[node.name] = psigned;
         functionReturnTypes_[node.name] = sretSize_.count(node.name) ? ir::Type::PTR
+                                        : structReturningFunctions_.count(node.name) ? regsType(getTypeSize(node.returnType, 0))
                                                                       : mapType(node.returnType, node.returnPointerLevel);
         functionReturnSigned_[node.name] = node.isSigned;
         if (node.isVariadic) variadicFunctions_.insert(node.name);
@@ -2330,6 +2380,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
             }
         }
         if (sretSize_.count(node.name)) shouldInline = false;  // result goes through __sret
+        if (structReturningFunctions_.count(node.name)) shouldInline = false;  // (__regs, #770)
         for (int agg : paramAggSizes_[node.name]) if (agg) shouldInline = false;  // by-copy aggregate param
         if (shouldInline && (forced || stmtCount <= INLINE_MAX_STMTS)) {
             inlineCandidates_[node.name] = &node;
@@ -2337,6 +2388,10 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     }
 
     if (sretSize_.count(node.name)) fn.returnType = ir::Type::PTR;  // returns the __sret pointer
+    if (structReturningFunctions_.count(node.name)) {   // (__regs, #770: the struct's bytes in A, X, Y, Z)
+        fn.returnType = regsType(getTypeSize(node.returnType, 0));
+        fn.retRegs = true;
+    }
 
     std::vector<std::pair<std::string, int>> sigParams;   // (as a pointer to it declares them)
     for (const auto& p : node.parameters) {
@@ -3995,6 +4050,11 @@ bool IRBuilder::inlineParamAssigned(Statement* body, const std::string& name) {
     };
     stmtAssigns = st;
     return st(body);
+}
+
+// __regs (#770): the integer type a struct result of size bytes comes back as
+ir::Type IRBuilder::regsType(int size) {
+    return size == 1 ? ir::Type::I8 : size == 2 ? ir::Type::I16 : ir::Type::I32;
 }
 
 // Does the function being built return a struct/union (by value)?
@@ -8827,11 +8887,10 @@ normal_call:
         auto it = functionReturnTypes_.find(node.name);
         if (it != functionReturnTypes_.end()) retType = it->second;
 
-        // Allocate a vreg for the struct destination
+        // the result, A / A:X / A:X:Y:Z as an integer of the struct's size
+        // (__regs, #770); as an sret call's 1-, 2- or 4-byte result, a value
+        // (f().m stores it to a hidden local first)
         structDest = allocVreg(retType);
-        if (currentFunc_) {
-            currentFunc_->memoryVregs.insert(structDest.vregId);
-        }
     }
 
     // Struct/union/float result: pass the result buffer as the hidden first argument

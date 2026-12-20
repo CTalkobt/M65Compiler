@@ -324,6 +324,11 @@ void Parser::nsDeclaration() {
 // function returning bool (a value, not a pointer to one); not an interrupt
 // handler (its rti restores the flags) nor main (crt0 reads A:X)
 void Parser::unusedCarry() {
+    if (pendingRegs_) {   // (#770: __regs, likewise a function's)
+        pendingRegs_ = pendingCarry_ = false;
+        throw std::runtime_error(formatDiagnostic(pendingRegsAt_.sourceFile, pendingRegsAt_.line, pendingRegsAt_.column,
+            Severity::Error, "__regs applies to a function returning a struct or union (not to a pointer to one, nor a variable)"));
+    }
     if (!pendingCarry_) return;
     pendingCarry_ = false;
     throw std::runtime_error(formatDiagnostic(pendingCarryAt_.sourceFile, pendingCarryAt_.line, pendingCarryAt_.column,
@@ -331,11 +336,20 @@ void Parser::unusedCarry() {
 }
 
 void Parser::applyCarry(FunctionDeclaration& f) {
-    if (!pendingCarry_) return;
-    pendingCarry_ = false;
     auto err = [&](const std::string& m) {
         throw std::runtime_error(formatDiagnostic(f.sourceFile, f.line, f.column, Severity::Error, m));
     };
+    // __regs (#770): its struct type's size is checked by IRBuilder
+    if (pendingRegs_) {
+        pendingRegs_ = false;
+        if (pendingCarry_) { pendingCarry_ = false; err("a function cannot be both __carry and __regs"); }
+        if (f.returnPointerLevel != 0)
+            err("__regs needs a function returning a struct or union: '" + f.name + "' returns a pointer");
+        if (f.name == "main") err("main cannot be __regs (crt0 reads its result from A and X)");
+        f.returnsRegs = true;
+    }
+    if (!pendingCarry_) return;
+    pendingCarry_ = false;
     if (f.returnPointerLevel != 0 || (f.returnType != "_Bool" && f.returnType != "bool"))
         err("__carry needs a function returning bool: '" + f.name + "' returns " +
             (f.returnType.empty() ? std::string("int") : f.returnType) + std::string(f.returnPointerLevel, '*'));
@@ -3632,6 +3646,11 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
     decl->section = takePendingSection(true);
     decl->bank = takePendingBank();
     pendingPurity_ = 0;   // (on a variable: no effect)
+    if (pendingRegs_) {   // (#770: likewise)
+        pendingRegs_ = pendingCarry_ = false;
+        throw std::runtime_error(formatDiagnostic(decl->sourceFile, decl->line, decl->column, Severity::Error,
+            "__regs applies to a function returning a struct or union, not to '" + decl->name + "'"));
+    }
     if (pendingCarry_) {   // (#770: a function's; not a pointer's, whose calls could not know it)
         pendingCarry_ = false;
         throw std::runtime_error(formatDiagnostic(decl->sourceFile, decl->line, decl->column, Severity::Error,
@@ -6025,6 +6044,7 @@ bool Parser::tryParseAttribute() {
             if (canonical == "always_inline") pendingAlwaysInline_ = true;
             if (canonical == "noinline") pendingNoInline_ = true;
             if (canonical == "carry") { pendingCarry_ = true; pendingCarryAt_ = tokens[pos - 1]; }   // (#770)
+            if (canonical == "regs") { pendingRegs_ = true; pendingRegsAt_ = tokens[pos - 1]; }      // (#770)
             // noescape on an object: keep it with its code (Issue #301); on
             // a parameter (Clang's meaning) it has no effect
             if (canonical == "noescape") pendingNoescape_ = true;
@@ -6107,7 +6127,7 @@ bool Parser::tryParseAttribute() {
 
             // Recognized — silently accept
             if (canonical == "noinline" || canonical == "noclone" || canonical == "packed" || canonical == "noescape" ||
-                canonical == "always_inline" || canonical == "gnu_inline" || canonical == "carry" ||
+                canonical == "always_inline" || canonical == "gnu_inline" || canonical == "carry" || canonical == "regs" ||
                 canonical == "unused" || canonical == "used" || canonical == "weak" ||
                 canonical == "const" || canonical == "pure" || canonical == "flatten" ||
                 canonical == "cold" || canonical == "hot" || canonical == "nothrow" ||

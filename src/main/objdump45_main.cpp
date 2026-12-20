@@ -2363,6 +2363,7 @@ static Json funcAttrModel(const O45FuncAttr& fa) {
     if (fa.flags & FUNC_FLAG_ZERO_ALLOC) flags.push(Json::string("zeroalloc"));
     if (fa.flags & FUNC_FLAG_ISR) flags.push(Json::string("isr"));
     if (fa.flags & FUNC_FLAG_RET_CARRY) flags.push(Json::string("ret_carry"));
+    if (fa.flags & FUNC_FLAG_RET_REGS) flags.push(Json::string("ret_regs"));
     a.set("flags", std::move(flags));
     std::string regs, fl;
     for (int i = 0; i < 4; i++) if (fa.regClobbers & (1 << i)) regs += "AXYZ"[i];

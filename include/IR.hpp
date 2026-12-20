@@ -266,6 +266,7 @@ struct Function {
     bool isNaked = false;
     bool isRegparm = false;
     bool retCarry = false;   // __carry (#770): its bool result is the carry flag, not A
+    bool retRegs = false;    // __regs (#770): its struct result is in A, X, Y, Z, not through __sret
     // __budget(...) (#773): its limits (0: none), ca45 checks them on its code
     long budgetCycles = 0, budgetBytes = 0;
     long budgetStack = 0, budgetZp = 0;   // (#773: stack = n, zp = n)
@@ -401,6 +402,7 @@ struct Module {
     // __carry functions declared or defined here ("_name", #770): a call's
     // result is the carry flag
     std::set<std::string> carryFunctions;
+    std::set<std::string> regsFunctions;   // __regs (#770): a struct result in A, X, Y, Z (names with "_")
     // globals declared volatile ("_name"): CSE never reuses a load of one (#320)
     std::set<std::string> volatileGlobals;
 

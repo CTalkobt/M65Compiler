@@ -2487,6 +2487,14 @@ for cymode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "frame|-fno-staticallo
     xemu_case "FAIL: test_carry_xemu.c $cyname (compilation/linking failed)" "src/test-resources/test_carry_xemu.c" "build/test/test_carry_${cyname}_xemu.prg" "$cyflags" -- "test_carry_$cyname" "build/test/test_carry_${cyname}_xemu.prg" "C0C0" 24 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: __regs (#770): a small struct result in A, X, Y, Z; both conventions,
+# -O0, -Os and stack frames
+for rgmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "frame|-fno-staticalloc"; do
+    IFS='|' read -r rgname rgflags <<< "$rgmode"
+    echo "Testing test_regs_xemu.c ($rgname)..."
+    xemu_case "FAIL: test_regs_xemu.c $rgname (compilation/linking failed)" "src/test-resources/test_regs_xemu.c" "build/test/test_regs_${rgname}_xemu.prg" "$rgflags" -- "test_regs_$rgname" "build/test/test_regs_${rgname}_xemu.prg" "C0C0" 16 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

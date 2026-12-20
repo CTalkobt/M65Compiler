@@ -40,6 +40,7 @@ Return values work the same way in every mode (§2).
 | `short`, `int`, pointers (16-bit) | A = low byte, X = high byte |
 | `long` (32-bit) | Q register: A = byte 0, X = byte 1, Y = byte 2, Z = byte 3 |
 | `bool` of a `__carry` function (#770) | the carry flag; A is not part of the result |
+| `struct` / `union` of 1, 2 or 4 bytes of a `__regs` function (#770) | A; A and X; A, X, Y and Z (first byte in A), as an integer of its size |
 | `float` / `double` / `long double` (5-byte CBM float), `struct`, `union`, `long long` (which is `struct __int64`) | memory, through a hidden result pointer (sret) |
 
 **Hidden result pointer (sret).** For a float or aggregate return, the caller
@@ -48,8 +49,8 @@ buffer's address as an extra first parameter named `__sret`: at `$10` under
 the ZP convention, or as the last word pushed under the stack convention. The
 callee writes the value through that pointer and returns the pointer in A:X.
 
-No struct is returned in registers, whatever its size. There is no shared
-static return temporary.
+No struct is returned in registers, whatever its size, unless its function is
+declared `__regs` (below). There is no shared static return temporary.
 
 **`__carry` (#770).** A function declared `__carry` returns its `bool` in the
 carry flag, as ROM routines do: its returns end in `sec` / `clc`, a compare's
@@ -62,6 +63,13 @@ flags). The definition's attribute record has `FUNC_FLAG_RET_CARRY`
 (`.func_flags ret_carry`); an object whose calls read the carry exports
 `cc45.carrycall.<callee>`, and ln45 checks each call from a cc45 object
 against a callee with attributes, both ways ([cc45](../bin/cc45.md#results-in-the-carry-__carry)).
+
+**`__regs` (#770).** A function declared `__regs` returns its struct or union
+of 1, 2 or 4 bytes in A, X, Y, Z as an integer of that size, with no `__sret`
+parameter; its callers store the registers. The definition's attribute record
+has `FUNC_FLAG_RET_REGS` (`.func_flags ret_regs`); an object whose calls read
+the registers exports `cc45.regscall.<callee>`, checked by ln45 as `__carry`
+is ([cc45](../bin/cc45.md#struct-results-in-registers-__regs)).
 
 ## 3. Parameters
 
