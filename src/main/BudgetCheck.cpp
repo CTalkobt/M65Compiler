@@ -221,6 +221,7 @@ public:
     // exact (ca45): the padding that brings each exact budget nearer its
     // limits (none: they are met, or an error says why they cannot be)
     std::vector<Pad> plan(std::vector<std::string>& errors) {
+        extCalls_ = true;   // (a call into another object whose time is given: that time, #1185)
         std::vector<Pad> pads;
         std::vector<std::pair<size_t, size_t>> mine(in_.markers.size(), {0, 0});   // each marker's pads
         for (size_t mi = 0; mi < in_.markers.size(); mi++) {
@@ -274,7 +275,8 @@ public:
                 }
             } catch (const PathError& pe) {
                 calleeOnPath_.clear();
-                report(head + ": " + (pe.external ? pe.msg + ": exact pads only code whose callees are in its own file"
+                report(head + ": " + (pe.external ? pe.msg + ", and ca45 is not given its time: exact pads a call into "
+                                                             "another object only when it is (ca45 --call-times=FILE)"
                                                   : pe.msg) + lineSuffix(pe));
                 continue;
             }
@@ -402,6 +404,28 @@ public:
         return out;
     }
 
+    // a routine's time from its first instruction to its return (#1185)
+    CallTime timeOf(const std::string& name, uint64_t k) {
+        CallTime t;
+        t.name = name;
+        try {
+            Span sp = calleeSpan(k, k);
+            if (sp.none) throw PathError{"no path returns", k};
+            t.known = true;
+            t.lo = sp.lo;
+            t.hi = sp.hi;
+        } catch (const PathError& pe) {
+            calleeOnPath_.clear();
+            std::string w = pe.msg;
+            for (const char* cut : {" (", ": its time is not known"}) {
+                size_t at = w.find(cut);
+                if (at != std::string::npos) w.erase(at);
+            }
+            t.why = w.size() > 160 ? w.substr(0, 160) : w;
+        }
+        return t;
+    }
+
 private:
     struct Region;
 
@@ -522,8 +546,8 @@ private:
     struct Step {
         enum Kind { Ret, Next, Jump, Cond } kind = Next;
         long own = 0, taken = 0;
-        Span call;                  // (a call: its callee's)
-        uint64_t fall = 0, to = 0;
+        Span call;                  // (a call: its callee's; a tail jump into another object: its routine's)
+        uint64_t fall = 0, to = 0, callee = ~0ull;
         AddressingMode mode = AddressingMode::NONE;
     };
 
@@ -553,9 +577,15 @@ private:
         } else if (mn == "jmp" && in.op.mode == AddressingMode::ABSOLUTE) {
             target(k, in, s.to, "jumps to");
             s.kind = Step::Jump;
+            if (isExt(s.to)) {   // (a tail call into another object: its time, then its return)
+                s.kind = Step::Ret;
+                s.call = calleeSpan(s.to, k);
+                s.callee = s.to;
+            }
         } else if (mn == "jsr" && in.op.mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             target(k, in, to, "calls");
+            s.callee = to;
             if (listHelper(to)) {
                 long c = listCycles(to, s.fall, k);
                 s.call = {c, c};
@@ -569,6 +599,10 @@ private:
 
     std::map<uint64_t, Span> calleeSpans_;
     Span calleeSpan(uint64_t k, uint64_t from) {
+        if (isExt(k)) {
+            const CallTime& t = extTime(k);
+            return {t.lo, t.hi};
+        }
         auto c = calleeSpans_.find(k);
         if (c != calleeSpans_.end()) return c->second;
         if (calleeOnPath_.count(k)) throw PathError{"a recursive call: its time is not known", from};
@@ -608,7 +642,7 @@ private:
         Step s = step(k);
         Span v;
         switch (s.kind) {
-            case Step::Ret: v = r.mode == Region::Round ? Span{0, 0, true} : Span{s.own, s.own}; break;
+            case Step::Ret: v = r.mode == Region::Round ? Span{0, 0, true} : Span{s.own + s.call.lo, s.own + s.call.hi}; break;
             case Step::Jump: v = plusSpan(s.own, spanAt(r, s.to)); break;
             case Step::Next: {
                 Span f = spanAt(r, s.fall);
@@ -713,10 +747,11 @@ private:
         auto add = [](long c, long x) { return x == NEG ? NEG : c + x; };
         Step s = step(k);
         if (s.call.lo != s.call.hi)
-            throw PathError{"a call to a routine whose paths take " + std::to_string(s.call.lo) + " to " +
-                                std::to_string(s.call.hi) + " cycles: exact cannot pad it", k};
+            throw PathError{"a call to " + (isExt(s.callee) ? "'" + extName(s.callee) + "', a routine" : std::string("a routine")) +
+                                " whose paths take " + std::to_string(s.call.lo) + " to " + std::to_string(s.call.hi) +
+                                " cycles: exact cannot pad it", k};
         switch (s.kind) {
-            case Step::Ret: v = r.mode == Region::Round ? NEG : s.own; break;
+            case Step::Ret: v = r.mode == Region::Round ? NEG : s.own + s.call.hi; break;
             case Step::Jump: v = add(s.own, evenAt(r, s.to, pads)); break;
             case Step::Next: v = add(s.own + s.call.hi, evenAt(r, s.fall, pads)); break;
             case Step::Cond: {
@@ -819,6 +854,13 @@ private:
     const Input& in_;
     const std::vector<Segment>& segs_;
     bool notes_;
+    // (exact's padding, #1185) a call into another object whose time is
+    // given: to a place of its own, kExtSeg's, the import's index its offset
+    bool extCalls_ = false;
+    static constexpr int kExtSeg = 0x3FFFFFF0;
+    static bool isExt(uint64_t k) { return k != ~0ull && segOf(k) == kExtSeg; }
+    const std::string& extName(uint64_t k) { return in_.imports[offOf(k)]; }
+    const CallTime& extTime(uint64_t k) { return in_.callTimes.at(extName(k)); }
     Result out_;
     std::map<uint64_t, const O45Reloc*> relocAt_;
     std::map<uint64_t, long> calleeCycles_;
@@ -940,6 +982,16 @@ private:
         const O45Reloc& rel = *r->second;
         if (rel.segment == SEG_EXTERNAL) {
             std::string name = rel.symbolIndex < in_.imports.size() ? in_.imports[rel.symbolIndex] : "?";
+            // (exact's padding: a routine of another object whose time is
+            // given; not one that returns past a list after the call, whose
+            // time is the list's)
+            auto t = extCalls_ ? in_.callTimes.find(name) : in_.callTimes.end();
+            if (t != in_.callTimes.end() && !listName(name)) {
+                if (!t->second.known)
+                    throw PathError{std::string(what) + " '" + name + "', whose time is not known (" + t->second.why + ")", k};
+                to = key(kExtSeg, rel.symbolIndex);
+                return;
+            }
             throw PathError{std::string(what) + " '" + name + "', which is in another file or the library", k, true};
         }
         int ts = -1;
@@ -988,6 +1040,7 @@ private:
         if (mn == "jmp" && in.op.mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             try { target(k, in, to, "jumps to"); } catch (const PathError&) { return {}; }
+            if (isExt(to)) return {};   // (a tail call into another object: returns from there)
             return {to};
         }
         if (mn == "jmp") return {};
@@ -1006,6 +1059,13 @@ private:
     // __f32cpz's forms' addresses): the list's size; the base-page bytes it
     // names (__f32cpz's, a float's 5 each) into bp. The callee known by its
     // name: in the program linked (in another object, before: ln45's)
+    static bool listName(const std::string& n) {   // (the helpers listAfter knows)
+        static const std::set<std::string> names = {"__sac_args", "__zp_args", "__f32cpy", "__f32ldab", "__f32lda",
+                                                     "__f32ldb", "__f32sta", "__f32ldaz", "__f32ldbz", "__f32staz",
+                                                     "__f32stbz", "__f32cpzz", "__f32cpwz", "__f32cpzw"};
+        return names.count(n) > 0;
+    }
+
     long listAfter(uint64_t to, uint64_t fall, std::set<int>* bp = nullptr) {
         auto nm = in_.names.find({segOf(to), offOf(to)});
         if (nm == in_.names.end()) return 0;
@@ -1372,6 +1432,7 @@ private:
 
     // a called routine's longest path, to its return
     long callee(uint64_t k, uint64_t from) {
+        if (isExt(k)) return extTime(k).hi;
         auto c = calleeCycles_.find(k);
         if (c != calleeCycles_.end()) return c->second;
         if (calleeOnPath_.count(k)) throw PathError{"a recursive call: its time is not known", from};
@@ -1428,6 +1489,15 @@ private:
         } else if (mn == "jmp" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             target(k, in, to, "jumps to");
+            if (isExt(to)) {   // (a tail call into another object: its time, then its return)
+                own += extTime(to).hi;
+                best = r.mode == Region::Round ? NEG : own;
+                r.onPath.erase(k);
+                r.worst[k] = best;
+                r.next[k] = ~0ull;
+                r.own[k] = own;
+                return best;
+            }
             try {
                 best = plus(own, arrive(r, to));
             } catch (PathError& pe) {
@@ -1728,6 +1798,65 @@ uint32_t get32(const std::vector<uint8_t>& p, size_t& i) {
 Result run(const Input& in, bool notes) { return Checker(in, notes).run(); }
 
 std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors) { return Checker(in, false).plan(errors); }
+
+std::vector<CallTime> times(const Input& in, const std::vector<std::pair<std::string, std::pair<int, uint32_t>>>& routines) {
+    Checker c(in, false);
+    std::vector<CallTime> out;
+    for (const auto& [name, at] : routines) out.push_back(c.timeOf(name, key(at.first, at.second)));
+    return out;
+}
+
+// OPT_CALLTIME records (O45Types.hpp): entries, each a kind byte, then
+//   'T' a routine's time: its name (NUL-terminated), shortest(4) longest(4) cycles
+//   'U' a routine whose time is not known: its name, then why (each NUL-terminated)
+std::vector<std::vector<uint8_t>> encodeTimes(const std::vector<CallTime>& times) {
+    std::vector<std::vector<uint8_t>> recs;
+    const size_t max = O45_OPT_PAYLOAD_MAX;
+    std::vector<uint8_t> cur;
+    for (const auto& t : times) {
+        if (t.name.size() > 120) continue;
+        std::vector<uint8_t> e{(uint8_t)(t.known ? 'T' : 'U')};
+        e.insert(e.end(), t.name.begin(), t.name.end());
+        e.push_back(0);
+        if (t.known) {
+            put32(e, (uint32_t)t.lo);
+            put32(e, (uint32_t)t.hi);
+        } else {
+            std::string w = t.why.substr(0, max - e.size() - 1);
+            e.insert(e.end(), w.begin(), w.end());
+            e.push_back(0);
+        }
+        if (cur.size() + e.size() > max) { recs.push_back(cur); cur.clear(); }
+        cur.insert(cur.end(), e.begin(), e.end());
+    }
+    if (!cur.empty()) recs.push_back(cur);
+    return recs;
+}
+
+bool decodeTimes(const std::vector<uint8_t>& p, std::vector<CallTime>& out) {
+    size_t i = 0;
+    auto str = [&](std::string& s) {
+        while (i < p.size() && p[i]) s += (char)p[i++];
+        if (i >= p.size()) return false;
+        i++;
+        return true;
+    };
+    while (i < p.size()) {
+        CallTime t;
+        uint8_t kind = p[i++];
+        if ((kind != 'T' && kind != 'U') || !str(t.name)) return false;
+        if (kind == 'T') {
+            if (i + 8 > p.size()) return false;
+            t.known = true;
+            t.lo = (long)get32(p, i);
+            t.hi = (long)get32(p, i);
+        } else if (!str(t.why)) {
+            return false;
+        }
+        out.push_back(t);
+    }
+    return true;
+}
 
 // OPT_BUDGET records (O45Types.hpp): a kind byte, then
 //   'F' the file of the budgets after it (NUL-terminated)

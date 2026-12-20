@@ -785,7 +785,7 @@ unsigned int w;
 __attribute__((noinline)) void var(void) { if (a) b = 1; }
 __budget(cycles = 500, exact) void lp(void) { for (unsigned char i = 0; i < 4; i++) { if (tab[i]) break; tab[i] = i; } }
 __budget(cycles = 500, exact) void cv(void) { var(); }
-__budget(cycles = 500, exact) void ext(void) { w = w * (unsigned)b; }
+__budget(cycles = 500, exact) void ext(void) { w = w / b; }
 __budget(cycles = 5, exact) void over(void) { a = b; }
 __budget(bytes = 3, exact) void big(void) { a = b; }
 int main(void) { lp(); cv(); ext(); over(); big(); return 0; }
@@ -795,11 +795,103 @@ for opt in "" "-fno-lto"; do
     has "cc45 $opt exact: a loop with a break" "$TMP/xe.err" "xe.c:4:1: error: __budget(cycles = 500, exact): a loop that can end early: exact counts a loop whose only way out is its test (in assembly: .loopbound N, exact) (line 4)"
     has "cc45 $opt exact: a tail call whose time varies" "$TMP/xe.err" \
         "xe.c:5:1: error: __budget(cycles = 500, exact): a jump to code outside the function whose paths take 14 to 18 cycles: exact cannot pad it (line 3)"
-    has "cc45 $opt exact: a library call" "$TMP/xe.err" \
-        "xe.c:6:1: error: __budget(cycles = 500, exact): calls '__mul16', which is in another file or the library: exact pads only code whose callees are in its own file (line 6)"
+    has "cc45 $opt exact: a library call whose time is not known" "$TMP/xe.err" \
+        "xe.c:6:1: error: __budget(cycles = 500, exact): calls '__divu16', whose time is not known (a loop whose number of iterations is not known) (line 6)"
     has "cc45 $opt exact: cycles over" "$TMP/xe.err" "xe.c:7:1: error: __budget(cycles = 5, exact): the longest path takes 14 cycles, 9 over"
     has "cc45 $opt exact: bytes over" "$TMP/xe.err" "xe.c:8:1: error: __budget(bytes = 3, exact): its code is 7 bytes, 4 over"
 done
+
+# --- exact: calls into another object, their times (#1185) -----------------
+# Each object records its exported routines' times (OPT_CALLTIME); cc45 gives
+# ca45 the standard library's (multiplies) and those of -Wl, objects, ca45
+# takes --call-times=FILE; ln45's check after the link agrees
+cat > "$TMP/em.c" <<'EOF'
+unsigned char a, b; unsigned int c, d; unsigned long e, f;
+void m16(void) { __budget(cycles = 300, exact) { c = c * d; } }
+void m32(void) { __budget(cycles = 400, exact) { e = e * f; } }
+__budget(cycles = 500, exact) void m8(void) { if (a) c = c * d; else b = a; }
+void main(void) { m8(); m16(); m32(); }
+EOF
+for opt in "" "-O0" "-Os" "-fno-lto" "-fno-zpcall" "-fzpcall" "-fmul-call"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/em.c" -o "$TMP/em.prg" 2> "$TMP/em.err"; then ok "cc45 $opt: exact with library multiplies"
+    else bad "cc45 $opt: exact with library multiplies"; sed 's/^/    /' "$TMP/em.err" | head; fi
+    has "cc45 $opt: 16-bit multiply padded" "$TMP/em.err" "em.c:2:18: note: __budget(cycles = 300, exact): every path takes 300 cycles"
+    has "cc45 $opt: 32-bit multiply padded" "$TMP/em.err" "em.c:3:18: note: __budget(cycles = 400, exact): every path takes 400 cycles"
+    has "cc45 $opt: a multiply on one way of an if" "$TMP/em.err" "em.c:4:1: note: __budget(cycles = 500, exact): every path takes 500 cycles"
+done
+# the library records __mul16's time; a divide's: why not
+python3 -I - "lib/build/c45_stack.lib" > "$TMP/lt.txt" <<'EOF'
+import re, sys
+d = open(sys.argv[1], 'rb').read()
+for m in re.finditer(rb'T(__mul16)\x00(.{8})', d, re.S): print('T', m.group(1).decode(), int.from_bytes(m.group(2)[:4], 'little'), int.from_bytes(m.group(2)[4:], 'little'))
+for m in re.finditer(rb'U(__divu16)\x00([^\x00]*)', d): print('U', m.group(1).decode(), m.group(2).decode())
+EOF
+has "library: __mul16's time" "$TMP/lt.txt" "T __mul16 39 39"
+has "library: __divu16's time not known, why" "$TMP/lt.txt" "U __divu16 a loop whose number of iterations is not known"
+
+# a function in another file: its object named (-Wl, in one step; --call-times
+# compiling alone, then ln45, with link-time code generation of both)
+cat > "$TMP/eb.c" <<'EOF'
+unsigned char g(unsigned char x) { return x + 1; }
+unsigned char h(unsigned char x) { if (x) return 1; return x + 3; }
+EOF
+cat > "$TMP/ea.c" <<'EOF'
+unsigned char g(unsigned char);
+unsigned char h(unsigned char);
+unsigned char v, w;
+void main(void) { __budget(cycles = 200, exact) { v = g(w); } }
+void k(void) { __budget(cycles = 300, exact) { v = h(w); } }
+EOF
+head -4 "$TMP/ea.c" > "$TMP/ea1.c"
+for opt in "" "-fzpcall" "-O0"; do
+    $BIN/cc45 $opt -c "$TMP/eb.c" -o "$TMP/eb.o45" || bad "cc45 $opt: eb.c compiles"
+    if $BIN/cc45 $opt -Rbudget "$TMP/ea1.c" -Wl,"$TMP/eb.o45" -o "$TMP/ea.prg" 2> "$TMP/ea.err"; then ok "cc45 $opt: exact calling another file's function (-Wl,)"
+    else bad "cc45 $opt: exact calling another file's function (-Wl,)"; sed 's/^/    /' "$TMP/ea.err" | head; fi
+    has "cc45 $opt: another file's function padded" "$TMP/ea.err" "ea1.c:4:19: note: __budget(cycles = 200, exact): every path takes 200 cycles"
+    if $BIN/cc45 $opt -c --call-times="$TMP/eb.o45" "$TMP/ea1.c" -o "$TMP/ea1.o45" 2> "$TMP/ea.err" &&
+       $BIN/ln45 -basic -Rbudget -o "$TMP/ea.prg" "$TMP/ea1.o45" "$TMP/eb.o45" "lib/build/$([ "$opt" = -fzpcall ] && echo c45 || echo c45_stack).lib" 2>> "$TMP/ea.err"
+    then ok "cc45 $opt --call-times, ln45: exact calling another file's function"
+    else bad "cc45 $opt --call-times, ln45: exact calling another file's function"; sed 's/^/    /' "$TMP/ea.err" | head; fi
+    has "ln45 $opt: another file's function padded" "$TMP/ea.err" "ea1.c:4:19: note: __budget(cycles = 200, exact): every path takes 200 cycles"
+    # not named: the error says how
+    $BIN/cc45 $opt -c "$TMP/ea1.c" -o "$TMP/ea1.o45" 2> "$TMP/ea.err" && bad "cc45 $opt: another file's function not named fails" ||
+        has "cc45 $opt: another file's function not named" "$TMP/ea.err" \
+            "ea1.c:4:19: error: __budget(cycles = 200, exact): calls '_g', which is in another file or the library, and ca45 is not given its time: exact pads a call into another object only when it is (ca45 --call-times=FILE) (line 4)"
+    # a time that varies
+    $BIN/cc45 $opt "$TMP/ea.c" -Wl,"$TMP/eb.o45" -o "$TMP/ea.prg" 2> "$TMP/ea.err" && bad "cc45 $opt: a callee whose time varies fails" ||
+        grep -qE "ea.c:5:16: error: __budget\(cycles = 300, exact\): a call to '_h', a routine whose paths take [0-9]+ to [0-9]+ cycles: exact cannot pad it \(line 5\)" "$TMP/ea.err" &&
+        ok "cc45 $opt: a callee whose time varies" || { bad "cc45 $opt: a callee whose time varies"; cat "$TMP/ea.err"; }
+done
+$BIN/cc45 -c --call-times="$TMP/none.o45" "$TMP/ea1.c" -o "$TMP/ea1.o45" 2> "$TMP/ea.err" && bad "cc45: --call-times of a missing file fails" ||
+    has "cc45: --call-times of a missing file" "$TMP/ea.err" "--call-times=$TMP/none.o45: cannot be read"
+
+# ca45, by hand: a tail jump into another object takes its time, then returns
+cat > "$TMP/tb.s45" <<'EOF'
+    .segment "code"
+    proc _q
+    .global _q
+    lda $1000
+    sta $1001
+    rts
+    endproc
+EOF
+cat > "$TMP/ta.s45" <<'EOF'
+    .segment "code"
+    .extern _q
+    proc _p
+    .global _p
+    .budget 0, 60, 0, 1, 3, 1, "t.c"
+    lda #1
+    jmp _q
+    endproc
+EOF
+$BIN/ca45 -c "$TMP/tb.s45" -o "$TMP/tb.o45" > /dev/null || bad "ca45: tb.s45 assembles"
+if $BIN/ca45 -c --call-times="$TMP/tb.o45" "$TMP/ta.s45" -o "$TMP/ta.o45" > /dev/null 2> "$TMP/ta.err" &&
+   $BIN/ln45 -prg -t 0x2001 -Rbudget -o "$TMP/ta.prg" "$TMP/ta.o45" "$TMP/tb.o45" 2>> "$TMP/ta.err"
+then ok "ca45 --call-times: a tail jump into another object"; else bad "ca45 --call-times: a tail jump into another object"; cat "$TMP/ta.err"; fi
+has "ln45: a tail jump into another object padded" "$TMP/ta.err" "t.c:3:1: note: __budget(cycles = 60, exact): every path takes 60 cycles"
+$BIN/ca45 -c --call-times="$TMP/ta.s45" "$TMP/ta.s45" -o "$TMP/ta.o45" > /dev/null 2> "$TMP/ta.err" && bad "ca45: --call-times of a source fails" ||
+    has "ca45: --call-times of a source" "$TMP/ta.err" "--call-times=$TMP/ta.s45: neither an object nor a library"
 
 # --- a budget's code as its limit prefers (#1166) ---------------------------
 # bytes = n only: as -Os (multiplies as calls), cycles = n only: as -O2 (inline

@@ -482,6 +482,7 @@ int main(int argc, char** argv) {
     // the inputs, read first: link-time code generation makes the objects
     // with IR again for the whole program, in rounds (B3, #1052)
     std::vector<std::pair<std::string, std::vector<uint8_t>>> objInputs;   // name, bytes
+    std::vector<std::string> timeFiles;   // (the inputs, in order: their routines' times, #1185)
     std::vector<std::pair<std::string, Ar45Archive>> libInputs;
     struct LtoRef { bool lib; size_t input, member; lto::Unit unit; };
     std::vector<LtoRef> ltoUnits;
@@ -513,6 +514,7 @@ int main(int argc, char** argv) {
             }
         }
         objInputs.push_back({filename, std::move(data)});
+        timeFiles.push_back(filename);
     }
 
     // Last, the standard library directories next to this executable: the
@@ -579,7 +581,11 @@ int main(int argc, char** argv) {
                 }
             }
         libInputs.push_back({libname, std::move(lib)});
+        timeFiles.push_back(resolvedLib);
     }
+    // (exact budgets in the code generated again: the routines' times of the
+    // inputs, as cc45 gave ca45 the library's, #1185)
+    for (auto& u : ltoUnits) u.unit.settings.callTimeFiles = timeFiles;
     if (!ltoStats.otherBuild.empty())
         std::cerr << "ln45: warning: " << ltoStats.otherBuild.size() << " object"
                   << (ltoStats.otherBuild.size() == 1 ? "" : "s") << " ("  << ltoStats.otherBuild[0]

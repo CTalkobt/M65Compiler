@@ -205,6 +205,8 @@ static void printHelpDebugging() {
     std::cout << "                     Low-level debugging of optimizer state\n";
     std::cout << "  -Rbudget           A note for each .budget met: its longest path's cycles and its bytes\n";
     std::cout << "  --budget-at-link   Leave every .budget to ln45 (cc45's link-time code generation)\n";
+    std::cout << "  --call-times=FILE  The times of the routines of an object or library, for exact budgets\n"
+                 "                     that call them (repeatable; cc45 names the standard library)\n";
 }
 
 static void printHelpPreprocessor() {

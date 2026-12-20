@@ -596,6 +596,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -floop-idioms  Copy and fill loops of arrays as memmove / memset calls (off by default)" << std::endl;
                 std::cout << "  -Roptir        Report IR optimizer actions to stderr" << std::endl;
                 std::cout << "  -Rbudget       Report each __budget's cycles and bytes (notes; ca45 -Rbudget)" << std::endl;
+                std::cout << "  --call-times=FILE  The routines' times of an object or library, for exact budgets that\n"
+                             "                 call them (-Wl, objects and libraries and the standard library: always)" << std::endl;
                 std::cout << "  -Rcodegen      With -S: the reason for each instruction as a comment" << std::endl;
                 std::cout << "  -Ralloc        Where each parameter, local and temporary is placed, and why (stderr; with -S also as comments)" << std::endl;
                 std::cout << "  --pragma <p>   Accepted, no effect (as --emit-ir)" << std::endl;
@@ -779,6 +781,8 @@ int main(int argc, char** argv) {
             config.allocReport = true;
         } else if (arg == "-Roptir") {
             config.traceIROpt = true;
+        } else if (arg.rfind("--call-times=", 0) == 0 && arg.size() > 13) {
+            config.callTimeFiles.push_back(arg.substr(13));   // (#1185)
         } else if (arg == "-Rbudget") {
             config.budgetReport = true;
         } else if (arg == "--future") {

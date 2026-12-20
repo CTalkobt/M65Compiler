@@ -43,8 +43,15 @@
 // over the filler. A loop needs its exact number of times (.loopbound N,
 // exact: its test its only way out): its ways round are evened, and its ways
 // out, so that it takes (N - 1) times the one plus the other. The check then
-// wants every path, and the bytes, exactly at the limit. Not yet: a call into
-// another file in an exact cycles budget.
+// wants every path, and the bytes, exactly at the limit.
+//
+// A call into another object (another file, the library) in an exact cycles
+// budget (#1185): ca45 records in each object the time of each routine it
+// exports whose paths it can follow (OPT_CALLTIME: the shortest and longest,
+// from its first instruction to its return; else why not), and reads those of
+// the objects and libraries named by --call-times=FILE (cc45 names the
+// standard library). A call to one whose time is fixed takes that time when
+// the padding is planned; ln45's check after the link has the last word.
 #include <cstdint>
 #include <map>
 #include <set>
@@ -80,6 +87,15 @@ struct Marker {
     long id = 0;                             // (ca45) its .budget's id (0: none)
 };
 
+// A routine's time (OPT_CALLTIME): its paths' cycles, from its first
+// instruction to its return (not the jsr's); not known: why
+struct CallTime {
+    std::string name;
+    bool known = false;
+    long lo = 0, hi = 0;
+    std::string why;
+};
+
 struct Input {
     std::vector<Segment> segments;
     std::vector<std::string> imports;        // (ca45: the names of external relocations)
@@ -91,6 +107,7 @@ struct Input {
     std::set<std::pair<int, uint32_t>> padLabels;          // (ca45) the labels pad() made: reached only by its branch
     std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start
     bool linked = false;                     // ln45: the program linked, an operand where it goes (no relocations)
+    std::map<std::string, CallTime> callTimes;   // (ca45, exact's padding) routines of other objects, by name
 };
 
 struct Result {
@@ -147,6 +164,17 @@ struct Pad {
                                              // comes before the instruction (a block in it, #1159)
 };
 std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors);
+
+// The times of the routines starting at the places given (name, segment, offset)
+std::vector<CallTime> times(const Input& in, const std::vector<std::pair<std::string, std::pair<int, uint32_t>>>& routines);
+
+// OPT_CALLTIME records, and back (false: malformed)
+std::vector<std::vector<uint8_t>> encodeTimes(const std::vector<CallTime>& times);
+bool decodeTimes(const std::vector<uint8_t>& record, std::vector<CallTime>& out);
+
+// ca45: the times of the routines the object exports (its text's), for OPT_CALLTIME
+std::vector<CallTime> routineTimes(AssemblerParser& parser, const std::vector<Segment>& segments,
+                                   const std::vector<std::string>& imports, const std::vector<std::string>& exports);
 
 // ca45, after pass 2: the exact budgets' code padded (a round: the parser's
 // statements changed, laid out again by the caller while it returns true)

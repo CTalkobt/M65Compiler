@@ -936,6 +936,15 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         }
         budgetLeft = budget::check(parser, bs, syms.getImports());
     }
+    // OPT_CALLTIME (#1185): the time of each routine the text exports, for
+    // exact budgets in other objects that call it
+    std::vector<budget::CallTime> callTimes;
+    {
+        std::vector<std::string> names;
+        for (const auto& e : syms.getExports())
+            if ((e.segment & O45_EXPORT_SEG_MASK) == SEG_TEXT) names.push_back(e.name);
+        callTimes = budget::routineTimes(parser, budgetSegs, syms.getImports(), names);
+    }
 
     // --- Step 4: Package into .o45 ---
     O45Writer writer;
@@ -1157,6 +1166,7 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         }
         for (auto& rec : budget::encode(ms, lines, selfMod, bounds, fill)) writer.addOptionRaw(OPT_BUDGET, rec);
     }
+    for (auto& rec : budget::encodeTimes(callTimes)) writer.addOptionRaw(OPT_CALLTIME, rec);
 
     if (segBodies.count("data")) {
         const auto& db = segBodies["data"];
