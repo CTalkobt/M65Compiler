@@ -556,7 +556,10 @@ private:
         } else if (mn == "jsr" && in.op.mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             target(k, in, to, "calls");
-            s.call = calleeSpan(to, k);
+            if (listHelper(to)) {
+                long c = listCycles(to, s.fall, k);
+                s.call = {c, c};
+            } else s.call = calleeSpan(to, k);
             s.fall += (uint64_t)listAfter(to, s.fall);
         } else if (mn == "jmp" || mn == "jsr") {
             throw PathError{"a jump or call through a pointer: its time is not known", k};
@@ -1031,6 +1034,199 @@ private:
         return 0;
     }
 
+    // --- a list helper's time (#1181) ------------------------------------
+    // __sac_args' and __zp_args' loops run once a list entry and once an
+    // argument byte: their number of times the list after the jsr fixes. A
+    // call to one is the helper's one path through that list, followed here
+    // instruction by instruction: the list's bytes known (at FAKE), a model
+    // stack (the return address on it) and base page, every other value not
+    // known. A branch on what is not known stops it (the helper's time is
+    // then not known, as before); so does a return anywhere but past the
+    // list. Exact: the call takes these cycles on every path
+    bool listHelper(uint64_t to) {
+        auto nm = in_.names.find({segOf(to), offOf(to)});
+        return nm != in_.names.end() && (nm->second == "__sac_args" || nm->second == "__zp_args");
+    }
+
+    long listCycles(uint64_t to, uint64_t fall, uint64_t from) {
+        auto c = listCycles_.find({to, fall});
+        if (c != listCycles_.end()) return c->second;
+        long v;
+        try {
+            v = runList(to, fall);
+        } catch (PathError& pe) {
+            if (lineAt(pe.where) < 0 && pe.callLine < 0) pe.callLine = lineAt(from);
+            throw;
+        }
+        listCycles_[{to, fall}] = v;
+        return v;
+    }
+    std::map<std::pair<uint64_t, uint64_t>, long> listCycles_;
+
+    long runList(uint64_t to, uint64_t fall) {
+        struct V { bool k = false; int v = 0; };
+        const int FAKE = 0x8000;                 // the list's first byte
+        const long len = listAfter(to, fall);
+        const std::vector<uint8_t>& lb = *segs_[segOf(fall)].body;
+        std::map<int, V> mem;                    // the base page and the stack ($0000-$01FF) written
+        V a, x, y, z, fz, fn, fc;
+        int sp = 0x01F0;
+        auto known = [](int v) { V r; r.k = true; r.v = v & 0xFF; return r; };
+        auto rd = [&](int ad) -> V {
+            ad &= 0xFFFF;
+            if (ad < 0x200) { auto m = mem.find(ad); return m == mem.end() ? V{} : m->second; }
+            if (ad >= FAKE && ad < FAKE + 0x100) {
+                size_t i = offOf(fall) + (size_t)(ad - FAKE);
+                return i < lb.size() ? known(lb[i]) : V{};
+            }
+            return {};
+        };
+        uint64_t k = to;
+        auto stop = [&](const std::string& why) -> PathError {
+            return PathError{"a call's list: " + why + ": its time is not known", k};
+        };
+        auto wr = [&](bool adk, int ad, V v) {
+            if (!adk) throw stop("a store to an address not known");
+            ad &= 0xFFFF;
+            if (ad < 0x200) mem[ad] = v;
+        };
+        auto push = [&](V v) { mem[sp] = v; sp = ((sp - 1) & 0xFF) | 0x100; };
+        auto pull = [&]() { sp = ((sp + 1) & 0xFF) | 0x100; return rd(sp); };
+        auto nz = [&](V v) {
+            fz = v.k ? known(v.v == 0) : V{};
+            fn = v.k ? known((v.v & 0x80) != 0) : V{};
+        };
+        push(known((FAKE - 1) >> 8));            // the jsr's return address
+        push(known(FAKE - 1));
+        long cyc = 0;
+        for (long n = 0;; n++) {
+            if (n > 100000) throw stop("the helper runs too long");
+            const Segment& g = segs_[segOf(k)];
+            uint32_t off = offOf(k);
+            if (off >= g.body->size()) throw stop("a path runs past the end of the code");
+            Ins in = decode(*g.body, off);
+            if (!in.ok) throw stop("a path runs into bytes that are not an instruction");
+            cpucycles::Timing t = cpucycles::timing(cpucycles::Clock::Fast, in.opcode, in.op.mn, in.op.mode, in.prefix);
+            if (t.cycles == 0) throw stop("an instruction whose time is not known (" + in.op.mn + ")");
+            cyc += t.cycles;
+            const std::string& mn = in.op.mn;
+            const AddressingMode md = in.op.mode;
+            const uint8_t* ob = g.body->data() + off + in.at + 1;
+            uint64_t next = key(segOf(k), off + in.size);
+            if (in.prefix) throw stop("an instruction it does not follow (" + mn + ")");
+            // the operand's address (adk: known) or value (imm)
+            bool adk = true, imm = false;
+            int ad = 0;
+            switch (md) {
+                case AddressingMode::IMPLIED: case AddressingMode::ACCUMULATOR: break;
+                case AddressingMode::IMMEDIATE: imm = true; ad = ob[0]; break;
+                case AddressingMode::BASE_PAGE: ad = ob[0]; break;
+                case AddressingMode::BASE_PAGE_X: adk = x.k; ad = (ob[0] + x.v) & 0xFF; break;
+                case AddressingMode::BASE_PAGE_Y: adk = y.k; ad = (ob[0] + y.v) & 0xFF; break;
+                case AddressingMode::ABSOLUTE: ad = ob[0] | ob[1] << 8; break;
+                case AddressingMode::ABSOLUTE_X: adk = x.k; ad = (ob[0] | ob[1] << 8) + x.v; break;
+                case AddressingMode::ABSOLUTE_Y: adk = y.k; ad = (ob[0] | ob[1] << 8) + y.v; break;
+                case AddressingMode::BASE_PAGE_INDIRECT_Y: case AddressingMode::BASE_PAGE_INDIRECT_Z: {
+                    V lo = rd(ob[0]), hi = rd((ob[0] + 1) & 0xFF);
+                    V& i = md == AddressingMode::BASE_PAGE_INDIRECT_Y ? y : z;
+                    adk = lo.k && hi.k && i.k;
+                    ad = (lo.v | hi.v << 8) + i.v;
+                    break;
+                }
+                case AddressingMode::RELATIVE: case AddressingMode::RELATIVE16: break;
+                default: throw stop("an instruction it does not follow (" + mn + ")");
+            }
+            auto operand = [&]() -> V { return imm ? known(ad) : adk ? rd(ad) : V{}; };
+            auto both = [](V p, V q) { return p.k && q.k; };
+            if (isRelative(md)) {
+                V f;
+                if (mn == "bra" || mn == "lbra") f = known(1);
+                else if (mn == "beq" || mn == "lbeq") f = fz;
+                else if (mn == "bne" || mn == "lbne") { f = fz; f.v = !f.v; }
+                else if (mn == "bmi" || mn == "lbmi") f = fn;
+                else if (mn == "bpl" || mn == "lbpl") { f = fn; f.v = !f.v; }
+                else if (mn == "bcs" || mn == "lbcs") f = fc;
+                else if (mn == "bcc" || mn == "lbcc") { f = fc; f.v = !f.v; }
+                else throw stop("an instruction it does not follow (" + mn + ")");
+                if (!f.k) throw stop("its path depends on a value not known");
+                if (f.v) {
+                    if (mn != "bra" && mn != "lbra") cyc += t.taken + (t.pageCross ? 1 : 0);
+                    next = key(segOf(k), (uint32_t)relTarget(g, off, md));
+                }
+            } else if (mn == "rts") {
+                V lo = pull(), hi = pull();
+                if (!both(lo, hi) || ((lo.v | hi.v << 8) + 1) != FAKE + len)
+                    throw stop("the helper does not return past it");
+                return cyc;
+            } else if (mn == "lda" || mn == "ldx" || mn == "ldy" || mn == "ldz") {
+                V v = operand();
+                (mn == "lda" ? a : mn == "ldx" ? x : mn == "ldy" ? y : z) = v;
+                nz(v);
+            } else if (mn == "sta" || mn == "stx" || mn == "sty" || mn == "stz") {
+                wr(adk, ad, mn == "sta" ? a : mn == "stx" ? x : mn == "sty" ? y : z);
+            } else if (mn == "tax" || mn == "tay" || mn == "taz" || mn == "txa" || mn == "tya" || mn == "tza") {
+                V& d = mn[2] == 'x' ? x : mn[2] == 'y' ? y : mn[2] == 'z' ? z : a;
+                d = mn[1] == 'a' ? a : mn[1] == 'x' ? x : mn[1] == 'y' ? y : z;
+                nz(d);
+            } else if (mn == "tsx" || mn == "tsy") {
+                (mn == "tsx" ? x : y) = known(mn == "tsx" ? sp : sp >> 8);
+                nz(mn == "tsx" ? x : y);
+            } else if (mn == "inx" || mn == "iny" || mn == "inz" || mn == "dex" || mn == "dey" || mn == "dez" ||
+                       ((mn == "inc" || mn == "dec") && md == AddressingMode::ACCUMULATOR)) {
+                V& r = mn[2] == 'x' ? x : mn[2] == 'y' ? y : mn[2] == 'z' ? z : a;
+                if (r.k) r.v = (r.v + (mn[0] == 'i' ? 1 : -1)) & 0xFF;
+                nz(r);
+            } else if (mn == "inc" || mn == "dec") {
+                V v = operand();
+                if (v.k) v.v = (v.v + (mn == "inc" ? 1 : -1)) & 0xFF;
+                wr(adk, ad, v);
+                nz(v);
+            } else if (mn == "inw" || mn == "dew") {
+                V lo = rd(ad), hi = rd((ad + 1) & 0xFF);
+                V rl, rh;
+                if (both(lo, hi)) {
+                    int w = ((lo.v | hi.v << 8) + (mn == "inw" ? 1 : -1)) & 0xFFFF;
+                    rl = known(w);
+                    rh = known(w >> 8);
+                    fz = known(w == 0);
+                    fn = known((w & 0x8000) != 0);
+                } else fz = fn = V{};
+                wr(adk, ad, rl);
+                wr(adk, (ad + 1) & 0xFF, rh);
+            } else if (mn == "pha" || mn == "phx" || mn == "phy" || mn == "phz") {
+                push(mn == "pha" ? a : mn == "phx" ? x : mn == "phy" ? y : z);
+            } else if (mn == "pla" || mn == "plx" || mn == "ply" || mn == "plz") {
+                V& r = mn == "pla" ? a : mn == "plx" ? x : mn == "ply" ? y : z;
+                r = pull();
+                nz(r);
+            } else if (mn == "clc" || mn == "sec") {
+                fc = known(mn == "sec");
+            } else if (mn == "adc" || mn == "sbc") {
+                V v = operand();
+                if (both(a, v) && fc.k) {
+                    int r = mn == "adc" ? a.v + v.v + fc.v : a.v - v.v - (1 - fc.v);
+                    fc = known(mn == "adc" ? r > 0xFF : r >= 0);
+                    a = known(r);
+                } else a = fc = V{};
+                nz(a);
+            } else if (mn == "and" || mn == "ora" || mn == "eor") {
+                V v = operand();
+                a = both(a, v) ? known(mn == "and" ? a.v & v.v : mn == "ora" ? a.v | v.v : a.v ^ v.v) : V{};
+                nz(a);
+            } else if (mn == "cmp" || mn == "cpx" || mn == "cpy" || mn == "cpz") {
+                V r = mn == "cmp" ? a : mn == "cpx" ? x : mn == "cpy" ? y : z;
+                V v = operand();
+                if (both(r, v)) {
+                    fc = known(r.v >= v.v);
+                    nz(known(r.v - v.v));
+                } else fc = fz = fn = V{};
+            } else {
+                throw stop("an instruction it does not follow (" + mn + ")");
+            }
+            k = next;
+        }
+    }
+
     Graph* graph(uint64_t root, const std::set<uint64_t>& stop) {
         graphs_.emplace_back();
         Graph& g = graphs_.back();
@@ -1243,7 +1439,7 @@ private:
         } else if (mn == "jsr" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
             target(k, in, to, "calls");
-            own += callee(to, k);
+            own += listHelper(to) ? listCycles(to, fall, k) : callee(to, k);
             fall += (uint64_t)listAfter(to, fall);
             best = plus(own, arrive(r, fall));
             nx = fall;

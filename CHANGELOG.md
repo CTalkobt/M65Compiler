@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: `cycles` through `__sac_args` and `__zp_args` (#1181)
+
+- A `cycles` budget on a SAC function whose parameters come through a list (`__sac_args` in the stack
+  convention, `-fno-zpcall`, or the plain entry used from another file or through a pointer;
+  `__zp_args` in the ZP convention), or on code that calls one in another file, failed: the helpers'
+  copy loops have no fixed count. Their counts come from the list after the `jsr`: the checker now
+  follows the helper's one path through the call's list, instruction by instruction (the list's bytes
+  known, a model stack and base page, every other value not known), and charges that path's cycles to
+  the call, the same on every path. A branch on a value it does not know, or a return anywhere but
+  past the list, stops it with the old "its time is not known".
+- Test: `test_budget.sh` (each helper through a list of three against a copy with `.loopbound` counts,
+  a long's entry, a helper that does not return past its list, C functions in both conventions within
+  and over a budget).
+
 ### cc45 / ca45 / ln45: `__budget(stack = n, zp = n)` (#773)
 
 - `stack = n`: the most bytes a path puts below the stack pointer it starts with. Pushes count, as does
