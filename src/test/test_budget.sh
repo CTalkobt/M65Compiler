@@ -1204,6 +1204,128 @@ sed -i 's/stack = 64, zp = 64/stack = 4/' "$TMP/sc.c"
 $BIN/cc45 "$TMP/sc.c" -o "$TMP/sc.prg" 2> "$TMP/sc2.err" && bad "cc45: an __interrupt handler's stack over fails" || ok "cc45: an __interrupt handler's stack over fails"
 has "cc45: an __interrupt handler's saves counted" "$TMP/sc2.err" "sc.c:3:1: error: __budget(stack = 4): its stack use is"
 
+# --- a call's list: __sac_args' and __zp_args' time (#1181) ----------------
+# Their loops run once a list entry and once an argument byte, the list after
+# the jsr fixing both: the checker follows the helper's one path through the
+# call's list. Against copies of the library's with .loopbound counts (a
+# list of chars: each entry's longest way round is the one taken)
+helper() {   # $1 the library's source, $2 its name, $3 the copy's name, $4 the entries
+    sed -e "s/$2/$3/g" -e "s/^@param:/    .loopbound $(($4 + 1))\n@param:/" -e "s/^@byte:/    .loopbound 1\n@byte:/" \
+        -e '/cc45.icallinfo/d' "$1"
+}
+helper lib/stdlib_asm/sac_args.s45 __sac_args sac_copy 3 > "$TMP/hs.s45"
+helper lib/stdlib_asm/zp_args.s45 __zp_args zp_copy 3 > "$TMP/hz.s45"
+cat > "$TMP/hl.s45" <<'EOF'
+    .segment "code"
+    .extern __sac_args
+    .extern __zp_args
+    .extern sac_copy
+    .extern zp_copy
+    proc _ls
+    .global _ls
+    .budget 0, 2000, 0, 0, 10, 1, "t.c"
+    jsr __sac_args
+    .byte 1
+    .word $1234
+    .byte 1
+    .word $1236
+    .byte 1
+    .word $1238
+    .byte 0
+    inx
+    rts
+    endproc
+    proc _cs
+    .global _cs
+    .budget 0, 2000, 0, 0, 20, 1, "t.c"
+    jsr sac_copy
+    inx
+    rts
+    endproc
+    proc _lz
+    .global _lz
+    .budget 0, 2000, 0, 0, 30, 1, "t.c"
+    jsr __zp_args
+    .byte 1
+    .word $1234
+    .byte 1
+    .word $1236
+    .byte 1
+    .word $1238
+    .byte 0
+    inx
+    rts
+    endproc
+    proc _cz
+    .global _cz
+    .budget 0, 2000, 0, 0, 40, 1, "t.c"
+    jsr zp_copy
+    inx
+    rts
+    endproc
+EOF
+for f in hs hz hl; do $BIN/ca45 -c "$TMP/$f.s45" -o "$TMP/$f.o45" > /dev/null 2> "$TMP/$f.err" || { bad "ca45: $f.s45"; cat "$TMP/$f.err"; }; done
+$BIN/ca45 -c lib/stdlib_asm/sac_args.s45 -o "$TMP/sa.o45" > /dev/null
+$BIN/ca45 -c lib/stdlib_asm/zp_args.s45 -o "$TMP/za.o45" > /dev/null
+if $BIN/ln45 -prg -t 2000 -Rbudget -o "$TMP/hl.prg" "$TMP/hl.o45" "$TMP/hs.o45" "$TMP/hz.o45" "$TMP/sa.o45" "$TMP/za.o45" > /dev/null 2> "$TMP/hl.err"
+then ok "ln45: a call to __sac_args / __zp_args has a time"; else bad "ln45: a call to __sac_args / __zp_args has a time"; cat "$TMP/hl.err"; fi
+cyc() { sed -n "s/^t.c:$1:1: note: __budget(cycles = 2000): the longest path takes \([0-9]*\) cycles.*/\1/p" "$TMP/hl.err"; }
+for p in "10 20 __sac_args" "30 40 __zp_args"; do
+    set -- $p
+    a=$(cyc $1); b=$(cyc $2)
+    [ -n "$a" ] && [ "$a" = "$b" ] && ok "$3's time through its list ($a cycles), as its copy's with .loopbound" ||
+        bad "$3's time through its list ('$a'), as its copy's with .loopbound ('$b')"
+done
+# an entry of each size: the time grows with the bytes copied
+sed -e '0,/\.byte 1/s//.byte 4/' "$TMP/hl.s45" > "$TMP/hm.s45"
+$BIN/ca45 -c "$TMP/hm.s45" -o "$TMP/hm.o45" > /dev/null
+$BIN/ln45 -prg -t 2000 -Rbudget -o "$TMP/hm.prg" "$TMP/hm.o45" "$TMP/hs.o45" "$TMP/hz.o45" "$TMP/sa.o45" "$TMP/za.o45" > /dev/null 2> "$TMP/hm.err"
+m=$(sed -n 's/^t.c:10:1: note: __budget(cycles = 2000): the longest path takes \([0-9]*\) cycles.*/\1/p' "$TMP/hm.err")
+[ -n "$m" ] && [ "$m" -gt "$(cyc 10)" ] && ok "__sac_args: a long's entry takes longer than a char's ($m)" ||
+    bad "__sac_args: a long's entry takes longer than a char's ('$m')"
+# a helper that does not return past its list: its time not known
+cat > "$TMP/hf.s45" <<'EOF'
+    .segment "code"
+    proc __sac_args
+    .global __sac_args
+    rts
+    endproc
+EOF
+sed -n '1,/endproc/p' "$TMP/hl.s45" | grep -v "__zp_args\|_copy" > "$TMP/hg.s45"
+$BIN/ca45 -c "$TMP/hf.s45" -o "$TMP/hf.o45" > /dev/null
+$BIN/ca45 -c "$TMP/hg.s45" -o "$TMP/hg.o45" > /dev/null
+$BIN/ln45 -prg -t 2000 -o "$TMP/hg.prg" "$TMP/hg.o45" "$TMP/hf.o45" > /dev/null 2> "$TMP/hg.err" &&
+    bad "ln45: a list helper that does not return past its list fails" || ok "ln45: a list helper that does not return past its list fails"
+has "ln45: a list helper that does not return past its list" "$TMP/hg.err" \
+    "t.c:10:1: error: __budget(cycles = 2000): a call's list: the helper does not return past it: its time is not known"
+# cc45: a function in the stack convention (-fno-zpcall: __sac_args) and one
+# whose parameters the ZP convention copies (__zp_args), with cycles
+cat > "$TMP/la.c" <<'EOF'
+static volatile unsigned char sink;
+__attribute__((noinline)) static void clobber(void) { sink++; }
+__budget(cycles = 3000) unsigned f(unsigned char c, unsigned w, unsigned long l) { return c + w + (unsigned)l; }
+__budget(cycles = 3000) __attribute__((noinline)) unsigned sk(unsigned a, unsigned early, unsigned char b, unsigned long c) {
+    unsigned e = early * 3;
+    clobber();
+    return a + b + (unsigned)c + e;
+}
+int main(void) { unsigned (*p)(unsigned char, unsigned, unsigned long) = f; return p(4, 5, 6) + sk(1, 2, 3, 4); }
+EOF
+for opt in "" "-fno-lto" "-Os" "-fno-zpcall" "-fno-zpcall -fno-lto" "-fno-zpcall -Os"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/la.c" -o "$TMP/la.prg" 2> "$TMP/la.err"; then ok "cc45 $opt: cycles through __sac_args / __zp_args"
+    else bad "cc45 $opt: cycles through __sac_args / __zp_args"; grep error "$TMP/la.err" | head -3; fi
+    n=$(grep -cE "la.c:[34]:1: note: __budget\(cycles = 3000\): the longest path takes [0-9]+ cycles" "$TMP/la.err")
+    [ "$n" -eq 2 ] && ok "cc45 $opt: both budgets' times" || bad "cc45 $opt: both budgets' times ($n)"
+done
+$BIN/cc45 -fno-zpcall -Rbudget "$TMP/la.c" -o "$TMP/la.prg" 2> "$TMP/la.err"
+grep -qE "la.c:3:1: note: .*\(entry: [0-9]{3}," "$TMP/la.err" && ok "cc45 -fno-zpcall: __sac_args' time in the entry's" ||
+    bad "cc45 -fno-zpcall: __sac_args' time in the entry's"
+sed -i 's/cycles = 3000) unsigned f/cycles = 300) unsigned f/' "$TMP/la.c"
+$BIN/cc45 -fno-zpcall "$TMP/la.c" -o "$TMP/la.prg" 2> "$TMP/la2.err" && bad "cc45 -fno-zpcall: __sac_args' time over fails" ||
+    ok "cc45 -fno-zpcall: __sac_args' time over fails"
+grep -qE "la.c:3:1: error: __budget\(cycles = 300\): the longest path takes [0-9]+ cycles, [0-9]+ over" "$TMP/la2.err" &&
+    ok "cc45 -fno-zpcall: __sac_args' time over" || { bad "cc45 -fno-zpcall: __sac_args' time over"; cat "$TMP/la2.err"; }
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do
