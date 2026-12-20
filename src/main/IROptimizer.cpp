@@ -5051,24 +5051,28 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
     if (!vbits) return false;
     using Chain = std::set<std::pair<int64_t, size_t>>;   // (offset from %v at the header, bits): each value computed
     // ext: 1 zero-extended on the way from %v, 2 sign-extended (#1165)
-    struct Val { int64_t off; size_t bits; Chain chain; int ext = 0; };
-    struct Test { int64_t off; size_t bits; Chain chain; Op op; int64_t bound; bool stayIfTrue; size_t block; int ext = 0; };
+    // (off to hi: what was added to %v since the header, the least and the
+    // most, as the ways to a block add different amounts, #773)
+    struct Val { int64_t off; size_t bits; Chain chain; int ext = 0; int64_t hi = 0; };
+    struct Test { int64_t off; size_t bits; Chain chain; Op op; int64_t bound; bool stayIfTrue; size_t block; int ext = 0; int64_t hi = 0;
+                  int writes = 0; bool last = false; };   // (writes: %v's in the block before it; last: the next pass starts from what it read)
     std::map<size_t, std::vector<Test>> testsIn;    // per block (followed again: replaced)
     std::map<size_t, std::vector<Chain>> storesIn;
-    std::map<size_t, int64_t> delta;          // block -> added to %v since the header, at its start
+    std::map<size_t, std::pair<int64_t, int64_t>> delta;   // block -> added to %v since the header, at its start: the least, the most
+    std::map<size_t, size_t> regrown;         // (a block whose range grew again: an inner loop that steps %v gives up)
     std::map<size_t, Chain> entryChain;       // block -> the values %v at its start was computed from
     std::vector<std::vector<size_t>> succ(n);   // the ways on (inside the loop or out)
     std::set<size_t> latches;
     bool haveStep = false;
-    int64_t step = 0;
+    int64_t stepLo = 0, stepHi = 0;   // (the step of each way round: the least, the most)
     std::vector<size_t> work{h};
-    delta[h] = 0;
+    delta[h] = {0, 0};
     entryChain[h] = {{0, vbits}};
     auto isConst = [&](const Operand& o, int64_t& c) { return isConstOperand(fn, o, c, defCount); };
     while (!work.empty()) {
         size_t b = work.back();
         work.pop_back();
-        int64_t cur = delta[b];
+        int64_t cur = delta[b].first, curHi = delta[b].second;
         Chain curChain = entryChain[b];
         auto& tests = testsIn[b];
         auto& stores = storesIn[b];
@@ -5077,9 +5081,10 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
         succ[b].clear();
         std::map<uint32_t, Val> vals;
         std::map<uint32_t, Test> cmps;
+        int writes = 0;   // (%v's in this block so far)
         auto val = [&](const Operand& o, Val& v) {
             if (!o.isVreg()) return false;
-            if (o.vregId == var) { v = {cur, vbits, curChain, 0}; return true; }
+            if (o.vregId == var) { v = {cur, vbits, curChain, 0, curHi}; return true; }
             auto it = vals.find(o.vregId);
             if (it == vals.end()) return false;
             v = it->second;
@@ -5104,8 +5109,10 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                     else return false;
                     if (!rb) return false;
                     out.off += i.op == Op::ADD ? c : -c;
+                    out.hi += i.op == Op::ADD ? c : -c;
                     out.bits = std::min(out.bits, rb);
                     out.chain.insert({out.off, out.bits});
+                    out.chain.insert({out.hi, out.bits});
                     return true;
                 default:
                     return false;
@@ -5130,7 +5137,10 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                 bool st = i.op == Op::STORE;
                 if (st ? !val(i.src1, v) : !derive(i, v)) return false;
                 cur = v.off;
+                curHi = v.hi;
+                writes++;
                 v.chain.insert({v.off, vbits});
+                v.chain.insert({v.hi, vbits});
                 stores.push_back(v.chain);
                 curChain = v.chain;
                 continue;
@@ -5155,7 +5165,7 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                     }
                 }
                 size_t cb = typeBits(i.resultType);
-                if (ok && cb) cmps[i.dest.vregId] = {v.off, std::min(v.bits, cb), v.chain, op, c, true, b, v.ext};
+                if (ok && cb) cmps[i.dest.vregId] = {v.off, std::min(v.bits, cb), v.chain, op, c, true, b, v.ext, v.hi, writes};
                 continue;
             }
             auto label = [&](const std::string& l) -> size_t { auto it = at.find(l); return it == at.end() ? SIZE_MAX : it->second; };
@@ -5169,7 +5179,12 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
                 if (tIn != fIn) {
                     auto cm = cmps.find(i.src1.isVreg() ? i.src1.vregId : UINT32_MAX);
                     if (cm != cmps.end()) { tests.push_back(cm->second); tests.back().stayIfTrue = tIn; }
-                    else if (val(i.src1, v)) tests.push_back({v.off, v.bits, v.chain, Op::CMP_NE, 0, tIn, b, v.ext});
+                    else if (val(i.src1, v)) tests.push_back({v.off, v.bits, v.chain, Op::CMP_NE, 0, tIn, b, v.ext, v.hi, writes});
+                    // (back to the header straight after the test, %v not
+                    // written since it read it: the next pass starts from it)
+                    if (!tests.empty() && tests.back().block == b && tests.back().writes == writes && (tIn ? t : f) == h &&
+                        tests.back().bits == vbits)
+                        tests.back().last = true;
                 }
             } else if (i.op == Op::SWITCH) {
                 to.push_back(label(i.src2.name));
@@ -5181,26 +5196,33 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
         for (size_t s : to) {
             if (s == SIZE_MAX || !loop.count(s)) continue;   // out of the loop
             if (s == h) {
-                if (haveStep && step != cur) return false;
+                stepLo = haveStep ? std::min(stepLo, cur) : cur;
+                stepHi = haveStep ? std::max(stepHi, curHi) : curHi;
                 haveStep = true;
-                step = cur;
                 latches.insert(b);
                 continue;
             }
             succ[b].push_back(s);
             auto d = delta.find(s);
-            if (d != delta.end() && d->second != cur) return false;
-            delta[s] = cur;
+            bool grew = d == delta.end();
+            if (grew) delta[s] = {cur, curHi};
+            else if (cur < d->second.first || curHi > d->second.second) {
+                d->second = {std::min(d->second.first, cur), std::max(d->second.second, curHi)};
+                grew = true;
+                if (++regrown[s] > 4 * n + 16) return false;   // (an inner loop adds to %v each time round)
+            }
             size_t had = entryChain[s].size();
             entryChain[s].insert(curChain.begin(), curChain.end());
-            if (d == delta.end() || entryChain[s].size() != had) work.push_back(s);
+            if (grew || entryChain[s].size() != had) work.push_back(s);
         }
     }
     std::vector<Test> tests;
     std::vector<Chain> stores;
     for (auto& [b, t] : testsIn) tests.insert(tests.end(), t.begin(), t.end());
     for (auto& [b, c] : storesIn) stores.insert(stores.end(), c.begin(), c.end());
-    if (!haveStep || step == 0 || tests.empty()) return false;
+    // (every way round steps the same way: up, or down)
+    if (!haveStep || (stepLo <= 0 && stepHi >= 0) || tests.empty()) return false;
+    const int64_t step = stepLo;   // (when every way round steps the same)
     // dominators in the loop, from its header (the ways followed above)
     std::vector<size_t> blocks;
     for (const auto& [b, d] : delta) blocks.push_back(b);
@@ -5292,10 +5314,62 @@ bool countLoop(const Function& fn, size_t h, const std::set<size_t>& natural, co
             if (t.ext == 0) bound &= ((int64_t)1 << t.bits) - 1;
             if (bound < 0) continue;
         } else if (bound < 0 || bound >= limit) continue;
-        // (the stores: on each pass that goes round again; the last one's
-        // only where the test reads them, in its chain)
         Chain own = t.chain;
         own.insert({t.off, t.bits});
+        own.insert({t.hi, t.bits});
+        if (stepLo != stepHi || t.off != t.hi) {
+            // steps that differ between the ways round (#773): the most
+            // passes are those of the least step, the test reading the
+            // least added (up; the most, down), for a test that keeps the
+            // loop going while %v is below a bound (up) or above it (down).
+            // Never exact. %v's values: from the start to the last that
+            // passes the test, plus the largest step (or the most passes
+            // at the largest step), each value computed from them fitting
+            bool up = stepLo > 0;
+            bool less = t.op == Op::CMP_LT || t.op == Op::CMP_LE || t.op == Op::CMP_LTU || t.op == Op::CMP_LEU;
+            bool more = t.op == Op::CMP_GT || t.op == Op::CMP_GE || t.op == Op::CMP_GTU || t.op == Op::CMP_GEU;
+            bool orEq = t.op == Op::CMP_LE || t.op == Op::CMP_LEU || t.op == Op::CMP_GE || t.op == Op::CMP_GEU;
+            bool below = (less && t.stayIfTrue) || (more && !t.stayIfTrue);   // (stays while x <= L)
+            bool above = (more && t.stayIfTrue) || (less && !t.stayIfTrue);   // (stays while x >= G)
+            if (up ? !below : !above) continue;
+            // L (G): the last x that stays: x < b stays to b - 1, !(x > b) to b
+            int64_t edge = up ? (t.stayIfTrue == orEq ? bound : bound - 1) : (t.stayIfTrue == orEq ? bound : bound + 1);
+            int64_t s = up ? stepLo : stepHi, w = up ? t.off : t.hi;
+            size_t p = 0;
+            bool ok = true;
+            for (int64_t k = 0;; k++) {
+                int64_t x = start + k * s + w;
+                p++;
+                if (up ? x > edge : x < edge) break;
+                if (p > maxPasses) { ok = false; break; }
+            }
+            if (!ok) continue;
+            int64_t lo = start, hi = start;
+            // (the test the only way back, the next pass starting from the
+            // value it read: that value passed it)
+            bool fromTest = t.last && latches.size() == 1 && latches.count(t.block);
+            if (up) hi = std::min(start + (int64_t)(p - 1) * stepHi, fromTest ? edge : edge - t.off + stepHi);
+            else lo = std::max(start + (int64_t)(p - 1) * stepLo, fromTest ? edge : edge - t.hi + stepLo);
+            hi = std::max(hi, start);
+            lo = std::min(lo, start);
+            auto fitsAll = [&](const Chain& c) {
+                for (const auto& [off, bits] : c)
+                    for (int64_t v : {lo, hi}) {
+                        int64_t x = v + off;
+                        if (x < 0 || x >= ((int64_t)1 << (uns ? bits : bits - 1))) return false;
+                    }
+                return true;
+            };
+            if (!fitsAll(own)) continue;
+            for (const auto& c : stores) if (!fitsAll(c)) ok = false;
+            if (!ok) continue;
+            if (!found || p < passes) exact = false;
+            found = true;
+            passes = std::min(passes, p);
+            continue;
+        }
+        // (the stores: on each pass that goes round again; the last one's
+        // only where the test reads them, in its chain)
         size_t p = 0;
         bool ok = true;
         auto fits = [&](const Chain& c, int64_t v) {

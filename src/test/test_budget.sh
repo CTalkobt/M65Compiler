@@ -390,11 +390,12 @@ done
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/wl.c" -o "$TMP/wl.o45" 2> "$TMP/wl.err"
 has "cc45: while (n--) counted" "$TMP/wl.err" \
     "wl.c:3:1: note: __budget(cycles = 5000): the longest path takes 134 cycles; its code is 14 bytes"
-# not counted: steps that differ by the way round, a step in a loop inside,
-# a start in a parameter
+# not counted: steps that differ by the way round tested by != (a larger
+# step can jump past it; by < they are counted, below), a step in a loop
+# inside, a start in a parameter
 cat > "$TMP/wn.c" <<'EOF'
 unsigned char a[20];
-__budget(cycles = 5000) void u1(void) { unsigned char i = 0; while (i < 10) { if (a[i]) i += 2; else i++; } }
+__budget(cycles = 5000) void u1(void) { unsigned char i = 0; while (i != 10) { if (a[i]) i += 2; else i++; } }
 __budget(cycles = 5000) void u2(void) { unsigned char i = 0, j; while (i < 10) { for (j = 0; j < 2; j++) i++; } }
 __budget(cycles = 5000) void u3(unsigned char n) { while (n--) a[n] = 0; }
 int main(void) { u1(); u2(); u3(3); return 0; }
@@ -603,7 +604,7 @@ sed 's/\.loopbound 4, exact/.loopbound 4/' "$TMP/l.s45" > "$TMP/l2.s45"
 sed 's/^@n: inx/@n: bmi @o\n    inx/' "$TMP/l.s45" > "$TMP/l3.s45"
 $BIN/ca45 -c "$TMP/l2.s45" -o "$TMP/l2.o45" > /dev/null 2> "$TMP/l2.err"
 has "ca45 exact: a loop's bound, not its number of times" "$TMP/l2.err" \
-    "l.c:3:1: error: __budget(cycles = 100, exact): a loop that can end early: exact counts a loop whose only way out is its test (in assembly: .loopbound N, exact)"
+    "l.c:3:1: error: __budget(cycles = 100, exact): a loop that can end early or whose step differs between passes: exact counts a loop whose only way out is its test and whose step is the same each time (in assembly: .loopbound N, exact)"
 $BIN/ca45 -c "$TMP/l3.s45" -o "$TMP/l3.o45" > /dev/null 2> "$TMP/l3.err"
 has "ca45 exact: a loop with two ways out" "$TMP/l3.err" \
     "l.c:3:1: error: __budget(cycles = 100, exact): a loop with another way out than its test: exact cannot count it"
@@ -792,7 +793,7 @@ int main(void) { lp(); cv(); ext(); over(); big(); return 0; }
 EOF
 for opt in "" "-fno-lto"; do
     $BIN/cc45 $opt "$TMP/xe.c" -o "$TMP/xe.prg" 2> "$TMP/xe.err" && bad "cc45 $opt: exact not met fails" || ok "cc45 $opt: exact not met fails"
-    has "cc45 $opt exact: a loop with a break" "$TMP/xe.err" "xe.c:4:1: error: __budget(cycles = 500, exact): a loop that can end early: exact counts a loop whose only way out is its test (in assembly: .loopbound N, exact) (line 4)"
+    has "cc45 $opt exact: a loop with a break" "$TMP/xe.err" "xe.c:4:1: error: __budget(cycles = 500, exact): a loop that can end early or whose step differs between passes: exact counts a loop whose only way out is its test and whose step is the same each time (in assembly: .loopbound N, exact) (line 4)"
     has "cc45 $opt exact: a tail call whose time varies" "$TMP/xe.err" \
         "xe.c:5:1: error: __budget(cycles = 500, exact): a jump to code outside the function whose paths take 14 to 18 cycles: exact cannot pad it (line 3)"
     has "cc45 $opt exact: a library call whose time is not known" "$TMP/xe.err" \
@@ -1035,6 +1036,44 @@ $BIN/cc45 -O2 -fno-lto -frotate-loops -S "$TMP/rl.c" -o "$TMP/rl.s45" 2> /dev/nu
 $BIN/ca45 -c -Roptimizer "$TMP/rl.s45" -o "$TMP/rl.o45" 2> "$TMP/rl.opt"
 n=$(grep -c "\[loop-regs\] .loopbound 41 @while_cond[0-9]* -> 40 @while_body[0-9]* (the loop's first instruction now, #1174)" "$TMP/rl.opt")
 [ "$n" = 3 ] && ok "ca45: each bound moved to the loop's start, one less" || bad "ca45: each bound moved ($n of 3)"
+
+# --- loops whose step differs between ways round (#773) -------------------
+# counted at the smallest step, every pass taking it (the most passes); the
+# values at the largest step must fit too; never exact. a: 0, 3 … 198 and the
+# test that ends it (68); b: a do loop from 90 down by 1 or 3 while i > 2,
+# the next pass starting from the value its test read (88: 90 … 3); s: a for
+# loop that skips one when c (101)
+cat > "$TMP/vs.c" <<'EOF'
+unsigned char buf[256];
+volatile unsigned char c;
+__budget(cycles = 30000) void a(void) { unsigned char i; for (i = 0; i < 200; ) { buf[i] = 1; if (c) i += 3; else i += 5; } }
+__budget(cycles = 30000) void b(void) { signed char i = 90; do { buf[i] = 1; if (c) i -= 3; else i--; } while (i > 2); }
+__budget(cycles = 30000) void s(void) { for (unsigned char i = 0; i < 100; i++) { buf[i] = 2; if (c) i++; } }
+int main(void) { a(); b(); s(); return 0; }
+EOF
+for opt in "-O0" "-O2" "-Os" "-O2 -fno-lto" "-O2 -fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/vs.c" -o "$TMP/vs.prg" 2> "$TMP/vs.err"; then ok "cc45 $opt: loops whose step differs counted"
+    else bad "cc45 $opt: loops whose step differs counted"; sed 's/^/    /' "$TMP/vs.err" | grep error | head -5; fi
+    n=$(grep -c "vs.c:[3-5]:1: note: __budget(cycles = 30000): the longest path takes" "$TMP/vs.err")
+    [ "$n" = 3 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 3)"
+done
+$BIN/cc45 -O2 -fno-lto -S "$TMP/vs.c" -o "$TMP/vs.s45" 2> /dev/null
+for lb in '.loopbound 68, "@for_cond' '.loopbound 88, "@do_body' '.loopbound 101, "@for_cond'; do
+    has "cc45: $lb (not exact)" "$TMP/vs.s45" "$lb"
+done
+# not counted: a wrap at the largest step (249 + 9), != (a larger step can
+# jump past it), a signed value below 0 (90 down by 3 while i > 0 ends at
+# -2); exact: the number of passes is not fixed
+for t in "unsigned char i; for (i = 0; i < 250; ) { buf[i] = 1; if (c) i += 9; else i++; }" \
+         "unsigned char i; for (i = 0; i != 100; ) { buf[i] = 1; if (c) i += 2; else i++; }" \
+         "signed char i = 90; do { buf[i] = 1; if (c) i -= 3; else i--; } while (i > 0);"; do
+    printf 'unsigned char buf[256];\nvolatile unsigned char c;\n__budget(cycles = 30000) void f(void) { %s }\nint main(void) { f(); return 0; }\n' "$t" > "$TMP/vn.c"
+    if $BIN/cc45 -O2 -fno-lto -c "$TMP/vn.c" -o "$TMP/vn.o45" 2> "$TMP/vn.err"; then bad "cc45: not counted: $t"
+    else has "cc45: not counted: $t" "$TMP/vn.err" "vn.c:3:1: error: __budget(cycles = 30000): a loop whose number of iterations is not known"; fi
+done
+printf 'unsigned char buf[256];\nvolatile unsigned char c;\n__budget(cycles = 3000, exact) void f(void) { unsigned char i; for (i = 0; i < 20; ) { buf[i] = 1; if (c) i += 2; else i++; } }\nint main(void) { f(); return 0; }\n' > "$TMP/vx.c"
+if $BIN/cc45 -O2 -fno-lto -c "$TMP/vx.c" -o "$TMP/vx.o45" 2> "$TMP/vx.err"; then bad "cc45 exact: a loop whose step differs"
+else has "cc45 exact: a loop whose step differs" "$TMP/vx.err" "vx.c:3:1: error: __budget(cycles = 3000, exact): a loop that can end early or whose step differs between passes"; fi
 
 # --- exact: a budget that begins with its loop (#1178) ----------------------
 # at -O0 a block's first instruction is its loop's header: the start's
