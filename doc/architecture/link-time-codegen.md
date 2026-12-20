@@ -426,6 +426,11 @@ makes every LTO link regenerate the library functions it uses. Measure first.
 - **Size (#1096).** `src/test/bench_lto.sh`: every example, xemu test program and astrocrash with and without LTO at
   `-Os` (no program larger) and `-O2` (growth over a threshold reported).
 - **Sanitizers (#1098)** and **Csmith (#1097)**: `make sanitize-test`, `src/test/fuzz/run_csmith.sh`.
+- **Damaged records (#1114).** `irser::validate`, run by `irser::read`, checks what the code generator assumes of
+  cc45's IR (enums in range, virtual registers below `nextVreg`, branch / switch / phi labels that are blocks of the
+  function, block labels unique, the operands an instruction needs, as many parameter names as types); a record that
+  fails is refused. `make fuzz-run`'s `lto` target (`fuzz_lto.cpp`) runs `loadRecord` (any build), `candidates` and
+  `generate` on mutated records; its regression files are in `src/test-resources/fuzz/lto/`.
 - **`-O0`.** A check that an `-O0` object has no IR record and links its own machine code, beside `-O2` objects that
   are regenerated.
 - **astrocrash.** Its three targets with LTO and no plan: no wrappers, and TEXT no larger than the two-pass plan's

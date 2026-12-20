@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45 / nm45 / objdump45: a damaged IR record refused (#1114)
+
+- `irser::validate` (run by `irser::read`) checks a read IR record against what link-time code generation
+  assumes of cc45's IR: enums in range, virtual registers below the function's count, branch, switch and
+  phi labels that are blocks of the function, unique block labels, the operands an instruction needs
+  (a branch's condition and targets, `addr_elem`'s, `addr_uplevel`'s, `trampoline`'s, `assume`'s), as
+  many parameter names as types. A record that reads but fails is refused with the reason (*"the IR
+  record cannot be read: function '_main': block 'if_then4' twice"*) instead of being generated from;
+  `nm45 --ir` and `objdump45 --ir` refuse it too.
+- `lto::loadRecord`: `load`'s second half, from a record's stream (with `anyBuild`, another build's too).
+- Fuzzing: a new target `lto` (`src/test/fuzz/targets/fuzz_lto.cpp`: the record validated, its base-page
+  candidates and its code generated and assembled, its build not checked), seeded from the IR target's
+  records. 10 minutes (18,409 inputs) found no crash before `validate`; the 7 regression files in
+  `src/test-resources/fuzz/lto/` are records it made that read but are damaged.
+- Test: `test_lto.sh` (an object whose record has two blocks of one name: ln45, `nm45 --ir` and
+  `objdump45 --ir` refuse it).
+
 ### ln45: `cycles` through `__sac_args` and `__zp_args` (#1181)
 
 - A `cycles` budget on a SAC function whose parameters come through a list (`__sac_args` in the stack

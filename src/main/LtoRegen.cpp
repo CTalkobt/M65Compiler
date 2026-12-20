@@ -154,15 +154,20 @@ Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& un
         if (o.type == OPT_IR) payloads.push_back(o.data);
     if (payloads.empty()) return Outcome::NO_RECORD;
 
+    return loadRecord(name, o45DecodeIr(payloads), unit, diag);
+}
+
+Outcome loadRecord(const std::string& name, const std::vector<uint8_t>& stream, Unit& unit, std::ostream& diag,
+                   bool anyBuild) {
+    std::string err;
     unit = Unit();
     unit.name = name;
-    std::vector<uint8_t> stream = o45DecodeIr(payloads);
     if (stream.empty() || !irser::read(stream, unit.record, err)) {
         diag << "ln45: " << name << ": the IR record cannot be read" << (err.empty() ? "" : ": " + err)
              << std::endl;
         return Outcome::FAILED;
     }
-    if (unit.record.buildId != toolchainBuildId()) return Outcome::OTHER_BUILD;
+    if (!anyBuild && unit.record.buildId != toolchainBuildId()) return Outcome::OTHER_BUILD;
 
     std::istringstream as(unit.record.assemblerArgs);
     for (std::string a; as >> a;) {

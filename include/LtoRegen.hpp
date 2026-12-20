@@ -41,6 +41,10 @@ struct Unit {
 // data: an object's bytes. REGENERATED: unit holds its record (generate makes
 // the code); NO_RECORD / OTHER_BUILD: nothing to generate; FAILED: why, in diag
 Outcome load(const std::string& name, const std::vector<uint8_t>& data, Unit& unit, std::ostream& diag);
+// load's second half: the record's stream (o45DecodeIr's). anyBuild: a
+// record of another toolchain build used too (fuzz_lto: its code generated)
+Outcome loadRecord(const std::string& name, const std::vector<uint8_t>& stream, Unit& unit, std::ostream& diag,
+                   bool anyBuild = false);
 
 // B7 (#1056): inlines, in each unit whose record allows it (linkInlineSize),
 // the calls of small functions another unit defines (ir::crossInlinable, at
