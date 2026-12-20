@@ -599,6 +599,9 @@ public:
     // __carry (#770): a bool function whose result is the carry flag (A is
     // not set), as ROM routines and hand-written assembly report a status
     bool returnsCarry = false;
+    // __regs (#770): a struct/union result of 1, 2 or 4 bytes comes back in
+    // A, X, Y, Z (as an integer of its size does), not through __sret
+    bool returnsRegs = false;
     bool isRegparm = false;
     bool isFar = false;           // __far: kept in far memory, run through the mapped window (ln45)
     std::string section;          // __section("NAME") (Issue #70): its code runs in the section

@@ -213,6 +213,9 @@ private:
     // __carry / __attribute__((carry)) (#770), taken by the function
     bool pendingCarry_ = false;
     Token pendingCarryAt_;
+    // __regs / __attribute__((regs)) (#770): a small struct result in A, X, Y, Z
+    bool pendingRegs_ = false;
+    Token pendingRegsAt_;
     void applyCarry(FunctionDeclaration& f);
     // a __carry no function took (a pointer's, a variable's): an error
     void unusedCarry();

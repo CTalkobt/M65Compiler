@@ -2487,6 +2487,7 @@ void O45Linker::buildFuncAttrs() {
     funcZpCalls_.clear();
     funcStackCalls_.clear();
     funcCarryCalls_.clear();
+    funcRegsCalls_.clear();
     for (const auto& input : objects_) {
         int mode = -1;
         for (const auto& exp : input.obj.exports) {
@@ -2497,10 +2498,12 @@ void O45Linker::buildFuncAttrs() {
         std::set<std::string> zpCalls;   // cc45.zpcall.<callee>: __fastcall__ calls of a stack-mode object
         std::set<std::string> stackCalls;   // cc45.stackcall.<callee>: stack-convention calls of a ZP-mode object (#1060)
         std::set<std::string> carryCalls;   // cc45.carrycall.<callee>: calls that read a __carry result (#770)
+        std::set<std::string> regsCalls;    // cc45.regscall.<callee>: calls that read a __regs result (#770)
         for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.zpcall.", 0) == 0) zpCalls.insert(exp.name.substr(12));
             if (exp.name.rfind("cc45.stackcall.", 0) == 0) stackCalls.insert(exp.name.substr(15));
             if (exp.name.rfind("cc45.carrycall.", 0) == 0) carryCalls.insert(exp.name.substr(15));
+            if (exp.name.rfind("cc45.regscall.", 0) == 0) regsCalls.insert(exp.name.substr(14));
         }
         for (const auto& exp : input.obj.exports) {
             if (exp.segmentId() != SEG_TEXT) continue;
@@ -2511,6 +2514,7 @@ void O45Linker::buildFuncAttrs() {
             if (!zpCalls.empty()) funcZpCalls_[exp.name] = zpCalls;
             if (!stackCalls.empty()) funcStackCalls_[exp.name] = stackCalls;
             funcCarryCalls_[exp.name] = carryCalls;
+            funcRegsCalls_[exp.name] = regsCalls;
         }
     }
 
@@ -2813,6 +2817,32 @@ void O45Linker::emitDiagnostics() {
                       "''s file declares it without __carry and reads its result from A"
                 : "error: '" + r + "' calls '" + c + "' as __carry (its file's declaration), but '" + c +
                       "' is not defined __carry: its result is in A, not the carry");
+        }
+    }
+
+    // __regs (#770): likewise a call reads a struct result from A, X, Y, Z
+    // when its file's declaration says __regs, and passes __sret when it
+    // does not; the definition must say the same (.func_flags ret_regs)
+    std::set<std::pair<std::string, std::string>> regsReported;
+    for (const auto& [callerName, callees] : callGraph_) {
+        std::string caller = callerName;
+        if (!funcRegsCalls_.count(caller) && caller.size() > 5 && caller.compare(caller.size() - 5, 5, "__sac") == 0)
+            caller = caller.substr(0, caller.size() - 5);
+        auto rc = funcRegsCalls_.find(caller);
+        if (rc == funcRegsCalls_.end()) continue;   // (not a cc45 object's function)
+        for (const auto& callee : callees) {
+            auto ca = funcAttrs_.find(callee);
+            if (ca == funcAttrs_.end()) continue;
+            bool defRegs = (ca->second.flags & FUNC_FLAG_RET_REGS) != 0;
+            bool callRegs = rc->second.count(callee) > 0;
+            if (defRegs == callRegs || !regsReported.insert({caller, callee}).second) continue;
+            std::string c = callee.size() > 1 && callee[0] == '_' ? callee.substr(1) : callee;
+            std::string r = caller.size() > 1 && caller[0] == '_' ? caller.substr(1) : caller;
+            convErrors_.push_back(defRegs
+                ? "error: '" + r + "' calls '" + c + "', which is defined __regs (its result is in A, X, Y, Z), but '" + r +
+                      "''s file declares it without __regs and passes __sret for it"
+                : "error: '" + r + "' calls '" + c + "' as __regs (its file's declaration), but '" + c +
+                      "' is not defined __regs: it returns its result through __sret");
         }
     }
 }

@@ -4,6 +4,26 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: `__regs`, a small struct result in A, X, Y, Z (#770)
+
+- `__regs struct pt f(...)` (`__attribute__((regs))`) returns a struct or union of 1, 2 or 4 bytes in
+  registers, as an integer of its size: A; A and X; A, X, Y and Z, first byte in A. Two small values come
+  back in A and X, as the ROM and hand-written assembly return them. There is no hidden `__sret` parameter;
+  the caller stores the registers where the result goes (`g = mk(3, 4);` is `jsr _mk` / `sta _g` /
+  `stx _g+1`). Struct functions without it are unchanged.
+- `__naked __regs` functions and hand-written routines (`.func_flags ret_regs`, or no attributes) work as the
+  C declaration says.
+- Every declaration agrees, or it is an error. Across files the definition's attributes carry
+  `FUNC_FLAG_RET_REGS` (`ret_regs` in `nm45 -f`, objdump45), calls that read the registers are marked
+  `cc45.regscall.<f>`, and ln45 fails the link when a call and the definition disagree, each way.
+- Errors: not a struct or union, a size other than 1, 2 or 4, a pointer to a function or a variable,
+  with `__carry`, `__interrupt`, `main`, a struct method or nested function, and taking the function's
+  address.
+- IR format 9 (the function's flag and the module's `__regs` functions): objects compiled before link
+  without link-time code generation until they are compiled again.
+- Docs: cc45.md (Struct results in registers), calling-conventions.md, ca45.md, ln45.md, nm45.md, cp45.md,
+  lib45.md. Tests: `test_regs_xemu.c` (both conventions, -O0, -Os, stack frames), `src/test/test_regs.sh`.
+
 ### cc45: `__carry`, a bool result in the carry flag (#770)
 
 - `__carry bool f(...)` (`__attribute__((carry))`) returns its result in the carry flag, not A, as ROM

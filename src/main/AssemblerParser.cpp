@@ -1308,6 +1308,7 @@ void AssemblerParser::pass1() {
                         else if (flag == "zeroalloc")   currentProc->funcFlags |= FUNC_FLAG_ZERO_ALLOC;
                         else if (flag == "isr")        currentProc->funcFlags |= FUNC_FLAG_ISR;
                         else if (flag == "ret_carry")  currentProc->funcFlags |= FUNC_FLAG_RET_CARRY;   // (__carry, #770)
+                        else if (flag == "ret_regs")   currentProc->funcFlags |= FUNC_FLAG_RET_REGS;    // (__regs, #770)
                         else errors.push_back("Error: unknown flag '" + flag + "' in .func_flags");
                     }
                     currentProc->hasFuncAttrs = true;

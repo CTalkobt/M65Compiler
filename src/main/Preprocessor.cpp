@@ -50,6 +50,8 @@ Preprocessor::Preprocessor(bool isCompiler) : isCompiler(isCompiler) {
     macros["__pure"] = Macro{false, false, {}, "__attribute__((pure))"};
     // __carry: a bool function whose result is the carry flag (#770)
     macros["__carry"] = Macro{false, false, {}, "__attribute__((carry))"};
+    // __regs: a struct result of 1, 2 or 4 bytes in A, X, Y, Z (#770)
+    macros["__regs"] = Macro{false, false, {}, "__attribute__((regs))"};
     macros["__45GS02__"] = Macro{false, false, {}, "1"};
     macros["__6502__"] = Macro{false, false, {}, "1"};
 

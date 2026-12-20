@@ -342,6 +342,7 @@ private:
     void toWide(std::unique_ptr<Expression>& e, const std::string& kind, bool braced);
     void narrowWide(std::unique_ptr<Expression>& e, ir::Type t, bool toBool = false);
     bool currentFuncReturnsStruct();
+    static ir::Type regsType(int size);
     bool inlineParamAssigned(Statement* body, const std::string& name);
     bool evalConstComplex(Expression* e, double& re, double& im);
     // C library math functions known without a prototype (as GCC knows its
@@ -541,6 +542,7 @@ private:
     std::set<std::string> alwaysInlineNames_;   // always_inline: bypass size limits
     std::set<std::string> noInlineNames_;       // noinline: never expand
     std::map<std::string, bool> carryDecl_;     // __carry or not, as first declared (#770)
+    std::map<std::string, bool> regsDecl_;      // __regs or not, as first declared (#770)
     int budgetBlocks_ = 0;                      // __budget blocks so far: their numbers (#773)
     std::set<std::string> noOptimizeNames_;     // #pragma cc45 optimize(off): as written
     std::set<std::string> warnedRecursiveInline_;

@@ -136,6 +136,7 @@ void put(Out& o, const ir::Function& f) {
     o.b(f.isNaked);
     o.b(f.isRegparm);
     o.b(f.retCarry);
+    o.b(f.retRegs);
     o.s(f.budgetCycles);
     o.s(f.budgetBytes);
     o.s(f.budgetStack);
@@ -265,6 +266,7 @@ void put(Out& o, const ir::Module& m) {
     for (const auto& [k, v] : m.pureFunctions) { o.str(k); o.s(v); }
     putSet(o, m.volatileGlobals);
     putSet(o, m.carryFunctions);
+    putSet(o, m.regsFunctions);
     o.u(m.globals.size());
     for (const auto& g : m.globals) put(o, g);
     o.u(m.sections.size());
@@ -363,6 +365,7 @@ void get(In& i, ir::Function& f) {
     f.isNaked = i.b();
     f.isRegparm = i.b();
     f.retCarry = i.b();
+    f.retRegs = i.b();
     f.budgetCycles = i.s();
     f.budgetBytes = i.s();
     f.budgetStack = i.s();
@@ -483,6 +486,7 @@ void get(In& i, ir::Module& m) {
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); m.pureFunctions[k] = i.i(); }
     getSet(i, m.volatileGlobals);
     getSet(i, m.carryFunctions);
+    getSet(i, m.regsFunctions);
     m.globals.resize(i.n());
     for (auto& g : m.globals) get(i, g);
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); m.sections[k] = (long)i.s(); }

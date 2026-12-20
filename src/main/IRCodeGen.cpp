@@ -3467,16 +3467,24 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
         // (#770): cc45.carrycall.<callee>; ln45 checks each against the
         // callee's definition (.func_flags ret_carry)
         {
-            std::set<std::string> carryCallees;
+            // (and those that read a __regs function's struct from A, X,
+            // Y, Z: cc45.regscall.<callee>, against .func_flags ret_regs)
+            std::set<std::string> carryCallees, regsCallees;
             for (const auto& fn : mod.functions)
                 for (const auto& blk : fn.blocks)
                     for (const auto& inst : blk.insts)
                         if ((inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) &&
-                            inst.src1.kind == ir::OperandKind::GLOBAL && mod.carryFunctions.count(inst.src1.name))
-                            carryCallees.insert(inst.src1.name);
+                            inst.src1.kind == ir::OperandKind::GLOBAL) {
+                            if (mod.carryFunctions.count(inst.src1.name)) carryCallees.insert(inst.src1.name);
+                            if (mod.regsFunctions.count(inst.src1.name)) regsCallees.insert(inst.src1.name);
+                        }
             for (const auto& c : carryCallees) {
                 emit(".weak cc45.carrycall." + c);
                 emit("cc45.carrycall." + c + " = 1");
+            }
+            for (const auto& c : regsCallees) {
+                emit(".weak cc45.regscall." + c);
+                emit("cc45.regscall." + c + " = 1");
             }
         }
         // A ZP-mode module's stack-convention calls (to a variadic function,
@@ -7239,6 +7247,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         if (zeroAllocLeaves_.count(fn.name)) funcFlags += ", zeroalloc";
         if (fn.isInterrupt) funcFlags += ", isr";
         if (fn.retCarry) funcFlags += ", ret_carry";
+        if (fn.retRegs) funcFlags += ", ret_regs";
         if (fn.originalIsLeaf && !irCallers_.count(fn.name)) funcFlags += ", leaf";
         emit(".func_flags " + funcFlags);
     }
