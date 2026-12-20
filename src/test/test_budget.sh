@@ -6,7 +6,7 @@
 # whose paths call into another object (OPT_BUDGET), loops (.loopbound:
 # cc45's on a counted for loop, written by hand), -Rbudget's notes, and the
 # errors for what is not checked (a loop with no bound, a call through a
-# pointer, exact)
+# pointer, exact); stack, zp and total_bytes
 cd "$(dirname "$0")/../.." || exit 1
 BIN=./bin
 TMP=$(mktemp -d)
@@ -1418,6 +1418,109 @@ $BIN/cc45 -fno-zpcall "$TMP/la.c" -o "$TMP/la.prg" 2> "$TMP/la2.err" && bad "cc4
 grep -qE "la.c:3:1: error: __budget\(cycles = 300\): the longest path takes [0-9]+ cycles, [0-9]+ over" "$TMP/la2.err" &&
     ok "cc45 -fno-zpcall: __sac_args' time over" || { bad "cc45 -fno-zpcall: __sac_args' time over"; cat "$TMP/la2.err"; }
 
+# --- total_bytes = n (#773) -----------------------------------------------
+# The budget's code and every routine it reaches, shared or not, each once; a
+# call outside the program (the ROM's) adds none. _f: jsr, jsr, jsr, inx, rts
+# 11; _k 5 (its call of _g: counted once); _g 4. _h's block: jsr _k, sta 6
+cat > "$TMP/tb.s45" <<'EOF'
+    .segment "code"
+    proc _g
+    .global _g
+    lda $1000
+    rts
+    endproc
+    proc _k
+    .global _k
+    jsr _g
+    inx
+    rts
+    endproc
+    proc _f
+    .global _f
+    .budget 0, 0, 0, 0, 10, 1, "t.c", 0, 0, 20
+    jsr _g
+    jsr _k
+    jsr $FFD2
+    inx
+    rts
+    endproc
+    proc _h
+    .global _h
+    lda #0
+    .budget 1, 0, 0, 0, 20, 5, "t.c", 0, 0, 15
+    jsr _k
+    sta $1001
+    .endbudget 1
+    jsr _f
+    rts
+    endproc
+EOF
+if $BIN/ca45 -c -Rbudget "$TMP/tb.s45" -o "$TMP/tb.o45" > /dev/null 2> "$TMP/tb.err"; then ok "ca45: total_bytes met"
+else bad "ca45: total_bytes met"; cat "$TMP/tb.err"; fi
+has "ca45 total_bytes: a function's, a routine shared counted once, the ROM's none" "$TMP/tb.err" \
+    "t.c:10:1: note: __budget(total_bytes = 20): its code and the routines it calls are 20 bytes (its own 11; _k 5, _g 4)"
+has "ca45 total_bytes: a block's" "$TMP/tb.err" \
+    "t.c:20:5: note: __budget(total_bytes = 15): its code and the routines it calls are 15 bytes (its own 6; _k 5, _g 4)"
+sed -e 's/, 20$/, 19/' -e 's/0, 0, 15$/0, 0, 14/' "$TMP/tb.s45" > "$TMP/tb2.s45"
+$BIN/ca45 -c "$TMP/tb2.s45" -o "$TMP/tb2.o45" > /dev/null 2> "$TMP/tb2.err" && bad "ca45: total_bytes over fails" || ok "ca45: total_bytes over fails"
+has "ca45 total_bytes over" "$TMP/tb2.err" \
+    "t.c:10:1: error: __budget(total_bytes = 19): its code and the routines it calls are 20 bytes, 1 over (its own 11; _k 5, _g 4)"
+has "ca45 total_bytes over: a block's" "$TMP/tb2.err" \
+    "t.c:20:5: error: __budget(total_bytes = 14): its code and the routines it calls are 15 bytes, 1 over"
+# ln45: routines in another object, the list after a jsr __sac_args counted
+# in the call's bytes (_sx: jsr 3, list 4, pha, jsr 3, pla, rts: 13)
+sed -e 's/\.budget 0, 0, 0, 0, 70, 1, "t.c", 5, 4/.budget 0, 0, 0, 0, 70, 1, "t.c", 0, 0, 25/' "$TMP/sx.s45" > "$TMP/tx.s45"
+$BIN/ca45 -c -Rbudget "$TMP/tx.s45" -o "$TMP/tx.o45" > /dev/null 2> "$TMP/tx.err" || { bad "ca45: total_bytes across objects"; cat "$TMP/tx.err"; }
+hasnt "ca45: total_bytes across objects left to ln45" "$TMP/tx.err" "t.c:70:1"
+if $BIN/ln45 -prg -t 2000 -Rbudget -o "$TMP/txy.prg" "$TMP/tx.o45" "$TMP/sy.o45" > /dev/null 2> "$TMP/txy.err"; then ok "ln45: total_bytes met links"
+else bad "ln45: total_bytes met links"; cat "$TMP/txy.err"; fi
+has "ln45 total_bytes: another object's routines, a call's list in its bytes" "$TMP/txy.err" \
+    "t.c:70:1: note: __budget(total_bytes = 25): its code and the routines it calls are 25 bytes (its own 13; _sy 7, __sac_args 5)"
+# (bytes = n: the list's bytes in the code's too; _ls: jsr 3, list 10, inx, rts)
+$BIN/ln45 -prg -t 2000 -Rbudget -o "$TMP/hl.prg" "$TMP/hl.o45" "$TMP/hs.o45" "$TMP/hz.o45" "$TMP/sa.o45" "$TMP/za.o45" > /dev/null 2> "$TMP/hl.err"
+grep -qE "^t.c:10:1: note: __budget\(cycles = 2000\): the longest path takes [0-9]+ cycles; its code is 15 bytes" "$TMP/hl.err" &&
+    ok "bytes: a call's list counted in the code's bytes" || { bad "bytes: a call's list counted in the code's bytes"; grep "t.c:10:" "$TMP/hl.err"; }
+# cc45: a library routine, a helper's list, putchar (the ROM's code: none), a
+# block; a call through a pointer an error
+cat > "$TMP/tt.c" <<'EOF'
+#include <string.h>
+#include <stdio.h>
+unsigned char buf[16], c;
+unsigned w;
+static void leaf(void) { c++; }
+__budget(total_bytes = 2000) void copier(unsigned n) { memcpy(buf, buf + 8, 8); w = n * w; leaf(); }
+void blk(void) { __budget(total_bytes = 2000) { leaf(); w = w / c; } }
+__budget(total_bytes = 400) void pr(void) { putchar('x'); }
+int main(void) { copier(3); blk(); pr(); return 0; }
+EOF
+for opt in "" "-fno-lto" "-O0" "-Os" "-fno-zpcall" "-fno-zpcall -fno-lto"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/tt.c" -o "$TMP/tt.prg" 2> "$TMP/tt.err"; then ok "cc45 $opt: total_bytes met"
+    else bad "cc45 $opt: total_bytes met"; grep error "$TMP/tt.err" | head -3; fi
+    grep -qE "tt.c:6:1: note: __budget\(total_bytes = 2000\): its code and the routines it calls are [0-9]+ bytes \(its own [0-9]+; .*_memcpy [0-9]+" "$TMP/tt.err" &&
+        ok "cc45 $opt: total_bytes: a library routine's bytes" || { bad "cc45 $opt: total_bytes: a library routine's bytes"; grep "tt.c:6:1" "$TMP/tt.err"; }
+    grep -qE "tt.c:7:18: note: __budget\(total_bytes = 2000\): its code and the routines it calls are [0-9]+ bytes \(its own [0-9]+; __divu16 [0-9]+" "$TMP/tt.err" &&
+        ok "cc45 $opt: total_bytes: a block's" || { bad "cc45 $opt: total_bytes: a block's"; grep "tt.c:7:" "$TMP/tt.err"; }
+    grep -qE "tt.c:8:1: note: __budget\(total_bytes = 400\): its code and the routines it calls are [0-9]+ bytes .*__chrout" "$TMP/tt.err" &&
+        ok "cc45 $opt: total_bytes: putchar, its ROM call none" || { bad "cc45 $opt: total_bytes: putchar, its ROM call none"; grep "tt.c:8:" "$TMP/tt.err"; }
+done
+$BIN/cc45 -fno-zpcall -Rbudget "$TMP/tt.c" -o "$TMP/tt.prg" 2> "$TMP/tt.err"
+grep -qE "tt.c:6:1: note: .*__sac_args [0-9]+" "$TMP/tt.err" && ok "cc45 -fno-zpcall: total_bytes: __sac_args counted" ||
+    bad "cc45 -fno-zpcall: total_bytes: __sac_args counted"
+sed -i 's/total_bytes = 400/total_bytes = 20/' "$TMP/tt.c"
+$BIN/cc45 "$TMP/tt.c" -o "$TMP/tt.prg" 2> "$TMP/tt2.err" && bad "cc45: total_bytes over fails" || ok "cc45: total_bytes over fails"
+grep -qE "tt.c:8:1: error: __budget\(total_bytes = 20\): its code and the routines it calls are [0-9]+ bytes, [0-9]+ over" "$TMP/tt2.err" &&
+    ok "cc45: total_bytes over" || { bad "cc45: total_bytes over"; cat "$TMP/tt2.err"; }
+cat > "$TMP/tp.c" <<'EOF'
+unsigned char c;
+static void leaf(void) { c++; }
+void (*fp)(void) = leaf;
+__budget(total_bytes = 400) void viap(void) { fp(); }
+int main(void) { viap(); return 0; }
+EOF
+$BIN/cc45 "$TMP/tp.c" -o "$TMP/tp.prg" 2> "$TMP/tp.err" && bad "cc45: total_bytes through a pointer fails" || ok "cc45: total_bytes through a pointer fails"
+has "cc45: total_bytes through a pointer" "$TMP/tp.err" \
+    "tp.c:4:1: error: __budget(total_bytes = 400): a jump or call through a pointer: its size is not known"
+
 # --- cc45: the syntax's errors --------------------------------------------
 n=0
 while IFS='|' read -r src want; do
@@ -1436,7 +1539,10 @@ int a; void f(void) { __budget(cycles = 5) a = 1; }|__budget(...) in a function 
 __budget(stack = 0) void f(void) {}|stack = 1 to 65535, not 0
 __budget(zp = 257) void f(void) {}|zp = 1 to 256, not 257
 __budget(stack = 4, stack = 8) void f(void) {}|'stack' given twice
-__budget(stack = 8, zp = 4, exact) void f(void) {}|exact pads to cycles = n and bytes = n; stack and zp are always the most
+__budget(stack = 8, zp = 4, exact) void f(void) {}|exact pads to cycles = n and bytes = n; stack, zp and total_bytes are always the most
+__budget(total_bytes = 0) void f(void) {}|total_bytes = 1 to 16777215, not 0
+__budget(total_bytes = 8, exact) void f(void) {}|exact pads to cycles = n and bytes = n
+__budget(bytes = 8, total_bytes = 8, total_bytes = 9) void f(void) {}|'total_bytes' given twice
 EOF
 
 echo ""

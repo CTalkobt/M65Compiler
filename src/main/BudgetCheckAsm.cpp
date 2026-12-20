@@ -94,6 +94,12 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
             uint32_t off;
             if (placeOf(*st, seg, off)) in.padLabels.insert({seg, off});
         }
+        // (the routines' names, where they start: total_bytes' note names them)
+        if (st->type == AssemblerParser::Statement::INSTRUCTION && st->instr.mnemonic == "proc" && !st->label.empty()) {
+            int seg;
+            uint32_t off;
+            if (placeOf(*st, seg, off)) in.names.emplace(std::make_pair(seg, off), st->label);
+        }
         if (st->type == AssemblerParser::Statement::DIRECTIVE) {
             std::string d = st->dir.name;
             std::transform(d.begin(), d.end(), d.begin(), ::tolower);
@@ -213,7 +219,7 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
         if (a.size() < 5) {
             errors.push_back((st->sourceFile.empty() ? std::string("cc45") : st->sourceFile) + ":" +
                              std::to_string(st->sourceLine) +
-                             ": error: .budget takes id, cycles, bytes, exact, line, column, \"file\"[, stack, zp]");
+                             ": error: .budget takes id, cycles, bytes, exact, line, column, \"file\"[, stack, zp[, total_bytes]]");
             continue;
         }
         Marker m;
@@ -226,6 +232,7 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
         m.column = a.size() > 5 ? a[5] : 1;
         m.stack = a.size() > 6 ? a[6] : 0;   // (after the file: stack = n, zp = n)
         m.zp = a.size() > 7 ? a[7] : 0;
+        m.total = a.size() > 8 ? a[8] : 0;   // (total_bytes = n)
         m.file = file.empty() ? st->sourceFile : file;
         m.id = a[0];
         if (depth > 0) open.push_back(in.markers.size());
