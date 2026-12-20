@@ -364,6 +364,7 @@ When the program goes wrong without a debugger, `cc45 -S` shows the assembly it 
 
 - [The examples](../examples/README.md), with their screens and sources.
 - [cc45.md](../bin/cc45.md): every option, the language extensions (far pointers, `__fixed` point, `__bit`,
-  interrupts, overlays for programs larger than 64 KB).
+  interrupts, overlays for programs larger than 64 KB, `__bcd`, `__striped` arrays, `__assume`, `__budget`,
+  results in the carry or in registers with `__carry` / `__regs`).
 - [The other tools](getting-started-tools.md): the assembler and linker, disk images, fonts, music.
 - [BASIC with basic45](getting-started-basic45.md), which can call your C functions.

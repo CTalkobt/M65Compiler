@@ -102,7 +102,8 @@ Printed names are those of `ir::opName()`.
 | Control flow | `br`, `br_cond`, `br_indirect` (computed goto), `switch`, `ret` (`RET` and `RET_VOID`, the latter printed `ret void`) |
 | Calls | `call`, `call_void`, `call_indirect` |
 | Float (CBM 40-bit) | `FADD`, `FSUB`, `FMUL`, `FDIV`, `FCMP`, `FNEG`, `FTOI`, `ITOF`, `FCONST` — all printed as `unknown` (missing from `opName`). IRCodeGen lowers the arithmetic and comparisons to runtime calls: `__float_add` … (the BASIC 65 ROM's routines, `lib/stdlib_asm/float_rom.s45`, reached through `__float_romcall`, #614), or `__ffast_add` … (RAM routines, `stdlib_asm/float_fast.s45`) with `-ffast-float=1` / `-Ospeed` (`Module::fastFloat`). basic45 `--compile` (`BasicCompiler.cpp`) builds them too |
-| Special | `asm` (inline asm), `va_start`, `trampoline`, `vec_bin` (GCC vector ops), `cpu_reg_read`/`cpu_reg_write`, `cpu_flag_read`/`cpu_flag_write` (`__cpu`/`__flags`), `get_fp`, `phi`, `nop` |
+| Striped arrays | `striped_load`, `striped_store` (an element of a `__striped` array by its index, #767) |
+| Special | `asm` (inline asm), `va_start`, `trampoline`, `vec_bin` (GCC vector ops), `cpu_reg_read`/`cpu_reg_write`, `cpu_flag_read`/`cpu_flag_write` (`__cpu`/`__flags`), `get_fp`, `phi`, `nop`, `mark` (a tag for ca45 with no code: a `__budget` block's bounds, a loop's `.loopbound`, #773), `assume` (an `__assume` fact, `v` in `[lo, hi]` until `v` is next written; read by the optimizer and removed by `runPasses`, so code generation never sees one, #768) |
 
 Defined but never produced by IRBuilder: `switch` (switch statements are lowered
 to `cmp_eq` + `br_cond` chains), `phi`, `lsl`, `lsr`. IRCodeGen has a `PHI` case;
@@ -368,6 +369,10 @@ vreg 0.
 | `ptrSig`, `isMethod` | the parameter slots (`IRBuilder::ptrSigKey`); a struct method | ln45's call-graph markers (`cc45.fsig.<f>.<sig>`); emitted weak |
 | `isNested`, `staticLinkVreg` | GCC nested functions | static chain |
 | `align`, `retAddrSlot`, `addressTakenLabels` | `aligned(N)`, `__builtin_return_address`, `&&label` | — |
+| `budgetCycles`, `budgetBytes`, `budgetStack`, `budgetZp`, `budgetTotal`, `budgetExact` (and its source position) | `__budget(...)` on the function (#773) | `.budget` for ca45, which checks the limits on its code (and pads it with `exact`); ln45 checks calls into other files |
+| `assumedZero` | `__assume` facts of values defined once (#768) | the bits known 0 KnownBits starts from |
+| `retCarry` | `__carry` (#770) | the `bool` result in the carry flag; `.func_flags ret_carry` |
+| `retRegs` | `__regs` (#770) | a struct result of 1, 2 or 4 bytes in A, X, Y, Z, as an integer of its size (`returnType` I8 / I16 / I32, no `__sret`); `.func_flags ret_regs` |
 
 SAC is not an IR calling convention: IRCodeGen decides it per function
 (`staticAllocMode` on, not `isRecurse`/`isInterrupt`/`isNaked`,
@@ -378,7 +383,9 @@ Variadic functions use SAC too (see
 `ir::Module` also carries `globals` (with constant-initializer images,
 address space, alignment, `section`, `bank`), `sections` (`#pragma
 section`), `strings`, `externs` (with `zpExterns`, `externSizes`),
-`pureFunctions`, `volatileGlobals`, `fileAsm` (file-scope `asm`),
+`pureFunctions`, `carryFunctions` and `regsFunctions` (`__carry` / `__regs`
+functions, for their callers' code and ln45's `cc45.carrycall.*` /
+`cc45.regscall.*` markers, #770), `volatileGlobals`, `fileAsm` (file-scope `asm`),
 `unpackSites` (the pack45 formats the file unpacks, for ln45's
 `cc45.unpackfmt.*`, #666), the float `printf` / `scanf` needs
 (`floatVarArg`, `floatSprintfArg`, `floatScanfArg`, `callsVscanf`), debug
