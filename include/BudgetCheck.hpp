@@ -12,6 +12,18 @@
 // the instructions the paths reach (the code of what it calls not counted).
 // A call adds the callee's longest path.
 //
+// total_bytes = n (#1186, ln45 only: ca45 leaves it to the link): the bytes
+// of the budget's code (as bytes = n counts them) and of every routine it
+// reaches by calls and jumps that nothing outside that code refers to: each
+// routine's instructions, the lists after its calls to list helpers and its
+// filler, each byte once. A routine something else refers to (a relocation in
+// code not counted, or in data: its address taken) is shared and listed, not
+// counted; that is decided again until it settles, as a routine dropped takes
+// its references out of the counted code. A reference ln45 cannot see (a bsr
+// from code not reached) only counts more. A jump or call through a pointer
+// is an error (what it reaches is not known); a call outside the program
+// (the ROM) takes no bytes of it.
+//
 // stack = n: the most bytes a path puts below the stack pointer it starts
 // with (pushes; a call's return address and its callee's most; cc45's frame,
 // tsx txa sec sbc #n ... tax txs, and its epilogue, tay txs tys), loops as for
@@ -80,6 +92,7 @@ struct Marker {
     std::vector<uint32_t> ends;              // offsets in seg of its .endbudget (a block)
     long cycles = 0, bytes = 0;
     long stack = 0, zp = 0;                  // the most stack bytes, base-page bytes (0: no limit)
+    long total = 0;                          // total_bytes: its code and the routines only it uses (ln45, #1186)
     bool exact = false;
     long line = 0, column = 1;
     std::string file;
@@ -107,6 +120,9 @@ struct Input {
     std::set<std::pair<int, uint32_t>> padLabels;          // (ca45) the labels pad() made: reached only by its branch
     std::map<std::pair<int, uint32_t>, std::string> names;   // (ln45) the routines' names, where they start
     bool linked = false;                     // ln45: the program linked, an operand where it goes (no relocations)
+    // (ln45, total_bytes) each place in the code something refers to: where
+    // the references are (a segment and an offset in it; segment -1: not code)
+    std::map<std::pair<int, uint32_t>, std::vector<std::pair<int, uint32_t>>> refs;
     std::map<std::string, CallTime> callTimes;   // (ca45, exact's padding) routines of other objects, by name
 };
 

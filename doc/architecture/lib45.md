@@ -280,7 +280,7 @@ offsets are in the object's text (its sub-segments merged), numbers 4 bytes litt
 | `F` | The C source file of the budgets that follow (NUL-terminated) |
 | `B` | A budget: its start, cycles, bytes (0: no limit), flags (1 byte; bit 0 `exact`), line, column (2 bytes), a count (1 byte) and that many ends (a block's `.endbudget` offsets; none for a function, whose paths end at a return) |
 | `E` | More ends of the last `B` |
-| `Z` | The last `B`'s `stack` and `zp` limits (0: none), when either is set |
+| `Z` | The last `B`'s `stack` and `zp` limits (0: none), then its `total_bytes` when that is set (#1186), when any is set |
 | `L` | The line map: offset and C line pairs (the line signed; 0 a function's entry), where the line changes |
 | `S` | The offsets of instructions the code stores into (`sta lbl+1`: a call through a pointer) |
 | `N` | The loops' counts: offset (a loop's first instruction) and count pairs (`.loopbound N`; the count's top bit set: its exact number of times, `.loopbound N, exact`) |

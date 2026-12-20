@@ -46,10 +46,11 @@ struct BudgetSpec {
     long bytes = 0;
     long stack = 0;     // the most stack bytes (#773): pushes, calls' return addresses, their callees'
     long zp = 0;        // the most base-page bytes the code and its callees read or write
+    long total = 0;     // total_bytes: its code and the routines only it uses (#1186)
     bool exact = false;
     std::string file;   // where it is written
     int line = 0, column = 0;
-    bool set() const { return cycles > 0 || bytes > 0 || stack > 0 || zp > 0; }
+    bool set() const { return cycles > 0 || bytes > 0 || stack > 0 || zp > 0 || total > 0; }
 };
 
 class IntegerLiteral : public Expression {

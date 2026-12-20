@@ -1825,6 +1825,8 @@ bool O45Linker::applyRelocs(const std::vector<O45Reloc>& relocs,
 
         // Determine the target address
         uint32_t targetAddr = 0;
+        uint32_t firstAddr = 0;   // (#1186: before a thunk, a stub or a wrapper took its place)
+        int firstOvl = -1;
         int targetOvl = 0;   // an address in a code overlay's region: which
         // a JSR/JMP (patched in text): may go straight into its own overlay
         bool isCall = objIdx >= 0 && r.type == R_WORD && patchPos > 0 &&
@@ -1924,6 +1926,17 @@ bool O45Linker::applyRelocs(const std::vector<O45Reloc>& relocs,
                 }
             }
             targetAddr = symAddr + addend;
+            {
+                auto o = symOvl_.find(lookupName);
+                auto ra = realAddr_.find(lookupName);
+                if (o != symOvl_.end() && o->second && !isDataOvl(o->second) && ra != realAddr_.end()) {
+                    firstAddr = ra->second + addend;
+                    firstOvl = o->second;
+                } else {
+                    firstAddr = targetAddr;
+                    firstOvl = targetOvl;
+                }
+            }
 
             if (arOffset > 0) {
                 ln45debug() << "Archive reloc: Symbol '" << symName << "' base=0x" << std::hex << it->second
@@ -1995,6 +2008,8 @@ bool O45Linker::applyRelocs(const std::vector<O45Reloc>& relocs,
             // into a code overlay's text: a function's address taken (not a
             // JSR/JMP), or called from outside that overlay, is its stub
             int tOvl = r.segment == SEG_TEXT ? input.ovlAt(segRelOff) : 0;
+            firstAddr = targetAddr;
+            firstOvl = isDataOvl(tOvl) ? -1 : tOvl;
             if (isDataOvl(tOvl) && r.type != R_LINEAR32 && r.type != R_LINEAR24 && r.type != R_SEGADR) {
                 errorMsg = "a 16-bit address in " + input.filename + " of __bank(" + std::to_string(ovlBank_[tOvl - 1]) +
                            ") data (only its far address reaches it)";
@@ -2054,12 +2069,22 @@ bool O45Linker::applyRelocs(const std::vector<O45Reloc>& relocs,
             }
         }
 
+        // (#1186) where it points, from where
+        {
+            int siteSeg = objIdx >= 0 ? (siteSect >= 0 ? 1 + siteSect : siteOvl ? 1 + (int)sectCode_.size() + siteOvl - 1 : 0) : -1;
+            if (firstOvl >= 0) codeRefs_.push_back({firstOvl, firstAddr, siteSeg, patchPos});
+        }
         // A reference to a function reached through its base-page wrapper
         if (!zarWrapAt_.empty() && r.type != R_LOW) {
             auto w = zarWrapAt_.find(zarKey(targetOvl, targetAddr));
             if (w != zarWrapAt_.end()) targetAddr = w->second;
         }
 
+        // (#1186: and where it points now, a thunk, a stub or a wrapper)
+        if (firstOvl < 0 || targetAddr != firstAddr || targetOvl != firstOvl) {
+            int siteSeg = objIdx >= 0 ? (siteSect >= 0 ? 1 + siteSect : siteOvl ? 1 + (int)sectCode_.size() + siteOvl - 1 : 0) : -1;
+            if (!isDataOvl(targetOvl)) codeRefs_.push_back({targetOvl, targetAddr, siteSeg, patchPos});
+        }
         // Patch the bytes at the relocation site
         int patchSize = o45RelocPatchSize((uint8_t)r.type);
         if (patchPos + patchSize > body.size()) {
@@ -2142,6 +2167,7 @@ bool O45Linker::applyRelocs(const std::vector<O45Reloc>& relocs,
 }
 
 bool O45Linker::applyRelocations(std::string& errorMsg) {
+    codeRefs_.clear();
     //std::cout << "DEBUG: applyRelocations called with " << objects_.size() << " objects" << std::endl;
     for (int objIdx = 0; objIdx < (int)objects_.size(); objIdx++) {
         auto& input = objects_[objIdx];
@@ -5690,6 +5716,23 @@ void O45Linker::checkBudgets() {
             m.ends = ends;
             in.markers.push_back(m);
         }
+    }
+    // (total_bytes, #1186) the references into the code: where each points
+    for (const auto& c : codeRefs_) {
+        int seg = -1;
+        uint32_t at = 0;
+        if (c.targetOvl > 0) {
+            int s = 1 + (int)sectCode_.size() + c.targetOvl - 1;
+            if (s < (int)in.segments.size() && c.target >= in.segments[s].base &&
+                c.target - in.segments[s].base < in.segments[s].body->size()) { seg = s; at = c.target - in.segments[s].base; }
+        } else {
+            for (size_t s = 0; s < 1 + sectCode_.size() && s < in.segments.size() && seg < 0; s++)
+                if (c.target >= in.segments[s].base && c.target - in.segments[s].base < in.segments[s].body->size()) {
+                    seg = (int)s;
+                    at = c.target - in.segments[s].base;
+                }
+        }
+        if (seg >= 0) in.refs[{seg, at}].push_back({c.siteSeg, c.siteOff});
     }
     budget::Result r = budget::run(in, budgetNotes_);
     budgetErrors_.insert(budgetErrors_.end(), r.errors.begin(), r.errors.end());

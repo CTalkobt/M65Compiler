@@ -213,7 +213,7 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
         if (a.size() < 5) {
             errors.push_back((st->sourceFile.empty() ? std::string("cc45") : st->sourceFile) + ":" +
                              std::to_string(st->sourceLine) +
-                             ": error: .budget takes id, cycles, bytes, exact, line, column, \"file\"[, stack, zp]");
+                             ": error: .budget takes id, cycles, bytes, exact, line, column, \"file\"[, stack, zp[, total_bytes]]");
             continue;
         }
         Marker m;
@@ -226,6 +226,7 @@ Input gather(AssemblerParser& parser, const std::vector<Segment>& segments, cons
         m.column = a.size() > 5 ? a[5] : 1;
         m.stack = a.size() > 6 ? a[6] : 0;   // (after the file: stack = n, zp = n)
         m.zp = a.size() > 7 ? a[7] : 0;
+        m.total = a.size() > 8 ? a[8] : 0;   // (then total_bytes = n, #1186)
         m.file = file.empty() ? st->sourceFile : file;
         m.id = a[0];
         if (depth > 0) open.push_back(in.markers.size());

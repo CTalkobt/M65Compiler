@@ -684,6 +684,12 @@ private:
     std::map<std::string, uint32_t> thunkAddresses_;
     // Per-call-site override: (objectIdx, relocIdx) → thunk target address
     std::map<std::pair<int,int>, uint32_t> callSiteOverrides_;
+    // (total_bytes, #1186) each relocation applied: where it points (its code
+    // overlay, 0: none; before a thunk, stub or wrapper took its place too)
+    // and where it is (the budget check's places: 0 the text, 1 + n a
+    // section's code, then the overlays'; -1 data)
+    struct CodeRef { int targetOvl; uint32_t target; int siteSeg; uint32_t siteOff; };
+    std::vector<CodeRef> codeRefs_;
 
     // SAC overlay: per object, the SAC blocks moved into the overlay area
     // (object BSS offset, size, offset in the overlay area)

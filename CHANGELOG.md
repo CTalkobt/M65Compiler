@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ln45: `__budget(total_bytes = n)` (#1186)
+
+- A new limit: the budget's code together with every routine it reaches that nothing else in the
+  program refers to (a private helper, a library helper only it uses), each byte once, with the
+  lists after its list-helper calls and `exact`'s filler. Routines something else calls or whose
+  address is taken are listed as shared, not counted: *"its code and the routines only it uses are
+  132 bytes (with _helper__t 61, __mul16 23); shared, not counted: _shared 9"*. On a function or a
+  block, with any other limit; a call through a pointer is an error.
+- ln45 checks it (ca45 leaves a budget with it to the link, `.budget`'s 10th value, `OPT_BUDGET`'s
+  `Z` record's third number): it records every relocation it applies, and where a thunk, an overlay
+  stub or a base-page wrapper took a call's place, the routine it stands for too.
+- The IR record's format is 7 (`Function::budgetTotal`).
+- Tests: `test_budget.sh` (counted and shared routines in five option sets, a block, an address
+  taken, over, a call through a pointer, with `cycles`, `stack` and `exact`, the syntax's errors).
+
 ### ca45 / cc45 / ln45: `exact` with calls into another file or the library (#1185)
 
 - An `exact` cycles budget may now call a routine of another object whose time is fixed: `x * y`

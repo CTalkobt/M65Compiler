@@ -893,6 +893,60 @@ has "ln45: a tail jump into another object padded" "$TMP/ta.err" "t.c:3:1: note:
 $BIN/ca45 -c --call-times="$TMP/ta.s45" "$TMP/ta.s45" -o "$TMP/ta.o45" > /dev/null 2> "$TMP/ta.err" && bad "ca45: --call-times of a source fails" ||
     has "ca45: --call-times of a source" "$TMP/ta.err" "--call-times=$TMP/ta.s45: neither an object nor a library"
 
+# --- total_bytes = n: its code and the routines only it uses (#1186) --------
+# ln45 counts the routines the code reaches that nothing else refers to (a
+# relocation from code not counted, or from data: an address taken); the
+# others are listed, not counted
+cat > "$TMP/tt.c" <<'EOF'
+unsigned int a, b, c;
+__attribute__((noinline)) static void helper(void) { a = a * b + 7; }
+__attribute__((noinline)) static void taken(void) { c = 3; }
+__attribute__((noinline)) static void deep(void) { c = c - 2; }
+__attribute__((noinline)) static void mid(void) { deep(); c ^= 9; }
+__attribute__((noinline)) static void solo(void) { c += 5; }
+void (*fp)(void) = taken;
+__budget(total_bytes = 400) void unit(void) { helper(); taken(); mid(); solo(); }
+void other(void) { c = c * b; }
+void blk(void) { a = 1; __budget(total_bytes = 300) { mid(); } b = 2; }
+__budget(total_bytes = 400) void own(void) { a = a * c; }
+int main(void) { unit(); other(); blk(); own(); return 0; }
+EOF
+for opt in "" "-O0" "-fno-lto" "-fzpcall" "-fno-zpcall"; do
+    if $BIN/cc45 $opt -Rbudget "$TMP/tt.c" -o "$TMP/tt.prg" 2> "$TMP/tt.err"; then ok "cc45 $opt: total_bytes met"
+    else bad "cc45 $opt: total_bytes met"; sed 's/^/    /' "$TMP/tt.err" | head; fi
+    # helper and solo only unit calls; mid (blk calls it too), deep (only mid calls it),
+    # taken (its address in fp) and __mul16 (other multiplies too) are shared
+    grep -E "tt.c:8:1: note: __budget\(total_bytes = 400\): its code and the routines only it uses are [0-9]+ bytes \(with _helper__tt [0-9]+, _solo__tt [0-9]+\); shared, not counted: " "$TMP/tt.err" > "$TMP/tt.n" &&
+        ok "cc45 $opt: the routines only it uses counted" || { bad "cc45 $opt: the routines only it uses counted"; cat "$TMP/tt.err"; }
+    for r in __mul16 _mid__tt _deep__tt _taken__tt; do has "cc45 $opt: $r shared" "$TMP/tt.n" "$r "; done
+    has "cc45 $opt: a block's total_bytes" "$TMP/tt.err" "tt.c:10:25: note: __budget(total_bytes = 300): its code and the routines only it uses are 3 bytes; shared, not counted: "
+    grep -qE "tt.c:11:1: note: __budget\(total_bytes = 400\): its code and the routines only it uses are [0-9]+ bytes; shared, not counted: __mul16 [0-9]+$" "$TMP/tt.err" &&
+        ok "cc45 $opt: a library routine others use: shared" || { bad "cc45 $opt: a library routine others use"; cat "$TMP/tt.err"; }
+done
+# over: the error names what it counted
+sed 's/total_bytes = 400) void unit/total_bytes = 20) void unit/' "$TMP/tt.c" > "$TMP/to.c"
+$BIN/cc45 "$TMP/to.c" -o "$TMP/to.prg" 2> "$TMP/to.err" && bad "cc45: total_bytes over fails" || ok "cc45: total_bytes over fails"
+grep -qE "to.c:8:1: error: __budget\(total_bytes = 20\): its code and the routines only it uses are [0-9]+ bytes, [0-9]+ over \(with _helper__to [0-9]+, _solo__to" "$TMP/to.err" &&
+    ok "cc45: total_bytes over" || { bad "cc45: total_bytes over"; cat "$TMP/to.err"; }
+# a call through a pointer: what it reaches is not known
+printf 'void (*fp)(void);\n__budget(total_bytes = 300) void f(void) { fp(); }\nint main(void) { f(); return 0; }\n' > "$TMP/tp.c"
+$BIN/cc45 "$TMP/tp.c" -o "$TMP/tp.prg" 2> "$TMP/tp.err" && bad "cc45: total_bytes with a call through a pointer fails" ||
+    has "cc45: total_bytes with a call through a pointer" "$TMP/tp.err" \
+        "tp.c:2:1: error: __budget(total_bytes = 300): a jump or call through a pointer: what it reaches is not known (line 2)"
+# with the other limits: ca45 leaves the budget to ln45, which checks them all
+cat > "$TMP/tc.c" <<'EOF'
+unsigned char a, b;
+__attribute__((noinline)) static void h(void) { a = b + 1; }
+__budget(cycles = 200, stack = 8, total_bytes = 60) void f(void) { h(); a++; }
+__budget(cycles = 100, exact, total_bytes = 200) void g(void) { if (a) b = 2; }
+int main(void) { f(); g(); return 0; }
+EOF
+if $BIN/cc45 -Rbudget "$TMP/tc.c" -o "$TMP/tc.prg" 2> "$TMP/tc.err"; then ok "cc45: total_bytes with other limits"
+else bad "cc45: total_bytes with other limits"; cat "$TMP/tc.err"; fi
+grep -qE "tc.c:3:1: note: __budget\(cycles = 200, stack = 8, total_bytes = 60\): the longest path takes [0-9]+ cycles; its code is [0-9]+ bytes; its code and the routines only it uses are [0-9]+ bytes \(with _h__tc [0-9]+\); its stack use is 2 bytes" "$TMP/tc.err" &&
+    ok "cc45: total_bytes, cycles and stack together" || { bad "cc45: total_bytes, cycles and stack together"; cat "$TMP/tc.err"; }
+has "cc45: total_bytes with exact" "$TMP/tc.err" "tc.c:4:1: note: __budget(cycles = 100, total_bytes = 200, exact): every path takes 100 cycles"
+
 # --- a budget's code as its limit prefers (#1166) ---------------------------
 # bytes = n only: as -Os (multiplies as calls), cycles = n only: as -O2 (inline
 # multiplies, loops rotated where no larger), the function's or a block's;
@@ -1436,7 +1490,9 @@ int a; void f(void) { __budget(cycles = 5) a = 1; }|__budget(...) in a function 
 __budget(stack = 0) void f(void) {}|stack = 1 to 65535, not 0
 __budget(zp = 257) void f(void) {}|zp = 1 to 256, not 257
 __budget(stack = 4, stack = 8) void f(void) {}|'stack' given twice
-__budget(stack = 8, zp = 4, exact) void f(void) {}|exact pads to cycles = n and bytes = n; stack and zp are always the most
+__budget(stack = 8, zp = 4, exact) void f(void) {}|exact pads to cycles = n and bytes = n; stack, zp and total_bytes are always the most
+__budget(total_bytes = 0) void f(void) {}|total_bytes = 1 to 16777215, not 0
+__budget(total_bytes = 4, exact) void f(void) {}|exact pads to cycles = n and bytes = n; stack, zp and total_bytes are always the most
 EOF
 
 echo ""
