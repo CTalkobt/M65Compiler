@@ -79,6 +79,32 @@ else fail "xlat after ca45: $loop"; fi
 if ./bin/objdump45 -d $T/a.o45 | awk '/<_copy>:/{on=1} /<_xlat>:/{on=0} on' | grep -q "inx"; then pass "copy after ca45: the index in X"
 else fail "copy after ca45: $(./bin/objdump45 -d $T/a.o45 | awk '/<_copy>:/{on=1} /<_xlat>:/{on=0} on' | tr '\n' ';')"; fi
 
+# step 2: a byte a loop only reads, in the immediates of its reads (ca45,
+# where cc45 marks the loop: .loop_vars N, inline), stored there where the
+# loop is entered
+cat > $T/i.c <<'EOF'
+void addk(unsigned char *d, unsigned char n, unsigned char k) { unsigned char i; for (i = 0; i < n; i++) d[i] = d[i] + k; }
+unsigned int tri(unsigned char n) { unsigned char r, k; unsigned int t = 0; for (r = 0; r < n; r++) for (k = 0; k < r; k++) t++; return t; }
+void masks(unsigned char *d, unsigned char n, unsigned char a, unsigned char o, unsigned char x) { unsigned char i; for (i = 0; i < n; i++) d[i] = ((d[i] & a) | o) ^ x; }
+EOF
+# the reads ca45 put in immediates (its report)
+imms() { $CC $2 -S $T/i.c -o $T/i.s45 2> /dev/null && ./bin/ca45 -Roptimizer $T/i.s45 -o $T/i.o45 2>&1 | grep "#776" | grep -c "i.c:$1:"; }
+grep -q "loop_vars 1, inline" <(./bin/cc45 -O2 -S $T/i.c -o - 2> /dev/null) && pass "cc45 marks a patchable loop (.loop_vars N, inline)" || fail "no .loop_vars N, inline"
+[ "$(imms 1 -O2)" = 2 ] && pass "addk: n and k in immediates (cmp #, adc #)" || fail "addk: $(imms 1 -O2) reads"
+[ "$(imms 2 -O2)" = 1 ] && pass "tri: the inner bound (the outer counter) in an immediate" || fail "tri: $(imms 2 -O2) reads"
+[ "$(imms 3 -O2)" = 4 ] && pass "masks: and #, ora #, eor #, cmp # (more candidates than registers)" || fail "masks: $(imms 3 -O2) reads"
+for opt in "-Os" "-O2 -fno-inline-vars" "-O0"; do
+    [ "$(imms 1 "$opt")" = 0 ] && pass "no immediates with $opt" || fail "immediates with $opt: $(imms 1 "$opt")"
+done
+# the store where the loop is entered: into the immediate's byte (the
+# instruction's address + 1)
+./bin/cc45 -O2 -fno-lto -c $T/i.c -o $T/i.o45 2> /dev/null
+d=$(./bin/objdump45 -d $T/i.o45 | awk '/<_addk>:/{on=1} /<_tri>:/{on=0} on' | sed 's/\t;.*//')
+at=$(grep -E "\scmp\s#" <<< "$d" | head -1 | awk '{print $1}' | tr -d ':')
+to=$(grep -E '\ssta\s[$]' <<< "$d" | awk '{print $NF}' | tr -d '$' | tr 'a-f' 'A-F' | sort -u)
+want=$(printf "%04X" $((16#$at + 1)))
+grep -qx "$want" <<< "$to" && pass "the entry stores n into the cmp's immediate (\$$want)" || fail "the entry stores: $(tr '\n' ' ' <<< "$to"), the cmp at $at"
+
 echo ""
 echo "inline-vars tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

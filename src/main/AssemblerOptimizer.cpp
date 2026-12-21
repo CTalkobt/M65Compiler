@@ -63,9 +63,11 @@ using LoopRegReport = std::function<void(const char*, const AssemblerParser::Sta
 using LoopRegEval = std::function<bool(const AssemblerParser::Statement*, uint32_t&)>;
 // (a name as an operand's tokens: their index)
 using LoopRegToken = std::function<int(const std::string&)>;
+// (an operand's tokens, a NEWLINE after them: their index; L+1, 0, #776)
+using LoopRegTokens = std::function<int(std::vector<std::pair<AssemblerTokenType, std::string>>)>;
 
 static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads& rtsReads, const LoopRegReport& report,
-                                 const LoopRegEval& opAddr, const LoopRegToken& nameToken) {
+                                 const LoopRegEval& opAddr, const LoopRegToken& nameToken, const LoopRegTokens& tokensOf) {
     using S = AssemblerParser::Statement;
     auto& st = parser->statements;
     auto upper = [](std::string m) { std::transform(m.begin(), m.end(), m.begin(), ::toupper); return m; };
@@ -166,6 +168,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             ++end;
         // the loops' candidates, and the loop of each statement
         std::map<int, std::vector<int>> vars;
+        std::set<int> inlineLoops;   // (.loop_vars N, inline: its code may be patched, #776)
         std::vector<int> loopOf(end - p, 0);
         bool cc45Proc = false;
         int cur = 0;
@@ -190,6 +193,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     for (size_t i = 1; i < args.size(); i++) {
                         int b;
                         if (parseByte(args[i], b)) vars[n].push_back(b);
+                        else if (args[i] == "inline") inlineLoops.insert(n);
                     }
                 }
                 continue;
@@ -471,6 +475,9 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
         // must run)
         struct Insert { size_t at; std::unique_ptr<S> s; bool takeLabel; };
         std::vector<Insert> inserts;
+        // (a patched instruction's label: inserted just before it once the
+        // inserts are in, so nothing inserted there comes between, #776)
+        std::vector<std::pair<const S*, std::unique_ptr<S>>> patchLabels;
         for (auto& [id, bytes] : vars) {
             // the loop's code statements
             std::vector<bool> in(n + 1, false);
@@ -513,6 +520,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             if (fromProcStart) ok = false;
             if (!ok) { report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) + " left as is (entered by a conditional branch)"); continue; }
             std::set<char> used;   // registers given to a byte of this loop
+            std::set<int> inReg;   // the bytes given one
             for (int b : bytes) {
                 auto keep = [&](const std::string& why) {
                     char h[8];
@@ -670,6 +678,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 }
                 if (!R) { keep(whyNot); continue; }
                 used.insert(R);
+                inReg.insert(b);
                 for (size_t i : deadLdFor[R]) {
                     auto* t = st[at[i]].get();
                     report("loop-regs", t, t->instr.mnemonic + " " + t->instr.operand + " eliminated (its value is not read: the loop keeps a byte in " + std::string(1, R) + ")");
@@ -789,6 +798,110 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 }
                 changed = true;
             }
+            // --- Bytes in immediates (#776, step 2) ---
+            // a byte left in memory that the loop only reads, each read one
+            // with an immediate form (lda / ldx / ldy / cmp / cpx / cpy / adc
+            // / sbc / and / ora / eor b): each becomes op #0 under a label of
+            // its own, and the byte is stored into those immediates where the
+            // loop is entered (lda b / sta L+1 ...; 2 cycles a read fewer, 5
+            // bytes and 8 cycles an entry and 3 and 4 more a read). Only in a
+            // loop cc45 marks (.loop_vars N, inline: code that stays put, of a
+            // function no interrupt shares), not where code size comes first;
+            // where each entry finds A written before it is read and N / Z
+            // not read (the load sets them), and no jump through a pointer in
+            // the proc (it could enter the loop)
+            if (inlineLoops.count(id)) {
+                static const std::set<std::string> immOps = {"LDA", "LDX", "LDY", "LDZ", "CMP", "CPX", "CPY", "CPZ",
+                                                             "ADC", "SBC", "AND", "ORA", "EOR"};
+                size_t first = 0;
+                while (first < n && !in[first]) first++;
+                bool entryOk = first < n && !optSizeAt(at[first]) && !entries.empty();
+                for (size_t q = 0; q < n && entryOk; ++q) if (succ[q].unknown) entryOk = false;
+                for (const auto& e : entries)
+                    if (entryOk && (!aDeadAt(e.to) || nzReadAt(e.to))) {
+                        report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) +
+                               ": no bytes in immediates (A or N / Z read where it is entered)");
+                        entryOk = false;
+                    }
+                for (int b : bytes) {
+                    if (!entryOk) break;
+                    if (inReg.count(b) || !ownByte(b)) continue;
+                    std::vector<size_t> acc;
+                    bool ok2 = true;
+                    for (size_t i = 0; i < n && ok2; ++i) {
+                        if (!in[i]) continue;
+                        auto* t = st[at[i]].get();
+                        if (t->deleted) continue;
+                        int k = touchesByte(t, b);
+                        if (k == 2) ok2 = false;
+                        else if (k == 1) {
+                            if (t->noOpt || !immOps.count(upper(t->instr.mnemonic))) ok2 = false;
+                            else acc.push_back(i);
+                        }
+                    }
+                    if (!ok2 || acc.empty()) continue;
+                    // the load where the loop is entered: as the first read names b
+                    const S* m0 = st[at[acc[0]]].get();
+                    auto make = [&](const std::string& mn, AddressingMode md, const std::string& op, int tok, int size) {
+                        auto s = std::make_unique<S>();
+                        s->type = S::INSTRUCTION;
+                        s->instr.mnemonic = mn;
+                        s->instr.mode = md;
+                        s->instr.forceMode = md == AddressingMode::ABSOLUTE;   // (L+1 is 1 before L is placed)
+                        s->instr.operand = op;
+                        s->instr.operandTokenIndex = tok;
+                        s->size = size;
+                        s->line = m0->line;
+                        s->sourceFile = m0->sourceFile;
+                        s->sourceLine = m0->sourceLine;
+                        s->segmentName = m0->segmentName;
+                        s->localLabelScope = m0->localLabelScope;
+                        s->scopePrefix = m0->scopePrefix;
+                        s->procCtx = m0->procCtx;
+                        s->bpIndex = m0->bpIndex;
+                        return s;
+                    };
+                    const std::string bOp = m0->instr.operand;
+                    const int bTok = m0->instr.operandTokenIndex;
+                    std::vector<std::string> names;
+                    for (size_t i : acc) {
+                        auto* t = st[at[i]].get();
+                        std::string lbl = "__ivimm_" + std::to_string(parser->tailDedupCounter++);
+                        parser->addLabel(lbl, t->segmentName, 0);
+                        report("loop-regs", t, t->instr.mnemonic + " " + t->instr.operand + " -> " + t->instr.mnemonic +
+                               " #(" + t->instr.operand + ", stored into it where the loop is entered, #776)");
+                        t->instr.mode = AddressingMode::IMMEDIATE;
+                        t->instr.forceMode = false;
+                        t->instr.operand = "0";
+                        t->instr.operandTokenIndex = tokensOf({{AssemblerTokenType::DECIMAL_LITERAL, "0"}});
+                        t->size = 2;
+                        t->noOpt = t->selfModified = true;
+                        auto ls = std::make_unique<S>();
+                        ls->type = S::NONE;   // (a label alone: no directive the passes would take as opaque)
+                        ls->label = lbl;
+                        ls->line = t->line;
+                        ls->segmentName = t->segmentName;
+                        ls->localLabelScope = t->localLabelScope;
+                        ls->scopePrefix = t->scopePrefix;
+                        ls->procCtx = t->procCtx;
+                        patchLabels.push_back({t, std::move(ls)});
+                        names.push_back(lbl);
+                    }
+                    for (const auto& e : entries) {
+                        // (as the register loads: falling in, after the statement
+                        // falling in; by a branch, before it, taking its label)
+                        size_t k = e.fall ? at[e.from] + 1 : at[e.from];
+                        inserts.push_back({k, make("lda", AddressingMode::BASE_PAGE, bOp, bTok, 2), !e.fall});
+                        for (const auto& l : names)
+                            inserts.push_back({k, make("sta", AddressingMode::ABSOLUTE, l + "+1",
+                                                       tokensOf({{AssemblerTokenType::IDENTIFIER, l},
+                                                                 {AssemblerTokenType::PLUS, "+"},
+                                                                 {AssemblerTokenType::DECIMAL_LITERAL, "1"}}), 3),
+                                               false});
+                    }
+                    changed = true;
+                }
+            }
             // a t<R>a where A already holds R on every way there (after a
             // tya / tay, A and R left alone since: the loop's test reading the
             // counter and the body reading it again) is dropped (forward, to a
@@ -858,6 +971,9 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 st.insert(st.begin() + (long)k, std::move(inserts[c].s));
             a = b;
         }
+        for (auto& [t, ls] : patchLabels)
+            for (size_t k = p; k < st.size(); ++k)
+                if (st[k].get() == t) { st.insert(st.begin() + (long)k, std::move(ls)); break; }
         // --- A counted loop (#1140) ---
         // cc45's while (n--) over a byte the loop reads nowhere else:
         //     bra Lc / Lb: dec b / <body> / Lc: lda b / bne Lb
@@ -1675,6 +1791,24 @@ bool AssemblerOptimizer::optimizeInternal(
             std::vector<std::pair<size_t, int>> stores;   // (statement, its byte)
             std::set<int> read;
             bool unknown = false;
+            // (a cc45 proc: a store into one of its instructions puts a C
+            // value there, #776 -- a byte in an immediate, which reads no
+            // memory whatever it holds; a pointer in an absolute address,
+            // which never points into the register pool)
+            bool cc45Code = false;
+            for (size_t k = p + 1; k < end && !cc45Code; ++k)
+                if (!st[k]->deleted && st[k]->type == AssemblerParser::Statement::DIRECTIVE && st[k]->dir.name == "var" &&
+                    st[k]->dir.varName.find("cc45.fp") != std::string::npos)
+                    cc45Code = true;
+            auto patchedKnown = [&](const AssemblerParser::Statement* t) {
+                if (!cc45Code || !t->selfModified || t->type != AssemblerParser::Statement::INSTRUCTION || t->isSimulatedOp())
+                    return false;
+                std::string m = upper(t->instr.mnemonic);
+                AddressingMode md = t->instr.mode;
+                return m != "JMP" && m != "JSR" &&
+                       (md == AddressingMode::IMMEDIATE || md == AddressingMode::ABSOLUTE ||
+                        md == AddressingMode::ABSOLUTE_X || md == AddressingMode::ABSOLUTE_Y);
+            };
             // a simulated op or 16/32-bit operation (ora.16 .AX, $34): the
             // bytes from each address it names (4 of them), false when one
             // cannot be evaluated (#348: it made the whole proc unknown)
@@ -1733,7 +1867,10 @@ bool AssemblerOptimizer::optimizeInternal(
                     unknown = true;   // (other data in the proc, a simulated op: not followed)
                     break;
                 }
-                if (t->noOpt) { unknown = true; break; }
+                if (t->noOpt) {
+                    if (patchedKnown(t)) continue;
+                    unknown = true; break;
+                }
                 if (t->isSimulatedOp()) { unknown = true; break; }
                 if (t->instr.mode == AddressingMode::IMPLIED || t->instr.mode == AddressingMode::ACCUMULATOR) continue;
                 std::string tm = upper(t->instr.mnemonic);
@@ -1855,7 +1992,10 @@ bool AssemblerOptimizer::optimizeInternal(
                             if (r.count(a)) return false;
                             continue;
                         }
-                        if (t->noOpt) return false;
+                        if (t->noOpt) {
+                            if (patchedKnown(t)) continue;   // (#776, above)
+                            return false;
+                        }
                         if (t->isSimulatedOp()) return false;
                         std::string tm = upper(t->instr.mnemonic);
                         if (tm == "RTS" || tm == "RTI") break;
@@ -4942,7 +5082,16 @@ bool AssemblerOptimizer::optimizeInternal(
             parser->tokens.push_back(nl);
             return at;
         };
-        if (promoteLoopRegisters(parser, rtsReads, report, evalOp, nameToken)) changed = true;
+        auto tokensOf = [&](std::vector<std::pair<AssemblerTokenType, std::string>> ts) {
+            int k = (int)parser->tokens.size();
+            ts.push_back({AssemblerTokenType::NEWLINE, "\n"});
+            for (auto& [ty, v] : ts) {
+                AssemblerToken tk; tk.type = ty; tk.value = v; tk.line = 0; tk.column = 0;
+                parser->tokens.push_back(tk);
+            }
+            return k;
+        };
+        if (promoteLoopRegisters(parser, rtsReads, report, evalOp, nameToken, tokensOf)) changed = true;
     } else {
         for (auto& t : parser->statements)
             if (!t->deleted && t->type == AssemblerParser::Statement::DIRECTIVE &&

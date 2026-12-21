@@ -4752,6 +4752,7 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
     auto loops = ir::naturalLoops(fn);
     int id = 0;
     std::vector<std::string> lines;
+    const bool patchable = inlineVarsHere(fn);
     for (const auto& [header, blocks] : loops) {
         // innermost: no other loop's header inside it
         bool inner = true;
@@ -4805,10 +4806,14 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
         if (cand.empty()) continue;
         std::stable_sort(cand.begin(), cand.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
         // (more than the three registers: ca45 keeps those it cannot place
-        // in memory, and an IR temporary may have no code left by then)
-        if (cand.size() > 6) cand.resize(6);
+        // in memory, and an IR temporary may have no code left by then;
+        // more where it may put the rest in immediates, #776)
+        if (cand.size() > (patchable ? 12u : 6u)) cand.resize(patchable ? 12 : 6);
         ++id;
         std::string line = ".loop_vars " + std::to_string(id);
+        // (inline: the loop's code may be patched, a byte it only reads kept
+        // in its instructions' immediates, #776)
+        if (patchable) line += ", inline";
         for (const auto& c : cand) line += ", $" + hex8((uint8_t)c.second);
         lines.push_back(line);
         for (size_t b : blocks) blockLoop_[b] = id;

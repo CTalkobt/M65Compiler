@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45 / cc45: bytes in immediates (#776, step 2)
+
+- A byte a loop only reads (a bound, an addend, a mask) that gets no free register is kept in the immediate
+  of each instruction reading it (`cmp $12` → `cmp #n`, also `lda`/`ldx`/`ldy`/`cpx`/`cpy`/`adc`/`sbc`/`and`/
+  `ora`/`eor`), stored there each time the loop is entered: 2 cycles a read, no larger. `d[i] = d[i] + k`:
+  47 cycles a pass → 20. Where cc45 marks the loop (`.loop_vars N, inline`: `-finline-vars`, as step 1),
+  not at `-Os`. Both steps: 629 bytes over the tests' 421 programs (0.09%).
+- cc45 lists up to 12 loop candidates (was 6) where the loop may be patched.
+- ca45: the dead-store pass reads through an instruction a cc45 store writes into (an immediate reads no
+  memory; an address holds a C pointer) instead of giving up on the proc: the dead `lda #0 / sta $30` before
+  a loop whose counter is in X, left since step 1, goes.
+- Tests: `test_inline_imm_xemu.c` (both conventions, -Os, -O3, -fno-lto), 8 more in `test_inline_vars.sh`.
+
 ### basic45: `-D` defines a macro, each `-I` adds a directory (#1197, #1198)
 
 - `-D NAME[=VALUE]` (`-DNAME` too) defines a preprocessor macro before the source is read, as `#define NAME VALUE`

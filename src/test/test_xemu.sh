@@ -2505,6 +2505,14 @@ for ivmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "o3|-O3" "frame|-fno-s
     xemu_case "FAIL: test_inline_vars_xemu.c $ivname (compilation/linking failed)" "src/test-resources/test_inline_vars_xemu.c" "build/test/test_inline_vars_${ivname}_xemu.prg" "$ivflags" -- "test_inline_vars_$ivname" "build/test/test_inline_vars_${ivname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: bytes in immediates (#776, step 2): a byte a loop only reads in the
+# immediates of its reads, stored there where the loop is entered
+for iimode in "zp|" "stack|-fno-zpcall" "os|-Os" "o3|-O3" "nolto|-fno-lto"; do
+    IFS='|' read -r iiname iiflags <<< "$iimode"
+    echo "Testing test_inline_imm_xemu.c ($iiname)..."
+    xemu_case "FAIL: test_inline_imm_xemu.c $iiname (compilation/linking failed)" "src/test-resources/test_inline_imm_xemu.c" "build/test/test_inline_imm_${iiname}_xemu.prg" "$iiflags" -- "test_inline_imm_$iiname" "build/test/test_inline_imm_${iiname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"
