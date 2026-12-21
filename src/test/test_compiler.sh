@@ -890,7 +890,9 @@ fi
 
 # #548: a loop over an array of structs keeps a pointer stepped by sizeof (was
 # 81 bytes: a multiply per pass); #552: four functions indexing
-# buf[y * 80 + x] share one __rowcol_80 (was 206 bytes)
+# buf[y * 80 + x] share one __rowcol_80 (was 206 bytes). (-fno-inline-vars:
+# count_at's compares of x and y in immediates, 8 bytes on entry for 4 cycles a
+# pass, #776, are not what this measures)
 cl=build/test/opt_548
 mkdir -p $cl
 printf 'typedef struct { unsigned char where, kind, owner, prof, x, y, equip, tools, flags, ref, job, jt, jg, moves, task, work, cg[4], ca[4]; } unit_t;\nextern unit_t units[64];\nunsigned char count_at(unsigned char x, unsigned char y) {\n    unsigned char u, n = 0;\n    for (u = 0; u < 64; ++u)\n        if (units[u].where == 1 && units[u].x == x && units[u].y == y) ++n;\n    return n;\n}\n' > $cl/a.c
@@ -899,7 +901,7 @@ cl_sizes=""
 cl_ok=1
 for t in a:64 b:179; do
     f=${t%%:*}; max=${t##*:}
-    if ./bin/cc45 -O2 -c $cl/$f.c -o $cl/$f.o45 >/dev/null 2>&1; then
+    if ./bin/cc45 -O2 -fno-inline-vars -c $cl/$f.c -o $cl/$f.o45 >/dev/null 2>&1; then
         sz=$((16#$(./bin/objdump45 -h $cl/$f.o45 | awk '$2 == "TEXT" {print $3}')))
     else
         sz=999
