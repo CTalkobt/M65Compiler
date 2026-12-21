@@ -161,9 +161,39 @@ bool IRCodeGen::indexNoWrap(uint32_t vreg, int stride) const {
     return it != indexBound_.end() && it->second * stride <= 0xFFFF;
 }
 
+// Variables in instruction operands (#776): where the function's code and
+// variables are its own while it runs: static allocation (not recursive, not
+// on a call cycle of the module, no alloca), not an interrupt handler or
+// naked, its code in RAM that stays put (not __far, __bank or an overlay's),
+// no register argument live on entry (the stores on entry use A), optimized,
+// no size budget
+bool IRCodeGen::inlineVarsHere(const ir::Function& fn) {
+    // (nor under a size budget, which the stores on entry could exceed: a
+    // function's bytes / total_bytes, or a budget block in it)
+    if (fn.budgetBytes || fn.budgetTotal) return false;
+    for (const auto& b : fn.blocks)
+        for (const auto& in : b.insts)
+            if (in.op == ir::Op::MARK && in.asmText.rfind(".budget", 0) == 0) return false;   // (not a loop's .loopbound)
+    return fn.inlineVars && !fn.noOptimize && staticAllocMode_ && !lintMode_ && !fn.isRecurse && !fn.isInterrupt &&
+           !fn.isNaked && !fn.isVariadic && !fn.isFar && fn.bank < 0 && !fn.isRegparm && !fn.isNested &&
+           !(currentModule_ && !currentModule_->overlay.empty()) && !recursiveFunctions_.count(fn.name) &&
+           !callsRuntimeAlloca(fn);
+}
+
 // Y for an element address kept as base+off,y (elemAbsY_): the byte index,
 // or index * stride; the operand
 std::string IRCodeGen::elemYOperand(const ElemY& e) {
+    if (e.inlinePtr) {
+        // a pointer kept in the access's own address (#776): X the index;
+        // the caller writes the label and lda.abs $0000,x
+        // (X: an absolute address takes either index; Y stays for the
+        // loop's other accesses, (p),y and tables, so ca45 can keep the
+        // index in X across the loop)
+        emit("ldx " + directBase(e.index.vregId), "the index (the pointer in the instruction's address, #776)");
+        ms_.invalidateAll();
+        elemCache_.valid = false;
+        return "";
+    }
     if (e.base.isVreg()) {
         // a pointer in the base page: (p),y
         std::string p = "$" + hex8((uint8_t)alloc_.getAlloc(e.base.vregId).offset);
@@ -5298,6 +5328,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     foldedAddrs_.clear();
     elemAbsY_.clear();
     zextSkip_.clear();
+    inlineSites_.clear();
+    inlineSetup_.clear();
     {
         // Every use of each vreg: (block, index, how)
         struct Use { size_t blk, idx; bool addrOnly; };
@@ -5369,6 +5401,19 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 foldedAddrs_[d] = {base, isCopy ? 0 : (int)in.src2.immVal};
             }
         }
+        // (#776: the function's eligibility, its loop blocks, the vregs it writes)
+        const bool inlineHere = inlineVarsHere(fn);
+        std::set<size_t> inLoopBlocks;
+        std::set<uint32_t> writtenVregs;
+        if (inlineHere) {
+            inLoopBlocks = ir::loopBlocks(fn);
+            for (const auto& bk : fn.blocks)
+                for (const auto& x : bk.insts) {
+                    if (x.dest.isVreg() && x.op != ir::Op::STORE) writtenVregs.insert(x.dest.vregId);
+                    if (x.op == ir::Op::STORE && x.src2.isVreg()) writtenVregs.insert(x.src2.vregId);
+                    if (x.op == ir::Op::ADDR_LOCAL && x.src1.isVreg()) writtenVregs.insert(x.src1.vregId);   // (its address taken)
+                }
+        }
         // Element addresses of a global (ADDR_ELEM) used only as load/store
         // addresses in their block, the index in the base page and unchanged
         // up to the last use: base+off,y at each access, no address built
@@ -5388,7 +5433,15 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 bool zpPtr = in.src1.isVreg() && in.elemOffset == 0 && stride == 1 &&
                              alloc_.getAlloc(in.src1.vregId).loc == VRegAllocator::IN_ZP &&
                              !fn.memoryVregs.count(in.src1.vregId);
-                if (in.src1.kind != ir::OperandKind::GLOBAL && !zpPtr) continue;
+                // (#776: in a loop, a parameter pointer the function never
+                // changes, kept in each access's address: lda $nnnn,y, no
+                // base-page pointer, 2 cycles an access fewer)
+                bool inl = inlineHere && in.src1.isVreg() && in.elemOffset == 0 && stride == 1 &&
+                           inLoopBlocks.count(b) && in.src1.vregId < fn.paramTypes.size() &&
+                           !writtenVregs.count(in.src1.vregId) && !fn.memoryVregs.count(in.src1.vregId) &&
+                           !regVregs_.count(in.src1.vregId);
+                if (inl) zpPtr = false;
+                if (in.src1.kind != ir::OperandKind::GLOBAL && !zpPtr && !inl) continue;
                 if (fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || foldedAddrs_.count(d)) continue;
                 // a byte widened only for the index (%8 = zext %0; a[%8]): the
                 // byte is the index, the ZEXT left out (zextSkip_)
@@ -5429,7 +5482,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     if (!u.addrOnly || (u.blk == b && u.idx <= i)) { ok = false; break; }
                     if (u.blk != b) cross = true;
                     const auto& x = blocks[u.blk]->insts[u.idx];
-                    if (zpPtr && x.resultType != ir::Type::I8) ok = false;
+                    if ((zpPtr || inl) && x.resultType != ir::Type::I8) ok = false;
                     if (x.op == ir::Op::LOAD) {
                         if (x.resultType != ir::Type::I8 && x.resultType != ir::Type::I16 && x.resultType != ir::Type::PTR) ok = false;
                     } else {
@@ -5440,7 +5493,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         bool plainVal = x.src1.isImm() || (x.src1.isVreg() &&
                               alloc_.getAlloc(x.src1.vregId).loc == VRegAllocator::IN_ZP);
                         if (x.resultType != ir::Type::I8 && !word) ok = false;
-                        if (word && (zpPtr || !plainVal ||
+                        if (word && (zpPtr || inl || !plainVal ||
                                      (x.src1.isVreg() && ir::typeSize(alloc_.getAlloc(x.src1.vregId).type) != 2)))
                             ok = false;
                         if (!byteIndex && !plainVal) ok = false;
@@ -5474,7 +5527,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     // again at each of them, so the index must be the same
                     // there: no write of it reaches a use without passing
                     // the ADDR_ELEM again
-                    if (zpPtr || zextOf || !stableIndex) continue;
+                    if (zpPtr || inl || zextOf || !stableIndex) continue;
                     int ndef = 0;
                     bool indirect = false;
                     std::map<std::string, size_t> blockAt;
@@ -5553,8 +5606,15 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     }
                 }
                 if (!ok) continue;
-                elemAbsY_[d] = {in.src1, in.elemOffset, indexOp, byteIndex ? 1 : stride};
+                elemAbsY_[d] = {in.src1, in.elemOffset, indexOp, byteIndex ? 1 : stride, inl};
                 if (zextOf) zextSkip_.insert(zextOf);
+                if (inl) {
+                    for (const auto& u : uit->second) {
+                        std::string l = "@__iv" + std::to_string(labelCounter_++);
+                        inlineSites_[&blocks[u.blk]->insts[u.idx]] = l;
+                        inlineSetup_.push_back({in.src1, l});
+                    }
+                }
             }
         }
         // A byte TRUNC whose one use is a byte STORE (through a pointer or to
@@ -7116,6 +7176,33 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             emit("rts");
         }
     };
+    // Variables in instruction operands (#776): each pointer stored into the
+    // address of the accesses that keep it, once on entry (the function
+    // never changes it)
+    if (!inlineSetup_.empty()) {
+        emitComment("pointers kept in their accesses' addresses (#776)");
+        for (size_t k = 0; k < inlineSetup_.size();) {
+            const ir::Operand& p = inlineSetup_[k].first;
+            size_t e = k;
+            while (e < inlineSetup_.size() && inlineSetup_[e].first.vregId == p.vregId) e++;
+            for (int byte = 0; byte < 2; byte++) {
+                std::string src = directByte(p, byte);
+                if (src.empty()) {
+                    loadOperand(p);
+                    for (size_t q = k; q < e; q++) {
+                        emit("sta " + inlineSetup_[q].second + "+1");
+                        emit("stx " + inlineSetup_[q].second + "+2");
+                    }
+                    break;
+                }
+                emit("lda " + src);
+                for (size_t q = k; q < e; q++) emit("sta " + inlineSetup_[q].second + "+" + std::to_string(byte + 1));
+            }
+            k = e;
+        }
+        ms_.invalidateAll();
+        elemCache_.valid = false;
+    }
     size_t coldStart = fn.blocks.size();
     if (fn.coldAtEnd)
         while (coldStart > 1 && fn.blocks[coldStart - 1].cold) coldStart--;
@@ -10183,7 +10270,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
             } else if (inst.src1.isVreg() && elemAbsY_.count(inst.src1.vregId)) {
                 // an element of a global: base+off,y (#318)
-                std::string op = elemYOperand(elemAbsY_.at(inst.src1.vregId));
+                const ElemY& ea = elemAbsY_.at(inst.src1.vregId);
+                std::string op = elemYOperand(ea);
+                if (ea.inlinePtr) {
+                    // (#776: the pointer in this instruction's address)
+                    emitLabel(inlineSites_.at(&inst));
+                    emit("lda.abs $0000,x", "the pointer stored here on entry (#776)");
+                } else
                 emit("lda " + op + ",y");
                 if (inst.resultType == ir::Type::I8) emit("ldx #0");
                 else emit("ldx " + op + "+1,y");
@@ -10572,6 +10665,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         op = elemYOperand(ea);              // (through A: the value is in the
                         loadValue();                        // base page or a constant, Y kept)
                     }
+                    if (ea.inlinePtr) {
+                        // (#776: the pointer in this instruction's address)
+                        emitLabel(inlineSites_.at(&inst));
+                        emit("sta.abs $0000,x", "the pointer stored here on entry (#776)");
+                    } else
                     emit("sta " + op + ",y");
                     ms_.invalidateAll();
                 } else {

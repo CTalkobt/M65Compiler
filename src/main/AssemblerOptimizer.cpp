@@ -482,7 +482,11 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             for (size_t i = 0; i < n && ok; ++i) {
                 if (!in[i]) continue;
                 auto* t = st[at[i]].get();
-                if (t->noOpt || t->selfModified || succ[i].unknown) ok = false;
+                // (an instruction a store writes into, #776's pointer kept in
+                // its address: left as written, but no bar to the rest; an
+                // absolute operand touches no base-page byte, and the pass
+                // rewrites only base-page accesses and dead ld<R> #imm)
+                if ((t->noOpt && !t->selfModified) || succ[i].unknown) ok = false;
                 std::string tm = t->type == S::INSTRUCTION ? upper(t->instr.mnemonic) : "";
                 if (tm == "JSR" || tm == "BSR" || tm == "RTI" || t->isSimulatedOp() ||
                     (t->type != S::INSTRUCTION)) ok = false;
@@ -594,7 +598,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                             std::string tm = upper(t->instr.mnemonic);
                             if (tm == std::string("LD") + c || tm == std::string("ST") + c) continue;
                         }
-                        if (t->type == S::INSTRUCTION && !t->isSimulatedOp() && upper(t->instr.mnemonic) == std::string("LD") + c &&
+                        if (t->type == S::INSTRUCTION && !t->isSimulatedOp() && !t->selfModified && upper(t->instr.mnemonic) == std::string("LD") + c &&
                             (t->instr.mode == AddressingMode::IMMEDIATE) && !regLiveAt(i + 1, c) && !nzReadAt(i + 1)) {
                             deadLd.push_back(i);
                             continue;

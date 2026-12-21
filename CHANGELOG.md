@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: pointers in instruction operands, `-finline-vars` (#776, step 1)
+
+- In a loop that reads or writes through a parameter pointer by a byte index (`d[i]`), the pointer is kept in
+  the address of each access (`lda $nnnn,x` / `sta $nnnn,x`), stored there once on entry, instead of a
+  base-page pointer (`lda (p),y`: 2 cycles more an access). The index can be X, leaving Y for the loop's other
+  work: `d[i] = tab[d[i]]` goes from about 50 cycles a pass to 25, a copy loop from 23 to 19. Code size: 242
+  bytes more over the tests' 420 programs (0.04%), in the 8 with such loops.
+- Only in static-allocation functions whose code stays put while they run (not recursive, an interrupt
+  handler, `__naked`, `__regparm`, variadic, nested, `__far`, `__bank(n)` or compiled into a copied overlay),
+  not under a size budget, and not at `-O0` or `-Os`. `-finline-vars` / `-fno-inline-vars`;
+  `#pragma cc45 optimize(no-inline-vars)` per function.
+- ca45: the loop registers (#827) keep a loop's index in a register across an instruction a store writes into
+  (they left such a loop as it was).
+- IR format 10 (the function's flag; `CodegenOptions::inlineVars` in the record).
+- Docs: cc45.md (Pointers in instruction operands), optimizations.md, `doc/architecture/inline-vars.md`.
+  Tests: `test_inline_vars_xemu.c` (both conventions, -O0, -Os, -O3, stack frames), `src/test/test_inline_vars.sh`.
+
 ### Docs: the overview pages brought up to date
 
 - ROADMAP.md: the extensions and v2.0 tasks done since it was written marked done (`__striped`, `__assume`,

@@ -618,10 +618,10 @@ Each catalog optimization has a level from which it is on
 |---|---|---|
 | `-O0` | 0 | No IR passes, no automatic inlining, no SAC slot sharing; SAC entries copy their parameters inline (no `zp-args`, no `float-copy-call`) |
 | `-O1` | 1 | The IR passes, `sac-slot-sharing`, `frame-slot-sharing`, `zp-args`, `float-copy-call` |
-| `-O2` (default) | 2 | `-O1` and automatic inlining of small functions |
+| `-O2` (default) | 2 | `-O1`, automatic inlining of small functions, and pointers kept in instruction operands (`inline-vars`, #776) |
 | `-O3` | 3 | `-O2` for speed: `zp-args` and `float-copy-call` off (inline copies), string compares with literals inline up to 8 bytes (not 1), `strcpy(d, "lit")` as `memcpy`, `stridx` tries inline (the string builtins above) |
 | `-O4` … `-O9` | 4–9 | `-O3` and loop interchange and loop unrolling. Identical output for all of them (the catalog entries for higher levels are not implemented) |
-| `-Os`, `-Osize` | 2 | `-O2` with `-fmul-call` (multiplications as library calls) and `-fno-rotate-loops` (unless `-frotate-loops`) |
+| `-Os`, `-Osize` | 2 | `-O2` with `-fmul-call` (multiplications as library calls), `-fno-rotate-loops` (unless `-frotate-loops`) and `-fno-inline-vars` (unless `-finline-vars`) |
 | `-Ospeed` | 3 | `-O3` and `-ffast-float=1` (float `+ - * /` and comparisons by the RAM routines of `float_fast.s45`, `__ffast_add` …, about twice as fast as the ROM's and about 1 KB; `-ffast-float=0` / `-fno-fast-float` keeps the ROM's, `__float_add` …, which the library calls through its own map switch `__float_romcall`, #614) |
 | `-O` (no digit), any other `-O<text>` | 0 | **Same as `-O0`** (not `-O2`), with a warning (#1004): `unknown optimization level '-Ospace' (using -O0; did you mean -Os?)`; other compilers' spellings get a suggestion (`-Ospace`, `-Osmall`, `-Oz` → `-Os`; `-Ofast` → `-Ospeed`; `-Og` → `-O1`); `-O` alone: `'-O' without a level is -O0 here (gcc and clang take it as -O1)` |
 

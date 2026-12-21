@@ -279,6 +279,7 @@ void CodegenStage::generateAssembly() {
     opts.div1Fix = div1Fix_;
     opts.f32PtrCall = objectOnly_ && optOn("FloatCopyCall");
     opts.zpArgs = optOn("ZpArgs");
+    opts.inlineVars = optOn("InlineVars");
     {
         auto g = optOverrides_.find("LoopRotation");   // (-frotate-loops / -fno-rotate-loops, then the level)
         opts.loopRotation = g != optOverrides_.end() ? (g->second ? CodegenOptions::ROTATE_ALWAYS

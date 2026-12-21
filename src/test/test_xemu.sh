@@ -2496,6 +2496,15 @@ for rgmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "frame|-fno-staticallo
     xemu_case "FAIL: test_regs_xemu.c $rgname (compilation/linking failed)" "src/test-resources/test_regs_xemu.c" "build/test/test_regs_${rgname}_xemu.prg" "$rgflags" -- "test_regs_$rgname" "build/test/test_regs_${rgname}_xemu.prg" "C0C0" 16 "01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: variables in instruction operands (#776): pointers a loop indexes
+# kept in the accesses' addresses; both conventions, -O0, -Os, -O3, stack
+# frames
+for ivmode in "zp|" "stack|-fno-zpcall" "o0|-O0" "os|-Os" "o3|-O3" "frame|-fno-staticalloc"; do
+    IFS='|' read -r ivname ivflags <<< "$ivmode"
+    echo "Testing test_inline_vars_xemu.c ($ivname)..."
+    xemu_case "FAIL: test_inline_vars_xemu.c $ivname (compilation/linking failed)" "src/test-resources/test_inline_vars_xemu.c" "build/test/test_inline_vars_${ivname}_xemu.prg" "$ivflags" -- "test_inline_vars_$ivname" "build/test/test_inline_vars_${ivname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

@@ -293,6 +293,9 @@ struct Function {
     // a list (smaller) rather than lda / sta (faster): -fzp-args, CodegenStage
     // decides (#359)
     bool argLists = true;
+    // Variables in instruction operands (#776): -finline-vars, a pragma
+    // (#pragma cc45 optimize(no-inline-vars)) wins; decided by cc45cg
+    bool inlineVars = false;
     // Labels whose address (&&label) is used from data, e.g. a static
     // table for goto *: their blocks are kept and get a global alias
     // (labelAlias()) the data can refer to

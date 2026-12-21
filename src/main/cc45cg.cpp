@@ -89,6 +89,8 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
     for (auto& fn : module.functions) {
         auto it = fn.optOverrides.find("ZpArgs");
         fn.argLists = it != fn.optOverrides.end() ? it->second : opts.zpArgs;
+        auto iv = fn.optOverrides.find("InlineVars");   // (#776: likewise)
+        fn.inlineVars = iv != fn.optOverrides.end() ? iv->second : opts.inlineVars;
     }
 
     // Loop rotation (#138): forced for the functions -frotate-loops / a

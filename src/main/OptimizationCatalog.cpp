@@ -116,6 +116,15 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "InlineVars", "Variables in Instruction Operands",
+        "In a static-allocation function, a pointer a loop indexes (p[i], p not changed) is kept in the "
+        "address of each instruction that reads or writes through it (lda $nnnn,y, the address stored "
+        "there on entry) instead of a base-page pointer (lda (p),y: 2 cycles more an access): "
+        "on at -O2 and -O3, off at -Os (the stores on entry make the code larger) (#776)",
+        OptimizationCategory::SPEED, 2, -1, "-finline-vars", false, 2
+    });
+
+    catalog_.push_back({
         "FloatCopyCall", "Float Copy Calls",
         "A file with many copies of a float between places outside the base page makes them calls of "
         "__f32cpy with the two addresses after the jsr (7 bytes, not an 11-byte loop; about 140 cycles "
@@ -335,6 +344,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"SacSlotSharing",       OptimizationImpl::BUILDER,   "", 1},
         {"FrameSlotSharing",     OptimizationImpl::BUILDER,   "", 1},
         {"ZpArgs",               OptimizationImpl::BUILDER,   "", 1},
+        {"InlineVars",           OptimizationImpl::BUILDER,   "", 1},
         {"FloatCopyCall",        OptimizationImpl::BUILDER,   "", 1},
         {"LoopIdioms",           OptimizationImpl::BUILDER,   "", 10},   // (only with -floop-idioms)
         {"StrengthReduction",    OptimizationImpl::IR_PASS,   "", 1},
