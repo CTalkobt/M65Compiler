@@ -1155,10 +1155,20 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     if (!seen.insert(i).second) continue;
                     if (seen.size() > 200 || i >= n) return true;
                     auto* t = st[at[i]].get();
+                    if (t->deleted || t->type == S::NONE) {   // (taken out by this pass)
+                        for (size_t x : succ[i].to) todo.push_back(x);
+                        continue;
+                    }
                     if (succ[i].unknown || t->type != S::INSTRUCTION || t->isSimulatedOp()) return true;
                     std::string tm = upper(t->instr.mnemonic);
                     AddressingMode md = t->instr.mode;
                     if (setsA.count(tm)) continue;
+                    // (a cc45 function's rts reads A only with a result:
+                    // cc45.retx, #586; not a void or __carry function's)
+                    if (tm == "RTS" || tm == "RTN") {
+                        if (rtsReads(at[i]) & 2) return true;
+                        continue;
+                    }
                     bool rmw = (tm == "INC" || tm == "DEC" || tm == "ASL" || tm == "LSR" || tm == "ROL" || tm == "ROR" ||
                                 tm == "ASR") && md != AddressingMode::ACCUMULATOR && md != AddressingMode::IMPLIED;
                     if (!leavesA.count(tm) && !rmw) return true;   // (rts, jsr, sta, adc ...: read)
@@ -1331,6 +1341,45 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             }
             std::stable_sort(labels.begin(), labels.end(), [](const Lbl& a, const Lbl& b) { return a.at > b.at; });
             for (auto& l : labels) st.insert(st.begin() + (long)l.at, std::move(l.s));
+
+            // --- t<R>a / cmp #n -> cp<R> #n (#776) ---
+            // cc45 tests a loop counter in a register as txa / cmp #n / bcc
+            // (n a constant or, step 2, a patched immediate): cpx #n sets N,
+            // Z and C as the cmp did, only A is not X after it; where nothing
+            // reads A before it is written (a void function's rts reads no
+            // A), the txa goes: 1 byte, and 1 cycle a pass. The cmp reached
+            // only from the transfer; a patched one keeps its label and its
+            // operand's place (only the opcode changes)
+            build();
+            for (size_t i = 0; i + 1 < n; ++i) {
+                auto* tr = st[at[i]].get();
+                auto* cm = st[at[i + 1]].get();
+                if (tr->deleted || tr->noOpt || tr->type != S::INSTRUCTION || tr->isSimulatedOp()) continue;
+                std::string tm = upper(tr->instr.mnemonic);
+                if (tm != "TXA" && tm != "TYA" && tm != "TZA") continue;
+                if (cm->deleted || cm->type != S::INSTRUCTION || cm->isSimulatedOp() || upper(cm->instr.mnemonic) != "CMP" ||
+                    cm->instr.mode != AddressingMode::IMMEDIATE || (cm->noOpt && !cm->selfModified))
+                    continue;
+                if (succ[i].unknown || succ[i].to.size() != 1 || succ[i].to[0] != i + 1 || succ[i + 1].unknown) continue;
+                // (no other way into the cmp: no label but a patch label, no branch to it)
+                bool other = false;
+                for (size_t k = at[i] + 1; k <= at[i + 1] && !other; ++k)
+                    if (!st[k]->deleted && !st[k]->label.empty() && bare(st[k]->label).rfind("__ivimm_", 0) != 0) other = true;
+                for (size_t j = 0; j < n && !other; ++j)
+                    if (j != i && std::find(succ[j].to.begin(), succ[j].to.end(), i + 1) != succ[j].to.end()) other = true;
+                if (other) continue;
+                bool aRead = false;
+                for (size_t x : succ[i + 1].to) aRead = aRead || aLiveAt(x);
+                if (aRead) continue;
+                std::string r(1, (char)std::tolower((unsigned char)tm[1]));
+                report("loop-regs", cm, tm + " / CMP " + cm->instr.operand + " -> CP" + tm.substr(1, 1) + " " +
+                                        cm->instr.operand + " (A not read after it, #776)");
+                cm->instr.mnemonic = "cp" + r;
+                if (tr->label.empty()) { tr->deleted = true; tr->size = 0; }
+                else { tr->type = S::NONE; tr->size = 0; }
+                changed = true;
+                ++i;
+            }
         }
     }
     // the tags are done with (and say nothing to the other passes)

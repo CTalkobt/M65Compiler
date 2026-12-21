@@ -2522,6 +2522,14 @@ for ivamode in "zp|" "stack|-fno-zpcall" "o0|-O0" "o1|-O1" "os|-Os" "osstack|-Os
     xemu_case "FAIL: test_inline_var_xemu.c $ivaname (compilation/linking failed)" "src/test-resources/test_inline_var_xemu.c" "build/test/test_inline_var_${ivaname}_xemu.prg" "$ivaflags" -- "test_inline_var_$ivaname" "build/test/test_inline_var_${ivaname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: txa / cmp #n -> cpx #n (#776) where A is not read after it, and not
+# where it is (the counter returned, used in the body, stored after the loop)
+for cfmode in "o2|" "os|-Os" "stack|-fno-zpcall" "o3|-O3" "nolto|-Os -fno-lto"; do
+    IFS='|' read -r cfname cfflags <<< "$cfmode"
+    echo "Testing test_cpx_fold_xemu.c ($cfname)..."
+    xemu_case "FAIL: test_cpx_fold_xemu.c $cfname (compilation/linking failed)" "src/test-resources/test_cpx_fold_xemu.c" "build/test/test_cpx_fold_${cfname}_xemu.prg" "$cfflags" -- "test_cpx_fold_$cfname" "build/test/test_cpx_fold_${cfname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

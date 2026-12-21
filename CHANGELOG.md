@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: `txa / cmp #n` as `cpx #n` (#776)
+
+- The test of a loop counter in a register, `txa / cmp #n` (`tya`, `tza`; `n` a constant or a patched immediate),
+  is `cpx #n` (`cpy`, `cpz`) when A is not read after it before it is written (the loop-register pass; a cc45
+  function's `rts` reads A only with a result, `.var cc45.retx`): a `void` function's loop. Not where the body or
+  the exit reads the counter from A (`d[i] = i`, `return i`). 1 byte, and 1 cycle a pass; 24 bytes over the
+  library and examples (14 files).
+- ca45's A-liveness walk in that pass takes a `void` function's `rts` as reading no A (the counted loop, #1140,
+  too).
+- Tests: `test_cpx_fold_xemu.c` (5 builds; a forced fold fails 3 of its checks), one more in
+  `test_inline_vars.sh`, whose immediates' counts now take only those reports.
+
 ### cc45 / ca45: `__inline_var`, budgets and tests (#776, step 3)
 
 - `__inline_var` on a local variable or parameter (a byte or a pointer) asks for it to be kept in the operands
