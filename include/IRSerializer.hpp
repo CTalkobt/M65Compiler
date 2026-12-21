@@ -18,8 +18,9 @@
 namespace irser {
 
 // The stream's format; another format is not read
-constexpr uint32_t FORMAT = 10;   // (2: the rotations kept, #1052; 3: Inst::inSeg, #1140; 4: __budget, #773; 5: __assume, #768;
-                                 // 6: __budget's stack and zp; 7: its total_bytes; 8: __carry, #770; 9: __regs, #770; 10: inlineVars, #776)
+constexpr uint32_t FORMAT = 11;   // (2: the rotations kept, #1052; 3: Inst::inSeg, #1140; 4: __budget, #773; 5: __assume, #768;
+                                 // 6: __budget's stack and zp; 7: its total_bytes; 8: __carry, #770; 9: __regs, #770; 10: inlineVars, #776;
+                                 // 11: __inline_var, #776)
 
 // What a record holds: the toolchain build that wrote it (ln45 uses a record
 // only from its own: toolchainBuildId()), ca45's arguments for the object

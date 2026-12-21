@@ -277,6 +277,9 @@ public:
     unsigned innerConstMask = 0;
     bool isGlobal = false;
     bool isMaybeUnused = false;   // [[maybe_unused]] / __attribute__((unused)): no unused warning (#803)
+    // __inline_var (__attribute__((inline_var)), #776): kept in the operands
+    // of the instructions that read it where the optimizer would not choose it
+    bool isInlineVar = false;
     bool isExtern = false;
     bool isStatic = false;
     bool isRegister = false;
@@ -571,6 +574,7 @@ struct Parameter {
     // a plain char/short/int/long (unsigned only by cc45's default; cl45's mega65-signedness)
     bool isPlainUnsigned = false;
     bool isMaybeUnused = false;   // [[maybe_unused]] / __attribute__((unused)) (#803)
+    bool isInlineVar = false;     // __inline_var (#776)
     int encoding = -1;            // __petscii / __ascii / __screen (#778)
 };
 

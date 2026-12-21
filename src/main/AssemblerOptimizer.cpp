@@ -1,6 +1,7 @@
 #include <unordered_set>
 #include "AssemblerOptimizer.hpp"
 #include "AssemblerParser.hpp"
+#include "Diagnostic.hpp"
 #include "MachineState.hpp"
 #include "OpEffect.hpp"
 #include "O45Reader.hpp"
@@ -169,6 +170,15 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
         // the loops' candidates, and the loop of each statement
         std::map<int, std::vector<int>> vars;
         std::set<int> inlineLoops;   // (.loop_vars N, inline: its code may be patched, #776)
+        // (.loop_vars N, ..., asked, $b, name ...: cc45's __inline_var bytes,
+        // kept in immediates whether or not the loop is inline, where code
+        // size comes first too; a warning where not, #776. Taken the first
+        // time the pass sees the loop: the directive is then cut before
+        // "asked", so the later rounds, finding the code rewritten, do not
+        // warn)
+        std::map<int, std::map<int, std::string>> askedVars;
+        std::map<int, std::map<std::string, std::string>> askedSyms;   // (one in the static block: by its symbol)
+        std::map<int, std::pair<S*, std::vector<std::string>>> askedDir;
         std::vector<int> loopOf(end - p, 0);
         bool cc45Proc = false;
         int cur = 0;
@@ -190,8 +200,18 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 if (args.empty() || !parseByte(args[0], n)) continue;
                 if (lowerDir(t) == "loop") cur = n;
                 else {
+                    vars[n];   // (a loop with only asked symbols too)
                     for (size_t i = 1; i < args.size(); i++) {
                         int b;
+                        if (args[i] == "asked") {
+                            // (pairs: a base-page byte or a symbol, the variable's name)
+                            askedDir[n] = {t, std::vector<std::string>(args.begin(), args.begin() + (long)i)};
+                            for (size_t j = i + 1; j + 1 < args.size(); j += 2) {
+                                if (parseByte(args[j], b)) askedVars[n][b] = args[j + 1];
+                                else askedSyms[n][args[j]] = args[j + 1];
+                            }
+                            break;
+                        }
                         if (parseByte(args[i], b)) vars[n].push_back(b);
                         else if (args[i] == "inline") inlineLoops.insert(n);
                     }
@@ -231,6 +251,54 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                    (zpCall && a >= 0x10 && a < 0x30);
         };
         auto live = [](const S* t) { return !t->deleted && t->type != S::NONE && !(t->type == S::DIRECTIVE && t->size == 0); };
+        // (#776) an __inline_var byte of loop id not kept in its immediates:
+        // a warning at the loop (where = a statement of it); and the loop's
+        // asked bytes done with (the directive cut before "asked")
+        auto askedWarn = [&](int id, int b, const S* where, const std::string& why) {
+            auto lv = askedVars.find(id);
+            if (lv == askedVars.end()) return;
+            auto it = lv->second.find(b);
+            if (it == lv->second.end()) return;
+            char h[8];
+            snprintf(h, sizeof h, "$%02X", b);
+            std::string name = it->second.empty() ? std::string(h) : it->second;
+            std::string file = where && !where->sourceFile.empty() ? where->sourceFile : ps->sourceFile;
+            int line = where ? (where->sourceLine > 0 ? where->sourceLine : where->line) : ps->line;
+            parser->addWarning(formatDiagnostic(file, line, 1, Severity::Warning,
+                "__inline_var '" + name + "' is not kept in instruction operands: " + why + " (in the loop here)"));
+            lv->second.erase(it);
+        };
+        auto askedSymWarn = [&](int id, const std::string& sym, const S* where, const std::string& why) {
+            auto lv = askedSyms.find(id);
+            if (lv == askedSyms.end()) return;
+            auto it = lv->second.find(sym);
+            if (it == lv->second.end()) return;
+            std::string file = where && !where->sourceFile.empty() ? where->sourceFile : ps->sourceFile;
+            int line = where ? (where->sourceLine > 0 ? where->sourceLine : where->line) : ps->line;
+            parser->addWarning(formatDiagnostic(file, line, 1, Severity::Warning,
+                "__inline_var '" + it->second + "' is not kept in instruction operands: " + why + " (in the loop here)"));
+            lv->second.erase(it);
+        };
+        auto askedAll = [&](int id, const S* where, const std::string& why) {
+            if (auto lv = askedVars.find(id); lv != askedVars.end()) {
+                std::vector<int> bs;
+                for (const auto& [b, nm] : lv->second) bs.push_back(b);
+                for (int b : bs) askedWarn(id, b, where, why);
+            }
+            if (auto lv = askedSyms.find(id); lv != askedSyms.end()) {
+                std::vector<std::string> ss;
+                for (const auto& [s, nm] : lv->second) ss.push_back(s);
+                for (const auto& s : ss) askedSymWarn(id, s, where, why);
+            }
+        };
+        auto askedDone = [&](int id) {
+            auto d = askedDir.find(id);
+            if (d == askedDir.end()) return;
+            std::string a;
+            for (const auto& w : d->second.second) a += (a.empty() ? "" : ", ") + w;
+            d->second.first->dir.arguments = {a};
+            askedDir.erase(d);
+        };
         // code statements of the proc in order; a label -> the position of
         // the statement it names (the next code statement)
         std::vector<size_t> at;
@@ -485,7 +553,12 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             size_t count = 0;
             for (size_t i = 0; i < n; ++i)
                 if (loopOf[at[i] - p] == id) { in[i] = true; count++; }
-            if (!count) { report("loop-regs", ps, "loop " + std::to_string(id) + ": no code of it found"); continue; }
+            if (!count) {
+                report("loop-regs", ps, "loop " + std::to_string(id) + ": no code of it found");
+                askedAll(id, ps, "the loop's code was not found");
+                askedDone(id);
+                continue;
+            }
             for (size_t i = 0; i < n && ok; ++i) {
                 if (!in[i]) continue;
                 auto* t = st[at[i]].get();
@@ -498,7 +571,14 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 if (tm == "JSR" || tm == "BSR" || tm == "RTI" || t->isSimulatedOp() ||
                     (t->type != S::INSTRUCTION)) ok = false;
             }
-            if (!ok) { report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) + " left as is (a call, a simulated instruction or code not understood)"); continue; }
+            const S* loopAt = nullptr;   // (its first statement: where a warning points)
+            for (size_t i = 0; i < n && !loopAt; ++i) if (in[i]) loopAt = st[at[i]].get();
+            if (!ok) {
+                report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) + " left as is (a call, a simulated instruction or code not understood)");
+                askedAll(id, loopAt, "the loop has a call, a simulated instruction or code ca45 does not follow");
+                askedDone(id);
+                continue;
+            }
             // its entries: edges from outside into it; its exits: edges out
             struct Edge { size_t from, to; bool fall; };
             std::vector<Edge> entries, exits;
@@ -518,7 +598,12 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 if (!(tm == "BRA" || tm == "BRL" || tm == "LBRA" || tm == "JMP")) ok = false;
             }
             if (fromProcStart) ok = false;
-            if (!ok) { report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) + " left as is (entered by a conditional branch)"); continue; }
+            if (!ok) {
+                report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) + " left as is (entered by a conditional branch)");
+                askedAll(id, loopAt, "the loop is entered by a conditional branch");
+                askedDone(id);
+                continue;
+            }
             std::set<char> used;   // registers given to a byte of this loop
             std::set<int> inReg;   // the bytes given one
             for (int b : bytes) {
@@ -810,36 +895,63 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
             // where each entry finds A written before it is read and N / Z
             // not read (the load sets them), and no jump through a pointer in
             // the proc (it could enter the loop)
-            if (inlineLoops.count(id)) {
+            // (__inline_var bytes, asked: in any loop cc45 lists them for, and
+            // where code size comes first too; a warning where not)
+            if (askedVars.count(id)) for (int b : inReg) askedVars[id].erase(b);   // (in a register: faster still)
+            if (inlineLoops.count(id) || askedVars.count(id) || askedSyms.count(id)) {
                 static const std::set<std::string> immOps = {"LDA", "LDX", "LDY", "LDZ", "CMP", "CPX", "CPY", "CPZ",
                                                              "ADC", "SBC", "AND", "ORA", "EOR"};
                 size_t first = 0;
                 while (first < n && !in[first]) first++;
-                bool entryOk = first < n && !optSizeAt(at[first]) && !entries.empty();
-                for (size_t q = 0; q < n && entryOk; ++q) if (succ[q].unknown) entryOk = false;
+                bool entryOk = first < n && !entries.empty();
+                std::string entryWhy = "the loop has no entry to set them up on";
+                // (an instruction whose way on is not known: a jump through
+                // a pointer, which could enter the loop; not data in the
+                // code, as a stack-convention entry's list for __sac_args)
+                for (size_t q = 0; q < n && entryOk; ++q)
+                    if (succ[q].unknown && st[at[q]]->type == S::INSTRUCTION) {
+                        entryOk = false;
+                        entryWhy = "a jump through a pointer in the function";
+                    }
                 for (const auto& e : entries)
                     if (entryOk && (!aDeadAt(e.to) || nzReadAt(e.to))) {
                         report("loop-regs", st[at[0]].get(), "loop " + std::to_string(id) +
                                ": no bytes in immediates (A or N / Z read where it is entered)");
                         entryOk = false;
+                        entryWhy = "A, or N / Z, is read where the loop is entered";
                     }
-                for (int b : bytes) {
-                    if (!entryOk) break;
-                    if (inReg.count(b) || !ownByte(b)) continue;
+                // (code size first, -Os or a __budget(bytes = n): only the asked bytes)
+                const bool sizeFirst = first < n && optSizeAt(at[first]);
+                // a byte's reads in the loop into immediates: touches(t) as
+                // touchesByte (0 not, 1 by its address, 2 otherwise); ldMode /
+                // ldSize the load where the loop is entered; warn(why) where not
+                auto patchReads = [&](const std::function<int(const S*)>& touches, AddressingMode ldMode, int ldSize,
+                                      const std::function<void(const std::string&)>& warn) {
                     std::vector<size_t> acc;
                     bool ok2 = true;
+                    std::string why2;
                     for (size_t i = 0; i < n && ok2; ++i) {
                         if (!in[i]) continue;
                         auto* t = st[at[i]].get();
                         if (t->deleted) continue;
-                        int k = touchesByte(t, b);
-                        if (k == 2) ok2 = false;
+                        int k = touches(t);
+                        if (k == 2) { ok2 = false; why2 = "the loop writes it or reaches it other than by its address"; }
                         else if (k == 1) {
-                            if (t->noOpt || !immOps.count(upper(t->instr.mnemonic))) ok2 = false;
-                            else acc.push_back(i);
+                            std::string m = upper(t->instr.mnemonic);
+                            if (m == "STA" || m == "STX" || m == "STY" || m == "STZ" || m == "INC" || m == "DEC" ||
+                                m == "ASL" || m == "LSR" || m == "ROL" || m == "ROR" || m == "TSB" || m == "TRB") {
+                                ok2 = false;
+                                why2 = "the loop writes it";
+                            } else if (t->noOpt || !immOps.count(m)) {
+                                ok2 = false;
+                                why2 = "read by an instruction with no immediate form (" + t->instr.mnemonic + ")";
+                            } else acc.push_back(i);
                         }
                     }
-                    if (!ok2 || acc.empty()) continue;
+                    if (!ok2 || acc.empty()) {
+                        warn(ok2 ? "the loop's code does not read it" : why2);
+                        return;
+                    }
                     // the load where the loop is entered: as the first read names b
                     const S* m0 = st[at[acc[0]]].get();
                     auto make = [&](const std::string& mn, AddressingMode md, const std::string& op, int tok, int size) {
@@ -891,7 +1003,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                         // (as the register loads: falling in, after the statement
                         // falling in; by a branch, before it, taking its label)
                         size_t k = e.fall ? at[e.from] + 1 : at[e.from];
-                        inserts.push_back({k, make("lda", AddressingMode::BASE_PAGE, bOp, bTok, 2), !e.fall});
+                        inserts.push_back({k, make("lda", ldMode, bOp, bTok, ldSize), !e.fall});
                         for (const auto& l : names)
                             inserts.push_back({k, make("sta", AddressingMode::ABSOLUTE, l + "+1",
                                                        tokensOf({{AssemblerTokenType::IDENTIFIER, l},
@@ -900,8 +1012,49 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                                                false});
                     }
                     changed = true;
+                };
+                for (int b : bytes) {
+                    const bool isAsked = askedVars.count(id) && askedVars.at(id).count(b);
+                    if (!isAsked && (!inlineLoops.count(id) || sizeFirst)) continue;
+                    if (!entryOk) { askedWarn(id, b, loopAt, entryWhy); continue; }
+                    if (inReg.count(b) || !ownByte(b)) continue;
+                    bool warned = false;
+                    patchReads([&](const S* t) { return touchesByte(t, b); }, AddressingMode::BASE_PAGE, 2,
+                               [&](const std::string& why) { askedWarn(id, b, loopAt, why); warned = true; });
+                    if (!warned && askedVars.count(id)) askedVars[id].erase(b);
+                }
+                // (an __inline_var in the function's static block: by its
+                // symbol, each read naming it alone in an absolute operand;
+                // the static block is the function's own, and its loop makes
+                // no call)
+                std::vector<std::string> syms;
+                if (askedSyms.count(id)) for (const auto& [sym, nm] : askedSyms.at(id)) syms.push_back(sym);
+                for (const auto& sym : syms) {
+                    if (!entryOk) { askedSymWarn(id, sym, loopAt, entryWhy); continue; }
+                    auto names = [&](const std::string& op) {
+                        for (size_t q = op.find(sym); q != std::string::npos; q = op.find(sym, q + 1)) {
+                            auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_' || c == '@' || c == '.'; };
+                            if ((q == 0 || !word(op[q - 1])) && (q + sym.size() == op.size() || !word(op[q + sym.size()])))
+                                return true;
+                        }
+                        return false;
+                    };
+                    auto touchesSym = [&](const S* t) -> int {
+                        if (t->type == S::NONE) return 0;
+                        if (t->type == S::DIRECTIVE) return t->size > 0 ? 2 : 0;
+                        if (t->type != S::INSTRUCTION) return 2;
+                        if (!names(t->instr.operand)) return 0;
+                        if (t->isSimulatedOp()) return 2;
+                        return t->instr.mode == AddressingMode::ABSOLUTE && t->instr.operand == sym ? 1 : 2;
+                    };
+                    bool warned = false;
+                    patchReads(touchesSym, AddressingMode::ABSOLUTE, 3,
+                               [&](const std::string& why) { askedSymWarn(id, sym, loopAt, why); warned = true; });
+                    if (!warned) askedSyms[id].erase(sym);
                 }
             }
+            askedAll(id, loopAt, "not one of the function's own base-page bytes");
+            askedDone(id);
             // a t<R>a where A already holds R on every way there (after a
             // tya / tay, A and R left alone since: the loop's test reading the
             // counter and the body reading it again) is dropped (forward, to a

@@ -39,6 +39,8 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
                     if (c != facts->zpConv.end()) inst.callConv = c->second ? ir::CallConv::ZP : ir::CallConv::STACK;
                 }
     std::vector<ZpCandidate> lastCands;   // (the base-page candidates of gen's last code, #1052)
+    std::vector<std::string> warnings;    // (every generation's, once each)
+    std::set<std::string> warned;
     auto gen = [&](const ir::Module& mod) {
         // #607: a function whose code changes a register or flag the
         // estimate of it did not have (what its .reg_clobbers / .flag_clobbers
@@ -64,6 +66,8 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
             }
             out = ss.str();
             lastCands = codegen.zpCandidates();
+            for (const auto& w : codegen.warnings())
+                if (warned.insert(w).second) warnings.push_back(w);
             if (opts.lint && result) { result->frames = codegen.frameSizes(); result->selfRec = codegen.selfRecSac(); }
             auto fixes = codegen.clobberFixes();
             if (fixes.empty()) break;
@@ -207,6 +211,7 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
     if (result) {
         result->zpCandidates = std::move(outCands);
         result->rotated = std::move(outRotated);
+        result->warnings = std::move(warnings);
     }
     return output;
 }

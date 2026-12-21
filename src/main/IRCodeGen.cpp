@@ -1,5 +1,6 @@
 #include <cstdio>
 #include "CompilerLog.hpp"
+#include "Diagnostic.hpp"
 #include "IRCodeGen.hpp"
 #include "OpEffect.hpp"
 #include "IROptimizer.hpp"
@@ -167,17 +168,72 @@ bool IRCodeGen::indexNoWrap(uint32_t vreg, int stride) const {
 // naked, its code in RAM that stays put (not __far, __bank or an overlay's),
 // no register argument live on entry (the stores on entry use A), optimized,
 // no size budget
-bool IRCodeGen::inlineVarsHere(const ir::Function& fn) {
+std::string IRCodeGen::inlineVarsWhyNot(const ir::Function& fn) const {
+    if (fn.noOptimize) return "#pragma cc45 optimize(off)";
     // (nor under a size budget, which the stores on entry could exceed: a
-    // function's bytes / total_bytes, or a budget block in it)
-    if (fn.budgetBytes || fn.budgetTotal) return false;
+    // function's bytes / total_bytes, or a block's; a cycles budget counts
+    // the patched instructions' own cycles, the code that runs)
+    if (fn.budgetBytes || fn.budgetTotal) return "a size budget on the function (__budget bytes / total_bytes)";
     for (const auto& b : fn.blocks)
-        for (const auto& in : b.insts)
-            if (in.op == ir::Op::MARK && in.asmText.rfind(".budget", 0) == 0) return false;   // (not a loop's .loopbound)
-    return fn.inlineVars && !fn.noOptimize && staticAllocMode_ && !lintMode_ && !fn.isRecurse && !fn.isInterrupt &&
-           !fn.isNaked && !fn.isVariadic && !fn.isFar && fn.bank < 0 && !fn.isRegparm && !fn.isNested &&
-           !(currentModule_ && !currentModule_->overlay.empty()) && !recursiveFunctions_.count(fn.name) &&
-           !callsRuntimeAlloca(fn);
+        for (const auto& in : b.insts) {
+            if (in.op != ir::Op::MARK || in.asmText.rfind(".budget ", 0) != 0) continue;   // (not a loop's .loopbound)
+            // .budget id, cycles, bytes, exact, line, column, "file"[, stack, zp[, total_bytes]]
+            std::vector<long> v;
+            std::string t = in.asmText.substr(8);
+            size_t q = t.find('"'), q2 = t.rfind('"');
+            std::string head = q == std::string::npos ? t : t.substr(0, q);
+            std::string tail = q2 == std::string::npos || q2 == q ? "" : t.substr(q2 + 1);
+            for (const std::string* part : {&head, &tail}) {
+                std::string w;
+                for (char c : *part + ",") {
+                    if (c == ',') { if (!w.empty()) { try { v.push_back(std::stol(w)); } catch (...) { v.push_back(0); } } w.clear(); }
+                    else if (c != ' ') w += c;
+                }
+            }
+            long bytes = v.size() > 2 ? v[2] : 0, total = v.size() > 8 ? v[8] : 0;
+            if (bytes > 0 || total > 0) return "a size budget on a block of the function (__budget bytes / total_bytes)";
+        }
+    if (!staticAllocMode_) return "not a static-allocation function (-fno-staticalloc)";
+    if (fn.isRecurse) return "not a static-allocation function (#pragma cc45 recurse)";
+    if (recursiveFunctions_.count(fn.name)) return "not a static-allocation function (recursive)";
+    if (callsRuntimeAlloca(fn)) return "not a static-allocation function (alloca)";
+    if (fn.isInterrupt) return "an __interrupt handler";
+    if (fn.isNaked) return "a __naked function";
+    if (fn.isVariadic) return "a variadic function";
+    if (fn.isNested) return "a nested function";
+    if (fn.isRegparm) return "a __regparm function (its register arguments are live on entry)";
+    if (fn.isFar) return "__far code";
+    if (fn.bank >= 0) return "__bank code";
+    if (currentModule_ && !currentModule_->overlay.empty())
+        return "code in a copied overlay (a value stored into it is lost when the overlay is copied in again)";
+    return "";
+}
+
+bool IRCodeGen::inlineVarsHere(const ir::Function& fn) {
+    return fn.inlineVars && !lintMode_ && inlineVarsWhyNot(fn).empty();
+}
+
+// __inline_var (#776): asked for where the optimizer would not choose it
+// (-Os, its own heuristics), so honoured whatever InlineVars is, but
+// not at -O0 nor where -fno-inline-vars or the function's #pragma cc45
+// optimize(no-inline-vars) turns it off outright
+std::string IRCodeGen::askedVarsWhyNot(const ir::Function& fn) const {
+    if (opts_.askedVars == CodegenOptions::ASKED_O0) return "-O0";
+    if (fn.noOptimize) return "#pragma cc45 optimize(off)";
+    auto it = fn.optOverrides.find("InlineVars");
+    if (it != fn.optOverrides.end() && !it->second) return "#pragma cc45 optimize(no-inline-vars)";
+    if (it == fn.optOverrides.end() && opts_.askedVars == CodegenOptions::ASKED_OFF) return "-fno-inline-vars";
+    return inlineVarsWhyNot(fn);
+}
+
+void IRCodeGen::askedVarWarning(const ir::Function& fn, uint32_t vreg, const std::string& why) {
+    if (lintMode_) return;
+    auto n = fn.askedVarNames.find(vreg);
+    auto l = fn.askedVarLocs.find(vreg);
+    if (n == fn.askedVarNames.end() || l == fn.askedVarLocs.end()) return;
+    std::string w = formatDiagnostic(l->second.file, l->second.line, l->second.column, Severity::Warning,
+                                     "__inline_var '" + n->second + "' is not kept in instruction operands: " + why);
+    if (asmWarned_.insert(w).second) asmWarnings_.push_back(w);
 }
 
 // Y for an element address kept as base+off,y (elemAbsY_): the byte index,
@@ -4748,7 +4804,23 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
 void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
     blockLoop_.clear();
     const bool off = opts_.isOff(CodegenOptions::LOOP_REGS);
-    if (off || fn.noOptimize || fn.blocks.size() < 2) return;
+    // __inline_var bytes (#776): those the function may keep in immediates
+    // (the rest warned of in emitFunction), and why each is not, if not
+    std::map<uint32_t, std::string> askedBytes;
+    if (!fn.askedVarNames.empty() && !lintMode_ && askedVarsWhyNot(fn).empty())
+        for (const auto& [v, nm] : fn.askedVarNames) {
+            ir::Type ty = v < fn.paramTypes.size() ? fn.paramTypes[v]
+                        : fn.vregTypes.count(v) ? fn.vregTypes.at(v) : ir::Type::VOID;
+            if (ty == ir::Type::I8) askedBytes[v] = fn.memoryVregs.count(v) ? "its address is taken" : "not read in a loop";
+        }
+    struct Warn {
+        IRCodeGen& g; const ir::Function& f; std::map<uint32_t, std::string>& m;
+        ~Warn() { for (const auto& [v, why] : m) if (!why.empty()) g.askedVarWarning(f, v, why); }
+    } warnAsked{*this, fn, askedBytes};
+    if (off || fn.noOptimize || fn.blocks.size() < 2) {
+        for (auto& [v, why] : askedBytes) why = off ? "-fno-loop-registers" : "not read in a loop";
+        return;
+    }
     auto loops = ir::naturalLoops(fn);
     int id = 0;
     std::vector<std::string> lines;
@@ -4758,7 +4830,14 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
         bool inner = true;
         for (const auto& [h2, b2] : loops)
             if (h2 != header && blocks.count(h2) && b2.size() < blocks.size()) inner = false;
-        if (!inner) continue;
+        if (!inner) {
+            for (size_t b : blocks)
+                for (const auto& in : fn.blocks[b].insts)
+                    for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
+                        if (o->isVreg() && askedBytes.count(o->vregId) && askedBytes[o->vregId] == "not read in a loop")
+                            askedBytes[o->vregId] = "not read in an innermost loop";
+            continue;
+        }
         bool plain = true;
         std::map<uint32_t, int> uses;
         std::set<uint32_t> stepped, compared;
@@ -4780,8 +4859,15 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
                 }
             }
         }
-        if (!plain) continue;
+        if (!plain) {
+            for (const auto& [v, n] : uses)
+                if (askedBytes.count(v) && askedBytes[v].rfind("not read", 0) == 0)
+                    askedBytes[v] = "read in a loop that makes calls (or has inline assembly)";
+            continue;
+        }
         std::vector<std::pair<int, int>> cand;   // (rank, ZP address)
+        std::map<int, std::string> askedHere;    // (an __inline_var's ZP address: its name)
+        std::map<std::string, std::string> askedSyms;   // (one in the static block: its symbol, its name)
         std::set<int> seen;
         const uint32_t paramCount = (uint32_t)fn.paramTypes.size();
         for (const auto& [v, n] : uses) {
@@ -4792,18 +4878,38 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
             ir::Type ty = ir::Type::VOID;
             if (zpParam) ty = fn.paramTypes[v];
             else if (auto t = fn.vregTypes.find(v); t != fn.vregTypes.end()) ty = t->second;
-            if (ty != ir::Type::I8 || fn.memoryVregs.count(v) || !alloc_.hasAlloc(v)) continue;
+            const bool asked = askedBytes.count(v) > 0;
+            if (ty != ir::Type::I8 || fn.memoryVregs.count(v) || !alloc_.hasAlloc(v)) {
+                if (asked && fn.memoryVregs.count(v)) askedBytes[v] = "its address is taken";
+                continue;
+            }
             auto a = alloc_.getAlloc(v);
-            if (a.loc != VRegAllocator::IN_ZP) continue;
-            if (!(a.offset >= 0x30 && a.offset < 0x80) && !(zpParam && a.offset >= 0x10 && a.offset < 0x30)) continue;
+            if (a.loc != VRegAllocator::IN_ZP ||
+                (!(a.offset >= 0x30 && a.offset < 0x80) && !(zpParam && a.offset >= 0x10 && a.offset < 0x30))) {
+                // (an __inline_var in the function's static block: a
+                // stack-convention parameter, a local the pool has no room
+                // for; named by its symbol, ca45 keeps it in immediates too)
+                if (asked && a.loc == VRegAllocator::IN_FRAME && currentFunctionUseSAC_ && vregOffset_.count(v)) {
+                    askedSyms[sacSymbol(v)] = fn.askedVarNames.at(v);
+                    askedBytes[v].clear();
+                } else if (asked && !askedBytes[v].empty())
+                    askedBytes[v] = "kept in memory outside the base page and the function's static block";
+                continue;
+            }
             int rank = n + (stepped.count(v) && compared.count(v) ? 1000 : 0);
+            if (asked) {
+                // (listed first, and named for ca45: it warns where it cannot keep it)
+                rank += 100000;
+                askedHere[a.offset] = fn.askedVarNames.at(v);
+                askedBytes[v].clear();
+            }
             if (!seen.insert(a.offset).second) {
                 for (auto& c : cand) if (c.second == a.offset) c.first += rank;
                 continue;
             }
             cand.push_back({rank, a.offset});
         }
-        if (cand.empty()) continue;
+        if (cand.empty() && askedSyms.empty()) continue;
         std::stable_sort(cand.begin(), cand.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
         // (more than the three registers: ca45 keeps those it cannot place
         // in memory, and an IR temporary may have no code left by then;
@@ -4815,6 +4921,13 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
         // in its instructions' immediates, #776)
         if (patchable) line += ", inline";
         for (const auto& c : cand) line += ", $" + hex8((uint8_t)c.second);
+        // (asked, $b, name ...: the __inline_var bytes, kept in immediates
+        // whether or not the loop is inline, #776)
+        if (!askedHere.empty() || !askedSyms.empty()) {
+            line += ", asked";
+            for (const auto& [b, nm] : askedHere) line += ", $" + hex8((uint8_t)b) + ", " + nm;
+            for (const auto& [sym, nm] : askedSyms) line += ", " + sym + ", " + nm;
+        }
         lines.push_back(line);
         for (size_t b : blocks) blockLoop_[b] = id;
     }
@@ -5408,9 +5521,13 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         }
         // (#776: the function's eligibility, its loop blocks, the vregs it writes)
         const bool inlineHere = inlineVarsHere(fn);
+        // (__inline_var: only the variables so marked, where the function
+        // allows it though the option or its heuristics do not choose it)
+        const std::string askedWhy = fn.askedVarNames.empty() ? "" : askedVarsWhyNot(fn);
+        const bool askedHere = !fn.askedVarNames.empty() && askedWhy.empty() && !lintMode_;
         std::set<size_t> inLoopBlocks;
         std::set<uint32_t> writtenVregs;
-        if (inlineHere) {
+        if (inlineHere || askedHere) {
             inLoopBlocks = ir::loopBlocks(fn);
             for (const auto& bk : fn.blocks)
                 for (const auto& x : bk.insts) {
@@ -5441,7 +5558,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 // (#776: in a loop, a parameter pointer the function never
                 // changes, kept in each access's address: lda $nnnn,y, no
                 // base-page pointer, 2 cycles an access fewer)
-                bool inl = inlineHere && in.src1.isVreg() && in.elemOffset == 0 && stride == 1 &&
+                bool inl = in.src1.isVreg() && (inlineHere || (askedHere && fn.askedVarNames.count(in.src1.vregId))) &&
+                           in.elemOffset == 0 && stride == 1 &&
                            inLoopBlocks.count(b) && in.src1.vregId < fn.paramTypes.size() &&
                            !writtenVregs.count(in.src1.vregId) && !fn.memoryVregs.count(in.src1.vregId) &&
                            !regVregs_.count(in.src1.vregId);
@@ -5620,6 +5738,24 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         inlineSetup_.push_back({in.src1, l});
                     }
                 }
+            }
+        }
+        // __inline_var (#776): each that cannot be kept in operands, why
+        // (a byte's: planLoopRegisters, where ca45 is given it)
+        if (!fn.askedVarNames.empty() && !lintMode_) {
+            for (const auto& [v, nm] : fn.askedVarNames) {
+                if (!askedHere) { askedVarWarning(fn, v, askedWhy); continue; }
+                ir::Type ty = v < fn.paramTypes.size() ? fn.paramTypes[v]
+                            : fn.vregTypes.count(v) ? fn.vregTypes.at(v) : ir::Type::VOID;
+                if (ty != ir::Type::PTR) continue;
+                bool kept = false;
+                for (const auto& su : inlineSetup_) if (su.first.isVreg() && su.first.vregId == v) kept = true;
+                if (kept) continue;
+                askedVarWarning(fn, v, v >= fn.paramTypes.size() ? "a local pointer (a parameter pointer is kept in instruction addresses)"
+                                     : fn.memoryVregs.count(v) ? "its address is taken"
+                                     : writtenVregs.count(v) ? "changed in the function"
+                                     : regVregs_.count(v) ? "a register variable"
+                                     : "not indexed by a byte in a loop (p[i]: char elements, a byte index, p not changed)");
             }
         }
         // A byte TRUNC whose one use is a byte STORE (through a pointer or to

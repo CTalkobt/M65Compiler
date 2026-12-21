@@ -1711,7 +1711,11 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         auto markParamPos = [](Parameter& p, const Token& t) {
             p.sourceFile = t.sourceFile; p.line = t.line; p.column = t.column;
         };
+        // (__inline_var in front of the function is the function's, a
+        // parameter's its own, #776)
+        struct KeepInlineVar { bool& f; bool v; ~KeepInlineVar() { f = v; } } keepInlineVar{pendingInlineVar_, pendingInlineVar_};
         do {
+            pendingInlineVar_ = false;
             bool pIsVolatile = false;
             bool pPlain = false;      // no signed/unsigned written, not a typedef
             bool pIsConst = false;
@@ -1896,10 +1900,12 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             // (a const after the type's own last '*': p's, unless more '*'s follow,
             // then the pointee's as before)
             if (pTsPtrConst) { if (pPtrLevel == pBasePtrLevel) pIsPointerConst = true; else pIsConst = true; }
-            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
+            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
+                   peek().type == TokenType::ATTRIBUTE) {
                 if (match(TokenType::CONST)) pIsPointerConst = true;
                 else if (match(TokenType::VOLATILE)) pPtrVolatile = true;
                 else if (match(TokenType::RESTRICT)) pRestrict = true;
+                else if (!tryParseAttribute()) break;   // (T *__inline_var p, #776)
             }
             // volatile T *p: what p points to is volatile, not p
             if (pPtrLevel > pBasePtrLevel) pIsVolatile = pPtrVolatile;
@@ -1973,6 +1979,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             params.back().encoding = pEncoding;
             params.back().isMaybeUnused = pendingUnused_;   // (#803)
             pendingUnused_ = false;
+            params.back().isInlineVar = takePendingInlineVar();   // (#776)
             params.back().isRestrict = (pRestrict || (pBaseRestrict && pPtrLevel == pBasePtrLevel)) && pPtrLevel > 0;
             params.back().vlaSizeExpr = std::move(pVlaSize);
             params.back().innerArrayDims = pInnerDims;
@@ -2128,6 +2135,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
         func->alignment = takePendingAlign();
         func->purity = pendingPurity_; pendingPurity_ = 0;
         pendingNoescape_ = false;   // (on a function: no effect)
+        dropInlineVarOnFunction(func->sourceFile, func->line, func->column, func->name);
         applyFunctionSection(*func);
         applyAlias(func->name);
         func->isNoInline = pendingNoInline_ || !func->section.empty();
@@ -2175,6 +2183,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
     func->alignment = takePendingAlign();
     func->purity = pendingPurity_; pendingPurity_ = 0;
     pendingNoescape_ = false;   // (on a function: no effect)
+    dropInlineVarOnFunction(func->sourceFile, func->line, func->column, func->name);
     applyFunctionSection(*func);
     applyAlias(func->name);
     func->isNoInline = pendingNoInline_ || !func->section.empty();
@@ -3405,7 +3414,8 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
             isPointerConst = false;
             ptrVolatile = false;
             while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
-                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
+                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR || peek().type == TokenType::ATTRIBUTE) {
+                if (peek().type == TokenType::ATTRIBUTE) { if (!tryParseAttribute()) break; continue; }   // (T *__inline_var p, #776)
                 if (match(TokenType::CONST)) { isPointerConst = true; constStars |= 1u << stars; }
                 else if (match(TokenType::VOLATILE)) ptrVolatile = true;
                 // T * __far *p: the next '*' is the far one, the levels
@@ -3643,6 +3653,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
     while (tryParseAttribute()) {}
     decl->alignment = std::max(decl->alignment, takePendingAlign());
     decl->isNoescape = takePendingNoescape();
+    decl->isInlineVar = takePendingInlineVar();   // (#776)
     decl->section = takePendingSection(true);
     decl->bank = takePendingBank();
     pendingPurity_ = 0;   // (on a variable: no effect)
@@ -3665,6 +3676,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
     // --- Multi-variable declarations: int a, b = 3, *c, d[4]; ---
     if (peek().type == TokenType::COMMA) {
         const bool declNoescape = decl->isNoescape;   // (decl moves into the group)
+        const bool declInlineVar = decl->isInlineVar;
         const int declBank = decl->bank;
         const std::string declSection = decl->section;
         auto compound = setPos(std::make_unique<CompoundStatement>(), typeToken);
@@ -3709,7 +3721,8 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
                 extraStars++;
                 extraPtrConst = extraPtrVolatile = false;
                 while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
-                       peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
+                       peek().type == TokenType::FAR || peek().type == TokenType::NEAR || peek().type == TokenType::ATTRIBUTE) {
+                    if (peek().type == TokenType::ATTRIBUTE) { if (!tryParseAttribute()) break; continue; }   // (T *a, *__inline_var b, #776)
                     if (match(TokenType::CONST)) { extraPtrConst = true; extraConstStars |= 1u << extraStars; }
                     else if (match(TokenType::VOLATILE)) extraPtrVolatile = true;
                     else if (match(TokenType::FAR)) { extraStarSpace = 3; extraInner = extraPtr; }
@@ -3764,6 +3777,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
             }
             extraDecl->addressSpace = extraSpace;  // Phase 97: Set address space qualifier
             extraDecl->isNoescape = declNoescape || takePendingNoescape();
+            extraDecl->isInlineVar = declInlineVar || takePendingInlineVar();
             extraDecl->section = takePendingSection(true);
             extraDecl->bank = takePendingBank();
             if (extraDecl->bank < 0) extraDecl->bank = declBank;
@@ -6048,6 +6062,8 @@ bool Parser::tryParseAttribute() {
             // noescape on an object: keep it with its code (Issue #301); on
             // a parameter (Clang's meaning) it has no effect
             if (canonical == "noescape") pendingNoescape_ = true;
+            // __inline_var (#776): a local or parameter kept in instruction operands
+            if (canonical == "inline_var") pendingInlineVar_ = true;
             // pure / const on a function (Issue #76): no side effects / the
             // result depends only on the arguments
             if (canonical == "pure") pendingPurity_ = std::max(pendingPurity_, 1);
@@ -6127,6 +6143,7 @@ bool Parser::tryParseAttribute() {
 
             // Recognized — silently accept
             if (canonical == "noinline" || canonical == "noclone" || canonical == "packed" || canonical == "noescape" ||
+                canonical == "inline_var" ||
                 canonical == "always_inline" || canonical == "gnu_inline" || canonical == "carry" || canonical == "regs" ||
                 canonical == "unused" || canonical == "used" || canonical == "weak" ||
                 canonical == "const" || canonical == "pure" || canonical == "flatten" ||
@@ -6883,6 +6900,12 @@ void Parser::setEnumConstant(const std::string& name, int value) {
         enumScopes_.back().push_back({name, it == enumConstants.end() ? std::nullopt : std::optional<int>(it->second)});
     }
     enumConstants[name] = value;
+}
+
+void Parser::dropInlineVarOnFunction(const std::string& file, int line, int col, const std::string& name) {
+    if (!takePendingInlineVar()) return;
+    std::cerr << formatDiagnostic(file, line, col, Severity::Warning,
+        "__inline_var applies to a local variable or a parameter, not to the function '" + name + "' (ignored)") << std::endl;
 }
 
 bool Parser::takeDeclAttrs(const std::string& name, bool isFunction) {

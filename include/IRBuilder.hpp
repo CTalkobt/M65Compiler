@@ -403,6 +403,14 @@ private:
     bool isBooleanValue(const ir::Operand& v) const;
     bool isBoolExpr(Expression* e);   // a comparison, !, _Bool (#932)
     std::set<std::string> reportedUnused_;  // location keys of warnings already issued (unused names, x < 0)
+    // __inline_var (#776): a local or parameter of a byte or pointer type
+    // recorded on the function (askedVarNames / askedVarLocs); otherwise a
+    // warning naming why (once per declaration)
+    void askInlineVar(const std::string& name, const std::string& type, int ptrLevel, bool isArray, bool isVolatile,
+                      bool notLocal, const ir::SourceLoc& at, const ir::Operand& vreg);
+    // a function with an __inline_var parameter or local (not inlined: its
+    // variables are its own code's)
+    static bool hasInlineVar(FunctionDeclaration& fd);
     std::set<std::string> externalUsedVars_;
     std::set<std::string> maybeUnused_;   // [[maybe_unused]] names of the function being lowered (#803)
 

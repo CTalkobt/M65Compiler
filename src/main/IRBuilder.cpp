@@ -455,6 +455,41 @@ ir::Operand IRBuilder::allocVreg(ir::Type t) {
     return ir::Operand::vreg(id, t);
 }
 
+// __inline_var (#776): which variables can be asked for is decided here
+// (a local or parameter, a byte or a 16-bit pointer, not volatile); whether
+// the function and the code allow it, by the code generator
+void IRBuilder::askInlineVar(const std::string& name, const std::string& type, int ptrLevel, bool isArray,
+                             bool isVolatile, bool notLocal, const ir::SourceLoc& at, const ir::Operand& vreg) {
+    std::string why;
+    ir::Type t = isArray ? ir::Type::VOID : mapType(type, ptrLevel);
+    if (notLocal) why = "it applies to a local variable or a parameter";
+    else if (isVolatile) why = "a volatile variable is read from its memory each time";
+    else if (isArray || !((ptrLevel == 0 && t == ir::Type::I8) || (ptrLevel > 0 && t == ir::Type::PTR)))
+        why = "not a byte (a char) or a pointer";
+    else if (!currentFunc_ || !vreg.isVreg()) why = "it applies to a local variable or a parameter";
+    if (why.empty()) {
+        currentFunc_->askedVarNames[vreg.vregId] = name;
+        currentFunc_->askedVarLocs[vreg.vregId] = at;
+        return;
+    }
+    std::string key = "iv:" + at.file + ":" + std::to_string(at.line) + ":" + std::to_string(at.column) + ":" + name;
+    if (reportedUnused_.insert(key).second)
+        warnings_.push_back(formatDiagnostic(at.file, at.line, at.column, Severity::Warning,
+                                             "__inline_var '" + name + "' is not kept in instruction operands: " + why));
+}
+
+bool IRBuilder::hasInlineVar(FunctionDeclaration& fd) {
+    for (const auto& p : fd.parameters) if (p.isInlineVar) return true;
+    if (!fd.body) return false;
+    struct Find : ASTWalker {
+        using ASTWalker::visit;
+        bool found = false;
+        void visit(VariableDeclaration& d) override { if (d.isInlineVar) found = true; ASTWalker::visit(d); }
+    } f;
+    fd.body->accept(f);
+    return f.found;
+}
+
 ir::Type IRBuilder::mapType(const std::string& typeName, int ptrLevel) {
     if (ptrLevel > 0) return ir::Type::PTR;
     if (typeName == "char" || typeName == "unsigned char") return ir::Type::I8;
@@ -2119,7 +2154,8 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     }
     // (a __far function's code stays in far memory: not copied into its callers)
     // (a budgeted function, #773: its limits are its own code's, checked where it is)
-    if (node.isNoInline || node.isFar || noOptimizeNames_.count(node.name) || node.budget.set())
+    // (a function with an __inline_var, #776: its variables kept in its own code)
+    if (node.isNoInline || node.isFar || noOptimizeNames_.count(node.name) || node.budget.set() || hasInlineVar(node))
         noInlineNames_.insert(node.name);
     // __carry (#770): every declaration of the function says it, or none
     // does (a caller reads the carry or A as its prototype says)
@@ -2536,6 +2572,8 @@ void IRBuilder::visit(FunctionDeclaration& node) {
             localDeclLocs_[p.name].column = p.column;
             if (!p.sourceFile.empty()) localDeclLocs_[p.name].file = p.sourceFile;
         }
+        if (p.isInlineVar)   // (#776)
+            askInlineVar(p.name, p.type, p.pointerLevel, byCopy, p.isVolatile, false, localDeclLocs_[p.name], vreg);
         if (currentFunc_) {
             currentFunc_->localNames[p.name] = vreg.vregId;
             // (a struct passed by copy: the parameter holds the copy's address)
@@ -4793,6 +4831,12 @@ bool IRBuilder::rangeArrayShape(Expression* e, std::string& elemType, int& elemP
 
 void IRBuilder::visit(VariableDeclaration& node) {
     if (packedBitDecls_.count(&node)) return;   // (a bit of a __bitvars byte)
+    // __inline_var (#776) on what is not a local scalar: a file-scope,
+    // static or extern variable, or one kept in the frame (an array, a
+    // struct); a local scalar is recorded where its vreg is made
+    if (node.isInlineVar && (!currentFunc_ || node.isStatic || node.isExtern || !node.arrayDims.empty()))
+        askInlineVar(node.name, node.type, node.pointerLevel, !node.arrayDims.empty(), node.isVolatile,
+                     !currentFunc_ || node.isStatic || node.isExtern, declLoc(node), ir::Operand());
     // a range-based for's element (#809): (a)[i], a an array; &(a)[i] for a
     // pointer to the element (T *p : a, T the element's type)
     if (node.rangeForArray && !rangeForChecked_.count(&node)) {   // its index
@@ -5445,6 +5489,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
     locals_[node.name] = vreg;
     localRegister_[node.name] = node.isRegister;
     localDeclLocs_[node.name] = declLoc(node);
+    if (node.isInlineVar)   // (#776)
+        askInlineVar(node.name, node.type, node.pointerLevel, false, node.isVolatile, false, declLoc(node), vreg);
     if (currentFunc_) {
         currentFunc_->localNames[node.name] = vreg.vregId;
         currentFunc_->localNamesOrder.push_back(node.name);

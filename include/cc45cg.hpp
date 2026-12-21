@@ -31,6 +31,7 @@ struct Result {
     std::set<std::string> selfRec;       // functions that call themselves kept in static allocation
     std::vector<ZpCandidate> zpCandidates;   // the base-page candidates of the code returned (#1052)
     std::set<std::string> rotated;           // the functions whose loop rotation was kept (the trials)
+    std::vector<std::string> warnings;       // the code generator's warnings, once each (#776: __inline_var)
 };
 
 // An error of the code generator, with the source line it was generating

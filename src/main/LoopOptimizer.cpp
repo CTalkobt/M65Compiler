@@ -1252,6 +1252,7 @@ std::unique_ptr<Statement> cloneAndSubstituteStatement(Statement* stmt, const st
         cloned->isPointerConst = var->isPointerConst;
         cloned->isGlobal = var->isGlobal;
         cloned->isExtern = var->isExtern;
+        cloned->isInlineVar = var->isInlineVar;   // (#776: kept by an unrolled / interchanged copy)
         return cloned;
     }
     // Handle nested for loops: clone with variable substitution applied
@@ -1355,6 +1356,7 @@ std::unique_ptr<Statement> cloneStatement(Statement* stmt) {
         cloned->isPointerConst = var->isPointerConst;
         cloned->isGlobal = var->isGlobal;
         cloned->isExtern = var->isExtern;
+        cloned->isInlineVar = var->isInlineVar;   // (#776: kept by an unrolled / interchanged copy)
         return cloned;
     }
     if (auto* forStmt = dynamic_cast<ForStatement*>(stmt)) {

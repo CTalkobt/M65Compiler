@@ -4,6 +4,29 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: `__inline_var`, budgets and tests (#776, step 3)
+
+- `__inline_var` on a local variable or parameter (a byte or a pointer) asks for it to be kept in the operands
+  of the instructions that read it where the optimizer would not choose it: at `-Os` (where `-finline-vars` is
+  off), only the variables so marked (`addk(d, n, __inline_var k)` keeps `k` in `adc #k`, its bound `n` in
+  memory); a byte in the immediates of its loop's reads, a pointer in the address of each access. An explicit
+  `-fno-inline-vars`, `#pragma cc45 optimize(no-inline-vars)` / `optimize(off)` and `-O0` turn it off too.
+- Where it cannot be done, a warning at the declaration naming why (*"__inline_var 'd' is not kept in
+  instruction operands: not a static-allocation function (recursive)"*): not a local, not a byte or pointer,
+  volatile, the switches, a size budget, the function (recursive, `__interrupt`, `__naked`, `__far`, a copied
+  overlay …), the variable's uses (its address taken, changed, not read in a loop …); ca45 names what only the
+  loop's code shows (the loop writes it, a read with no immediate form, A or N / Z read where it is entered).
+  ln45 does not repeat them. A function with an `__inline_var` is not inlined.
+- The mark is in the IR (format 11), so link-time code generation gives the same code.
+- The stack convention: a byte in the function's static block (`_f__param_k`) marked `__inline_var` is kept in
+  immediates too; ca45 no longer takes the `__sac_args` list in a stack-convention entry for a jump through a
+  pointer, which kept those functions' loops from immediates.
+- Budgets: a `cycles` budget on a block (`exact` too) no longer keeps a function from inline vars (only `bytes`
+  / `total_bytes` do); the check counts a patched instruction's own cycles (`adc #` 2, `lda abs,x` 5), a page
+  crossing costing nothing more at 40 MHz.
+- Tests: `test_inline_var_xemu.c` (both conventions, -O0, -O1, -Os, -fno-lto), `test_inline_vars.sh` (64:
+  the warnings, the switches, LTO, the cycles budgets).
+
 ### ca45 / cc45: bytes in immediates (#776, step 2)
 
 - A byte a loop only reads (a bound, an addend, a mask) that gets no free register is kept in the immediate

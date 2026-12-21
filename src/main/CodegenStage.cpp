@@ -281,6 +281,14 @@ void CodegenStage::generateAssembly() {
     opts.zpArgs = optOn("ZpArgs");
     opts.inlineVars = optOn("InlineVars");
     {
+        // __inline_var (#776): honoured unless -fno-inline-vars was given
+        // (-Os's own off is not that) or nothing is optimized (-O0)
+        auto iv = optOverrides_.find("InlineVars");
+        opts.askedVars = optimizationLevel_ == 0 ? CodegenOptions::ASKED_O0
+                       : iv != optOverrides_.end() && !iv->second && !osNoInlineVars_ ? CodegenOptions::ASKED_OFF
+                       : CodegenOptions::ASKED_ON;
+    }
+    {
         auto g = optOverrides_.find("LoopRotation");   // (-frotate-loops / -fno-rotate-loops, then the level)
         opts.loopRotation = g != optOverrides_.end() ? (g->second ? CodegenOptions::ROTATE_ALWAYS
                                                       : osNoRotate_ ? CodegenOptions::ROTATE_OFF_OS : CodegenOptions::ROTATE_OFF)
@@ -319,6 +327,7 @@ void CodegenStage::generateAssembly() {
         irRecord_ = irser::write(recModule, rec, toolchainBuildId(), ltoAsmArgs_, r.rotated);
     }
     if (lint_) { frames_ = r.frames; selfRec_ = r.selfRec; }
+    else for (const auto& w : r.warnings) std::cerr << w << std::endl;   // (#776: __inline_var's)
 
     if (allocReport_) irOutput_ = finishAllocReport(irOutput_, std::cerr);
 

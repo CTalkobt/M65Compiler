@@ -158,6 +158,10 @@ void put(Out& o, const ir::Function& f) {
     for (const auto& [k, v] : f.optOverrides) { o.str(k); o.b(v); }
     o.b(f.argLists);
     o.b(f.inlineVars);
+    o.u(f.askedVarNames.size());
+    for (const auto& [k, v] : f.askedVarNames) { o.u(k); o.str(v); }
+    o.u(f.askedVarLocs.size());
+    for (const auto& [k, v] : f.askedVarLocs) { o.u(k); put(o, v); }
     putSet(o, f.addressTakenLabels);
     o.s(f.retAddrSlot);
     o.s(f.align);
@@ -289,7 +293,7 @@ void put(Out& o, const CodegenOptions& c) {
     for (const auto& [f, vars] : c.zpPlan) { o.str(f); putSet(o, vars); }
     o.u(c.zpPlanHash);
     o.b(c.opmark); o.b(c.clobberTrace);
-    o.b(c.zpArgs); o.b(c.inlineVars); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.frameSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
+    o.b(c.zpArgs); o.b(c.inlineVars); o.e(c.askedVars); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.frameSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
     o.s(c.linkInlineSize);
     putSet(o, c.irPassesOn);
     o.s(c.irUnrollBytes);
@@ -387,6 +391,8 @@ void get(In& i, ir::Function& f) {
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.optOverrides[k] = i.b(); }
     f.argLists = i.b();
     f.inlineVars = i.b();
+    for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); f.askedVarNames[k] = i.str(); }
+    for (uint64_t n = i.u(); n; n--) { uint32_t k = (uint32_t)i.u(); get(i, f.askedVarLocs[k]); }
     getSet(i, f.addressTakenLabels);
     f.retAddrSlot = i.i();
     f.align = i.i();
@@ -509,7 +515,7 @@ void get(In& i, CodegenOptions& c) {
     for (uint64_t n = i.u(); n; n--) { std::string f = i.str(); getSet(i, c.zpPlan[f]); }
     c.zpPlanHash = (uint32_t)i.u();
     c.opmark = i.b(); c.clobberTrace = i.b();
-    c.zpArgs = i.b(); c.inlineVars = i.b(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b(); c.frameSlotSharing = i.b();
+    c.zpArgs = i.b(); c.inlineVars = i.b(); c.askedVars = i.e<CodegenOptions::AskedVars>(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b(); c.frameSlotSharing = i.b();
     c.floatCopyCall = i.b(); c.floatCopyCallAlways = i.b();
     c.linkInlineSize = (int)i.s();
     getSet(i, c.irPassesOn);
@@ -616,6 +622,8 @@ void irser::validate(const ir::Module& m) {
         for (const auto& [k, v] : f.vregAlign) vreg(k, "a virtual register's alignment:");
         for (const auto& [k, v] : f.assumedZero) vreg(k, "an assumption's virtual register");
         for (const auto& [k, v] : f.localNames) vreg(v, "a local's virtual register");
+        for (const auto& [k, v] : f.askedVarNames) vreg(k, "an __inline_var's virtual register");
+        for (const auto& [k, v] : f.askedVarLocs) vreg(k, "an __inline_var's virtual register");
         for (const auto* s : {&f.localSlotVregs, &f.memoryVregs, &f.volatileVregs, &f.sretBufVregs, &f.plainPtrVregs,
                               &f.restrictVregs, &f.registerVregs, &f.registerXVregs, &f.registerYVregs,
                               &f.registerZVregs})
