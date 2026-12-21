@@ -91,7 +91,7 @@ unsigned int tri(unsigned char n) { unsigned char r, k; unsigned int t = 0; for 
 void masks(unsigned char *d, unsigned char n, unsigned char a, unsigned char o, unsigned char x) { unsigned char i; for (i = 0; i < n; i++) d[i] = ((d[i] & a) | o) ^ x; }
 EOF
 # the reads ca45 put in immediates (its report)
-imms() { $CC $2 -S $T/i.c -o $T/i.s45 2> /dev/null && ./bin/ca45 -Roptimizer $T/i.s45 -o $T/i.o45 2>&1 | grep "#776" | grep -c "i.c:$1:"; }
+imms() { $CC $2 -S $T/i.c -o $T/i.s45 2> /dev/null && ./bin/ca45 -Roptimizer $T/i.s45 -o $T/i.o45 2>&1 | grep "where the loop is entered, #776" | grep -c "i.c:$1:"; }
 grep -q "loop_vars 1, inline" <(./bin/cc45 -O2 -S $T/i.c -o - 2> /dev/null) && pass "cc45 marks a patchable loop (.loop_vars N, inline)" || fail "no .loop_vars N, inline"
 [ "$(imms 1 -O2)" = 2 ] && pass "addk: n and k in immediates (cmp #, adc #)" || fail "addk: $(imms 1 -O2) reads"
 [ "$(imms 2 -O2)" = 1 ] && pass "tri: the inner bound (the outer counter) in an immediate" || fail "tri: $(imms 2 -O2) reads"
@@ -103,7 +103,7 @@ done
 # instruction's address + 1)
 ./bin/cc45 -O2 -fno-lto -c $T/i.c -o $T/i.o45 2> /dev/null
 d=$(./bin/objdump45 -d $T/i.o45 | awk '/<_addk>:/{on=1} /<_tri>:/{on=0} on' | sed 's/\t;.*//')
-at=$(grep -E "\scmp\s#" <<< "$d" | head -1 | awk '{print $1}' | tr -d ':')
+at=$(grep -E "\s(cmp|cp[xyz])\s#" <<< "$d" | head -1 | awk '{print $1}' | tr -d ':')
 to=$(grep -E '\ssta\s[$]' <<< "$d" | awk '{print $NF}' | tr -d '$' | tr 'a-f' 'A-F' | sort -u)
 want=$(printf "%04X" $((16#$at + 1)))
 grep -qx "$want" <<< "$to" && pass "the entry stores n into the cmp's immediate (\$$want)" || fail "the entry stores: $(tr '\n' ' ' <<< "$to"), the cmp at $at"
@@ -121,7 +121,7 @@ EOF
 vimms() {
     local os=; [[ "$1" == *-Os* ]] && os=1
     $CC $1 -S $T/v.c -o $T/v.s45 2> /dev/null &&
-        env ${os:+CC45_OPT_SIZE=1} ./bin/ca45 -Roptimizer $T/v.s45 -o $T/v.o45 2>&1 | grep "#776" | awk '{print $4}' | sort | tr '\n' ' '
+        env ${os:+CC45_OPT_SIZE=1} ./bin/ca45 -Roptimizer $T/v.s45 -o $T/v.o45 2>&1 | grep "where the loop is entered, #776" | awk '{print $4}' | sort | tr '\n' ' '
 }
 [ "$(vimms -Os)" = "adc " ] && pass "-Os: the __inline_var byte k in its immediate (adc #), not the bound n" || fail "-Os: immediates: $(vimms -Os)"
 [ "$(vimms "-Os -fno-zpcall")" = "adc " ] && pass "-Os -fno-zpcall: k (in the static block) in its immediate" || fail "-Os -fno-zpcall: immediates: $(vimms "-Os -fno-zpcall")"
@@ -218,8 +218,8 @@ done
 # __budget(cycles = n) counts a patched instruction's own cycles, the
 # address's (lda abs,x 5, lda abs,y 5, sta abs,x 4) and the immediate's (adc #
 # 2), a page crossing costing nothing more at 40 MHz: xl's loop of 10 passes
-# takes 270 cycles (30 on entry, 23 a pass, 5 out, the rts), 496 with the
-# pointer in the base page ((zp),y)
+# takes 259 cycles (30 on entry, 22 a pass, 4 out, the rts; its test cpx #10,
+# not txa / cmp #10), 496 with the pointer in the base page ((zp),y)
 cat > $T/c.c <<'EOF'
 unsigned char tab[256];
 __budget(cycles = 2000) void xl(unsigned char *d) { unsigned char i; for (i = 0; i < 10; i++) d[i] = tab[d[i]]; }
@@ -227,12 +227,23 @@ __budget(cycles = 2000) void ak(unsigned char *d, __inline_var unsigned char k) 
 void blk(unsigned char *d, unsigned char k) { unsigned char i; __budget(cycles = 200, exact) { for (i = 0; i < 9; i++) d[i] = k; } }
 EOF
 cyc() { $CC $2 -fno-lto -Rbudget -c $T/c.c -o $T/c.o45 2>&1 | grep "c.c:$1:[0-9]*: note" | sed 's/.*takes \([0-9]*\) cycles.*/\1/'; }
-[ "$(cyc 2 -O2)" = 270 ] && [ "$(cyc 2 "-O2 -fno-inline-vars")" = 496 ] && pass "a cycles budget: 270 cycles patched, 496 not" ||
+[ "$(cyc 2 -O2)" = 259 ] && [ "$(cyc 2 "-O2 -fno-inline-vars")" = 496 ] && pass "a cycles budget: 259 cycles patched, 496 not" ||
     fail "the cycles budget: $(cyc 2 -O2) patched, $(cyc 2 "-O2 -fno-inline-vars") not"
 a=$(cyc 3 -Os); b=$(cyc 3 "-Os -fno-inline-vars")
 [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && pass "-Os: the __inline_var's immediate counted ($a cycles, $b without)" || fail "-Os: $a with __inline_var, $b without"
 [ "$(cyc 4 -O2)" = 200 ] && [ "$($CC -O2 -S $T/c.c -o - 2> /dev/null | awk '/proc _blk/,/endproc/' | grep -c 'abs \$0000,x')" = 1 ] &&
     pass "a block's cycles budget, exact: patched, every path 200 cycles" || fail "the exact block: $(cyc 4 -O2) cycles"
+
+# txa / cmp #n -> cpx #n where A is not read after it (a void function's
+# loop test), and not where it is (the counter returned, or used in the body)
+cat > $T/f.c <<'EOF'
+void fill(unsigned char *d, unsigned char n, unsigned char v) { unsigned char i; for (i = 0; i < n; i++) d[i] = v; }
+void last(unsigned char *d, unsigned char n) { unsigned char i; for (i = 0; i < n; i++) d[i] = i; }
+EOF
+$CC -O2 -S $T/f.c -o $T/f.s45 && ./bin/ca45 -c -Roptimizer $T/f.s45 -o $T/f.o45 2> $T/f.rep
+fo=$(grep -c "TXA / CMP .* -> CPX" $T/f.rep)
+[ "$fo" = 1 ] && grep "CPX" $T/f.rep | grep -q "f.c:1:" && pass "txa / cmp #n -> cpx #n (fill), not where A is read (last)" ||
+    fail "cpx fold: $fo folds; $(grep CPX $T/f.rep | head -2)"
 
 echo ""
 echo "inline-vars tests: $passed passed, $failed failed"

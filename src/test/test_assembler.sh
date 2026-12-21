@@ -1237,7 +1237,8 @@ fi
 # set from a constant (ldy #0, the store dead), A holding Y already at the
 # body (one tya); _p10: a constant start past an ldax (ldx #5), the ldax
 # dead once its stores are (no lda #$34 / ldx #$12); _p8 again: no tza / taz
-# pair and no dead tza before the bra; _p11: a rotated count down (dex / bne:
+# pair and no dead tza before the bra, its test tza / cmp #10 a cpz #10 (A
+# not read after it, #776); _p11: a rotated count down (dex / bne:
 # no txa, its flags dex's)
 cat > build/test_loopregs.s45 << 'END'
     .segment "code"
@@ -1471,7 +1472,7 @@ P=$(proc_of p4); grep -q 'adc \$36' <<< "$P" && grep -q 'inc \$36' <<< "$P" && !
 P=$(proc_of p5); grep -q 'inc \$36' <<< "$P" || { lr_ok=0; lr_why+=" p5"; }
 P=$(proc_of p6); ! grep -q 'ldy \$30' <<< "$P" && grep -q '^iny' <<< "$P" && grep -q 'lda \$0600,y' <<< "$P" && [ "$(grep -c '^sty' <<< "$P")" -le 1 ] || { lr_ok=0; lr_why+=" p6"; }
 P=$(proc_of p7); grep -q 'ldy \$30' <<< "$P" && grep -q 'inc \$30' <<< "$P" || { lr_ok=0; lr_why+=" p7"; }
-P=$(proc_of p8); grep -q '^inz' <<< "$P" && grep -q '^taz' <<< "$P" && ! grep -q 'pha' <<< "$P" && ! grep -q '\$36' <<< "$P" && [ "$(grep -c '^tza' <<< "$P")" -eq 1 ] && [ "$(grep -c '^taz' <<< "$P")" -eq 1 ] || { lr_ok=0; lr_why+=" p8"; }
+P=$(proc_of p8); grep -q '^inz' <<< "$P" && grep -q '^taz' <<< "$P" && ! grep -q 'pha' <<< "$P" && ! grep -q '\$36' <<< "$P" && [ "$(grep -c '^tza' <<< "$P")" -eq 0 ] && grep -q '^cpz #' <<< "$P" && [ "$(grep -c '^taz' <<< "$P")" -eq 1 ] || { lr_ok=0; lr_why+=" p8"; }
 P=$(proc_of p9); grep -q '^ldy #\$00' <<< "$P" && [ "$(grep -c '^tya' <<< "$P")" -eq 1 ] && ! grep -q '\$30' <<< "$P" || { lr_ok=0; lr_why+=" p9"; }
 P=$(proc_of p10); grep -q '^ldx #\$05' <<< "$P" && grep -q '^dex' <<< "$P" && ! grep -q '\$36' <<< "$P" && ! grep -q '#\$34\|#\$12' <<< "$P" || { lr_ok=0; lr_why+=" p10"; }
 P=$(proc_of p11); grep -q '^ldx #\$08' <<< "$P" && grep -q '^dex' <<< "$P" && ! grep -q '^txa' <<< "$P" && ! grep -q '\$36' <<< "$P" || { lr_ok=0; lr_why+=" p11"; }

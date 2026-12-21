@@ -352,10 +352,11 @@ for opts in "-O0" "" "-Os" "-O3" "-fno-lto" "-fno-zpcall" "-ffunction-sections";
     has "cc45 $opts: 300 iterations over" "$TMP/m.err" "m.c:2:1: error: __budget(cycles = 1000): the longest path takes"
     hasnt "cc45 $opts: a while (i--) loop counted" "$TMP/m.err" "m.c:6:1: error"
 done
-# (the inner loop's way round is the longest, the break its way out)
+# (the inner loop's way round is the longest, the break its way out; its
+# test tya / cmp #10 a cpy #10, #776)
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> "$TMP/n.err"
 has "cc45 -O2 -fno-lto: the loops' cycles" "$TMP/n.err" \
-    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 3046 cycles; its code is 57 bytes (line 7: 1082, line 6: 856, line 8: 800, line 5: 308)"
+    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2958 cycles; its code is 56 bytes (line 7: 1082, line 8: 800, line 6: 768, line 5: 308)"
 
 # a for loop that declares its variable (its start a constant truncated):
 # ldy 2, bra 4; the condition runs 5 times: 4 ways round (tya 1, cmp 2,
@@ -693,7 +694,7 @@ done
 # 7 + 5 = 300
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/xl.c" -o "$TMP/xl.o45" 2> "$TMP/xl.err"
 q=$(hexof "$TMP/xl.o45" _lq)
-[ "$q" = "eaeaea08daa221cad0fdfa28a00098c904b012b90200d007eaeaeaeaea8003ee0000c880e960" ] &&
+[ "$q" = "eaeaea08daa222cad0fdfa28a000c004b012b90200d007eaeaeaeaea8003ee0000c880ea60" ] &&
     ok "cc45 exact: lq's loop padded" || bad "cc45 exact: lq's loop padded ($q)"
 
 # cc45: the padding at each level (the code run: test_xemu.sh's

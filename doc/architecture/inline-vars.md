@@ -5,7 +5,7 @@ reads it, the hand-coder's self-modifying trick: a byte in an immediate
 (`cmp #n`, its `n` stored into the instruction), or a pointer in the address
 of an indexed instruction (`lda $nnnn,x`, its `$nnnn` stored there). Status:
 done (v2.0): steps 1 (pointers indexed in loops), 2 (bytes in immediates) and
-3 (`__inline_var`, the budgets, the tests). The user's view: [cc45.md](../bin/cc45.md#pointers-in-instruction-operands--finline-vars).
+3 (`__inline_var`, the budgets, the tests), and `cp<R> #n` for `t<R>a / cmp #n`. The user's view: [cc45.md](../bin/cc45.md#pointers-in-instruction-operands--finline-vars).
 
 ## Decisions (2026-12-20)
 
@@ -111,3 +111,12 @@ in three places is set up three times.
    indexed access's page crossing is counted as made, as `(zp),y`'s is now).
    Done: `test_inline_var_xemu.c` (8 builds), `test_inline_vars.sh` (64
    checks: the warnings, the switches, LTO, the budgets).
+4. **`t<R>a / cmp #n` as `cp<R> #n`** (ca45, the loop-register pass): the
+   test of a counter in a register, `n` a constant or a patched immediate,
+   sets N, Z and C as the `cmp` did; only A differs, so the transfer goes
+   where A is not read before it is written on any path after the `cmp` (the
+   loop's body, its exit). A cc45 function's `rts` reads A only when it has
+   a result (`.var cc45.retx`), so a `void` function's loop test is folded;
+   a body or exit that reads the counter from A (`d[i] = i`, `return i`)
+   keeps it. 1 byte, and 1 cycle a pass; 24 bytes over the library and
+   examples (14 files).
