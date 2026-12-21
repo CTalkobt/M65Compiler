@@ -12,6 +12,10 @@ struct DbgFunction {
     uint32_t start = 0, end = 0;
     int overlay = 0;           // 1..n (DbgFile::overlays), 0: resident
     int object = 0;
+    // entered by a jump that pushes its return on BASIC's GOSUB stack
+    // (__bas_stk), not by a JSR: a compiled BASIC proc ("entry": "gosub",
+    // basic45 -g, #1201); within the program's main
+    bool gosub = false;
 };
 
 struct DbgLine {
@@ -55,7 +59,8 @@ public:
     std::vector<DbgVar> variables;
     std::map<std::string, uint32_t> symbols;
 
-    // the function holding an address (resident code, or the overlay's)
+    // the function holding an address (resident code, or the overlay's; the
+    // innermost: a compiled BASIC proc within main)
     const DbgFunction* functionAt(uint32_t addr, int overlay = 0) const;
     // a function by its label or C name (sum: _sum or _sum__file)
     const DbgFunction* functionNamed(const std::string& name) const;
@@ -71,7 +76,8 @@ public:
     // a function's own variables (locals, parameters, its statics)
     std::vector<const DbgVar*> variablesOf(const std::string& function) const;
     // a variable by name as code in a function sees it: its own, then the
-    // file's (its object's), then any global
+    // file's (its object's), then any global; then the same in any case
+    // (BASIC's names: SCORE is score)
     const DbgVar* lookup(const std::string& name, const std::string& function) const;
     // a type descriptor's size in bytes (lib45.md 1.12)
     int sizeOf(const std::string& type) const;

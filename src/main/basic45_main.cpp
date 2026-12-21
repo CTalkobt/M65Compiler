@@ -95,6 +95,7 @@ struct Options {
     bool lineNumbers = false;             // --compile --line-numbers: lines recorded for errors, EL (#483)
     bool checks = false;                  // --compile --checks: the program's values and flow checked (#489)
     int bank = 0;                         // --compile --bank=N: arrays and string variables in bank N (#580)
+    bool debug = false;                   // -g: <output>.dbg, the debug information of the linked code (#1201)
     std::string importMap;                // --import-map: REM PRAGMA IMPORT's map file
 };
 
@@ -250,6 +251,8 @@ static void printUsage(const char* progName) {
     std::cout << "  --line-numbers      --compile: record the running line for error messages (IN line) and EL" << std::endl;
     std::cout << "  --bank=N            --compile: arrays and string variables in bank N (1, 4, 5), not the program's heap" << std::endl;
     std::cout << "  --checks            --compile: check values, subscripts and flow as the interpreter (else undefined)" << std::endl;
+    std::cout << "  -g                  --compile, compiled procs, --link: also write <output>.dbg, the debug" << std::endl;
+    std::cout << "                      information (source lines, procs, variables) for dbg45 (ln45 -g)" << std::endl;
     std::cout << "  --convert=<dialect> Another BASIC's program (a .prg, or a text listing) as BASIC 65 basic45" << std::endl;
     std::cout << "                      source: keywords renamed, statements rewritten, warnings for the rest;" << std::endl;
     std::cout << "                      basic7 (C128 BASIC 7.0), basic35 (C16 / Plus/4 BASIC 3.5), simons" << std::endl;
@@ -387,6 +390,8 @@ static Options parseArgs(int argc, char* argv[]) {
             opts.lineNumbers = true;
         } else if (arg == "--checks") {
             opts.checks = true;
+        } else if (arg == "-g") {
+            opts.debug = true;
         } else if (arg.compare(0, 7, "--bank=") == 0) {
             std::string n = arg.substr(7);
             if (n != "0" && n != "1" && n != "4" && n != "5") {
@@ -661,13 +666,45 @@ static bool collectOverlays(const Options& opts, const fs::path& tmp) {
     return true;
 }
 
+// -g (#1201): what the compiled code's debug information needs from the
+// build: each BASIC line's source (file, line), the variables' source names
+// (the renames reversed: PL$ -> PLAYER$), and the procs as functions: a
+// record each, .dbg_var "srcfunc NAME FIRST LAST FILE" (the code of those
+// lines of the file; ln45 -g makes the functions of them)
+struct BasicDebugInfo {
+    std::map<int, std::pair<std::string, int>> lineSource;
+    std::map<std::string, std::string> varSource;
+    std::string funcs;
+};
+
+// The link's <prog>.dbg (ln45 -g) next to the output: <output>.dbg
+static bool keepDebugFile(const Options& opts, const fs::path& linked) {
+    fs::path from = fs::path(linked).replace_extension(".dbg");
+    fs::path to = fs::path(opts.outputFile).replace_extension(".dbg");
+    std::error_code ec;
+    fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        std::cerr << "basic45: -g: cannot write " << to.string() << ": " << ec.message() << std::endl;
+        return false;
+    }
+    if (opts.verbose) Logger::stream(LogLevel::INFO) << "Debug information: " << to.string() << std::endl;
+    return true;
+}
+
+// The link's output in the temporary directory tmp: prog.prg (with -g the
+// output's name, which the debug file names as its program)
+static fs::path linkedName(const Options& opts, const fs::path& tmp, const char* plain) {
+    std::string out = fs::path(opts.outputFile).filename().string();
+    return opts.debug && !out.empty() && out != "-" ? tmp / out : tmp / plain;
+}
+
 // --compile (#369): the tokenized program to machine code: basic45's IR,
 // cc45's passes and code generator, ca45, ln45 -basic with c45.lib. The
 // program is replaced by the linked one. where(n): the source of BASIC line n
 static bool compileToMachineCode(const Options& opts, const char* argv0, std::vector<uint8_t>& binary,
                                  const std::function<std::string(int)>& where,
                                  const std::vector<BasicChainOptions::LinkSym>& linkSyms = {},
-                                 const std::string& asmBlocks = "") {
+                                 const std::string& asmBlocks = "", const BasicDebugInfo* debugInfo = nullptr) {
     std::string name = fs::path(opts.inputFile).filename().string();
     BasicChainOptions chain;
     chain.importMap = opts.importMap;
@@ -676,6 +713,11 @@ static bool compileToMachineCode(const Options& opts, const char* argv0, std::ve
     chain.checks = opts.checks;
     chain.bank = opts.bank;
     chain.linkSyms = linkSyms;
+    chain.debug = opts.debug;
+    if (opts.debug && debugInfo) {
+        chain.lineSource = debugInfo->lineSource;
+        chain.varSource = debugInfo->varSource;
+    }
     auto ir = compileBasicToIR(binary, name, opts.speed, &chain);
     for (const auto& [line, msg] : ir.warnings) std::cerr << where(line) << ": warning: " << msg << std::endl;
     if (!ir.ok) {
@@ -691,6 +733,7 @@ static bool compileToMachineCode(const Options& opts, const char* argv0, std::ve
         std::cerr << "basic45: --compile: the code generator failed: " << e.what() << std::endl;
         return false;
     }
+    if (opts.debug && debugInfo) asmText += debugInfo->funcs;
     // REM PRAGMA EXPORT: <output>.map, for the programs it loads to import
     if (!ir.exportMap.empty()) {
         fs::path mp = fs::path(opts.outputFile).replace_extension(".map");
@@ -725,7 +768,7 @@ static bool compileToMachineCode(const Options& opts, const char* argv0, std::ve
             if (fs::exists(tools + rel)) { lib = tools + rel; break; }
         if (lib.empty()) lib = "c45.lib";   // ln45 searches CC45_LIB
     }
-    std::string obj = (tmp / "prog.o45").string(), prg = (tmp / "prog.prg").string();
+    std::string obj = (tmp / "prog.o45").string(), prg = linkedName(opts, tmp, "prog.prg").string();
     // --link: the C files, assembly files and objects, and the asm blocks,
     // linked with the program (its functions are called directly)
     std::string extra;
@@ -755,12 +798,14 @@ static bool compileToMachineCode(const Options& opts, const char* argv0, std::ve
                    "assembling the compiled program") &&
               // (a 1 KB share for the CPU stack: the run time's functions are statically
               // allocated, nothing recurses; the heap, arrays and strings, gets the rest)
-              step(shellQuote(tools + "/ln45") + " -basic --stack-size=1024" + overlayLinkArgs(opts, tmp) +
+              step(shellQuote(tools + "/ln45") + " -basic --stack-size=1024" + (opts.debug ? " -g" : "") +
+                       overlayLinkArgs(opts, tmp) +
                        (opts.stackPage.empty() ? std::string() : " --stack-page=" + shellQuote(opts.stackPage)) +
                        (opts.mapFile.empty() ? std::string() : " -M " + shellQuote(opts.mapFile)) + " -o " +
                        shellQuote(prg) + " " + shellQuote(obj) + extra + " " + shellQuote(lib),
                    "linking the compiled program");
     if (ok) binary = readBinary(prg);
+    ok = ok && (!opts.debug || keepDebugFile(opts, prg));
     ok = ok && collectOverlays(opts, tmp);
     if (!getenv("BASIC45_KEEP_TMP")) fs::remove_all(tmp);
     if (ok && opts.verbose) Logger::stream(LogLevel::INFO) << "Compiled: " << binary.size() << " bytes" << std::endl;
@@ -1064,6 +1109,9 @@ int main(int argc, char* argv[]) {
     }
     if (!opts.mapFile.empty() && !linking && !opts.compile)
         std::cerr << "basic45: warning: --map needs --link or --compile (nothing is linked: no map written)" << std::endl;
+    if (opts.debug && !linking && !opts.compile)
+        std::cerr << "basic45: warning: -g needs --compile, a compiled proc or --link (nothing is linked: no .dbg written)"
+                  << std::endl;
     std::vector<BasicChainOptions::LinkSym> linkSyms;
     if (compileLink) {
         // {name}, and (as without --compile) {a op b}: a symbol or a number,
@@ -1237,6 +1285,32 @@ int main(int argc, char* argv[]) {
         return preOrigin(l);
     };
 
+    // -g (#1201): the compiled code's debug information from a build: each
+    // BASIC line's source, the renames, and the procs (ranges: their input
+    // lines) as functions of their bodies' lines (the proc line's code is
+    // the GOTO around the proc, which the code before it runs; a compiled
+    // proc's, in the compiled procs' program, its entry: the parameters read)
+    auto debugInfoOf = [&](const Build& b, const std::vector<BasicStructuredResult::ProcRange>& ranges) {
+        BasicDebugInfo d;
+        for (const auto& el : b.emitter->getEmittedLines()) {
+            if (!el.sourceLine) continue;
+            auto o = originOf(b, el.sourceLine);
+            // (./inc.bas as inc.bas: an editor's full path ends with it)
+            if (o.second) d.lineSource[el.lineNumber] = {fs::path(o.first).lexically_normal().string(), o.second};
+        }
+        for (const auto& [from, to] : b.emitter->getVariableMap()) d.varSource[to] = from;
+        for (const auto& p : ranges) {
+            auto f = preprocessor.getLineOrigin(p.first), l = preprocessor.getLineOrigin(p.last);
+            if (f.first.empty()) f.first = opts.inputFile;
+            if (l.first.empty()) l.first = opts.inputFile;
+            int first = f.second + 1;
+            if (f.first != l.first || !f.second || first > l.second) continue;
+            d.funcs += ".dbg_var \"srcfunc " + p.name + " " + std::to_string(first) + " " + std::to_string(l.second) +
+                       " " + fs::path(f.first).lexically_normal().string() + "\"\n";
+        }
+        return d;
+    };
+
     // Every symbol not yet known as $FFFF (the most digits): the program
     // built before the link, its code placed after it
     auto placeholderSymbols = [&]() {
@@ -1280,6 +1354,13 @@ int main(int argc, char* argv[]) {
         chain.checks = opts.checks;
         chain.bank = opts.bank;
         chain.mixed = true;
+        BasicDebugInfo dbgInfo;
+        if (opts.debug) {
+            dbgInfo = debugInfoOf(u, lowered.compiledProcRanges);
+            chain.debug = true;
+            chain.lineSource = dbgInfo.lineSource;
+            chain.varSource = dbgInfo.varSource;
+        }
         auto ir = compileBasicToIR(u.binary, name, opts.speed, &chain);
         for (const auto& [line, msg] : ir.warnings) std::cerr << where(line) << ": warning: " << msg << std::endl;
         if (!ir.ok) {
@@ -1293,6 +1374,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "basic45: the compiled procs: the code generator failed: " << e.what() << std::endl;
             return false;
         }
+        asmOut += dbgInfo.funcs;
         if (!opts.asmFile.empty()) {
             std::ofstream a(opts.asmFile);
             if (!a) { std::cerr << "Error: Could not write " << opts.asmFile << std::endl; return false; }
@@ -1443,8 +1525,9 @@ int main(int argc, char* argv[]) {
         }
         char base[8];
         snprintf(base, sizeof base, "%04X", codeBase);
-        std::string codePrg = (tmp / "code.prg").string();
-        std::string cmd = shellQuote(tools + "/ln45") + " -prg -m -t " + base + " -o " + shellQuote(codePrg);
+        std::string codePrg = linkedName(opts, tmp, "code.prg").string();
+        std::string cmd = shellQuote(tools + "/ln45") + " -prg -m -t " + base + (opts.debug ? " -g" : "") + " -o " +
+                          shellQuote(codePrg);
         // (--map with --compile: the compiled program's link writes it, below)
         if (!opts.mapFile.empty() && !opts.compile) cmd += " -M " + shellQuote(opts.mapFile);
         if (!opts.stackPage.empty() && !opts.compile) cmd += " --stack-page=" + shellQuote(opts.stackPage);
@@ -1470,6 +1553,7 @@ int main(int argc, char* argv[]) {
                     linked.addSymbol(name.substr(1), (uint16_t)v);
             }
         auto code = readBinary(codePrg);
+        if (opts.debug && !keepDebugFile(opts, codePrg)) return 1;
         if (!collectOverlays(opts, tmp)) return 1;
         if (!getenv("BASIC45_KEEP_TMP")) fs::remove_all(tmp);
         if (code.size() < 2) { std::cerr << "basic45: the linked code is empty" << std::endl; return 1; }
@@ -1499,6 +1583,8 @@ int main(int argc, char* argv[]) {
 
     // --compile: machine code
     if (opts.compile) {
+        BasicDebugInfo dbgInfo;
+        if (opts.debug) dbgInfo = debugInfoOf(result, lowered.procRanges);
         std::map<int, int> sourceOf;   // BASIC line -> parsed text line
         for (const auto& el : result.emitter->getEmittedLines()) sourceOf[el.lineNumber] = el.sourceLine;
         if (!compileToMachineCode(opts, argv[0], binary, [&](int line) {
@@ -1507,7 +1593,7 @@ int main(int argc, char* argv[]) {
                 auto o = originOf(result, it->second);
                 return (o.first.empty() ? opts.inputFile : o.first) + ":" + std::to_string(o.second ? o.second : 1) +
                        ":1: (line " + std::to_string(line) + ")";
-            }, linkSyms, lowered.asmText))
+            }, linkSyms, lowered.asmText, opts.debug ? &dbgInfo : nullptr))
             return 1;
     }
 

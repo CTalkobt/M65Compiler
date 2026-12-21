@@ -94,6 +94,12 @@ int Dbg45::addBreakpoint(const std::string& where, std::string& err) {
     } else {
         const DbgFunction* f = dbg.functionNamed(where);
         if (!f) { err = "no function " + where + " in the program"; return 0; }
+        // (a compiled BASIC proc: its code is its body's, from its first line)
+        if (f->gosub) {
+            int id = nextBp_++;
+            breakpoints[id] = {id, dbg.cName(f->name), {(uint16_t)f->start}};
+            return id;
+        }
         // its entries: the function's start and, for a static-allocation
         // function, <f>__sac (callers that know it call that one)
         long sac = dbg.symbol(f->name + "__sac");
@@ -282,9 +288,25 @@ std::vector<Dbg45Frame> Dbg45::backtrace() {
     f0.line = dbg.lineAt(regs.pc);
     out.push_back(f0);
     uint16_t sp = regs.sp;
+    std::vector<uint16_t> gosubs;   // (compiled BASIC: its GOSUB stack, read when a proc needs it)
+    size_t nextGosub = 0;
+    bool gosubsRead = false;
     while (out.back().function && out.size() < 64) {
         std::string name = dbg.cName(out.back().function->name);
         if (name == "main") break;
+        if (out.back().function->gosub) {
+            // a compiled BASIC proc: its caller is where the GOSUB stack's next
+            // return goes (the code before it: the GOSUB's)
+            if (!gosubsRead) { gosubs = gosubReturns(); gosubsRead = true; }
+            if (nextGosub >= gosubs.size()) break;
+            Dbg45Frame f;
+            f.pc = (uint32_t)gosubs[nextGosub++] - 1;
+            f.function = dbg.functionAt(f.pc);
+            f.line = dbg.lineAt(f.pc);
+            if (!f.function) break;
+            out.push_back(f);
+            continue;
+        }
         size_t at = 0;
         long ret = returnAddressOf(out.back().function, sp, &at);
         if (ret < 0) break;
@@ -302,6 +324,16 @@ std::vector<Dbg45Frame> Dbg45::backtrace() {
 Dbg45::Stop Dbg45::finish(std::string& err) {
     if (!started_ || exited_) { err = "the program is not running"; return ERROR; }
     const DbgFunction* f = dbg.functionAt(regs.pc);
+    if (f && f->gosub) {
+        // a compiled BASIC proc: to its GOSUB's return (going on where a
+        // deeper GOSUB of it returns there)
+        auto rs = gosubReturns();
+        if (rs.empty()) { err = "no return address on the GOSUB stack"; return ERROR; }
+        for (;;) {
+            Stop s = runUntilStop({rs[0]}, err);
+            if (s != STEP || regs.pc != rs[0] || gosubReturns().size() < rs.size()) return s;
+        }
+    }
     long ret = returnAddressOf(f, regs.sp);
     if (ret < 0) { err = "no return address on the stack"; return ERROR; }
     uint16_t sp0 = regs.sp;
@@ -317,24 +349,30 @@ Dbg45::Stop Dbg45::stepLine(bool over, std::string& err) {
     const DbgLine* start = dbg.lineAt(regs.pc);
     const DbgFunction* fn = dbg.functionAt(regs.pc);
     uint16_t sp0 = regs.sp;
+    // (compiled BASIC: the GOSUBs open; a GOSUB from this line is run over
+    // by next, as a call is)
+    const bool basic = dbg.symbol("__bas_stk") >= 0;
+    std::vector<uint16_t> gosubs0 = basic && over ? gosubReturns() : std::vector<uint16_t>();
     if (over && fn) {
-        // the function's line starts but the one being stepped, and its
-        // return address: run there at full speed
+        // the function's line starts but the one being stepped (not those of
+        // a function within it: a compiled BASIC proc), and its return
+        // address: run there at full speed
         std::set<uint16_t> temp;
         const DbgLine* prev = nullptr;
         for (const auto& l : dbg.lines) {
-            if (l.addr < fn->start || l.addr >= fn->end) { prev = &l; continue; }
+            if (l.addr < fn->start || l.addr >= fn->end || dbg.functionAt(l.addr) != fn) { prev = &l; continue; }
             bool runStart = !(prev && prev->file == l.file && prev->line == l.line && prev->addr >= fn->start);
             if (runStart && !(start && l.addr == start->addr)) temp.insert((uint16_t)l.addr);
             prev = &l;
         }
-        long ret = returnAddressOf(fn, regs.sp);
+        long ret = fn->gosub ? (gosubs0.empty() ? -1 : (long)gosubs0[0]) : returnAddressOf(fn, regs.sp);
         if (ret >= 0) temp.insert((uint16_t)ret);
         if (temp.size() + breakpoints.size() < 60) {
             for (;;) {
                 Stop s = runUntilStop(temp, err);
                 if (s != STEP) return s;
                 if (regs.sp < sp0 && dbg.functionAt(regs.pc) == fn) continue;   // (a deeper call of it)
+                if (basic && gosubReturns().size() > gosubs0.size()) continue;  // (a GOSUB's, in this function)
                 const DbgLine* l = dbg.lineAt(regs.pc);
                 if (!l) return stepLine(false, err);                             // (back into code without lines)
                 // (the same line again, after an inlined function's lines: on)
@@ -364,7 +402,23 @@ Dbg45::Stop Dbg45::stepLine(bool over, std::string& err) {
             }
         }
         if (!l) continue;
-        if (!start || l->line != start->line || l->file != start->file || dbg.functionAt(regs.pc) != fn) return STEP;
+        bool moved = !start || l->line != start->line || l->file != start->file || dbg.functionAt(regs.pc) != fn;
+        if (moved && basic && over) {
+            // a GOSUB from the line (compiled BASIC): run to its return
+            auto rs = gosubReturns();
+            if (rs.size() > gosubs0.size()) {
+                uint16_t back = rs[rs.size() - gosubs0.size() - 1];
+                for (;;) {
+                    Stop r = runUntilStop({back}, err);
+                    if (r != STEP) return r;
+                    if (regs.pc == back && gosubReturns().size() <= gosubs0.size()) break;
+                }
+                l = dbg.lineAt(regs.pc);
+                if (!l) continue;
+                moved = !start || l->line != start->line || l->file != start->file || dbg.functionAt(regs.pc) != fn;
+            }
+        }
+        if (moved) return STEP;
     }
     return STEP;
 }
@@ -470,15 +524,104 @@ static long long intOf(const std::vector<uint8_t>& b, bool sign) {
 // CBM 40-bit float: exponent, then the mantissa (its top bit the sign)
 static double cbmFloat(const std::vector<uint8_t>& b) {
     if (b.size() < 5 || b[0] == 0) return 0;
-    double m = ((double)((b[1] | 0x80) << 24 | b[2] << 16 | b[3] << 8 | b[4])) / 4294967296.0;
+    double m = (double)((uint32_t)(b[1] | 0x80) << 24 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 8 | b[4]) / 4294967296.0;
     double v = std::ldexp(m, b[0] - 128);
     return (b[1] & 0x80) ? -v : v;
+}
+
+// Compiled BASIC's values (basic45 -g, #1201): bstr[@N] and barr[@N]:T hold
+// a 2-byte pointer, or with @N an offset in bank N (0: none): where it points
+static bool basicTarget(const std::string& t, const std::vector<uint8_t>& bytes, uint32_t& addr) {
+    uint32_t off = (uint32_t)intOf(bytes, false) & 0xFFFF;
+    if (!off) return false;
+    int bank = t.size() > 5 && t[4] == '@' ? std::atoi(t.c_str() + 5) : 0;
+    addr = ((uint32_t)bank << 16) | off;
+    return true;
+}
+
+bool Dbg45::basicArray(const Dbg45Value& v, uint32_t& base, std::vector<int>& sizes, std::string& elem) {
+    size_t colon = v.type.find(':');
+    if (v.type.rfind("barr", 0) != 0 || colon == std::string::npos || !basicTarget(v.type, v.bytes, base)) return false;
+    elem = v.type.substr(colon + 1);
+    std::vector<uint8_t> h;
+    if (!mon.read(base, 1, h) || h[0] == 0 || h[0] > 16) return false;
+    std::vector<uint8_t> d;
+    if (!mon.read(base + 1, 2u * h[0], d)) return false;
+    sizes.clear();
+    for (size_t k = 0; k < h[0]; k++) sizes.push_back(d[2 * k] | (d[2 * k + 1] << 8));
+    return true;
+}
+
+bool Dbg45::basicElement(Dbg45Value& v, const std::vector<long>& subs, std::string& err) {
+    uint32_t base;
+    std::vector<int> sizes;
+    std::string elem;
+    if (!basicArray(v, base, sizes, elem)) { err = "the array is not dimensioned"; return false; }
+    if (subs.size() != sizes.size()) {
+        err = "the array has " + std::to_string(sizes.size()) + " dimension" + (sizes.size() == 1 ? "" : "s");
+        return false;
+    }
+    long index = 0;
+    for (size_t k = subs.size(); k-- > 0;) {
+        if (subs[k] < 0 || subs[k] >= sizes[k]) {
+            err = "subscript " + std::to_string(subs[k]) + " outside 0.." + std::to_string(sizes[k] - 1);
+            return false;
+        }
+        index = index * sizes[k] + subs[k];
+    }
+    v.type = elem;
+    v.addr = (long)(base + 1 + 2 * sizes.size() + (size_t)index * (size_t)dbg.sizeOf(elem));
+    if (!mon.read((uint32_t)v.addr, (size_t)dbg.sizeOf(elem), v.bytes)) { err = "unreadable memory"; return false; }
+    return true;
+}
+
+// The GOSUB stack (__bas_stk, __bas_sp of its words in use): a GOSUB's
+// return address (256 and up), a FOR's or DO's entry two words (its address,
+// then its number 1..255 or 0)
+std::vector<uint16_t> Dbg45::gosubReturns() {
+    std::vector<uint16_t> out;
+    long stk = dbg.symbol("__bas_stk"), spAt = dbg.symbol("__bas_sp");
+    if (stk < 0 || spAt < 0) return out;
+    std::vector<uint8_t> sp, w;
+    if (!mon.read((uint32_t)spAt, 1, sp) || !sp[0] || !mon.read((uint32_t)stk, 2u * sp[0], w)) return out;
+    for (int k = sp[0] - 1; k >= 0; k--) {
+        uint16_t e = (uint16_t)(w[2 * k] | (w[2 * k + 1] << 8));
+        if (e < 256) k--;
+        else out.push_back(e);
+    }
+    return out;
 }
 
 std::string Dbg45::format(const Dbg45Value& v, int depth) {
     const std::string& t = v.type;
     char buf[64];
     if (t.empty()) return "?";
+    if (t.rfind("bstr", 0) == 0) {
+        uint32_t a;
+        if (!basicTarget(t, v.bytes, a)) return "\"\"";
+        std::vector<uint8_t> len, chars;
+        if (!mon.read(a, 1, len) || (len[0] && !mon.read(a + 1, len[0], chars))) return "<unreadable>";
+        std::string q;
+        for (uint8_t c : chars) q += petscii(c);
+        return "\"" + q + "\"";
+    }
+    if (t.rfind("barr", 0) == 0) {
+        uint32_t base;
+        std::vector<int> sizes;
+        std::string elem;
+        if (!basicArray(v, base, sizes, elem)) return "<not dimensioned>";
+        std::string s = "dim(";
+        for (size_t k = 0; k < sizes.size(); k++) s += (k ? ", " : "") + std::to_string(sizes[k] - 1);
+        s += ")";
+        if (depth > 2) return s;
+        auto kids = children(v);
+        s += " {";
+        for (size_t k = 0; k < kids.size() && k < 16; k++) s += (k ? ", " : "") + format(kids[k].second, depth + 1);
+        long n = 1;
+        for (int z : sizes) n *= z;
+        if (n > 16) s += ", ...";
+        return s + "}";
+    }
     if (t[0] == '&') {           // (a struct parameter's copy: its address)
         Dbg45Value d;
         d.type = t.substr(1);
@@ -560,6 +703,29 @@ std::vector<std::pair<std::string, Dbg45Value>> Dbg45::children(const Dbg45Value
         if (!mon.read((uint32_t)base.addr, (size_t)dbg.sizeOf(base.type), base.bytes)) return out;
         t = base.type;
     }
+    if (t.rfind("barr", 0) == 0) {           // (its elements: the first 256)
+        uint32_t ab;
+        std::vector<int> sizes;
+        std::string et;
+        if (!basicArray(base, ab, sizes, et)) return out;
+        long n = 1;
+        for (int z : sizes) n *= z;
+        int es = dbg.sizeOf(et);
+        std::vector<uint8_t> all;
+        long shown = std::min(n, 256L);
+        if (!mon.read(ab + 1 + 2 * (uint32_t)sizes.size(), (size_t)(shown * es), all)) return out;
+        for (long i = 0; i < shown; i++) {
+            Dbg45Value e;
+            e.type = et;
+            e.bytes.assign(all.begin() + i * es, all.begin() + (i + 1) * es);
+            e.addr = (long)(ab + 1 + 2 * sizes.size() + (size_t)(i * es));
+            std::string name = "(";
+            long r = i;
+            for (size_t k = 0; k < sizes.size(); k++) { name += (k ? ", " : "") + std::to_string(r % sizes[k]); r /= sizes[k]; }
+            out.push_back({name + ")", e});
+        }
+        return out;
+    }
     if (!t.empty() && t[0] == '[') {
         size_t close = t.find(']');
         int n = std::stoi(t.substr(1, close - 1));
@@ -619,6 +785,8 @@ struct ExprParser {
         ws();
         size_t b = p;
         while (p < s.size() && (isalnum((unsigned char)s[p]) || s[p] == '_')) p++;
+        // (BASIC's string and integer names: a$, n%)
+        if (p > b && p < s.size() && (s[p] == '$' || s[p] == '%')) p++;
         return s.substr(b, p - b);
     }
     bool load(Dbg45Value& v) {   // v.addr and v.type set: its bytes
@@ -685,6 +853,23 @@ struct ExprParser {
         if (name.empty()) { err = "a name expected at '" + s.substr(p) + "'"; return false; }
         auto bt = d.backtrace();
         std::string fn = frame < bt.size() && bt[frame].function ? bt[frame].function->name : "";
+        // a compiled BASIC array: name() (all of it), name(i, j, ...)
+        if (eat("(")) {
+            const DbgVar* arr = d.dbg.lookup(name + "()", fn);
+            if (!arr) { err = "no array " + name + "() here"; return false; }
+            std::string e;
+            if (!d.evaluateVar(*arr, frame, v, e)) { err = name + "(): " + e; return false; }
+            if (eat(")")) return true;
+            std::vector<long> subs;
+            do {
+                Dbg45Value i;
+                if (!unary(i)) return false;
+                subs.push_back(i.type == "f40" ? (long)cbmFloat(i.bytes) : (long)intOf(i.bytes, i.type[0] == 's'));
+            } while (eat(","));
+            if (!eat(")")) { err = "')' expected"; return false; }
+            if (!d.basicElement(v, subs, e)) { err = name + "(): " + e; return false; }
+            return true;
+        }
         const DbgVar* var = d.dbg.lookup(name, fn);
         if (!var) {
             long sym = d.dbg.symbol(name);

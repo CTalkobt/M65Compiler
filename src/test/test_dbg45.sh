@@ -83,6 +83,57 @@ for w in want:
 EOF
 [ -s $T/session.txt ] && ! grep -q "^error:" $T/session.txt && pass || fail "errors in the session: $(grep '^error:' $T/session.txt | head -3)"
 
+# compiled BASIC (basic45 --compile -g, #1201; once: no calling convention):
+# breakpoints at source lines (an #include'd file's) and procs, next over a
+# GOSUB, step into it, the GOSUB stack as the call stack, finish, BASIC's
+# variables (floats, integers, strings, arrays; any case)
+if [ -z "$flags" ]; then
+    mkdir -p $T/bas
+    printf 'proc show(v)\n  print "value"; v\n  total = total + v\nendproc\n' > $T/bas/inc.bas
+    printf '#include "inc.bas"\n  score%% = 5\n  player$ = "ann"\n  dim grid(3, 4)\n  rate = 1.5\n  for i = 1 to 3\n    call show(i)\n  next\n  grid(1, 2) = rate\n  print player$; score%%; total\n  end\n' > $T/bas/prog.bas
+    if (cd $T/bas && ../../../../bin/basic45 --compile -O2 -g prog.bas -o prog.prg >/dev/null 2>&1); then
+        timeout 180 ./bin/dbg45 --xemu "$XEMU" --headless --timeout 30 --batch \
+            -ex "break prog.bas:7" -ex run -ex "print i" -ex "print score%" -ex 'print player$' -ex "print rate" \
+            -ex next -ex step -ex step -ex step -ex bt -ex "print v" -ex finish -ex delete -ex "break show" -ex continue \
+            -ex "print v" -ex next -ex delete -ex "break prog.bas:10" -ex continue -ex "print total" \
+            -ex "print grid(1, 2)" -ex "print grid()" -ex 'print PLAYER$' -ex continue \
+            $T/bas/prog.prg > $T/bas/session.txt 2>&1
+        python3 - $T/bas/session.txt <<'EOF' && pass || fail "the compiled BASIC session ($T/bas/session.txt)"
+import re, sys
+out = open(sys.argv[1]).read()
+want = [
+    r'Breakpoint 1 at \$[0-9a-f]{4}: prog\.bas:7',
+    r'Breakpoint 1, main \(\) at prog\.bas:7', r'7\t    call show\(i\)',
+    r'i = 1', r'score% = 5', r'player\$ = "ann"', r'rate = 1\.5\n',
+    r'\(dbg45\) next\n8\t  next',                         # (over the GOSUB)
+    r'\(dbg45\) step\n6\t  for i = 1 to 3',             # (a FOR's step code: its line)
+    r'\(dbg45\) step\n7\t    call show\(i\)',
+    r'\(dbg45\) step\nshow \(\) at .*inc\.bas:2\n2\t  print "value"; v',
+    r'#0  show \(\) at .*inc\.bas:2\n#1  main \(\) at prog\.bas:7',
+    r'v = 2',
+    r'Run till exit from show \(\) at .*inc\.bas:2\nmain \(\) at prog\.bas:[78]',
+    r'Breakpoint 2 at \$[0-9a-f]{4}: show',
+    r'Breakpoint 2, show \(\) at .*inc\.bas:2', r'v = 3',
+    r'\(dbg45\) next\n3\t  total = total \+ v',
+    r'Breakpoint 3, main \(\) at prog\.bas:10',
+    r'total = 6\n', r'grid\(1, 2\) = 1\.5\n', r'grid\(\) = dim\(3, 4\) \{0, 0, 0, 0, 0, 0, 0, 0, 0, 1\.5, 0',
+    r'PLAYER\$ = "ann"',
+    r'\[program exited with status 0\]',
+]
+at = 0
+for w in want:
+    m = re.compile(w).search(out, at)
+    if not m:
+        print('  missing (in order): ' + w)
+        sys.exit(1)
+    at = m.end()
+EOF
+        ! grep -q "^error:" $T/bas/session.txt && pass || fail "errors in the compiled BASIC session: $(grep '^error:' $T/bas/session.txt | head -3)"
+    else
+        fail "basic45 --compile -g"
+    fi
+fi
+
 # the Debug Adapter Protocol: a session, and a pause
 timeout 180 python3 src/test/dap_client.py ./bin/dbg45 $T/t.prg $T/t.c "$XEMU" && pass || fail "dbg45 --dap session"
 printf 'volatile unsigned int n;\nint main(void) {\n    for (;;) n++;\n}\n' > $T/loop.c
