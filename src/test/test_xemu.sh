@@ -2513,6 +2513,15 @@ for iimode in "zp|" "stack|-fno-zpcall" "os|-Os" "o3|-O3" "nolto|-fno-lto"; do
     xemu_case "FAIL: test_inline_imm_xemu.c $iiname (compilation/linking failed)" "src/test-resources/test_inline_imm_xemu.c" "build/test/test_inline_imm_${iiname}_xemu.prg" "$iiflags" -- "test_inline_imm_$iiname" "build/test/test_inline_imm_${iiname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: __inline_var (#776, step 3): a byte or pointer the source asks to be
+# kept in instruction operands, honoured at -Os and -O1 too; where it cannot
+# be, the code as without it
+for ivamode in "zp|" "stack|-fno-zpcall" "o0|-O0" "o1|-O1" "os|-Os" "osstack|-Os -fno-zpcall" "nolto|-fno-lto" "stacknolto|-fno-zpcall -fno-lto"; do
+    IFS='|' read -r ivaname ivaflags <<< "$ivamode"
+    echo "Testing test_inline_var_xemu.c ($ivaname)..."
+    xemu_case "FAIL: test_inline_var_xemu.c $ivaname (compilation/linking failed)" "src/test-resources/test_inline_var_xemu.c" "build/test/test_inline_var_${ivaname}_xemu.prg" "$ivaflags" -- "test_inline_var_$ivaname" "build/test/test_inline_var_${ivaname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

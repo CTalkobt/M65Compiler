@@ -499,6 +499,7 @@ public:
         decl->isPointerConst = node.isPointerConst;
         decl->isGlobal = node.isGlobal;
         decl->isMaybeUnused = node.isMaybeUnused;
+        decl->isInlineVar = node.isInlineVar;   // (#776)
         decl->isExtern = node.isExtern;
         decl->isStatic = node.isStatic;
         decl->isRegister = node.isRegister;

@@ -273,6 +273,7 @@ CompilationResult CompilationPipeline::compile() {
         codegenStage.setFarSpan(config_.farSpan);
         codegenStage.setFloatCopyCallAlways(config_.floatCopyCallAlways);
         codegenStage.setOsNoRotate(config_.osNoRotate);
+        codegenStage.setOsNoInlineVars(config_.osNoInlineVars);
         codegenStage.setAssumeCheck(config_.assumeCheck);
         codegenStage.setBssFill(config_.bssFill);
         codegenStage.setFastFloat(config_.fastFloat == 1);

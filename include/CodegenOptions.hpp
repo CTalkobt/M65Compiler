@@ -45,6 +45,10 @@ struct CodegenOptions {
     // in its IR wins)
     bool zpArgs = true;             // ZpArgs: parameter copy lists (#359)
     bool inlineVars = false;        // InlineVars: variables in instruction operands (#776)
+    // __inline_var (#776): honoured whatever InlineVars is (-Os's off), except
+    // with -fno-inline-vars given (ASKED_OFF; -Os's own off is not) or at -O0
+    enum AskedVars { ASKED_ON, ASKED_OFF, ASKED_O0 };
+    AskedVars askedVars = ASKED_ON;
     // (ROTATE_OFF_OS: off as -Os's, which a __budget(cycles = n) function's
     // code leaves for the trial, #1166)
     enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS, ROTATE_OFF_OS };

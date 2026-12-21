@@ -297,6 +297,16 @@ private:
     std::map<const ir::Inst*, std::string> inlineSites_;
     std::vector<std::pair<ir::Operand, std::string>> inlineSetup_;
     bool inlineVarsHere(const ir::Function& fn);
+    // why the function's code cannot keep variables in instruction operands
+    // ("": it can); and why it cannot keep its __inline_var ones (the options
+    // too: -O0, -fno-inline-vars)
+    std::string inlineVarsWhyNot(const ir::Function& fn) const;
+    std::string askedVarsWhyNot(const ir::Function& fn) const;
+    // an __inline_var not kept in instruction operands: the warning, at its
+    // declaration (once each: asmWarnings_)
+    void askedVarWarning(const ir::Function& fn, uint32_t vreg, const std::string& why);
+    std::vector<std::string> asmWarnings_;
+    std::set<std::string> asmWarned_;
     std::string elemYOperand(const ElemY& e);   // Y set, the operand (name+off)
     std::map<uint32_t, ir::Operand> truncAlias_;
     // #1132: a byte TRUNC of (sym & 255) or (sym >> 8), sym an address:
@@ -803,6 +813,10 @@ public:
     void setAllocReport(bool on) { allocReport_ = on; }
     const std::map<std::string, int>& frameSizes() const { return frameSizes_; }
     const std::set<std::string>& selfRecSac() const { return selfRecSac_; }
+    // the warnings of the code generated (an __inline_var it could not keep
+    // in instruction operands, #776): for cc45 to show (ln45 does not: cc45
+    // has shown them)
+    const std::vector<std::string>& warnings() const { return asmWarnings_; }
 private:
     bool lintMode_ = false;
     bool allocReport_ = false;

@@ -801,7 +801,8 @@ int main(int argc, char** argv) {
                 setenv("CC45_MUL_CALL", "s", 1);   // (as 1; "s": -Os's, which a cycles budget's code leaves, #1166)
                 setenv("CC45_OPT_SIZE", "1", 1);   // (ln45 inlines into it only where no larger, #1086)
                 if (config.optOverrides.emplace("LoopRotation", false).second) config.osNoRotate = true;
-                config.optOverrides.emplace("InlineVars", false);   // (larger: the stores on entry, #776)
+                // (larger: the stores on entry, #776; __inline_var still honoured)
+                if (config.optOverrides.emplace("InlineVars", false).second) config.osNoInlineVars = true;
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;
@@ -855,6 +856,7 @@ int main(int argc, char** argv) {
             if (const OptimizationInfo* o = OptimizationCatalog::find(name)) {
                 config.optOverrides[o->name] = enable;
                 if (o->name == std::string("LoopRotation")) config.osNoRotate = false;   // (-f / -fno- wins over -Os's, #1166)
+                if (o->name == std::string("InlineVars")) config.osNoInlineVars = false;   // (#776: likewise)
                 requestedOpts.push_back(o->name);
             } else {
                 std::cerr << programName << ": warning: unknown option '" << arg << "' ignored" << std::endl;

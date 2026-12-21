@@ -125,6 +125,11 @@ private:
     // __pure / pure (1), const (2) seen on a function declaration
     int pendingPurity_ = 0;
     bool takePendingNoescape() { bool n = pendingNoescape_; pendingNoescape_ = false; return n; }
+    // __inline_var (__attribute__((inline_var)), #776) seen in the declaration
+    bool pendingInlineVar_ = false;
+    bool takePendingInlineVar() { bool n = pendingInlineVar_; pendingInlineVar_ = false; return n; }
+    // (on a function: a warning, the attribute dropped)
+    void dropInlineVarOnFunction(const std::string& file, int line, int col, const std::string& name);
     // __section("NAME") (__attribute__((cc45_section("NAME")))) or GCC's
     // section("NAME") seen in the declaration (Issue #70); the sections the
     // file declares (#pragma section: .cc45_section NAME [address])
