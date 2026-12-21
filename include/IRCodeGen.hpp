@@ -297,6 +297,16 @@ private:
     std::map<const ir::Inst*, std::string> inlineSites_;
     std::vector<std::pair<ir::Operand, std::string>> inlineSetup_;
     bool inlineVarsHere(const ir::Function& fn);
+    // why fn's variables cannot be kept in operands ("" if they can; #776)
+    std::string inlineVarsWhyNot(const ir::Function& fn);
+    // __inline_var's variables of fn (#776): asked, kept, warned about
+    std::map<uint32_t, const ir::Function::InlineVar*> inlineAsked_;
+    std::set<uint32_t> inlineAskedDone_;
+    void warnInlineVar(const ir::Function::InlineVar& v, const std::string& why);
+    bool quietInlineVars_ = false;
+public:
+    void setQuietInlineVars(bool q) { quietInlineVars_ = q; }
+private:
     std::string elemYOperand(const ElemY& e);   // Y set, the operand (name+off)
     std::map<uint32_t, ir::Operand> truncAlias_;
     // #1132: a byte TRUNC of (sym & 255) or (sym >> 8), sym an address:

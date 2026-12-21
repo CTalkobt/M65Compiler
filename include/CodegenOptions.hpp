@@ -45,6 +45,8 @@ struct CodegenOptions {
     // in its IR wins)
     bool zpArgs = true;             // ZpArgs: parameter copy lists (#359)
     bool inlineVars = false;        // InlineVars: variables in instruction operands (#776)
+    int optLevel = 2;               // -O<n> (#776: __inline_var does nothing at -O0, ca45 not optimizing)
+    bool linkTime = false;          // ln45's code (LTO): the compile has warned (#776; not serialized)
     // (ROTATE_OFF_OS: off as -Os's, which a __budget(cycles = n) function's
     // code leaves for the trial, #1166)
     enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS, ROTATE_OFF_OS };

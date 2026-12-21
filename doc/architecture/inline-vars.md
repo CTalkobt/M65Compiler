@@ -4,8 +4,9 @@ Design notes for keeping a variable in the operand of the instruction that
 reads it, the hand-coder's self-modifying trick: a byte in an immediate
 (`cmp #n`, its `n` stored into the instruction), or a pointer in the address
 of an indexed instruction (`lda $nnnn,x`, its `$nnnn` stored there). Status:
-steps 1 (pointers indexed in loops) and 2 (bytes in immediates) done; step 3
-planned, v2.0.
+done (v2.0): step 1 (pointers indexed in loops), step 2 (bytes in
+immediates), step 3 (`__inline_var`, the warnings, budgets). Not yet: a local
+pointer, `cp<R> #n` for `t<R>a / cmp #n`.
 
 ## Decisions (2026-12-20)
 

@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: `__inline_var` (#776, step 3)
+
+- `__inline_var` (`__attribute__((inline_var))`) on a parameter or an automatic local keeps it in its
+  instructions' operands where the automatic choice is off (`-Os`, `-fno-inline-vars`, the pragma) or would not
+  pick it: a pointer parameter in its accesses' addresses, a byte in its loop's immediates (`.loop_vars N, ...,
+  asked, $b, name`: ca45 takes it whatever `inline` says, also where code size comes first). Before or after the
+  type, after a `*`, or after the name.
+- Where it cannot be done, a warning names why (the function not eligible, `-O0`, not read in a loop, a
+  word, a local pointer, in memory, a stack-convention parameter, a call in the loop, written in the loop, ...),
+  once, at compile time: not again when ln45 generates the code (`CodegenOptions::linkTime`). On a static or
+  global variable, a warning: it applies to parameters and automatic locals.
+- ca45: data in a proc (a stack-convention entry's argument list) no longer counts as a jump that could enter a
+  loop: bytes in immediates (step 2) now also in stack-convention functions.
+- Fixed: the constant folder and the loop unroller rebuilt local declarations without the new flag.
+- IR format 11 (the variables asked for; `CodegenOptions::optLevel`).
+- Tests: `test_inline_var_kw_xemu.c` (6 builds), 10 more in `test_inline_vars.sh`. Docs: cc45.md, glossary,
+  `doc/architecture/inline-vars.md` (#776 done).
+
 ### ca45 / cc45: bytes in immediates (#776, step 2)
 
 - A byte a loop only reads (a bound, an addend, a mask) that gets no free register is kept in the immediate

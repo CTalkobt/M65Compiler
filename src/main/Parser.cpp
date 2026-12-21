@@ -1896,10 +1896,12 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             // (a const after the type's own last '*': p's, unless more '*'s follow,
             // then the pointee's as before)
             if (pTsPtrConst) { if (pPtrLevel == pBasePtrLevel) pIsPointerConst = true; else pIsConst = true; }
-            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
+            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
+                   peek().type == TokenType::ATTRIBUTE) {
                 if (match(TokenType::CONST)) pIsPointerConst = true;
                 else if (match(TokenType::VOLATILE)) pPtrVolatile = true;
                 else if (match(TokenType::RESTRICT)) pRestrict = true;
+                else if (!tryParseAttribute()) break;   // (T *__inline_var p, #776)
             }
             // volatile T *p: what p points to is volatile, not p
             if (pPtrLevel > pBasePtrLevel) pIsVolatile = pPtrVolatile;
@@ -1973,6 +1975,8 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             params.back().encoding = pEncoding;
             params.back().isMaybeUnused = pendingUnused_;   // (#803)
             pendingUnused_ = false;
+            params.back().isInlineVar = pendingInlineVar_;   // (#776)
+            pendingInlineVar_ = false;
             params.back().isRestrict = (pRestrict || (pBaseRestrict && pPtrLevel == pBasePtrLevel)) && pPtrLevel > 0;
             params.back().vlaSizeExpr = std::move(pVlaSize);
             params.back().innerArrayDims = pInnerDims;
@@ -3405,7 +3409,8 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
             isPointerConst = false;
             ptrVolatile = false;
             while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
-                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
+                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR || peek().type == TokenType::ATTRIBUTE) {
+                if (peek().type == TokenType::ATTRIBUTE) { if (!tryParseAttribute()) break; continue; }   // (T *__inline_var p, #776)
                 if (match(TokenType::CONST)) { isPointerConst = true; constStars |= 1u << stars; }
                 else if (match(TokenType::VOLATILE)) ptrVolatile = true;
                 // T * __far *p: the next '*' is the far one, the levels
@@ -3656,6 +3661,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
         throw std::runtime_error(formatDiagnostic(decl->sourceFile, decl->line, decl->column, Severity::Error,
             "__carry applies to a function returning bool, not to '" + decl->name + "'"));
     }
+    decl->isInlineVar = pendingInlineVar_;   // (#776; before takeDeclAttrs clears it)
     if (takeDeclAttrs(decl->name, false)) decl->isMaybeUnused = true;   // (#803)
     applyAlias(decl->name);
     applyVectorMode(decl->type, decl->pointerLevel, decl->isSigned);
@@ -6038,6 +6044,12 @@ bool Parser::tryParseAttribute() {
             }
             if (canonical == "unused" || canonical == "maybe_unused") {
                 pendingUnused_ = true;
+                match(TokenType::COMMA);
+                continue;
+            }
+            // __inline_var (#776): the variable kept in its instructions' operands
+            if (canonical == "inline_var") {
+                pendingInlineVar_ = true;
                 match(TokenType::COMMA);
                 continue;
             }

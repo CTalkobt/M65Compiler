@@ -350,7 +350,9 @@ int inlineAcross(std::vector<Unit*>& units, ProgramFacts& facts, const std::vect
                 ir::Module copy = m;
                 std::vector<cc45cg::TrialResult> res;
                 try {
-                    std::string text = cc45cg::generate(copy, units[u]->record.opts, nullptr,
+                    CodegenOptions lo = units[u]->record.opts;
+                    lo.linkTime = true;
+                    std::string text = cc45cg::generate(copy, lo, nullptr,
                                                         trialOf(*units[u], units[u]->name + " (lto)"), nullptr, nullptr);
                     if (!trialOf(*units[u], units[u]->name + " (lto)")({text}, res) || res.empty()) return -1;
                 } catch (const std::exception&) {
@@ -443,7 +445,9 @@ bool generate(const Unit& unit, const ProgramFacts* facts, std::vector<uint8_t>&
     ir::Module module = unit.record.module;
     std::string text;
     try {
-        text = cc45cg::generate(module, unit.record.opts, facts, trial, nullptr, nullptr);
+        CodegenOptions lo = unit.record.opts;
+        lo.linkTime = true;   // (#776)
+        text = cc45cg::generate(module, lo, facts, trial, nullptr, nullptr);
     } catch (const cc45cg::Error& e) {
         // (where in the source: ln45: <file>:<line>:)
         if (e.line > 0 && !e.file.empty())

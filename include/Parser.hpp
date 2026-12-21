@@ -314,12 +314,13 @@ private:
     // of the declaration being parsed (#803)
     std::optional<std::string> pendingNodiscard_, pendingDeprecated_;
     bool pendingUnused_ = false;
+    bool pendingInlineVar_ = false;   // __inline_var / __attribute__((inline_var)) (#776)
     std::map<std::string, std::string> nodiscardFns_;   // a function: its message ("" none)
     std::map<std::string, std::string> deprecated_;     // a function or variable: its message
     std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> deprecatedScopes_;
     // the declaration of name takes the pending attributes; true when unused was among them
     bool takeDeclAttrs(const std::string& name, bool isFunction);
-    void clearDeclAttrs() { pendingNodiscard_.reset(); pendingDeprecated_.reset(); pendingUnused_ = false; }
+    void clearDeclAttrs() { pendingNodiscard_.reset(); pendingDeprecated_.reset(); pendingUnused_ = false; pendingInlineVar_ = false; }
     // The objects a block declares (#859: a second declaration in the same
     // scope is an error, unless both are extern). A function body's outermost
     // block shares the parameters' scope (sharesParent).

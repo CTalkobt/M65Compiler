@@ -105,6 +105,49 @@ to=$(grep -E '\ssta\s[$]' <<< "$d" | awk '{print $NF}' | tr -d '$' | tr 'a-f' 'A
 want=$(printf "%04X" $((16#$at + 1)))
 grep -qx "$want" <<< "$to" && pass "the entry stores n into the cmp's immediate (\$$want)" || fail "the entry stores: $(tr '\n' ' ' <<< "$to"), the cmp at $at"
 
+# step 3: __inline_var asks for it where -finline-vars does not (-Os,
+# -fno-inline-vars), and warns, naming why, where it cannot be done
+cat > $T/k.c <<'EOF'
+void cpy(const unsigned char *__inline_var s, unsigned char *d, unsigned char n) { unsigned char i; for (i = 0; i < n; i++) d[i] = s[i]; }
+void addk(unsigned char *d, unsigned char n, unsigned char __inline_var k) { unsigned char i; for (i = 0; i < n; i++) d[i] = d[i] + k; }
+void front(__inline_var unsigned char *d, unsigned char m __inline_var) { unsigned char i; for (i = 0; i < m; i++) d[i] = 0; }
+EOF
+for opt in "-Os" "-O2 -fno-inline-vars"; do
+    $CC $opt -S $T/k.c -o $T/k.s45 2> $T/k.log
+    ok=1
+    [ "$(sites cpy $T/k.s45)" = 1 ] || ok=0                # (s asked, d not)
+    [ "$(sites front $T/k.s45)" = 1 ] || ok=0
+    ./bin/ca45 -c -Roptimizer $T/k.s45 -o $T/k.o45 2> $T/k.rep
+    [ "$(grep '#776' $T/k.rep | grep -c 'k.c:2:')" = 1 ] || ok=0   # (adc #k, not cmp #n)
+    [ "$(grep '#776' $T/k.rep | grep -c 'k.c:3:')" = 1 ] || ok=0   # (cmp #m)
+    [ -s $T/k.log ] && ok=0
+    [ $ok = 1 ] && pass "__inline_var with $opt: those variables only, no warning" ||
+        fail "__inline_var with $opt: cpy $(sites cpy $T/k.s45), front $(sites front $T/k.s45); $(grep -c '#776' $T/k.rep) immediates; $(head -1 $T/k.log)"
+done
+# the warnings, each naming why (once, and not again at the link)
+cat > $T/w.c <<'EOF'
+unsigned char __inline_var g;
+void notloop(unsigned char __inline_var n, unsigned char *d) { d[0] = n; }
+void wordv(unsigned int __inline_var w, unsigned int *d) { d[0] = w; }
+void lptr(unsigned char *s) { unsigned char *__inline_var q = s + 1; unsigned char i; for (i = 0; i < 4; i++) q[i] = 0; }
+unsigned char rec(unsigned char __inline_var n) { return n ? rec(n - 1) : 0; }
+extern void f(void);
+void calls(unsigned char *d, unsigned char __inline_var n) { unsigned char i; for (i = 0; i < n; i++) { d[i] = 0; f(); } }
+void main(void) { }
+EOF
+$CC -O2 -c $T/w.c -o $T/w.o45 2> $T/w.log
+for want in "w.c:1:.*'g'.*static or global" "w.c:2:.*'n'.*not read in a loop" "w.c:3:.*'w'.*only a pointer or a byte" \
+            "w.c:4:.*'q'.*a local pointer" "w.c:5:.*'n'.*recursive" "w.c:7:.*'n'.*calls a function"; do
+    [ "$(grep -c "$want" $T/w.log)" = 1 ] && pass "warning: $want" || fail "warning $want: $(grep -c "$want" $T/w.log) times; $(grep inline_var $T/w.log | head -3)"
+done
+$CC -O0 -S $T/k.c -o /dev/null 2> $T/w0.log
+[ "$(grep -c "\-O0 does not optimize" $T/w0.log)" = 4 ] && pass "warning: -O0 (each variable)" || fail "-O0: $(cat $T/w0.log | head -2)"
+printf 'void f(void) { }\n' > $T/m.c
+$CC -O2 -c $T/m.c -o $T/m.o45 2> /dev/null
+if ./bin/ln45 -basic -o $T/w.prg lib/build/crt0.o45 $T/w.o45 $T/m.o45 lib/build/c45.lib 2> $T/wl.log; then
+    grep -q "'__inline_var'" $T/wl.log && fail "the link warns again: $(grep "'__inline_var'" $T/wl.log | head -1)" || pass "no warning again at the link (LTO)"
+else fail "the link: $(head -1 $T/wl.log)"; fi
+
 echo ""
 echo "inline-vars tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

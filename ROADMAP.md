@@ -237,6 +237,7 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 | Variable-Length Arrays (VLA) | parser, codegen | **done** (stack allocation through `alloca`) |
 | Inter-TU optimization (Phase 4) | optimizer | **done** (#59) as link-time code generation, on by default: the base page chosen for the program (#1052), call cycles across files (#1054), calls between conventions without thunks (#1055), inlining across files (#1056); the old Phase 91/96.5/99/100 code removed (#1083) ([design](doc/architecture/link-time-codegen.md)) |
 | Results in flags and registers: `__carry`, `__regs` | parser, codegen, linker | **done** (#770) |
+| Variables in instruction operands: `-finline-vars`, `__inline_var` | codegen, ca45 | **done** (#776): pointers in indexed addresses, loop-invariant bytes in immediates |
 | Assembler peephole optimizer (Phase 5) | asm | **done** (AssemblerOptimizer + MachineState tracking) |
 | `mega65.h` platform library | stdlib | **done** (VIC-IV, SID, CIA, DMA, math accel, audio, FDC, SD, Ethernet, Hypervisor, keyboard) |
 | File I/O wrapper (`disk.h`) | stdlib | **done** (FILE I/O + CBM file handle I/O in `stdio.h`) |

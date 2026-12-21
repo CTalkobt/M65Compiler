@@ -52,6 +52,7 @@ Preprocessor::Preprocessor(bool isCompiler) : isCompiler(isCompiler) {
     macros["__carry"] = Macro{false, false, {}, "__attribute__((carry))"};
     // __regs: a struct result of 1, 2 or 4 bytes in A, X, Y, Z (#770)
     macros["__regs"] = Macro{false, false, {}, "__attribute__((regs))"};
+    macros["__inline_var"] = Macro{false, false, {}, "__attribute__((inline_var))"};   // (#776)
     macros["__45GS02__"] = Macro{false, false, {}, "1"};
     macros["__6502__"] = Macro{false, false, {}, "1"};
 

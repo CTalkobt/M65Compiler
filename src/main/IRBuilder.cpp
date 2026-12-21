@@ -2402,6 +2402,13 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     }
     fn.ptrSig = ptrSigKey(sigParams, node.isVariadic);
 
+    // __inline_var parameters (#776): parameter k is vreg k
+    for (size_t k = 0; k < node.parameters.size(); k++) {
+        const auto& p = node.parameters[k];
+        if (p.isInlineVar)
+            fn.inlineVarsAsked.push_back({(uint32_t)k, p.name, p.sourceFile.empty() ? node.sourceFile : p.sourceFile,
+                                          p.line ? p.line : node.line});
+    }
     module_.functions.push_back(std::move(fn));
     ir::Function* fnPtr = &module_.functions.back();
 
@@ -4928,6 +4935,10 @@ void IRBuilder::visit(VariableDeclaration& node) {
         paramArrayDims_.erase(node.name); paramVlaDims_.erase(node.name);
     }
     if (node.isMaybeUnused && currentFunc_) maybeUnused_.insert(node.name);   // (#803)
+    if (node.isInlineVar && (!currentFunc_ || node.isStatic || node.isExtern))   // (#776)
+        warnings_.push_back(formatDiagnostic(node.sourceFile, node.line, node.column, Severity::Warning,
+            "'__inline_var' on '" + node.name + "' has no effect: it applies to a function's parameters and its "
+            "automatic locals (a static or global variable stays in memory)"));
     if (node.isFunctionPointer && node.funcPtrSig) fnPtrSigs_[node.name] = node.funcPtrSig;
     // a run-time array size needs automatic storage
     if ((!currentFunc_ || node.isStatic) && !node.isExtern) {
@@ -5443,6 +5454,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
     // Local variable — allocate a vReg
     auto vreg = allocVreg(t);
     locals_[node.name] = vreg;
+    if (node.isInlineVar && currentFunc_)   // (#776)
+        currentFunc_->inlineVarsAsked.push_back({vreg.vregId, node.name, node.sourceFile, node.line});
     localRegister_[node.name] = node.isRegister;
     localDeclLocs_[node.name] = declLoc(node);
     if (currentFunc_) {

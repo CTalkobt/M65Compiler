@@ -54,6 +54,8 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
                 for (auto& o : clobberOverrides) o.second = {0x0F, 0x0F};
             codegen.setClobberOverrides(clobberOverrides);
             codegen.setLintMode(opts.lint);
+            // (the link's code, LTO: __inline_var's warnings were the compile's, #776)
+            codegen.setQuietInlineVars(facts != nullptr || opts.linkTime);
             codegen.setAllocReport(opts.allocReport && !opts.lint);
             try {
                 codegen.generate(mod, opts);
@@ -218,6 +220,7 @@ std::vector<ZpCandidate> cc45cg::zpCandidates(ir::Module module, const CodegenOp
     Result r;
     CodegenOptions o = opts;
     o.lint = false;
+    o.linkTime = true;   // (an estimate: no __inline_var warnings, #776)
     generate(module, o, nullptr, SizeTrial(), nullptr, &r, &rotated);
     std::stable_sort(r.zpCandidates.begin(), r.zpCandidates.end(),
                      [](const ZpCandidate& a, const ZpCandidate& b) { return a.sym < b.sym; });

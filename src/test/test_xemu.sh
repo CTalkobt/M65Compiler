@@ -2513,6 +2513,14 @@ for iimode in "zp|" "stack|-fno-zpcall" "os|-Os" "o3|-O3" "nolto|-fno-lto"; do
     xemu_case "FAIL: test_inline_imm_xemu.c $iiname (compilation/linking failed)" "src/test-resources/test_inline_imm_xemu.c" "build/test/test_inline_imm_${iiname}_xemu.prg" "$iiflags" -- "test_inline_imm_$iiname" "build/test/test_inline_imm_${iiname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: __inline_var (#776, step 3): the variables asked for, also where
+# -finline-vars is off (-Os, -fno-inline-vars) and at -O0 (warned, no effect)
+for kwmode in "o2|" "os|-Os" "noiv|-fno-inline-vars" "stack|-fno-zpcall" "nolto|-Os -fno-lto" "o0|-O0"; do
+    IFS='|' read -r kwname kwflags <<< "$kwmode"
+    echo "Testing test_inline_var_kw_xemu.c ($kwname)..."
+    xemu_case "FAIL: test_inline_var_kw_xemu.c $kwname (compilation/linking failed)" "src/test-resources/test_inline_var_kw_xemu.c" "build/test/test_inline_var_kw_${kwname}_xemu.prg" "$kwflags" -- "test_inline_var_kw_$kwname" "build/test/test_inline_var_kw_${kwname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: a C global named fp doesn't clash with the frame-pointer variable
 for fpgmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r fpgname fpgflags <<< "$fpgmode"

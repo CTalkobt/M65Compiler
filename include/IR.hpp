@@ -296,6 +296,11 @@ struct Function {
     // Variables in instruction operands (#776): -finline-vars, a pragma
     // (#pragma cc45 optimize(no-inline-vars)) wins; decided by cc45cg
     bool inlineVars = false;
+    // __inline_var (#776): the variables asked for, kept in operands where the
+    // function allows it whatever inlineVars says (-Os, the opt-outs), else a
+    // warning naming why: the vreg, the name, where it is declared
+    struct InlineVar { uint32_t vreg = 0; std::string name; std::string file; int line = 0; };
+    std::vector<InlineVar> inlineVarsAsked;
     // Labels whose address (&&label) is used from data, e.g. a static
     // table for goto *: their blocks are kept and get a global alias
     // (labelAlias()) the data can refer to

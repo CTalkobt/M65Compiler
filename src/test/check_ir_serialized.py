@@ -36,6 +36,9 @@ STRUCTS = {
 
 # members left out on purpose: "Struct::member": why
 NOT_SERIALIZED = {
+    # set by ln45 on its copy of a record's options when it generates the
+    # code itself (LTO): it is never in a record (#776)
+    "CodegenOptions::linkTime": "set by ln45 at link time, never recorded",
 }
 
 
