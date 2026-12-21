@@ -129,6 +129,17 @@ vimms() {
 $CC -Os -S $T/v.c -o $T/vs.s45 2> /dev/null
 [ "$(sites copy $T/vs.s45)" = 1 ] && [ "$(setup copy $T/vs.s45)" = 2 ] && pass "-Os: the __inline_var pointer d in its access's address, not s" ||
     fail "-Os: copy: $(sites copy $T/vs.s45) accesses, $(setup copy $T/vs.s45) stores"
+# the attribute after the '*' (T *__inline_var p): the pointer's, as before it
+cat > $T/v2.c <<'EOF'
+void copy(const unsigned char *s, unsigned char *__inline_var d, unsigned char n) { unsigned char i; for (i = 0; i < n; i++) d[i] = s[i]; }
+void two(unsigned char n) { extern unsigned char *g; unsigned char *p = g, *__inline_var q = g; unsigned char i; for (i = 0; i < n; i++) { q[i] = 0; p[i] = 1; } }
+EOF
+$CC -Os -S $T/v2.c -o $T/v2.s45 2> $T/v2.log
+if [ "$(sites copy $T/v2.s45)" = 1 ] && [ "$(setup copy $T/v2.s45)" = 2 ] &&
+   grep -q "v2.c:2:[0-9]*: warning: __inline_var 'q' is not kept in instruction operands: a local pointer" $T/v2.log &&
+   [ "$(grep -c "'p'" $T/v2.log)" = 0 ]; then
+    pass "T *__inline_var d: d in its access's address; *__inline_var q in a second declarator: q's (warned), not p's"
+else fail "T *__inline_var: copy $(sites copy $T/v2.s45) accesses, $(setup copy $T/v2.s45) stores; $(grep -E 'warning|error' $T/v2.log | head -2)"; fi
 for opt in "-O0" "-O2 -fno-inline-vars" "-Os -fno-inline-vars" "-fno-inline-vars -Os"; do
     $CC $opt -S $T/v.c -o $T/vx.s45 2> $T/vx.log
     why=-fno-inline-vars; [ "$opt" = "-O0" ] && why=-O0

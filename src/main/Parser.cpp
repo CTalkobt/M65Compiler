@@ -1900,10 +1900,12 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             // (a const after the type's own last '*': p's, unless more '*'s follow,
             // then the pointee's as before)
             if (pTsPtrConst) { if (pPtrLevel == pBasePtrLevel) pIsPointerConst = true; else pIsConst = true; }
-            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT) {
+            while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
+                   peek().type == TokenType::ATTRIBUTE) {
                 if (match(TokenType::CONST)) pIsPointerConst = true;
                 else if (match(TokenType::VOLATILE)) pPtrVolatile = true;
                 else if (match(TokenType::RESTRICT)) pRestrict = true;
+                else if (!tryParseAttribute()) break;   // (T *__inline_var p, #776)
             }
             // volatile T *p: what p points to is volatile, not p
             if (pPtrLevel > pBasePtrLevel) pIsVolatile = pPtrVolatile;
@@ -3412,7 +3414,8 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
             isPointerConst = false;
             ptrVolatile = false;
             while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
-                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
+                   peek().type == TokenType::FAR || peek().type == TokenType::NEAR || peek().type == TokenType::ATTRIBUTE) {
+                if (peek().type == TokenType::ATTRIBUTE) { if (!tryParseAttribute()) break; continue; }   // (T *__inline_var p, #776)
                 if (match(TokenType::CONST)) { isPointerConst = true; constStars |= 1u << stars; }
                 else if (match(TokenType::VOLATILE)) ptrVolatile = true;
                 // T * __far *p: the next '*' is the far one, the levels
@@ -3718,7 +3721,8 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
                 extraStars++;
                 extraPtrConst = extraPtrVolatile = false;
                 while (peek().type == TokenType::CONST || peek().type == TokenType::VOLATILE || peek().type == TokenType::RESTRICT ||
-                       peek().type == TokenType::FAR || peek().type == TokenType::NEAR) {
+                       peek().type == TokenType::FAR || peek().type == TokenType::NEAR || peek().type == TokenType::ATTRIBUTE) {
+                    if (peek().type == TokenType::ATTRIBUTE) { if (!tryParseAttribute()) break; continue; }   // (T *a, *__inline_var b, #776)
                     if (match(TokenType::CONST)) { extraPtrConst = true; extraConstStars |= 1u << extraStars; }
                     else if (match(TokenType::VOLATILE)) extraPtrVolatile = true;
                     else if (match(TokenType::FAR)) { extraStarSpace = 3; extraInner = extraPtr; }
