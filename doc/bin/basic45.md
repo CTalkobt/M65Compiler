@@ -46,7 +46,8 @@ Without `-o` the output is the input name with its extension replaced by `.prg` 
 | `--increment <n>` | Line numbering: the first line is `n`, then `2n`, `3n`, ... (default 10; `n` from 1 to 63999, anything else an error). Numbers end at 63999 (an error past that) |
 | `--label-table <file>` | Write a tab-separated label table: a header line, then label, line number, address of the line (`start\t10\t0x2001`) |
 | `--docs <file>` | Write markdown documentation of labeled sections |
-| `-I <path>` | Include search path for `#include` (one path; a later `-I` replaces an earlier one) |
+| `-I <path>` | Add a directory to the search path for `#include` (`-Ipath` too); each `-I` adds one, searched in the order given |
+| `-D NAME[=VALUE]` | Define a preprocessor macro, as `#define NAME VALUE` at the top of the source would (`-DNAME` too; `-D NAME` alone: the value `1`; `-D NAME=`: empty). A name that is not an identifier is an error |
 | `--minify` | Remove `REM` and `'` comments and whitespace (a blank stays where two names, keywords or numbers would run together, `_` counted as a name's character: `goto __endif1`; and before a `$` hex or `%` binary constant after one: `poke $d1`), and join lines into the line before them: never across a label (a jump target starts its own line), never onto a line containing `IF` (statements after `THEN` run only when the condition holds), at most 160 characters per line |
 | `--preserve-spaces` | Keep the blanks the source has between tokens (outside strings) instead of basic45's spacing (one space after a keyword before a name, number or operator), so the program lists as it was typed. Not the indentation: BASIC lists one space after the line number |
 | `--validate` | Run the preprocessor and validation only; write nothing; exit status 1 on an error (an undefined label, a block left open). With `--link` or an `asm` / `incbin` block the program is checked the same way, its `{name}` symbols standing in as `$FFFF`: only what needs the link (compiling and assembling the linked files, the symbols' addresses) is left out |
@@ -1347,7 +1348,7 @@ Directives start with `#` (leading whitespace allowed) and are removed from the 
 | `#ifdef NAME` / `#ifndef NAME` | Conditional on whether `NAME` is defined |
 | `#elif NAME` | Else-if `NAME` is defined |
 | `#else` / `#endif` | |
-| `#include "file"` | Insert a file (preprocessed). Searched relative to the including file, then in the `-I` path. A file is included only once. |
+| `#include "file"` | Insert a file (preprocessed). Searched relative to the including file, then in the current directory, then in each `-I` directory in order. A file is included only once. |
 
 There is no `#if`; `#pragma` lines go on to the compiler (`#pragma encoding`), any other `#...` line is dropped. Predefined macros: `__FILE__` (quoted input name), `__LINE__` (current line of the file being preprocessed), `__DATE__` (`"YYYY-MM-DD"`), `__TIME__` (`"HH:MM:SS"`).
 
@@ -1364,7 +1365,7 @@ show: print MAXH
 ```
 
 ```bash
-basic45 program.bas -I ./includes -o program.prg
+basic45 program.bas -I ./includes -I ./lib -D DEBUG -D MAXH=200 -o program.prg   # -D DEBUG: the #ifdef DEBUG part
 ```
 
 ## Symbol Substitution

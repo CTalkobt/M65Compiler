@@ -8,6 +8,7 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <cstdio>
 #include "BasicEmitter.hpp"
@@ -44,7 +45,8 @@ struct Options {
     std::string symbolFile;
     std::string labelTableFile;
     std::string docsFile;
-    std::string includePath;
+    std::vector<std::string> includePaths;                       // -I, searched in order (#1198)
+    std::vector<std::pair<std::string, std::string>> defines;    // -D NAME[=VALUE] (#1197)
     uint16_t loadAddress = 0x2001;
     uint16_t lineIncrement = 10;
     bool verbose = false;
@@ -213,7 +215,8 @@ static void printUsage(const char* progName) {
     std::cout << "  --encoding <e>      Strings without a prefix: upper (default), petscii (mixed" << std::endl;
     std::cout << "                      case), screencode, ascii; p\"..\" s\"..\" a\"..\" choose per string" << std::endl;
     std::cout << "  --docs <f>          Generate markdown documentation to file" << std::endl;
-    std::cout << "  -I <path>           Add include search path for #include" << std::endl;
+    std::cout << "  -I <path>           Add include search path for #include (each -I adds one, searched in order)" << std::endl;
+    std::cout << "  -D NAME[=VALUE]     Define a preprocessor macro (#define NAME VALUE; VALUE 1 when omitted)" << std::endl;
     std::cout << "  --minify            Minify output (remove comments, join lines)" << std::endl;
     std::cout << "  --preserve-spaces   Keep the spaces between keywords and operands as written" << std::endl;
     std::cout << "  --validate          Validate only (no compilation)" << std::endl;
@@ -279,7 +282,7 @@ static Options parseArgs(int argc, char* argv[]) {
     // the options that take a value: one given last, with none, is an error (#636)
     static const char* const valued[] = {
         "-o", "--symbols", "--load", "--load-at", "--per-line", "--start", "--label-table", "--increment",
-        "--docs", "-I", "--source-map", "--emulator-path", "--asm", "--import-map", "--convert", "--disk",
+        "--docs", "-I", "-D", "--source-map", "--emulator-path", "--asm", "--import-map", "--convert", "--disk",
         "--disk-name", "--link", "--lib", "--map", "--send-cmd", "--encoding"};
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -333,7 +336,20 @@ static Options parseArgs(int argc, char* argv[]) {
             opts.docsFile = argv[++i];
             opts.generateDocs = true;
         } else if (arg == "-I" && i + 1 < argc) {
-            opts.includePath = argv[++i];
+            opts.includePaths.push_back(argv[++i]);
+        } else if (arg.size() > 2 && arg.compare(0, 2, "-I") == 0) {
+            opts.includePaths.push_back(arg.substr(2));
+        } else if ((arg == "-D" && i + 1 < argc) || (arg.size() > 2 && arg.compare(0, 2, "-D") == 0)) {
+            // -D NAME, -DNAME: the value 1 (as cc45); -D NAME=VALUE: VALUE (may be empty)
+            std::string d = arg == "-D" ? argv[++i] : arg.substr(2);
+            const size_t eq = d.find('=');
+            std::string name = d.substr(0, eq), value = eq == std::string::npos ? "1" : d.substr(eq + 1);
+            if (name.empty() || !(std::isalpha((unsigned char)name[0]) || name[0] == '_') ||
+                !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
+                std::cerr << "basic45: -D" << d << ": not a macro name (basic45 --help)" << std::endl;
+                exit(1);
+            }
+            opts.defines.emplace_back(name, value);
         } else if (arg == "--minify") {
             opts.minify = true;
         } else if (arg == "--preserve-spaces") {
@@ -802,7 +818,8 @@ int main(int argc, char* argv[]) {
             if (!opts.symbolFile.empty()) files.insert(opts.symbolFile);
             try {
                 BasicPreprocessor pp;
-                if (!opts.includePath.empty()) pp.addIncludePath(opts.includePath);
+                for (const auto& dir : opts.includePaths) pp.addIncludePath(dir);
+                for (const auto& [n, v] : opts.defines) pp.predefine(n, v);
                 std::string text = pp.preprocess(readFile(opts.inputFile), opts.inputFile);
                 for (const auto& f : pp.getIncludedFiles()) files.insert(f);
                 std::regex data(R"re(^\s*(?:[A-Za-z_]\w*\s*:\s*)?(?:incbin|datainc)\s+"([^"]+)")re", std::regex::icase);
@@ -970,9 +987,8 @@ int main(int argc, char* argv[]) {
 
     // Preprocess (handle #include, #define, #ifdef, etc.)
     BasicPreprocessor preprocessor;
-    if (!opts.includePath.empty()) {
-        preprocessor.addIncludePath(opts.includePath);
-    }
+    for (const auto& dir : opts.includePaths) preprocessor.addIncludePath(dir);
+    for (const auto& [n, v] : opts.defines) preprocessor.predefine(n, v);
     try {
         sourceCode = preprocessor.preprocess(originalSource, opts.inputFile);
         if (opts.verbose && !preprocessor.getIncludedFiles().empty()) {

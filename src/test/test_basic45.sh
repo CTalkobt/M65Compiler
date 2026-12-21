@@ -693,5 +693,25 @@ $B --format "$D/f739.bas" > "$D/f739.out" 2>&1 && diff -q "$D/f739.out" "$D/f739
     pass "--format: a NEXT / LOOP after ':' closes its block, next j, i two (#739)" ||
     fail "--format NEXT later in a line (#739): $(diff "$D/f739.want" "$D/f739.out" | head -5)"
 
+# #1198: each -I adds a directory, searched in order; -Ipath attached
+mkdir -p "$D/i1198a" "$D/i1198b"
+echo 'print "one-a"' > "$D/i1198a/one.bas"; echo 'print "one-b"' > "$D/i1198b/one.bas"; echo 'print "two"' > "$D/i1198b/two.bas"
+printf '#include "one.bas"\n#include "two.bas"\nend\n' > "$D/i1198.bas"
+i1=$($B -I "$D/i1198a" -I "$D/i1198b" "$D/i1198.bas" -o "$D/i1198.prg" >/dev/null 2>&1 && $B --decompile "$D/i1198.prg" -o - 2>&1 | tr -s ' ' | tr '\n' '|')
+i2=$($B "-I$D/i1198b" "-I$D/i1198a" "$D/i1198.bas" -o "$D/i1198.prg" >/dev/null 2>&1 && $B --decompile "$D/i1198.prg" -o - 2>&1 | tr -s ' ' | tr '\n' '|')
+[ "$i1" = ' print "one-a"| print "two"| end|' ] && [ "$i2" = ' print "one-b"| print "two"| end|' ] &&
+    pass "-I: each adds a search directory, in order; -Ipath (#1198)" ||
+    fail "-I search list (#1198): '$i1' / '$i2'"
+
+# #1197: -D NAME[=VALUE], attached or not; the value 1 by default; a bad name is an error
+printf '#ifdef DEBUG\nprint "debug"; LEVEL\n#endif\nprint DEBUG\nend\n' > "$D/d1197.bas"
+d1197() { $B "$@" "$D/d1197.bas" -o "$D/d1197.prg" >/dev/null 2>&1 && $B --decompile "$D/d1197.prg" -o - 2>&1 | tr -s ' ' | tr '\n' '|'; }
+d1=$(d1197); d2=$(d1197 -DDEBUG -DLEVEL=7); d3=$(d1197 -D DEBUG=2 -D LEVEL=x+1)
+$B -D 9x "$D/d1197.bas" -o "$D/d1197.prg" > "$D/d1197.err" 2>&1; d4=$?
+[ "$d1" = ' print de| end|' ] && [ "$d2" = ' print "debug"; 7| print 1| end|' ] &&
+    [ "$d3" = ' print "debug"; x + 1| print 2| end|' ] && [ $d4 = 1 ] && grep -qF "not a macro name" "$D/d1197.err" &&
+    pass "-D NAME[=VALUE]: #ifdef taken, the value substituted (#1197)" ||
+    fail "-D (#1197): '$d1' / '$d2' / '$d3' / exit $d4"
+
 echo "basic45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
