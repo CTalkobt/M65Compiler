@@ -8,6 +8,7 @@
 // See doc/bin/basic45.md (Compiling).
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -50,6 +51,15 @@ struct BasicChainOptions {
     // float, 2 an integer) and returns, as does END. RETURN alone is a
     // GOSUB's
     bool mixed = false;
+    // -g (#1201): debug information. Each BASIC line's source (file, line),
+    // the instructions' locations (the line table; a line not here keeps its
+    // BASIC line number, of sourceName); the variables as debug variables
+    // (ir::Module::debugGlobals) under their source names: varSource maps a
+    // name as the program has it (upper case, $ / %: PL$) to the source's
+    // (PLAYER$, basic45's rename), a name not in it is its own; lower case
+    bool debug = false;
+    std::map<int, std::pair<std::string, int>> lineSource;
+    std::map<std::string, std::string> varSource;
 };
 
 struct BasicCompileResult {

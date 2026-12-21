@@ -287,6 +287,9 @@ public:
     std::vector<std::pair<int, std::string>> warnings;
     // the float variables' values seen (an analysis compile)
     std::map<std::string, VarObs> obs;
+    // the names each variable's global is used by (as the program has them:
+    // PL$, GR for the array GR()), for the debug information (-g, #1201)
+    std::map<std::string, std::set<std::string>> varNames;
 
 private:
     const BasicChainOptions* chainOpt_;
@@ -394,9 +397,10 @@ private:
         fn_->vregTypes[id] = t;
         return ir::Operand::vreg(id, t);
     }
+    int debugLine_ = -1;   // (-g: the line of code emitted after the lines, finish)
     void emit(ir::Inst in) {
         in.loc.file = source_;
-        in.loc.line = li_ < lines_.size() ? lines_[li_].num : 0;
+        in.loc.line = debugLine_ >= 0 ? debugLine_ : li_ < lines_.size() ? lines_[li_].num : 0;
         cur_->insts.push_back(std::move(in));
     }
     void block(const std::string& label) {
@@ -595,6 +599,7 @@ private:
             obs[g];
         }
         vars_[g] = t;
+        varNames[g].insert(name);
         return g;
     }
     Val loadVar(const std::string& name) {
@@ -668,6 +673,7 @@ private:
         else if (suffix == '%') { kind = VK::I; g += "_i"; }
         else kind = VK::F;
         arrays_.insert(g);
+        varNames[g].insert(name);
         return g;
     }
     static int elemSize(VK k) { return k == VK::F ? 5 : 2; }
@@ -2394,7 +2400,14 @@ void Compiler::finish() {
             insts.insert(insts.begin(), {c, st});
         }
     }
-    for (int id : stepBlocks_) stepBlock(fors_[id - 1]);
+    // (-g: a FOR's step code is its FOR's line; the start's code, the first
+    // line's: else the line before them in the code, #1201)
+    const bool debug = chainOpt_ && chainOpt_->debug;
+    for (int id : stepBlocks_) {
+        if (debug) debugLine_ = lines_[fors_[id - 1].li].num;
+        stepBlock(fors_[id - 1]);
+        debugLine_ = -1;
+    }
     // TRAP: an error goes on at the trap's line (__bas_error comes here)
     if (usesTrap_) {
         block("trapgo");
@@ -2533,6 +2546,7 @@ void Compiler::finish() {
     }
     // init: the string variables empty; then the program
     block("init");
+    if (debug && !lines_.empty()) debugLine_ = lines_[0].num;
     store(ir::Type::I8, iconst(ir::Type::I8, 0), global("__bas_sp"));
     if (!(chainOpt_ && chainOpt_->lineNumbers)) store(ir::Type::I16, iconst(ir::Type::I16, -1), global("__bas_line"));
     if (sprIrq_) call("__bas_sprirq");
@@ -2556,6 +2570,7 @@ void Compiler::finish() {
             store(ir::Type::PTR, e, ir::Operand::global(g));
         }
     br("start");
+    debugLine_ = -1;
 
     // the variables
     for (const auto& [g, t] : vars_) {
@@ -5697,6 +5712,56 @@ void Compiler::nextStmt() {
 
 }  // namespace
 
+// -g (#1201): the instructions' locations made the source's (file, line),
+// and the variables debug variables: their source names (lower case, with
+// $ / %; an array's with "()") and debug types:
+//   f40            a float (the CBM 5-byte float)
+//   s16, s32       an integer % (s16), a float variable narrowed to an integer
+//   bstr           a string: a 2-byte pointer to its length byte and characters
+//   bstr@N         the same, --bank=N: a 2-byte offset in bank N (0: "")
+//   barr:T         an array: a 2-byte pointer to its block (0: not made yet):
+//                  the number of dimensions (1 byte), each one's size (its DIM
+//                  + 1, 2 bytes), then the elements of type T, the first
+//                  subscript varying fastest (basic_aref.s45)
+//   barr@N:T       the same, --bank=N: a 2-byte offset in bank N
+static void addDebugInfo(ir::Module& mod, const std::map<std::string, std::set<std::string>>& varNames,
+                         const std::string& sourceName, const BasicChainOptions& chain) {
+    auto relocate = [&](ir::SourceLoc& l) {
+        if (!l.valid() || l.file != sourceName) return;
+        auto it = chain.lineSource.find(l.line);
+        if (it == chain.lineSource.end()) return;
+        l.file = it->second.first;
+        l.line = it->second.second;
+    };
+    if (!chain.lineSource.empty())
+        for (auto& f : mod.functions)
+            for (auto& b : f.blocks)
+                for (auto& in : b.insts) { relocate(in.loc); relocate(in.callLoc); }
+    std::map<std::string, ir::Type> types;
+    for (const auto& g : mod.globals) types[g.name] = g.type;
+    const std::string bank = chain.bank ? "@" + std::to_string(chain.bank) : "";
+    for (const auto& [g, names] : varNames) {
+        auto t = types.find(g);
+        if (t == types.end()) continue;
+        bool array = g.rfind("__ba_", 0) == 0;
+        if (!array && g.rfind("__bv_", 0) != 0) continue;
+        bool str = g.size() > 2 && g.compare(g.size() - 2, 2, "_s") == 0;
+        bool integer = g.size() > 2 && g.compare(g.size() - 2, 2, "_i") == 0;
+        std::string type = str ? "bstr" + bank : integer ? "s16" : "f40";
+        if (array) type = "barr" + bank + ":" + type;
+        else if (!str && !integer && t->second != ir::Type::F32) type = t->second == ir::Type::I32 ? "s32" : "s16";
+        std::set<std::string> done;
+        for (const auto& n : names) {
+            auto src = chain.varSource.find(n);
+            std::string name = src != chain.varSource.end() ? src->second : n;
+            for (auto& ch : name) ch = (char)std::tolower((unsigned char)ch);
+            if (array) name += "()";
+            if (!done.insert(name).second) continue;
+            mod.debugGlobals.push_back({name, g, type, "", false});
+        }
+    }
+}
+
 BasicCompileResult compileBasicToIR(const std::vector<uint8_t>& prg, const std::string& sourceName, bool speed,
                                     const BasicChainOptions* chain) {
     BasicCompileResult r;
@@ -5764,6 +5829,7 @@ BasicCompileResult compileBasicToIR(const std::vector<uint8_t>& prg, const std::
     r.warnings = c.warnings;
     r.exportMap = c.exportMap;
     r.ok = r.errors.empty() && r.module;
+    if (r.ok && chain && chain->debug) addDebugInfo(*r.module, c.varNames, sourceName, *chain);
     return r;
 }
 

@@ -80,6 +80,7 @@ Without `-o` the output is the input name with its extension replaced by `.prg` 
 | `--checks` | `--compile`: the checks of the program's own values and flow, as the interpreter's: ranges (`?ILLEGAL QUANTITY`), subscripts, `?SYNTAX ERROR` found when run, `RETURN` / `NEXT` / `RESUME` without their match, the `GOSUB` stack, `DEF FN` not defined. Off by default: none of them is compiled, a program is taken to be tested already (undefined behaviour: it goes on with the next statement); errors of files, the disk and memory stay, and `TRAP` without `--checks` warns (#489) |
 | `--line-numbers` | `--compile`: each line that can raise an error records its number, for the messages' ` IN line` and `EL` (as the interpreter's). Off by default: smaller and faster code (8 bytes a line), an error's message without ` IN line` and `EL` 65535 (#483) |
 | `--bank=N` | `--compile`: the arrays and the string variables in bank N (1, 4 or 5) instead of the program's heap in bank 0 (`--bank=0`, the default): room for 53 KB (bank 1) or 65 KB of them whatever the program's size, an element's access some 10 % slower (see Compiling, #580) |
+| `-g` | `--compile`, the [compiled procs](#compiled-procs-proc--compiled) and `--link`: also write `<output>.dbg`, the linked code's debug information (`ln45 -g`): source lines, procs, variables, for [dbg45](dbg45.md) ([Debugging Compiled Code](#debugging-compiled-code--g), #1201) |
 | `--speed`, `-Ospeed` | `--compile`: `-O3` and float `+ - * /` and comparisons by the library's RAM routines (`float_fast.s45`) instead of the ROM's: faster, with the ROM's rounding fixes (see Compiling) |
 | `--convert=<dialect>` (or `--convert <dialect>`) | Another BASIC's `.prg` or text listing as BASIC 65 basic45 source (`-o`: default the input name with `.bas`; `-o -` standard output), with warnings for what needs a hand: `basic7` (C128 BASIC 7.0), `basic35` (C16 / Plus/4 BASIC 3.5), `simons` (C64 Simons' BASIC and TSB), `tsbneo` (TSBneo: `AT(row, column)`), `basic8` (C128 BASIC 8) ([Converting BASIC 7.0 Programs](#converting-basic-70-programs-convertbasic7)) |
 | `--ntsc`, `--pal` | With `--convert`: the source machine's video timing, for `TEMPO` and BASIC 3.5's `SOUND` (default `--pal`) |
@@ -936,6 +937,75 @@ Call Graph
 `--bank` program (with the bank's allocator, `basic_bank.s45`), so the bank-0 access `__bas_aref` is discarded;
 without `--bank` the map has `__bas_aref` in its place. The map also has the symbols by address, the calls through
 pointers and the source lines.
+
+### Debugging Compiled Code (`-g`)
+
+With `-g` (#1201) the compiled program's link (`ln45 -g`) writes its debug information next to the output:
+`prog.dbg` for `-o prog.prg`, the file [dbg45](dbg45.md) and editors read (format: [ln45](ln45.md#debug-file)).
+`-v` says where (`Debug information: prog.dbg`). The program is the same with and without `-g`, byte for byte.
+
+```bash
+basic45 --compile -O2 -g prog.bas -o prog.prg
+dbg45 prog.prg
+```
+
+```
+(dbg45) break prog.bas:7
+Breakpoint 1 at $234b: prog.bas:7
+(dbg45) run
+
+Breakpoint 1, main () at prog.bas:7
+7	    call show(i)
+(dbg45) print player$
+player$ = "ann"
+(dbg45) step
+show () at inc.bas:2
+2	  print "value"; v
+(dbg45) bt
+#0  show () at inc.bas:2
+#1  main () at prog.bas:7
+(dbg45) print grid(1, 2)
+grid(1, 2) = 1.5
+```
+
+What the `.dbg` holds for the compiled program:
+
+- **Lines**: each BASIC line's code under its **source** file and line (an `#include`d file's own; the file as the
+  preprocessor found it, `./inc.bas` as `inc.bas`), not the BASIC line number. A FOR loop's step code (where `NEXT`
+  goes) is its `FOR` line's; the start-up code the first line's. A tokenized `.prg` input has no source: its lines
+  are the BASIC line numbers, in a file named as the `.prg`.
+- **Functions**: the program is `main`, and each proc (`proc name` … `endproc`) a function of its body's lines
+  (`"entry": "gosub"`: entered by `call`'s `GOSUB`, not a `JSR`). `break show` stops at the proc's first statement;
+  dbg45 reads BASIC's GOSUB stack (`__bas_stk`) for the call stack and `finish`, and `next` runs over a `GOSUB`
+  (to a proc or a label) as over a call. The proc line itself is the `GOTO` around the proc, the code before it.
+- **Variables**: every BASIC variable is a global, under its **source** name in lower case, with its suffix (the
+  two-character name the program has after renaming is not used: `player$`, not `pl$`; with `--keep-names` the
+  names as written), an array with `()` (`grid()`): BASIC tells `grid` and `grid()` apart. A proc's parameters are
+  globals too (as in BASIC). Their types (lib45.md 1.12's descriptors, and BASIC's own):
+
+  | Variable | Type | Storage |
+  |----------|------|---------|
+  | float `x` | `f40` | the CBM 5-byte float |
+  | float narrowed to an integer (whole numbers only, see Compiling) | `s16` / `s32` | 2 or 4 bytes |
+  | integer `x%` | `s16` | 2 bytes, signed |
+  | string `x$` | `bstr` | a 2-byte pointer to the string's length byte and its characters (PETSCII; `__bas_empty` for `""`) |
+  | string, `--bank=N` | `bstr@N` | a 2-byte offset in bank N (0: `""`) of the length byte and characters |
+  | array `x()`, `x%()`, `x$()` | `barr:f40`, `barr:s16`, `barr:bstr` | a 2-byte pointer (0: not made yet) to the array's block: the number of dimensions (1 byte), each dimension's size (its `DIM` + 1, 2 bytes), then the elements, the first subscript varying fastest |
+  | array, `--bank=N` | `barr@N:T` | the same as a 2-byte offset in bank N (string elements `bstr@N`) |
+
+  dbg45 shows a string's text, an array as `dim(3, 4) {…}` (its first 16 elements) and takes BASIC's names:
+  `print name$`, `print count%`, `print grid(1, 2)` (an element), `print grid()` (the array), in any case
+  (`print GRID(1,2)`). An array parameter of a compiled proc (the interpreted program's array) is not described.
+
+**Compiled procs** (`proc … compiled`): `basic45 -g prog.bas` gives the compiled procs' program the same
+information (their lines, each proc a function, their variables); the interpreted program has none (the
+interpreter runs it). The `.dbg` names the procs' code where it is linked after the BASIC program; a debugger stops
+at its breakpoints when the program calls a compiled proc. **`--link`**: the linked C code's debug information
+(cc45's: its lines, functions and variables), with `--compile` and without.
+
+Tests: `test_debug_info.sh` (the lines of a program and of its `#include`d file, procs, variables and types,
+`--keep-names`, `--bank`, a compiled proc, `--link`; the same program without `-g`), `test_dbg45.sh` (a dbg45
+session on a compiled program in xemu).
 
 ## Formatting
 

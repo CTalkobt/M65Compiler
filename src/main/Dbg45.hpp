@@ -80,6 +80,14 @@ public:
     std::string sourceLine(int file, int line);
     int sourceLineCount(int file);                    // 0: the source file cannot be read
     std::string location(const Dbg45Frame& f);       // "sum (p=...) at file.c:20"
+    // Compiled BASIC (basic45 -g, #1201): an array's block (barr[@N]:T: its
+    // address, each dimension's size, the element type; false: not made yet
+    // or unreadable), an element by its subscripts (the first varying
+    // fastest), and the GOSUB stack's return addresses (the innermost first;
+    // empty without one)
+    bool basicArray(const Dbg45Value& v, uint32_t& base, std::vector<int>& sizes, std::string& elem);
+    bool basicElement(Dbg45Value& v, const std::vector<long>& subs, std::string& err);
+    std::vector<uint16_t> gosubReturns();
 
 private:
     XemuMonitor mon;

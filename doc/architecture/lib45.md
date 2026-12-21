@@ -222,7 +222,13 @@ struct|union NAME SIZE member@offset:type ...      ; a bit-field: member@offset.
 procedure a `func LABEL seg:text+OFFSET LENGTH` entry (its code; static
 functions too, which have no export; in every object with debug
 information: variables, types or line info), which ln45 `-g` turns into the
-debug file's functions
+debug file's functions. A `srcfunc NAME FIRST LAST FILE` entry (basic45 `-g`'s procs, #1201) is a function
+given by its source lines: the code of lines FIRST..LAST of FILE (the rest of the entry, spaces and all) in this
+object, which ln45 `-g` makes a function of each run of (to the next line of other code, or the end of the
+function it is in), marked `"entry": "gosub"`. Compiled BASIC's variables use descriptors of their own:
+`bstr` (a 2-byte pointer to a length byte and the characters), `barr:T` (a 2-byte pointer to an array block:
+the dimensions' count, each one's size as a word, then the elements of type T), and `bstr@N` / `barr@N:T` for a
+2-byte offset in bank N (basic45.md, Debugging Compiled Code)
 - **kind**: `global`, `static` (a file's static, or a function's static
   local), `local`, `param`.
 - **scope**: the function's label (`_main`, a static function's renamed one)

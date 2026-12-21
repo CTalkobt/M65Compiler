@@ -5206,10 +5206,12 @@ void O45Linker::writeDebugFile(std::ostream& out, const std::string& program) co
             ws >> kind >> name;
             if (kind == "func") present.insert(name);
         }
+        std::vector<std::pair<int64_t, int64_t>> spans;   // its functions' code
         for (const auto& v : in.obj.debugVars) {
             std::istringstream ws(v);
             std::string kind;
             ws >> kind;
+            if (kind == "srcfunc") continue;   // (below)
             if (kind == "func") {
                 std::string name, loc;
                 uint32_t len = 0;
@@ -5222,6 +5224,7 @@ void O45Linker::writeDebugFile(std::ostream& out, const std::string& program) co
                 funcs << (ffirst ? "\n    " : ",\n    ") << "{\"name\": " << esc(name) << ", \"start\": " << a
                       << ", \"end\": " << a + len << ", \"overlay\": " << ovlName(ovl) << ", \"object\": " << i << "}";
                 ffirst = false;
+                spans.push_back({a, a + len});
                 continue;
             }
             std::string scope, name, type, loc;
@@ -5252,6 +5255,45 @@ void O45Linker::writeDebugFile(std::ostream& out, const std::string& program) co
                  << (scope == "-" ? "null" : esc(scope)) << ", \"name\": " << esc(name) << ", \"type\": "
                  << esc(retype(i, type)) << ", \"location\": " << where << ", \"object\": " << i << "}";
             vfirst = false;
+        }
+        // A function given by its source lines (basic45 -g's procs, #1201):
+        // "srcfunc NAME FIRST LAST FILE", the code of lines FIRST..LAST of FILE
+        // in this object: a function for each run of them (by address, to the
+        // next line of other code, or the end of the function they are in),
+        // entered by a jump (a GOSUB), not a JSR: "entry": "gosub"
+        std::vector<MergedLineEntry> own;
+        for (const auto& v : in.obj.debugVars) {
+            if (v.rfind("srcfunc ", 0) != 0) continue;
+            std::istringstream ws(v.substr(8));
+            std::string name, file;
+            int first = 0, last = 0;
+            if (!(ws >> name >> first >> last)) continue;
+            std::getline(ws, file);
+            if (!file.empty() && file[0] == ' ') file.erase(0, 1);
+            if (own.empty()) {
+                for (const auto& li : in.obj.lineInfos)
+                    own.push_back({textAddrOf(in, li.textOffset),
+                                   li.fileIndex < in.obj.lineFiles.size() ? in.obj.lineFiles[li.fileIndex] : "",
+                                   (int)li.line, in.ovlAt(li.textOffset)});
+                std::stable_sort(own.begin(), own.end(),
+                                 [](const MergedLineEntry& a, const MergedLineEntry& b) { return a.address < b.address; });
+            }
+            auto mine = [&](const MergedLineEntry& e) { return e.file == file && e.line >= first && e.line <= last; };
+            for (size_t k = 0; k < own.size();) {
+                if (!mine(own[k])) { k++; continue; }
+                size_t j = k;
+                while (j < own.size() && mine(own[j]) && own[j].ovl == own[k].ovl) j++;
+                int64_t start = own[k].address, end = -1;
+                if (j < own.size()) end = own[j].address;
+                else
+                    for (const auto& [a, b] : spans) if (start >= a && start < b) end = b;
+                if (end > start)
+                    funcs << (ffirst ? "\n    " : ",\n    ") << "{\"name\": " << esc(name) << ", \"start\": " << start
+                          << ", \"end\": " << end << ", \"overlay\": " << ovlName(own[k].ovl) << ", \"object\": " << i
+                          << ", \"entry\": \"gosub\"}";
+                ffirst = ffirst && !(end > start);
+                k = j;
+            }
         }
     }
     out << "  \"functions\": [" << funcs.str() << "\n  ],\n";

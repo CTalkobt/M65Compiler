@@ -306,6 +306,7 @@ BasicStructuredResult lowerBasicStructured(const std::string& fullSource,
             r.compiledOrigin = u.origin;
             r.compiledProcs = u.compiledProcs;
             r.compiledArgs = u.compiledArgs;
+            r.compiledProcRanges = u.procRanges;
             r.errors = u.errors;
         }
         if (mode != BasicLowerMode::Interpreted) source = fullSource;
@@ -692,7 +693,7 @@ BasicStructuredResult lowerBasicStructured(const std::string& fullSource,
                         error(lineNum, "proc " + m[1].str() + " compiled: a parameter is a float, % or string variable, or an array (a()), not " + p);
                 }
                 if (!stack.empty()) error(lineNum, "proc inside a block");
-                stack.push_back(Block{'p', nextId++, false, lineNum, 0, ""});
+                stack.push_back(Block{'p', nextId++, false, lineNum, 0, m[1].str()});
                 curProc = lower(m[1].str());
                 labelAlone();
                 // (a label of its own: the line is reached, by the entry)
@@ -713,7 +714,7 @@ BasicStructuredResult lowerBasicStructured(const std::string& fullSource,
                                                                    "--compile, which compiles the whole program")
                                                      : std::string("an array is a parameter of a compiled proc only")));
             int id = nextId++;
-            stack.push_back(Block{'p', id, false, lineNum, 0, ""});
+            stack.push_back(Block{'p', id, false, lineNum, 0, m[1].str()});
             // The GOTO around the proc (#605): none where the line before
             // cannot run into it (a GOTO, RETURN, END; a proc that needed
             // none); right after another proc, that proc's GOTO jumps
@@ -739,6 +740,7 @@ BasicStructuredResult lowerBasicStructured(const std::string& fullSource,
             }
             Block b = stack.back();
             stack.pop_back();
+            r.procRanges.push_back({b.var, b.line, lineNum});
             // (a compiled proc's end: its result 0, #577; none after a
             // RETURN that cannot fall through)
             if (!unit) emit(prefix + "return", lineNum);

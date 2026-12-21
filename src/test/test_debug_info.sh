@@ -214,5 +214,58 @@ rm -f $T/prog.map
 ./bin/objdump45 -d $T/prog.prg | grep -q "<_sum>:" && ./bin/objdump45 -d $T/prog.prg | grep -q "prog.c:9" &&
     pass || fail "objdump45 -d does not use the .dbg"
 
+# --- basic45 -g: compiled BASIC (#1201) -------------------------------------
+# the line table names the source lines (an #include'd file's too), the procs
+# are functions (entered by a GOSUB), the variables have their source names
+# and BASIC's types; the program is the same without -g
+mkdir -p $T/bas
+printf 'proc show(v)\n  print "value"; v\n  total = total + v\nendproc\n' > $T/bas/inc.bas
+printf '#include "inc.bas"\n  score%% = 5\n  player$ = "ann"\n  dim grid(3, 4)\n  rate = 1.5\n  for i = 1 to 3\n    call show(i)\n  next\n  grid(1, 2) = rate\n  print player$; score%%; total\n  end\n' > $T/bas/prog.bas
+B=../../../../bin/basic45
+rm -f $T/bas/*.dbg
+if (cd $T/bas && $B --compile -O2 -g prog.bas -o g.prg >/dev/null 2>&1) && [ -f $T/bas/g.dbg ]; then
+    # (prog.bas's and inc.bas's lines; show holds inc.bas's body, none of prog.bas)
+    jq $T/bas/g.dbg "(lambda p, i: {l[2] for l in d['lines'] if l[1] == p} >= {2, 3, 5, 6, 7, 9, 10} and
+        {l[2] for l in d['lines'] if l[1] == i} >= {2, 3, 4} and
+        any(x['name'] == 'show' and x.get('entry') == 'gosub' and
+            all(x['start'] <= l[0] < x['end'] for l in d['lines'] if l[1] == i and l[2] in (2, 3)) and
+            not any(x['start'] <= l[0] < x['end'] for l in d['lines'] if l[1] == p) for x in d['functions']) and
+        '_main' in [x['name'] for x in d['functions']])(d['files'].index('prog.bas'),
+        [k for k, n in enumerate(d['files']) if n.endswith('inc.bas')][0])" &&
+        pass || fail "basic45 --compile -g: the lines and functions of $T/bas/g.dbg"
+    jq $T/bas/g.dbg "{(v['name'], v['type']) for v in d['variables'] if v['scope'] is None and v['location']} >=
+        {('score%', 's16'), ('player\$', 'bstr'), ('grid()', 'barr:f40'), ('rate', 'f40'), ('total', 'f40'), ('v', 's16')}" &&
+        pass || fail "basic45 --compile -g: the variables of $T/bas/g.dbg"
+else
+    fail "basic45 --compile -g wrote no g.dbg"
+fi
+(cd $T/bas && $B --compile -O2 prog.bas -o n.prg >/dev/null 2>&1) && [ ! -f $T/bas/n.dbg ] && cmp -s $T/bas/g.prg $T/bas/n.prg &&
+    pass || fail "basic45 --compile: the program changes with -g (or a .dbg without it)"
+# --keep-names: the names as written; --bank=4: the strings and arrays there
+(cd $T/bas && $B --compile -O2 -g --keep-names --bank=4 prog.bas -o k.prg >/dev/null 2>&1) &&
+    jq $T/bas/k.dbg "{(v['name'], v['type']) for v in d['variables'] if v['scope'] is None} >=
+        {('score%', 's16'), ('player\$', 'bstr@4'), ('grid()', 'barr@4:f40')}" &&
+    pass || fail "basic45 --compile -g --keep-names --bank=4: $T/bas/k.dbg"
+# a compiled proc in an interpreted program: its lines, itself and its variables
+printf 'start: n = 5\n  call tri(n) to t\n  print "sum ="; t\n  end\nproc tri(m) compiled\n  zsum = 0\n  for j = 1 to m : zsum = zsum + j : next\n  return zsum\nendproc\n' > $T/bas/mix.bas
+(cd $T/bas && $B -O2 mix.bas -o mixn.prg >/dev/null 2>&1) && [ ! -f $T/bas/mixn.dbg ] &&
+    (cd $T/bas && $B -O2 -g mix.bas -o mix.prg >/dev/null 2>&1) && cmp -s $T/bas/mix.prg $T/bas/mixn.prg &&
+    jq $T/bas/mix.dbg "{l[2] for l in d['lines'] if d['files'][l[1]] == 'mix.bas'} >= {6, 7, 8} and
+        not any(d['files'][l[1]] == 'mix.bas' and l[2] < 5 for l in d['lines']) and
+        any(f['name'] == 'tri' and f.get('entry') == 'gosub' for f in d['functions']) and
+        {(v['name'], v['type']) for v in d['variables'] if v['scope'] is None} >= {('zsum', 'f40'), ('m', 'f40')}" &&
+    pass || fail "basic45 -g, a compiled proc: $T/bas/mix.dbg"
+# --link: the C code's debug information
+printf 'unsigned int twice(unsigned char a) {\n    unsigned int r = a * 2;\n    return r;\n}\n' > $T/bas/twice.c
+printf '  sys {twice}, 21 : rreg lo, hi\n  print lo + 256 * hi\n' > $T/bas/link.bas
+(cd $T/bas && $B -O2 -g --link twice.c link.bas -o link.prg >/dev/null 2>&1) &&
+    jq $T/bas/link.dbg "'_twice' in [f['name'] for f in d['functions']] and any(f.endswith('twice.c') for f in d['files'])" &&
+    pass || fail "basic45 -g --link: $T/bas/link.dbg"
+# -g with nothing linked (a BASIC program for the interpreter): a warning, no .dbg
+printf '  print "hi"\n' > $T/bas/plain.bas
+(cd $T/bas && $B -g plain.bas -o plain.prg 2>&1 | grep -q "warning: -g needs --compile") && [ -f $T/bas/plain.prg ] &&
+    [ ! -f $T/bas/plain.dbg ] &&
+    pass || fail "basic45 -g without a link: no warning, or a .dbg"
+
 echo "debug info tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

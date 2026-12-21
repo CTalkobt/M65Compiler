@@ -4,6 +4,28 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### basic45 `--compile -g`: debug information for compiled BASIC (#1201)
+
+- `basic45 --compile -g` (and `-g` for compiled procs, `proc … compiled`, and `--link` builds) links with
+  `ln45 -g`: `<output>.dbg` next to the program (`-v` says where), so dbg45 (and m65ide through it) debugs compiled
+  BASIC as C. The program is the same with and without `-g`, byte for byte.
+- Lines: each BASIC line's code under its source file and line (an `#include`d file's own), not the BASIC line
+  number; a FOR loop's step code is its `FOR` line's.
+- Functions: the program is `main`, each proc a function of its body's lines: an object's new `srcfunc NAME FIRST
+  LAST FILE` debug entry, which ln45 turns into the code of those lines, `"entry": "gosub"` in the `.dbg`.
+- Variables: every BASIC variable under its source name (not the two-character rename: `player$`, an array
+  `grid()`) with BASIC's types: `f40`, `s16` (`%`, or a float narrowed to an integer), `bstr` (a pointer to a
+  length byte and the characters), `barr:T` (a pointer to the array's block: dimensions, sizes, elements);
+  `bstr@N` / `barr@N:T` with `--bank=N`.
+- dbg45: compiled BASIC's strings and arrays (`print name$`, `print grid(1, 2)`, `print grid()`), names in any
+  case; a proc's call stack and `finish` from BASIC's GOSUB stack, `next` runs over a `GOSUB`; the innermost
+  function at an address (a proc within `main`); an address in no function (the library's code) has no line.
+- dbg45: a positive CBM float was shown negative (`1.5` as `-0.5`: the mantissa's top byte shifted into the sign
+  of an `int`).
+- Tests: `test_debug_info.sh` (lines of a program and its `#include`d file, procs, variables and their types,
+  `--keep-names`, `--bank=4`, a compiled proc, `--link`, the same program without `-g`), `test_dbg45.sh` (a dbg45
+  session on a compiled program in xemu).
+
 ### ca45: `txa / cmp #n` as `cpx #n` (#776)
 
 - The test of a loop counter in a register, `txa / cmp #n` (`tya`, `tza`; `n` a constant or a patched immediate),

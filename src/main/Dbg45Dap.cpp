@@ -151,7 +151,7 @@ struct Dap {
         Json j = Json::object();
         j.set("name", name).set("value", d.format(v)).set("type", v.type);
         bool aggregate = !v.type.empty() && (v.type[0] == '[' || v.type[0] == '&' || v.type.rfind("struct:", 0) == 0 ||
-                                             v.type.rfind("union:", 0) == 0);
+                                             v.type.rfind("union:", 0) == 0 || v.type.rfind("barr", 0) == 0);
         if (aggregate) {
             handles[nextHandle] = v;
             j.set("variablesReference", nextHandle++);

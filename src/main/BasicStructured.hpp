@@ -66,6 +66,11 @@ struct BasicStructuredResult {
     std::vector<int> compiledOrigin;
     std::vector<std::string> compiledProcs;
     size_t compiledArgs = 0;                              // the most parameters
+    // each proc's name and input lines (its proc line, its endproc line), for
+    // the debug information's functions (-g, #1201); the compiled procs' of
+    // compiledText in compiledProcRanges
+    struct ProcRange { std::string name; int first = 0, last = 0; };
+    std::vector<ProcRange> procRanges, compiledProcRanges;
 };
 
 // fileOf(line): the source file of an input line, for incbin/datainc paths

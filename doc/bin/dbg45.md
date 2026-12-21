@@ -1,6 +1,6 @@
 # dbg45 — Source-Level Debugger
 
-`dbg45` debugs a cc45 program by its C source in xemu: breakpoints by line and function, stepping by line, the call stack, and variables by name and type. It reads the program's debug file (`program.dbg`, from `ln45 -g` or `cc45 -g`: [ln45.md](ln45.md#debug-file)), starts xemu with the program and drives it through xemu's monitor socket. The same debugger speaks the Debug Adapter Protocol (`--dap`), which the VS Code extension in `tools/ide` uses (#202).
+`dbg45` debugs a cc45 program by its C source in xemu: breakpoints by line and function, stepping by line, the call stack, and variables by name and type. It reads the program's debug file (`program.dbg`, from `ln45 -g` or `cc45 -g`: [ln45.md](ln45.md#debug-file)), starts xemu with the program and drives it through xemu's monitor socket. The same debugger speaks the Debug Adapter Protocol (`--dap`), which the VS Code extension in `tools/ide` uses (#202). A compiled BASIC program (`basic45 --compile -g`, compiled procs with `-g`) is debugged the same way, by its BASIC source ([Compiled BASIC](#compiled-basic)).
 
 ## Requirements
 
@@ -135,7 +135,24 @@ main () at sum.c:14
 - **Breakpoints** are xemu's `k` list: they stop before the instruction at the address. A stop at an address whose bytes are not the program's (the ROM's code, mapped there while BASIC runs before the program is loaded) resumes by itself. A function breakpoint covers both entries of a static-allocation function (`f` and `f__sac`, which callers that know it call).
 - **next** and **finish** set temporary breakpoints (the function's other line starts and its return address; the return address) and run at full speed, going on past a stop deeper in the stack (recursion). **step** runs one instruction at a time until the line changes (xemu's monitor answers once a frame while paused, so long lines step slowly). A call cc45 inlined (`-O2`'s small functions) is part of its statement's line: `next` and `step` go over it, and the function's own lines are not stepped through.
 - **The call stack**: the return addresses on the CPU stack that a `JSR` (or `BSR`) into the frame's function pushed, from SP up to `__stack_top`.
-- **Variables**: the debug file gives each one's place: a fixed address (globals, statics, a static-allocation function's locals and parameters, a base-page block's bytes), a byte of the base page the code runs with (the B register: the program's, or an interrupt handler's own), a frame offset from the frame pointer at `$FD/$FE`, or registers. A caller's base-page, frame and register values are not shown (the callee may have changed them). A local kept in storage shared with another the function does not have live at the same time shows that one's value while it is not live. Types: integers by size and signedness (cc45's plain types are unsigned), `char` with its PETSCII character, `bool`, the CBM 5-byte float, pointers (`char *` with its string), arrays (`char` arrays as strings), structs and unions with bit-fields, a struct parameter passed by copy.
+- **Variables**: the debug file gives each one's place: a fixed address (globals, statics, a static-allocation function's locals and parameters, a base-page block's bytes), a byte of the base page the code runs with (the B register: the program's, or an interrupt handler's own), a frame offset from the frame pointer at `$FD/$FE`, or registers. A caller's base-page, frame and register values are not shown (the callee may have changed them). A local kept in storage shared with another the function does not have live at the same time shows that one's value while it is not live. Types: integers by size and signedness (cc45's plain types are unsigned), `char` with its PETSCII character, `bool`, the CBM 5-byte float, pointers (`char *` with its string), arrays (`char` arrays as strings), structs and unions with bit-fields, a struct parameter passed by copy; compiled BASIC's strings and arrays.
+
+## Compiled BASIC
+
+`basic45 --compile -O2 -g prog.bas -o prog.prg` writes `prog.dbg` ([basic45](basic45.md#debugging-compiled-code--g), #1201): the
+lines are the BASIC source's (`break prog.bas:12`, an `#include`d file's `break inc.bas:3`), the program is `main`
+and each proc a function (`break show`). What differs from C:
+
+- **Procs are entered by `GOSUB`** (the debug file's `"entry": "gosub"`), their return addresses on BASIC's GOSUB
+  stack (`__bas_stk`), not the CPU's: `bt` shows the procs a `call` entered and the line of each `call`; `finish`
+  runs to the proc's return; `next` runs over a `GOSUB` (a `call`, or a `GOSUB` to a label) as over a call. A
+  proc is a part of `main` (its code within main's): `break` and `step` take the innermost.
+- **Variables are BASIC's** globals, by their source names: `print score%`, `print name$` (its text),
+  `print grid(1, 2)` (an element: subscripts separated by commas, the first varying fastest in memory),
+  `print grid()` (the array: `dim(3, 4) {…}`, its first 16 elements); a name in any case (`print SCORE%`). A float
+  narrowed to an integer by the compiler shows as one.
+- A compiled proc of an interpreted program runs when BASIC calls it: the program does not end at `__exit` (BASIC
+  goes on after it), so `continue` after the last breakpoint runs until `--timeout`, or `kill`.
 
 ## Debug Adapter Protocol
 

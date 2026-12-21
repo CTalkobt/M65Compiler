@@ -2,6 +2,7 @@
 #include "DbgFile.hpp"
 #include "MiniJson.hpp"
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 
@@ -44,6 +45,7 @@ bool DbgFile::load(const std::string& path, std::string& err) {
             df.end = (uint32_t)f.numAt("end");
             df.overlay = ovlOf(f.at("overlay"));
             df.object = (int)f.numAt("object");
+            df.gosub = f.strAt("entry") == "gosub";
             functions.push_back(df);
         }
     std::sort(functions.begin(), functions.end(), [](const DbgFunction& a, const DbgFunction& b) { return a.start < b.start; });
@@ -84,9 +86,13 @@ bool DbgFile::load(const std::string& path, std::string& err) {
 }
 
 const DbgFunction* DbgFile::functionAt(uint32_t addr, int overlay) const {
+    const DbgFunction* best = nullptr;
     for (const auto& f : functions)
-        if (addr >= f.start && addr < f.end && (f.overlay == overlay || !overlay || !f.overlay)) return &f;
-    return nullptr;
+        if (addr >= f.start && addr < f.end && (f.overlay == overlay || !overlay || !f.overlay) &&
+            (!best || f.end - f.start < best->end - best->start ||
+             (f.end - f.start == best->end - best->start && f.gosub)))
+            best = &f;
+    return best;
 }
 
 std::string DbgFile::cName(const std::string& label) const {
@@ -127,6 +133,9 @@ const DbgLine* DbgFile::lineAt(uint32_t addr, int overlay) const {
         if (!best || l.addr != best->addr) { best = &l; second = nullptr; }
         else if (!second) second = &l;
     }
+    // (an address in no function, the library's code: not a line of one
+    // before it, #1201)
+    if (!f && best && functionAt(best->addr, overlay)) return nullptr;
     if (best && second && second->file == best->file && second->line > best->line) return second;
     return best;
 }
@@ -175,6 +184,12 @@ const DbgVar* DbgFile::lookup(const std::string& name, const std::string& functi
     for (const auto& v : variables) if (v.name == name && v.scope.empty() && v.object == obj) return &v;
     for (const auto& v : variables) if (v.name == name && v.kind == "global") return &v;
     for (const auto& v : variables) if (v.name == name && v.scope.empty()) return &v;
+    auto same = [](const std::string& a, const std::string& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+            return std::tolower((unsigned char)x) == std::tolower((unsigned char)y);
+        });
+    };
+    for (const auto& v : variables) if (same(v.name, name) && v.scope.empty()) return &v;
     return nullptr;
 }
 
@@ -187,6 +202,7 @@ int DbgFile::sizeOf(const std::string& type) const {
         return n * sizeOf(t.substr(close + 1));
     }
     if (!t.empty() && t[0] == '*') return 2;
+    if (t.rfind("bstr", 0) == 0 || t.rfind("barr", 0) == 0) return 2;   // (BASIC's: a pointer or offset)
     if (t == "char" || t == "u8" || t == "s8" || t == "bool") return 1;
     if (t == "u16" || t == "s16") return 2;
     if (t == "u32" || t == "s32") return 4;
