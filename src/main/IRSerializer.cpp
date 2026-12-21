@@ -157,6 +157,7 @@ void put(Out& o, const ir::Function& f) {
     o.u(f.optOverrides.size());
     for (const auto& [k, v] : f.optOverrides) { o.str(k); o.b(v); }
     o.b(f.argLists);
+    o.b(f.inlineVars);
     putSet(o, f.addressTakenLabels);
     o.s(f.retAddrSlot);
     o.s(f.align);
@@ -288,7 +289,7 @@ void put(Out& o, const CodegenOptions& c) {
     for (const auto& [f, vars] : c.zpPlan) { o.str(f); putSet(o, vars); }
     o.u(c.zpPlanHash);
     o.b(c.opmark); o.b(c.clobberTrace);
-    o.b(c.zpArgs); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.frameSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
+    o.b(c.zpArgs); o.b(c.inlineVars); o.e(c.loopRotation); o.b(c.sacSlotSharing); o.b(c.frameSlotSharing); o.b(c.floatCopyCall); o.b(c.floatCopyCallAlways);
     o.s(c.linkInlineSize);
     putSet(o, c.irPassesOn);
     o.s(c.irUnrollBytes);
@@ -385,6 +386,7 @@ void get(In& i, ir::Function& f) {
     f.inlineCandidate = i.b();
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.optOverrides[k] = i.b(); }
     f.argLists = i.b();
+    f.inlineVars = i.b();
     getSet(i, f.addressTakenLabels);
     f.retAddrSlot = i.i();
     f.align = i.i();
@@ -507,7 +509,7 @@ void get(In& i, CodegenOptions& c) {
     for (uint64_t n = i.u(); n; n--) { std::string f = i.str(); getSet(i, c.zpPlan[f]); }
     c.zpPlanHash = (uint32_t)i.u();
     c.opmark = i.b(); c.clobberTrace = i.b();
-    c.zpArgs = i.b(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b(); c.frameSlotSharing = i.b();
+    c.zpArgs = i.b(); c.inlineVars = i.b(); c.loopRotation = i.e<CodegenOptions::Rotation>(); c.sacSlotSharing = i.b(); c.frameSlotSharing = i.b();
     c.floatCopyCall = i.b(); c.floatCopyCallAlways = i.b();
     c.linkInlineSize = (int)i.s();
     getSet(i, c.irPassesOn);

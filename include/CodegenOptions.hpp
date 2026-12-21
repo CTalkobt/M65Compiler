@@ -44,6 +44,7 @@ struct CodegenOptions {
     // -f / -fno- and the -O level; a function's #pragma cc45 optimize(...)
     // in its IR wins)
     bool zpArgs = true;             // ZpArgs: parameter copy lists (#359)
+    bool inlineVars = false;        // InlineVars: variables in instruction operands (#776)
     // (ROTATE_OFF_OS: off as -Os's, which a __budget(cycles = n) function's
     // code leaves for the trial, #1166)
     enum Rotation { ROTATE_OFF, ROTATE_IF_SMALLER, ROTATE_ALWAYS, ROTATE_OFF_OS };

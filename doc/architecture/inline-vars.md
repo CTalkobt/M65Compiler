@@ -4,7 +4,7 @@ Design notes for keeping a variable in the operand of the instruction that
 reads it, the hand-coder's self-modifying trick: a byte in an immediate
 (`cmp #n`, its `n` stored into the instruction), or a pointer in the address
 of an indexed instruction (`lda $nnnn,x`, its `$nnnn` stored there). Status:
-in progress, v2.0.
+step 1 (pointers indexed in loops) done; steps 2 and 3 planned, v2.0.
 
 ## Decisions (2026-12-20)
 
@@ -21,9 +21,13 @@ Only a function whose code and variables are its own while it runs:
 
 - static allocation (SAC): not recursive, not on a call cycle; not an
   `__interrupt` handler, not `__naked`;
-- code in RAM that stays put while the function runs: not `__far`, not in an
-  overlay (to be checked: a copied overlay's code may be copied in again
-  from its image while the function is active, losing the stored values);
+- code in RAM that stays put while the function runs: not `__far` or
+  `__bank(n)`, not compiled into a copied overlay (`-foverlay`, `#pragma cc45
+  overlay`: a call to another overlay of its region copies its image back in
+  on the return, losing the stored values). Mapped overlays run where they
+  are kept, so an object ln45 moves there (`--far-object`) keeps them;
+- no `bytes` or `total_bytes` budget on the function and no budget block in
+  it (the stores on entry make the code larger);
 - no register arguments live on entry (`__regparm`), so the stores that set
   the operands up may use A;
 - not with `-O0` or `#pragma cc45 optimize(off)`.

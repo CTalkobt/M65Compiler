@@ -286,9 +286,17 @@ private:
     // An element address of a global used only as load/store addresses, its
     // index in the base page (#318): each access is base+off,y (Y = the
     // index: a byte one, or index * stride in an array of at most 256 bytes)
-    struct ElemY { ir::Operand base; int elemOffset; ir::Operand index; int stride; };
+    // (inlinePtr, #776: base a pointer kept in the address of each access,
+    // lda $nnnn,y, the address stored there on entry: inlineSites_)
+    struct ElemY { ir::Operand base; int elemOffset; ir::Operand index; int stride; bool inlinePtr = false; };
     std::map<uint32_t, ElemY> elemAbsY_;
     std::set<uint32_t> zextSkip_;   // ZEXTs whose one use is such an index (not emitted)
+    // Variables in instruction operands (#776): each access through a pointer
+    // kept in its address, its label (lda.abs $0000,y after it); the pointer
+    // each label's address is stored from on entry, in order
+    std::map<const ir::Inst*, std::string> inlineSites_;
+    std::vector<std::pair<ir::Operand, std::string>> inlineSetup_;
+    bool inlineVarsHere(const ir::Function& fn);
     std::string elemYOperand(const ElemY& e);   // Y set, the operand (name+off)
     std::map<uint32_t, ir::Operand> truncAlias_;
     // #1132: a byte TRUNC of (sym & 255) or (sym >> 8), sym an address:
