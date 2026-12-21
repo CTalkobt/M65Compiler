@@ -23,6 +23,8 @@ public:
 
     // Set include search paths
     void addIncludePath(const std::string& path);
+    /** Defines NAME before each preprocess() run, as `#define NAME value` at the top would (-D). */
+    void predefine(const std::string& name, const std::string& value);
 
     // Set current file and line (for __FILE__, __LINE__)
     void setCurrentFile(const std::string& filename) { currentFile = filename; }
@@ -46,6 +48,7 @@ private:
     std::vector<std::string> includePaths;
     std::vector<std::string> includedFiles;  // Track included files
     std::map<std::string, MacroDefinition> macros;
+    std::map<std::string, MacroDefinition> predefined;   // -D: set again by each preprocess()
     std::set<std::string> processedIncludes;  // Prevent circular includes
 
     struct ConditionalState {

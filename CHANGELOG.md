@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### basic45: `-D` defines a macro, each `-I` adds a directory (#1197, #1198)
+
+- `-D NAME[=VALUE]` (`-DNAME` too) defines a preprocessor macro before the source is read, as `#define NAME VALUE`
+  at its top would (`-D NAME` alone: the value `1`, as cc45). It was taken as an unknown option and ignored, so an
+  `#ifdef DEBUG` part was always left out. A name that is not an identifier is an error.
+- `-I` adds a directory to the `#include` search list (`-Ipath` too), searched in the order given; a later `-I`
+  replaced an earlier one. Both in `--watch`'s rebuilds too.
+- Tests: `test_basic45.sh` (both flags, the search order, a bad name).
+
 ### cc45 / ca45: pointers in instruction operands, `-finline-vars` (#776, step 1)
 
 - In a loop that reads or writes through a parameter pointer by a byte index (`d[i]`), the pointer is kept in

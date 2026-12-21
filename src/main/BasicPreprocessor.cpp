@@ -21,9 +21,17 @@ void BasicPreprocessor::addIncludePath(const std::string& path) {
     includePaths.push_back(path);
 }
 
+void BasicPreprocessor::predefine(const std::string& name, const std::string& value) {
+    MacroDefinition m;
+    m.name = name;
+    m.value = value;
+    m.isParameterized = false;
+    predefined[name] = m;
+}
+
 std::string BasicPreprocessor::preprocess(const std::string& source, const std::string& filename) {
     includedFiles.clear();
-    macros.clear();
+    macros = predefined;
     conditionalStack.clear();
     processedIncludes.clear();
     lineOrigins.clear();
