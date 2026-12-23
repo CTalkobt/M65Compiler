@@ -25,6 +25,7 @@ struct Settings {
     bool warnUnderflow = false;
     bool verboseOptimizer = false;
     bool reportBudget = false;   // -Rbudget (#773)
+    bool optSize = false;        // -Os: code size over speed where the optimizer chooses
     bool budgetsToLink = false;  // (ln45's link-time code generation) every __budget left to the link's check
     std::vector<std::string> callTimeFiles;   // --call-times=FILE (#1185)
     bool traceMachState = false;

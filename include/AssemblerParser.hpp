@@ -99,6 +99,7 @@ public:
     bool optimize();
     bool verboseOptimizer = false;
     bool reportBudget = false;   // -Rbudget: each __budget's values, as notes (#773)
+    bool optSize = false;        // -Os: code size over speed (loop registers, __inline_var, #1206)
     bool budgetsToLink = false;  // every __budget left to ln45 (its link-time code generation, #773)
     bool skipOptimize = false;   // pass 2 lays the code out only (__budget exact's padding put in, #773)
     int budgetPadRounds = 0;     // (__budget exact: the times the code was padded and laid out again)

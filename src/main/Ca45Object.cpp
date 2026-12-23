@@ -36,6 +36,10 @@ Option applyOption(const std::string& arg, Settings& s, std::string& error) {
         std::string levelStr = arg.substr(2);
         if (!levelStr.empty() && levelStr[0] >= '0' && levelStr[0] <= '3') s.optimizationLevel = levelStr[0] - '0';
         else s.optimizationLevel = 2;  // -O defaults to O2
+        // -Os: -O2, code size over speed (cc45 -Os passes it, so it is in
+        // the IR record's assembler options too: ln45's link-time assembly
+        // chooses as ca45 did, #1206)
+        s.optSize = levelStr == "s";
         s.optFlags = OptimizationFlags::fromLevel(s.optimizationLevel);
     } else if (arg.compare(0, 2, "-P") == 0) {
         // Named optimization flags: -P<Name> to enable, -PNo<Name> to disable.
@@ -154,6 +158,7 @@ bool parse(Unit& unit, const std::string& sourceRaw, const std::string& inputFil
     parser.setBadNumbers(lexer.badNumbers());
     parser.verboseOptimizer = s.verboseOptimizer;
     parser.reportBudget = s.reportBudget;
+    parser.optSize = s.optSize;
     parser.budgetsToLink = s.budgetsToLink;
     parser.callTimeFiles = s.callTimeFiles;
     parser.traceMachState = s.traceMachState;

@@ -7,7 +7,8 @@
 # cc45 -fzp-plan): the check that the IR record holds everything (a field the
 # serializer misses makes some program differ) and that the choice is the plan's.
 #   - the xemu test programs, both conventions, built both ways (a fixed third
-#     of them; --all: every one)
+#     of them; --all: every one); at -Os a ninth of them and the __inline_var
+#     ones (ca45's -Os choices in the record's assembler options, #1206)
 #   - a mixed link: an LTO object, a -fno-lto one, an LTO library member; -O0
 #   - ln45 --no-lto; a record of another toolchain build (a warning, the
 #     machine code linked); a damaged record (an error); nm45 on an LTO object
@@ -25,14 +26,14 @@ bad() { echo "FAIL: $1"; failed=$((failed + 1)); }
 all=0
 [ "$1" = "--all" ] && all=1
 export BIN TMP
-one() {   # source, convention: SAME / DIFF / NOPLAN (the plan build's first link fails) / (both fail: nothing)
+one() {   # source, convention[, level]: SAME / DIFF / NOPLAN (the plan build's first link fails) / (both fail: nothing)
           # / CONV (different: the plan build bridges a call with a thunk, which LTO makes directly, B6)
-    local src=$1 conv=$2 fl=""
-    local b; b=$(basename "$src" .c)_$conv
+    local src=$1 conv=$2 opt=${3:--O2} fl=""
+    local b; b=$(basename "$src" .c)_$conv${3:+_$3}
     [ "$conv" = stack ] && fl="-fno-zpcall"
-    $BIN/cc45 -O2 $fl "$src" -o "$TMP/$b.l.prg" >/dev/null 2>&1; local rl=$?
-    $BIN/cc45 -O2 -fno-lto $fl "$src" -o "$TMP/$b.0.prg" "-Wl,--zp-plan-out=$TMP/$b.plan" >/dev/null 2>&1
-    $BIN/cc45 -O2 -fno-lto $fl "-fzp-plan=$TMP/$b.plan" "$src" -o "$TMP/$b.p.prg" -Wl,-v >"$TMP/$b.p.log" 2>&1; local rp=$?
+    $BIN/cc45 $opt $fl "$src" -o "$TMP/$b.l.prg" >/dev/null 2>&1; local rl=$?
+    $BIN/cc45 $opt -fno-lto $fl "$src" -o "$TMP/$b.0.prg" "-Wl,--zp-plan-out=$TMP/$b.plan" >/dev/null 2>&1
+    $BIN/cc45 $opt -fno-lto $fl "-fzp-plan=$TMP/$b.plan" "$src" -o "$TMP/$b.p.prg" -Wl,-v >"$TMP/$b.p.log" 2>&1; local rp=$?
     if [ $rl -ne 0 ] && [ $rp -ne 0 ]; then return 0; fi
     if [ ! -s "$TMP/$b.plan" ]; then echo "NOPLAN $b"
     elif [ $rl -ne $rp ]; then echo "EXIT $b (LTO $rl, plan $rp)"
@@ -51,6 +52,19 @@ if [ "$same" -gt 100 ] && ! grep -qv '^SAME\|^NOPLAN\|^CONV' "$TMP/progs.txt"; t
     ok "LTO: $same test programs byte-identical to the two-pass base-page plan build ($conv without the plan build's thunks)"
 else
     bad "LTO: programs that differ from the plan build ($same identical): $(grep -v '^SAME\|^NOPLAN\|^CONV' "$TMP/progs.txt" | head -5 | tr '\n' ' ')"
+fi
+# -Os (#1206): ca45's choices of code size over speed (loop registers) made
+# alike in ln45's assembly of the code generated at the link
+{ ls src/test-resources/*_xemu.c | awk -v all=$all 'all || NR % 9 == 4'
+  echo src/test-resources/test_inline_imm_xemu.c; echo src/test-resources/test_inline_var_xemu.c; } | sort -u |
+    while read -r f; do echo "$f zp -Os"; echo "$f stack -Os"; done |
+    xargs -P "${TEST_JOBS:-$(nproc)}" -L1 bash -c 'one "$0" "$1" "$2"' > "$TMP/progs_os.txt"
+same=$(grep -c '^SAME' "$TMP/progs_os.txt")
+if [ "$same" -gt 30 ] && grep -q '^SAME test_inline_imm_xemu_zp_-Os$' "$TMP/progs_os.txt" &&
+   grep -q '^SAME test_inline_var_xemu_stack_-Os$' "$TMP/progs_os.txt" && ! grep -qv '^SAME\|^NOPLAN\|^CONV' "$TMP/progs_os.txt"; then
+    ok "LTO -Os (#1206): $same test programs byte-identical to the -fno-lto plan build"
+else
+    bad "LTO -Os (#1206): programs that differ from the plan build ($same identical): $(grep -v '^SAME\|^NOPLAN\|^CONV' "$TMP/progs_os.txt" | head -5 | tr '\n' ' ')"
 fi
 
 # --- a mixed link ------------------------------------------------------------

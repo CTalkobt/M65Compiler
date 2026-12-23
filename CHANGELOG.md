@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: an `-Os` program linked with LTO is the `-fno-lto` one again (#1206)
+
+- cc45 `-Os` told ca45 to put code size first only through the environment (`CC45_OPT_SIZE`), which ln45's
+  in-process assembly of the code generated at the link never saw: an `-Os` program linked with LTO made `-O2`'s
+  loop-register choice and was a byte larger than the `-fno-lto` build. ca45 now takes `-Os` (`-O2`, code size over
+  speed), cc45 `-Os` passes it, and the IR record's assembler options carry it to ln45. `test_lto.sh` builds test
+  programs at `-Os` both ways and compares them; `test_inline_vars.sh` compares the `-Os` programs byte for byte again
+  instead of counting the patched instructions.
+
 ### basic45 `--compile -g`: debug information for compiled BASIC (#1201)
 
 - `basic45 --compile -g` (and `-g` for compiled procs, `proc … compiled`, and `--link` builds) links with

@@ -967,8 +967,8 @@ gen() {
 } > "$TMP/lr.s"
 # (the procs whose byte $32 stayed in memory, by the remark's line)
 inmem() { grep -o 'asm:[0-9]*: \[loop-regs\] loop 1: \$32 kept in memory (only read' "$1" | cut -d: -f2 | tr '\n' ' '; }
-env -u CC45_OPT_SIZE $BIN/ca45 -O -Roptimizer "$TMP/lr.s" -o "$TMP/lr.prg" > "$TMP/lr2.err" 2>&1
-CC45_OPT_SIZE=1 $BIN/ca45 -O -Roptimizer "$TMP/lr.s" -o "$TMP/lr.prg" > "$TMP/lrs.err" 2>&1
+$BIN/ca45 -O -Roptimizer "$TMP/lr.s" -o "$TMP/lr.prg" > "$TMP/lr2.err" 2>&1
+$BIN/ca45 -Os -Roptimizer "$TMP/lr.s" -o "$TMP/lr.prg" > "$TMP/lrs.err" 2>&1
 procline() { grep -n "proc $1\$" "$TMP/lr.s" | cut -d: -f1; }
 p_plain=$(procline _plain); p_byt=$(procline _byt)
 got2=$(inmem "$TMP/lr2.err"); gots=$(inmem "$TMP/lrs.err")

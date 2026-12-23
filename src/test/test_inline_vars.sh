@@ -117,11 +117,11 @@ void addk(unsigned char *d, unsigned char n, __inline_var unsigned char k) { uns
 void copy(const unsigned char *s, __inline_var unsigned char *d, unsigned char n) { unsigned char i; for (i = 0; i < n; i++) d[i] = s[i]; }
 EOF
 # the reads ca45 put in immediates, their mnemonics (its report)
-# (ca45 run as cc45 runs it: -Os's code size first, CC45_OPT_SIZE)
+# (ca45 run as cc45 runs it: -Os's code size first, ca45 -Os)
 vimms() {
-    local os=; [[ "$1" == *-Os* ]] && os=1
+    local os=; [[ "$1" == *-Os* ]] && os=-Os
     $CC $1 -S $T/v.c -o $T/v.s45 2> /dev/null &&
-        env ${os:+CC45_OPT_SIZE=1} ./bin/ca45 -Roptimizer $T/v.s45 -o $T/v.o45 2>&1 | grep "where the loop is entered, #776" | awk '{print $4}' | sort | tr '\n' ' '
+        ./bin/ca45 $os -Roptimizer $T/v.s45 -o $T/v.o45 2>&1 | grep "where the loop is entered, #776" | awk '{print $4}' | sort | tr '\n' ' '
 }
 [ "$(vimms -Os)" = "adc " ] && pass "-Os: the __inline_var byte k in its immediate (adc #), not the bound n" || fail "-Os: immediates: $(vimms -Os)"
 [ "$(vimms "-Os -fno-zpcall")" = "adc " ] && pass "-Os -fno-zpcall: k (in the static block) in its immediate" || fail "-Os -fno-zpcall: immediates: $(vimms "-Os -fno-zpcall")"
@@ -196,8 +196,8 @@ echo '__inline_var void f(void) {}' > $T/f.c
 $CC -O2 -S $T/f.c -o $T/f.s45 2> $T/f.log && grep -q "applies to a local variable or a parameter, not to the function 'f'" $T/f.log &&
     pass "on a function: a warning" || fail "on a function: $(head -1 $T/f.log)"
 
-# link-time code generation: the same patched code from the IR as cc45 makes
-# (-Os: a byte of the program differs without __inline_var too: the counts)
+# link-time code generation: the same patched code from the IR as cc45 makes,
+# the same program (-Os too: ca45 -Os in the IR record's options, #1206)
 count() { ./bin/objdump45 -d $1 2> /dev/null | grep -c -E "$2"; }
 for opt in "-O2" "-O2 -fno-zpcall" "-Os" "-Os -fno-zpcall"; do
     lib=lib/build/c45.lib; [[ "$opt" == *fno-zpcall* ]] && lib=lib/build/c45_stack.lib
@@ -211,7 +211,7 @@ for opt in "-O2" "-O2 -fno-zpcall" "-Os" "-Os -fno-zpcall"; do
     if [ "$pa" = "$pb" ] && [ "$ia" = "$ib" ] && [ "$pa" -ge 2 ] && [ "$ia" -ge 3 ]; then
         pass "$opt: link-time code generation patches the same ($pa addresses, $ia immediates)"
     else fail "$opt: LTO $pa addresses / $ia immediates, without $pb / $ib"; fi
-    case "$opt" in -O2*) cmp -s $T/lto.prg $T/nolto.prg && pass "$opt: the same program with and without" || fail "$opt: the programs differ" ;; esac
+    cmp -s $T/lto.prg $T/nolto.prg && pass "$opt: the same program with and without" || fail "$opt: the programs differ"
     ! grep -q "__inline_var" $T/ln.log && pass "$opt: ln45 does not repeat cc45's warnings" || fail "$opt: ln45: $(grep __inline_var $T/ln.log | head -1)"
 done
 

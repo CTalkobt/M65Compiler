@@ -224,7 +224,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
         // (a ZP-convention proc's parameter block, $10-$2F, is its own too:
         // the loops here have no call, #1140)
         const bool zpCall = cc45Proc && (ps->procCtx->funcFlags & FUNC_FLAG_ZP_CONV) != 0;
-        static const bool optSizeFile = getenv("CC45_OPT_SIZE") != nullptr;   // (-Os)
+        const bool optSizeFile = parser->optSize;   // (ca45 -Os, which cc45 -Os passes)
         // code size over speed at statement k: -Os's, or the innermost
         // __budget with one limit around it (.budget id, cycles, bytes, ...:
         // bytes only as -Os, cycles only as -O2, #1166)

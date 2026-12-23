@@ -800,6 +800,7 @@ int main(int argc, char** argv) {
                 config.optimizationLevel = 2;
                 setenv("CC45_MUL_CALL", "s", 1);   // (as 1; "s": -Os's, which a cycles budget's code leaves, #1166)
                 setenv("CC45_OPT_SIZE", "1", 1);   // (ln45 inlines into it only where no larger, #1086)
+                config.optSize = true;             // (ca45 -Os: code size over speed there too, #1206)
                 if (config.optOverrides.emplace("LoopRotation", false).second) config.osNoRotate = true;
                 // (larger: the stores on entry, #776; __inline_var still honoured)
                 if (config.optOverrides.emplace("InlineVars", false).second) config.osNoInlineVars = true;
