@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Release archives: the language server (#1210)
+
+- The archives hold `share/cc45/lsp-server` (`server.js` and its `data/`, from `make install`, #1208), for
+  editors and m65ide's live checking; their `README.txt` says it needs Node.js 18 or later and how it is started.
+- `src/release/package.sh` checks it in each archive: the files there, and the unpacked server answering an LSP
+  `initialize` (Node.js 18+; without node a warning locally, an error under CI). The release workflow sets up
+  Node.js 20 for the Linux and macOS archives.
+- Tried: a native archive (Linux x86_64) built and checked; the check fails for a server that does not answer, a
+  missing one, and no node under CI.
+
 ### lsp-server: the project's compiler flags (#1209)
 
 - Settings `m65.cflags` and `m65.asflags`: lists of arguments (`-I`, `-D`, `--cpu`, ...) passed to cc45 / cl45 and
