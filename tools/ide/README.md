@@ -10,7 +10,8 @@ Language Server Protocol (LSP) server and VS Code extension for the MEGA65 C com
   - `dist/server.js`: one file (esbuild bundle) with its `data/`; `node dist/server.js` talks LSP
     on stdio (`--node-ipc`, `--socket=N` also)
   - Diagnostics: cc45 `-c` / ca45 `-c` on the text being edited (saved or not), debounced
-    (`m65.diagnostics.debounceMs`); errors in an included file shown on line 1 with its name
+    (`m65.diagnostics.debounceMs`); errors in an included file shown on line 1 with its name; the
+    project's arguments after the file's own `-I` (`m65.cflags` / `m65.asflags`: `-I`, `-D`, ...; #1209)
   - Linters (#199): cl45 on C and al45 on assembly run with the compiler, their findings shown with
     the rule as the diagnostic's code (`mega65-io-not-volatile`, source `cl45` / `al45`), configured by the
     project's `.cc45-lint.yml`; `m65.lint.enabled` (default on), `m65.cl45Path` / `m65.al45Path`
@@ -81,3 +82,6 @@ Set breakpoints in the extension or LSP server code. The debugger will pause and
 - cc45 and ca45: `m65.cc45Path` / `m65.ca45Path` (`${workspaceFolder}` and `~` expanded), else the
   workspace's `bin/`, else the `PATH`
 - Diagnostics debounced at 500ms (configurable: `m65.diagnostics.debounceMs`)
+- The project's include folders and defines: `m65.cflags` (cc45, cl45, the assembly view) and
+  `m65.asflags` (ca45, al45), lists of arguments; `${workspaceFolder}` and `~` expanded, a relative `-I`
+  folder taken from the workspace (the tools run in the file's folder); `-c`, `-S`, `-E`, `-o` ignored

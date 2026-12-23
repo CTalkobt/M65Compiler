@@ -86,6 +86,18 @@
             "default": "${workspaceFolder}/bin/ca45",
             "description": "Path to the ca45 assembler binary"
           },
+          "m65.cflags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "default": [],
+            "description": "The project's arguments for cc45 and cl45 (live checking, the assembly view): -I folders (relative ones from the workspace folder), -D defines, ... ${workspaceFolder} and ~ are expanded; -c, -S, -E and -o are ignored"
+          },
+          "m65.asflags": {
+            "type": "array",
+            "items": { "type": "string" },
+            "default": [],
+            "description": "The project's arguments for ca45 and al45: -I folders (relative ones from the workspace folder), -D symbols, --cpu, ..."
+          },
           "m65.lint.enabled": {
             "type": "boolean",
             "default": true,

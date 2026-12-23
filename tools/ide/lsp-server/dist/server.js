@@ -10274,7 +10274,7 @@ ${stdout}`, stdout });
     );
   });
 }
-async function runTool(kind, toolPath, filePath, text) {
+async function runTool(kind, toolPath, filePath, text, flags = []) {
   const name = kind === "c" ? "cc45" : "ca45";
   if (!toolPath || !fs.existsSync(toolPath)) {
     return {
@@ -10298,7 +10298,7 @@ async function runTool(kind, toolPath, filePath, text) {
       fs.writeFileSync(src, text);
     }
     const obj = path.join(tmp, "out.o45");
-    const args = kind === "c" ? ["-c", src, "-o", obj, "-I", dir] : ["-c", src, "-o", obj];
+    const args = kind === "c" ? ["-c", src, "-o", obj, "-I", dir, ...flags] : ["-c", src, "-o", obj, ...flags];
     const r = await exec(toolPath, args, fs.existsSync(dir) ? dir : tmp);
     if (r.err) {
       const msg = r.err.code === "ETIMEDOUT" || r.err.killed ? `${name} timed out after ${TIMEOUT_MS} ms` : `could not run ${name}: ${r.err.message}`;
@@ -10356,7 +10356,7 @@ function parseLintJson(out) {
   }
   return found;
 }
-async function runLint(kind, toolPath, filePath, text) {
+async function runLint(kind, toolPath, filePath, text, flags = []) {
   if (!toolPath || !fs.existsSync(toolPath)) return { diagnostics: [] };
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) return { diagnostics: [] };
@@ -10370,7 +10370,7 @@ async function runLint(kind, toolPath, filePath, text) {
       src = sibling;
       fs.writeFileSync(src, text);
     }
-    const r = await exec(toolPath, ["--format=json", src], dir);
+    const r = await exec(toolPath, ["--format=json", ...flags, src], dir);
     if (r.err || r.stdout === void 0) return { diagnostics: [] };
     const diagnostics = [];
     for (const d of parseLintJson(r.stdout)) {
@@ -10387,7 +10387,7 @@ async function runLint(kind, toolPath, filePath, text) {
     }
   }
 }
-async function compileToAssembly(toolPath, filePath, text) {
+async function compileToAssembly(toolPath, filePath, text, flags = []) {
   if (!toolPath || !fs.existsSync(toolPath)) return { error: `cc45 not found${toolPath ? ` at ${toolPath}` : ""}` };
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
@@ -10398,7 +10398,7 @@ async function compileToAssembly(toolPath, filePath, text) {
     const src = path.join(tmp, base);
     fs.writeFileSync(src, text);
     const out = path.join(outDir, base.replace(/\.[^.]*$/, "") + ".s45");
-    const r = await exec(toolPath, ["-S", src, "-o", out, "-I", dir], fs.existsSync(dir) ? dir : tmp);
+    const r = await exec(toolPath, ["-S", src, "-o", out, "-I", dir, ...flags], fs.existsSync(dir) ? dir : tmp);
     if (r.err) return { error: `could not run cc45: ${r.err.message}` };
     if (r.code !== 0 || !fs.existsSync(out)) {
       const first = parseDiagnostics(r.out)[0];
@@ -10435,6 +10435,9 @@ var DocumentManager = class {
     this.docState = /* @__PURE__ */ new Map();
     /** the linters (#199): run beside the compiler when lint is on */
     this.cl45Path = "";
+    /** the project's arguments (#1209) */
+    this.cflags = [];
+    this.asflags = [];
     this.al45Path = "";
     this.lint = false;
     /** called when a document's text changed (the workspace index) */
@@ -10474,6 +10477,17 @@ var DocumentManager = class {
     this.cl45Path = cl45Path;
     this.al45Path = al45Path;
     this.lint = enabled;
+    if (changed) {
+      for (const doc of this.documents.all()) {
+        this.runDiagnostics(doc).catch((err) => console.error(`Error running diagnostics: ${err}`));
+      }
+    }
+  }
+  /** The project's arguments (m65.cflags / m65.asflags, #1209); open documents checked again on a change */
+  setFlags(cflags2, asflags) {
+    const changed = JSON.stringify([cflags2, asflags]) !== JSON.stringify([this.cflags, this.asflags]);
+    this.cflags = cflags2;
+    this.asflags = asflags;
     if (changed) {
       for (const doc of this.documents.all()) {
         this.runDiagnostics(doc).catch((err) => console.error(`Error running diagnostics: ${err}`));
@@ -10546,9 +10560,10 @@ var DocumentManager = class {
     if (language === "c" && /\.h$/i.test(filePath)) return [];
     const text = document.getText();
     const linter = language === "c" ? this.cl45Path : this.al45Path;
+    const flags = language === "c" ? this.cflags : this.asflags;
     const [run, lint] = await Promise.all([
-      runTool(language, language === "c" ? this.cc45Path : this.ca45Path, filePath, text),
-      this.lint ? runLint(language, linter, filePath, text) : Promise.resolve({ diagnostics: [] })
+      runTool(language, language === "c" ? this.cc45Path : this.ca45Path, filePath, text, flags),
+      this.lint ? runLint(language, linter, filePath, text, flags) : Promise.resolve({ diagnostics: [] })
     ]);
     const ruled = new Set(lint.diagnostics.map((d) => `${d.line}:${d.column}:${d.message}`));
     const parsedDiags = run.diagnostics.filter((d) => d.severity === "error" || !ruled.has(`${d.line}:${d.column}:${d.message}`)).concat(run.diagnostics.some((d) => d.severity === "error") ? [] : lint.diagnostics);
@@ -12118,6 +12133,44 @@ function resolveTool(setting, tool, workspace) {
   if (fs6.existsSync(local)) return local;
   return onPath(tool) || local;
 }
+var OWN_FLAGS = /* @__PURE__ */ new Set(["-c", "-S", "-E"]);
+function resolveFlags(s, workspace) {
+  const list = Array.isArray(s) ? s.filter((a) => typeof a === "string") : typeof s === "string" ? s.trim().split(/\s+/) : [];
+  const home = (p) => p.startsWith("~/") ? path5.join(process.env.HOME || "", p.slice(2)) : p;
+  const dir = (p) => {
+    const h = home(p);
+    return path5.isAbsolute(h) ? h : path5.join(workspace, h);
+  };
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i].trim().replace(/\$\{workspaceFolder\}|\$\{workspaceRoot\}/g, workspace);
+    if (!a) continue;
+    if (OWN_FLAGS.has(a)) continue;
+    if (a === "-o") {
+      i++;
+      continue;
+    }
+    if (a.startsWith("-o")) continue;
+    if (a === "-I") {
+      if (i + 1 < list.length) out.push("-I", dir(list[++i].trim().replace(/\$\{workspaceFolder\}|\$\{workspaceRoot\}/g, workspace)));
+      continue;
+    }
+    if (a.startsWith("-I")) {
+      out.push("-I" + dir(a.slice(2)));
+      continue;
+    }
+    out.push(home(a));
+  }
+  return out;
+}
+function includeDirs(flags) {
+  const out = [];
+  for (let i = 0; i < flags.length; i++) {
+    if (flags[i] === "-I" && i + 1 < flags.length) out.push(flags[++i]);
+    else if (flags[i].startsWith("-I") && flags[i].length > 2) out.push(flags[i].slice(2));
+  }
+  return out;
+}
 function resolveLinter(setting, tool, beside, workspace) {
   if (setting && setting.trim()) return resolveTool(setting, tool, workspace);
   const p = path5.join(path5.dirname(beside), tool);
@@ -12134,7 +12187,9 @@ function resolveSettings(s, workspace) {
     al45Path: resolveLinter(s?.al45Path, "al45", ca45Path, workspace),
     lint: s?.lint?.enabled !== false,
     debounceMs: typeof d === "number" && d >= 0 ? d : 500,
-    exclude: Array.isArray(s?.indexer?.exclude) ? s.indexer.exclude : DEFAULT_EXCLUDE
+    exclude: Array.isArray(s?.indexer?.exclude) ? s.indexer.exclude : DEFAULT_EXCLUDE,
+    cflags: resolveFlags(s?.cflags, workspace),
+    asflags: resolveFlags(s?.asflags, workspace)
   };
 }
 
@@ -12150,6 +12205,7 @@ var workspaceSymbolProvider;
 var documentSymbolProvider;
 var referencesProvider;
 var cc45Path = "";
+var cflags = [];
 var workspaceIndex;
 var workspacePath = process.cwd();
 var hasConfiguration = false;
@@ -12166,13 +12222,15 @@ async function applySettings() {
   const r = resolveSettings(s, workspacePath);
   documentManager.setConfig(r.cc45Path, r.ca45Path, r.debounceMs);
   documentManager.setLint(r.cl45Path, r.al45Path, r.lint);
+  documentManager.setFlags(r.cflags, r.asflags);
   workspaceIndex.setExclude(r.exclude);
   cc45Path = r.cc45Path;
-  workspaceIndex.setLibraryDirs(libraryDirs(r.cc45Path));
-  console.error(`[LSP Server] cc45=${r.cc45Path} ca45=${r.ca45Path} lint=${r.lint ? `${r.cl45Path} ${r.al45Path}` : "off"} debounce=${r.debounceMs}ms`);
+  cflags = r.cflags;
+  workspaceIndex.setLibraryDirs(libraryDirs(r.cc45Path, r.cflags));
+  console.error(`[LSP Server] cc45=${r.cc45Path} ca45=${r.ca45Path} lint=${r.lint ? `${r.cl45Path} ${r.al45Path}` : "off"} debounce=${r.debounceMs}ms` + (r.cflags.length ? ` cflags=${r.cflags.join(" ")}` : "") + (r.asflags.length ? ` asflags=${r.asflags.join(" ")}` : ""));
 }
-function libraryDirs(cc45) {
-  const out = [];
+function libraryDirs(cc45, flags = []) {
+  const out = includeDirs(flags).filter((d) => fs7.existsSync(d)).map((d) => path6.resolve(d));
   if (process.env.CC45_INCLUDE) out.push(process.env.CC45_INCLUDE);
   let real = cc45;
   try {
@@ -12203,6 +12261,7 @@ connection.onInitialize((params) => {
   workspaceIndex.setExclude(r.exclude);
   documentManager = new DocumentManager(connection, r.cc45Path, r.ca45Path, r.debounceMs, workspacePath);
   documentManager.setLint(r.cl45Path, r.al45Path, r.lint);
+  documentManager.setFlags(r.cflags, r.asflags);
   documentManager.onContent = (doc) => workspaceIndex.indexDocument(doc);
   documentManager.onClose = (uri) => {
     if (uri.startsWith("file:")) workspaceIndex.indexFile((0, import_url4.fileURLToPath)(uri));
@@ -12215,6 +12274,7 @@ connection.onInitialize((params) => {
   documentSymbolProvider = new DocumentSymbolProvider();
   referencesProvider = new ReferencesProvider(workspaceIndex, open);
   cc45Path = r.cc45Path;
+  cflags = r.cflags;
   const capabilities = {
     textDocumentSync: import_node5.TextDocumentSyncKind.Full,
     hoverProvider: true,
@@ -12233,7 +12293,7 @@ connection.onInitialized(() => {
   applySettings().catch((err) => console.error(`[LSP Server] settings: ${err}`));
   setTimeout(() => {
     workspaceIndex.scanWorkspace();
-    workspaceIndex.setLibraryDirs(libraryDirs(cc45Path));
+    workspaceIndex.setLibraryDirs(libraryDirs(cc45Path, cflags));
   }, 0);
 });
 connection.onDidChangeConfiguration((change) => {
@@ -12265,7 +12325,7 @@ connection.onRequest("m65/assembly", async (p) => {
   const doc = documentManager.textDocuments.get(p.uri);
   const file = (0, import_url4.fileURLToPath)(p.uri);
   const text = doc ? doc.getText() : fs7.readFileSync(file, "utf-8");
-  const r = await compileToAssembly(cc45Path, file, text);
+  const r = await compileToAssembly(cc45Path, file, text, cflags);
   if (!r.asmPath) return { error: r.error };
   return { uri: (0, import_url4.pathToFileURL)(r.asmPath).toString(), line: asmLineFor(fs7.readFileSync(r.asmPath, "utf-8"), file, p.line) };
 });

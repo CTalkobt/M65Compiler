@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### lsp-server: the project's compiler flags (#1209)
+
+- Settings `m65.cflags` and `m65.asflags`: lists of arguments (`-I`, `-D`, `--cpu`, ...) passed to cc45 / cl45 and
+  ca45 / al45 after the file's own `-I`, for live checking, the linters and the assembly view. `${workspaceFolder}`
+  and `~` are expanded, a relative `-I` folder is taken from the workspace folder (the tools run in the file's),
+  and `-c`, `-S`, `-E`, `-o` are ignored. Headers in the `-I` folders are indexed for go to definition and hover.
+  A project whose headers live elsewhere, or whose code needs its defines, no longer gets errors the build does
+  not give. The VS Code extension declares both; other clients send them in the `m65` section.
+- Tests: the flags' expansion; cc45, `-S` and ca45 with another include folder and a define; the server over
+  stdio with `cflags` from `workspace/configuration` (fails without them).
+
 ### `make install` installs the language server
 
 - The language server's bundle (`tools/ide/lsp-server/dist`: `server.js` and its `data/`) goes to
