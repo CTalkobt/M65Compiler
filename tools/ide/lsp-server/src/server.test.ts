@@ -7,7 +7,7 @@ import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parseDiagnostics } from './diagnostics/parseDiagnostics';
 import { WorkspaceIndex } from './indexer/workspaceIndex';
-import { resolveTool } from './config';
+import { includeDirs, resolveFlags, resolveSettings, resolveTool } from './config';
 import { identAt, loadReferenceData, wordAt } from './providers/data';
 import { CSymbolScanner } from './indexer/cSymbolScanner';
 import { AsmSymbolScanner } from './indexer/asmSymbolScanner';
@@ -17,7 +17,7 @@ import { TypeResolver } from './providers/cTypes';
 import { DocumentSymbolProvider } from './providers/documentSymbol';
 import { ReferencesProvider } from './providers/references';
 import { HoverProvider } from './providers/hover';
-import { asmLineFor, parseLintJson, runLint } from './diagnostics/runTool';
+import { asmLineFor, compileToAssembly, parseLintJson, runLint, runTool } from './diagnostics/runTool';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 
 const PKG = path.join(__dirname, '..');
@@ -91,6 +91,52 @@ describe('settings', () => {
     assert.equal(resolveTool('bin/cc45', 'cc45', dir), path.join(dir, 'bin', 'cc45'));
     assert.equal(resolveTool('/no/such/cc45', 'cc45', dir), '/no/such/cc45');   // (an explicit path is kept: its error names it)
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // the project's arguments (#1209)
+  test('cflags / asflags: expanded, -I from the workspace, the server\'s own dropped', () => {
+    const ws = '/w/proj';
+    assert.deepEqual(resolveFlags(['-I', 'include', '-Ilib/inc', '-I${workspaceFolder}/gen', '-DFOO=1', '-O2'], ws),
+      ['-I', '/w/proj/include', '-I/w/proj/lib/inc', '-I/w/proj/gen', '-DFOO=1', '-O2']);
+    assert.deepEqual(resolveFlags(['-I/abs/inc', '-c', '-S', '-E', '-o', 'x.o45', '-oy.o45', ' -DX '], ws), ['-I/abs/inc', '-DX']);
+    assert.deepEqual(resolveFlags('-Iinc  -DA=2', ws), ['-I/w/proj/inc', '-DA=2']);   // (one string)
+    assert.deepEqual(resolveFlags(undefined, ws), []);
+    assert.deepEqual(resolveFlags([3 as unknown as string, '-DB'], ws), ['-DB']);
+    const home = process.env.HOME || '';
+    assert.deepEqual(resolveFlags(['-I~/m65/inc'], ws), ['-I' + path.join(home, 'm65/inc')]);
+    assert.deepEqual(includeDirs(['-I', '/a', '-I/b', '-DC', '-O2']), ['/a', '/b']);
+    const r = resolveSettings({ cflags: ['-Iinc'], asflags: ['-DY'] }, ws);
+    assert.deepEqual([r.cflags, r.asflags], [['-I/w/proj/inc'], ['-DY']]);
+    assert.deepEqual(resolveSettings({}, ws).cflags, []);
+  });
+
+  const cc45 = path.join(ROOT, 'bin', 'cc45');
+  const ca45 = path.join(ROOT, 'bin', 'ca45');
+  const noTools = !fs.existsSync(cc45) || !fs.existsSync(ca45) ? 'needs bin/cc45 and bin/ca45' : false;
+  test('cflags / asflags reach cc45, -S and ca45: another include folder, a define', { skip: noTools, timeout: 30000 }, async () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'm65flags-'));
+    try {
+      fs.mkdirSync(path.join(ws, 'inc'));
+      fs.mkdirSync(path.join(ws, 'src'));
+      fs.writeFileSync(path.join(ws, 'inc', 'proj.h'), 'int helper(int a);\n');
+      const file = path.join(ws, 'src', 'a.c');
+      const text = '#include "proj.h"\n#ifndef BOARD\n#error BOARD not defined\n#endif\nint f(void) { return helper(BOARD); }\n';
+      fs.writeFileSync(file, text);
+      const without = await runTool('c', cc45, file, text);
+      assert.ok(without.diagnostics.some((d) => d.severity === 'error'), JSON.stringify(without));
+      const flags = resolveFlags(['-Iinc', '-DBOARD=3'], ws);
+      const withFlags = await runTool('c', cc45, file, text, flags);
+      assert.deepEqual(withFlags.diagnostics.filter((d) => d.severity === 'error'), [], JSON.stringify(withFlags));
+      const asm = await compileToAssembly(cc45, file, text, flags);
+      assert.ok(asm.asmPath && !asm.error, JSON.stringify(asm));
+      const s = path.join(ws, 'src', 'b.s45');
+      const st = '.ifndef BANK\n.error "BANK not defined"\n.endif\n    lda #BANK\n    rts\n';
+      fs.writeFileSync(s, st);
+      assert.ok((await runTool('asm', ca45, s, st)).diagnostics.some((d) => d.severity === 'error'));
+      assert.deepEqual((await runTool('asm', ca45, s, st, resolveFlags(['-DBANK=1'], ws))).diagnostics.filter((d) => d.severity === 'error'), []);
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+    }
   });
 });
 
@@ -317,6 +363,8 @@ describe('language server', () => {
     fs.writeFileSync(path.join(ws, 'h.h'), 'int helper(int a);\n');
     fs.writeFileSync(path.join(ws, 'a.c'), '#include "h.h"\nint helper(int a) { return a + 1; }\n');
     fs.writeFileSync(path.join(ws, 'b.s45'), 'start:\n    lda #1\n    bra start\n');
+    fs.mkdirSync(path.join(ws, 'inc'));
+    fs.writeFileSync(path.join(ws, 'inc', 'proj.h'), 'int board(int a);\n');
     const srv = spawn('node', [server, '--stdio'], { cwd: ws });
     let buf = Buffer.alloc(0);
     let id = 0;
@@ -332,7 +380,7 @@ describe('language server', () => {
         const msg = JSON.parse(buf.subarray(h + 4, h + 4 + len).toString());
         buf = buf.subarray(h + 4 + len);
         if (msg.id !== undefined && pending.has(msg.id)) { pending.get(msg.id)!(msg.result); pending.delete(msg.id); }
-        else if (msg.id !== undefined) send({ jsonrpc: '2.0', id: msg.id, result: [{ cc45Path: cc45, ca45Path: path.join(ROOT, 'bin', 'ca45') }] });
+        else if (msg.id !== undefined) send({ jsonrpc: '2.0', id: msg.id, result: [{ cc45Path: cc45, ca45Path: path.join(ROOT, 'bin', 'ca45'), cflags: ['-Iinc', '-DBOARD=3'] }] });
         else if (msg.method === 'textDocument/publishDiagnostics') diags.set(msg.params.uri, msg.params.diagnostics);
       }
     });
@@ -353,7 +401,13 @@ describe('language server', () => {
       assert.equal(ad[0].range.start.line, 2);
       // (nothing from ca45; al45 has a word on the loop's lda #1)
       assert.ok(diags.get(uri('b.s45'))!.every((d) => d.source === 'al45'), JSON.stringify(diags.get(uri('b.s45'))));
-      assert.deepEqual(fs.readdirSync(ws).sort(), ['a.c', 'b.s45', 'h.h']);   // (no copies left)
+      assert.deepEqual(fs.readdirSync(ws).sort(), ['a.c', 'b.s45', 'h.h', 'inc']);   // (no copies left)
+
+      // m65.cflags (#1209): a header in the project's include folder, a define
+      send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri: uri('q.c'), languageId: 'c', version: 1,
+        text: '#include "proj.h"\n#ifndef BOARD\n#error no BOARD\n#endif\nint g(void) { return board(BOARD); }\n' } } });
+      await until(() => diags.has(uri('q.c')));
+      assert.deepEqual(diags.get(uri('q.c'))!.filter((d) => d.source === 'cc45'), [], JSON.stringify(diags.get(uri('q.c'))));
 
       const hov = await req<{ contents: { value: string } }>('textDocument/hover', { textDocument: { uri: uri('b.s45') }, position: { line: 1, character: 5 } });
       assert.match(hov.contents.value, /\*\*LDA\*\*/);

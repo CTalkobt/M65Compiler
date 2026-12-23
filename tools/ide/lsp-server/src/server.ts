@@ -22,7 +22,7 @@ import { ReferencesProvider } from './providers/references';
 import { asmLineFor, compileToAssembly } from './diagnostics/runTool';
 import { WorkspaceIndex } from './indexer/workspaceIndex';
 import { findDataDir, loadReferenceData } from './providers/data';
-import { M65Settings, resolveSettings } from './config';
+import { M65Settings, includeDirs, resolveSettings } from './config';
 
 // The language server: stdio (--stdio), node IPC (VS Code) or a socket, as
 // vscode-languageserver chooses from the command line; stdio when none is
@@ -41,6 +41,7 @@ let workspaceSymbolProvider: WorkspaceSymbolProvider;
 let documentSymbolProvider: DocumentSymbolProvider;
 let referencesProvider: ReferencesProvider;
 let cc45Path = '';
+let cflags: string[] = [];
 let workspaceIndex: WorkspaceIndex;
 let workspacePath = process.cwd();
 let hasConfiguration = false;
@@ -58,15 +59,18 @@ async function applySettings(): Promise<void> {
   const r = resolveSettings(s, workspacePath);
   documentManager.setConfig(r.cc45Path, r.ca45Path, r.debounceMs);
   documentManager.setLint(r.cl45Path, r.al45Path, r.lint);
+  documentManager.setFlags(r.cflags, r.asflags);
   workspaceIndex.setExclude(r.exclude);
   cc45Path = r.cc45Path;
-  workspaceIndex.setLibraryDirs(libraryDirs(r.cc45Path));
-  console.error(`[LSP Server] cc45=${r.cc45Path} ca45=${r.ca45Path} lint=${r.lint ? `${r.cl45Path} ${r.al45Path}` : 'off'} debounce=${r.debounceMs}ms`);
+  cflags = r.cflags;
+  workspaceIndex.setLibraryDirs(libraryDirs(r.cc45Path, r.cflags));
+  console.error(`[LSP Server] cc45=${r.cc45Path} ca45=${r.ca45Path} lint=${r.lint ? `${r.cl45Path} ${r.al45Path}` : 'off'} debounce=${r.debounceMs}ms` +
+    (r.cflags.length ? ` cflags=${r.cflags.join(' ')}` : '') + (r.asflags.length ? ` asflags=${r.asflags.join(' ')}` : ''));
 }
 
-/** cc45's headers: CC45_INCLUDE, else beside the compiler (bin/../lib/include, an installed bin/../include/cc45) */
-function libraryDirs(cc45: string): string[] {
-  const out: string[] = [];
+/** cc45's headers: the project's -I folders (#1209), CC45_INCLUDE, else beside the compiler (bin/../lib/include, an installed bin/../include/cc45) */
+function libraryDirs(cc45: string, flags: string[] = []): string[] {
+  const out: string[] = includeDirs(flags).filter((d) => fs.existsSync(d)).map((d) => path.resolve(d));
   if (process.env.CC45_INCLUDE) out.push(process.env.CC45_INCLUDE);
   let real = cc45;
   try { real = fs.realpathSync(cc45); } catch { /* not there */ }
@@ -93,6 +97,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
   workspaceIndex.setExclude(r.exclude);
   documentManager = new DocumentManager(connection, r.cc45Path, r.ca45Path, r.debounceMs, workspacePath);
   documentManager.setLint(r.cl45Path, r.al45Path, r.lint);
+  documentManager.setFlags(r.cflags, r.asflags);
   documentManager.onContent = (doc) => workspaceIndex.indexDocument(doc);
   documentManager.onClose = (uri) => {
     if (uri.startsWith('file:')) workspaceIndex.indexFile(fileURLToPath(uri));
@@ -105,6 +110,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
   documentSymbolProvider = new DocumentSymbolProvider();
   referencesProvider = new ReferencesProvider(workspaceIndex, open);
   cc45Path = r.cc45Path;
+  cflags = r.cflags;
 
   const capabilities: ServerCapabilities = {
     textDocumentSync: TextDocumentSyncKind.Full,
@@ -127,7 +133,7 @@ connection.onInitialized(() => {
   // the compiler's headers
   setTimeout(() => {
     workspaceIndex.scanWorkspace();
-    workspaceIndex.setLibraryDirs(libraryDirs(cc45Path));
+    workspaceIndex.setLibraryDirs(libraryDirs(cc45Path, cflags));
   }, 0);
 });
 
@@ -172,7 +178,7 @@ connection.onRequest('m65/assembly', async (p: { uri: string; line: number }): P
   const doc = documentManager.textDocuments.get(p.uri);
   const file = fileURLToPath(p.uri);
   const text = doc ? doc.getText() : fs.readFileSync(file, 'utf-8');
-  const r = await compileToAssembly(cc45Path, file, text);
+  const r = await compileToAssembly(cc45Path, file, text, cflags);
   if (!r.asmPath) return { error: r.error };
   return { uri: pathToFileURL(r.asmPath).toString(), line: asmLineFor(fs.readFileSync(r.asmPath, 'utf-8'), file, p.line) };
 });

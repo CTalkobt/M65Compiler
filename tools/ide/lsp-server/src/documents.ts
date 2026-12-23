@@ -25,6 +25,9 @@ export class DocumentManager {
   private workspacePath: string;
   /** the linters (#199): run beside the compiler when lint is on */
   private cl45Path = '';
+  /** the project's arguments (#1209) */
+  private cflags: string[] = [];
+  private asflags: string[] = [];
   private al45Path = '';
   private lint = false;
   /** called when a document's text changed (the workspace index) */
@@ -78,6 +81,18 @@ export class DocumentManager {
     this.cl45Path = cl45Path;
     this.al45Path = al45Path;
     this.lint = enabled;
+    if (changed) {
+      for (const doc of this.documents.all()) {
+        this.runDiagnostics(doc).catch((err) => console.error(`Error running diagnostics: ${err}`));
+      }
+    }
+  }
+
+  /** The project's arguments (m65.cflags / m65.asflags, #1209); open documents checked again on a change */
+  setFlags(cflags: string[], asflags: string[]): void {
+    const changed = JSON.stringify([cflags, asflags]) !== JSON.stringify([this.cflags, this.asflags]);
+    this.cflags = cflags;
+    this.asflags = asflags;
     if (changed) {
       for (const doc of this.documents.all()) {
         this.runDiagnostics(doc).catch((err) => console.error(`Error running diagnostics: ${err}`));
@@ -173,9 +188,10 @@ export class DocumentManager {
     if (language === 'c' && /\.h$/i.test(filePath)) return [];
     const text = document.getText();
     const linter = language === 'c' ? this.cl45Path : this.al45Path;
+    const flags = language === 'c' ? this.cflags : this.asflags;
     const [run, lint] = await Promise.all([
-      runTool(language, language === 'c' ? this.cc45Path : this.ca45Path, filePath, text),
-      this.lint ? runLint(language, linter, filePath, text) : Promise.resolve({ diagnostics: [] }),
+      runTool(language, language === 'c' ? this.cc45Path : this.ca45Path, filePath, text, flags),
+      this.lint ? runLint(language, linter, filePath, text, flags) : Promise.resolve({ diagnostics: [] }),
     ]);
     // the linter's rules take over some of the compiler's warnings (the
     // same text at the same place): shown once, as the rule

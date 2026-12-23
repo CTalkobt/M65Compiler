@@ -53,6 +53,8 @@ This guide covers setup of the MEGA65 C Compiler (cc45) and Assembler (ca45) Lan
    {
      "m65.cc45Path": "${workspaceFolder}/bin/cc45",
      "m65.ca45Path": "${workspaceFolder}/bin/ca45",
+     "m65.cflags": ["-Iinclude", "-DBOARD=3"],
+     "m65.asflags": [],
      "m65.lint.enabled": true,
      "m65.cl45Path": "",
      "m65.al45Path": "",
@@ -61,7 +63,8 @@ This guide covers setup of the MEGA65 C Compiler (cc45) and Assembler (ca45) Lan
      "m65.dbg45Path": "${workspaceFolder}/bin/dbg45"
    }
    ```
-   (`cl45Path` / `al45Path` empty: the linters beside cc45 and ca45. `dbg45Path` is for the `cc45` debug
+   (`cflags` / `asflags`: the project's include folders and defines, passed after the file's own `-I`;
+   a relative `-I` folder is from the workspace folder. `cl45Path` / `al45Path` empty: the linters beside cc45 and ca45. `dbg45Path` is for the `cc45` debug
    type, [doc/bin/dbg45.md](../../doc/bin/dbg45.md).)
 
 ### Keyboard Shortcuts
@@ -340,6 +343,8 @@ editors: the server's `initializationOptions` or `workspace/configuration` secti
   "m65": {
     "cc45Path": "${workspaceFolder}/bin/cc45",
     "ca45Path": "${workspaceFolder}/bin/ca45",
+    "cflags": ["-Iinclude", "-DBOARD=3"],
+    "asflags": [],
     "lint": {
       "enabled": true
     },

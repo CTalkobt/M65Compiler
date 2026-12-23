@@ -41,10 +41,13 @@ function exec(tool: string, args: string[], cwd: string): Promise<{ code: number
  * - assembly: the document itself when the text is what is on disk, else a
  *   hidden copy beside it (.include is found only in the file's directory).
  *
+ * The project's arguments (m65.cflags / m65.asflags, #1209) come after the
+ * document's own -I, which is searched first.
+ *
  * Diagnostics in the copy are the document's; ones in other files (a header)
  * are put on its first line with their file and line.
  */
-export async function runTool(kind: ToolKind, toolPath: string, filePath: string, text: string): Promise<ToolRun> {
+export async function runTool(kind: ToolKind, toolPath: string, filePath: string, text: string, flags: string[] = []): Promise<ToolRun> {
   const name = kind === 'c' ? 'cc45' : 'ca45';
   if (!toolPath || !fs.existsSync(toolPath)) {
     return {
@@ -68,7 +71,7 @@ export async function runTool(kind: ToolKind, toolPath: string, filePath: string
       fs.writeFileSync(src, text);
     }
     const obj = path.join(tmp, 'out.o45');
-    const args = kind === 'c' ? ['-c', src, '-o', obj, '-I', dir] : ['-c', src, '-o', obj];
+    const args = kind === 'c' ? ['-c', src, '-o', obj, '-I', dir, ...flags] : ['-c', src, '-o', obj, ...flags];
     const r = await exec(toolPath, args, fs.existsSync(dir) ? dir : tmp);
     if (r.err) {
       const msg = r.err.code === 'ETIMEDOUT' || (r.err as { killed?: boolean }).killed
@@ -131,8 +134,10 @@ export function parseLintJson(out: string): ParsedDiagnostic[] {
  * A file the compiler rejects has no findings (its errors are the
  * compiler's); findings in other files (a header) are left to that file.
  * A linter that is not there gives none: the server works without them.
+ * The project's arguments (#1209) as the compiler's: the file linted as it
+ * is compiled.
  */
-export async function runLint(kind: ToolKind, toolPath: string, filePath: string, text: string): Promise<ToolRun> {
+export async function runLint(kind: ToolKind, toolPath: string, filePath: string, text: string, flags: string[] = []): Promise<ToolRun> {
   if (!toolPath || !fs.existsSync(toolPath)) return { diagnostics: [] };
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) return { diagnostics: [] };
@@ -146,7 +151,7 @@ export async function runLint(kind: ToolKind, toolPath: string, filePath: string
       src = sibling;
       fs.writeFileSync(src, text);
     }
-    const r = await exec(toolPath, ['--format=json', src], dir);
+    const r = await exec(toolPath, ['--format=json', ...flags, src], dir);
     if (r.err || r.stdout === undefined) return { diagnostics: [] };
     const diagnostics: ParsedDiagnostic[] = [];
     for (const d of parseLintJson(r.stdout)) {
@@ -172,7 +177,7 @@ export interface AssemblyRun {
  * reading beside the C: written to <tmp>/m65-lsp-asm/<name>.s45, the .loc
  * lines naming the document (not the copy compiled).
  */
-export async function compileToAssembly(toolPath: string, filePath: string, text: string): Promise<AssemblyRun> {
+export async function compileToAssembly(toolPath: string, filePath: string, text: string, flags: string[] = []): Promise<AssemblyRun> {
   if (!toolPath || !fs.existsSync(toolPath)) return { error: `cc45 not found${toolPath ? ` at ${toolPath}` : ''}` };
   const dir = path.dirname(filePath);
   const base = path.basename(filePath);
@@ -183,7 +188,7 @@ export async function compileToAssembly(toolPath: string, filePath: string, text
     const src = path.join(tmp, base);
     fs.writeFileSync(src, text);
     const out = path.join(outDir, base.replace(/\.[^.]*$/, '') + '.s45');
-    const r = await exec(toolPath, ['-S', src, '-o', out, '-I', dir], fs.existsSync(dir) ? dir : tmp);
+    const r = await exec(toolPath, ['-S', src, '-o', out, '-I', dir, ...flags], fs.existsSync(dir) ? dir : tmp);
     if (r.err) return { error: `could not run cc45: ${r.err.message}` };
     if (r.code !== 0 || !fs.existsSync(out)) {
       const first = parseDiagnostics(r.out)[0];

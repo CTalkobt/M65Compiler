@@ -10,6 +10,9 @@ export interface M65Settings {
   lint?: { enabled?: boolean };
   diagnostics?: { debounceMs?: number };
   indexer?: { exclude?: string[] };
+  /** the project's own arguments for cc45 / cl45 and ca45 / al45 (#1209): -I, -D, ... */
+  cflags?: string[] | string;
+  asflags?: string[] | string;
 }
 
 export interface ResolvedSettings {
@@ -21,6 +24,9 @@ export interface ResolvedSettings {
   lint: boolean;
   debounceMs: number;
   exclude: string[];
+  /** the project's arguments, expanded (resolveFlags) */
+  cflags: string[];
+  asflags: string[];
 }
 
 export const DEFAULT_EXCLUDE = ['node_modules', '.git', 'bin', 'obj', 'build'];
@@ -58,6 +64,48 @@ export function resolveTool(setting: string | undefined, tool: string, workspace
   return onPath(tool) || local;
 }
 
+/** the arguments the server gives the tools itself: a project's are dropped */
+const OWN_FLAGS = new Set(['-c', '-S', '-E']);
+
+/**
+ * A project's arguments for the tools (m65.cflags / m65.asflags, #1209): a
+ * list (or one string, split at spaces); ${workspaceFolder} expanded in each,
+ * ~/ at the start of a path; an -I folder not absolute taken from the
+ * workspace (the tools run in the file's folder). Arguments that would change
+ * what the server runs (-c, -S, -E, -o and its file) are dropped.
+ */
+export function resolveFlags(s: string[] | string | undefined | null, workspace: string): string[] {
+  const list = Array.isArray(s) ? s.filter((a): a is string => typeof a === 'string')
+    : typeof s === 'string' ? s.trim().split(/\s+/) : [];
+  const home = (p: string) => (p.startsWith('~/') ? path.join(process.env.HOME || '', p.slice(2)) : p);
+  const dir = (p: string) => { const h = home(p); return path.isAbsolute(h) ? h : path.join(workspace, h); };
+  const out: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i].trim().replace(/\$\{workspaceFolder\}|\$\{workspaceRoot\}/g, workspace);
+    if (!a) continue;
+    if (OWN_FLAGS.has(a)) continue;
+    if (a === '-o') { i++; continue; }
+    if (a.startsWith('-o')) continue;
+    if (a === '-I') {
+      if (i + 1 < list.length) out.push('-I', dir(list[++i].trim().replace(/\$\{workspaceFolder\}|\$\{workspaceRoot\}/g, workspace)));
+      continue;
+    }
+    if (a.startsWith('-I')) { out.push('-I' + dir(a.slice(2))); continue; }
+    out.push(home(a));
+  }
+  return out;
+}
+
+/** the -I folders of a project's arguments (resolveFlags'), for the index */
+export function includeDirs(flags: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < flags.length; i++) {
+    if (flags[i] === '-I' && i + 1 < flags.length) out.push(flags[++i]);
+    else if (flags[i].startsWith('-I') && flags[i].length > 2) out.push(flags[i].slice(2));
+  }
+  return out;
+}
+
 /** A linter's path: the setting, else beside its compiler (they are links to it), else as any tool */
 function resolveLinter(setting: string | undefined, tool: string, beside: string, workspace: string): string {
   if (setting && setting.trim()) return resolveTool(setting, tool, workspace);
@@ -77,5 +125,7 @@ export function resolveSettings(s: M65Settings | undefined | null, workspace: st
     lint: s?.lint?.enabled !== false,
     debounceMs: typeof d === 'number' && d >= 0 ? d : 500,
     exclude: Array.isArray(s?.indexer?.exclude) ? s!.indexer!.exclude! : DEFAULT_EXCLUDE,
+    cflags: resolveFlags(s?.cflags, workspace),
+    asflags: resolveFlags(s?.asflags, workspace),
   };
 }
