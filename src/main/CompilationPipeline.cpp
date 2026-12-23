@@ -298,6 +298,10 @@ CompilationResult CompilationPipeline::compile() {
         if (config_.functionSections && needRelocatable)
             asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-ffunction-sections";
         if (config_.budgetReport) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-Rbudget";   // (#773)
+        // -Os: ca45's own choices of size over speed (loop registers); an
+        // option, not the environment, so the IR record carries it to ln45's
+        // assembly of the code made at the link (#1206)
+        if (config_.optSize) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-Os";
         codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
         // __budget (#773): with link-time code generation the code that runs is
         // made at the link, so ln45 checks every budget there, once

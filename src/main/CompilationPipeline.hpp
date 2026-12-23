@@ -54,6 +54,7 @@ struct CompilationConfig {
     bool floatCopyCallAlways = false;   // -ffloat-copy-call=always: the copy calls whatever the file's count (#1008)
     bool assumeCheck = false;           // -fassume-check: each __assume tested at run time (#768)
     bool osNoInlineVars = false;        // InlineVars off by -Os, not -fno-inline-vars (__inline_var still honoured, #776)
+    bool optSize = false;               // -Os: ca45 -Os too (in the IR record's assembler options, #1206)
     bool osNoRotate = false;            // loop rotation off by -Os, not -fno-rotate-loops (a cycles budget's trial, #1166)
     bool farSpan = false;          // -ffar-span: far pointer arithmetic carries into byte 3 (#1140)
     bool div1Fix = false;          // -fdiv1-fix: 32-bit div / mod check a run-time divisor of 1 (#795)

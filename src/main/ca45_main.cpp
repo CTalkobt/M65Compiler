@@ -183,7 +183,9 @@ static void printHelpOptimization() {
     std::cout << "                     0 = none (no optimization)\n";
     std::cout << "                     1, 2, 3 = every pass (the same passes at each; any other\n";
     std::cout << "                     -O<n> is -O2); -P / -PNo pick passes\n";
-    std::cout << "                     Example: ca45 -O3 input.s45\n\n";
+    std::cout << "                     Example: ca45 -O3 input.s45\n";
+    std::cout << "  -Os                -O2, and code size over speed where a pass chooses (loop\n";
+    std::cout << "                     registers); cc45 -Os passes it\n\n";
     std::cout << "  -P<OptName>        Enable individual optimization (after -O level)\n";
     std::cout << "  -PNo<OptName>      Disable individual optimization (-PNoNoOpBra: the NoOpBra pass)\n";
     std::cout << "                     Options: RedundantLoad, DeadStore, TailCall, JmpBra,\n";
