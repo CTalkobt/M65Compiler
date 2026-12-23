@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `make install` installs the language server
+
+- The language server's bundle (`tools/ide/lsp-server/dist`: `server.js` and its `data/`) goes to
+  `<prefix>/share/cc45/lsp-server` (`LSPDIR`), so editors find it beside an installed cc45 without a checkout
+  (m65ide's live checking looks there); `make uninstall` removes it. `test_install.sh` checks it is there.
+
 ### ln45: an `-Os` program linked with LTO is the `-fno-lto` one again (#1206)
 
 - cc45 `-Os` told ca45 to put code size first only through the environment (`CC45_OPT_SIZE`), which ln45's

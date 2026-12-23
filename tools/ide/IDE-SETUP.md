@@ -99,7 +99,8 @@ The extension contributes problem matchers, so a task's cc45, ca45 and ln45 erro
 The setups below follow each editor's current documentation for adding a language server; they have not
 been tried in every editor here. All of them start the same server, `node tools/ide/lsp-server/dist/server.js`
 (stdio; `--stdio` is assumed when no transport is given), and the paths in them are placeholders for your
-checkout. A C/C++ server the editor already runs (clangd, the IDE's own) works beside this one, or takes
+checkout. `make install` puts the server in `<prefix>/share/cc45/lsp-server/server.js` (with its `data/`),
+so an installed toolchain has it beside cc45 (`bin/../share/cc45/lsp-server`) without a checkout. A C/C++ server the editor already runs (clangd, the IDE's own) works beside this one, or takes
 over C files, depending on the editor.
 
 ## Visual Studio 2022+

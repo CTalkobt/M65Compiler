@@ -196,6 +196,8 @@ INCDIR ?= $(PREFIX)/include/cc45
 CXXLIBDIR ?= $(PREFIX)/lib
 CXXINCDIR ?= $(PREFIX)/include
 MANDIR ?= $(PREFIX)/share/man/man1
+# the language server (tools/ide/lsp-server's bundle, run with node): editors find it beside cc45
+LSPDIR ?= $(PREFIX)/share/cc45/lsp-server
 
 # ============================================================================
 # lib45 LIBRARY DEFINITIONS
@@ -1083,6 +1085,9 @@ ifeq ($(HAVE_LIBCA45),1)
 else
 	@echo "(libca45.a not installed: it needs GNU objcopy on ELF objects, #502)"
 endif
+	install -d $(DESTDIR)$(LSPDIR)/data
+	install -m 644 tools/ide/lsp-server/dist/server.js $(DESTDIR)$(LSPDIR)
+	install -m 644 tools/ide/lsp-server/dist/data/*.json $(DESTDIR)$(LSPDIR)/data
 	install -d $(DESTDIR)$(MANDIR)
 	if [ -d $(MAN_DIR) ] && ls $(MAN_DIR)/*.1 >/dev/null 2>&1; then \
 		install -m 644 $(MAN_DIR)/*.1 $(DESTDIR)$(MANDIR); \
@@ -1208,6 +1213,7 @@ uninstall:
 	rm -rf $(DESTDIR)$(INCDIR)
 	rm -f $(DESTDIR)$(CXXLIBDIR)/libca45.a
 	rm -rf $(DESTDIR)$(CXXINCDIR)/ca45
+	rm -rf $(DESTDIR)$(LSPDIR)
 	rm -f $(DESTDIR)$(MANDIR)/cc45.1 $(DESTDIR)$(MANDIR)/ca45.1 $(DESTDIR)$(MANDIR)/cp45.1
 	rm -f $(DESTDIR)$(MANDIR)/ln45.1 $(DESTDIR)$(MANDIR)/nm45.1 $(DESTDIR)$(MANDIR)/ar45.1
 	rm -f $(DESTDIR)$(MANDIR)/objdump45.1 $(DESTDIR)$(MANDIR)/disk45.1
