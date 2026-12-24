@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### CI: every job has a time limit
+
+- No workflow job had `timeout-minutes`, so a job that stalled ran on until GitHub's 6-hour limit: a Fedora
+  container build hung for over 30 minutes twice on 2026-12-24 (a normal one takes 2 to 6). Every job now has one,
+  about three times its longest normal run: Compile Check's distribution builds 25 minutes, macOS 20; the IDE tooling
+  jobs 15; the release's archive and image builds 30, its publishing jobs 10. A job past its limit fails, and can be
+  rerun.
+
 ### `<stdio.h>` declares `vprintf`; `<math.h>` declares `signbit` / `signbitf`
 
 - `vprintf` was in the library (`stdlib/vprintf.c`) but not in `<stdio.h>`: a program calling it (a variadic

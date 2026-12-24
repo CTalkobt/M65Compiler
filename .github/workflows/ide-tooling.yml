@@ -30,6 +30,7 @@ jobs:
   lsp-server:
     name: LSP Server Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         node-version: [18.x, 20.x]
@@ -70,6 +71,7 @@ jobs:
   lsp-data:
     name: LSP Server Data Up to Date
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,6 +105,7 @@ jobs:
   vscode-extension:
     name: VS Code Extension Package & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: lsp-server
     strategy:
       matrix:
@@ -143,6 +146,7 @@ jobs:
   integration:
     name: Integration Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: vscode-extension
     steps:
       - uses: actions/checkout@v4
