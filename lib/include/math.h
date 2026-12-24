@@ -59,6 +59,11 @@ int __isinff(float x);
 #define isnan(x)    __isnanf(x)
 #define isinf(x)    __isinff(x)
 #define isfinite(x) (!__isnanf(x) && !__isinff(x))
+/* C99's signbit, a function here (math_double.c; double is float's format):
+ * nonzero when x's sign bit is set, so for negative values and -0.0 too.
+ * cc45 also knows both as built-ins (__builtin_signbit, __builtin_signbitf). */
+int signbitf(float x);
+int signbit(double x);
 
 /* Constants */
 #define M_PI        3.14159265

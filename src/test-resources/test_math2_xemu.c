@@ -7,7 +7,8 @@
  *   [3] modf / modff
  *   [4] log2 / log2f (exact for powers of two)
  *   [5] ceilf, roundf, truncf (signs, halves, large values)
- *   [6] copysignf, fdim / fdimf, fmaxf, fminf, signbitf
+ *   [6] copysignf, fdim / fdimf, fmaxf, fminf, signbitf, signbit (<math.h>
+ *       declares both: also through function pointers)
  *   [7] the double names (atan, fdim, fmod, frexp, ldexp, log2, modf) in
  *       math_double.c, called through function pointers
  *   [8] $AA sentinel
@@ -82,10 +83,16 @@ static int t_round(void) {
            floorf(-0.5) == -1.0 && truncf(1.0e20) == 1.0e20;
 }
 
+/* <math.h> declares signbit and signbitf: their addresses can be taken */
+int (*p_signbit)(double) = signbit;
+int (*p_signbitf)(float) = signbitf;
+
 static int t_misc(void) {
     return copysignf(3.0, -1.0) == -3.0 && copysignf(-3.0, 2.0) == 3.0 && copysignf(0.0, 1.0) == 0.0 &&
            fdimf(5.0, 3.0) == 2.0 && fdimf(3.0, 5.0) == 0.0 && fmaxf(-1.0, 2.0) == 2.0 &&
-           fminf(-1.0, 2.0) == -1.0 && signbitf(-2.0) && !signbitf(2.0) && !signbitf(0.0);
+           fminf(-1.0, 2.0) == -1.0 && signbitf(-2.0) && !signbitf(2.0) && !signbitf(0.0) &&
+           signbit(-2.0) && !signbit(2.0) && p_signbit(-3.0) && !p_signbit(3.0) &&
+           p_signbitf(-0.5) && !p_signbitf(0.5);
 }
 
 /* The library's double functions (not the math.h macros) */

@@ -4636,7 +4636,7 @@ fi
 for phmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r phname phflags <<< "$phmode"
     echo "Testing test_printf_hooks_xemu.c ($phname)..."
-    xemu_case "FAIL: test_printf_hooks_xemu.c $phname (compilation/linking failed)" "src/test-resources/test_printf_hooks_xemu.c" "build/test/test_printf_hooks_${phname}_xemu.prg" "$phflags" -- "test_printf_hooks_$phname" "build/test/test_printf_hooks_${phname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+    xemu_case "FAIL: test_printf_hooks_xemu.c $phname (compilation/linking failed)" "src/test-resources/test_printf_hooks_xemu.c" "build/test/test_printf_hooks_${phname}_xemu.prg" "$phflags" -- "test_printf_hooks_$phname" "build/test/test_printf_hooks_${phname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 ph_map() {   # ph_map <C body of main> -> the link map
     printf '#include <stdio.h>\nint main(void) { %s return 0; }\n' "$1" > build/test/ph_map.c
