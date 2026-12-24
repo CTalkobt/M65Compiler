@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; cbm_dos_name.s45 — build the name fopen gives the DOS (ZP convention)
 ;
 ; void __cbm_dos_name(char *dst, const char *name, unsigned char flags,

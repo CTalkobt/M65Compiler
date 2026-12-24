@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; dma_far.s45 — DMA copy and fill at 28-bit addresses (dma.h: dma_copy_far,
 ; dma_fill_far; #319: was 523 bytes of C)
 ;

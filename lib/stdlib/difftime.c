@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* difftime.c — Difference between two time_t values, in seconds */
 
 #include <time.h>

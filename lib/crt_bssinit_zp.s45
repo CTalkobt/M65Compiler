@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; crt_bssinit_zp.s — BSS zeroing for cc45 CRT (ZP calling convention)
 ;
 ; Zeros the BSS segment at startup. Uses ZP $03-$06 as scratch.

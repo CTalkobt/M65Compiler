@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob_rrb.c — <bob.h>'s back-end on the raster rewrite buffer (#756)
  *
  * The bobs are GOTOX tokens and characters in the RRB cells after each row

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; vformat_float.s45 — __vformat's %f %e %g (%F %E %G): the float hook
 ;
 ; ___vf_float: the float argument (___vf_val, its 5th byte in A) formatted

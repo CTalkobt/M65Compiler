@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_weak.s45 — <net.h>'s hooks when their part is not linked (#855): the
 ; core (net_core.s45) calls them for each datagram and each net_poll; UDP
 ; (net_sock), TCP (net_tcp) and DHCP (net_dhcp) define them strong, so a

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh_keyint.h — the library's own parts of <ssh.h>'s key files (#938, #1019) */
 #ifndef SSH_KEYINT_H
 #define SSH_KEYINT_H

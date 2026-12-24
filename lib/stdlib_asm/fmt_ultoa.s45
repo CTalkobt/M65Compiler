@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; fmt_ultoa.s — printf's digits of long and long long arguments (ZP calling convention)
 ;
 ; int __fmt_ultoa(unsigned long v, unsigned int base, char *end, char *digits);

@@ -171,7 +171,8 @@ system's FUSE: `/dev/fuse` and the `fusermount3` helper (the `fuse3` package), w
 when it is used and names when they are missing; nothing else in the archive needs them. The archives are made by `src/release/package.sh` (the release workflow runs it for each tag), which
 also checks each one: unpacked in a directory of its own, its cc45 builds a program and its language server
 (`share/cc45/lsp-server`, for editors; it needs Node.js 18 or later) answers. tune45 contains
-libresidfp (GPL-2+), disk45 zlib (the zlib licence) and the Linux disk45 libfuse 3 (LGPL-2.1); the licences are in the archive's `share/doc/m65compiler/`.
+libresidfp (GPL-2+), disk45 zlib (the zlib licence) and the Linux disk45 libfuse 3 (LGPL-2.1); the licences are in the archive's `share/doc/m65compiler/`, with the runtime library exception
+(`COPYING.RUNTIME`: programs built with the suite may be distributed under any terms, [Licence](#licence)).
 
 ## Building from Source
 
@@ -439,3 +440,17 @@ For detailed information on each tool, refer to:
 - [doc/bin/basic45.md](doc/bin/basic45.md) — BASIC 65 Program Generator
 - [doc/bin/asmCvt45.md](doc/bin/asmCvt45.md) — Assembly Dialect Converter
 - [doc/bin/CONFIGURATION.md](doc/bin/CONFIGURATION.md) — Configuration Files and Environment
+
+## Licence
+
+The suite is free software under the GNU General Public License, version 3 ([LICENSE](LICENSE)).
+
+**Programs you build with it are yours.** The library code the tools put into a program (the startup code `crt0`,
+the members of `c45.lib` / `c45_zp.lib` / `c45_stack.lib` it uses, the code of the headers it includes, compiled
+BASIC's run time, and the stubs, dispatchers and loaders ln45 writes) is under the **runtime library exception**
+([COPYING.RUNTIME](COPYING.RUNTIME), #1213): you may distribute a program built with cc45, ca45, ln45 or basic45 under
+terms of your choice, with or without its source. The library's sources say so in their first line
+(`SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception`). The tools themselves, and the
+library as source (changed or not), stay under the GPL. The code in the getting-started tutorials
+([doc/guide/](doc/guide/README.md#using-the-code)) and in the examples may be reused freely (CC0).
+

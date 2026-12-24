@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi.h — Tiny Graphics Interface (cc65's TGI) for the MEGA65
  *
  * cc65's TGI API (https://cc65.github.io/doc/tgi.html), so programs written

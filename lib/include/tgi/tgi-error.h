@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi/tgi-error.h — TGI error codes (as cc65's)
  *
  * tgi_geterror returns the last one (and clears it), tgi_geterrormsg

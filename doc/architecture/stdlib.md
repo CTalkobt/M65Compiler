@@ -45,6 +45,28 @@ ln45 -prg main.o45 -L lib/build -l c45.lib -o program.prg      # plain PRG (-L o
 
 `make install` copies the archives (and the `crt0*.o45` objects, `tuneplay.o45`) to `PREFIX/lib/cc45` and the headers, with `sys/` and `tgi/`, to `PREFIX/include/cc45`. An installed `cc45` finds both there: headers in `<dir of cc45>/../lib/include`, else `<dir of cc45>/../include/cc45`.
 
+### Licence
+
+The library (`lib/`: `crt0*.s45`, `stdlib/`, `stdlib_asm/`, `include/`, `tools/`) is under the GPL version 3 with the
+**runtime library exception** ([COPYING.RUNTIME](../../COPYING.RUNTIME), #1213), as each source's first line says
+(`SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception`; the installed headers in
+`PREFIX/include/cc45` keep it, and `make install` puts `LICENSE` and `COPYING.RUNTIME` in `PREFIX/share/doc/m65compiler`).
+A program built with the suite contains some of it (crt0, the archives' members it uses, its headers' inline code
+and macros, compiled BASIC's run time) and the code the tools write themselves (ln45's overlay and far-call
+dispatchers and loaders, a BASIC start line): the exception lets the program be distributed under terms of its
+author's choice, with or without its source. The library as source, or distributed as a library on its own,
+changed or not, stays under the GPL with the exception.
+
+Provenance (checked for #1213): the history of `lib/` has one author, the maintainer, and no source in it is marked
+as copied or adapted from other code. The parts that follow outside work follow its specification or API, not its
+code: the cryptography the published standards (ChaCha20 and Poly1305 RFC 8439, X25519 RFC 7748, Ed25519 RFC 8032,
+SHA-2 FIPS 180-4, HMAC and HKDF RFC 2104 / 5869; the network stack, TLS 1.3 and SSH follow their RFCs; the exponentiation chains of `fe25519.s45` / `ed25519.s45` are ref10's sequence of squarings, ref10
+being public domain; `poly_core.s45` uses OpenSSL's way of reducing in base 2^32, a technique), `crc32` / `adler32`
+zlib's definitions (the polynomial, the modulus), `rand`'s constants C's reference generator, the unpackers the suite's
+own formats (pack45; format 2 from texture_demo's `tcode.c`, the maintainer's), and the cc65-compatible headers
+(`<conio.h>`, `<tgi.h>`, `<joystick.h>`, `<mouse.h>`, `<serial.h>`, `<zlib.h>`, ...) cc65's documented API and
+behaviour, written again in 45GS02 assembly and C (cc65 itself is under the zlib licence).
+
 ### `restrict` in the library
 
 The C99 prototypes take `restrict` where the standard has it (`<string.h>`: `memcpy`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strtok`, `strlcpy`; `<stdio.h>`: the `printf` / `scanf` families, `fopen`, `freopen`, `fgets`, `fputs`, `fread`, `fwrite`, `fgetpos`, `setbuf`, `setvbuf`; `<stdlib.h>`: `strtol`, `strtoul`, `strtof`). That documents the contract (arguments that overlap are undefined); cc45 uses `restrict` only inside the function that declares it, so a call compiles the same. The C functions where it shrinks the code have it on their definitions: `fputs`, `strspn`, `strcspn`, `strpbrk`, `strlcpy`, `fcm_cputs`, `midi_parse`, `midi_synth_message`, `midi_synth_active`, `__stridx_table`, `__intN_cmp_u`, `__intN_shr_u` / `_s`, the scanf source's `__scan_getc` / `__scan_ungetc` and the memory streams' writer (339 bytes over both archives; no function grows). The assembly routines (`memcpy`, `strcpy`, ...) are not compiled from C.

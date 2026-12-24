@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* memchr.c — Find byte in memory for cc45 / MEGA65 */
 
 #include <stddef.h>

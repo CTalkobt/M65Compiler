@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* vector.h — a growable array, and views of arrays and strings (#404)
  *
  *   vec_t v;

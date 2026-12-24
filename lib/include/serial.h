@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* serial.h — cc65's serial API on the MEGA65's buffered UART
  * (lib/stdlib_asm/serial.s45)
  *

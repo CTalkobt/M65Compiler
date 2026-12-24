@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh_keyopen.c — a key file opened for <ssh.h>'s ssh_key_load and
  * ssh_key_save (#938): "@0:file,s,w" or "0:file,s,r" (cc45's lower case:
  * the DOS's letters) on device; its fd, or -1 (errno EIO, ENOENT, EINVAL

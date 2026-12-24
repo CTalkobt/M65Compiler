@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_bmpsetup.c — <tgi.h>'s bitmap drivers' install, init, done and clear
  * (stdlib_asm/tgi_bmp.s45 has their descriptions and pixels)
  *

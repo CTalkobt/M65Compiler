@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_usr.s45 — basic45 --compile's USR(x) (#369): the routine at BASIC 65's
 ; USR vector ($02F7: a JMP) called with the argument in the ROM's FAC and the
 ; BASIC ROM mapped, as the interpreter calls it (b65.src fundsp's usrpok); its

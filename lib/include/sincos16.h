@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /*
  * sincos16.h — 16-bit precision sine/cosine lookup for MEGA65
  *

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; __builtin_trap — unconditional abnormal termination (#761)
 ;
 ; cc45 compiles __builtin_trap() to a call here. The program ends as abort()

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_line.c — line-oriented I/O for FILE streams: fgets, fputs
  *
  * Kept apart from stdio_format.c (fprintf/fscanf): ln45 links whole

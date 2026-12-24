@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* assert_fail.c — Runtime handler for the assert() macro
  *
  * Called by assert() when an assertion fails: prints the condition and

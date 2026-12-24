@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* cbm_fileops.c — cbm_delete, cbm_rename, cbm_format: DOS commands on the
  * drive's command channel (#762); remove() and rename() are made of the
  * first two (stdio_remove.c)

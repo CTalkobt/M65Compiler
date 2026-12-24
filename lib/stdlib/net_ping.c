@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* net_ping.c — <net.h>'s ICMP echo ("ping"): net_ping_send / net_ping_recv
  *
  * net_ping_send builds an echo request (RFC 792: type 8, the program's

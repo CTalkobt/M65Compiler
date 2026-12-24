@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* http_tls.c — <http.h>'s https:// (#880): http.c's transport over <tls.h>.
  * Linked by HTTP_HTTPS (its .extern ___http_tls), and with it the TLS
  * client and its cryptography; without it http_weak.c's refuse. */

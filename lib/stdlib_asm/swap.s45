@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; swap.s45 — void _swap(void *p, void *q, size_t size) (<stdlib.h>, cc65's):
 ; the size bytes at p and q exchanged (p $10, q $12, size $14)
 

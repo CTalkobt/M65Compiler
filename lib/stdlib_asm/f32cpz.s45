@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; f32cpz.s45 — a float's 5 bytes copied by a call, one side in the base page (#1003)
 ;
 ; cc45 copies a float with a loop (11 bytes: ldx #4 / lda src,x / sta dst,x /

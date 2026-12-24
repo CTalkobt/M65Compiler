@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; vector.s45 — a growable array (<vector.h>, #404)
 ;
 ;   void  vec_init(vec_t *v, size_t esize)                 $10 $12

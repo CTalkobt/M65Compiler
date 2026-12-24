@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_rain.c — <particle.h>'s preset particle_rain (#757): drops
  * falling a little slanted, light blue, splashing off the emitter's floor;
  * the program moves the emitter along the top (particle_moveto with a random

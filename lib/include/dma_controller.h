@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 #ifndef DMA_CONTROLLER_H
 #define DMA_CONTROLLER_H
 

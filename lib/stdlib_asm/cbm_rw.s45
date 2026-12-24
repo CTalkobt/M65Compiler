@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; cbm_rw.s45 — cbm_read / cbm_write (ZP convention, __fastcall__)
 ;
 ; int cbm_read(fd_t fd, void *buffer, unsigned int length);

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob.c — <bob.h>'s sets (#756): bob_init, bob_done, bob_save_size,
  * bob_clip, bob_add, bob_remove, bob_depth, bob_anim. Drawing, erasing and
  * animating are assembly (stdlib_asm/bob_core.s45, bob_blit.s45); the

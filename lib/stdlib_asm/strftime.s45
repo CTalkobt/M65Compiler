@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; strftime.s45 — <time.h>'s strftime, the "C" locale (was stdlib/strftime.c:
 ; 5.1 KB in C)
 ;

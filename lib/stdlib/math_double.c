@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* math_double.c — the C library's double-precision names and sign helpers.
  *
  * cc45's double is the same CBM 40-bit format as float, so fabs() etc. are

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; getchar.s — Read a character from keyboard via KERNAL GETIN (ZP calling convention)
 ;
 ; int getchar(void);

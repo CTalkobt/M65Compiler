@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle.h — particle emitters (#757)
  *
  * An emitter spawns particles from a pool the program gives (no heap), moves

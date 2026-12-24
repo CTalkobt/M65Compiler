@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; unpack1.s45 — the decoder of packed streams, format 1 (#345, <unpack.h>,
 ; include/Pack45.hpp; was stdlib/unpack.c): literals up to 16 bytes copied by
 ; the CPU, longer ones, fills and repeats DMA jobs at 28-bit addresses. In

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; memcpy.s — Copy memory area (ZP calling convention), by DMA (#325)
 ;
 ; void *memcpy(void *dest, void *src, int n);

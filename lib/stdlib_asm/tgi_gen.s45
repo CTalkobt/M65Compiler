@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_gen.s45 — <tgi.h>'s generic drivers (___tgi_mode bit 6): the text
 ; screens (tgi_txt.s45) and the bitmap screens (tgi_bmp.s45)
 ;

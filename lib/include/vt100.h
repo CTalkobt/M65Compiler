@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* vt100.h — a VT100 / xterm terminal on the text screen
  * (lib/stdlib_asm/vt100.s45, #913)
  *

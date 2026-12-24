@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* pqueue.h — a priority queue (#405): a binary heap in storage the caller
  * gives. Assembly (stdlib_asm/pqueue.s45); nothing is allocated.
  *

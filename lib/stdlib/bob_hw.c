@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob_hw.c — <bob.h>'s back-end on the 8 hardware sprites (#756; <sprites.h>)
  *
  * bob_draw gives the sprites out in depth order: the front-most visible bob

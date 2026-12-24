@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_fcm2.c — <tgi.h>'s two-page 320x200 driver, "mega65-fcm2.tgi"
  *
  * Its drawing is tgi_fcm.s45's, its heap tgi_heap.c's (the screens do not

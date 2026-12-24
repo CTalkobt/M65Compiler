@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* signal.h — signals (C99) for cc45 / MEGA65
  *
  * Nothing raises a signal but raise and abort (abort raises SIGABRT in a

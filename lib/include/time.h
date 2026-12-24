@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* time.h — Time functions for cc45 / MEGA65
  *
  * clock(): video frames since power-on (the KERNAL's frame counter);

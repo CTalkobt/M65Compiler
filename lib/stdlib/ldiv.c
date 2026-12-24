@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ldiv.c — long quotient and remainder (truncates toward zero, C99) */
 #include <math.h>
 

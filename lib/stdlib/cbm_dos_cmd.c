@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* cbm_dos_cmd.c — a DOS command on the drive's command channel (#762)
  *
  * int __cbm_dos_cmd(unsigned char device, const char *cmd, unsigned char *count);

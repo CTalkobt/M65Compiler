@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* asctime.c — asctime and ctime (<time.h>): "Wed Jun 30 21:49:08 2026\n",
  * through strftime (stdlib_asm/strftime.s45; was in stdlib/rtc.c) */
 #include <time.h>

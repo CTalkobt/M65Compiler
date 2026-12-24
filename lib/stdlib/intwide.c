@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* intwide.c — Width-parameterized integer arithmetic for cc45 / MEGA65
  *
  * These functions operate on byte arrays of arbitrary width.

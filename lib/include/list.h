@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* list.h — intrusive linked lists (#406): the links are members of the
  * program's own structs, so nothing is allocated and nothing copied.
  *

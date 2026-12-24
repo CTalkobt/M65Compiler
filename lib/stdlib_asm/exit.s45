@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; exit.s — Normal program termination (ZP calling convention)
 ;
 ; _Noreturn void exit(int status);

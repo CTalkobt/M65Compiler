@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* mem_pool.c — object pools, linear arenas, a pool manager (<mem_pool.h>, #645)
  *
  * A pool: one malloc block, its header, then the free-slot stack (a byte

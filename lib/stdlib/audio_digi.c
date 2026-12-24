@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* audio_digi.c — sample playback through the MEGA65's audio DMA (see
  * <audio_digi.h>)
  *

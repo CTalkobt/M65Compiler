@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* floatmath.c — Float math functions for cc45 / MEGA65
  *
  * Implemented in C using ROM-backed primitives (sinf, cosf, expf, logf, etc.)

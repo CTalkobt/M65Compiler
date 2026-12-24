@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_rel.c — REL (relative) files: fixed-size records by number (#783)
  *
  * The drive does the work, as CBM DOS has it (the MEGA65's DOS, the 1581):

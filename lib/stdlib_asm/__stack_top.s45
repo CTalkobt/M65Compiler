@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; __stack_top.s — default top of the 16-bit CPU stack
 ;
 ; crt0 moves the CPU stack to a 16-bit stack (E flag clear) whose top byte is

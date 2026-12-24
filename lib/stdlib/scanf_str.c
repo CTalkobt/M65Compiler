@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* scanf_str.c — the scanf engine's default character source and float
  * reader (weak)
  *

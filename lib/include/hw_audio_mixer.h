@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_audio_mixer.h — the MEGA65's audio mixer for the SIDs (#645)
  *
  * The mixer ($D6F4 the coefficient's number, $D6F5 its value: a cross-bar

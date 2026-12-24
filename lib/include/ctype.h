@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ctype.h — PETSCII-aware character classification for cc45 / MEGA65 */
 
 #pragma once

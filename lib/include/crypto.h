@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* crypto.h — cryptography for the MEGA65 (#877)
  *
  * X25519 (RFC 7748): Diffie-Hellman on Curve25519.

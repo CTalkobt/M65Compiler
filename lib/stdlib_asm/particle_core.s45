@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; particle_core.s45 — <particle.h>'s frame (#757): particle_update's step (each
 ; live particle moved, aged, coloured, killed: __particle_step, called by
 ; stdlib/particle.c's particle_update after its spawning), particle_draw,

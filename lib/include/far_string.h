@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* far_string.h — memory and string functions for any mix of local and far
  * pointers (lib/stdlib/stdlib_overloads.c)
  *

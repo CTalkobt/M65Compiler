@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* seam.h — VIC-IV screens of two-byte cells: full-colour characters among
  * text (lib/stdlib_asm/seam.s45)
  *

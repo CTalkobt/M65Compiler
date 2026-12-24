@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_str.s45 — the strings, arrays and stack of BASIC 65 programs compiled
 ; by basic45 --compile (#369; in assembly, was stdlib/basic_str.c)
 ;

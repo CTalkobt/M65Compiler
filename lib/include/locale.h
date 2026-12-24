@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* locale.h — locales (C99) for cc45 / MEGA65: the "C" locale only */
 #pragma once
 

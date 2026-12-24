@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* environ.c — getenv / putenv, and system (<stdlib.h>)
  *
  * The environment starts empty (the MEGA65 has none); putenv adds

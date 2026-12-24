@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* input_joyport.c — what is on a joystick port, the Amiga mouse support
  * (<input.h>, #645): CIA 1 ($DC01 port 1, $DC00 port 2), the paddle lines
  * ($D620/$D621 port 1, $D622/$D623 port 2), $D61B (mega65-core

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; __builtin_prefetch.s — dummy implementation of GCC prefetch intrinsic
 ;
 ; void __builtin_prefetch(const void *addr, ...);

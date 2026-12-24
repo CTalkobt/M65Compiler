@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* qsort.c — qsort and bsearch (<stdlib.h>)
  *
  * The algorithms are in assembly (stdlib_asm/sort.s45). The comparison

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; __builtin_aliases.s — Aliases for GCC builtins to standard library functions
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo

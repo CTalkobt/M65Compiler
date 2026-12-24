@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_scr.c — the text screen and colour statements of BASIC 65 programs
  * compiled by basic45 --compile (#369)
  *

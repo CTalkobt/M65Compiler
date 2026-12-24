@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_vfload.c — <tgi.h>'s tgi_load_vectorfont / tgi_free_vectorfont
  *
  * A .vfn file (cc65's): "TCH", the version, the data's size, the data (a

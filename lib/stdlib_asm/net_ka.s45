@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_ka.s45 — TCP keep-alive's times (#885), weak: SO_KEEPALIVE probes a
 ; connection the peer has been silent on for ___net_ka_idle seconds (60),
 ; then every ___net_ka_intvl seconds (10). A program (a test) may define

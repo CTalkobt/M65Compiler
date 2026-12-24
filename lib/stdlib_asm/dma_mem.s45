@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; dma_mem.s45 — memcpy, memmove and memset's DMA job (#325): bank 0, as the
 ; CPU sees it (I/O at $D000-$DFFF; code overlays mapped into a window are
 ; read where they are kept: __ovl_dma_fix); under the ROMs the DMA sees RAM

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi.c — <tgi.h>'s kernel and its VIC-IV full-colour screen
  *
  * The screen is 40x25 full-colour characters (CHR16, FCLRHI): a character

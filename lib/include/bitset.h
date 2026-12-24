@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bitset.h — arrays of bits indexed at run time (#408)
  *
  *   BITSET(free_slots, 200);           unsigned char free_slots[25]

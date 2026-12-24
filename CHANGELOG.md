@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Licence: the runtime library exception (#1213)
+
+- Programs built with the suite may be distributed under terms of their author's choice. The library code the
+  tools put into a program (crt0, the archives' members, the headers' inline code and macros, compiled BASIC's run
+  time, and ln45's dispatchers, loaders and stubs) is under a new **runtime library exception**, `COPYING.RUNTIME`
+  (an additional permission under GPLv3 section 7, like GCC's for libgcc). The tools, and the library as source,
+  stay under the GPL version 3.
+- Every library source (`lib/`: 483 `.c` / `.h` / `.s45` files) starts with
+  `SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception`; the installed headers keep it.
+  `make install` puts `LICENSE` and `COPYING.RUNTIME` in `PREFIX/share/doc/m65compiler` (`DOCDIR`), the release
+  archives carry both and `package.sh` checks them, and their `README.txt` says what the exception allows.
+- Docs: a Licence section in the README and in `doc/architecture/stdlib.md` (with the library's provenance: one
+  author, standards and APIs followed, no code copied), and in `doc/guide/README.md` the tutorials' code is CC0.
+- Tests: `test_licence.sh` (a step of `make test`) fails for a library source without the SPDX line;
+  `test_install.sh` checks the installed files and a header's line.
+
 ### Release archives: the language server (#1210)
 
 - The archives hold `share/cc45/lsp-server` (`server.js` and its `data/`, from `make install`, #1208), for

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* audio_sid.c — the MEGA65's four SID chips (see <audio_sid.h>)
  *
  * Each register write goes to the chip and to a shadow copy (the chips'

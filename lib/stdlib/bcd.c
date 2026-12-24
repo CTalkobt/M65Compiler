@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bcd.c — packed BCD conversions and text (<bcd.h>, #771) */
 #include <bcd.h>
 

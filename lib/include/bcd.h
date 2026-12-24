@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bcd.h — packed BCD integers (cc45, #771)
  *
  * __bcd(D)  an unsigned number of D decimal digits (2, 4 or 8), packed two

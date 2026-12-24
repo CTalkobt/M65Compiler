@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* audio_tune.h — a tune (song) player: pre-composed music as data, played
  * once a frame on SID voices (lib/stdlib_asm/tune.s45)
  *

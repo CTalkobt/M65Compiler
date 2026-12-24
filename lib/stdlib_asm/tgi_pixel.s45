@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_pixel.s45 — <tgi.h>'s pixels in assembly: tgi_setpixel, tgi_getpixel,
 ; tgi_line, tgi_lineto, a line on the screen and a bitmap glyph at 1x (for
 ; stdlib/tgi.c and tgi_text.s45), the ellipse. A line wholly on the screen is

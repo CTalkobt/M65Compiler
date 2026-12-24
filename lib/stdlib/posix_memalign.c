@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* posix_memalign.c — malloc'd memory on an alignment (<stdlib.h>)
  *
  * malloc.s45's blocks start at even addresses with a 2-byte header (the

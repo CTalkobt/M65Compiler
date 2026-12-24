@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* load.c — a file from disk to any 28-bit address, packed or not (#444;
  * first written for the Midwinter demo). See <load.h>. */
 #include <cbm.h>

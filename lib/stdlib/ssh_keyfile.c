@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh_keyfile.c — <ssh.h>'s key files written to a drive (#938): the
  * private key (ssh_key_format's text) and the public key's line, sequential
  * files of ASCII; read back by ssh_key_load (ssh_keyload.c; a key

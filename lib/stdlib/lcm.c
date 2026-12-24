@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* lcm.c — Least common multiple for cc45 / MEGA65 */
 
 __fastcall__ int abs(int value);

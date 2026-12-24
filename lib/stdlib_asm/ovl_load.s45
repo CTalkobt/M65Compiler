@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ovl_load.s45 — the code overlays' files loaded at start: ovl.s45's part
 ; for it, linked by ln45 unless --overlay-no-load (the program loads them
 ; itself, #689). ovl.s45's __ovl_init calls __ovl_files (ln45's

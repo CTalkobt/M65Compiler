@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; strmisc.s45 — stpcpy, bzero, strcoll, strxfrm (<string.h>)
 ;
 ;   char *stpcpy(char *dest, const char *src)                 $10, $12

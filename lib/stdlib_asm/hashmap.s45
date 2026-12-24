@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; hashmap.s45 — hash tables: struct hashmap's and struct hashset's methods
 ; (<hashmap.h>, #407), and the built-in hashes hash_bytes / hash_str
 ;

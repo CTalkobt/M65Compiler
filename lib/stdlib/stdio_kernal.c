@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_kernal.c — KERNAL file I/O wrappers for cc45 / MEGA65
  *
  * The low-level layer under stdio_cbm.c (fopen, fgetc, fputc, ...):

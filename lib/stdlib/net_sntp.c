@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* net_sntp.c — <net.h>'s net_sntp: the time from an NTP server (SNTP,
  * RFC 4330; #879)
  *

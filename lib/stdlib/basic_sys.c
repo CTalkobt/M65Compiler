@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_sys.c — basic45 --compile's SYS, RREG, DMA, EDMA and FRE (#369), as
  * BASIC 65's (b65.src V920413: sys, rreg, dma, edma, fre)
  *

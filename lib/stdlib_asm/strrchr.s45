@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; strrchr.s — Locate last occurrence of character in string (ZP calling convention)
 ;
 ; char *strrchr(char *s, int c);

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* load.h — a file from disk to any 28-bit address, packed or not (#444)
  *
  *   load_far     a file (a PRG: its first two bytes, the load address,

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* float_rom_fns.c — ROM-backed math functions (sinf, cosf, ...)
  *
  * Each wraps a __float_* routine from float_rom.s45, which operates on the

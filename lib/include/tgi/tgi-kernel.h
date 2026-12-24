@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi/tgi-kernel.h — the TGI kernel's variables (as cc65's)
  *
  * For programs that read them directly; change them only through the

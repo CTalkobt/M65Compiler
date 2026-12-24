@@ -198,6 +198,8 @@ CXXINCDIR ?= $(PREFIX)/include
 MANDIR ?= $(PREFIX)/share/man/man1
 # the language server (tools/ide/lsp-server's bundle, run with node): editors find it beside cc45
 LSPDIR ?= $(PREFIX)/share/cc45/lsp-server
+# the licence and the runtime library exception (COPYING.RUNTIME, #1213): what programs built with the suite may do
+DOCDIR ?= $(PREFIX)/share/doc/m65compiler
 
 # ============================================================================
 # lib45 LIBRARY DEFINITIONS
@@ -1088,6 +1090,8 @@ endif
 	install -d $(DESTDIR)$(LSPDIR)/data
 	install -m 644 tools/ide/lsp-server/dist/server.js $(DESTDIR)$(LSPDIR)
 	install -m 644 tools/ide/lsp-server/dist/data/*.json $(DESTDIR)$(LSPDIR)/data
+	install -d $(DESTDIR)$(DOCDIR)
+	install -m 644 LICENSE COPYING.RUNTIME $(DESTDIR)$(DOCDIR)
 	install -d $(DESTDIR)$(MANDIR)
 	if [ -d $(MAN_DIR) ] && ls $(MAN_DIR)/*.1 >/dev/null 2>&1; then \
 		install -m 644 $(MAN_DIR)/*.1 $(DESTDIR)$(MANDIR); \
@@ -1214,6 +1218,8 @@ uninstall:
 	rm -f $(DESTDIR)$(CXXLIBDIR)/libca45.a
 	rm -rf $(DESTDIR)$(CXXINCDIR)/ca45
 	rm -rf $(DESTDIR)$(LSPDIR)
+	rm -f $(DESTDIR)$(DOCDIR)/LICENSE $(DESTDIR)$(DOCDIR)/COPYING.RUNTIME
+	-rmdir $(DESTDIR)$(DOCDIR) 2>/dev/null
 	rm -f $(DESTDIR)$(MANDIR)/cc45.1 $(DESTDIR)$(MANDIR)/ca45.1 $(DESTDIR)$(MANDIR)/cp45.1
 	rm -f $(DESTDIR)$(MANDIR)/ln45.1 $(DESTDIR)$(MANDIR)/nm45.1 $(DESTDIR)$(MANDIR)/ar45.1
 	rm -f $(DESTDIR)$(MANDIR)/objdump45.1 $(DESTDIR)$(MANDIR)/disk45.1

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* audio_sid.h — the MEGA65's four SID chips (lib/stdlib/audio_sid.c)
  *
  * Twelve voices: voice v is voice v % 3 of SID v / 3 (SID 1 $D400, SID 2

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_drv.h — the TGI library's own declarations (not installed)
  *
  * A driver is a description (tgi_driver_t): the drivers are linked in and

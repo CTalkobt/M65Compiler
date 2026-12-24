@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; crt0_mega65_zp.s45 — MEGA65 platform init for c45.lib (the ZP calling
 ; convention): the same routine as crt0_mega65.s45, which takes no
 ; parameters, built under this name for the ZP library and its users

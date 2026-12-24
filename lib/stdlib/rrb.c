@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* rrb.c — <rrb.h>: 16-bit character rows with GOTOX tokens (#645) */
 
 #include <rrb.h>

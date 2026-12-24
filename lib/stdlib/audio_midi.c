@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* audio_midi.c — MIDI messages played on the SIDs (see <audio_midi.h>) */
 
 #include <audio_midi.h>

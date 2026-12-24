@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* strndup.c — duplicate at most n characters of a string (<string.h>) */
 
 #include <stdlib.h>

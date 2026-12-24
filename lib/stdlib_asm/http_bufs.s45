@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; http_bufs.s45 — <http.h>'s buffers (#880), in BSS: the host (64 bytes),
 ; the path or a Location (200), a header line (128) and what is sent and
 ; received (256). Weak: a program's HTTP_BUFFERS_AT(addr) (or #pragma cc45

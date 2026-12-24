@@ -16,6 +16,15 @@ Tutorials for someone new to the suite. Each takes you through the tools step by
 The pages assume the tools are on your `PATH` (`bin/` of a release archive or of a build, or an installed
 `PREFIX/bin`) and, for running programs, the xemu emulator (`xemu-xmega65`) with a MEGA65 ROM.
 
+## Using the code
+
+The code in these tutorials (the programs, files and commands in their code blocks) may be copied into your own
+programs without conditions: it is dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). So is the code of the examples repository
+(`examples/`, [m65compiler-examples](https://github.com/CTalkobt/m65compiler-examples), its `LICENSE`). A program
+built from it with the suite is yours to distribute under any terms: the library code linked into it is under the
+runtime library exception ([COPYING.RUNTIME](../../COPYING.RUNTIME), [Licence](../../README.md#licence)).
+
 ## Kept working
 
 `src/test/test_guides.py` (a step of `make test`) reads each page and does what it says, in a directory of its

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* strtof.c — String to float conversion for cc45 / MEGA65
  *
  * float strtof(char *nptr, char **endptr);

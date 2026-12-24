@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* setjmp.h — Non-local jumps for cc45 / MEGA65
  *
  * jmp_buf layout (8 bytes):

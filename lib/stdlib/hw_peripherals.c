@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_peripherals.c — CPU speed, identification, debug output, system
  * information (<hw_peripherals.h>, #645) */
 

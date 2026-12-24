@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* net_ping_wait.c — <net.h>'s net_ping: an echo request sent and its reply
  * waited for, the round trip timed (clock_us)
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* unistd.h — sleep and getopt for cc45 / MEGA65 (as cc65's) */
 #pragma once
 

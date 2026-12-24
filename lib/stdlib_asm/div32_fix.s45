@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; div32_fix.s45 — the library's 32-bit division routines with the check for a
 ; divisor of 1 (#795): the MEGA65's hardware divider gives one less than the
 ; quotient for a divisor of 1 and a dividend over $88000000 (a known issue of

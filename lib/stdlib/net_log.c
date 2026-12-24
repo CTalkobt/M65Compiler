@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* net_log.c — <net.h>'s net_log: a line of text to the network, as Linux's
  * netconsole (#855 follow-up)
  *

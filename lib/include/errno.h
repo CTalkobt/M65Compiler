@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* errno.h — Error number definitions for cc45 / MEGA65
  *
  * errno is a global int at a fixed location, set by library functions

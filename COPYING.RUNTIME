@@ -1,0 +1,78 @@
+cc45 RUNTIME LIBRARY EXCEPTION
+Version 1.0
+
+This is an additional permission under section 7 of the GNU General Public
+License, version 3 ("GPLv3"), given by the copyright holders of the files it
+covers. It applies to every file that carries this notice:
+
+    SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+
+The GPLv3 itself is in the file LICENSE.
+
+
+0. Why
+
+Every program the MEGA65 C compiler suite builds has some of the suite's own
+code in it: the startup code, the library functions it calls (printf, malloc,
+the float routines, ...), the code of the headers it includes, compiled BASIC's
+run time, and the code the tools write themselves (stubs, dispatchers,
+loaders). Without this permission a program that contains that code could be
+taken to be a work based on it, and its author made to release it under the
+GPLv3. That is not the intent: a program built with the suite belongs to its
+author, under the terms the author chooses. The tools, and the library as
+source, stay free software under the GPLv3.
+
+
+1. Definitions
+
+"The Tools" are the programs of the MEGA65 C compiler suite: cc45, ca45,
+ln45, basic45, cl45, al45 and the others built from this source tree.
+
+"The Runtime Library" is the files covered by this exception: in the source
+tree, the startup code and library sources and headers under lib/ (lib/*.s45,
+lib/stdlib/, lib/stdlib_asm/, lib/include/, lib/tools/), and the copies of them
+that `make install` and the release archives install (lib/cc45/,
+include/cc45/); and the objects and archives built from them (crt0*.o45,
+c45.lib, c45_zp.lib, c45_stack.lib, tuneplay.o45, ...).
+
+"Generated Code" is what a Tool writes into its output when it compiles,
+assembles or links a program: the code and data it makes from the program's
+source, and the fixed sequences it puts in itself (a BASIC start line,
+overlay and far-call dispatchers, thunks, loaders, unpackers, and the like).
+
+"A Target Program" is a program, or a part of one (an object file, an
+archive, an overlay, a PRG file, a disk or SD card image, in any form), that
+contains object code of the Runtime Library, code and data compiled from its
+headers (inline functions, macros, constants), or Generated Code.
+
+
+2. The permission
+
+You may copy, modify and distribute a Target Program, including the object
+code of the Runtime Library and the Generated Code in it, under terms of your
+choice, without the conditions of the GPLv3 that would otherwise apply to
+those parts. This holds whether the Runtime Library was used as distributed
+or as you or someone else modified it.
+
+The permission is for the parts named above only. The rest of a Target
+Program (your own code, other people's libraries) is under whatever terms
+apply to it.
+
+
+3. What stays under the GPLv3
+
+a) The Tools.
+
+b) The Runtime Library as source, and as a library distributed on its own
+   (its sources, objects or archives, not as part of a Target Program),
+   whether modified or not: that is under the GPLv3, with this exception.
+
+Nothing in this exception limits the rights the GPLv3 gives you.
+
+
+4. Modified versions
+
+When you modify a file covered by this exception you may keep the exception
+for your version, or remove it (as GPLv3 section 7 allows). If you remove it,
+the exception no longer applies to your version, and a program built with
+that version is not given this permission for the parts that come from it.

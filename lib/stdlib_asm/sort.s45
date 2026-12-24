@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; sort.s45 — the algorithms of qsort and bsearch (stdlib/qsort.c)
 ;
 ;   void __qsort_core(void *base, int nmemb, int size)            $10, $12, $14

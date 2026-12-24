@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_load.c — <tgi.h>'s tgi_load_driver
  *
  * The drivers are linked in: tgi_load_driver finds one by its name (any

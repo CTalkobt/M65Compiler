@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_sockopt.s45 — <net.h>'s setsockopt (#885)
 ;
 ;   signed int setsockopt(signed int s, signed int level, signed int optname,

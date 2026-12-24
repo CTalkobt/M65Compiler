@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ringbuf.h — ring buffers (#405): a deque of fixed capacity in storage the
  * caller gives, and a byte queue of 256 bytes. Assembly (stdlib_asm/ringbuf.s45);
  * nothing is allocated.

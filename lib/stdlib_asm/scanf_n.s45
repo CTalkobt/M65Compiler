@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; scanf_n.s45 — the scanf engine's %n: the characters read so far stored
 ;
 ; ___sc_n: unless suppressed ('*'), sc_count into the next argument in the

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 #ifndef FAR_OPS_H
 #define FAR_OPS_H
 

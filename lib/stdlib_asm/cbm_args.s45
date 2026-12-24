@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; cbm_args.s45 — the register bytes of cc45's __jsr / __jsr_raw / __jmp
 ; (and so of the <cbm.h> KERNAL wrappers) and ___cbm_target, the routine
 ; __rom_call calls

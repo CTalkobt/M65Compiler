@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; vformat_n.s45 — __vformat's %n: the hook that stores the count
 ;
 ; ___vf_store_n: the count so far (___vf_count) stored at $08/$09 in the

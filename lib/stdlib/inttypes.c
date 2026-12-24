@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* inttypes.c — imaxabs, imaxdiv, strtoimax, strtoumax (<inttypes.h>):
  * intmax_t is long */
 

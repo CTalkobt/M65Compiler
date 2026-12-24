@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; unpack.s45 — packed streams (#345, <unpack.h>, include/Pack45.hpp): the
 ; dispatch on the stream's format byte. Each format's decoder is a member of
 ; its own, linked only when the program asks for it (#666): format 1

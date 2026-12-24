@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* conio.h — Console I/O for MEGA65 (Text Mode)
  *
  * cc65's conio, all of it (lib/stdlib_asm/conio.s45, in assembly; cprintf,

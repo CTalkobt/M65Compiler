@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; malloc.s — Dynamic memory allocation for cc45 / MEGA65 (ZP calling convention)
 ; Design: Singly-linked sorted free list with coalescing.
 ;

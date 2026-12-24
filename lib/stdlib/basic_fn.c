@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_fn.c — functions of BASIC 65 programs compiled by basic45 --compile (#369)
  *
  * (Characters as PETSCII codes: cc45 makes a C 'E' a shifted letter.)

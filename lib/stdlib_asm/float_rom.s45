@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; float_rom.s — CBM 40-bit float runtime via BASIC 65 ROM
 ; Each entry starts with .split "<name>": the library is assembled with
 ; ca45 -ffunction-sections, so ln45 links only the routines a program

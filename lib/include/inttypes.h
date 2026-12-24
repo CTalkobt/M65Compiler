@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* inttypes.h — format macros and intmax_t functions (C99) for cc45 / MEGA65
  *
  * intmax_t is long (32 bits). The 8-bit types print as int (printf's

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; font_glyph.s45 — <font.h>'s inner loops (#466): a glyph's visible rows drawn
 ; into a linear 8-bit-a-pixel buffer at a 28-bit address (font.s45's
 ; font_draw_bitmap: the clipping and the string there, a glyph's pixels here).

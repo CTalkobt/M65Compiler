@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* vsprintf.c — Formatted string output (va_list version) for cc45 / MEGA65
  *
  * int vsprintf(char *buf, char *fmt, va_list ap);

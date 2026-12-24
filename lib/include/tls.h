@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tls.h — a TLS 1.3 client over a connected TCP socket (#878)
  *
  *   s = socket(AF_INET, SOCK_STREAM, 0);  connect(s, ...);

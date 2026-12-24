@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; seam.s45 — VIC-IV screens of two-byte cells (<seam.h>)
 ;
 ; A cell is two bytes of screen RAM (a 13-bit character number, low byte

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* palette.h — the VIC-IV's colour palette (lib/stdlib_asm/palette.s45)
  *
  * The palette has 256 entries ($D100-$D3FF: red, green, blue), each

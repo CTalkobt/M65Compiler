@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* event_system.h — publish / subscribe events (#645)
  *
  * A system holds up to max_subscribers subscriptions (an event id, a

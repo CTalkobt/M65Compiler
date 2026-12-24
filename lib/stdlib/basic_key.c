@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_key.c — basic45 --compile's KEY, FONT, CHAR DEF and DECBIN (#369),
  * as BASIC 65's (b65.src V920413: key, Key_List, list_special, Key_Change,
  * key_restore, fontsub, chardef, bindec). The keys are the editor's (its

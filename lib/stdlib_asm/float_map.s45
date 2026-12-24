@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; float_map.s45 — the BASIC 65 ROM's float routines called by a map switch of
 ; our own, not through the KERNAL's JSRFAR (#614): about 110 cycles a call
 ; against 260. float_rom.s45's routines all call __float_romcall; there is no

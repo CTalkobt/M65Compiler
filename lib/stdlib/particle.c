@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle.c — <particle.h>'s emitters (#757): init, clear, spawning, the
  * generator; particle_update's spawning by the rate (the rest of a frame is
  * stdlib_asm/particle_core.s45's)

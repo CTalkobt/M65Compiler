@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ssh_core.s45 — <ssh.h>'s SSH-2 client (#912), in assembly
 ;
 ; RFC 4253's transport with curve25519-sha256 (RFC 8731), ssh-ed25519 host

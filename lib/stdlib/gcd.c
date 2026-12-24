@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* gcd.c — Greatest common divisor for cc45 / MEGA65 */
 
 int gcd(int a, int b) {

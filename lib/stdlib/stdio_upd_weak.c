@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_upd_weak.c — a '+' stream's positioned I/O when fseek did not link
  * stdlib/stdio_update.c: never positioned, so these are reached only by "r+"
  * writing before its reads reached the end (an overwrite: ESPIPE) */

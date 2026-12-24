@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_sparks.c — <particle.h>'s preset particle_sparks (#757): a burst
  * all round (particle_burst; no rate), falling, bouncing off the emitter's
  * floor, white to yellow to orange to red */

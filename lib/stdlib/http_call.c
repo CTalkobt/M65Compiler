@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* http_call.c — <http.h>'s calls of the program's functions (#880): http.s45
  * (the ZP convention in either library) calls these, and they call the
  * program's in the program's convention (ZP or stack, as this file is built) */

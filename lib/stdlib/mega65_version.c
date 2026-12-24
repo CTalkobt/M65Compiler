@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* mega65_version.c — the MEGA65's model, FPGA date and firmware ID
  * (<mega65_version.h>, #645): $D629, $D630/$D631, $D632-$D635 */
 

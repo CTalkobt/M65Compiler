@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; assert_fail_abort.s — end of a failed assert / assert_msg (ZP convention)
 ; Called after the message is printed. No return: calls abort(), as C
 ; specifies for a failed assertion (exit status $FFFE, atexit handlers

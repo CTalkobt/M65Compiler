@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* input.h — keyboard and joysticks on the MEGA65 (lib/stdlib/input.c)
  *
  * Keyboard. Typed keys wait in the keyboard's hardware queue at $D610 (the

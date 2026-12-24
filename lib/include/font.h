@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* font.h — fonts font45 makes, drawn on the MEGA65 (#466)
  *
  * font45 convert ... --bpp N [--proportional] writes a font (format 1, as C,

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdint.h — Fixed-width integer types for cc45 / MEGA65 (C99)
  *
  * Provides standard fixed-width integer types for portable code.

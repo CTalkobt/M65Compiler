@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; time_cal.s45 — <time.h>'s calendar: gmtime, localtime, mktime, time,
 ; rtc_read (was stdlib/rtc.c and time.c, in C: 3.2 KB)
 ;

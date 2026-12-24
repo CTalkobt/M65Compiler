@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /*
  * sincos.h — Fast integer sine/cosine lookup table for MEGA65
  *

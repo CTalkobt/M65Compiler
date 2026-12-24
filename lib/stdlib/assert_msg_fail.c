@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* assert_msg_fail.c — Runtime handler for assert_msg macro (stack convention)
  *
  * Called by assert_msg() when an assertion fails.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* printf_float.c — Float-aware printf for cc45 / MEGA65
  *
  * Provides a strong _printf that overrides the weak integer-only version.

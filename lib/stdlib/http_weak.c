@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* http_weak.c — <http.h>'s https:// when HTTP_HTTPS did not link http_tls.c
  * (#880): refused, EPROTONOSUPPORT, so a program fetching http:// only does
  * not carry the TLS client */

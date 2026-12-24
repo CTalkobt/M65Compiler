@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ct_shim.c — the container library's comparator call (#409)
  *
  * The containers are assembly (stdlib_asm/); a comparison or hash function

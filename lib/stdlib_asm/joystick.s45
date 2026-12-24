@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; joystick.s45 — <joystick.h>: cc65's joystick API over <input.h>'s
 ; input_joy (stdlib/input.c, __fastcall__ in both libraries)
 ;

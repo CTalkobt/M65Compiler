@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; abort.s — Abnormal program termination (zpCall version)
 ;
 ; _Noreturn void abort(void);

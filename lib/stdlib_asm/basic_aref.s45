@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_aref.s45 — arrays of BASIC 65 programs compiled by basic45 --compile
 ; (#369; in assembly, #487: the C version was 1185 bytes)
 ;

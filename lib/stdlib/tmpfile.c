@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tmpfile.c — a temporary binary read/write stream ("w+b") on drive 8, under
  * a name of tmpnam's; scratched by fclose (a program that never closes it
  * leaves it on the disk). NULL when no name is free or it cannot be opened. */

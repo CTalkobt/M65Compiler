@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 #ifndef _COMPLEX_H
 #define _COMPLEX_H
 

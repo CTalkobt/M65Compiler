@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh_key.c — <ssh.h>'s Ed25519 key pairs in OpenSSH's forms (#938)
  *
  * ssh_key_generate: 32 bytes from crypto_random (the seed), the public key

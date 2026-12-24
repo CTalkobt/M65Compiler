@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* audio_midi.h — MIDI messages played on the SIDs (lib/stdlib/audio_midi.c)
  *
  * A parser turns a MIDI byte stream into messages (running status,

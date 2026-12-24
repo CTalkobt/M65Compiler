@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 #include <far_ptr.h>
 
 /* far_attic_enable: far_attic_init with a 4 KB granule and its table here

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* locale.c — setlocale / localeconv (<locale.h>): the "C" locale only */
 
 #include <locale.h>

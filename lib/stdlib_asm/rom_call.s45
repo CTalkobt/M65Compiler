@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; rom_call.s45 — __rom_call: a KERNAL routine on the ROM's stack and base
 ; page (#322: a library member of its own, linked only by programs that
 ; call it -- the <cbm.h> wrappers, the code overlays' loader -- instead of

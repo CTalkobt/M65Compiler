@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* mouse.h — cc65's mouse API on the MEGA65's joystick ports (#851;
  * lib/stdlib_asm/mouse.s45, lib/stdlib/mouse_drv.c)
  *

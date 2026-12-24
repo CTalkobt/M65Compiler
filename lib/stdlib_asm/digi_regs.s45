@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; digi_regs.s45 — where the tune player writes the audio DMA's registers
 ; ($D710: $D711 the enable, $D71C-$D71F the other side's volumes, the
 ; channels at $D720 + ch * 16). Weak, and alone in its library member: a
