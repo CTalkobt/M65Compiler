@@ -2,10 +2,100 @@
  "generatedFrom": "lib/include/*.h, lib/build/c45.lib",
  "functions": [
   {
+   "name": "__bcd_add16",
+   "header": "bcd.h",
+   "signature": "__fastcall__ unsigned int __bcd_add16(unsigned int a, unsigned int b)",
+   "doc": ""
+  },
+  {
+   "name": "__bcd_add32",
+   "header": "bcd.h",
+   "signature": "__fastcall__ unsigned long __bcd_add32(unsigned long a, unsigned long b)",
+   "doc": ""
+  },
+  {
+   "name": "__bcd_add8",
+   "header": "bcd.h",
+   "signature": "__fastcall__ unsigned char __bcd_add8(unsigned char a, unsigned char b)",
+   "doc": "a + b, a - b in decimal mode (cc45 calls them for + - ++ -- on BCD)"
+  },
+  {
+   "name": "__bcd_digit",
+   "header": "bcd.h",
+   "signature": "unsigned char __bcd_digit(bcd32_t v, unsigned char n)",
+   "doc": "digit n of v (0 the lowest)"
+  },
+  {
+   "name": "__bcd_sub16",
+   "header": "bcd.h",
+   "signature": "__fastcall__ unsigned int __bcd_sub16(unsigned int a, unsigned int b)",
+   "doc": ""
+  },
+  {
+   "name": "__bcd_sub32",
+   "header": "bcd.h",
+   "signature": "__fastcall__ unsigned long __bcd_sub32(unsigned long a, unsigned long b)",
+   "doc": ""
+  },
+  {
+   "name": "__bcd_sub8",
+   "header": "bcd.h",
+   "signature": "__fastcall__ unsigned char __bcd_sub8(unsigned char a, unsigned char b)",
+   "doc": ""
+  },
+  {
+   "name": "__bcd2bin16",
+   "header": "bcd.h",
+   "signature": "unsigned int __bcd2bin16(unsigned int v)",
+   "doc": ""
+  },
+  {
+   "name": "__bcd2bin32",
+   "header": "bcd.h",
+   "signature": "unsigned long __bcd2bin32(unsigned long v)",
+   "doc": ""
+  },
+  {
+   "name": "__bin2bcd16",
+   "header": "bcd.h",
+   "signature": "unsigned int __bin2bcd16(unsigned int v)",
+   "doc": "an integer to its BCD bytes (modulo 10^4 / 10^8) and back (cc45 calls them for conversions)"
+  },
+  {
+   "name": "__bin2bcd32",
+   "header": "bcd.h",
+   "signature": "unsigned long __bin2bcd32(unsigned long v)",
+   "doc": ""
+  },
+  {
+   "name": "__bs_clear",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void __bs_clear(unsigned char *b, unsigned int i)",
+   "doc": ""
+  },
+  {
+   "name": "__bs_set",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void __bs_set(unsigned char *b, unsigned int i)",
+   "doc": ""
+  },
+  {
+   "name": "__bs_test",
+   "header": "bitset.h",
+   "signature": "__fastcall__ int __bs_test(const unsigned char *b, unsigned int i)",
+   "doc": ""
+  },
+  {
+   "name": "__bs_toggle",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void __bs_toggle(unsigned char *b, unsigned int i)",
+   "doc": ""
+  },
+  {
    "name": "__builtin_abs",
    "header": "stdlib.h",
-   "signature": "int __builtin_abs(int x)",
-   "doc": ""
+   "signature": "signed int __builtin_abs(signed int x)",
+   "doc": "|x|, computed inline (whether abs / labs are the macros below or not)"
   },
   {
    "name": "__builtin_alloca",
@@ -40,7 +130,7 @@
   {
    "name": "__builtin_labs",
    "header": "stdlib.h",
-   "signature": "long __builtin_labs(long x)",
+   "signature": "signed long __builtin_labs(signed long x)",
    "doc": ""
   },
   {
@@ -302,6 +392,12 @@
    "doc": ""
   },
   {
+   "name": "accept",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int accept(signed int s, struct sockaddr *addr, socklen_t *addrlen)",
+   "doc": ""
+  },
+  {
    "name": "adler32",
    "header": "zlib.h",
    "signature": "__fastcall__ unsigned long adler32(unsigned long adler, const unsigned char *buf, unsigned int len)",
@@ -398,10 +494,130 @@
    "doc": "Select the bank far_malloc_current / far_calloc_current allocate in (bank 4 at first; it maps nothing: far pointers carry their bank)"
   },
   {
+   "name": "bcd_digit",
+   "header": "bcd.h",
+   "signature": "unsigned char bcd_digit(bcd32_t v, unsigned char n)  /* macro bcd_digit(v, n) */",
+   "doc": "digit n of v (0 the lowest)"
+  },
+  {
+   "name": "bcd_str",
+   "header": "bcd.h",
+   "signature": "char *bcd_str(char *buf, bcd32_t v, unsigned char digits)",
+   "doc": "the digits of v as text (PETSCII '0'-'9'), the lowest 'digits' of them (1-8), leading zeros kept, and a 0 after them: buf"
+  },
+  {
    "name": "bgcolor",
    "header": "conio.h",
    "signature": "__fastcall__ unsigned char bgcolor(unsigned char color)",
    "doc": "The screen's background ($D021: text mode has no background per character; the full-colour mode below has); the old one"
+  },
+  {
+   "name": "bind",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int bind(signed int s, const struct sockaddr *addr, socklen_t len)",
+   "doc": ""
+  },
+  {
+   "name": "bob_add",
+   "header": "bob.h",
+   "signature": "bob_t *bob_add(bob_set_t *s, unsigned char image, signed int x, signed int y, unsigned char depth)",
+   "doc": ""
+  },
+  {
+   "name": "bob_anim",
+   "header": "bob.h",
+   "signature": "__fastcall__ void bob_anim(bob_t *b, const bob_anim_t *a)",
+   "doc": ""
+  },
+  {
+   "name": "bob_animate",
+   "header": "bob.h",
+   "signature": "__fastcall__ void bob_animate(bob_set_t *s)",
+   "doc": ""
+  },
+  {
+   "name": "bob_at",
+   "header": "bob.h",
+   "signature": "__fastcall__ bob_t *bob_at(const bob_set_t *s, signed int x, signed int y)",
+   "doc": "first other overlapping bob in groups"
+  },
+  {
+   "name": "bob_chars_from_rows",
+   "header": "bob.h",
+   "signature": "unsigned long bob_chars_from_rows(bob_image_t *img, const unsigned char *rows, unsigned int w, unsigned int h, unsigned char bpp, unsigned long dst)",
+   "doc": "the same to bob_rrb's layout (BOB_FMT_CHARS) from dst rounded up to a multiple of 64 (bpp 8 or 4; colour 0 transparent); returns the address after it"
+  },
+  {
+   "name": "bob_clip",
+   "header": "bob.h",
+   "signature": "void bob_clip(bob_set_t *s, signed int x1, signed int y1, signed int x2, signed int y2)",
+   "doc": "bob_blit: draw only inside (x1, y1)-(x2, y2) (kept to the screen); change it between bob_erase and bob_draw"
+  },
+  {
+   "name": "bob_depth",
+   "header": "bob.h",
+   "signature": "__fastcall__ void bob_depth(bob_set_t *s, bob_t *b, unsigned char depth)",
+   "doc": ""
+  },
+  {
+   "name": "bob_done",
+   "header": "bob.h",
+   "signature": "void bob_done(bob_set_t *s)",
+   "doc": ""
+  },
+  {
+   "name": "bob_draw",
+   "header": "bob.h",
+   "signature": "__fastcall__ void bob_draw(bob_set_t *s)",
+   "doc": "bob_blit: what drawing covered, back (reverse order); bob_hw: nothing"
+  },
+  {
+   "name": "bob_erase",
+   "header": "bob.h",
+   "signature": "__fastcall__ void bob_erase(bob_set_t *s)",
+   "doc": ""
+  },
+  {
+   "name": "bob_hit",
+   "header": "bob.h",
+   "signature": "__fastcall__ bob_t *bob_hit(const bob_set_t *s, const bob_t *b, unsigned char groups)",
+   "doc": ""
+  },
+  {
+   "name": "bob_image_from_rows",
+   "header": "bob.h",
+   "signature": "unsigned long bob_image_from_rows(bob_image_t *img, const unsigned char *rows, unsigned int w, unsigned int h, unsigned char bpp, signed int transparent, unsigned long dst)",
+   "doc": "row-major 8-bit pixels (a C array from a picture) to the stripe layout at dst (bpp 8 or 4: two pixels a byte); img's tgi_image_t and fmt filled (hot spot and box 0); returns the address after it"
+  },
+  {
+   "name": "bob_init",
+   "header": "bob.h",
+   "signature": "unsigned char bob_init(bob_set_t *s, const bob_driver_t *drv, bob_t *bobs, unsigned char *order, unsigned char max, const bob_image_t *images, unsigned char nimages, unsigned char erase)",
+   "doc": ""
+  },
+  {
+   "name": "bob_overlap",
+   "header": "bob.h",
+   "signature": "__fastcall__ unsigned char bob_overlap(const bob_set_t *s, const bob_t *a, const bob_t *b)",
+   "doc": ""
+  },
+  {
+   "name": "bob_remove",
+   "header": "bob.h",
+   "signature": "void bob_remove(bob_set_t *s, bob_t *b)",
+   "doc": "NULL: full"
+  },
+  {
+   "name": "bob_save_size",
+   "header": "bob.h",
+   "signature": "unsigned int bob_save_size(const bob_set_t *s)",
+   "doc": "every bob erased; the sprites given back"
+  },
+  {
+   "name": "bob_update",
+   "header": "bob.h",
+   "signature": "__fastcall__ void bob_update(bob_set_t *s)",
+   "doc": "depth order; bob_hw: the sprites' registers"
   },
   {
    "name": "bordercolor",
@@ -410,9 +626,81 @@
    "doc": "The border ($D020); the old one"
   },
   {
+   "name": "bs_and",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_and(unsigned char *dst, const unsigned char *src, unsigned int nbits)",
+   "doc": "dst = dst op src, over nbits"
+  },
+  {
+   "name": "bs_any",
+   "header": "bitset.h",
+   "signature": "__fastcall__ int bs_any(const unsigned char *b, unsigned int nbits)",
+   "doc": ""
+  },
+  {
+   "name": "bs_clear_all",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_clear_all(unsigned char *b, unsigned int nbits)",
+   "doc": ""
+  },
+  {
+   "name": "bs_clear_range",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_clear_range(unsigned char *b, unsigned int from, unsigned int n)",
+   "doc": ""
+  },
+  {
+   "name": "bs_count",
+   "header": "bitset.h",
+   "signature": "__fastcall__ unsigned int bs_count(const unsigned char *b, unsigned int nbits)",
+   "doc": "how many are set; whether any is"
+  },
+  {
+   "name": "bs_find_first_clear",
+   "header": "bitset.h",
+   "signature": "__fastcall__ signed int bs_find_first_clear(const unsigned char *b, unsigned int nbits, unsigned int from)",
+   "doc": ""
+  },
+  {
+   "name": "bs_find_first_set",
+   "header": "bitset.h",
+   "signature": "__fastcall__ signed int bs_find_first_set(const unsigned char *b, unsigned int nbits, unsigned int from)",
+   "doc": "the first set / clear bit at from or after, below nbits: its index, or -1"
+  },
+  {
+   "name": "bs_not",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_not(unsigned char *b, unsigned int nbits)",
+   "doc": ""
+  },
+  {
+   "name": "bs_or",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_or(unsigned char *dst, const unsigned char *src, unsigned int nbits)",
+   "doc": ""
+  },
+  {
+   "name": "bs_set_all",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_set_all(unsigned char *b, unsigned int nbits)",
+   "doc": "all nbits set / cleared / inverted"
+  },
+  {
+   "name": "bs_set_range",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_set_range(unsigned char *b, unsigned int from, unsigned int n)",
+   "doc": "bits from .. from + n - 1"
+  },
+  {
+   "name": "bs_xor",
+   "header": "bitset.h",
+   "signature": "__fastcall__ void bs_xor(unsigned char *dst, const unsigned char *src, unsigned int nbits)",
+   "doc": ""
+  },
+  {
    "name": "bsearch",
    "header": "stdlib.h",
-   "signature": "void *bsearch(const void *key, const void *base, int nmemb, int size, int (*cmpfunc)())",
+   "signature": "void *bsearch(const void *key, const void *base, size_t nmemb, size_t size, int (*cmpfunc)())",
    "doc": ""
   },
   {
@@ -430,7 +718,7 @@
   {
    "name": "cbm_close",
    "header": "stdio.h",
-   "signature": "signed int cbm_close(fd_t fd)",
+   "signature": "__fastcall__ signed int cbm_close(fd_t fd)",
    "doc": ""
   },
   {
@@ -491,7 +779,7 @@
    "name": "cbm_format",
    "header": "stdio.h",
    "signature": "int cbm_format(unsigned char device, const char *name, const char *id)",
-   "doc": "Device operations"
+   "doc": "DOS commands on the command channel: 0, or -1 (cbm_delete: -1 also when nothing was scratched)"
   },
   {
    "name": "cbm_k_acptr",
@@ -641,7 +929,7 @@
    "name": "cbm_k_settim",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_settim(unsigned long timer)",
-   "doc": ""
+   "doc": "SETTIM ($FFDB) with timer in Q: A its low byte, X, Y, Z its high byte. The MEGA65's takes the time of day in packed BCD, A seconds, X minutes, Y hours, Z tenths: 0xTTHHMMSS, as its RDTIM returns in Q (__jsr(KERNAL_RDTIM).Q); not the C64's jiffies. As the KERNAL's, hours 0 and 12 are set wrong (#908): 0 as $00, not a time the CIA's 12-hour clock has, and 12 as 12 AM; to set those, write CIA 1's TOD registers ($DC0B hours with bit 7 PM, $DC0A, $DC09, $DC08: hours first, tenths last)"
   },
   {
    "name": "cbm_k_talk",
@@ -682,13 +970,13 @@
   {
    "name": "cbm_open",
    "header": "stdio.h",
-   "signature": "fd_t cbm_open(unsigned char device, const char *filename, unsigned char type)",
+   "signature": "fd_t cbm_open(unsigned char device, const __petscii char *filename, unsigned char type)",
    "doc": "File handle operations"
   },
   {
    "name": "cbm_open_ext",
    "header": "stdio.h",
-   "signature": "fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary)",
+   "signature": "__fastcall__ fd_t cbm_open_ext(unsigned char device, const char *filename, unsigned char type, unsigned char secondary)",
    "doc": ""
   },
   {
@@ -700,7 +988,7 @@
   {
    "name": "cbm_read",
    "header": "stdio.h",
-   "signature": "signed int cbm_read(fd_t fd, void *buffer, unsigned int length)",
+   "signature": "__fastcall__ signed int cbm_read(fd_t fd, void *buffer, unsigned int length)",
    "doc": ""
   },
   {
@@ -791,7 +1079,7 @@
    "name": "cbm_rel_update",
    "header": "stdio.h",
    "signature": "int cbm_rel_update(int handle, unsigned int record_num, const void *buffer, unsigned int size)",
-   "doc": ""
+   "doc": "copies the records kept: needs room on the disk (#764)"
   },
   {
    "name": "cbm_rel_write",
@@ -832,7 +1120,7 @@
   {
    "name": "cbm_write",
    "header": "stdio.h",
-   "signature": "signed int cbm_write(fd_t fd, const void *buffer, unsigned int length)",
+   "signature": "__fastcall__ signed int cbm_write(fd_t fd, const void *buffer, unsigned int length)",
    "doc": ""
   },
   {
@@ -870,6 +1158,24 @@
    "header": "conio.h",
    "signature": "__fastcall__ char *cgets(char *buffer, int size)",
    "doc": "A line typed at the cursor, echoed with the cursor shown: up to size - 1 characters, or until RETURN (echoed as a new row, not stored); DEL takes the last character back. buffer, or NULL when nothing was typed (or for a NULL buffer or a size below 2), as cc65's."
+  },
+  {
+   "name": "chacha20",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void chacha20(unsigned char *out, const unsigned char *in, unsigned int len, const unsigned char key[32], const unsigned char nonce[12], unsigned long counter)",
+   "doc": ""
+  },
+  {
+   "name": "chacha20_poly1305_decrypt",
+   "header": "crypto.h",
+   "signature": "__fastcall__ signed int chacha20_poly1305_decrypt(unsigned char *pt, const unsigned char *ct, unsigned int len, const unsigned char tag[16], const unsigned char *aad, unsigned int aad_len, const unsigned char key[32], const unsigned char nonce[12])",
+   "doc": ""
+  },
+  {
+   "name": "chacha20_poly1305_encrypt",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void chacha20_poly1305_encrypt(unsigned char *ct, unsigned char tag[16], const unsigned char *pt, unsigned int len, const unsigned char *aad, unsigned int aad_len, const unsigned char key[32], const unsigned char nonce[12])",
+   "doc": ""
   },
   {
    "name": "chline",
@@ -914,6 +1220,18 @@
    "doc": "CLOCK_REALTIME: the RTC set to tp's second (2000 to 2099; the RTC's registers, which the I2C controller writes to the clock chip; xemu keeps the host's time). 0, or -1 (errno EINVAL)"
   },
   {
+   "name": "clock_us",
+   "header": "time.h",
+   "signature": "__fastcall__ unsigned long clock_us(void)",
+   "doc": "Microseconds since power-on (wraps after about 71 minutes): clock()'s frames and the raster line within the frame, good to tens of microseconds (stdlib/clock_us.c). The first call measures the frame's lines (about 3 frames); with interrupts off it counts whole frames."
+  },
+  {
+   "name": "closesocket",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int closesocket(signed int s)",
+   "doc": ""
+  },
+  {
    "name": "clrscr",
    "header": "conio.h",
    "signature": "__fastcall__ void clrscr(void)",
@@ -930,6 +1248,12 @@
    "header": "conio.h",
    "signature": "__fastcall__ int conio_set_width(int width)",
    "doc": "40 or 80 columns (H640, $D031 bit 7; with fcm_enable too): the screen's address is kept and the screen cleared. 1, or 0 for another width. The ROM's screen editor is not told: set the width back before returning to BASIC."
+  },
+  {
+   "name": "connect",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int connect(signed int s, const struct sockaddr *addr, socklen_t len)",
+   "doc": ""
   },
   {
    "name": "copysign",
@@ -1037,6 +1361,12 @@
    "name": "crc32",
    "header": "zlib.h",
    "signature": "__fastcall__ unsigned long crc32(unsigned long crc, const unsigned char *buf, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "crypto_random",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void crypto_random(unsigned char *buf, unsigned int n)",
    "doc": ""
   },
   {
@@ -1154,6 +1484,54 @@
    "doc": ""
   },
   {
+   "name": "dl_init",
+   "header": "list.h",
+   "signature": "__fastcall__ void dl_init(dlist *l)",
+   "doc": ""
+  },
+  {
+   "name": "dl_insert_after",
+   "header": "list.h",
+   "signature": "__fastcall__ void dl_insert_after(dlink *pos, dlink *n)",
+   "doc": ""
+  },
+  {
+   "name": "dl_pop_back",
+   "header": "list.h",
+   "signature": "__fastcall__ dlink *dl_pop_back(dlist *l)",
+   "doc": ""
+  },
+  {
+   "name": "dl_pop_front",
+   "header": "list.h",
+   "signature": "__fastcall__ dlink *dl_pop_front(dlist *l)",
+   "doc": "the first / last node, out of the list; NULL when empty"
+  },
+  {
+   "name": "dl_push_back",
+   "header": "list.h",
+   "signature": "__fastcall__ void dl_push_back(dlist *l, dlink *n)",
+   "doc": ""
+  },
+  {
+   "name": "dl_push_front",
+   "header": "list.h",
+   "signature": "__fastcall__ void dl_push_front(dlist *l, dlink *n)",
+   "doc": ""
+  },
+  {
+   "name": "dl_remove",
+   "header": "list.h",
+   "signature": "__fastcall__ void dl_remove(dlink *n)",
+   "doc": ""
+  },
+  {
+   "name": "dl_splice",
+   "header": "list.h",
+   "signature": "__fastcall__ void dl_splice(dlist *dst, dlist *src)",
+   "doc": "all of src's nodes after dst's last; src empty"
+  },
+  {
    "name": "dma_available",
    "header": "dma_controller.h",
    "signature": "int dma_available(void)",
@@ -1238,6 +1616,24 @@
    "doc": "Wait for current DMA operation to complete"
   },
   {
+   "name": "ed25519_public",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void ed25519_public(unsigned char pub[32], const unsigned char seed[32])",
+   "doc": ""
+  },
+  {
+   "name": "ed25519_sign",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void ed25519_sign(unsigned char sig[64], const void *msg, unsigned int len, const unsigned char seed[32], const unsigned char pub[32])",
+   "doc": ""
+  },
+  {
+   "name": "ed25519_verify",
+   "header": "crypto.h",
+   "signature": "__fastcall__ signed int ed25519_verify(const unsigned char sig[64], const void *msg, unsigned int len, const unsigned char pub[32])",
+   "doc": ""
+  },
+  {
    "name": "exit",
    "header": "stdlib.h",
    "signature": "__fastcall__ _Noreturn void exit(int status)",
@@ -1271,7 +1667,7 @@
    "name": "far_add",
    "header": "far_ops.h",
    "signature": "far_ptr_t far_add(far_ptr_t ptr, int offset)",
-   "doc": "Add offset to far pointer (stays in same bank)"
+   "doc": "Add offset to far pointer: on the linear address (bank << 16 | offset), so an offset past $FFFF carries into the next bank; the library takes offset as signed, -32768..32767"
   },
   {
    "name": "far_alloc_bank",
@@ -1390,8 +1786,8 @@
   {
    "name": "far_cmp",
    "header": "far_ops.h",
-   "signature": "int far_cmp(far_ptr_t ptr1, far_ptr_t ptr2)",
-   "doc": "Compare two far pointers (equal, less than, greater than)"
+   "signature": "signed int far_cmp(far_ptr_t ptr1, far_ptr_t ptr2)",
+   "doc": "Compare two far pointers by linear address: far_cmp gives -1, 0 or 1 (signed, so far_cmp(a, b) < 0 holds in cc45's default unsigned mode); far_eq / far_lt / far_gt give 1 or 0"
   },
   {
    "name": "far_dec",
@@ -1402,8 +1798,8 @@
   {
    "name": "far_diff",
    "header": "far_ops.h",
-   "signature": "int far_diff(far_ptr_t ptr1, far_ptr_t ptr2)",
-   "doc": "Difference between two far pointers (must be same bank)"
+   "signature": "signed int far_diff(far_ptr_t ptr1, far_ptr_t ptr2)",
+   "doc": "ptr1 - ptr2 in bytes, on the linear addresses (the pointers may be in different banks); signed: negative when ptr1 is below ptr2, within -32768..32767"
   },
   {
    "name": "far_eq",
@@ -1475,13 +1871,13 @@
    "name": "far_memcpy_smart",
    "header": "far_ops.h",
    "signature": "void far_memcpy_smart(far_ptr_t dst, far_ptr_t src, size_t len)",
-   "doc": "Fast copy if both in same bank, cross-bank copy otherwise"
+   "doc": "The same as far_memcpy (kept for source compatibility)"
   },
   {
    "name": "far_memcpy_stream",
    "header": "far_ops.h",
    "signature": "void far_memcpy_stream(far_ptr_t dst, far_ptr_t src, size_t len)",
-   "doc": "Streaming copy (may be optimized by DMA hardware)"
+   "doc": "The same as far_memcpy (kept for source compatibility)"
   },
   {
    "name": "far_memcpy_to_local",
@@ -1577,7 +1973,7 @@
    "name": "far_reserve",
    "header": "far_ptr.h",
    "signature": "__fastcall__ int far_reserve(unsigned long first, unsigned long last)",
-   "doc": "Keep first..last (linear addresses in banks 4 and 5, $40000-$5FFFF) from the far heap: a program's own buffers at fixed addresses. Call it before the first allocation there (what is allocated already stays so); bank_reset keeps it. At most 8 ranges; 0 when full or outside banks 4-5."
+   "doc": "Keep first..last (linear addresses in banks 4 and 5, $40000-$5FFFF) from the far heap: a program's own buffers at fixed addresses (what is allocated already stays so); bank_reset keeps it. 1 when all of it was free, 2 when part of it was allocated or kept already (or below $x0100, where the heap does not reach); 0 when 8 ranges are kept already or it is outside banks 4-5."
   },
   {
    "name": "far_size",
@@ -1594,8 +1990,8 @@
   {
    "name": "far_strcmp",
    "header": "far_ops.h",
-   "signature": "int far_strcmp(far_ptr_t str1, const char* str2)",
-   "doc": "Compare null-terminated strings (one in far, one local)"
+   "signature": "signed int far_strcmp(far_ptr_t str1, const char* str2)",
+   "doc": "Compare null-terminated strings (one in far, one local): <0, 0, >0 by the first differing (unsigned) byte, signed"
   },
   {
    "name": "far_strcpy_from_local",
@@ -1619,7 +2015,13 @@
    "name": "far_sub",
    "header": "far_ops.h",
    "signature": "far_ptr_t far_sub(far_ptr_t ptr, int offset)",
-   "doc": "Subtract offset from far pointer (stays in same bank)"
+   "doc": "Subtract offset from far pointer (on the linear address: borrows from the bank below)"
+  },
+  {
+   "name": "far_unreserve",
+   "header": "far_ptr.h",
+   "signature": "__fastcall__ int far_unreserve(unsigned long first, unsigned long last)",
+   "doc": "A range far_reserve kept (the same first and last) given back to the far heap: what of it is still kept by another range or the code overlays' store stays so. 1, or 0 when no such range is kept."
   },
   {
    "name": "far_write_double",
@@ -1672,7 +2074,7 @@
   {
    "name": "fclose",
    "header": "stdio.h",
-   "signature": "int fclose(FILE *stream)",
+   "signature": "__fastcall__ int fclose(FILE *stream)",
    "doc": ""
   },
   {
@@ -1774,7 +2176,7 @@
   {
    "name": "fgetc",
    "header": "stdio.h",
-   "signature": "int fgetc(FILE *stream)",
+   "signature": "__fastcall__ int fgetc(FILE *stream)",
    "doc": "Character I/O"
   },
   {
@@ -1838,9 +2240,87 @@
    "doc": ""
   },
   {
+   "name": "font_clip",
+   "header": "font.h",
+   "signature": "__fastcall__ void font_clip(signed int x0, signed int y0, signed int x1, signed int y1)",
+   "doc": ""
+  },
+  {
+   "name": "font_draw_bitmap",
+   "header": "font.h",
+   "signature": "__fastcall__ signed int font_draw_bitmap(const font_t *f, unsigned long lin, unsigned int pitch, signed int x, signed int y, const char *s)",
+   "doc": ""
+  },
+  {
+   "name": "font_draw_fcm",
+   "header": "font.h",
+   "signature": "__fastcall__ signed int font_draw_fcm(const font_t *f, unsigned long chars, signed int strip, signed int x, signed int y, const char *s)",
+   "doc": ""
+  },
+  {
+   "name": "font_draw_ncm",
+   "header": "font.h",
+   "signature": "__fastcall__ signed int font_draw_ncm(const font_t *f, unsigned long chars, signed int strip, signed int x, signed int y, const char *s)",
+   "doc": ""
+  },
+  {
+   "name": "font_draw_tgi",
+   "header": "font.h",
+   "signature": "signed int font_draw_tgi(const font_t *f, signed int x, signed int y, const char *s)",
+   "doc": "A string drawn on the installed <tgi.h> screen (any driver; #656), its top-left at x, y (the glyphs' cell top), each coverage level in font_ramp's palette entry (coverage 0 not drawn), kept to font_clip's rectangle and the screen; the TGI colour is left as it was. With a bitplane driver (mega65-bp*.tgi) the planes' bytes are written a glyph row's run at a time; other drivers through tgi_setpixel. Returns the x after the last glyph. A glyph set (FONT_FCM / FONT_NCM) is not drawn (x returned). stdlib/font_tgi.c"
+  },
+  {
+   "name": "font_from",
+   "header": "font.h",
+   "signature": "__fastcall__ const font_t *font_from(font_t *f, unsigned long data)",
+   "doc": ""
+  },
+  {
+   "name": "font_glyph_width",
+   "header": "font.h",
+   "signature": "__fastcall__ unsigned char font_glyph_width(const font_t *f, unsigned char c)",
+   "doc": ""
+  },
+  {
+   "name": "font_install",
+   "header": "font.h",
+   "signature": "__fastcall__ void font_install(unsigned long charset, unsigned int bytes, unsigned long lin)",
+   "doc": ""
+  },
+  {
+   "name": "font_load",
+   "header": "font.h",
+   "signature": "const font_t *font_load(const char *name, unsigned char len, unsigned long lin)",
+   "doc": ""
+  },
+  {
+   "name": "font_put_cells",
+   "header": "font.h",
+   "signature": "__fastcall__ unsigned char font_put_cells(const font_t *f, unsigned long screen, unsigned int row_bytes, unsigned char col, unsigned char row, const char *s)",
+   "doc": ""
+  },
+  {
+   "name": "font_ramp",
+   "header": "font.h",
+   "signature": "__fastcall__ void font_ramp(unsigned char first, unsigned char levels)",
+   "doc": ""
+  },
+  {
+   "name": "font_select",
+   "header": "font.h",
+   "signature": "__fastcall__ void font_select(unsigned long lin)",
+   "doc": ""
+  },
+  {
+   "name": "font_width",
+   "header": "font.h",
+   "signature": "__fastcall__ unsigned int font_width(const font_t *f, const char *s)",
+   "doc": ""
+  },
+  {
    "name": "fopen",
    "header": "stdio.h",
-   "signature": "FILE *fopen(const char *restrict filename, const char *restrict mode)",
+   "signature": "__fastcall__ FILE *fopen(const __petscii char *restrict filename, const char *restrict mode)",
    "doc": "Stream file operations"
   },
   {
@@ -1852,7 +2332,7 @@
   {
    "name": "fputc",
    "header": "stdio.h",
-   "signature": "int fputc(int c, FILE *stream)",
+   "signature": "__fastcall__ int fputc(int c, FILE *stream)",
    "doc": ""
   },
   {
@@ -1946,6 +2426,12 @@
    "doc": "The colour RAM byte at (x, y)"
   },
   {
+   "name": "getc",
+   "header": "stdio.h",
+   "signature": "int getc(FILE *stream)",
+   "doc": "getc / putc: fgetc / fputc (macros, as C allows; also functions, for their address or after #undef)"
+  },
+  {
    "name": "getch",
    "header": "conio.h",
    "signature": "__fastcall__ int getch(void)",
@@ -1970,6 +2456,12 @@
    "doc": "The environment (empty at the start; putenv's \"NAME=value\" strings)"
   },
   {
+   "name": "gethostbyname",
+   "header": "net.h",
+   "signature": "__fastcall__ struct hostent *gethostbyname(const char *name)",
+   "doc": "A name's address by DNS (or \"a.b.c.d\" as it is); NULL on an error (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know). The last answer is kept for its TTL (at most 65535 s): the same name again (any case) within it is answered without the network."
+  },
+  {
    "name": "getopt",
    "header": "unistd.h",
    "signature": "int getopt(int argc, char *const argv[], const char *optstring)",
@@ -1990,7 +2482,7 @@
   {
    "name": "gmtime",
    "header": "time.h",
-   "signature": "struct tm *gmtime(time_t *timer)",
+   "signature": "__fastcall__ struct tm *gmtime(time_t *timer)",
    "doc": ""
   },
   {
@@ -2012,10 +2504,544 @@
    "doc": ""
   },
   {
+   "name": "hash_bytes",
+   "header": "hashmap.h",
+   "signature": "__fastcall__ unsigned int hash_bytes(const void *p, size_t n)",
+   "doc": "the built-in hashes (djb2: h * 33 ^ byte)"
+  },
+  {
+   "name": "hash_str",
+   "header": "hashmap.h",
+   "signature": "__fastcall__ unsigned int hash_str(const char *s)",
+   "doc": ""
+  },
+  {
    "name": "heapfree",
    "header": "stdlib.h",
    "signature": "__fastcall__ unsigned int heapfree(void)",
    "doc": "oscar64's name for _heapmemavail"
+  },
+  {
+   "name": "hkdf_expand",
+   "header": "crypto.h",
+   "signature": "__fastcall__ signed int hkdf_expand(unsigned char *okm, unsigned int okm_len, const unsigned char prk[32], const unsigned char *info, unsigned int info_len)",
+   "doc": ""
+  },
+  {
+   "name": "hkdf_extract",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void hkdf_extract(unsigned char prk[32], const unsigned char *salt, unsigned int salt_len, const unsigned char *ikm, unsigned int ikm_len)",
+   "doc": ""
+  },
+  {
+   "name": "hmac_sha256",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void hmac_sha256(unsigned char out[32], const unsigned char *key, unsigned int key_len, const void *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "hmac_sha256_final",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void hmac_sha256_final(hmac_sha256_ctx *c, unsigned char out[32])",
+   "doc": ""
+  },
+  {
+   "name": "hmac_sha256_init",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void hmac_sha256_init(hmac_sha256_ctx *c, const unsigned char *key, unsigned int key_len)",
+   "doc": ""
+  },
+  {
+   "name": "hmac_sha256_update",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void hmac_sha256_update(hmac_sha256_ctx *c, const void *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "htonl",
+   "header": "net.h",
+   "signature": "__fastcall__ unsigned long htonl(unsigned long v)",
+   "doc": ""
+  },
+  {
+   "name": "htons",
+   "header": "net.h",
+   "signature": "__fastcall__ unsigned int htons(unsigned int v)",
+   "doc": "Byte order: the 45GS02 is little-endian, the network big-endian"
+  },
+  {
+   "name": "http_get",
+   "header": "http.h",
+   "signature": "__fastcall__ signed int http_get(const char *url, http_body_fn body, void *ctx)",
+   "doc": ""
+  },
+  {
+   "name": "http_info",
+   "header": "http.h",
+   "signature": "__fastcall__ const http_info_t *http_info(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_battery_percent",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_battery_percent(void)",
+   "doc": "Get battery status: -1, none"
+  },
+  {
+   "name": "hw_clear_breakpoint",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_clear_breakpoint(unsigned int address)",
+   "doc": ""
+  },
+  {
+   "name": "hw_debug_enable",
+   "header": "hw_peripherals.h",
+   "signature": "void hw_debug_enable(int enable)",
+   "doc": "hw_debug_print on / off"
+  },
+  {
+   "name": "hw_debug_print",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_debug_print(const char *message)",
+   "doc": "Print to the serial monitor's UART: the characters sent"
+  },
+  {
+   "name": "hw_eth_get_mac",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ void hw_eth_get_mac(unsigned char mac[6])",
+   "doc": ""
+  },
+  {
+   "name": "hw_eth_init",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_eth_init(void)",
+   "doc": "===== Ethernet API (stdlib_asm/net_drv.s45: <net.h>'s driver too) ====="
+  },
+  {
+   "name": "hw_eth_mii_read",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ unsigned int hw_eth_mii_read(unsigned char phy, unsigned char reg)",
+   "doc": "PHY register reg (0-31) of the PHY at address phy (0-7), by MII management"
+  },
+  {
+   "name": "hw_eth_recv_packet",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_eth_recv_packet(void *buffer, int max_length)",
+   "doc": "the next frame: its length (at most 1514 and max_length); 0 none, or one dropped: a bad CRC, over 1518 bytes, under 14 (counted: <net.h>'s net_stats)"
+  },
+  {
+   "name": "hw_eth_reset",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ void hw_eth_reset(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_eth_rx_ready",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_eth_rx_ready(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_eth_send_packet",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_eth_send_packet(const void *data, int length)",
+   "doc": "a received frame waiting"
+  },
+  {
+   "name": "hw_eth_tx_ready",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_eth_tx_ready(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_fdc_get_status",
+   "header": "hw_io.h",
+   "signature": "int hw_fdc_get_status(void)",
+   "doc": "CBM track 1-80"
+  },
+  {
+   "name": "hw_fdc_init",
+   "header": "hw_io.h",
+   "signature": "int hw_fdc_init(void)",
+   "doc": "===== Floppy Drive API ====="
+  },
+  {
+   "name": "hw_fdc_is_busy",
+   "header": "hw_io.h",
+   "signature": "int hw_fdc_is_busy(void)",
+   "doc": "drive 0 selected, motor on: 1"
+  },
+  {
+   "name": "hw_fdc_read_sector",
+   "header": "hw_io.h",
+   "signature": "int hw_fdc_read_sector(int track, int sector, void *buffer)",
+   "doc": ""
+  },
+  {
+   "name": "hw_fdc_seek_track",
+   "header": "hw_io.h",
+   "signature": "int hw_fdc_seek_track(int track)",
+   "doc": ""
+  },
+  {
+   "name": "hw_fdc_write_sector",
+   "header": "hw_io.h",
+   "signature": "int hw_fdc_write_sector(int track, int sector, const void *buffer)",
+   "doc": "1 done, 0 an error"
+  },
+  {
+   "name": "hw_get_cpu_speed",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_get_cpu_speed(void)",
+   "doc": "Get CPU speed (1, 2, 3 = 3.5 MHz, 40)"
+  },
+  {
+   "name": "hw_get_cycles",
+   "header": "hw_peripherals.h",
+   "signature": "__fastcall__ unsigned long hw_get_cycles(void)",
+   "doc": "Ticks of BASIC 65's TI counter (CIA 2's timers, about 0.98 MHz)"
+  },
+  {
+   "name": "hw_get_revision",
+   "header": "hw_peripherals.h",
+   "signature": "mega65_revision_t hw_get_revision(void)",
+   "doc": "The model (mega65_get_revision)"
+  },
+  {
+   "name": "hw_get_sysinfo",
+   "header": "hw_peripherals.h",
+   "signature": "mega65_sysinfo_t hw_get_sysinfo(void)",
+   "doc": "Get complete system info"
+  },
+  {
+   "name": "hw_get_vic_version",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_get_vic_version(void)",
+   "doc": "Get VIC version (4)"
+  },
+  {
+   "name": "hw_has_sdram",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_has_sdram(void)",
+   "doc": "Check for SDRAM (R6 feature)"
+  },
+  {
+   "name": "hw_hyper_load_file",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_hyper_load_file(unsigned long address)",
+   "doc": ""
+  },
+  {
+   "name": "hw_hyper_set_filename",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_hyper_set_filename(const char *filename)",
+   "doc": ""
+  },
+  {
+   "name": "hw_hyper_trap",
+   "header": "hw_io.h",
+   "signature": "__fastcall__ int hw_hyper_trap(int trap_num, unsigned int param)",
+   "doc": "===== Hypervisor Traps ====="
+  },
+  {
+   "name": "hw_mixer_crossfade",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_crossfade(sid_chip_t from_chip, sid_chip_t to_chip, int duration_ms)",
+   "doc": "Crossfade between two SID chips"
+  },
+  {
+   "name": "hw_mixer_fade_to",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_fade_to(sid_chip_t chip, int target_left, int target_right, int duration_ms)",
+   "doc": "Fade volume over time (call hw_mixer_update_fades with delta_ms each frame)"
+  },
+  {
+   "name": "hw_mixer_get_volume",
+   "header": "hw_audio_mixer.h",
+   "signature": "stereo_volume_t hw_mixer_get_volume(sid_chip_t chip)",
+   "doc": "Get SID volume (the volumes set, also while muted)"
+  },
+  {
+   "name": "hw_mixer_init",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_init(void)",
+   "doc": "The volumes as the mixer has them (no fades, nothing muted)"
+  },
+  {
+   "name": "hw_mixer_is_fading",
+   "header": "hw_audio_mixer.h",
+   "signature": "int hw_mixer_is_fading(sid_chip_t chip)",
+   "doc": "1 while the chip's volumes are fading"
+  },
+  {
+   "name": "hw_mixer_mute",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_mute(sid_chip_t chip, int mute)",
+   "doc": "Mute (1) / unmute (0) SID chip"
+  },
+  {
+   "name": "hw_mixer_pan",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_pan(sid_chip_t chip, int pan)",
+   "doc": "Pan SID (0=left, 8=center, 15=right)"
+  },
+  {
+   "name": "hw_mixer_reset",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_reset(void)",
+   "doc": "Reset mixer to the hypervisor's defaults"
+  },
+  {
+   "name": "hw_mixer_set_master_volume",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_set_master_volume(int left, int right)",
+   "doc": "Set all SIDs to same volume"
+  },
+  {
+   "name": "hw_mixer_set_volume",
+   "header": "hw_audio_mixer.h",
+   "signature": "void hw_mixer_set_volume(sid_chip_t chip, int left, int right)",
+   "doc": "Set SID volume (stereo; 0-15, more is 15)"
+  },
+  {
+   "name": "hw_mixer_update_fades",
+   "header": "hw_audio_mixer.h",
+   "signature": "int hw_mixer_update_fades(int delta_ms)",
+   "doc": ""
+  },
+  {
+   "name": "hw_raster_clear_callback",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_clear_callback(int line)",
+   "doc": "The line's function off (either kind)"
+  },
+  {
+   "name": "hw_raster_current",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_current(void)",
+   "doc": "The line the interrupt being handled is for (in a line's function)"
+  },
+  {
+   "name": "hw_raster_disable",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_disable(void)",
+   "doc": "The program's lines off / on again (the KERNAL's keeps running)"
+  },
+  {
+   "name": "hw_raster_done",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_done(void)",
+   "doc": "The KERNAL's vector back, the compare at the KERNAL's line"
+  },
+  {
+   "name": "hw_raster_enable",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_enable(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_raster_get_frame",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_get_frame(void)",
+   "doc": "Frames since hw_raster_init (the KERNAL's line each frame), 16 bits"
+  },
+  {
+   "name": "hw_raster_get_line",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_get_line(void)",
+   "doc": "The raster line now"
+  },
+  {
+   "name": "hw_raster_get_x",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_get_x(void)",
+   "doc": "The VIC-IV's horizontal position in the line (XPOS, $D050/$D051: 0-16383)"
+  },
+  {
+   "name": "hw_raster_in_vblank",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_in_vblank(void)",
+   "doc": "1 while the raster is outside the standard screen's text rows (lines 251 to the end of the frame, 0-50): a time to change what is shown"
+  },
+  {
+   "name": "hw_raster_init",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_init(void)",
+   "doc": "The library's handler in the IRQ vector (again: nothing more); the program's lines cleared, the KERNAL's at 255"
+  },
+  {
+   "name": "hw_raster_set_callback",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_set_callback(int line, raster_callback_t callback, void *user_data)",
+   "doc": "A plain function at a line, called with the line and user_data: as hw_raster_set_isr"
+  },
+  {
+   "name": "hw_raster_set_isr",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_set_isr(int line, void (*isr)(void))",
+   "doc": "An __interrupt function at a line (replacing the line's): 1; 0 when the line is out of range or HW_RASTER_MAX lines are taken (or no hw_raster_init)"
+  },
+  {
+   "name": "hw_raster_set_line",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ int hw_raster_set_line(int line)",
+   "doc": "The KERNAL's interrupt at this line (0-311 / 0-262): 1, 0 out of range. Before hw_raster_init: the VIC's raster compare, the KERNAL's handler"
+  },
+  {
+   "name": "hw_raster_wait_line",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_wait_line(int line)",
+   "doc": "Wait for the line to begin (the next time: on it now, the one after)"
+  },
+  {
+   "name": "hw_raster_wait_vblank",
+   "header": "hw_raster.h",
+   "signature": "__fastcall__ void hw_raster_wait_vblank(void)",
+   "doc": "Wait for the line after the text rows (251) to begin"
+  },
+  {
+   "name": "hw_rtc_read_time",
+   "header": "hw_io.h",
+   "signature": "int hw_rtc_read_time(rtc_time_t *time)",
+   "doc": ""
+  },
+  {
+   "name": "hw_rtc_set_time",
+   "header": "hw_io.h",
+   "signature": "int hw_rtc_set_time(const rtc_time_t *time)",
+   "doc": ""
+  },
+  {
+   "name": "hw_scroll_get_state",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ hw_scroll_state_t hw_scroll_get_state(void)",
+   "doc": "Get current scroll state"
+  },
+  {
+   "name": "hw_scroll_init",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_init(void)",
+   "doc": "The screen as it is now: the origin, the position 0, 0"
+  },
+  {
+   "name": "hw_scroll_is_active",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ int hw_scroll_is_active(void)",
+   "doc": "1 while a move goes on"
+  },
+  {
+   "name": "hw_scroll_reset",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_reset(void)",
+   "doc": "The origin again (a move stopped)"
+  },
+  {
+   "name": "hw_scroll_set_fine_x",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_set_fine_x(int subpixels)",
+   "doc": "The fine scroll only (0-7; the position's character kept)"
+  },
+  {
+   "name": "hw_scroll_set_fine_y",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_set_fine_y(int subpixels)",
+   "doc": ""
+  },
+  {
+   "name": "hw_scroll_set_x",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_set_x(int pixels)",
+   "doc": "The position (fine and coarse)"
+  },
+  {
+   "name": "hw_scroll_set_y",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_set_y(int pixels)",
+   "doc": ""
+  },
+  {
+   "name": "hw_scroll_to",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ void hw_scroll_to(int target_x, int target_y, int duration_ms)",
+   "doc": "Move to a position over duration_ms (0: at once)"
+  },
+  {
+   "name": "hw_scroll_update",
+   "header": "hw_scroll.h",
+   "signature": "__fastcall__ int hw_scroll_update(int delta_ms)",
+   "doc": "The move stepped on by delta_ms: 1 while still moving"
+  },
+  {
+   "name": "hw_sd_flush",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_flush(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_sd_has_error",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_has_error(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_sd_init",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_init(void)",
+   "doc": "===== SD Card API ====="
+  },
+  {
+   "name": "hw_sd_is_busy",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_is_busy(void)",
+   "doc": "1 when the card is ready, no error (the hypervisor set it up)"
+  },
+  {
+   "name": "hw_sd_is_sdhc",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_is_sdhc(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_sd_read_sector",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_read_sector(unsigned long sector, void *buffer)",
+   "doc": ""
+  },
+  {
+   "name": "hw_sd_reset",
+   "header": "hw_io.h",
+   "signature": "void hw_sd_reset(void)",
+   "doc": ""
+  },
+  {
+   "name": "hw_sd_write_sector",
+   "header": "hw_io.h",
+   "signature": "int hw_sd_write_sector(unsigned long sector, const void *buffer)",
+   "doc": ""
+  },
+  {
+   "name": "hw_set_breakpoint",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_set_breakpoint(unsigned int address)",
+   "doc": "Hardware breakpoints: 0 (the serial monitor's only)"
+  },
+  {
+   "name": "hw_set_cpu_speed",
+   "header": "hw_peripherals.h",
+   "signature": "int hw_set_cpu_speed(int mhz)",
+   "doc": "Set CPU speed (1, 2, 3 or 40): 1, or 0 for another"
+  },
+  {
+   "name": "hw_sleep",
+   "header": "hw_peripherals.h",
+   "signature": "void hw_sleep(int duration_ms)",
+   "doc": "Wait duration_ms (no low-power mode)"
+  },
+  {
+   "name": "hw_wake",
+   "header": "hw_peripherals.h",
+   "signature": "void hw_wake(void)",
+   "doc": "Nothing (no low-power mode to wake from)"
   },
   {
    "name": "imaxabs",
@@ -2027,6 +3053,18 @@
    "name": "imaxdiv",
    "header": "inttypes.h",
    "signature": "imaxdiv_t imaxdiv(intmax_t numer, intmax_t denom)",
+   "doc": ""
+  },
+  {
+   "name": "inet_addr",
+   "header": "net.h",
+   "signature": "__fastcall__ in_addr_t inet_addr(const char *cp)",
+   "doc": "\"a.b.c.d\" to an address (INADDR_NONE if it is not one) and back (a static buffer)"
+  },
+  {
+   "name": "inet_ntoa",
+   "header": "net.h",
+   "signature": "__fastcall__ char *inet_ntoa(struct in_addr in)",
    "doc": ""
   },
   {
@@ -2048,6 +3086,18 @@
    "doc": "What is connected to port 1 or 2 (JOYTYPE_1BUTTON by default)"
   },
   {
+   "name": "input_joyport_detect",
+   "header": "input.h",
+   "signature": "joyport_device_t input_joyport_detect(unsigned char port)",
+   "doc": ""
+  },
+  {
+   "name": "input_joyport_name",
+   "header": "input.h",
+   "signature": "const char *input_joyport_name(joyport_device_t device)",
+   "doc": "The device's name (\"empty\", \"joystick\", \"1351 mouse\", \"Amiga mouse\", \"paddles\", \"unknown\")"
+  },
+  {
    "name": "input_key",
    "header": "input.h",
    "signature": "unsigned char input_key(void)",
@@ -2060,10 +3110,22 @@
    "doc": "The modifier keys held now: $D611 (bit 0 right SHIFT, 1 left SHIFT, 2 CTRL, 3 MEGA, 4 ALT, 5 NO SCROLL, 6 CAPS LOCK)"
   },
   {
+   "name": "input_paddle",
+   "header": "input.h",
+   "signature": "unsigned char input_paddle(unsigned char port, unsigned char n)",
+   "doc": "Paddle n (0: POT X, 1: POT Y) of port 1 or 2 (#851): its value now, 0-255 ($D620-$D623; a paddle's fire buttons are the joystick lines, input_joy's JOY_LEFT / JOY_RIGHT); 0 for another port or n. A 1351 mouse gives its position there (<mouse.h> reads it)."
+  },
+  {
    "name": "input_pressed",
    "header": "input.h",
    "signature": "unsigned char input_pressed(unsigned char keycode)",
    "doc": "1 while the key (a KEY_ matrix code of <mega65.h>) is held down"
+  },
+  {
+   "name": "input_set_mouse_mode",
+   "header": "input.h",
+   "signature": "unsigned char input_set_mouse_mode(unsigned char port, unsigned char mode)",
+   "doc": ""
   },
   {
    "name": "input_wait",
@@ -2174,6 +3236,30 @@
    "doc": ""
   },
   {
+   "name": "listen",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int listen(signed int s, signed int backlog)",
+   "doc": "TCP: wait for connections on a bound socket (up to backlog not yet accepted, at most 3), and take one: a new socket (-1 EAGAIN non-blocking, ETIMEDOUT blocking past net_timeout); addr, if given, the peer's"
+  },
+  {
+   "name": "load_far",
+   "header": "load.h",
+   "signature": "unsigned int load_far(const char *name, unsigned char len, unsigned char device, unsigned long lin)",
+   "doc": ""
+  },
+  {
+   "name": "load_stage",
+   "header": "load.h",
+   "signature": "void load_stage(unsigned long lin, unsigned int size)",
+   "doc": ""
+  },
+  {
+   "name": "load_unpack",
+   "header": "load.h",
+   "signature": "unsigned long load_unpack(const char *name, unsigned char len, unsigned char device, unsigned long at)",
+   "doc": "load_unpack: the bytes unpacked (load_error 0); 0 when the load failed (load_error: the KERNAL's error, or LOAD_TOO_BIG; a stream of no bytes also gives 0, with load_error 0); UNPACK_ERROR when no linked decoder takes the stream (load_error LOAD_NOT_PACKED)"
+  },
+  {
    "name": "localeconv",
    "header": "locale.h",
    "signature": "struct lconv *localeconv(void)",
@@ -2182,7 +3268,7 @@
   {
    "name": "localtime",
    "header": "time.h",
-   "signature": "struct tm *localtime(time_t *timer)",
+   "signature": "__fastcall__ struct tm *localtime(time_t *timer)",
    "doc": ""
   },
   {
@@ -2246,45 +3332,219 @@
    "doc": ""
   },
   {
+   "name": "mega65_get_fpga_date",
+   "header": "mega65_version.h",
+   "signature": "uint32_t mega65_get_fpga_date(void)",
+   "doc": "The FPGA design's date as YYYYMMDD (20240513)"
+  },
+  {
+   "name": "mega65_get_fpga_id",
+   "header": "mega65_version.h",
+   "signature": "uint32_t mega65_get_fpga_id(void)",
+   "doc": "The FPGA firmware ID ($D632-$D635, $D632 the low byte)"
+  },
+  {
+   "name": "mega65_get_revision",
+   "header": "mega65_version.h",
+   "signature": "mega65_revision_t mega65_get_revision(void)",
+   "doc": "The model: the ID, or MEGA65_UNKNOWN for one this header does not name"
+  },
+  {
+   "name": "mega65_get_version_info",
+   "header": "mega65_version.h",
+   "signature": "mega65_version_info_t mega65_get_version_info(void)",
+   "doc": "Everything above at once"
+  },
+  {
+   "name": "mega65_get_version_raw",
+   "header": "mega65_version.h",
+   "signature": "uint8_t mega65_get_version_raw(void)",
+   "doc": "The model ID ($D629)"
+  },
+  {
+   "name": "mega65_revision_name",
+   "header": "mega65_version.h",
+   "signature": "const char *mega65_revision_name(mega65_revision_t rev)",
+   "doc": "The model's name (\"MEGA65 R3\", \"Nexys4DDR\", ...; \"unknown\")"
+  },
+  {
+   "name": "mega65_version_print",
+   "header": "mega65_version.h",
+   "signature": "void mega65_version_print(void)",
+   "doc": "\"MEGA65 R3, FPGA 2024-05-13, ID 1a2b3c4d\" and a newline, on stdout"
+  },
+  {
+   "name": "mem_arena_alloc",
+   "header": "mem_pool.h",
+   "signature": "void *mem_arena_alloc(mem_arena_t arena, int size, int alignment)",
+   "doc": "Allocate from arena (alignment: 1, 2, 4, 8, 16)"
+  },
+  {
+   "name": "mem_arena_create",
+   "header": "mem_pool.h",
+   "signature": "mem_arena_t mem_arena_create(int size)",
+   "doc": "Create linear arena (push-only allocator for temporary data): NULL when out of memory"
+  },
+  {
+   "name": "mem_arena_destroy",
+   "header": "mem_pool.h",
+   "signature": "void mem_arena_destroy(mem_arena_t arena)",
+   "doc": "Destroy arena"
+  },
+  {
+   "name": "mem_arena_get_stats",
+   "header": "mem_pool.h",
+   "signature": "mem_arena_stats_t mem_arena_get_stats(mem_arena_t arena)",
+   "doc": "Get arena statistics"
+  },
+  {
+   "name": "mem_arena_offset",
+   "header": "mem_pool.h",
+   "signature": "int mem_arena_offset(mem_arena_t arena)",
+   "doc": "Get current offset into arena"
+  },
+  {
+   "name": "mem_arena_reset",
+   "header": "mem_pool.h",
+   "signature": "int mem_arena_reset(mem_arena_t arena)",
+   "doc": "Reset arena to start (clear all allocations)"
+  },
+  {
+   "name": "mem_arena_restore",
+   "header": "mem_pool.h",
+   "signature": "void mem_arena_restore(mem_arena_t arena, int savepoint)",
+   "doc": ""
+  },
+  {
+   "name": "mem_arena_save",
+   "header": "mem_pool.h",
+   "signature": "int mem_arena_save(mem_arena_t arena)",
+   "doc": "Save/restore arena state for nested allocations"
+  },
+  {
+   "name": "mem_pool_alloc",
+   "header": "mem_pool.h",
+   "signature": "void *mem_pool_alloc(mem_pool_t pool)",
+   "doc": "Allocate object from pool (O(1))"
+  },
+  {
+   "name": "mem_pool_available",
+   "header": "mem_pool.h",
+   "signature": "int mem_pool_available(mem_pool_t pool)",
+   "doc": "Get number of free objects available"
+  },
+  {
+   "name": "mem_pool_create",
+   "header": "mem_pool.h",
+   "signature": "mem_pool_t mem_pool_create(int object_size, int max_objects)",
+   "doc": "Create fixed-size object pool (1-256 objects): NULL when out of memory"
+  },
+  {
+   "name": "mem_pool_destroy",
+   "header": "mem_pool.h",
+   "signature": "void mem_pool_destroy(mem_pool_t pool)",
+   "doc": "Destroy pool and free all memory"
+  },
+  {
+   "name": "mem_pool_free",
+   "header": "mem_pool.h",
+   "signature": "int mem_pool_free(mem_pool_t pool, void *object)",
+   "doc": "Deallocate object back to pool (O(1))"
+  },
+  {
+   "name": "mem_pool_get_stats",
+   "header": "mem_pool.h",
+   "signature": "mem_pool_stats_t mem_pool_get_stats(mem_pool_t pool)",
+   "doc": "Get pool statistics"
+  },
+  {
+   "name": "mem_pool_manager_alloc",
+   "header": "mem_pool.h",
+   "signature": "void *mem_pool_manager_alloc(mem_pool_manager_t mgr, int type_id)",
+   "doc": "Allocate from type pool"
+  },
+  {
+   "name": "mem_pool_manager_create",
+   "header": "mem_pool.h",
+   "signature": "mem_pool_manager_t mem_pool_manager_create(void)",
+   "doc": "Create pool manager for multiple object types"
+  },
+  {
+   "name": "mem_pool_manager_destroy",
+   "header": "mem_pool.h",
+   "signature": "void mem_pool_manager_destroy(mem_pool_manager_t mgr)",
+   "doc": "Destroy all pools"
+  },
+  {
+   "name": "mem_pool_manager_free",
+   "header": "mem_pool.h",
+   "signature": "int mem_pool_manager_free(mem_pool_manager_t mgr, int type_id, void *object)",
+   "doc": "Free to type pool"
+  },
+  {
+   "name": "mem_pool_manager_register",
+   "header": "mem_pool.h",
+   "signature": "int mem_pool_manager_register(mem_pool_manager_t mgr, int type_id, int object_size, int max_objects)",
+   "doc": "Register object type with pool"
+  },
+  {
+   "name": "mem_pool_manager_stats",
+   "header": "mem_pool.h",
+   "signature": "mem_pool_stats_t mem_pool_manager_stats(mem_pool_manager_t mgr, int type_id)",
+   "doc": "Get stats for type"
+  },
+  {
+   "name": "mem_pool_owns",
+   "header": "mem_pool.h",
+   "signature": "int mem_pool_owns(mem_pool_t pool, void *object)",
+   "doc": "Check if object belongs to pool"
+  },
+  {
+   "name": "mem_pool_reset",
+   "header": "mem_pool.h",
+   "signature": "int mem_pool_reset(mem_pool_t pool)",
+   "doc": "Reset pool (free all, ready for reuse): 1"
+  },
+  {
    "name": "memchr",
    "header": "string.h",
-   "signature": "void *memchr(const void *s, int c, int n)",
+   "signature": "void *memchr(const void *s, int c, size_t n)",
    "doc": ""
   },
   {
    "name": "memcmp",
    "header": "string.h",
-   "signature": "__fastcall__ signed int memcmp(const void *s1, const void *s2, int n) __pure",
+   "signature": "__fastcall__ signed int memcmp(const void *s1, const void *s2, size_t n) __pure",
    "doc": ""
   },
   {
    "name": "memcmp__fpfz",
    "header": "far_string.h",
-   "signature": "int memcmp__fpfz(far_ptr_t ptr1, far_ptr_t ptr2, size_t len)",
+   "signature": "signed int memcmp__fpfz(far_ptr_t ptr1, far_ptr_t ptr2, size_t len)",
    "doc": ""
   },
   {
    "name": "memcmp__fpvz",
    "header": "far_string.h",
-   "signature": "int memcmp__fpvz(far_ptr_t ptr1, const void *ptr2, size_t len)",
+   "signature": "signed int memcmp__fpvz(far_ptr_t ptr1, const void *ptr2, size_t len)",
    "doc": ""
   },
   {
    "name": "memcmp__pvfz",
    "header": "far_string.h",
-   "signature": "int memcmp__pvfz(const void *ptr1, far_ptr_t ptr2, size_t len)",
+   "signature": "signed int memcmp__pvfz(const void *ptr1, far_ptr_t ptr2, size_t len)",
    "doc": ""
   },
   {
    "name": "memcmp__pvpvz",
    "header": "far_string.h",
-   "signature": "int memcmp__pvpvz(const void *ptr1, const void *ptr2, size_t len)",
+   "signature": "signed int memcmp__pvpvz(const void *ptr1, const void *ptr2, size_t len)",
    "doc": "memcmp"
   },
   {
    "name": "memcpy",
    "header": "string.h",
-   "signature": "__fastcall__ void *memcpy(void *restrict dest, const void *restrict src, int n)",
+   "signature": "__fastcall__ void *memcpy(void *restrict dest, const void *restrict src, size_t n)",
    "doc": "Memory operations"
   },
   {
@@ -2314,13 +3574,13 @@
   {
    "name": "memmove",
    "header": "string.h",
-   "signature": "__fastcall__ void *memmove(void *dest, const void *src, int n)",
+   "signature": "__fastcall__ void *memmove(void *dest, const void *src, size_t n)",
    "doc": ""
   },
   {
    "name": "memset",
    "header": "string.h",
-   "signature": "__fastcall__ void *memset(void *s, int c, int n)",
+   "signature": "__fastcall__ void *memset(void *s, int c, size_t n)",
    "doc": ""
   },
   {
@@ -2398,7 +3658,7 @@
   {
    "name": "mktime",
    "header": "time.h",
-   "signature": "time_t mktime(struct tm *tm)",
+   "signature": "__fastcall__ time_t mktime(struct tm *tm)",
    "doc": ""
   },
   {
@@ -2414,51 +3674,387 @@
    "doc": ""
   },
   {
+   "name": "mouse_buttons",
+   "header": "mouse.h",
+   "signature": "__fastcall__ unsigned char mouse_buttons(void)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_getbox",
+   "header": "mouse.h",
+   "signature": "__fastcall__ void mouse_getbox(struct mouse_box *box)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_geterrormsg",
+   "header": "mouse.h",
+   "signature": "const char *mouse_geterrormsg(unsigned char code)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_hide",
+   "header": "mouse.h",
+   "signature": "void mouse_hide(void)",
+   "doc": "Hide / show the pointer (counted: as many shows as hides)"
+  },
+  {
+   "name": "mouse_info",
+   "header": "mouse.h",
+   "signature": "__fastcall__ void mouse_info(struct mouse_info *info)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_install",
+   "header": "mouse.h",
+   "signature": "unsigned char mouse_install(const struct mouse_callbacks *c, const void *driver)",
+   "doc": "MOUSE_ERR_OK; MOUSE_ERR_INV_DRIVER for another driver"
+  },
+  {
+   "name": "mouse_ioctl",
+   "header": "mouse.h",
+   "signature": "unsigned char mouse_ioctl(unsigned char code, void *data)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_load_driver",
+   "header": "mouse.h",
+   "signature": "unsigned char mouse_load_driver(const struct mouse_callbacks *c, const char *driver)",
+   "doc": "mouse_install(c, mouse_static_stddrv) whatever the name (no files to load)"
+  },
+  {
+   "name": "mouse_move",
+   "header": "mouse.h",
+   "signature": "__fastcall__ void mouse_move(signed int x, signed int y)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_poll",
+   "header": "mouse.h",
+   "signature": "void mouse_poll(void)",
+   "doc": "(MEGA65) the update (MOUSE_IOCTL_POLL) and the program's callbacks"
+  },
+  {
+   "name": "mouse_pos",
+   "header": "mouse.h",
+   "signature": "__fastcall__ void mouse_pos(struct mouse_pos *pos)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_setbox",
+   "header": "mouse.h",
+   "signature": "__fastcall__ void mouse_setbox(const struct mouse_box *box)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_show",
+   "header": "mouse.h",
+   "signature": "void mouse_show(void)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_uninstall",
+   "header": "mouse.h",
+   "signature": "unsigned char mouse_uninstall(void)",
+   "doc": ""
+  },
+  {
+   "name": "mouse_unload",
+   "header": "mouse.h",
+   "signature": "unsigned char mouse_unload(void)",
+   "doc": ""
+  },
+  {
+   "name": "net_config",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns)",
+   "doc": "A fixed configuration (no DHCP)"
+  },
+  {
+   "name": "net_dhcp",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_dhcp(void)",
+   "doc": "An address by DHCP (renewed by net_poll before the lease ends): 0, -1 (ETIMEDOUT) when no server answered"
+  },
+  {
+   "name": "net_hostname",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_hostname(const char *name)",
+   "doc": "The host name net_dhcp sends (option 12; routers list the machine by it): up to 32 characters, copied, sent as ASCII lower case; NULL or \"\" none"
+  },
+  {
+   "name": "net_icmp_error",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_icmp_error(in_addr_t from, unsigned char type, unsigned char code, const unsigned char *orig, unsigned int len)",
+   "doc": "ICMP errors (#881): define it in the program and it is called (from net_poll) with every destination unreachable (type 3) and time exceeded (11) that comes for what we sent: the router or host that sent it, the type and code, and the original datagram as it came back (its IP header and at least 8 bytes of its data: the UDP or TCP ports, an echo request's identifier and sequence number), len bytes. The library's does nothing. Do not send or poll from it. The stack also acts on them itself: a connected UDP socket's next call fails with ECONNREFUSED (port or protocol unreachable) or EHOSTUNREACH, a TCP connect still waiting for the SYN-ACK at once; net_ping gets those for its requests."
+  },
+  {
+   "name": "net_info",
+   "header": "net.h",
+   "signature": "__fastcall__ const net_info_t *net_info(void)",
+   "doc": ""
+  },
+  {
+   "name": "net_init",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_init(void)",
+   "doc": "The controller reset and set up (filters: our address, broadcast), the PHY given about 4 s to link, the sockets' rings kept from the far heap (with sockets linked: call it before the far heap gives out $4D000-$4FFFF): 0; -1 EIO when there is no controller, ENOMEM when the rings' memory is taken"
+  },
+  {
+   "name": "net_irq",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_irq(unsigned char on)",
+   "doc": "Receiving by interrupt (#882): net_irq(1) has the controller's RX interrupt copy each frame, as it arrives, by DMA into a ring in far memory (16 KB from the far heap, bank 5 else 4; NET_IRQ_RING(n) / #pragma cc45 net_irq_ring(n) at file scope: n bytes, 2048 to 32768, even), which net_poll (and every call that waits) then takes them from: a program busy elsewhere (drawing, disk I/O) no longer loses the frames that come meanwhile (the controller itself holds only a few). Frames lost to a full ring are counted in net_stats()->rx_lost. Call it after net_init (net_init keeps it on). net_irq(0), and the program's exit (atexit), turn it off: the KERNAL's IRQ vector ($0314) back and what the ring held lost. 0, or -1 and errno ENOMEM. The handler is chained in the KERNAL's IRQ vector, beside <hw_raster.h>'s and the program's; it runs only while interrupts are on (not under sei, nor in the KERNAL's disk routines). A program starting DMA jobs by hand starts them with interrupts held off, as the library does (the handler's own jobs come between). Not with hw_eth_recv_packet (the handler takes the frames). On a MEGA65: xemu raises no Ethernet interrupt."
+  },
+  {
+   "name": "net_join",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_join(in_addr_t group)",
+   "doc": "Multicast (#887): the host joins a group (224.0.0.0-239.255.255.255, network order: inet_addr(\"239.1.2.3\")); a datagram sent to it is taken by the UDP socket bound to its port, as any other. Up to 4 groups at once; IGMPv2 reports and leaves for the routers and switches (RFC 2236). Sending to a group (sendto a multicast address) needs this part linked too: a program that only sends calls net_join once (or names net_join). 0, or -1 with errno EINVAL (not a multicast address; net_leave: not joined), ENOMEM (4 joined). E.g. mDNS: net_join(inet_addr(\"224.0.0.251\")), port 5353."
+  },
+  {
+   "name": "net_leave",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_leave(in_addr_t group)",
+   "doc": ""
+  },
+  {
+   "name": "net_link",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_link(void)",
+   "doc": "The PHY's link: 1 up, 0 down, -1 no PHY answers (MII register 1 bit 2)"
+  },
+  {
+   "name": "net_log",
+   "header": "net.h",
+   "signature": "signed int net_log(const char *fmt, ...)",
+   "doc": "A line of text to the network, as Linux's netconsole: a UDP datagram to net_log_to's address and port (broadcast, port 6666 at first), the program's PETSCII sent as ASCII (a socket of the 4 taken while it sends, closed after). The bytes sent, or -1 and errno. (nc -lu 6666 on a PC shows them.)"
+  },
+  {
+   "name": "net_log_to",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_log_to(in_addr_t ip, unsigned int port)",
+   "doc": ""
+  },
+  {
+   "name": "net_nonblock",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_nonblock(signed int s, signed int on)",
+   "doc": "(MEGA65) 1: calls on s return EAGAIN instead of waiting"
+  },
+  {
+   "name": "net_ping",
+   "header": "net.h",
+   "signature": "__fastcall__ signed long net_ping(in_addr_t ip, unsigned int size, net_ping_reply_t *reply)",
+   "doc": "A ping and its reply waited for (stdlib/net_ping_wait.c): a request of size data bytes (its own sequence numbers), sent again while ARP asks for the next hop, the reply for it taken (into *reply unless NULL); the round trip in microseconds (<time.h>'s clock_us), or -1 and errno (ETIMEDOUT after net_timeout from the call; EMSGSIZE, EHOSTUNREACH). The answer may be an ICMP error for the request (reply->type: time exceeded, unreachable) rather than the echo reply: the round trip to the router that sent it."
+  },
+  {
+   "name": "net_ping_recv",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_ping_recv(net_ping_reply_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "net_ping_send",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_ping_send(in_addr_t ip, unsigned int seq, unsigned int size)",
+   "doc": "administratively prohibited"
+  },
+  {
+   "name": "net_ping_ttl",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_ping_ttl(unsigned char ttl)",
+   "doc": "The TTL of the echo requests sent from now on (1-255; 0: 64, the default): a router where it runs out answers with time exceeded, a reply of type NET_ICMP_TIME_EXCEEDED from it (traceroute)"
+  },
+  {
+   "name": "net_poll",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_poll(void)",
+   "doc": "The frames waiting taken and answered, the timers run"
+  },
+  {
+   "name": "net_release",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_release(void)",
+   "doc": "DHCPRELEASE to the server, and the address dropped (net_info()->ip 0): 0; -1 EINVAL when net_dhcp gave no address, ETIMEDOUT when the server's MAC was not found by ARP in 2 s (the address dropped all the same)"
+  },
+  {
+   "name": "net_select",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout)",
+   "doc": ""
+  },
+  {
+   "name": "net_sntp",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_sntp(const char *server, struct timespec *t)",
+   "doc": ""
+  },
+  {
+   "name": "net_stats",
+   "header": "net.h",
+   "signature": "__fastcall__ const net_stats_t *net_stats(void)",
+   "doc": ""
+  },
+  {
+   "name": "net_tap_rx",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_tap_rx(const unsigned char *frame, unsigned int len)",
+   "doc": "Frame taps: define either in the program and it is called with every frame the stack takes (rx: after the controller's checks, before the protocols) or sends (tx); the library's do nothing. Do not send or poll from them."
+  },
+  {
+   "name": "net_tap_tx",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "net_timeout",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_timeout(unsigned int frames)",
+   "doc": "How long blocking calls wait, in frames (clock()); 0: forever"
+  },
+  {
+   "name": "ntohl",
+   "header": "net.h",
+   "signature": "__fastcall__ unsigned long ntohl(unsigned long v)",
+   "doc": ""
+  },
+  {
+   "name": "ntohs",
+   "header": "net.h",
+   "signature": "__fastcall__ unsigned int ntohs(unsigned int v)",
+   "doc": ""
+  },
+  {
    "name": "palette_get_color",
    "header": "palette.h",
-   "signature": "int palette_get_color(int index, rgb_color_t *out)",
+   "signature": "__fastcall__ int palette_get_color(int index, rgb_color_t *out)",
    "doc": "Entry index's colour into *out; 0 (-1 for an index out of 0-255)"
   },
   {
    "name": "palette_restore",
    "header": "palette.h",
-   "signature": "void palette_restore(int first, int count, const uint8_t *buf)",
+   "signature": "__fastcall__ void palette_restore(int first, int count, const uint8_t *buf)",
    "doc": ""
   },
   {
    "name": "palette_rotate",
    "header": "palette.h",
-   "signature": "void palette_rotate(int start, int end, int direction)",
+   "signature": "__fastcall__ void palette_rotate(int start, int end, int direction)",
    "doc": "Rotate entries start..end by one: direction > 0 moves each colour to the next entry (end's to start), < 0 the other way (colour cycling)"
   },
   {
    "name": "palette_save",
    "header": "palette.h",
-   "signature": "void palette_save(int first, int count, uint8_t *buf)",
+   "signature": "__fastcall__ void palette_save(int first, int count, uint8_t *buf)",
    "doc": "Copy count entries from first into buf (3 x count bytes: the registers as they are, all the reds, the greens, the blues) and put them back"
   },
   {
    "name": "palette_set_color",
    "header": "palette.h",
-   "signature": "void palette_set_color(int index, uint8_t r, uint8_t g, uint8_t b)",
+   "signature": "__fastcall__ void palette_set_color(int index, uint8_t r, uint8_t g, uint8_t b)",
    "doc": "Set entry index (0-255) to r, g, b (0-255 each)"
   },
   {
    "name": "palette_set_color_rgb",
    "header": "palette.h",
-   "signature": "void palette_set_color_rgb(int index, rgb_color_t color)",
+   "signature": "__fastcall__ void palette_set_color_rgb(int index, rgb_color_t color)",
    "doc": ""
   },
   {
    "name": "palette_set_range",
    "header": "palette.h",
-   "signature": "void palette_set_range(int first, int count, const uint8_t *rgb)",
+   "signature": "__fastcall__ void palette_set_range(int first, int count, const uint8_t *rgb)",
    "doc": "Set count entries from first: rgb holds r, g, b for each (3 x count bytes)"
+  },
+  {
+   "name": "particle_burst",
+   "header": "particle.h",
+   "signature": "__fastcall__ unsigned char particle_burst(particle_emitter_t *e, unsigned char n)",
+   "doc": ""
+  },
+  {
+   "name": "particle_clear",
+   "header": "particle.h",
+   "signature": "void particle_clear(particle_emitter_t *e)",
+   "doc": ""
+  },
+  {
+   "name": "particle_draw",
+   "header": "particle.h",
+   "signature": "__fastcall__ void particle_draw(particle_emitter_t *e)",
+   "doc": "the saved bytes back (reverse order)"
+  },
+  {
+   "name": "particle_draw_with",
+   "header": "particle.h",
+   "signature": "void particle_draw_with(particle_emitter_t *e, void (*f)(particle_t *p))",
+   "doc": "a pixel each on the TGI draw page"
+  },
+  {
+   "name": "particle_erase",
+   "header": "particle.h",
+   "signature": "__fastcall__ void particle_erase(particle_emitter_t *e)",
+   "doc": "spawn by rate, move, age, colour, kill"
+  },
+  {
+   "name": "particle_init",
+   "header": "particle.h",
+   "signature": "void particle_init(particle_emitter_t *e, particle_t *pool, unsigned char size, const particle_style_t *style)",
+   "doc": "The pool emptied, the emitter at (0, 0), stopped, floor at the screen's bottom (tgi_getmaxy)"
+  },
+  {
+   "name": "particle_rand",
+   "header": "particle.h",
+   "signature": "__fastcall__ unsigned int particle_rand(void)",
+   "doc": "the library's own fast generator (xorshift)"
+  },
+  {
+   "name": "particle_seed",
+   "header": "particle.h",
+   "signature": "__fastcall__ void particle_seed(unsigned int seed)",
+   "doc": ""
+  },
+  {
+   "name": "particle_spawn",
+   "header": "particle.h",
+   "signature": "__fastcall__ particle_t *particle_spawn(particle_emitter_t *e)",
+   "doc": "spawned (fewer when full)"
+  },
+  {
+   "name": "particle_update",
+   "header": "particle.h",
+   "signature": "__fastcall__ void particle_update(particle_emitter_t *e)",
+   "doc": ""
   },
   {
    "name": "perror",
    "header": "stdio.h",
    "signature": "void perror(const char *s)",
+   "doc": ""
+  },
+  {
+   "name": "poly1305",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void poly1305(unsigned char tag[16], const unsigned char *m, unsigned int len, const unsigned char key[32])",
+   "doc": ""
+  },
+  {
+   "name": "poly1305_finish",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void poly1305_finish(unsigned char tag[16])",
+   "doc": ""
+  },
+  {
+   "name": "poly1305_init",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void poly1305_init(const unsigned char key[32])",
+   "doc": ""
+  },
+  {
+   "name": "poly1305_update",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void poly1305_update(const unsigned char *m, unsigned int len)",
    "doc": ""
   },
   {
@@ -2480,9 +4076,45 @@
    "doc": "Additional float math functions (implemented in C using ROM primitives)"
   },
   {
+   "name": "pq_count",
+   "header": "pqueue.h",
+   "signature": "__fastcall__ size_t pq_count(pqueue_t *q)",
+   "doc": ""
+  },
+  {
+   "name": "pq_init",
+   "header": "pqueue.h",
+   "signature": "__fastcall__ void pq_init(pqueue_t *q, void *buf, size_t esize, size_t cap, int (*cmp)(const void *, const void *))",
+   "doc": ""
+  },
+  {
+   "name": "pq_pop",
+   "header": "pqueue.h",
+   "signature": "__fastcall__ int pq_pop(pqueue_t *q, void *out)",
+   "doc": ""
+  },
+  {
+   "name": "pq_push",
+   "header": "pqueue.h",
+   "signature": "__fastcall__ int pq_push(pqueue_t *q, const void *e)",
+   "doc": ""
+  },
+  {
+   "name": "pq_top",
+   "header": "pqueue.h",
+   "signature": "__fastcall__ void *pq_top(pqueue_t *q)",
+   "doc": "the first element, or NULL when empty"
+  },
+  {
    "name": "printf",
    "header": "stdio.h",
-   "signature": "int printf(char *restrict fmt, ...)",
+   "signature": "int printf(__petscii char *restrict fmt, ...)",
+   "doc": ""
+  },
+  {
+   "name": "putc",
+   "header": "stdio.h",
+   "signature": "int putc(int c, FILE *stream)",
    "doc": ""
   },
   {
@@ -2506,7 +4138,7 @@
   {
    "name": "puts",
    "header": "stdio.h",
-   "signature": "__fastcall__ int puts(char *s)",
+   "signature": "__fastcall__ int puts(__petscii char *s)",
    "doc": ""
   },
   {
@@ -2518,7 +4150,7 @@
   {
    "name": "qsort",
    "header": "stdlib.h",
-   "signature": "void qsort(void *base, int nmemb, int size, int (*cmpfunc)())",
+   "signature": "void qsort(void *base, size_t nmemb, size_t size, int (*cmpfunc)())",
    "doc": "Sorting and searching"
   },
   {
@@ -2534,9 +4166,165 @@
    "doc": ""
   },
   {
+   "name": "rb_at",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void *rb_at(ringbuf_t *r, size_t i)",
+   "doc": ""
+  },
+  {
+   "name": "rb_back",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void *rb_back(ringbuf_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "rb_clear",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void rb_clear(ringbuf_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "rb_count",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ size_t rb_count(ringbuf_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "rb_dequeue",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_dequeue(ringbuf_t *r, void *out)  /* macro rb_dequeue(r, o) */",
+   "doc": ""
+  },
+  {
+   "name": "rb_empty",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_empty(ringbuf_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "rb_enqueue",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_enqueue(ringbuf_t *r, const void *e)  /* macro rb_enqueue(r, e) */",
+   "doc": ""
+  },
+  {
+   "name": "rb_front",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void *rb_front(ringbuf_t *r)",
+   "doc": "the first, the last, element i from the front: NULL when there is none"
+  },
+  {
+   "name": "rb_full",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_full(ringbuf_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "rb_init",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void rb_init(ringbuf_t *r, void *buf, size_t esize, size_t cap)",
+   "doc": ""
+  },
+  {
+   "name": "rb_pop",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_pop(ringbuf_t *r, void *out)  /* macro rb_pop(r, o) */",
+   "doc": ""
+  },
+  {
+   "name": "rb_pop_back",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_pop_back(ringbuf_t *r, void *out)",
+   "doc": ""
+  },
+  {
+   "name": "rb_pop_front",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_pop_front(ringbuf_t *r, void *out)",
+   "doc": ""
+  },
+  {
+   "name": "rb_push",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_push(ringbuf_t *r, const void *e)  /* macro rb_push(r, e) */",
+   "doc": ""
+  },
+  {
+   "name": "rb_push_back",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_push_back(ringbuf_t *r, const void *e)",
+   "doc": ""
+  },
+  {
+   "name": "rb_push_front",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rb_push_front(ringbuf_t *r, const void *e)",
+   "doc": ""
+  },
+  {
+   "name": "rb_top",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void *rb_top(ringbuf_t *r)  /* macro rb_top(r) */",
+   "doc": ""
+  },
+  {
+   "name": "rbb_count",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ unsigned int rbb_count(rbb_t *q)",
+   "doc": ""
+  },
+  {
+   "name": "rbb_get",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rbb_get(rbb_t *q)",
+   "doc": "the byte, or -1 when empty"
+  },
+  {
+   "name": "rbb_init",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ void rbb_init(rbb_t *q)",
+   "doc": ""
+  },
+  {
+   "name": "rbb_peek",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rbb_peek(rbb_t *q)",
+   "doc": ""
+  },
+  {
+   "name": "rbb_put",
+   "header": "ringbuf.h",
+   "signature": "__fastcall__ int rbb_put(rbb_t *q, unsigned char c)",
+   "doc": "0, or -1 when full"
+  },
+  {
    "name": "realloc",
    "header": "stdlib.h",
    "signature": "__fastcall__ void *realloc(void *ptr, size_t size)",
+   "doc": ""
+  },
+  {
+   "name": "recv",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int recv(signed int s, void *buf, unsigned int len, signed int flags)",
+   "doc": ""
+  },
+  {
+   "name": "recvfrom",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int recvfrom(signed int s, void *buf, unsigned int len, signed int flags, struct sockaddr *from, socklen_t *fromlen)",
+   "doc": ""
+  },
+  {
+   "name": "remove",
+   "header": "stdio.h",
+   "signature": "int remove(const char *filename)",
+   "doc": "on the disk drive (unit 8): 0, else -1 and errno (ENOENT, EEXIST, EACCES, EIO, EINVAL; #763)"
+  },
+  {
+   "name": "rename",
+   "header": "stdio.h",
+   "signature": "int rename(const char *oldname, const char *newname)",
    "doc": ""
   },
   {
@@ -2582,9 +4370,51 @@
    "doc": ""
   },
   {
+   "name": "rrb_colour_cell",
+   "header": "rrb.h",
+   "signature": "unsigned long rrb_colour_cell(unsigned int row, unsigned int col)",
+   "doc": ""
+  },
+  {
+   "name": "rrb_done",
+   "header": "rrb.h",
+   "signature": "void rrb_done(unsigned int chrcount)",
+   "doc": "8-bit characters again, chrcount cells (LINESTEP chrcount)"
+  },
+  {
+   "name": "rrb_double",
+   "header": "rrb.h",
+   "signature": "void rrb_double(unsigned char on)",
+   "doc": "DBLRR on (1) / off (0)"
+  },
+  {
+   "name": "rrb_gotox",
+   "header": "rrb.h",
+   "signature": "void rrb_gotox(unsigned int row, unsigned int col, unsigned int x, unsigned char flags, unsigned char mask)",
+   "doc": "Cell (row, col) := a GOTOX token to x (0-1023), with RRB_TRANSPARENT / RRB_ROWMASK (mask: the row mask)"
+  },
+  {
+   "name": "rrb_putchar",
+   "header": "rrb.h",
+   "signature": "void rrb_putchar(unsigned int row, unsigned int col, unsigned int ch, unsigned char colour)",
+   "doc": "Cell (row, col) := character ch (0-8191) in colour (colour byte 1)"
+  },
+  {
+   "name": "rrb_screen_cell",
+   "header": "rrb.h",
+   "signature": "unsigned long rrb_screen_cell(unsigned int row, unsigned int col)",
+   "doc": "The 28-bit address of cell (row, col): its screen bytes ($D060 + row * LINESTEP + col * 2) / its colour RAM bytes ($FF80000 + $D064 + the same)"
+  },
+  {
+   "name": "rrb_setup",
+   "header": "rrb.h",
+   "signature": "void rrb_setup(unsigned int chrcount)",
+   "doc": "16-bit characters, chrcount cells a row (LINESTEP 2 * chrcount)"
+  },
+  {
    "name": "rtc_read",
    "header": "time.h",
-   "signature": "void rtc_read(struct tm *tm)",
+   "signature": "__fastcall__ void rtc_read(struct tm *tm)",
    "doc": "MEGA65-specific: read the RTC into a struct tm: the date and time only, tm_wday and tm_yday -1 (call mktime(tm) afterwards for them), tm_isdst 0"
   },
   {
@@ -2614,62 +4444,74 @@
   {
    "name": "seam_cell",
    "header": "seam.h",
-   "signature": "unsigned long seam_cell(const seam_screen_t *s, unsigned char x, unsigned char y)",
+   "signature": "__fastcall__ unsigned long seam_cell(const seam_screen_t *s, unsigned char x, unsigned char y)",
    "doc": "the linear address of cell x, y's screen bytes; of its colour RAM bytes"
   },
   {
    "name": "seam_cells",
    "header": "seam.h",
-   "signature": "void seam_cells(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned long numbers, unsigned int n)",
+   "signature": "__fastcall__ void seam_cells(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned long numbers, unsigned int n)",
    "doc": "n cells from x, y (along the row and on: the screen's cells are one run) from character numbers at a linear address (two bytes each, low byte first: a picture's cells); their colours stay"
   },
   {
    "name": "seam_clear",
    "header": "seam.h",
-   "signature": "void seam_clear(const seam_screen_t *s, unsigned char colour)",
+   "signature": "__fastcall__ void seam_clear(const seam_screen_t *s, unsigned char colour)",
    "doc": "Fill it with spaces in colour"
   },
   {
    "name": "seam_colour",
    "header": "seam.h",
-   "signature": "unsigned long seam_colour(const seam_screen_t *s, unsigned char x, unsigned char y)",
+   "signature": "__fastcall__ unsigned long seam_colour(const seam_screen_t *s, unsigned char x, unsigned char y)",
    "doc": ""
   },
   {
    "name": "seam_hide",
    "header": "seam.h",
-   "signature": "void seam_hide(seam_screen_t *s)",
+   "signature": "__fastcall__ void seam_hide(seam_screen_t *s)",
    "doc": ""
   },
   {
    "name": "seam_init",
    "header": "seam.h",
-   "signature": "void seam_init(seam_screen_t *s, unsigned long screen, unsigned int colour, unsigned char cols, unsigned char rows)",
+   "signature": "__fastcall__ void seam_init(seam_screen_t *s, unsigned long screen, unsigned int colour, unsigned char cols, unsigned char rows)",
    "doc": "Describe a screen of cols x rows cells and clear it (spaces, colour 1)"
   },
   {
    "name": "seam_put",
    "header": "seam.h",
-   "signature": "void seam_put(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned int ch, unsigned char colour)",
+   "signature": "__fastcall__ void seam_put(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned int ch, unsigned char colour)",
    "doc": "A cell: character number ch, colour (0-15; a full-colour character's $FF pixels)"
   },
   {
    "name": "seam_row",
    "header": "seam.h",
-   "signature": "void seam_row(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned char n, const void *codes, const void *colours)",
+   "signature": "__fastcall__ void seam_row(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned char n, const void *codes, const void *colours)",
    "doc": "n cells from x, y from a one-byte screen's characters and colours (bank 0: a row of a text screen's buffers)"
   },
   {
    "name": "seam_show",
    "header": "seam.h",
-   "signature": "void seam_show(seam_screen_t *s)",
+   "signature": "__fastcall__ void seam_show(seam_screen_t *s)",
    "doc": "Show it (CHR16 and FCLRHI on); put back what was shown"
   },
   {
    "name": "seam_text",
    "header": "seam.h",
-   "signature": "void seam_text(const seam_screen_t *s, unsigned char x, unsigned char y, const void *codes, unsigned char n, unsigned char colour)",
+   "signature": "__fastcall__ void seam_text(const seam_screen_t *s, unsigned char x, unsigned char y, const void *codes, unsigned char n, unsigned char colour)",
    "doc": "n screen codes (one byte each, characters 0-255, in bank 0) from x, y in colour"
+  },
+  {
+   "name": "send",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int send(signed int s, const void *buf, unsigned int len, signed int flags)",
+   "doc": ""
+  },
+  {
+   "name": "sendto",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int sendto(signed int s, const void *buf, unsigned int len, signed int flags, const struct sockaddr *to, socklen_t tolen)",
+   "doc": ""
   },
   {
    "name": "ser_close",
@@ -2750,10 +4592,70 @@
    "doc": "\"C\" for NULL (the current one), \"\", \"C\" or \"POSIX\"; NULL for another locale or category"
   },
   {
+   "name": "setsockopt",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int setsockopt(signed int s, signed int level, signed int optname, const void *optval, socklen_t optlen)",
+   "doc": ""
+  },
+  {
    "name": "setvbuf",
    "header": "stdio.h",
    "signature": "int setvbuf(FILE *restrict stream, char *restrict buffer, int mode, size_t size)",
    "doc": "Buffer control"
+  },
+  {
+   "name": "sha256",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha256(unsigned char out[32], const void *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "sha256_final",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha256_final(sha256_ctx *c, unsigned char out[32])",
+   "doc": ""
+  },
+  {
+   "name": "sha256_init",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha256_init(sha256_ctx *c)",
+   "doc": ""
+  },
+  {
+   "name": "sha256_update",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha256_update(sha256_ctx *c, const void *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "sha512",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha512(unsigned char out[64], const void *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "sha512_final",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha512_final(sha512_ctx *c, unsigned char out[64])",
+   "doc": ""
+  },
+  {
+   "name": "sha512_init",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha512_init(sha512_ctx *c)",
+   "doc": ""
+  },
+  {
+   "name": "sha512_update",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void sha512_update(sha512_ctx *c, const void *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "shutdown",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int shutdown(signed int s, signed int how)",
+   "doc": ""
   },
   {
    "name": "sid_all_off",
@@ -2900,6 +4802,30 @@
    "doc": "Floating-point math functions (CBM 40-bit float via BASIC 65 ROM)"
   },
   {
+   "name": "sl_pop",
+   "header": "list.h",
+   "signature": "__fastcall__ slink *sl_pop(slist *l)",
+   "doc": "the first node, out; NULL when empty"
+  },
+  {
+   "name": "sl_push",
+   "header": "list.h",
+   "signature": "__fastcall__ void sl_push(slist *l, slink *n)",
+   "doc": ""
+  },
+  {
+   "name": "sl_remove",
+   "header": "list.h",
+   "signature": "__fastcall__ int sl_remove(slist *l, slink *n)",
+   "doc": "n out of the list (a walk): 1, or 0 when it is not in it"
+  },
+  {
+   "name": "sl_reverse",
+   "header": "list.h",
+   "signature": "__fastcall__ void sl_reverse(slist *l)",
+   "doc": ""
+  },
+  {
    "name": "sleep",
    "header": "unistd.h",
    "signature": "__fastcall__ unsigned int sleep(unsigned int seconds)",
@@ -2908,8 +4834,14 @@
   {
    "name": "snprintf",
    "header": "stdio.h",
-   "signature": "int snprintf(char *restrict buf, int size, char *restrict fmt, ...)",
+   "signature": "int snprintf(char *restrict buf, size_t size, char *restrict fmt, ...)",
    "doc": ""
+  },
+  {
+   "name": "socket",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int socket(signed int domain, signed int type, signed int protocol)",
+   "doc": "Sockets: -1 and errno on an error"
   },
   {
    "name": "sprintf",
@@ -2961,9 +4893,75 @@
   },
   {
    "name": "sprite_done",
-   "header": "graphics.h",
-   "signature": "void sprite_done(sprite_t *spr)",
-   "doc": "sprite_done - Cleanup sprite Releases hardware sprite slot if applicable"
+   "header": "sprites.h",
+   "signature": "__fastcall__ void sprite_done(void)",
+   "doc": "Every sprite off, the registers sprite_init saved put back"
+  },
+  {
+   "name": "sprite_event_publish",
+   "header": "event_system.h",
+   "signature": "int sprite_event_publish(sprite_event_system_t system, int event_id, void *data, int data_size)",
+   "doc": "Publishing"
+  },
+  {
+   "name": "sprite_event_publish_deferred",
+   "header": "event_system.h",
+   "signature": "int sprite_event_publish_deferred(sprite_event_system_t system, int event_id, void *data, int data_size)",
+   "doc": ""
+  },
+  {
+   "name": "sprite_event_subscribe",
+   "header": "event_system.h",
+   "signature": "int sprite_event_subscribe(sprite_event_system_t system, int event_id, sprite_event_callback_t callback, void *user_data)",
+   "doc": "Subscription: the id's number of subscribers (0: the system is full or a NULL callback); unsubscribe: 1 if the callback was subscribed to the id"
+  },
+  {
+   "name": "sprite_event_system_clear_queue",
+   "header": "event_system.h",
+   "signature": "int sprite_event_system_clear_queue(sprite_event_system_t system)",
+   "doc": ""
+  },
+  {
+   "name": "sprite_event_system_create",
+   "header": "event_system.h",
+   "signature": "sprite_event_system_t sprite_event_system_create(int max_subscribers)",
+   "doc": "Event System: NULL when out of memory or max_subscribers is 0"
+  },
+  {
+   "name": "sprite_event_system_destroy",
+   "header": "event_system.h",
+   "signature": "void sprite_event_system_destroy(sprite_event_system_t system)",
+   "doc": ""
+  },
+  {
+   "name": "sprite_event_system_get_queue_size",
+   "header": "event_system.h",
+   "signature": "int sprite_event_system_get_queue_size(sprite_event_system_t system)",
+   "doc": ""
+  },
+  {
+   "name": "sprite_event_system_get_subscriber_count",
+   "header": "event_system.h",
+   "signature": "int sprite_event_system_get_subscriber_count(sprite_event_system_t system, int event_id)",
+   "doc": "Querying; clear_queue: the number of events dropped"
+  },
+  {
+   "name": "sprite_event_system_process",
+   "header": "event_system.h",
+   "signature": "int sprite_event_system_process(sprite_event_system_t system)",
+   "doc": "Processing"
+  },
+  {
+   "name": "sprite_event_system_process_immediate",
+   "header": "event_system.h",
+   "signature": "int sprite_event_system_process_immediate(sprite_event_system_t system, int event_id)",
+   "doc": ""
+  },
+  {
+   "name": "sprite_event_unsubscribe",
+   "header": "event_system.h",
+   "signature": "int sprite_event_unsubscribe(sprite_event_system_t system, int event_id, sprite_event_callback_t callback)",
+   "doc": ""
   },
   {
    "name": "sprite_h640",
@@ -2979,9 +4977,9 @@
   },
   {
    "name": "sprite_hide",
-   "header": "graphics.h",
-   "signature": "void sprite_hide(sprite_t *spr)",
-   "doc": "sprite_hide - Hide sprite Parameters: spr — Sprite to hide"
+   "header": "sprites.h",
+   "signature": "__fastcall__ void sprite_hide(unsigned char n)",
+   "doc": ""
   },
   {
    "name": "sprite_image",
@@ -2991,9 +4989,9 @@
   },
   {
    "name": "sprite_init",
-   "header": "graphics.h",
-   "signature": "int sprite_init(sprite_t *spr, int width, int height)",
-   "doc": "sprite_init - Initialize a sprite Allocates sprite structure and auto-detects render mode: - Hardware sprite if size ≤ 64×64 and HW available - Software sprite otherwise Parameters: spr — Sprite structure (caller-allocated) width, height — Sprite size in pixels Returns: 0 on success, -1 if no hardware sprites available (falls back to SW)"
+   "header": "sprites.h",
+   "signature": "__fastcall__ void sprite_init(void)",
+   "doc": "Start: the registers saved; 16-bit sprite pointers in the library's table; every sprite off at (0, 0), hi-res, normal size, in front, image 0, not tiled, blended or in V400 rows (the palette bank as it was)"
   },
   {
    "name": "sprite_mode",
@@ -3033,9 +5031,9 @@
   },
   {
    "name": "sprite_show",
-   "header": "graphics.h",
-   "signature": "void sprite_show(sprite_t *spr)",
-   "doc": "sprite_show - Make sprite visible Parameters: spr — Sprite to show"
+   "header": "sprites.h",
+   "signature": "__fastcall__ void sprite_show(unsigned char n)",
+   "doc": "On and off"
   },
   {
    "name": "sprite_size",
@@ -3090,6 +5088,138 @@
    "header": "stdio.h",
    "signature": "int sscanf(const char *restrict str, const char *restrict fmt, ...)",
    "doc": ""
+  },
+  {
+   "name": "ssh_auth_password",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_auth_password(ssh_t *c, const char *user, const char *password)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_auth_publickey",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_auth_publickey(ssh_t *c, const char *user, const ssh_key_t *key)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_close",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_close(ssh_t *c)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_connect",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_connect(ssh_t *c, signed int s)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_eof",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_eof(ssh_t *c)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_exec",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_exec(ssh_t *c, const char *command)",
+   "doc": "A channel without a terminal (#1126), for programs whose output is a protocol or a file (sftp, scp), in place of ssh_shell after the login: ssh_exec(&c, \"scp -t dir\") a command (an exec request, RFC 4254 6.5): no pseudo-terminal, so the bytes are not changed (line ends, echo, control keys) ssh_subsystem(&c, \"sftp\") a subsystem (the same with a subsystem request) ssh_eof(&c) the end of what is sent (CHANNEL_EOF, RFC 4254 5.3): the command sees the end of its input; ssh_send fails after it (ENOTCONN), ssh_recv goes on 0, or -1: ECONNREFUSED (the channel, the command or the subsystem refused: ssh_close then), EMSGSIZE (a command over about 230 characters), ENOTCONN (not logged in, or a channel open already), EPROTO, the socket's. The command and the name are cc45's strings, their letters sent as ASCII as the user name's (above); other bytes as they are. c.exit_status is the command's once it has come (before ssh_recv's 0). Its stderr (#1127): on such a channel ssh_recv gives the command's output only. What comes on stderr is passed over, unless the program takes it with ssh_recv_stderr(&c, buf, len): what has come on stderr, without waiting: its bytes, or 0 when none is waiting. Its first call keeps stderr from then on (call it once after ssh_exec to keep it all): while stderr waits, ssh_recv fails with EAGAIN, so a loop n = ssh_recv(&c, buf, sizeof buf); if (n < 0 && errno == EAGAIN) { m = ssh_recv_stderr(&c, err, sizeof err); (0: the socket's EAGAIN) ... } takes both. (A packet is kept until it is taken: the far buffer holds one.) On ssh_shell's channel stderr comes through ssh_recv, with the rest, as a terminal shows it, and ssh_recv_stderr gives 0."
+  },
+  {
+   "name": "ssh_fingerprint",
+   "header": "ssh.h",
+   "signature": "__fastcall__ void ssh_fingerprint(const ssh_t *c, unsigned char fp[32])",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_format",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, const char *comment)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_generate",
+   "header": "ssh.h",
+   "signature": "void ssh_key_generate(ssh_key_t *k)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_load",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_load(ssh_key_t *k, char *comment, unsigned int csize, const char *file, unsigned char device)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_parse",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_parse(ssh_key_t *k, char *text, unsigned int len, char *comment, unsigned int csize)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_public_line",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_public_line(char *out, unsigned int size, const unsigned char pub[32], const char *comment)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_save",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_save(const ssh_key_t *k, const char *comment, const char *file, unsigned char device)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_save_public",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_save_public(const unsigned char pub[32], const char *comment, const char *file, unsigned char device)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_known_host",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_known_host(const ssh_t *c, const char *file, unsigned char device, const char *host, unsigned int port)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_known_host_add",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_known_host_add(const ssh_t *c, const char *file, unsigned char device, const char *host, unsigned int port)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_recv",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_recv(ssh_t *c, void *buf, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_recv_stderr",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_recv_stderr(ssh_t *c, void *buf, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_send",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_send(ssh_t *c, const void *buf, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_shell",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_shell(ssh_t *c, const char *term, unsigned int cols, unsigned int rows)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_subsystem",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_subsystem(ssh_t *c, const char *name)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_window",
+   "header": "ssh.h",
+   "signature": "__fastcall__ signed int ssh_window(ssh_t *c, unsigned int cols, unsigned int rows)",
+   "doc": "The terminal's new size after ssh_shell (window-change, RFC 4254 6.7): 0, or -1 (ENOTCONN before the shell, or the socket's error)"
   },
   {
    "name": "stoa",
@@ -3160,26 +5290,26 @@
   {
    "name": "strcmp__fpfp",
    "header": "far_string.h",
-   "signature": "int strcmp__fpfp(far_ptr_t str1, far_ptr_t str2)",
+   "signature": "signed int strcmp__fpfp(far_ptr_t str1, far_ptr_t str2)",
    "doc": ""
   },
   {
    "name": "strcmp__fppc",
    "header": "far_string.h",
-   "signature": "int strcmp__fppc(far_ptr_t str1, const char *str2)",
+   "signature": "signed int strcmp__fppc(far_ptr_t str1, const char *str2)",
    "doc": ""
   },
   {
    "name": "strcmp__pcfp",
    "header": "far_string.h",
-   "signature": "int strcmp__pcfp(const char *str1, far_ptr_t str2)",
+   "signature": "signed int strcmp__pcfp(const char *str1, far_ptr_t str2)",
    "doc": ""
   },
   {
    "name": "strcmp__pcpc",
    "header": "far_string.h",
-   "signature": "int strcmp__pcpc(const char *str1, const char *str2)",
-   "doc": "strcmp: <0, 0, >0 by the first differing (unsigned) byte"
+   "signature": "signed int strcmp__pcpc(const char *str1, const char *str2)",
+   "doc": "strcmp: <0, 0, >0 by the first differing (unsigned) byte; the results are signed int, so < 0 works in cc45's default unsigned mode"
   },
   {
    "name": "strcoll",
@@ -3220,7 +5350,7 @@
   {
    "name": "strcspn",
    "header": "string.h",
-   "signature": "int strcspn(const char *s, const char *reject) __pure",
+   "signature": "size_t strcspn(const char *s, const char *reject) __pure",
    "doc": ""
   },
   {
@@ -3238,7 +5368,7 @@
   {
    "name": "strftime",
    "header": "time.h",
-   "signature": "unsigned int strftime(char *restrict s, unsigned int max, const char *restrict format, const struct tm *restrict tm)",
+   "signature": "__fastcall__ unsigned int strftime(char *restrict s, unsigned int max, const char *restrict format, const struct tm *restrict tm)",
    "doc": "strftime: tm formatted into s (at most max bytes with the NUL) by the C99 conversions (%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M %n %p %r %R %S %t %T %u %U %V %w %W %x %X %y %Y %z %Z %%; E and O modifiers ignored) in the \"C\" locale; %z is +0000 and %Z empty (no time zones). The characters written without the NUL, or 0 when they do not fit."
   },
   {
@@ -3262,7 +5392,7 @@
   {
    "name": "strlen",
    "header": "string.h",
-   "signature": "__fastcall__ int strlen(const char *s) __pure",
+   "signature": "__fastcall__ size_t strlen(const char *s) __pure",
    "doc": "String operations"
   },
   {
@@ -3298,19 +5428,19 @@
   {
    "name": "strncat",
    "header": "string.h",
-   "signature": "__fastcall__ char *strncat(char *restrict dest, const char *restrict src, int n)",
+   "signature": "__fastcall__ char *strncat(char *restrict dest, const char *restrict src, size_t n)",
    "doc": ""
   },
   {
    "name": "strncmp",
    "header": "string.h",
-   "signature": "__fastcall__ signed int strncmp(const char *s1, const char *s2, int n) __pure",
+   "signature": "__fastcall__ signed int strncmp(const char *s1, const char *s2, size_t n) __pure",
    "doc": ""
   },
   {
    "name": "strncpy",
    "header": "string.h",
-   "signature": "__fastcall__ char *strncpy(char *restrict dest, const char *restrict src, int n)",
+   "signature": "__fastcall__ char *strncpy(char *restrict dest, const char *restrict src, size_t n)",
    "doc": ""
   },
   {
@@ -3328,7 +5458,7 @@
   {
    "name": "strnlen",
    "header": "string.h",
-   "signature": "int strnlen(const char *s, int maxlen) __pure",
+   "signature": "size_t strnlen(const char *s, size_t maxlen) __pure",
    "doc": ""
   },
   {
@@ -3352,7 +5482,7 @@
   {
    "name": "strspn",
    "header": "string.h",
-   "signature": "int strspn(const char *s, const char *accept) __pure",
+   "signature": "size_t strspn(const char *s, const char *accept) __pure",
    "doc": ""
   },
   {
@@ -3455,7 +5585,7 @@
    "name": "textcolor",
    "header": "conio.h",
    "signature": "__fastcall__ unsigned char textcolor(unsigned char color)",
-   "doc": "The text colour (0-15) from now on; the old one"
+   "doc": "The text colour (0-15) from now on; the old one. Bits 4-7 are the VIC-III's attributes, kept in colour RAM with it: $10 blink, $20 reverse, $40 bold, $80 underline (shown while $D031 bit 5 is set, as the KERNAL has it)"
   },
   {
    "name": "tgi_arc",
@@ -3480,6 +5610,12 @@
    "header": "tgi.h",
    "signature": "void tgi_clear(void)",
    "doc": "Clear the drawpage (to colour 0)."
+  },
+  {
+   "name": "tgi_copyrect",
+   "header": "tgi.h",
+   "signature": "void tgi_copyrect(int x1, int y1, int x2, int y2, int dx, int dy)",
+   "doc": "The rectangle (x1, y1)-(x2, y2) copied to (dx, dy) on the draw page, any driver: a pixel at a time (tgi_getpixel / tgi_setpixel; overlapping copies right; off the screen 0 is read and nothing written)"
   },
   {
    "name": "tgi_done",
@@ -3534,6 +5670,12 @@
    "header": "tgi.h",
    "signature": "const char* tgi_geterrormsg(unsigned char code)",
    "doc": "Get an error message describing the error in code."
+  },
+  {
+   "name": "tgi_getimage",
+   "header": "tgi.h",
+   "signature": "__fastcall__ void tgi_getimage(signed int x1, signed int y1, signed int x2, signed int y2, unsigned long buf, tgi_image_t *img)",
+   "doc": ""
   },
   {
    "name": "tgi_getmaxcolor",
@@ -3600,6 +5742,12 @@
    "header": "tgi.h",
    "signature": "void tgi_gotoxy(int x, int y)",
    "doc": "Set the graphics cursor to the given position."
+  },
+  {
+   "name": "tgi_imagesize",
+   "header": "tgi.h",
+   "signature": "__fastcall__ unsigned int tgi_imagesize(signed int x1, signed int y1, signed int x2, signed int y2)",
+   "doc": ""
   },
   {
    "name": "tgi_imulround",
@@ -3674,6 +5822,18 @@
    "doc": "Draw an ellipse pie slice with center at x/y and radii rx/ry using the current drawing color. The pie slice covers the angle between sa and ea, which must be in the range 0..360."
   },
   {
+   "name": "tgi_putimage",
+   "header": "tgi.h",
+   "signature": "__fastcall__ void tgi_putimage(signed int x, signed int y, const tgi_image_t *img, unsigned char op)",
+   "doc": ""
+  },
+  {
+   "name": "tgi_putimage_scaled",
+   "header": "tgi.h",
+   "signature": "__fastcall__ void tgi_putimage_scaled(signed int x, signed int y, const tgi_image_t *img, unsigned int sx, unsigned int sy, unsigned char op)",
+   "doc": ""
+  },
+  {
    "name": "tgi_setaspectratio",
    "header": "tgi.h",
    "signature": "void tgi_setaspectratio(unsigned aspectratio)",
@@ -3746,6 +5906,12 @@
    "doc": "Set the visible page. Will set an error if the page is not available."
   },
   {
+   "name": "tgi_toggle_case",
+   "header": "tgi.h",
+   "signature": "unsigned char tgi_toggle_case(void)",
+   "doc": "The character set (any driver: the text screen's): the upper-case / graphics one or the lower / upper-case one, CHR$(142) / CHR$(14) to the screen editor; the block characters are in both. 1: lower case now"
+  },
+  {
    "name": "tgi_uninstall",
    "header": "tgi.h",
    "signature": "__fastcall__ void tgi_uninstall(void)",
@@ -3760,7 +5926,31 @@
   {
    "name": "time",
    "header": "time.h",
-   "signature": "time_t time(time_t *tp)",
+   "signature": "__fastcall__ time_t time(time_t *tp)",
+   "doc": ""
+  },
+  {
+   "name": "tls_close",
+   "header": "tls.h",
+   "signature": "signed int tls_close(tls_t *t)",
+   "doc": ""
+  },
+  {
+   "name": "tls_connect",
+   "header": "tls.h",
+   "signature": "signed int tls_connect(tls_t *t, signed int s, const char *host)",
+   "doc": ""
+  },
+  {
+   "name": "tls_recv",
+   "header": "tls.h",
+   "signature": "signed int tls_recv(tls_t *t, void *buf, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "tls_send",
+   "header": "tls.h",
+   "signature": "signed int tls_send(tls_t *t, const void *data, unsigned int len)",
    "doc": ""
   },
   {
@@ -3828,6 +6018,12 @@
    "header": "audio_tune.h",
    "signature": "__fastcall__ unsigned char tune_fading(void)",
    "doc": ""
+  },
+  {
+   "name": "tune_filter",
+   "header": "audio_tune.h",
+   "signature": "__fastcall__ void tune_filter(unsigned char chip, unsigned int cutoff, unsigned char resonance, unsigned char mode)",
+   "doc": "Chip 0-3's filter at once, while a tune plays: the cutoff (11 bits; its sweep stopped), the resonance (0-15; the voices' routing kept) and the mode (bit 0 low, 1 band, 2 high pass; the volume kept). A filtered instrument's note sets them again."
   },
   {
    "name": "tune_note",
@@ -3902,6 +6098,24 @@
    "doc": ""
   },
   {
+   "name": "tune_voice_busy",
+   "header": "audio_tune.h",
+   "signature": "__fastcall__ unsigned char tune_voice_busy(unsigned char voice)",
+   "doc": ""
+  },
+  {
+   "name": "tune_voice_play",
+   "header": "audio_tune.h",
+   "signature": "__fastcall__ void tune_voice_play(unsigned char voice, unsigned int offset)",
+   "doc": "Single voices of the tune playing (tune_play: its instruments, tempo and data), the others going on (BASIC 65's PLAY and RPLAY): tune_voice_play tune voice voice starts on the stream at offset in the tune's data at the next tick (its note now off); with nothing playing, the tune goes on again tune_voice_stop the voice ended (its gate off) tune_voice_busy 1 while the voice has its stream to play A voice reads its instrument's bytes from the tune's table at each $81 (instrument) event, so a tune in RAM can have its instruments changed while it plays: the voices' next $81 take them (#479); tune_tempo changes the speed from the next frame."
+  },
+  {
+   "name": "tune_voice_stop",
+   "header": "audio_tune.h",
+   "signature": "__fastcall__ void tune_voice_stop(unsigned char voice)",
+   "doc": ""
+  },
+  {
    "name": "tune_voices",
    "header": "audio_tune.h",
    "signature": "__fastcall__ void tune_voices(unsigned char first)",
@@ -3962,6 +6176,90 @@
    "doc": ""
   },
   {
+   "name": "vec_at",
+   "header": "vector.h",
+   "signature": "__fastcall__ void *vec_at(vec_t *v, size_t i)",
+   "doc": "element i, the last: NULL when there is none"
+  },
+  {
+   "name": "vec_back",
+   "header": "vector.h",
+   "signature": "__fastcall__ void *vec_back(vec_t *v)",
+   "doc": ""
+  },
+  {
+   "name": "vec_bsearch",
+   "header": "vector.h",
+   "signature": "void *vec_bsearch(const void *key, const void *base, size_t nmemb, size_t size, int (*cmpfunc)())  /* macro vec_bsearch(v, key, cmp) */",
+   "doc": ""
+  },
+  {
+   "name": "vec_clear",
+   "header": "vector.h",
+   "signature": "__fastcall__ void vec_clear(vec_t *v)",
+   "doc": "empty, the memory kept"
+  },
+  {
+   "name": "vec_erase",
+   "header": "vector.h",
+   "signature": "__fastcall__ int vec_erase(vec_t *v, size_t i)",
+   "doc": "element i out, the rest moved down: 0, or -1 past the end"
+  },
+  {
+   "name": "vec_erase_unordered",
+   "header": "vector.h",
+   "signature": "__fastcall__ int vec_erase_unordered(vec_t *v, size_t i)",
+   "doc": "element i out, the last moved into its place (the order not kept): 0, or -1"
+  },
+  {
+   "name": "vec_free",
+   "header": "vector.h",
+   "signature": "__fastcall__ void vec_free(vec_t *v)",
+   "doc": "empty, the memory freed"
+  },
+  {
+   "name": "vec_init",
+   "header": "vector.h",
+   "signature": "__fastcall__ void vec_init(vec_t *v, size_t esize)",
+   "doc": ""
+  },
+  {
+   "name": "vec_insert",
+   "header": "vector.h",
+   "signature": "__fastcall__ void *vec_insert(vec_t *v, size_t i, const void *e)",
+   "doc": "e copied in before element i (i <= size): its place, or NULL"
+  },
+  {
+   "name": "vec_pop",
+   "header": "vector.h",
+   "signature": "__fastcall__ int vec_pop(vec_t *v, void *out)",
+   "doc": "the last element into out (out may be NULL): 0, or -1 when empty"
+  },
+  {
+   "name": "vec_push",
+   "header": "vector.h",
+   "signature": "__fastcall__ void *vec_push(vec_t *v, const void *e)",
+   "doc": "e copied to the end: its place, or NULL without memory (e NULL: the place, not filled)"
+  },
+  {
+   "name": "vec_reserve",
+   "header": "vector.h",
+   "signature": "__fastcall__ int vec_reserve(vec_t *v, size_t n)",
+   "doc": "room for n elements: 0, or -1 without memory"
+  },
+  {
+   "name": "vec_shrink",
+   "header": "vector.h",
+   "signature": "__fastcall__ void vec_shrink(vec_t *v)",
+   "doc": "the capacity down to the size (no memory when empty)"
+  },
+  {
+   "name": "vec_sort",
+   "header": "vector.h",
+   "signature": "void vec_sort(void *base, size_t nmemb, size_t size, int (*cmpfunc)())  /* macro vec_sort(v, cmp) */",
+   "doc": "Sorting and searching"
+  },
+  {
    "name": "vfprintf",
    "header": "stdio.h",
    "signature": "int vfprintf(FILE *restrict stream, const char *restrict format, va_list ap)",
@@ -3974,6 +6272,12 @@
    "doc": ""
   },
   {
+   "name": "videomode",
+   "header": "conio.h",
+   "signature": "__fastcall__ unsigned char videomode(unsigned char mode)",
+   "doc": ""
+  },
+  {
    "name": "vscanf",
    "header": "stdio.h",
    "signature": "int vscanf(const char *format, va_list ap)",
@@ -3982,7 +6286,7 @@
   {
    "name": "vsnprintf",
    "header": "stdio.h",
-   "signature": "int vsnprintf(char *restrict buf, int size, char *restrict fmt, va_list ap)",
+   "signature": "int vsnprintf(char *restrict buf, size_t size, char *restrict fmt, va_list ap)",
    "doc": ""
   },
   {
@@ -3996,6 +6300,42 @@
    "header": "stdio.h",
    "signature": "int vsscanf(const char *restrict str, const char *restrict fmt, va_list ap)",
    "doc": ""
+  },
+  {
+   "name": "vt_init",
+   "header": "vt100.h",
+   "signature": "__fastcall__ void vt_init(vt_t *t)",
+   "doc": ""
+  },
+  {
+   "name": "vt_key",
+   "header": "vt100.h",
+   "signature": "__fastcall__ unsigned char vt_key(const vt_t *t, unsigned char key, unsigned char *out)",
+   "doc": "A key as cgetc / input_key give it, as the bytes a terminal sends, in out (4 bytes at least): their count, 0 for a key that sends nothing. Letters as ASCII, RETURN CR, DEL 127, the cursor keys ESC [ A-D (ESC O A-D in VT_APPKEYS mode), HOME ESC [ H, F1-F4 ESC O P-S, RUN/STOP 3 (CTRL+C), other ASCII as it is. (CTRL+Q, S, T and ] give the cursor down, HOME, DEL and cursor right's codes, so they send those.)"
+  },
+  {
+   "name": "vt_putc",
+   "header": "vt100.h",
+   "signature": "__fastcall__ void vt_putc(vt_t *t, unsigned char c)",
+   "doc": "One byte"
+  },
+  {
+   "name": "vt_reply",
+   "header": "vt100.h",
+   "signature": "__fastcall__ unsigned char vt_reply(vt_t *t, unsigned char *out)",
+   "doc": "The answer to a query that came (CSI 6 n, CSI c), to be sent back, in out (12 bytes at least): its length, 0 for none (then cleared)"
+  },
+  {
+   "name": "vt_screen",
+   "header": "vt100.h",
+   "signature": "__fastcall__ void vt_screen(unsigned long addr)",
+   "doc": "The screen the VIC-IV shows moved to addr (28 bits: $D060-$D063), e.g. a buffer far_malloc'd in bank 4 or 5 (80 x 25: 2000 bytes), freeing $0800 for <ssh.h>'s SSH_LOW_RAM; before vt_init. Colour RAM stays where it is."
+  },
+  {
+   "name": "vt_write",
+   "header": "vt100.h",
+   "signature": "__fastcall__ void vt_write(vt_t *t, const unsigned char *s, unsigned int n)",
+   "doc": "n bytes the other end sent"
   },
   {
    "name": "waitvsync",
@@ -4013,6 +6353,18 @@
    "name": "wherey",
    "header": "conio.h",
    "signature": "__fastcall__ int wherey(void)",
+   "doc": ""
+  },
+  {
+   "name": "x25519",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void x25519(unsigned char out[32], const unsigned char scalar[32], const unsigned char u[32])",
+   "doc": ""
+  },
+  {
+   "name": "x25519_base",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void x25519_base(unsigned char out[32], const unsigned char scalar[32])",
    "doc": ""
   }
  ]

@@ -123,19 +123,19 @@
   },
   {
    "name": "code",
-   "description": "Shortcuts for the segments code, data, bss. .segment \"zp\" holds base-page variables: in an object ln45 places them in the program's base page (see Relocatable Objects).",
+   "description": "Shortcuts for the segments code, data, bss. .segment \"zp\" holds base-page variables: in an object ln45 places them in the program's base page (see Relocatable Objects). There is no such shortcut for init or zp: .init and .zp are accepted with a warning and do nothing ('.zp' is accepted and ignored (it does not switch segment: use .segment \"zp\")).",
    "syntax": ".code",
    "example": ".code, .data, .bss"
   },
   {
    "name": "data",
-   "description": "Shortcuts for the segments code, data, bss. .segment \"zp\" holds base-page variables: in an object ln45 places them in the program's base page (see Relocatable Objects).",
+   "description": "Shortcuts for the segments code, data, bss. .segment \"zp\" holds base-page variables: in an object ln45 places them in the program's base page (see Relocatable Objects). There is no such shortcut for init or zp: .init and .zp are accepted with a warning and do nothing ('.zp' is accepted and ignored (it does not switch segment: use .segment \"zp\")).",
    "syntax": ".data",
    "example": ".code, .data, .bss"
   },
   {
    "name": "bss",
-   "description": "Shortcuts for the segments code, data, bss. .segment \"zp\" holds base-page variables: in an object ln45 places them in the program's base page (see Relocatable Objects).",
+   "description": "Shortcuts for the segments code, data, bss. .segment \"zp\" holds base-page variables: in an object ln45 places them in the program's base page (see Relocatable Objects). There is no such shortcut for init or zp: .init and .zp are accepted with a warning and do nothing ('.zp' is accepted and ignored (it does not switch segment: use .segment \"zp\")).",
    "syntax": ".bss",
    "example": ".code, .data, .bss"
   },
@@ -147,7 +147,7 @@
   },
   {
    "name": "cpu",
-   "description": "The CPU the code is for, as --cpu (6502, 6510, 45gs02, _45gs02, 4510). Put it before the code. Other names (65c02, 65816) are accepted and ignored: the code is assembled for the 45GS02.",
+   "description": "The CPU the code is for, as --cpu (6502, 6510, 45gs02, 4510, m65; in any case, and with a leading _ as KickAssembler writes them: _45gs02). Put it before the code. Other names (65c02, 65816) are accepted and ignored: the code is assembled for the 45GS02.",
    "syntax": ".cpu name",
    "example": ".cpu name"
   },
@@ -177,7 +177,7 @@
   },
   {
    "name": "extern",
-   "description": "Import symbols (value 0 until linked; one the file also defines, before or after the .extern, is that definition, as extern int x; int x; in C). An .extern base-page symbol is assembled as absolute. Only an object (-c) is linked: in a flat binary or .prg, using an .extern symbol that the source does not define is an error. An imported symbol can be used only in a form a relocation holds: sym, sym + n, n + sym, sym - n, < or > of those (as operands, .word/.long data); anything else (sym * 3, .word sym / 2), a use where the value is needed while assembling (.res, .fill, .align, .org, x = sym + 1), and a form the assembler cannot relocate (#(sym + 2), .byte <sym) are errors.",
+   "description": "Import symbols (value 0 until linked; one the file also defines, before or after the .extern, is that definition, as extern int x; int x; in C). An .extern base-page symbol is assembled as absolute. Only an object (-c) is linked: in a flat binary or .prg, using an .extern symbol that the source does not define is an error. An imported symbol can be used only in a form a relocation holds: sym, sym + n, n + sym, sym - n, < or > of those (as operands, .word/.long data); anything else (sym * 3, .word sym / 2), a use where the value is needed while assembling (.res, .fill, .align, .org, x = sym + 1), and a form the assembler cannot relocate (#(sym + 2), .byte sym: a byte holds <sym or >sym) are errors.",
    "syntax": ".extern a, b",
    "example": ".extern a, b"
   },
@@ -189,7 +189,7 @@
   },
   {
    "name": "func_flags",
-   "description": "Function attribute flags: zp_call, stack_call, leaf, reentrant, static_alloc, zeroalloc, isr.",
+   "description": "Function attribute flags: zp_call, stack_call, leaf, reentrant, static_alloc, zeroalloc, isr, ret_carry (a bool result in the carry flag: cc45's [__carry](cc45.md#results-in-the-carry-__carry), #770), ret_regs (a struct result in A, X, Y, Z: cc45's [__regs](cc45.md#struct-results-in-registers-__regs), #770).",
    "syntax": ".func_flags f, …",
    "example": ".func_flags f, …"
   },
@@ -261,13 +261,13 @@
   },
   {
    "name": "zpsym",
-   "description": "Base-page bytes start…start+len-1 stand for the linker-placed variable name (cc45 __zp globals; declare it .extern too). In -c mode every base-page operand in that range, in any procedure, gets an R_LOWX relocation against name (the offset in the range as its byte), and an operand of an instruction without a base-page mode (ldz, lda abs,y) an R_WORD against it: name is the variable's full address in the program's base page, so both reach the same byte. Ignored when assembling a flat binary.",
+   "description": "Base-page bytes start…start+len-1 stand for the linker-placed variable name (cc45 __zp globals; declare it .extern too). In -c mode every base-page operand in that range, in any procedure, gets an R_LOWX relocation against name (the offset in the range as its byte), and an operand of an instruction without a base-page mode (ldz, lda abs,y) an R_WORD against it: name is the variable's full address in the program's base page, so both reach the same byte. Ignored when assembling a flat binary. An operand that names a relocatable symbol (an extern, a label of a relocatable segment) is that symbol's address plus its offset whatever its value before linking, never a .zpsym variable's or a .zar block's (#660: lda _area+149, $95 before linking, was made _area+5 beside .zpsym _zs, $90, 7).",
    "syntax": ".zpsym name, start, len",
    "example": ".zpsym name, start, len"
   },
   {
    "name": "zar",
-   "description": "The procedure's own base-page bytes start…start+len-1 (cc45 uses $80). In -c mode every base-page operand in that range — plain, indexed, indirect, bbs/bbr, and inside simulated instructions — gets an R_LOWX relocation against the import <proc>__zar, with its offset in the block as the byte; ln45 defines <proc>__zar where it places the block (see ln45, base-page blocks). Ignored when assembling a flat binary.",
+   "description": "The procedure's own base-page bytes start…start+len-1 (cc45 uses $80). In -c mode every base-page operand in that range — plain, indexed, indirect, bbs/bbr, and inside simulated instructions — gets an R_LOWX relocation against the import <proc>__zar, with its offset in the block as the byte; ln45 defines <proc>__zar where it places the block (see ln45, base-page blocks). The .zar declares the import itself (an .extern <proc>__zar as well, as cc45 writes, changes nothing). The file must export the block's size, cc45.zarsize.<proc>, as cc45 does: without it ln45 still defines <proc>__zar but reserves no bytes for it, so other blocks may take them; ca45 -c warns (f.s45:5: warning: the .zar block of '_fill' has no size: export it (.global cc45.zarsize._fill / cc45.zarsize._fill = <bytes>), or ln45 reserves no base-page bytes for it), and so does ln45. See the example below. Ignored when assembling a flat binary.",
    "syntax": ".zar start, len",
    "example": ".zar start, len"
   },
@@ -276,6 +276,18 @@
    "description": "The end of the register pool ($30–$7F) the object uses, $30–$80, instead of the one ca45 finds (see below). For code that names the ROM's page 0 while the base page is switched there (the library's float code reads the ROM's FAC at $63–$71 that way).",
    "syntax": ".bptop $nn",
    "example": ".bptop $nn"
+  },
+  {
+   "name": "bpbyte",
+   "description": "One byte of data: a base-page address (a constant), relocated into a function's base-page block and counted in cc45.bptop as an instruction's base-page operand reaching n bytes (default 1) is. For the list after a jsr naming a base-page place: cc45's float copies, jsr __f32ldaz / .bpbyte $3c, 5 (#1003).",
+   "syntax": ".bpbyte addr[, n]",
+   "example": ".bpbyte addr[, n]"
+  },
+  {
+   "name": "bpreserve",
+   "description": "Base-page bytes lo–hi (one byte without hi) the object uses at fixed addresses, its own variables given by equates: ln45 keeps the functions' base-page blocks, the __zp variables and the ZP segments below the lowest such range in the program (cc45.bpreserve.<lo> = the byte after the range). The range must lie in the area the compiled code leaves free (from the register pool's end to $F1); bytes above a range in the middle of it are left unused too, so put a module's variables at the top. For asm modules with variables at $98–$F1 linked with C (#1075).",
+   "syntax": ".bpreserve lo[, hi]",
+   "example": ".bpreserve lo[, hi]"
   },
   {
    "name": "bpindex",
@@ -314,6 +326,36 @@
    "example": ".noopt_start, .noopt_end"
   },
   {
+   "name": "budget",
+   "description": "cc45's [__budget](cc45.md#__budget) (#773): the limits of the code from .budget (after proc: N 0, the function's, to its returns) to .endbudget N (a block's). Once the object's code is final, every path from .budget is followed through the machine code; the build fails when the longest takes more than cycles (at 40 MHz), the code reached is larger than bytes, a path puts more than stack bytes below the stack pointer it starts with (pushes, a call's return address and its callee's most; a loop that pushes more than it pulls times its .loopbound; cc45's frame tsx txa sec sbc #n ... tax txs and its epilogue tay txs tys known, any other txs / tys an error), the code and its callees read or write more than zp base-page bytes, or the code and every routine it reaches (each once; none for a call outside the program) are more than total_bytes bytes (0: no limit; exact pads to cycles and bytes only). A path that calls or jumps into another object (an .extern) is left to ln45: the object carries the budget (OPT_BUDGET, [lib45](../architecture/lib45.md#114-budgets-opt_budget)) and ln45 checks it on the program linked. They emit nothing. exact (1): ca45 pads the code to the limits after its optimizer and lays it out again (a call into another object taking the time --call-times gives it, #1185) (NOPs on the shorter way from each branch, a branch turned round over them to a label __budget_pad_N, filler after a routine's return; [cc45](cc45.md#__budget)), then wants every path, and the bytes, exactly at them. -Rbudget reports each one's values as a note. A .budget with only bytes makes the optimizer favour size in its code (as cc45's -Os: a byte a loop only reads kept in a register only where no larger), one with only cycles speed (#1166; the innermost decides).",
+   "syntax": ".budget N, cycles, bytes, exact, line, column, \"file\"[, stack, zp[, total_bytes]]",
+   "example": ".budget N, cycles, bytes, exact, line, column, \"file\"[, stack, zp[, total_bytes]], .endbudget N"
+  },
+  {
+   "name": "endbudget",
+   "description": "cc45's [__budget](cc45.md#__budget) (#773): the limits of the code from .budget (after proc: N 0, the function's, to its returns) to .endbudget N (a block's). Once the object's code is final, every path from .budget is followed through the machine code; the build fails when the longest takes more than cycles (at 40 MHz), the code reached is larger than bytes, a path puts more than stack bytes below the stack pointer it starts with (pushes, a call's return address and its callee's most; a loop that pushes more than it pulls times its .loopbound; cc45's frame tsx txa sec sbc #n ... tax txs and its epilogue tay txs tys known, any other txs / tys an error), the code and its callees read or write more than zp base-page bytes, or the code and every routine it reaches (each once; none for a call outside the program) are more than total_bytes bytes (0: no limit; exact pads to cycles and bytes only). A path that calls or jumps into another object (an .extern) is left to ln45: the object carries the budget (OPT_BUDGET, [lib45](../architecture/lib45.md#114-budgets-opt_budget)) and ln45 checks it on the program linked. They emit nothing. exact (1): ca45 pads the code to the limits after its optimizer and lays it out again (a call into another object taking the time --call-times gives it, #1185) (NOPs on the shorter way from each branch, a branch turned round over them to a label __budget_pad_N, filler after a routine's return; [cc45](cc45.md#__budget)), then wants every path, and the bytes, exactly at them. -Rbudget reports each one's values as a note. A .budget with only bytes makes the optimizer favour size in its code (as cc45's -Os: a byte a loop only reads kept in a register only where no larger), one with only cycles speed (#1166; the innermost decides).",
+   "syntax": ".endbudget N",
+   "example": ".budget N, cycles, bytes, exact, line, column, \"file\"[, stack, zp[, total_bytes]], .endbudget N"
+  },
+  {
+   "name": "loopbound",
+   "description": "A loop's count for .budget's check (#773): the next instruction (or the label's), the loop's first, runs at most N times each time the loop is entered (N 1 or more; a loop of K iterations whose test is at its top: K + 1). The loop then takes at most N - 1 times its longest way round plus its longest way out. With exact (after N, before or after the label) it runs exactly N times: the loop's only way out is its test. An exact budget pads a loop only with such a count (and checks that the loop has one way out). A loop is a jump back to an instruction that every path to the jump passes; one with no count in a budget's paths is an error. cc45 writes one for each loop it counts (for, while, do; exact when its test is its only way out), at the function's end, the label's name quoted (no reference to the label for the optimizer). The object carries the counts (OPT_BUDGET), for budgets in other objects that call the code. Emits nothing.",
+   "syntax": ".loopbound N",
+   "example": ".loopbound N, .loopbound N, label, .loopbound N, exact"
+  },
+  {
+   "name": "loop",
+   "description": "cc45's loop tags for LoopRegs (#827): .loop N before each block (the code after it is in loop N, 0: in none), .loop_vars the base-page bytes of loop N worth a register, best first; inline among them lets the pass put a byte the loop only reads in immediates (#776: the loop's code may be patched). They emit nothing and are removed by the optimiser; hand-written code may use them too (the bytes must be the proc's own).",
+   "syntax": ".loop N",
+   "example": ".loop N, .loop_vars N, b1, b2, ..."
+  },
+  {
+   "name": "loop_vars",
+   "description": "cc45's loop tags for LoopRegs (#827): .loop N before each block (the code after it is in loop N, 0: in none), .loop_vars the base-page bytes of loop N worth a register, best first; inline among them lets the pass put a byte the loop only reads in immediates (#776: the loop's code may be patched). They emit nothing and are removed by the optimiser; hand-written code may use them too (the bytes must be the proc's own).",
+   "syntax": ".loop_vars N, b1, b2, ...",
+   "example": ".loop N, .loop_vars N, b1, b2, ..."
+  },
+  {
    "name": "opt",
    "description": "The statements between them keep their repeated runs inline (SeqExtract only; the other passes still run). For a hot routine or loop the rest of the file should still be made smaller around. Any other name is warned about and ignored.",
    "syntax": ".opt NoSeqExtract",
@@ -324,6 +366,42 @@
    "description": "Compiler marker.",
    "syntax": ".vtable_entry …",
    "example": ".vtable_entry …"
+  },
+  {
+   "name": "var_field_array",
+   "description": "Metadata for an unfinished optimiser pass (pointer caching in striped arrays); nothing emits them and no pass acts on them: accepted with a warning ('.array_dims' is accepted and ignored (metadata no pass uses)), no bytes.",
+   "syntax": ".var_field_array",
+   "example": ".var_field_array, .array_dims, .fixed_prefix_size, .field_count, .field_class"
+  },
+  {
+   "name": "array_dims",
+   "description": "Metadata for an unfinished optimiser pass (pointer caching in striped arrays); nothing emits them and no pass acts on them: accepted with a warning ('.array_dims' is accepted and ignored (metadata no pass uses)), no bytes.",
+   "syntax": ".array_dims",
+   "example": ".var_field_array, .array_dims, .fixed_prefix_size, .field_count, .field_class"
+  },
+  {
+   "name": "fixed_prefix_size",
+   "description": "Metadata for an unfinished optimiser pass (pointer caching in striped arrays); nothing emits them and no pass acts on them: accepted with a warning ('.array_dims' is accepted and ignored (metadata no pass uses)), no bytes.",
+   "syntax": ".fixed_prefix_size",
+   "example": ".var_field_array, .array_dims, .fixed_prefix_size, .field_count, .field_class"
+  },
+  {
+   "name": "field_count",
+   "description": "Metadata for an unfinished optimiser pass (pointer caching in striped arrays); nothing emits them and no pass acts on them: accepted with a warning ('.array_dims' is accepted and ignored (metadata no pass uses)), no bytes.",
+   "syntax": ".field_count",
+   "example": ".var_field_array, .array_dims, .fixed_prefix_size, .field_count, .field_class"
+  },
+  {
+   "name": "field_class",
+   "description": "Metadata for an unfinished optimiser pass (pointer caching in striped arrays); nothing emits them and no pass acts on them: accepted with a warning ('.array_dims' is accepted and ignored (metadata no pass uses)), no bytes.",
+   "syntax": ".field_class",
+   "example": ".var_field_array, .array_dims, .fixed_prefix_size, .field_count, .field_class"
+  },
+  {
+   "name": "div1_fix",
+   "description": "The file's 32-bit div / mod with a divisor known only at run time check it for 1 and take the dividend as the quotient (#795): The MEGA65's hardware divider (mega65-core's fast_divide.vhdl, open issue [mega65-core #987](https://github.com/MEGA65/mega65-core/issues/987)) gives one less than the quotient for a divisor of 1 and a dividend over $88000000 (0xFFFFFFFF / 1 is 0xFFFFFFFE, % 1 is 1); other divisors give the exact quotient. It is in every core to date (checked on an R6, 2026-12-05) and xemu models it. Off by default (a constant divisor of 1 is read directly either way); cc45 -fdiv1-fix writes it.",
+   "syntax": ".div1_fix",
+   "example": ".div1_fix"
   },
   {
    "name": "function_sections",

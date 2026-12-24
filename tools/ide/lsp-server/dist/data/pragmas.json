@@ -27,6 +27,11 @@
    "description": "The next function or global is a weak definition."
   },
   {
+   "name": "cc45 lint",
+   "syntax": "#pragma cc45 lint(ignore, id)",
+   "description": "For the C linter (cl45): its rule id off from here to the end of the file or the restore. cc45 ignores it."
+  },
+  {
    "name": "cc45 recurse",
    "syntax": "#pragma cc45 recurse",
    "description": "The next function uses a stack frame instead of static allocation (needed for functions called both from an __interrupt handler and from mainline code; also silences the warning on recursive functions)."
@@ -47,6 +52,11 @@
    "description": "As -fno-stack16."
   },
   {
+   "name": "cc45 far_span",
+   "syntax": "#pragma cc45 far_span",
+   "description": "As -ffar-span, from the pragma to the end of the file: far pointer arithmetic carries into the address's top byte."
+  },
+  {
    "name": "cc45 stack_top",
    "syntax": "#pragma cc45 stack_top(<addr>)",
    "description": "As -fstack-top=<addr>."
@@ -55,6 +65,41 @@
    "name": "cc45 stack_size",
    "syntax": "#pragma cc45 stack_size(<n>)",
    "description": "As -fstack-size=<n>."
+  },
+  {
+   "name": "cc45 tls_buffer_at",
+   "syntax": "#pragma cc45 tls_buffer_at(<addr>)",
+   "description": "<tls.h>'s 256-byte buffer in bank 0 at <addr> (hex), as its TLS_BUFFER_AT macro (#885)."
+  },
+  {
+   "name": "cc45 http_buffers_at",
+   "syntax": "#pragma cc45 http_buffers_at(<addr>)",
+   "description": "<http.h>'s buffers (648 bytes) at <addr> (hex: $1AA0 or 0x1AA0), as its HTTP_BUFFERS_AT macro (#880)."
+  },
+  {
+   "name": "cc45 net_irq_ring",
+   "syntax": "#pragma cc45 net_irq_ring(<n>)",
+   "description": "<net.h>'s net_irq ring, <n> bytes (2048 to 32768, even), as its NET_IRQ_RING macro (#882)."
+  },
+  {
+   "name": "cc45 net_frames",
+   "syntax": "#pragma cc45 net_frames(<n>)",
+   "description": "<net.h>'s frame buffers (#878), as its NET_FRAME_SIZE / NET_FRAMES_AT / NET_FRAMES_IN_BSS macros: frames of <n> bytes (590 to 1514), both buffers at $1600 (<n> at most 1150), at <addr> (hex: $8000 or 0x8000), or in the program's BSS. At file scope; module-level assembly (the weak defaults of stdlib_asm/net_frames.s45 replaced)."
+  },
+  {
+   "name": "cc45 net_frames_at",
+   "syntax": "#pragma cc45 net_frames_at(<n>, <addr>)",
+   "description": "<net.h>'s frame buffers (#878), as its NET_FRAME_SIZE / NET_FRAMES_AT / NET_FRAMES_IN_BSS macros: frames of <n> bytes (590 to 1514), both buffers at $1600 (<n> at most 1150), at <addr> (hex: $8000 or 0x8000), or in the program's BSS. At file scope; module-level assembly (the weak defaults of stdlib_asm/net_frames.s45 replaced)."
+  },
+  {
+   "name": "cc45 net_frames_bss",
+   "syntax": "#pragma cc45 net_frames_bss(<n>)",
+   "description": "<net.h>'s frame buffers (#878), as its NET_FRAME_SIZE / NET_FRAMES_AT / NET_FRAMES_IN_BSS macros: frames of <n> bytes (590 to 1514), both buffers at $1600 (<n> at most 1150), at <addr> (hex: $8000 or 0x8000), or in the program's BSS. At file scope; module-level assembly (the weak defaults of stdlib_asm/net_frames.s45 replaced)."
+  },
+  {
+   "name": "cc45 net_sockets",
+   "syntax": "#pragma cc45 net_sockets(<n>, <buf>)",
+   "description": "<net.h>'s socket table and rings (#883), as its NET_SOCKETS(n, buf) macro: <n> sockets (1 to 12), each with a receive and a send ring of <buf> bytes (512 to 16384; <n> × 2 × <buf> at most 57344) in bank 4 ending at $4FFFF. At file scope; module-level assembly (the weak defaults of stdlib_asm/net_socks.s45, 4 and 1536, replaced)."
   },
   {
    "name": "section",
@@ -70,6 +115,16 @@
    "name": "cc45 overlay",
    "syntax": "#pragma cc45 overlay(<name>)",
    "description": "As -foverlay=<name>: this file's code is in the code overlay <name> (Code Overlays; <overlay.h>)."
+  },
+  {
+   "name": "cc45 noescape_strings",
+   "syntax": "#pragma cc45 noescape_strings",
+   "description": "The string literals of the functions that follow are __noescape (kept with their code in an overlay or far chunk) / resident again: see Constants kept with the code."
+  },
+  {
+   "name": "cc45 escape_strings",
+   "syntax": "#pragma cc45 escape_strings",
+   "description": "The string literals of the functions that follow are __noescape (kept with their code in an overlay or far chunk) / resident again: see Constants kept with the code."
   },
   {
    "name": "cc45 max_inline_ir_size",

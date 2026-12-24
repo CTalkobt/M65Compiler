@@ -54,7 +54,10 @@ completion say what the tools do: `opcodes.json` from ca45's opcode table
 cycle table (`src/main/CpuCycles.cpp`), `directives.json` and the simulated instructions from
 `doc/bin/ca45.md`, `pragmas.json` from `doc/bin/cc45.md`, `stdlib-functions.json` from
 `lib/include/*.h` and `bin/ar45 s lib/build/c45.lib`. `c-keywords.json` is written by hand. Run it
-again after changing any of them.
+again after changing any of them, then `npm run build` (which copies `data/` to `dist/data/`), and commit
+both. CI checks it: the IDE tooling workflow's **LSP Server Data Up to Date** job builds the tools and the
+library, runs `gen-data.mjs` and fails if `data/` differs from what it writes or `dist/data/` from
+`data/`. It runs when any of those sources change, not only `tools/ide/`.
 
 ## Development
 
