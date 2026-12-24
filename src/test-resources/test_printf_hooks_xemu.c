@@ -11,7 +11,9 @@
  *   [2] %ld %lu %lx %lld (32-bit digits)
  *   [3] a wrapper passing a variable format to vsprintf
  *   [4] %s and %c (no hook)
- *   [5] $AA sentinel
+ *   [5] vprintf (<stdio.h> declares it): a variadic wrapper's arguments
+ *       printed to the screen, the count it returns, and its address
+ *   [6] $AA sentinel
  */
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +21,17 @@
 #define OUT ((volatile unsigned char *)0xC0C0)
 
 static char buf[64];
+
+static int say(const char *f, ...) {
+    va_list ap;
+    int n;
+    va_start(ap, f);
+    n = vprintf(f, ap);
+    va_end(ap);
+    return n;
+}
+
+int (*p_vprintf)(const __petscii char *restrict, va_list) = vprintf;
 
 static void fmt(char *f, ...) {
     va_list ap;
@@ -45,6 +58,8 @@ int main(void) {
     sprintf(buf, "[%s:%c]", "ok", '!');
     OUT[4] = strcmp(buf, "[ok:!]") == 0;
 
-    OUT[5] = 0xAA;
+    OUT[5] = say("v%d:%s%c\n", 42, "ok", '!') == 8 && p_vprintf != 0;
+
+    OUT[6] = 0xAA;
     return 0;
 }

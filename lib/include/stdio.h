@@ -23,6 +23,9 @@ __fastcall__ int putstr(const char *s);
 int sprintf(char *restrict buf, char *restrict fmt, ...);
 int snprintf(char *restrict buf, size_t size, char *restrict fmt, ...);
 int printf(__petscii char *restrict fmt, ...);
+/* printf with the arguments as a va_list (stdlib/vprintf.c): what a
+ * variadic function of the program's own passes on */
+int vprintf(const __petscii char *restrict fmt, va_list ap);
 int sscanf(const char *restrict str, const char *restrict fmt, ...);
 int vsscanf(const char *restrict str, const char *restrict fmt, va_list ap);
 int vsprintf(char *restrict buf, char *restrict fmt, va_list ap);

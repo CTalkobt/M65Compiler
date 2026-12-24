@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<stdio.h>` declares `vprintf`; `<math.h>` declares `signbit` / `signbitf`
+
+- `vprintf` was in the library (`stdlib/vprintf.c`) but not in `<stdio.h>`: a program calling it (a variadic
+  function of its own passing its `va_list` on) failed with "implicit declaration of function 'vprintf'", and taking
+  its address with "'vprintf' undeclared". `<stdio.h>` now declares `int vprintf(const __petscii char *restrict fmt,
+  va_list ap)`, like `printf` (a `__screen` string is an error).
+- `signbit` / `signbitf` worked only as cc45's built-ins: `<math.h>` now declares both (`math_double.c`), so their
+  addresses can be taken and editors know them.
+- Tests: `test_printf_hooks_xemu.c` [5] (`vprintf` through a variadic wrapper: the count it returns, its address),
+  `test_math2_xemu.c` [6] (`signbit`, and both through function pointers); both fail to compile without the
+  declarations. The language server's data has the three functions.
+
 ### lsp-server: the library's data regenerated, and kept up to date by CI
 
 - `data/stdlib-functions.json` (completion, hover and signature help for the library) had been generated once,

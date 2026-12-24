@@ -4790,6 +4790,18 @@
    "doc": "func for signal sig from now on; the earlier one, or SIG_ERR (errno EINVAL) for an unknown signal"
   },
   {
+   "name": "signbit",
+   "header": "math.h",
+   "signature": "int signbit(double x)",
+   "doc": ""
+  },
+  {
+   "name": "signbitf",
+   "header": "math.h",
+   "signature": "int signbitf(float x)",
+   "doc": "C99's signbit, a function here (math_double.c; double is float's format): nonzero when x's sign bit is set, so for negative values and -0.0 too. cc45 also knows both as built-ins (__builtin_signbit, __builtin_signbitf)."
+  },
+  {
    "name": "sin",
    "header": "math.h",
    "signature": "float sin(float x)  /* macro sin(x) */",
@@ -6276,6 +6288,12 @@
    "header": "conio.h",
    "signature": "__fastcall__ unsigned char videomode(unsigned char mode)",
    "doc": ""
+  },
+  {
+   "name": "vprintf",
+   "header": "stdio.h",
+   "signature": "int vprintf(const __petscii char *restrict fmt, va_list ap)",
+   "doc": "printf with the arguments as a va_list (stdlib/vprintf.c): what a variadic function of the program's own passes on"
   },
   {
    "name": "vscanf",
