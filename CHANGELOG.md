@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### lsp-server: the library's data regenerated, and kept up to date by CI
+
+- `data/stdlib-functions.json` (completion, hover and signature help for the library) had been generated once,
+  when the server was added, and lacked everything added to the library since: 1061 functions now against 669.
+  Whole headers were missing (`<net.h>` 44 functions, `<crypto.h>`, `<hw_io.h>`, `<ssh.h>`, `<mem_pool.h>`,
+  `<ringbuf.h>`, `<bob.h>`, `<bitset.h>`, `<mouse.h>`, `<bcd.h>`, `<font.h>`, `<tls.h>`, `<http.h>` ... 27 in all),
+  and others in part (`<stdio.h>`'s `getc`, `putc`, `remove`, `rename`; `<tgi.h>`'s image functions; ...). The
+  opcode, directive and pragma data catch up too (`push` / `pop`'s one register set, the newer pragmas).
+- CI: the IDE tooling workflow's new job **LSP Server Data Up to Date** builds the tools and the library, runs
+  `scripts/gen-data.mjs`, and fails when the committed `data/` differs from what it writes or `dist/data/` from
+  `data/`. The workflow now also runs for changes to the generator's sources (`lib/include/`, `lib/stdlib/`,
+  `lib/stdlib_asm/`, ca45's opcode and cycle tables, `doc/bin/ca45.md`, `doc/bin/cc45.md`).
+
 ### Licence: the runtime library exception (#1213)
 
 - Programs built with the suite may be distributed under terms of their author's choice. The library code the

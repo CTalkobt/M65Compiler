@@ -3342,19 +3342,19 @@
   },
   {
    "mnemonic": "PUSH",
-   "description": ".a .x .y .z .ax .q … — Push/pull the named registers (pop in reverse).",
+   "description": ".a .x .y .z .ax .q … — Push/pull the registers of one register set: push .ax is phx pha, pop .ax pla plx (pop in reverse). One operand: a list (push .a, .x) is an error ('push' takes one register set); write push .ax.",
    "flags": [],
    "modes": [],
    "simulated": true,
-   "syntax": "push r… / pop r…"
+   "syntax": "push r / pop r"
   },
   {
    "mnemonic": "POP",
-   "description": ".a .x .y .z .ax .q … — Push/pull the named registers (pop in reverse).",
+   "description": ".a .x .y .z .ax .q … — Push/pull the registers of one register set: push .ax is phx pha, pop .ax pla plx (pop in reverse). One operand: a list (push .a, .x) is an error ('push' takes one register set); write push .ax.",
    "flags": [],
    "modes": [],
    "simulated": true,
-   "syntax": "push r… / pop r…"
+   "syntax": "push r / pop r"
   },
   {
    "mnemonic": "ZERO",
@@ -3622,7 +3622,7 @@
   },
   {
    "mnemonic": "CMP.32",
-   "description": ".q — #imm or memory (cmp.32 with memory is cpq; otherwise compares from the high byte down, using scratch $02/$03)",
+   "description": ".q — #imm or memory (cmp.32 with memory is cmpq; otherwise compares from the high byte down, using scratch $02/$03)",
    "flags": [],
    "modes": [],
    "simulated": true,
@@ -3630,7 +3630,7 @@
   },
   {
    "mnemonic": "CMP.S32",
-   "description": ".q — #imm or memory (cmp.32 with memory is cpq; otherwise compares from the high byte down, using scratch $02/$03)",
+   "description": ".q — #imm or memory (cmp.32 with memory is cmpq; otherwise compares from the high byte down, using scratch $02/$03)",
    "flags": [],
    "modes": [],
    "simulated": true,
@@ -3734,7 +3734,7 @@
   },
   {
    "mnemonic": "MUL.S32",
-   "description": ".q, #imm\\ — label — 32-bit variants.",
+   "description": ".q, #imm\\ — label — 32-bit variants. With .div1_fix in the file, div.32 / mod.32 / div.s32 / mod.s32 whose divisor is known only at run time check it for 1 (below).",
    "flags": [],
    "modes": [],
    "simulated": true,
@@ -3742,7 +3742,7 @@
   },
   {
    "mnemonic": "DIV.S32",
-   "description": ".q, #imm\\ — label — 32-bit variants.",
+   "description": ".q, #imm\\ — label — 32-bit variants. With .div1_fix in the file, div.32 / mod.32 / div.s32 / mod.s32 whose divisor is known only at run time check it for 1 (below).",
    "flags": [],
    "modes": [],
    "simulated": true,
@@ -3750,7 +3750,7 @@
   },
   {
    "mnemonic": "MOD.32",
-   "description": ".q, #imm\\ — label — 32-bit variants.",
+   "description": ".q, #imm\\ — label — 32-bit variants. With .div1_fix in the file, div.32 / mod.32 / div.s32 / mod.s32 whose divisor is known only at run time check it for 1 (below).",
    "flags": [],
    "modes": [],
    "simulated": true,
@@ -3758,7 +3758,7 @@
   },
   {
    "mnemonic": "MOD.S32",
-   "description": ".q, #imm\\ — label — 32-bit variants.",
+   "description": ".q, #imm\\ — label — 32-bit variants. With .div1_fix in the file, div.32 / mod.32 / div.s32 / mod.s32 whose divisor is known only at run time check it for 1 (below).",
    "flags": [],
    "modes": [],
    "simulated": true,

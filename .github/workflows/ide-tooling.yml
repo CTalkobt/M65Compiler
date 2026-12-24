@@ -5,10 +5,26 @@ on:
     paths:
       - 'tools/ide/**'
       - '.github/workflows/ide-tooling.yml'
+      # what scripts/gen-data.mjs reads (the lsp-data job)
+      - 'lib/include/**'
+      - 'lib/stdlib/**'
+      - 'lib/stdlib_asm/**'
+      - 'src/main/AssemblerOpcodeDatabase.cpp'
+      - 'src/main/CpuCycles.cpp'
+      - 'doc/bin/ca45.md'
+      - 'doc/bin/cc45.md'
   pull_request:
     paths:
       - 'tools/ide/**'
       - '.github/workflows/ide-tooling.yml'
+      # what scripts/gen-data.mjs reads (the lsp-data job)
+      - 'lib/include/**'
+      - 'lib/stdlib/**'
+      - 'lib/stdlib_asm/**'
+      - 'src/main/AssemblerOpcodeDatabase.cpp'
+      - 'src/main/CpuCycles.cpp'
+      - 'doc/bin/ca45.md'
+      - 'doc/bin/cc45.md'
 
 jobs:
   lsp-server:
@@ -42,6 +58,47 @@ jobs:
       - name: Test
         working-directory: tools/ide/lsp-server
         run: npm test
+
+  # the server's hover / completion data (data/*.json, and its copy in
+  # dist/data/) is generated from the suite's sources by scripts/gen-data.mjs:
+  # the opcodes, directives and pragmas from ca45's and cc45's sources and
+  # docs, the library's functions from lib/include/*.h and what
+  # lib/build/c45.lib defines. Regenerated here; a difference fails the job,
+  # so a header or library change that leaves the data behind is caught.
+  # To fix: make && make lib, then npm run gen-data and npm run build in
+  # tools/ide/lsp-server, and commit data/ and dist/data/.
+  lsp-data:
+    name: LSP Server Data Up to Date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true    # third_party/zlib, the bundled zlib (#620)
+
+      - name: Use Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+
+      - name: Build the tools and the library
+        run: make -j"$(nproc)" all lib
+
+      - name: Regenerate the data
+        working-directory: tools/ide/lsp-server
+        run: node scripts/gen-data.mjs
+
+      - name: The committed data is what the sources give
+        run: |
+          if ! git diff --quiet -- tools/ide/lsp-server/data; then
+            git diff --stat -- tools/ide/lsp-server/data
+            echo "::error::tools/ide/lsp-server/data is out of date: run 'npm run gen-data' and 'npm run build' in tools/ide/lsp-server (after make && make lib) and commit data/ and dist/data/"
+            exit 1
+          fi
+          if ! diff -r tools/ide/lsp-server/data tools/ide/lsp-server/dist/data; then
+            echo "::error::tools/ide/lsp-server/dist/data differs from data/: run 'npm run build' in tools/ide/lsp-server and commit dist/data/"
+            exit 1
+          fi
+          echo "data/ and dist/data/ match the sources"
 
   vscode-extension:
     name: VS Code Extension Package & Build
