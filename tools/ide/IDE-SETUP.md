@@ -103,7 +103,8 @@ The setups below follow each editor's current documentation for adding a languag
 been tried in every editor here. All of them start the same server, `node tools/ide/lsp-server/dist/server.js`
 (stdio; `--stdio` is assumed when no transport is given), and the paths in them are placeholders for your
 checkout. `make install` puts the server in `<prefix>/share/cc45/lsp-server/server.js` (with its `data/`),
-so an installed toolchain has it beside cc45 (`bin/../share/cc45/lsp-server`) without a checkout. A C/C++ server the editor already runs (clangd, the IDE's own) works beside this one, or takes
+so an installed toolchain has it beside cc45 (`bin/../share/cc45/lsp-server`) without a checkout; the release
+archives hold it too (from v2.0.0 on, #1210), and it needs Node.js 18 or later. A C/C++ server the editor already runs (clangd, the IDE's own) works beside this one, or takes
 over C files, depending on the editor.
 
 ## Visual Studio 2022+

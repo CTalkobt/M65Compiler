@@ -208,7 +208,9 @@ gh workflow run release.yml                               # the three archives a
 
 `package.sh` builds the files git tracks (with the bundled zlib), packs the `make install` tree as
 `m65compiler-<version>-<os>-<arch>.tar.gz` and checks the archive: unpacked in a directory of its own, its
-`cc45` builds a program and its `disk45` writes disk images.
+`cc45` builds a program, its `disk45` writes disk images, and its language server
+(`share/cc45/lsp-server/server.js` with `data/`, #1210) is there and answers an LSP `initialize` with Node.js 18
+or later (without node: a warning locally, an error under CI; the release workflow sets up Node.js 20).
 
 Then, with the release's changes merged into `main`:
 

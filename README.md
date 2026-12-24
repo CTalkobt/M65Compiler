@@ -169,7 +169,8 @@ docker run --rm -v "$PWD":/work --user $(id -u):$(id -g) ghcr.io/ctalkobt/m65com
 The Linux archives' disk45 has the catalog and `mount`, with SQLite and libfuse 3 linked in. Mounting uses the
 system's FUSE: `/dev/fuse` and the `fusermount3` helper (the `fuse3` package), which `disk45 mount` asks for
 when it is used and names when they are missing; nothing else in the archive needs them. The archives are made by `src/release/package.sh` (the release workflow runs it for each tag), which
-also checks each one: unpacked in a directory of its own, its cc45 builds a program. tune45 contains
+also checks each one: unpacked in a directory of its own, its cc45 builds a program and its language server
+(`share/cc45/lsp-server`, for editors; it needs Node.js 18 or later) answers. tune45 contains
 libresidfp (GPL-2+), disk45 zlib (the zlib licence) and the Linux disk45 libfuse 3 (LGPL-2.1); the licences are in the archive's `share/doc/m65compiler/`.
 
 ## Building from Source

@@ -39,6 +39,11 @@ jobs:
         with:
           submodules: true    # third_party/zlib, the bundled zlib (#620), and examples/ (#934)
 
+      - name: Node.js (package.sh tries the archive's language server, #1210)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Build and check the static archive
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
@@ -61,6 +66,11 @@ jobs:
 
       - name: Install GNU make
         run: brew install make
+
+      - name: Node.js (package.sh tries the archive's language server, #1210)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
       - name: Build and check the archive
         env:

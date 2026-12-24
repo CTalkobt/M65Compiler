@@ -23,7 +23,9 @@
 # bundled zlib (the submodule third_party/zlib, which must be checked out:
 # a release has the zlib the tree pins, not the build machine's). Each
 # archive is checked before it is kept: unpacked in a directory of its own,
-# its cc45 builds a program from another directory.
+# its cc45 builds a program from another directory, and its language server
+# (share/cc45/lsp-server, #1210) is there and answers an LSP initialize with
+# Node.js 18 or later (without node: a warning, an error under CI).
 set -e
 cd "$(dirname "$0")/../.."
 
@@ -79,6 +81,14 @@ own location.
 
     bin/cc45 -O2 hello.c -o hello.prg
 
+The language server for editors (VS Code, m65ide, Neovim, Emacs, ...) is
+share/cc45/lsp-server: it needs Node.js 18 or later, and runs as
+
+    node share/cc45/lsp-server/server.js --stdio
+
+It finds cc45 and ca45 on the PATH, or where its m65.cc45Path / m65.ca45Path
+settings say (the repository's tools/ide/IDE-SETUP.md).
+
 Each tool prints its options with -?; the reference pages are in the
 repository's doc/bin/. Licences: share/doc/m65compiler/ (tune45 contains
 libresidfp, GPL-2+; disk45 contains zlib; the source of this build is the
@@ -106,7 +116,26 @@ check() {   # check ARCHIVE NAME
         "$t/unpacked/$2/bin/disk45" 2>&1 | grep -q 'disk45 mount <image>' && "$t/unpacked/$2/bin/disk45" 2>&1 | grep -q 'disk45 catalog build' ||
             { echo "package.sh: the static disk45 lacks mount or catalog" >&2; exit 1; }
     fi
-    echo "checked: $(basename "$1") builds hello.prg ($(wc -c < "$t/elsewhere/hello.prg" | tr -d ' ') bytes) and a disk image"
+    # the language server (#1208, #1210): its bundle and data, and it
+    # answers an initialize (Node.js 18 or later)
+    local lsp="$t/unpacked/$2/share/cc45/lsp-server" lspsaid="the language server"
+    [ -f "$lsp/server.js" ] && ls "$lsp"/data/*.json > /dev/null 2>&1 ||
+        { echo "package.sh: share/cc45/lsp-server/server.js or its data/ is not in the archive" >&2; exit 1; }
+    if command -v node > /dev/null && node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)'; then
+        local msg='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}'
+        local reply
+        reply=$( cd "$t/elsewhere" && { printf 'Content-Length: %d\r\n\r\n%s' ${#msg} "$msg"; sleep 2; } |
+            timeout 30 node "$lsp/server.js" --stdio 2> /dev/null | head -c 16384 ) || true
+        grep -q '"id":1' <<< "$reply" && grep -q '"serverInfo":{"name":"MEGA65 CC45/CA45 Language Server"' <<< "$reply" ||
+            { echo "package.sh: the unpacked language server did not answer initialize (node $(node --version))" >&2; exit 1; }
+        lspsaid="the language server (node $(node --version))"
+    elif [ -n "$CI" ]; then
+        echo "package.sh: no Node.js 18 or later to try the language server" >&2; exit 1
+    else
+        echo "package.sh: warning: no Node.js 18 or later: the language server is in the archive, not tried" >&2
+        lspsaid="the language server's files (not run: no node)"
+    fi
+    echo "checked: $(basename "$1") builds hello.prg ($(wc -c < "$t/elsewhere/hello.prg" | tr -d ' ') bytes), a disk image, $lspsaid"
 }
 
 if [ "$kind" = linux-static ]; then
