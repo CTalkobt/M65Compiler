@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; sleep.s45 — unsigned int sleep(unsigned int seconds) (<unistd.h>): waits
 ; seconds * CLOCKS_PER_SEC frames of clock() (50 PAL, 60 NTSC: $D06F bit
 ; 7), the product by the hardware multiplier; returns 0

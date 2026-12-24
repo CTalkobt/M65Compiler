@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; crt0.s — Default C Runtime Startup for cc45
 ;
 ; This is the entry point for all C programs. The linker's -basic

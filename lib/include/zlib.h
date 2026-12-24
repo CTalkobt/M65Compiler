@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* zlib.h — zlib's checksums for cc45 / MEGA65 (as cc65's <zlib.h>)
  *
  * crc32 (lib/stdlib_asm/crc32.s45): zlib's CRC-32. Start with 0 (or

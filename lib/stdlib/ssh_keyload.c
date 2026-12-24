@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh_keyload.c — <ssh.h>'s ssh_key_load (#938): the private key file read
  * from a drive 64 bytes at a time into stdlib_asm/ssh_keyrd.s45's decoder
  * (#1019; no buffer for the whole file, any length) */

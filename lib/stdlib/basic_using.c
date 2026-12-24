@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_using.c — basic45 --compile's PRINT USING (#369), as BASIC 65's
  * (b65.src V920413: pu_using, pu_parse, cprintf, cdecode, cwidth, pu_arg,
  * pu_round, pu_insert, pu_hex, pu_left / pu_right / pu_centre,

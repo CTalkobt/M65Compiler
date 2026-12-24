@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* fixed.h — fixed-point types (cc45, #72)
  *
  * __fixed(I, F)  a signed number of I + F bits (16 or 32), F of them the

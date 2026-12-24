@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* signal.c — signal, raise, and an abort that raises SIGABRT (<signal.h>)
  *
  * The abort here replaces the library's weak one (stdlib_asm/abort.s45)

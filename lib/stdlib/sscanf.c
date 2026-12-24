@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* sscanf.c — Formatted string input for cc45 / MEGA65
  *
  * sscanf / vsscanf on the scanf engine (scanf_core.c), reading a string.

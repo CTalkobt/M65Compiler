@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_bank.s45 — basic45 --compile --bank=N (#580): the arrays and the
 ; string variables of a compiled BASIC 65 program in bank N (1, 4 or 5), not
 ; on the program's heap in bank 0 (basic_bankx.s45 has the elements' fast

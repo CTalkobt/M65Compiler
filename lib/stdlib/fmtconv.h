@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* fmtconv.h -- the printf formatter's digit hooks (library internal)
  *
  * __vformat fetches an integer argument and its sign itself and calls a

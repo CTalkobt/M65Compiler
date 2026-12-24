@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_remove.c — C's remove() and rename() (#763): cbm_delete and
  * cbm_rename on the disk drive fopen uses (CBM_DEVICE_DISK, unit 8)
  *

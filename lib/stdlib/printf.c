@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* printf.c — Formatted output to screen for cc45 / MEGA65
  *
  * int printf(char *fmt, ...);

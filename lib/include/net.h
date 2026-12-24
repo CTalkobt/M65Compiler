@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* net.h — TCP/IP over the MEGA65's Ethernet port, with a socket API (#855)
  *
  *   net_init();                         the controller out of reset, the PHY

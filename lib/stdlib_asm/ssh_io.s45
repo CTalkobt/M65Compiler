@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ssh_io.s45 — <ssh.h>'s socket I/O (#912): ssh_core.s45 sends and reads
 ; through these, so that a test can play the server by defining them
 ; itself (this member is then not linked).

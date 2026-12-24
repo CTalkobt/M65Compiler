@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; rand.s45 — rand / srand (<stdlib.h>)
 ;
 ; Until srand is called, rand reads the MEGA65's hardware random number

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* clock_time.c — clock_gettime, clock_getres, clock_settime, tzset
  * (<time.h>)
  *

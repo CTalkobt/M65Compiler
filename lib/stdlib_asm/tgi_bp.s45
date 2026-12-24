@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_bp.s45 — <tgi.h>'s bitplane drivers (generic, tgi_gen.s45; #656): the
 ; VIC-III's bitplanes as BASIC 65 lays them out, "mega65-bp320.tgi"
 ; (tgi_static_bp320: 320x200, 256 colours), "mega65-bp640.tgi" (640x200,

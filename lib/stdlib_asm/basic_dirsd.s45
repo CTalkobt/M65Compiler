@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_dirsd.s45 — basic45 --compile's DIR of the SD card (unit 12, #369),
 ; as BASIC 65's dir_sd (b65.src V920413: dir_sd, dir_sd_match,
 ; dir_sd_match_slide, dir_sd_match_single, format_xy, paginate_pause),

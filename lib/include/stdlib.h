@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdlib.h — General utilities for cc45 / MEGA65 */
 
 #pragma once

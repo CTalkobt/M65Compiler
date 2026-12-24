@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_drivers.c — <tgi.h>'s standard driver, "mega65-fcm.tgi"
  *
  * The drivers are linked in (no files): tgi.c's (and tgi_setup.s45's) 320x200 full-colour screen,

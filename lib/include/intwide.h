@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 #ifndef _INTWIDE_H
 #define _INTWIDE_H
 

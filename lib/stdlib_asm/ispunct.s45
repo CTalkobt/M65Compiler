@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ispunct.s — Test if character is punctuation (PETSCII, ZP calling convention)
 ;
 ; int ispunct(int c);

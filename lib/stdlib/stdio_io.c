@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_io.c — Character and block I/O for MEGA65 C Compiler
  *
  * fgetc, fputc, ungetc, fread, fwrite implementations

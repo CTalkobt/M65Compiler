@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; strncpy.s — Copy string with length limit (ZP calling convention)
 ;
 ; char *strncpy(char *dest, char *src, int n);

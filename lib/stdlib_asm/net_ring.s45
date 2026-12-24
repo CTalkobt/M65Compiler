@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_ring.s45 — the size of net_irq's ring (#882): 16 KB. Weak: a program's
 ; NET_IRQ_RING(n) (or #pragma cc45 net_irq_ring(n)) defines its own, and this
 ; member is not linked (net_irq.s45 takes the size as an .extern: a weak

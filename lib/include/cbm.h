@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* cbm.h — Commodore KERNAL interface for cc45 / MEGA65
  *
  * Wrappers for the standard CBM KERNAL jump table. Each is a __jsr call

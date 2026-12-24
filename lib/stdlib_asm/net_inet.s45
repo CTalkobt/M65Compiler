@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_inet.s45 — <net.h>'s byte order and address text (#855; was
 ; stdlib/net_inet.c)
 ;

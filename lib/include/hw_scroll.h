@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_scroll.h — hardware scrolling of the text screen (#645)
  *
  * hw_scroll_init takes the screen as it is as the origin: the screen and

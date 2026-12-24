@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_items.s45 — INPUT's and READ's items of BASIC 65 programs compiled by
 ; basic45 --compile (#369), in assembly (were basic_in.c's _bas_iitem,
 ; _bas_read and _bas_restore; the line itself, GET, TI stay there).

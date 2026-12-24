@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* cbm_seek.c — cbm_seek, and what it needs to reopen a file: its device,
  * secondary address and name, kept by stdio_cbm.c's open through
  * __lfn_keep (a weak no-op there, so a program without cbm_seek keeps

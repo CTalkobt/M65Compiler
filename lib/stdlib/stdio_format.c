@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_format.c — Formatted I/O for FILE streams
  *
  * Implements:

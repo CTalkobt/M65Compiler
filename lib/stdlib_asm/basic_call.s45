@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_call.s45 — __basic_call: run a C function from a BASIC SYS (#322: a
 ; library member of its own, linked only by programs that have such
 ; functions -- basic45 --link's thunks name __basic_call and ___bc_target --

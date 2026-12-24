@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ssh_keyrd.s45 — <ssh.h>'s private key reader (#1019): OpenSSH's
 ; "openssh-key-v1" unencrypted Ed25519 key, decoded as its text comes, so
 ; that a file is read without a buffer for all of it (ssh_key_load reads

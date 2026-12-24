@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_with.c — <particle.h>'s particle_draw_with (#757): each live
  * particle to the program's function (characters, hardware sprites, bobs,
  * bigger dots), which erases what it draws itself

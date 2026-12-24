@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_io.h — the MEGA65's SD card, floppy controller, Ethernet, real-time
  * clock and hypervisor DOS calls, by their registers (#645)
  *

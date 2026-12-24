@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* mouse_drv.c — <mouse.h>'s driver set-up, the pointer and mouse_poll (#851;
  * stdlib_asm/mouse.s45 has the update, the interrupt hook and the position
  * functions)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh_keyparse.c — <ssh.h>'s ssh_key_parse (#938): the private key file's
  * text in memory, through stdlib_asm/ssh_keyrd.s45's decoder (#1019); the
  * text cleared after. */

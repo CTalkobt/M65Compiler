@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tune_code.s45 — the tune player's reader of coded data (TunePack.hpp,
 ; <audio_tune.h>): tune_codec (a call the program makes, through tune45's
 ; music.h, before it plays coded tunes) sets the player's routines for them

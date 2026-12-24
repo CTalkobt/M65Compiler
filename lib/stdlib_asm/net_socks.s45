@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_socks.s45 — <net.h>'s socket table and the sockets' ring size (#883).
 ; All weak: a program's NET_SOCKETS(n, buf) (or #pragma cc45
 ; net_sockets(n, buf)) defines its own, and this member is not linked.

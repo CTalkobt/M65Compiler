@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; memcmp.s — Compare memory areas (ZP calling convention)
 ;
 ; int memcmp(void *s1, void *s2, int n);

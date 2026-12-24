@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* conio_printf.c — the variadic part of <conio.h>: cprintf, cprintfxy,
  * cscanf
  *

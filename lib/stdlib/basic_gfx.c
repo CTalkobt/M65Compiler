@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_gfx.c — the graphics statements of BASIC 65 programs compiled by
  * basic45 --compile (#369): SCREEN (DEF, OPEN, SET, CLOSE, CLR, the old
  * SCREEN [n,] width, height, depth), PEN, DMODE, DPAT, DOT, LINE, BOX,

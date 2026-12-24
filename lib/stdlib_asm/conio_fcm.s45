@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; conio_fcm.s45 — <conio.h>'s full-colour text mode: a background colour for
 ; each character
 ;

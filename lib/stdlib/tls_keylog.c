@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tls_keylog.c — <tls.h>'s key log hook (#878): tls_core.s45 calls
  * __tls_keylog with each secret; the program's tls_keylog (a pointer, in the
  * program's calling convention) is called from here, with the ClientHello's

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob_chars.c — bob_chars_from_rows (<bob.h>, #756): a picture's rows (a
  * byte a pixel) to bob_rrb's image layout, BOB_FMT_CHARS: columns of
  * characters (8 pixels wide at bpp 8, 16 at bpp 4), each a blank character,

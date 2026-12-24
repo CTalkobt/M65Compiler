@@ -30,9 +30,16 @@ fi
 for f in bin/cc45 bin/cp45 bin/ln45 bin/ca45 include/cc45/stdio.h include/cc45/sys/types.h \
          lib/cc45/c45.lib lib/cc45/c45_stack.lib lib/cc45/crt0.o45 lib/cc45/crt0_zp.o45 \
          lib/cc45/symbols/c64.sym lib/cc45/symbols/mega65.sym share/cc45/lsp-server/server.js \
-         share/cc45/lsp-server/data/opcodes.json; do
+         share/cc45/lsp-server/data/opcodes.json share/doc/m65compiler/LICENSE \
+         share/doc/m65compiler/COPYING.RUNTIME; do
     if [ -e "$PREFIX/$f" ]; then pass "installed $f"; else fail "missing $f"; fi
 done
+# the runtime library exception (#1213): the installed headers say they are under it
+if head -1 "$PREFIX/include/cc45/stdio.h" | grep -q 'SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception'; then
+    pass "installed headers carry the runtime library exception's SPDX line"
+else
+    fail "include/cc45/stdio.h has no SPDX line for the runtime library exception"
+fi
 
 cat > "$WORK/src/hello.c" <<'EOF'
 #include <stdio.h>

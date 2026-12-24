@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* joystick.h — cc65's joystick API on the MEGA65's two joystick ports
  * (lib/stdlib_asm/joystick.s45, over <input.h>'s input_joy)
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ct_hash.c — the container library's hash function call (#407)
  *
  * As ct_shim.c's __ct_cmp: <hashmap.h>'s assembly stores the program's hash

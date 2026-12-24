@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* mega65_version.h — which MEGA65 the program runs on (#645)
  *
  * From the hardware's own registers:

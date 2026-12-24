@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_raster_cb.c — hw_raster_set_callback (<hw_raster.h>, #645): a plain
  * function at a raster line, called from __hw_raster_cbisr, the library's
  * __interrupt handler for those lines (hw_raster.s45 enters it as any

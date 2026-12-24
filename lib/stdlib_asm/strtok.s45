@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; strtok.s45 — strtok / strtok_r (<string.h>)
 ;
 ;   char *strtok(char *s, char *delim)                       $10, $12

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_snd.c — basic45 --compile's PLAY, RPLAY, TEMPO, VOL, ENVELOPE and
  * FILTER (#369)
  *

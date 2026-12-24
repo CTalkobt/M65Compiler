@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ftoa.c — float to text (<stdlib.h>, as oscar64's): f written at s as
  * printf's %g writes it (6 significant digits, an exponent outside
  * 1e-4 .. 1e6), by the printf family's float formatter */

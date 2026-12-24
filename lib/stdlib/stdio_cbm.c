@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_cbm.c — Commodore file I/O operations for MEGA65
  *
  * Low-level file operations using KERNAL routines

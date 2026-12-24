@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* strlcpy.c — Size-bounded string copy (BSD)
  *
  * Copies at most size-1 characters, always NUL-terminates.

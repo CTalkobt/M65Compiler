@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* sprintf_float.c — Float-aware sprintf for cc45 / MEGA65
  *
  * Provides strong _sprintf that overrides the weak integer-only version.

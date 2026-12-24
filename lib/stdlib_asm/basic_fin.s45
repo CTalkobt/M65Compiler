@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_fin.s45 — basic45 --compile's number reading (#369): VAL, and the
 ; numbers of INPUT and READ, in assembly (were basic_fn.c's _bas_val and
 ; basic_innum.c, through the C library's strtof).

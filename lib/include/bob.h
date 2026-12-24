@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob.h — software sprites ("bobs", blitter objects; #756)
  *
  * A set has the program's array of bobs, a table of images and a back-end,

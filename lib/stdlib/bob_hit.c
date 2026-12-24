@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob_hit.c — <bob.h>'s collisions (#756): bob_overlap, bob_hit, bob_at, by
  * hit box (bob_image_t's box_*, in image pixels; all 0: the whole image) */
 #include <bob.h>

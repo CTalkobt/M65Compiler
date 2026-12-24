@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* map.h — ordered maps (#407): struct map (a sorted array) and struct tmap
  * (a red-black tree), <set.h>'s sets whose element is a key and then a value.
  *

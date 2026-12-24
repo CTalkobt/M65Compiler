@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_audio_mixer.c — the SIDs' volumes on the MEGA65's audio mixer
  * (<hw_audio_mixer.h>, #645)
  *

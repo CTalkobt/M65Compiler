@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; container.s45 — what the container library's routines share (#409):
 ; an element's address, copying, swapping and comparing elements.
 ;

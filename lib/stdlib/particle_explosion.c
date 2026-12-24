@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_explosion.c — <particle.h>'s preset particle_explosion (#757):
  * a burst (particle_burst; no rate) all round, fast and slowing hard,
  * white to yellow, orange, red and smoke grey over the life */

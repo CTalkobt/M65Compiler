@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* unpack.h — packed data (#345): streams pack45 (or ln45 --pack-overlays)
  * makes, unpacked by DMA to any 28-bit address (chip RAM, attic RAM).
  *

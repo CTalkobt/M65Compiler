@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; divmod.s45 — division, remainder and (-fmul-call, -Os) multiplication
 ;              for cc45 (both conventions)
 ;

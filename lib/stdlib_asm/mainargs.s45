@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; mainargs.s45 — argc/argv for main() from the BASIC line that ran the program
 ;
 ; Linked only when main is defined with parameters: cc45 then references

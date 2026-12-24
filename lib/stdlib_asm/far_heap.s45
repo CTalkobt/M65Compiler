@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; far_heap.s45 — <far_ptr.h>'s chip RAM heap in banks 4 and 5: far_malloc,
 ; far_free, far_reserve, far_unreserve (far_heap_ext.s45: far_size_long, bank_reset, bank_reset_all; the rest
 ; of the API, and attic RAM's pointers, are stdlib/far_malloc.c)

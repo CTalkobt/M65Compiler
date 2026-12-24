@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* set.h — ordered sets (#403): struct set (a sorted array) and struct tset
  * (a red-black tree), with the same methods.
  *

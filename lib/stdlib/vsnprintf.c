@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* vsnprintf.c — Size-limited formatted string output (va_list version)
  *
  * int vsnprintf(char *buf, size_t size, char *fmt, va_list ap);

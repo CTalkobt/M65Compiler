@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* getopt.c — POSIX getopt (<unistd.h>)
  *
  * Options are letters after '-' in argv's words, several in one word

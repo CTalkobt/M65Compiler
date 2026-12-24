@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* memcpy_fast.c — Optimized memory copy with loop unrolling
  *
  * Fast-path memcpy for common cases (aligned blocks, power-of-2 sizes).

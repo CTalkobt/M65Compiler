@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* strqtok.c — strtok with quoted tokens (<string.h>, as cc65's)
  *
  * Like strtok, but a token may be enclosed in double quotes: it is then

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tuneplay.c — tune45 play --emulator / --send: the tunes of a music file on
  * the MEGA65, through the library's player (<audio_tune.h>)
  *

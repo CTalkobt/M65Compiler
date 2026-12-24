@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* scanf_float.c — %f %e %g for the scanf family (cc45 / MEGA65)
  *
  * The strong __scan_float, which replaces the scanf engine's weak stub

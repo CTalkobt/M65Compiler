@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; vt100.s45 — a VT100 / xterm terminal on the text screen (<vt100.h>, #913)
 ;
 ; The caller's vt_t is copied into V for each call (vt_write, vt_putc,

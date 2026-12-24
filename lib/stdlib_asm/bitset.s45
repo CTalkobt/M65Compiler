@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; bitset.s45 — arrays of bits indexed at run time (<bitset.h>, #408)
 ;
 ; A bitset is bytes, bit i in byte i >> 3, bit i & 7 (BITSET(name, nbits)).

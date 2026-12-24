@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hw_io.c — SD card, floppy (F011), Ethernet and RTC by the MEGA65's
  * registers (<hw_io.h>, #645; mega65-core sdcardio.vhdl, ethernet.vhdl)
  *

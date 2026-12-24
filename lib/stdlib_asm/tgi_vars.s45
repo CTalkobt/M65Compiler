@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_vars.s45 — <tgi.h>'s kernel variables (tgi/tgi-kernel.h) in a fixed
 ; order, so tgi_setup.s45's tgi_install copies a driver's numbers in one
 ; loop (the order of tgi_driver_t's from xres, stdlib/tgi_drv.h) and clears

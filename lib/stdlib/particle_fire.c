@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_fire.c — <particle.h>'s preset particle_fire (#757): flames
  * rising from the emitter, white-yellow to red to dark grey over their lives
  * (the default palette's first 16 entries) */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* __builtin_overflow.c — run-time part of __builtin_{add,sub,mul}_overflow
  *
  * int __overflow_add(unsigned long a, unsigned long b, unsigned char *res,

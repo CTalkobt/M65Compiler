@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* font_load.c — <font.h>'s font_load (#466): a font file font45 wrote,
  * loaded by <load.h> and unpacked if it is a pack45 stream. A member of its
  * own: only a program that loads fonts links load.c. */

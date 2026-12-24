@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* mega65.h — MEGA65 hardware register mappings for cc45
  *
  * Provides struct overlays for memory-mapped I/O registers.

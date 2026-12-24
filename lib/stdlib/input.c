@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* input.c — keyboard and joysticks on the MEGA65 (see <input.h>) */
 
 #include <input.h>

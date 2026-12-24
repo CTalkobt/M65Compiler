@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_heap.c — the heap of <tgi.h>'s two-page drivers (tgi_static_fcm2,
  * tgi_static_ncm2)
  *

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; sha512_core.s45 — SHA-512 (FIPS 180-4) for <crypto.h> (#912: Ed25519's hash)
 ;
 ;   sha512_init / sha512_update / sha512_final / sha512 (<crypto.h>): the

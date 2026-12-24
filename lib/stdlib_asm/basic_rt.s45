@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_rt.s45 — the runtime of BASIC 65 programs compiled by basic45 --compile (#369)
 ;
 ; The compiled code passes values in these variables (no parameters):

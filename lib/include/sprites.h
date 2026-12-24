@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* sprites.h — the VIC-IV's 8 hardware sprites (lib/stdlib_asm/sprites.s45)
  *
  *   sprite_init();                              16-bit pointers: images anywhere

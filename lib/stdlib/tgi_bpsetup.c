@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_bpsetup.c — <tgi.h>'s bitplane drivers' install, uninstall, init,
  * done, clear and their tgi_ioctl codes (#656; stdlib_asm/tgi_bp.s45 has
  * their descriptions and pixels)

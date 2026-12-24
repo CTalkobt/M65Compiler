@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_tcp_full.s45 — <net.h>'s TCP extras (#885), linked by NET_TCP_FULL; (its
 ; .extern ___net_tcp_full) at file scope in one of the program's files:
 ;   out-of-order data kept (___net_tcp_ooo_put / _take: without them a

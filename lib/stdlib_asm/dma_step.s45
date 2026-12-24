@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; dma_step.s45 — DMA copy and fill with a step at 28-bit addresses (dma.h:
 ; dma_copy_far_step, dma_fill_far_step): every other byte of a two-byte
 ; cell screen (seam.h), a column of a buffer, ...

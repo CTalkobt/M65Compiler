@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; hw_hyper.s45 — <hw_io.h>'s hypervisor DOS calls (#645; mega65-core
 ; hyppo/dos.asm): a trap is a write of the function number to $D640 (A),
 ; its arguments in X / Y / Z, then CLV (the instruction after the trap);

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; chrout.s45 — __chrout: the KERNAL's CHROUT for the library's character
 ; output (putchar, puts, conio), with B = 0 as for CHROUT (#1090)
 ;

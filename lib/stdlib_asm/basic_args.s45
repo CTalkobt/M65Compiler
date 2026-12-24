@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_args.s45 -- basic45 --compile: constant arguments of the run time's
 ; calls after a jsr (#369)
 ;

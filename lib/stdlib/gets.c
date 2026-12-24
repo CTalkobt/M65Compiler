@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* gets.c — gets / gets_s (<stdio.h>): a line from stdin (the keyboard,
  * through the KERNAL's screen editor: echoed and edited as BASIC's INPUT)
  * without its '\n'

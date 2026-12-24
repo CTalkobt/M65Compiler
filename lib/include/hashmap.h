@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* hashmap.h — hash tables (#407): struct hashmap (a key and a value) and
  * struct hashset (keys), open addressing with linear probing.
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* http.h — an HTTP/1.1 client over <net.h>'s TCP, https:// over <tls.h> (#880)
  *
  *   static signed int page(void *ctx, const unsigned char *data, unsigned int len) {

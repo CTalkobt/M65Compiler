@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* sprintf.c — Thin variadic wrapper for cc45 / MEGA65
  *
  * int sprintf(char *buf, char *fmt, ...);

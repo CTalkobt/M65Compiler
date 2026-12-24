@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_text.s45 — <tgi.h>'s text: the bitmap font and vector fonts
 ;
 ; Bitmap text is the lower/upper case half of the VIC's current font

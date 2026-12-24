@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; fmt_utoa.s — printf's digits of int and char arguments (ZP calling convention)
 ;
 ; int __fmt_utoa(unsigned int v, unsigned int base, char *end, char *digits);

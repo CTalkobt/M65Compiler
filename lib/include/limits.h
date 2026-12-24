@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* limits.h -- Implementation-defined limits for cc45 / MEGA65 (C99)
  *
  * cc45 type model:

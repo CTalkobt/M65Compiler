@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_directory.c — Directory and file operations
  *
  * Implements Commodore file system operations:

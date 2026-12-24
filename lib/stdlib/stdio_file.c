@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_file.c — FILE I/O implementation for MEGA65 C Compiler
  *
  * Core FILE operations: fopen, fclose, freopen, fflush

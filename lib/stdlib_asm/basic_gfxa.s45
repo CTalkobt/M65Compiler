@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_gfxa.s45 — the graphics run time's dot (basic_gfx.c, basic45 --compile, #369)
 ;
 ;   __bas_gplot  the dot at (__bas_gx, __bas_gy) of the draw screen with the

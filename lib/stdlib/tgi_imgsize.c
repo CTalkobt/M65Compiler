@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi_imgsize.c — tgi_imagesize (<tgi.h>'s images, #756; the rest is
  * stdlib_asm/tgi_image.s45): the bytes tgi_getimage writes for the
  * rectangle (corners in any order) on the installed screen: w * h, or

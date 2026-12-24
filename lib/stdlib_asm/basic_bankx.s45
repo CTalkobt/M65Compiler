@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; basic_bankx.s45 — basic45 --compile --bank=N (#580): the elements of the
 ; arrays in bank N (basic_bank.s45 has the rest: the heap there, the arrays
 ; made, the strings)

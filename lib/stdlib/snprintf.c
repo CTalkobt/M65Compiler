@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* snprintf.c — Size-limited formatted string output
  *
  * int snprintf(char *buf, size_t size, char *fmt, ...);

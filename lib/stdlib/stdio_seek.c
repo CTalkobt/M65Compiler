@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_seek.c — fseek, ftell, rewind, fgetpos, fsetpos
  *
  * Apart from stdio_file.c so that a program that does not seek does not

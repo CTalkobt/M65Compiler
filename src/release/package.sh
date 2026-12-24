@@ -61,6 +61,7 @@ git ls-files -z --recurse-submodules | tar --null -T - -cf "$work/src.tar"
 notes() {   # notes STAGE NAME WHAT
     mkdir -p "$1/share/doc/m65compiler"
     cp LICENSE "$1/share/doc/m65compiler/LICENSE"
+    cp COPYING.RUNTIME "$1/share/doc/m65compiler/COPYING.RUNTIME"
     for t in third_party/*/; do
         n=$(basename "$t")
         for f in COPYING LICENSE PROVENANCE.md; do
@@ -93,6 +94,12 @@ Each tool prints its options with -?; the reference pages are in the
 repository's doc/bin/. Licences: share/doc/m65compiler/ (tune45 contains
 libresidfp, GPL-2+; disk45 contains zlib; the source of this build is the
 repository at tag v$version, with its submodule third_party/zlib).
+
+The suite is under the GPL version 3 (share/doc/m65compiler/LICENSE). The
+library code it puts into the programs it builds (crt0, the libraries, the
+headers' code, compiled BASIC's run time, the tools' own stubs) is under the
+runtime library exception (share/doc/m65compiler/COPYING.RUNTIME): a program
+built with the suite may be distributed under terms of its author's choice.
 EOF
 }
 
@@ -116,6 +123,14 @@ check() {   # check ARCHIVE NAME
         "$t/unpacked/$2/bin/disk45" 2>&1 | grep -q 'disk45 mount <image>' && "$t/unpacked/$2/bin/disk45" 2>&1 | grep -q 'disk45 catalog build' ||
             { echo "package.sh: the static disk45 lacks mount or catalog" >&2; exit 1; }
     fi
+    # the licence and the runtime library exception (#1213), and a header
+    # that says it is under the exception
+    for f in LICENSE COPYING.RUNTIME; do
+        [ -s "$t/unpacked/$2/share/doc/m65compiler/$f" ] ||
+            { echo "package.sh: share/doc/m65compiler/$f is not in the archive" >&2; exit 1; }
+    done
+    head -1 "$t/unpacked/$2/include/cc45/stdio.h" | grep -q 'WITH AdditionRef-cc45-runtime-exception' ||
+        { echo "package.sh: include/cc45/stdio.h has no SPDX line for the runtime library exception" >&2; exit 1; }
     # the language server (#1208, #1210): its bundle and data, and it
     # answers an initialize (Node.js 18 or later)
     local lsp="$t/unpacked/$2/share/cc45/lsp-server" lspsaid="the language server"

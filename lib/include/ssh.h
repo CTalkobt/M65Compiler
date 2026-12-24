@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* ssh.h — an SSH-2 client over a connected TCP socket (#912)
  *
  *   s = socket(AF_INET, SOCK_STREAM, 0);  connect(s, ...);   (port 22)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_dev.c — basic45 --compile's JOY, POT, LPEN, MOUSE and RMOUSE (#369),
  * as BASIC 65's (b65.src V920413: joy, joybutton23, pot, lpen, mouse,
  * rmouse): the CIA, the paddle registers ($D620-$D623) and the KERNAL's mouse

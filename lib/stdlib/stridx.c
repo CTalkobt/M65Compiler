@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stridx.c — which of several strings a string is
  *
  * stridx(s, "load", "save", "quit", NULL): 1 when s is "load", 2 for

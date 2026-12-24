@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_irq.s45 — <net.h>'s net_irq: frames received by interrupt into a ring
 ; in far memory (#882)
 ;

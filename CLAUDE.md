@@ -254,6 +254,8 @@ lib/stdlib/*.c       C part of the standard library (built into c45.lib/c45_stac
 lib/stdlib_asm/*.s45 hand-written asm part of the library (malloc, string…)
 lib/crt0*.s45        startup code (crt0_zp / crt0 = ZP / stack), crt_bssinit.s45 (never linked)
 lib/build/           c45.lib (ZP), c45_zp.lib (copy), c45_stack.lib, crt0*.o45
+                     (every lib/ .c/.h/.s45 starts with the SPDX line of the runtime library
+                     exception, COPYING.RUNTIME, #1213: a new one too; test_licence.sh checks)
 src/test-resources/  test programs (*_xemu.c runtime tests, gte/ GCC torture tests)
 src/test/            test drivers (test_xemu.sh, test_cc_interop.sh, run_gte_all.sh,
                      known_failures/, known_ignore/, check_docs.py)

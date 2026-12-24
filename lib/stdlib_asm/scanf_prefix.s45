@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; scanf_prefix.s45 — the scanf engine's integer prefixes
 ;
 ; ___sc_prefix (after the sign, sc_base 0 for %i, 8 %o, 16 %x / %p): for

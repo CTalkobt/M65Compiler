@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; unpack2.s45 — the decoder of packed streams, format 2: an image in up to 16
 ; colours, each pixel's rank (its colour's place in the stream's order)
 ; minus a prediction (the pixel above, or the one to its left), in a

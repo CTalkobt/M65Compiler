@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* strspn.c — Length of initial segment matching accept characters */
 
 #include <stddef.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* atexit.c — Register functions to call at program exit
  *
  * exit() and a return from main call __atexit_run (crt0 has a weak empty

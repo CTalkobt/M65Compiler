@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* bob_rows.c — bob_image_from_rows (<bob.h>, #756): a picture's rows (a
  * byte a pixel) to the image layout, vertical stripes, at a 28-bit address:
  * bpp 8, pixel (x, y) at dst + x * h + y; bpp 4, pixels 2k and 2k + 1 the

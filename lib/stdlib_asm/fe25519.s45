@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; fe25519.s45 — X25519 (RFC 7748) for <crypto.h> (#877; compact, #878): the
 ; field of p = 2^255 - 19 and the Montgomery ladder
 ;

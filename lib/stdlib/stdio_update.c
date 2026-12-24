@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio_update.c — positioned I/O on a '+' stream ("r+", "w+", "a+"):
  * fseek anywhere, reads and overwrites in place, on the disk block by block
  *

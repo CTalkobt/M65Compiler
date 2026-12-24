@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* dma.h — MEGA65 DMA operations for cc45
  *
  * Provides DMA copy and fill operations using the MEGA65's F018B DMA

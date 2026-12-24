@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; __vformat.s — Formatting core of the printf family (ZP calling convention)
 ;
 ; int __vformat(void (*put)(int c, void *ctx), void *ctx, char *fmt,

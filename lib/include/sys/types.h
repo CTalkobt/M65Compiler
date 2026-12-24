@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* sys/types.h — POSIX type stubs for cc45 / MEGA65 */
 
 #pragma once

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* overlay.h — code overlays (cc45 #pragma cc45 overlay(name), ln45)
  *
  * A file with #pragma cc45 overlay(name) (or compiled with -foverlay=name)

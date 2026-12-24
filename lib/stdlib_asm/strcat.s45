@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; strcat.s — Concatenate strings (ZP calling convention)
 ;
 ; char *strcat(char *dest, char *src);

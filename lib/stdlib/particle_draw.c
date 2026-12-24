@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_draw.c — <particle.h>'s particle_draw and particle_erase (#757):
  * the full-colour and 640x200 drivers in assembly (stdlib_asm/
  * particle_core.s45), the generic drivers (__tgi_mode bit 6: the bitplanes,

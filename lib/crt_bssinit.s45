@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; crt_bssinit.s — BSS zeroing for cc45 CRT
 ;
 ; Zeros the BSS segment at startup using linker-provided

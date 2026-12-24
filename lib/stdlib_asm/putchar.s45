@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; putchar.s — Write a character to screen via KERNAL CHROUT (ZP calling convention)
 ;
 ; int putchar(int c);

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* font_tgi.c — <font.h>'s font_draw_tgi (#656): a string on the installed
  * <tgi.h> screen
  *

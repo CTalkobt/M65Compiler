@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; dma_job.s45 — the DMA job of memcpy, memmove, memset (dma_mem.s45) and
 ; dma_copy_far, dma_fill_far (dma_far.s45), and its start
 ;

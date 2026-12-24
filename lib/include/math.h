@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* math.h — Math functions for cc45 / MEGA65
  *
  * Integer: abs, labs, div, ldiv, min, max, gcd, lcm

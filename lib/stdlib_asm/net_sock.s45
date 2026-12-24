@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; net_sock.s45 — <net.h>'s sockets and UDP (#855; was stdlib/net_sock.c)
 ;
 ;   signed int socket(signed int domain, signed int type, signed int protocol)   $10, $12, $14

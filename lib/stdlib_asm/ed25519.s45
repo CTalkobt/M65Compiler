@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ed25519.s45 — Ed25519 signature verification (RFC 8032) for <crypto.h>
 ; (#912: SSH's host keys)
 ;

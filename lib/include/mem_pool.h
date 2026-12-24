@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 
 /* mem_pool.h — object pools and linear arenas (#645)
  *

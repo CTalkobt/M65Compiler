@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* __builtin_bits.c — GCC bit builtins for cc45 / MEGA65
  *
  * int is 16 bits, long (and long long) 32 bits. ffs is 1-based (0 for 0);

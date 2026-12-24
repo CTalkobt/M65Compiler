@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; ed25519_sign.s45 — Ed25519 public keys and signatures (RFC 8032) for
 ; <crypto.h> (#938, #939)
 ;

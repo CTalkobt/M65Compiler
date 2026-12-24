@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* basic_io.c — OPEN, CLOSE and ST of BASIC 65 programs compiled by basic45 --compile (#369)
  *
  * As BASIC 65's (b65.src: open, close, paoc):

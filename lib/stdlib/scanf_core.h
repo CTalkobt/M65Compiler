@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* scanf_core.h — the scanf engine's interface (library-private)
  *
  * __vscanf_core (assembly: stdlib_asm/scanf_core.s45) reads a string (file NULL) or a FILE through __scan_getc /

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; crt_heap_zp.s — CRT module for heap support (ZP calling convention)
 ;
 ; Ensures the heap is initialized at startup.

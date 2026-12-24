@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* rom_ram.h — unused parts of the ROM area ($20000-$3FFFF) as RAM (#339)
  *
  * In C65 mode some of the ROM image in chip RAM is never used: the C64

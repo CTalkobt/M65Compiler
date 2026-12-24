@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* stdio.h — Standard I/O for cc45 / MEGA65
  *
  * Provides traditional C FILE I/O (fopen, fread, fwrite, etc.) and

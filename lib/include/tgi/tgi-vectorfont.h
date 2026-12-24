@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* tgi/tgi-vectorfont.h — TGI vector fonts (cc65's .vfn files)
  *
  * A .vfn file is the header below, then the font data (struct

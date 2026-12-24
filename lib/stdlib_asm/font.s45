@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; font.s45 — <font.h> (#466): font45's fonts read, measured and drawn (was
 ; stdlib/font.c). The font data is anywhere in the 28-bit space, read with
 ; [ptr],z; a glyph's visible rows in a linear buffer are font_glyph.s45's

@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; hw_raster.s45 — <hw_raster.h>: raster interrupts and timing (#645)
 ;
 ; hw_raster_init puts __hwr_irq in the KERNAL's IRQ vector ($0314). The

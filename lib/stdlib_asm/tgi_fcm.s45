@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_fcm.s45 — the 320x200 drivers' drawing (tgi_static_stddrv,
 ; tgi_static_fcm2: a byte a pixel, VIC-IV full-colour characters)
 ;

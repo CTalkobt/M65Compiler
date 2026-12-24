@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; tgi_pattern.s45 — <tgi.h>'s fill patterns (a cc45 extension: cc65's TGI
 ; has none): tgi_setpattern, tgi_setpattern_mono, tgi_setsolid, and
 ; tgi_bar's patterned fill (__tgi_pbar, replacing tgi.c's weak one, which

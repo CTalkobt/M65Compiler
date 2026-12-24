@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; sac_args.s45 — the parameter thunk of a stack-convention SAC function
 ;
 ; A function with static allocation called through its plain entry (from

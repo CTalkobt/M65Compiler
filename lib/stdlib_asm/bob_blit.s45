@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
 ; bob_blit.s45 — <bob.h>'s back-end drawing into the TGI draw page (#756):
 ; the driver bob_blit, its bob_draw and bob_erase (bob_core.s45 goes here)
 ;

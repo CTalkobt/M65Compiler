@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* assert.h — MEGA65 C compiler runtime assertion support
  *
  * Provides assertion macros for runtime expression validation:

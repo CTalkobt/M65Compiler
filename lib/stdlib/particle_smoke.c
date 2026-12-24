@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception */
 /* particle_smoke.c — <particle.h>'s preset particle_smoke (#757): slow
  * puffs drifting up and spreading (the spread), grey, lighter then fading (the default
  * palette's first 16 entries); above particle_fire, or alone */
