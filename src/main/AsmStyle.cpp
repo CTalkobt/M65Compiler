@@ -237,7 +237,74 @@ std::set<std::string> exportedNames(const std::vector<std::string>& ls) {
     return names;
 }
 
+// the column of the raw line (0-based) at a column of its tabs-expanded text
+// (expandTabs' walk: literals keep their tabs)
+size_t rawCol(const std::string& s, size_t want) {
+    size_t col = 0;
+    bool inStr = false;
+    int chr = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (col >= want) return i;
+        char c = s[i];
+        if (inStr) {
+            if (c == '\\' && i + 1 < s.size()) { col += 2; i++; continue; }
+            if (c == '"') inStr = false;
+            col++;
+            continue;
+        }
+        if (chr) { chr--; col++; continue; }
+        if (c == '"') inStr = true;
+        else if (c == '\'') chr = 1;
+        else if (c == '\t') { do col++; while (col % 8); continue; }
+        col++;
+    }
+    return s.size();
+}
+
+// a line of the engine's text split, the /* */ state of the lines before it
+// followed (false: not known, or in such a comment)
+bool splitAt(const lint::Engine& e, const std::string& file, int line, Line& out) {
+    const std::string* raw = e.lineText(file, line);
+    if (!raw) return false;
+    bool inBlock = false;
+    for (int k = 1; k < line; k++) split(*e.lineText(file, k), inBlock);
+    bool was = inBlock;
+    out = split(*raw, inBlock);
+    return !was && !out.block;
+}
+
+// the edit deleting a whole line (with its line end; the last line: its text)
+lint::Edit deleteLine(const lint::Engine& e, const std::string& file, int line) {
+    if (line < e.lineCount(file)) return {line, 1, line + 1, 1, ""};
+    return {line, 1, line, (int)e.lineText(file, line)->size() + 1, ""};
+}
+
+std::string lower(std::string s) {
+    for (auto& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
 }  // namespace
+
+lint::Fix removeInstructionFix(const lint::Engine& e, const std::string& file, int line, const std::string& mnemonic,
+                               const std::string& description) {
+    Line L;
+    if (!splitAt(e, file, line, L) || L.kind != Line::Instr || lower(L.word) != lower(mnemonic)) return {};
+    if (L.label.empty()) return {description, {deleteLine(e, file, line)}};
+    // (the label stays, and the comment: "loop:" + what is after the code)
+    const std::string& raw = *e.lineText(file, line);
+    return {description, {{line, (int)rawCol(raw, L.labelEnd) + 1, line, (int)rawCol(raw, L.codeEnd) + 1, ""}}};
+}
+
+lint::Fix removeLabelFix(const lint::Engine& e, const std::string& file, int line, const std::string& label) {
+    Line L;
+    if (!splitAt(e, file, line, L) || L.label != label) return {};
+    std::string desc = "Remove the label '" + label + "'";
+    if (L.wordStart == npos && L.commentStart == npos) return {desc, {deleteLine(e, file, line)}};
+    const std::string& raw = *e.lineText(file, line);
+    return {desc, {{line, (int)rawCol(raw, L.codeStart) + 1, line, (int)rawCol(raw, L.labelEnd) + 1,
+                    std::string(L.labelEnd - L.codeStart, ' ')}}};
+}
 
 bool optionsFrom(const lint::Config& c, Options& o, std::string& err) {
     auto num = [&](const char* id, int& out) {
@@ -287,29 +354,40 @@ void check(lint::Engine& e, const std::string& file, const std::string& text) {
     }
     std::vector<std::string> ls = lines(text);
     std::set<std::string> exported = exportedNames(ls);
+    // the layout rules' fix (#1218): the line as af45 lays it out (formatted
+    // only when one of them is on: they are off by default)
+    std::vector<std::string> laid;
+    for (const char* id : {"mega65-style-whitespace", "mega65-style-label", "mega65-style-indent", "mega65-style-operand",
+                           "mega65-style-comment"})
+        if (e.levelOf(id) != lint::Level::Off) { laid = lines(format(text, o)); break; }
     bool inBlock = false;
     size_t dataCol = npos;
     for (size_t k = 0; k < ls.size(); k++) {
         int no = (int)k + 1;
         const std::string& raw = ls[k];
+        lint::Fix layout;
+        if (k < laid.size() && laid[k] != raw)
+            layout = {"Lay the line out as af45 does", {{no, 1, no, (int)raw.size() + 1, laid[k]}}};
+        auto report = [&](const char* id, int col, const std::string& m) { e.report(id, file, no, col, m, layout); };
         Line L = split(raw, inBlock);
         size_t dataHere = dataCol;
         trackDataCol(L, dataCol);
         // whitespace
-        if (L.tab) e.report("mega65-style-whitespace", file, no, (int)L.tabCol + 1, "a tab: use spaces");
+        if (L.tab) report("mega65-style-whitespace", (int)L.tabCol + 1, "a tab: use spaces");
         {
             size_t n = raw.size();
             while (n && (raw[n - 1] == ' ' || raw[n - 1] == '\t' || raw[n - 1] == '\r')) n--;
-            if (n < raw.size()) e.report("mega65-style-whitespace", file, no, (int)n + 1, "spaces at the end of the line");
+            if (n < raw.size()) report("mega65-style-whitespace", (int)n + 1, "spaces at the end of the line");
         }
         if (k + 1 == ls.size() && !text.empty() && text.back() != '\n')
-            e.report("mega65-style-whitespace", file, no, (int)raw.size() + 1, "no newline at the end of the file");
+            e.report("mega65-style-whitespace", file, no, (int)raw.size() + 1, "no newline at the end of the file",
+                     {"Add a newline at the end of the file", {{no, (int)raw.size() + 1, no, (int)raw.size() + 1, "\n"}}});
         if (L.block) continue;
         const std::string& t = L.text;
         // comments
         if (L.commentStart != npos) {
             if (L.slash)
-                e.report("mega65-style-comment", file, no, (int)L.commentStart + 1, "a // comment: comments start with ';'");
+                report("mega65-style-comment", (int)L.commentStart + 1, "a // comment: comments start with ';'");
             if (L.codeStart != npos) {
                 size_t gap = L.commentStart - L.codeEnd;
                 size_t want = wantCommentCol(L.codeEnd, gap, o);
@@ -320,17 +398,17 @@ void check(lint::Engine& e, const std::string& file, const std::string& text) {
                                             : "a trailing comment at column " + std::to_string(L.commentStart + 1) +
                                                   ", not " + std::to_string(want + 1) + " (mega65-style-comment-column: " +
                                                   std::to_string(o.commentCol) + ")";
-                    e.report("mega65-style-comment", file, no, (int)L.commentStart + 1, m);
+                    report("mega65-style-comment", (int)L.commentStart + 1, m);
                 }
             }
         }
         if (L.codeStart == npos) continue;
         // labels and constants at column 1
         if (!L.label.empty() && L.indent > 0)
-            e.report("mega65-style-label", file, no, (int)L.indent + 1,
+            report("mega65-style-label", (int)L.indent + 1,
                      "label '" + L.label + "' at column " + std::to_string(L.indent + 1) + ": labels start at column 1");
         if (L.label.empty() && L.kind == Line::Const && L.indent > 0)
-            e.report("mega65-style-label", file, no, (int)L.indent + 1,
+            report("mega65-style-label", (int)L.indent + 1,
                      "constant '" + L.word + "' at column " + std::to_string(L.indent + 1) + ": definitions start at column 1");
         // indentation
         if (L.label.empty() && (L.kind == Line::Instr || L.kind == Line::Directive || L.kind == Line::Proc)) {
@@ -339,14 +417,14 @@ void check(lint::Engine& e, const std::string& file, const std::string& text) {
                 std::string what = L.kind == Line::Instr ? "instruction '" + L.word + "'" : "'" + L.word + "'";
                 std::string m = what + " at column " + std::to_string(L.indent + 1) + ", not " + std::to_string(want + 1);
                 if (L.kind != Line::Instr) m += " (or 1)";
-                e.report("mega65-style-indent", file, no, (int)L.indent + 1, m);
+                report("mega65-style-indent", (int)L.indent + 1, m);
             }
         }
         // operand
         if (L.kind == Line::Instr && L.operandStart != npos) {
             size_t gap = L.operandStart - L.wordEnd, want = wantOperandGap(L.wordEnd, o);
             if (gap != want)
-                e.report("mega65-style-operand", file, no, (int)L.operandStart + 1,
+                report("mega65-style-operand", (int)L.operandStart + 1,
                          "the operand of '" + L.word + "' " + std::to_string(gap) + " spaces after it, not " + std::to_string(want));
         }
         // names

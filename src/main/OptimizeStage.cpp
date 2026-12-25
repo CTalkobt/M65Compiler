@@ -53,8 +53,8 @@ void OptimizeStage::performConstantFolding() {
     // Apply constant folder visitor to entire AST
     ConstantFolder folder;
     if (lint_)
-        folder.plainHook = [this](const ASTNode& at, const std::string& msg) {
-            lint_->report("mega65-signedness", at.sourceFile, at.line, at.column, msg);
+        folder.plainHook = [this](const ASTNode& at, const std::string& msg, const lint::FixHint& hint) {
+            lint_->report("mega65-signedness", at.sourceFile, at.line, at.column, msg, hint);
         };
     if (ast_) {
         // The ConstantFolder visitor modifies the AST in place

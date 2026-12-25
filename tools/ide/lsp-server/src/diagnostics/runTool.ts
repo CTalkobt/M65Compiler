@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parseDiagnostics } from './parseDiagnostics';
-import { ParsedDiagnostic } from './diagnosticTypes';
+import { LintFix, ParsedDiagnostic } from './diagnosticTypes';
 
 export const TIMEOUT_MS = 10000;
 
@@ -120,9 +120,24 @@ export function parseLintJson(out: string): ParsedDiagnostic[] {
       severity: sev,
       message: f.message,
       rule: f.rule,
+      ...(parseFix(f.fix) ? { fix: parseFix(f.fix) } : {}),
     });
   }
   return found;
+}
+
+/** a finding's "fix" (#1218) when it is well formed */
+export function parseFix(v: unknown): LintFix | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const f = v as Record<string, unknown>;
+  if (typeof f.description !== 'string' || !Array.isArray(f.edits) || f.edits.length === 0) return undefined;
+  const edits: LintFix['edits'] = [];
+  for (const e of f.edits as Record<string, unknown>[]) {
+    const n = (k: string) => (e && typeof e[k] === 'number' && (e[k] as number) >= 1 ? (e[k] as number) : 0);
+    if (!n('line') || !n('column') || !n('endLine') || !n('endColumn') || typeof e.text !== 'string') return undefined;
+    edits.push({ line: n('line'), column: n('column'), endLine: n('endLine'), endColumn: n('endColumn'), text: e.text });
+  }
+  return { description: f.description, edits };
 }
 
 /**

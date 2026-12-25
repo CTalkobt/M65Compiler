@@ -5,6 +5,7 @@
 #include "IR.hpp"
 #include "TypeSystem.hpp"
 #include "SourceLocationTracker.hpp"
+#include "LintFix.hpp"
 #include <map>
 #include <functional>
 #include <set>
@@ -27,8 +28,11 @@ public:
     // cl45 (#199): a rule's finding, where the builder knows an expression's
     // type; set in lint mode only. A warning cc45 gives itself that a rule
     // covers goes through lintOr (to the rule in lint mode, else as before).
-    std::function<void(const std::string& id, const std::string& file, int line, int col, const std::string& msg)> lintReport;
-    void lintOr(const std::string& id, const std::string& file, int line, int col, const std::string& msg, bool note = false);
+    // (hint: what the fix is, CLint makes its edits from the text; #1218)
+    std::function<void(const std::string& id, const std::string& file, int line, int col, const std::string& msg,
+                       const lint::FixHint& hint)> lintReport;
+    void lintOr(const std::string& id, const std::string& file, int line, int col, const std::string& msg, bool note = false,
+                const lint::FixHint& hint = {});
     void setExternalUsedVars(const std::set<std::string>& vars) { externalUsedVars_ = vars; }
     const ir::Module& getModule() const { return module_; }
     ir::Module& getModule() { return module_; }
@@ -602,6 +606,9 @@ private:
     // (mega65-implicit-narrowing); what: "'c'" or "the initializer of 'c'"
     IRTypeInfo condArmInfo(Expression* e);   // a ?: operand's type (#612)
     void lintNarrowing(const IRTypeInfo& to, Expression* value, const ASTNode& at, const std::string& what);
+    lint::FixHint signedHint(const std::string& name) const;
+    struct LintPos { std::string file; int line = 0, col = 0; };
+    std::map<std::string, LintPos> lintParamAt_;   // a plain parameter's name: where it is declared
     // cl45: / % >> of plain (unsigned) operands that standard C computes signed
     void lintPlainArith(BinaryOperation& node);
     std::set<std::string> lintPlainParams_;   // the function's plain (unsigned by default) parameters

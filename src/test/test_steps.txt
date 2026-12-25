@@ -62,6 +62,7 @@ Running ar45 tests...|bash src/test/test_ar45.sh
 Running al45 (assembly linter) tests...|bash src/test/test_al45.sh
 Running af45 (assembly formatter) and style rule tests...|bash src/test/test_af45.sh
 Running cl45 (C linter) tests...|bash src/test/test_cl45.sh
+Running al45 / cl45 fix tests...|bash src/test/test_lint_fixes.sh
 Running disk45 tests...|bash src/test/test_disk45.sh
 Running new stdlib tests...|bash src/test/test_stdlib_new.sh
 Running the validation tests (bin/test_validation: 16 categories)...|mkdir -p src/test/build && ./bin/test_validation

@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### al45 / cl45: fixes in JSON and SARIF, quick fixes in the language server (#1218)
+
+- A finding whose rule knows the change that satisfies it now carries it: JSON's `fix`
+  (`{"description", "edits": [{"line", "column", "endLine", "endColumn", "text"}]}`, 1-based, the end exclusive),
+  SARIF's `fixes` (`artifactChanges` / `replacements`). Text output is unchanged.
+- al45: `mega65-redundant-load`, `mega65-dead-reg-write` and `mega65-dead-store` remove the instruction (its label
+  and comment stay); `mega65-unused-label` removes the label; the layout style rules give the line as af45 lays it
+  out. cl45: `mega65-implicit-narrowing` casts the value to the type it is stored in; `mega65-signedness` puts
+  `signed` in the declaration of the plain parameter or variable. Rules with no change that keeps the meaning
+  (`mega65-no-bp-mode`, `mega65-unreachable`) carry none.
+- The language server keeps a finding's fix as the diagnostic's `data` and offers it as a quick fix
+  (`textDocument/codeAction`), for editors that send the diagnostic back without it too.
+- Tests: `src/test/test_lint_fixes.sh` (`make test`): each fix applied alone takes its finding away and the file
+  still assembles or compiles; the layout fixes are af45's text and the same bytes; the casts compile to the same
+  code; SARIF's fixes are JSON's. The server's tests: the fix parsed, a code action from the data and without it.
+
 ### CI: every job has a time limit
 
 - No workflow job had `timeout-minutes`, so a job that stalled ran on until GitHub's 6-hour limit: a Fedora

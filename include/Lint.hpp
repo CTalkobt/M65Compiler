@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "LintFix.hpp"
+
 namespace lint {
 
 enum class Level { Off, Info, Warning, Error };
@@ -29,6 +31,7 @@ struct Diagnostic {
     int line = 0, col = 0;
     Level level = Level::Warning;
     std::string ruleId, message;
+    Fix fix;                  // what would satisfy the rule (#1218; empty: none known)
 };
 
 // A YAML subset: block maps and lists by indentation, scalars (plain,
@@ -126,13 +129,18 @@ public:
     Level levelOf(const std::string& id) const;
     std::string option(const std::string& id, const std::string& dflt) const;
 
-    // NOLINT / NOLINTNEXTLINE comments of a file's lines (prefix: ";" or "//")
+    // NOLINT / NOLINTNEXTLINE comments of a file's lines (prefix: ";" or "//");
+    // the text is kept for the rules' fixes (lineText)
     void scanSuppressions(const std::string& file, const std::string& text);
+    // a line of a file given to scanSuppressions (1-based; nullptr: not known)
+    const std::string* lineText(const std::string& file, int line) const;
+    int lineCount(const std::string& file) const;
     // C: #pragma cc45 lint(ignore, id) from a line on (restore: to it)
     void suppressFrom(const std::string& file, int line, const std::string& id, bool restore);
 
     // a finding: kept when the rule is on and not suppressed there
-    void report(const std::string& id, const std::string& file, int line, int col, const std::string& message);
+    void report(const std::string& id, const std::string& file, int line, int col, const std::string& message,
+                const Fix& fix = {});
     const std::vector<Diagnostic>& diagnostics() const { return diags_; }
     bool anyError() const;
 
@@ -144,6 +152,7 @@ private:
     bool suppressed(const std::string& id, const std::string& file, int line) const;
     std::vector<Rule> rules_;
     std::vector<Diagnostic> diags_;
+    std::map<std::string, std::vector<std::string>> lines_;   // file -> its lines (no line ends)
     // file -> line -> ids ("*": all)
     std::map<std::string, std::map<int, std::set<std::string>>> nolint_;
     struct Range { int from, to; std::string id; };

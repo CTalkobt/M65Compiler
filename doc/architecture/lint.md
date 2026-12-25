@@ -80,6 +80,12 @@ cc45):
   the tools' errors), `--format=json` (an array of diagnostics),
   `--format=sarif` (SARIF 2.1.0, one run, the rules listed with their
   summaries).
+- **Fixes** (#1218): a finding's `lint::Fix` (`include/LintFix.hpp`: a description, edits by 1-based line and
+  column, the end exclusive), JSON `fix`, SARIF `fixes`. The engine keeps each file's lines (`scanSuppressions`,
+  `Engine::lineText`); al45's rules make the edits from them (`asmstyle::removeInstructionFix`, `removeLabelFix`,
+  the layout rules' line from `asmstyle::format`); cc45's IRBuilder and constant folder, which have no text,
+  pass a `lint::FixHint` (cast to a type, `signed` on a declaration) that `clint::Context::report` turns into
+  edits. `src/test/test_lint_fixes.sh`.
 - `--list-rules` (id, default severity, profile, summary), `--explain=ID`.
 
 **Profiles**: `cc45` (code linked with c45.lib: the parameter block, the
@@ -233,7 +239,8 @@ The "Needs" column is where the rule is checked, as built (above).
 3. Done: `make lint-lib` over the library's C and assembly; the LSP server
    (`tools/ide/lsp-server`) runs both linters on the text being edited
    (`<tool> --format=json <file>`, no other option; `src/diagnostics/runTool.ts`,
-   `runLint`): the rule is the diagnostic's code, the source `cl45` / `al45`.
+   `runLint`): the rule is the diagnostic's code, the source `cl45` / `al45`; a finding's fix is the
+   diagnostic's `data` and a quick fix (`textDocument/codeAction`, #1218).
    Settings `m65.lint.enabled` (on by default), `m65.cl45Path`, `m65.al45Path`
    (else the linters beside cc45 and ca45).
 

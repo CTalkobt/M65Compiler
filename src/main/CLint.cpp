@@ -2,6 +2,7 @@
 #include "CLint.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <functional>
@@ -23,13 +24,115 @@ std::string hex4(int64_t v) {
 
 bool isIo(int64_t a) { return a >= 0xD000 && a <= 0xDFFF; }
 
+// ---- fixes from the source text (#1218) ----
+
+// the end of a C string or character literal starting at i (the quote): the
+// index after its closing quote
+size_t literalEnd(const std::string& s, size_t i) {
+    char q = s[i];
+    for (i++; i < s.size(); i++) {
+        if (s[i] == '\\') { i++; continue; }
+        if (s[i] == q) return i + 1;
+    }
+    return s.size();
+}
+
+bool identCh(char c) { return std::isalnum((unsigned char)c) || c == '_'; }
+
+// mega65-implicit-narrowing: the value after the statement's '=' (from the
+// position on, on the same line) cast to the type it is stored in
+lint::Fix castFix(const std::string& t, int col, const std::string& type) {
+    // (a type as written: words, spaces; not a declarator)
+    if (type.empty() || !std::all_of(type.begin(), type.end(), [](char c) { return identCh(c) || c == ' '; })) return {};
+    size_t i = col > 0 ? (size_t)col - 1 : 0, eq = std::string::npos;
+    int depth = 0;
+    for (; i < t.size(); i++) {
+        char c = t[i];
+        if (c == '"' || c == '\'') { i = literalEnd(t, i) - 1; continue; }
+        if (c == '/' && i + 1 < t.size() && (t[i + 1] == '/' || t[i + 1] == '*')) return {};
+        if (c == '(' || c == '[' || c == '{') depth++;
+        else if (c == ')' || c == ']' || c == '}') depth--;
+        else if (c == ';' && depth == 0) return {};
+        else if (c == '=' && depth == 0) {
+            char p = i ? t[i - 1] : ' ', n = i + 1 < t.size() ? t[i + 1] : ' ';
+            if (n == '=' || std::string("=!<>+-*/%&|^").find(p) != std::string::npos) return {};   // (== or a compound)
+            eq = i;
+            break;
+        }
+    }
+    if (eq == std::string::npos) return {};
+    size_t b = t.find_first_not_of(" \t", eq + 1);
+    if (b == std::string::npos) return {};
+    // the value: to a ';' or ',' outside brackets, or the bracket it is in closing
+    size_t e = b;
+    depth = 0;
+    for (; e < t.size(); e++) {
+        char c = t[e];
+        if (c == '"' || c == '\'') { e = literalEnd(t, e) - 1; continue; }
+        if (c == '/' && e + 1 < t.size() && (t[e + 1] == '/' || t[e + 1] == '*')) return {};
+        if (c == '(' || c == '[' || c == '{') depth++;
+        else if ((c == ')' || c == ']' || c == '}') && depth-- == 0) break;
+        else if ((c == ';' || c == ',') && depth == 0) break;
+    }
+    if (e >= t.size()) return {};   // (it goes on to the next line)
+    while (e > b && (t[e - 1] == ' ' || t[e - 1] == '\t')) e--;
+    std::string v = t.substr(b, e - b);
+    if (v.empty()) return {};
+    // (a name or a number, then calls and indexing, or what is in brackets:
+    // a postfix expression, which a cast takes whole)
+    size_t k = 0;
+    while (k < v.size() && (identCh(v[k]) || v[k] == '.')) k++;
+    if (k == 0 && v[0] != '(') k = v.size() + 1;   // (an operator first: -x, *p, &x)
+    while (k < v.size() && (v[k] == '(' || v[k] == '[')) {
+        int d = 0;
+        for (; k < v.size(); k++) {
+            if (v[k] == '"' || v[k] == '\'') { k = literalEnd(v, k) - 1; continue; }
+            if (v[k] == '(' || v[k] == '[') d++;
+            else if ((v[k] == ')' || v[k] == ']') && --d == 0) break;
+        }
+        k++;
+    }
+    bool simple = k == v.size();
+    std::string cast = "(" + type + ")" + (simple ? v : "(" + v + ")");
+    return {"Cast the value to " + type, {{0, (int)b + 1, 0, (int)e + 1, cast}}};
+}
+
+// mega65-signedness: 'signed' before the type words of a plain parameter or
+// variable: its name at the column or the first time after it on the line
+// (a declaration's position may be its type's); none when another
+// declarator comes first ("int a, b": a would change too)
+lint::Fix signedFix(const std::string& t, int col, const std::string& name) {
+    size_t at = col > 0 ? (size_t)col - 1 : 0;
+    for (;; at++) {
+        at = t.find(name, at);
+        if (at == std::string::npos) return {};
+        if ((at + name.size() >= t.size() || !identCh(t[at + name.size()])) && (!at || !identCh(t[at - 1]))) break;
+    }
+    static const std::set<std::string> typeWords = {"char", "short", "int", "long"};
+    static const std::set<std::string> others = {"const", "volatile", "register"};
+    size_t first = std::string::npos, p = at;
+    for (;;) {
+        while (p && (t[p - 1] == ' ' || t[p - 1] == '\t')) p--;
+        size_t s = p;
+        while (s && identCh(t[s - 1])) s--;
+        if (s == p) break;
+        std::string w = t.substr(s, p - s);
+        if (typeWords.count(w)) first = s;
+        else if (!others.count(w)) break;
+        p = s;
+    }
+    if (first == std::string::npos) return {};
+    return {"Declare '" + name + "' signed", {{0, (int)first + 1, 0, (int)first + 1, "signed "}}};
+}
+
 }  // namespace
 
 void Context::addPragmas(const std::vector<Pragma>& ps) {
     for (const auto& p : ps) engine->suppressFrom(p.file, p.line, p.id, p.restore);
 }
 
-void Context::report(const std::string& id, const std::string& file, int line, int col, const std::string& message) {
+void Context::report(const std::string& id, const std::string& file, int line, int col, const std::string& message,
+                     const lint::FixHint& hint) {
     if (file.empty() || file[0] == '<') return;     // (<complex>: cc45's own source)
     for (const auto& d : systemDirs)
         if (!d.empty() && file.compare(0, d.size(), d) == 0) return;
@@ -43,7 +146,14 @@ void Context::report(const std::string& id, const std::string& file, int line, i
     }
     std::string key = id + "\x01" + file + "\x01" + std::to_string(line) + "\x01" + std::to_string(col) + "\x01" + message;
     if (!seen_.insert(key).second) return;
-    engine->report(id, file, line, col, message);
+    lint::Fix fix;
+    // (the fix in the finding's own file: an editor applies it there)
+    if (hint.kind != lint::FixHint::None && hint.file == file)
+        if (const std::string* t = engine->lineText(file, hint.line)) {
+            fix = hint.kind == lint::FixHint::Cast ? castFix(*t, hint.col, hint.type) : signedFix(*t, hint.col, hint.name);
+            for (auto& e : fix.edits) e.line = e.endLine = hint.line;
+        }
+    engine->report(id, file, line, col, message, fix);
 }
 
 // (registerRules: LintRules.cpp, #708)

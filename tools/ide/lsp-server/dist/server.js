@@ -4370,18 +4370,18 @@ var init_main = __esm({
       }
       DocumentSymbol2.is = is;
     })(DocumentSymbol || (DocumentSymbol = {}));
-    (function(CodeActionKind2) {
-      CodeActionKind2.Empty = "";
-      CodeActionKind2.QuickFix = "quickfix";
-      CodeActionKind2.Refactor = "refactor";
-      CodeActionKind2.RefactorExtract = "refactor.extract";
-      CodeActionKind2.RefactorInline = "refactor.inline";
-      CodeActionKind2.RefactorMove = "refactor.move";
-      CodeActionKind2.RefactorRewrite = "refactor.rewrite";
-      CodeActionKind2.Source = "source";
-      CodeActionKind2.SourceOrganizeImports = "source.organizeImports";
-      CodeActionKind2.SourceFixAll = "source.fixAll";
-      CodeActionKind2.Notebook = "notebook";
+    (function(CodeActionKind3) {
+      CodeActionKind3.Empty = "";
+      CodeActionKind3.QuickFix = "quickfix";
+      CodeActionKind3.Refactor = "refactor";
+      CodeActionKind3.RefactorExtract = "refactor.extract";
+      CodeActionKind3.RefactorInline = "refactor.inline";
+      CodeActionKind3.RefactorMove = "refactor.move";
+      CodeActionKind3.RefactorRewrite = "refactor.rewrite";
+      CodeActionKind3.Source = "source";
+      CodeActionKind3.SourceOrganizeImports = "source.organizeImports";
+      CodeActionKind3.SourceFixAll = "source.fixAll";
+      CodeActionKind3.Notebook = "notebook";
     })(CodeActionKind || (CodeActionKind = {}));
     (function(CodeActionTriggerKind2) {
       CodeActionTriggerKind2.Invoked = 1;
@@ -4412,7 +4412,7 @@ var init_main = __esm({
       }
       CodeActionTag2.is = is;
     })(CodeActionTag || (CodeActionTag = {}));
-    (function(CodeAction2) {
+    (function(CodeAction3) {
       function create(title, kindOrCommandOrEdit, kind) {
         const result = { title };
         let checkKind = true;
@@ -4429,12 +4429,12 @@ var init_main = __esm({
         }
         return result;
       }
-      CodeAction2.create = create;
+      CodeAction3.create = create;
       function is(value) {
         const candidate = value;
         return candidate && Is.string(candidate.title) && (candidate.diagnostics === void 0 || Is.typedArray(candidate.diagnostics, Diagnostic.is)) && (candidate.kind === void 0 || Is.string(candidate.kind)) && (candidate.edit !== void 0 || candidate.command !== void 0) && (candidate.command === void 0 || Command.is(candidate.command)) && (candidate.isPreferred === void 0 || Is.boolean(candidate.isPreferred)) && (candidate.edit === void 0 || WorkspaceEdit.is(candidate.edit)) && (candidate.tags === void 0 || Is.typedArray(candidate.tags, CodeActionTag.is));
       }
-      CodeAction2.is = is;
+      CodeAction3.is = is;
     })(CodeAction || (CodeAction = {}));
     (function(CodeLens2) {
       function create(range, data) {
@@ -10351,10 +10351,23 @@ function parseLintJson(out) {
       column: typeof f.column === "number" && f.column > 0 ? f.column : 1,
       severity: sev,
       message: f.message,
-      rule: f.rule
+      rule: f.rule,
+      ...parseFix(f.fix) ? { fix: parseFix(f.fix) } : {}
     });
   }
   return found;
+}
+function parseFix(v) {
+  if (!v || typeof v !== "object") return void 0;
+  const f = v;
+  if (typeof f.description !== "string" || !Array.isArray(f.edits) || f.edits.length === 0) return void 0;
+  const edits = [];
+  for (const e of f.edits) {
+    const n = (k) => e && typeof e[k] === "number" && e[k] >= 1 ? e[k] : 0;
+    if (!n("line") || !n("column") || !n("endLine") || !n("endColumn") || typeof e.text !== "string") return void 0;
+    edits.push({ line: n("line"), column: n("column"), endLine: n("endLine"), endColumn: n("endColumn"), text: e.text });
+  }
+  return { description: f.description, edits };
 }
 async function runLint(kind, toolPath, filePath, text, flags = []) {
   if (!toolPath || !fs.existsSync(toolPath)) return { diagnostics: [] };
@@ -10440,6 +10453,8 @@ var DocumentManager = class {
     this.asflags = [];
     this.al45Path = "";
     this.lint = false;
+    /** the diagnostics last published per document (their fixes: codeActions) */
+    this.published = /* @__PURE__ */ new Map();
     /** called when a document's text changed (the workspace index) */
     this.onContent = null;
     /** called when a document is closed (its file on disk indexed again) */
@@ -10537,6 +10552,7 @@ var DocumentManager = class {
     }
     this.connection.sendDiagnostics({ uri: document.uri, diagnostics: [] });
     this.docState.delete(document.uri);
+    this.published.delete(document.uri);
     this.onClose?.(document.uri);
   }
   async runDiagnostics(document) {
@@ -10547,10 +10563,22 @@ var DocumentManager = class {
     if (currentGeneration !== state.generationId) {
       return;
     }
+    this.published.set(document.uri, diagnostics);
     this.connection.sendDiagnostics({
       uri: document.uri,
       diagnostics
     });
+  }
+  /**
+   * A diagnostic's fix (#1218): from its data, or (a client that does not
+   * send data back) the published diagnostic at the same place with the same
+   * rule and message.
+   */
+  fixOf(uri, d) {
+    const own = d.data?.fix;
+    if (own) return own;
+    const same = (this.published.get(uri) || []).find((p) => p.code === d.code && p.message === d.message && p.range.start.line === d.range.start.line && p.range.start.character === d.range.start.character);
+    return same?.data?.fix;
   }
   async getDiagnostics(document) {
     const uri = document.uri;
@@ -10582,7 +10610,8 @@ var DocumentManager = class {
       severity: diag.severity === "error" ? import_node.DiagnosticSeverity.Error : diag.severity === "warning" ? import_node.DiagnosticSeverity.Warning : import_node.DiagnosticSeverity.Information,
       message: diag.message,
       source: diag.rule ? language === "c" ? "cl45" : "al45" : language === "c" ? "cc45" : "ca45",
-      ...diag.rule ? { code: diag.rule } : {}
+      ...diag.rule ? { code: diag.rule } : {},
+      ...diag.fix ? { data: { fix: diag.fix } } : {}
     }));
   }
   wordEnd(document, line, col) {
@@ -12282,7 +12311,8 @@ connection.onInitialize((params) => {
     definitionProvider: true,
     workspaceSymbolProvider: true,
     documentSymbolProvider: true,
-    referencesProvider: true
+    referencesProvider: true,
+    codeActionProvider: { codeActionKinds: [import_node5.CodeActionKind.QuickFix] }
   };
   return { capabilities, serverInfo: { name: "MEGA65 CC45/CA45 Language Server", version: "0.2.0" } };
 });
@@ -12320,6 +12350,29 @@ connection.onDocumentSymbol((params) => {
 connection.onReferences((params) => {
   const doc = documentManager.textDocuments.get(params.textDocument.uri);
   return doc ? referencesProvider.onReferences(params, doc) : [];
+});
+connection.onCodeAction((params) => {
+  const uri = params.textDocument.uri;
+  const actions = [];
+  for (const d of params.context.diagnostics) {
+    const fix = documentManager.fixOf(uri, d);
+    if (!fix) continue;
+    actions.push({
+      title: fix.description,
+      kind: import_node5.CodeActionKind.QuickFix,
+      diagnostics: [d],
+      isPreferred: true,
+      edit: {
+        changes: {
+          [uri]: fix.edits.map((e) => ({
+            range: { start: { line: e.line - 1, character: e.column - 1 }, end: { line: e.endLine - 1, character: e.endColumn - 1 } },
+            newText: e.text
+          }))
+        }
+      }
+    });
+  }
+  return actions;
 });
 connection.onRequest("m65/assembly", async (p) => {
   const doc = documentManager.textDocuments.get(p.uri);

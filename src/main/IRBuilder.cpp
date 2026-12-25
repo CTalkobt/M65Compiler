@@ -543,8 +543,9 @@ int IRBuilder::getTypeSize(const std::string& typeName, int ptrLevel) {
 }
 
 // A variable of a plain integer type that is unsigned only by cc45's default
-void IRBuilder::lintOr(const std::string& id, const std::string& file, int line, int col, const std::string& msg, bool note) {
-    if (lintReport) { lintReport(id, file, line, col, msg); return; }
+void IRBuilder::lintOr(const std::string& id, const std::string& file, int line, int col, const std::string& msg, bool note,
+                       const lint::FixHint& hint) {
+    if (lintReport) { lintReport(id, file, line, col, msg, hint); return; }
     warnings_.push_back(formatDiagnostic(file, line, col, note ? Severity::Note : Severity::Warning, msg));
 }
 
@@ -590,9 +591,17 @@ void IRBuilder::lintNarrowing(const IRTypeInfo& to, Expression* value, const AST
     int fb = bytes(value);
     if (fb <= tb) return;
     static const char* const names[] = {"", "char", "int", "", "long"};
+    // the fix: the value cast to the type it is stored in (no change to what is stored)
+    lint::FixHint hint;
+    hint.kind = lint::FixHint::Cast;
+    hint.type = to.typeName;
+    if (to.isSigned && to.typeName.find("signed") == std::string::npos) hint.type = "signed " + to.typeName;
+    hint.file = at.sourceFile;
+    hint.line = at.line;
+    hint.col = at.column;
     lintReport("mega65-implicit-narrowing", at.sourceFile, at.line, at.column,
                std::string(fb == 2 ? "an " : "a ") + names[fb] + " value is stored in " + what + " (" + names[tb] +
-               "): its upper byte" + (fb - tb > 1 ? "s are" : " is") + " dropped; cast it if that is meant");
+               "): its upper byte" + (fb - tb > 1 ? "s are" : " is") + " dropped; cast it if that is meant", hint);
 }
 
 // cl45, mega65-signedness: / % >> whose result differs from standard C's
@@ -616,7 +625,7 @@ void IRBuilder::lintPlainArith(BinaryOperation& node) {
                 lintReport("mega65-signedness", node.sourceFile, node.line, node.column,
                            "'" + vr->name + "' is unsigned (plain integers are unsigned in cc45): compared with " +
                            std::to_string(lit->value) + ", which becomes a large positive value; declare it 'signed' "
-                           "(or use -fsigned-default)");
+                           "(or use -fsigned-default)", signedHint(vr->name));
         }
         return;
     }
@@ -636,7 +645,8 @@ void IRBuilder::lintPlainArith(BinaryOperation& node) {
         if (plainVar(var, name) && negConst(other, v) && !(node.op == ">>" && side == 0)) {
             lintReport("mega65-signedness", node.sourceFile, node.line, node.column,
                        "'" + name + "' is unsigned (plain integers are unsigned in cc45): '" + node.op + "' with " +
-                       std::to_string(v) + " is computed unsigned, not as in standard C; declare it 'signed' (or use -fsigned-default)");
+                       std::to_string(v) + " is computed unsigned, not as in standard C; declare it 'signed' (or use -fsigned-default)",
+                       signedHint(name));
             return;
         }
     }
@@ -654,7 +664,21 @@ void IRBuilder::lintPlainArith(BinaryOperation& node) {
     if (!diff || getExprTypeInfo(l).isSigned) return;
     lintReport("mega65-signedness", node.sourceFile, node.line, node.column,
                "the left operand of '" + node.op + "' is never negative ('" + a + "' is a plain integer, unsigned in cc45): "
-               "the result differs from standard C when the difference is below 0; declare the variables 'signed'");
+               "the result differs from standard C when the difference is below 0; declare the variables 'signed'", {});
+}
+
+// mega65-signedness's fix for a plain parameter: 'signed' in its declaration
+// (where the parser saw its name; none for a local variable)
+lint::FixHint IRBuilder::signedHint(const std::string& name) const {
+    lint::FixHint h;
+    auto it = lintParamAt_.find(name);
+    if (it == lintParamAt_.end() || it->second.line <= 0) return h;
+    h.kind = lint::FixHint::Signed;
+    h.name = name;
+    h.file = it->second.file;
+    h.line = it->second.line;
+    h.col = it->second.col;
+    return h;
 }
 
 bool IRBuilder::plainUnsignedVar(Expression* e, std::string& name) {
@@ -2558,6 +2582,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     }
 
     lintPlainParams_.clear();
+    lintParamAt_.clear();
     signedDefault_ = node.signedDefault;
     for (const auto& p : node.parameters) {
         if (p.isFunctionPointer && p.funcPtrSig) fnPtrSigs_[p.name] = p.funcPtrSig;
@@ -2621,7 +2646,10 @@ void IRBuilder::visit(FunctionDeclaration& node) {
         // (a pointer whose target is not volatile, #825)
         if (p.pointerLevel == 1 && !p.isVolatile && !p.funcPtrSig && typeHasNoVolatile(p.type, 0))
             currentFunc_->plainPtrVregs.insert(vreg.vregId);
-        if (p.isPlainUnsigned) lintPlainParams_.insert(p.name);
+        if (p.isPlainUnsigned) {
+            lintPlainParams_.insert(p.name);
+            lintParamAt_[p.name] = {p.sourceFile, p.line, p.column};
+        }
         currentFunc_->localSlotVregs.insert(vreg.vregId);
         if (p.isRestrict) currentFunc_->restrictVregs.insert(vreg.vregId);
 
@@ -4872,6 +4900,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         IRTypeInfo to;
         to.type = mapType(node.type, 0);
         to.typeName = node.type;
+        to.isSigned = node.isSigned;
         lintNarrowing(to, node.initializer.get(), node, "'" + node.name + "'");
     }
     // (after the declaration, however it returns: a const string's bytes)
@@ -5470,7 +5499,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         localTypeNames_[node.name] = resolvedGlobalTypeName;
         localPtrLevel_[node.name] = node.pointerLevel;
         localSigned_[node.name] = node.isSigned;
-        localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name);
+        localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name); lintParamAt_.erase(node.name);
         localConst_[node.name] = node.isConst && node.pointerLevel == 0;
         localEnc_[node.name] = node.encoding;   // (#778)
         localPointsToConst_[node.name] = node.isConst && node.pointerLevel > 0;
@@ -5520,7 +5549,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         paramArrayDims_.erase(node.name);
     }
     localSigned_[node.name] = node.isSigned;
-    localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name);
+    localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name); lintParamAt_.erase(node.name);
     localConst_[node.name] = node.isConst && node.pointerLevel == 0;
     localEnc_[node.name] = node.encoding;   // (#778)
     localPointsToConst_[node.name] = node.isConst && node.pointerLevel > 0;
@@ -6205,7 +6234,7 @@ void IRBuilder::visit(Assignment& node) {
                 lintReport("mega65-signedness", node.sourceFile, node.line, node.column,
                            "'" + pv->name + "' is unsigned (plain " + ptype + " is unsigned in cc45): " +
                            std::to_string(v) + " becomes " + std::to_string((uint64_t)v & ((1ull << bits) - 1)) +
-                           "; declare it 'signed' (or use -fsigned-default)");
+                           "; declare it 'signed' (or use -fsigned-default)", signedHint(pv->name));
             }
         }
     }
@@ -7349,9 +7378,11 @@ void IRBuilder::visit(BinaryOperation& node) {
             std::string vn;
             std::string what = alwaysFalse ? "< 0 is always false" : ">= 0 is always true";
             std::string key = node.sourceFile + ":" + std::to_string(node.line) + ":" + std::to_string(node.column) + ":lt0";
+            auto* pr = dynamic_cast<VariableReference*>(var);   // (a plain parameter: the fix declares it signed)
             if (!plainUnsignedVar(var, vn) && reportedUnused_.insert(key).second)
                 lintOr("mega65-signedness", node.sourceFile, node.line, node.column,
-                    "comparison of unsigned expression " + what + " (declare it 'signed' if it can be negative)");
+                    "comparison of unsigned expression " + what + " (declare it 'signed' if it can be negative)", false,
+                    pr && locals_.count(pr->name) ? signedHint(pr->name) : lint::FixHint{});
         }
     }
 

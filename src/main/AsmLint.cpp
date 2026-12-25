@@ -329,7 +329,8 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
         }
         for (const auto& [name, t] : defs)
             if (!refs.count(name) && !cc45Labels.count(name))
-                e.report("mega65-unused-label", p.lintTokenFile(*t), t->line, t->column, "local label '" + name + "' is never used");
+                e.report("mega65-unused-label", p.lintTokenFile(*t), t->line, t->column, "local label '" + name + "' is never used",
+                         asmstyle::removeLabelFix(e, p.lintTokenFile(*t), t->line, name));
     }
 
     runPatterns(e, p, mainFile);   // (the configuration's own rules)

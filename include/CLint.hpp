@@ -28,7 +28,10 @@ struct Context {
     // a finding: dropped in a system header, where a NOLINT comment or a
     // pragma covers it, or when the same one was reported before (a function
     // can be lowered twice)
-    void report(const std::string& id, const std::string& file, int line, int col, const std::string& message);
+    // hint: the fix, its edits made from the file's text (#1218; none when the
+    // text is not as expected)
+    void report(const std::string& id, const std::string& file, int line, int col, const std::string& message,
+                const lint::FixHint& hint = {});
 
 private:
     std::set<std::string> scanned_, seen_;
