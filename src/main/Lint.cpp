@@ -622,12 +622,27 @@ std::string Engine::option(const std::string& id, const std::string& dflt) const
     return it == config.options.end() ? dflt : it->second;
 }
 
+const std::string* Engine::lineText(const std::string& file, int line) const {
+    auto f = lines_.find(file);
+    if (f == lines_.end() || line < 1 || line > (int)f->second.size()) return nullptr;
+    return &f->second[line - 1];
+}
+
+int Engine::lineCount(const std::string& file) const {
+    auto f = lines_.find(file);
+    return f == lines_.end() ? 0 : (int)f->second.size();
+}
+
 void Engine::scanSuppressions(const std::string& file, const std::string& text) {
     std::istringstream in(text);
     std::string l;
     int no = 0;
+    auto& kept = lines_[file];
+    kept.clear();
     while (std::getline(in, l)) {
         no++;
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        kept.push_back(l);
         size_t at = l.find("NOLINT");
         if (at == std::string::npos) continue;
         // (in a comment: after ";", "//" or "/*")
@@ -670,11 +685,12 @@ bool Engine::suppressed(const std::string& id, const std::string& file, int line
     return false;
 }
 
-void Engine::report(const std::string& id, const std::string& file, int line, int col, const std::string& message) {
+void Engine::report(const std::string& id, const std::string& file, int line, int col, const std::string& message,
+                    const Fix& fix) {
     Level l = levelOf(id);
     if (l == Level::Off || suppressed(id, file, line)) return;
     auto m = config.messages.find(id);
-    diags_.push_back({file, line, col < 1 ? 1 : col, l, id, m != config.messages.end() ? m->second : message});
+    diags_.push_back({file, line, col < 1 ? 1 : col, l, id, m != config.messages.end() ? m->second : message, fix});
 }
 
 bool Engine::anyError() const {
@@ -700,6 +716,29 @@ std::string jstr(const std::string& s) {
     }
     return o + "\"";
 }
+// the fix as JSON: {"description": ..., "edits": [{"line": ..., ...}]}
+std::string jfix(const Fix& f) {
+    std::string o = "{\"description\": " + jstr(f.description) + ", \"edits\": [";
+    for (size_t i = 0; i < f.edits.size(); i++) {
+        const Edit& e = f.edits[i];
+        o += (i ? ", " : "") + std::string("{\"line\": ") + std::to_string(e.line) + ", \"column\": " + std::to_string(e.col) +
+             ", \"endLine\": " + std::to_string(e.endLine) + ", \"endColumn\": " + std::to_string(e.endCol) +
+             ", \"text\": " + jstr(e.text) + "}";
+    }
+    return o + "]}";
+}
+// SARIF's form: fixes / artifactChanges / replacements (deletedRegion, insertedContent)
+std::string sarifFix(const Fix& f, const std::string& file) {
+    std::string o = "[{\"description\": {\"text\": " + jstr(f.description) + "}, \"artifactChanges\": [{\"artifactLocation\": {\"uri\": " +
+                    jstr(file) + "}, \"replacements\": [";
+    for (size_t i = 0; i < f.edits.size(); i++) {
+        const Edit& e = f.edits[i];
+        o += (i ? ", " : "") + std::string("{\"deletedRegion\": {\"startLine\": ") + std::to_string(e.line) +
+             ", \"startColumn\": " + std::to_string(e.col) + ", \"endLine\": " + std::to_string(e.endLine) +
+             ", \"endColumn\": " + std::to_string(e.endCol) + "}, \"insertedContent\": {\"text\": " + jstr(e.text) + "}}";
+    }
+    return o + "]}]}]";
+}
 const char* sarifLevel(Level l) {
     return l == Level::Error ? "error" : l == Level::Warning ? "warning" : "note";
 }
@@ -717,7 +756,9 @@ void Engine::write(std::ostream& os, const std::string& format, const std::strin
         for (size_t i = 0; i < ds.size(); i++) {
             const auto& d = ds[i];
             os << (i ? ",\n " : "\n ") << "{\"file\": " << jstr(d.file) << ", \"line\": " << d.line << ", \"column\": " << d.col
-               << ", \"severity\": \"" << levelName(d.level) << "\", \"rule\": " << jstr(d.ruleId) << ", \"message\": " << jstr(d.message) << "}";
+               << ", \"severity\": \"" << levelName(d.level) << "\", \"rule\": " << jstr(d.ruleId) << ", \"message\": " << jstr(d.message);
+            if (!d.fix.empty()) os << ", \"fix\": " << jfix(d.fix);
+            os << "}";
         }
         os << (ds.empty() ? "]\n" : "\n]\n");
         return;
@@ -739,7 +780,9 @@ void Engine::write(std::ostream& os, const std::string& format, const std::strin
             const auto& d = ds[i];
             os << (i ? ",\n      " : "\n      ") << "{\"ruleId\": " << jstr(d.ruleId) << ", \"level\": \"" << sarifLevel(d.level)
                << "\", \"message\": {\"text\": " << jstr(d.message) << "}, \"locations\": [{\"physicalLocation\": {\"artifactLocation\": {\"uri\": "
-               << jstr(d.file) << "}, \"region\": {\"startLine\": " << d.line << ", \"startColumn\": " << d.col << "}}}]}";
+               << jstr(d.file) << "}, \"region\": {\"startLine\": " << d.line << ", \"startColumn\": " << d.col << "}}}]";
+            if (!d.fix.empty()) os << ", \"fixes\": " << sarifFix(d.fix, d.file);
+            os << "}";
         }
         os << "]\n  }]\n}\n";
         return;

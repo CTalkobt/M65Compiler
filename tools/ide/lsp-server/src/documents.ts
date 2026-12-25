@@ -9,6 +9,7 @@ import {
 import { TextDocument as TextDocumentType } from 'vscode-languageserver-textdocument';
 import { fileURLToPath } from 'url';
 import { runLint, runTool } from './diagnostics/runTool';
+import { LintFix } from './diagnostics/diagnosticTypes';
 
 interface DocumentState {
   generationId: number;
@@ -30,6 +31,8 @@ export class DocumentManager {
   private asflags: string[] = [];
   private al45Path = '';
   private lint = false;
+  /** the diagnostics last published per document (their fixes: codeActions) */
+  private published: Map<string, Diagnostic[]> = new Map();
   /** called when a document's text changed (the workspace index) */
   onContent: ((doc: TextDocumentType) => void) | null = null;
   /** called when a document is closed (its file on disk indexed again) */
@@ -157,6 +160,7 @@ export class DocumentManager {
     // Clear diagnostics for closed document
     this.connection.sendDiagnostics({ uri: document.uri, diagnostics: [] });
     this.docState.delete(document.uri);
+    this.published.delete(document.uri);
     this.onClose?.(document.uri);
   }
 
@@ -172,10 +176,25 @@ export class DocumentManager {
       return;
     }
 
+    this.published.set(document.uri, diagnostics);
     this.connection.sendDiagnostics({
       uri: document.uri,
       diagnostics,
     });
+  }
+
+  /**
+   * A diagnostic's fix (#1218): from its data, or (a client that does not
+   * send data back) the published diagnostic at the same place with the same
+   * rule and message.
+   */
+  fixOf(uri: string, d: Diagnostic): LintFix | undefined {
+    const own = (d.data as { fix?: LintFix } | undefined)?.fix;
+    if (own) return own;
+    const same = (this.published.get(uri) || []).find((p) =>
+      p.code === d.code && p.message === d.message &&
+      p.range.start.line === d.range.start.line && p.range.start.character === d.range.start.character);
+    return (same?.data as { fix?: LintFix } | undefined)?.fix;
   }
 
   private async getDiagnostics(document: TextDocumentType): Promise<Diagnostic[]> {
@@ -222,6 +241,7 @@ export class DocumentManager {
       message: diag.message,
       source: diag.rule ? (language === 'c' ? 'cl45' : 'al45') : (language === 'c' ? 'cc45' : 'ca45'),
       ...(diag.rule ? { code: diag.rule } : {}),
+      ...(diag.fix ? { data: { fix: diag.fix } } : {}),
     }));
   }
 

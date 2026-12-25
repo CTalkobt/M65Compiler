@@ -17,6 +17,7 @@
 #include <set>
 #include <sstream>
 
+#include "AsmStyle.hpp"
 #include "AssemblerParser.hpp"
 
 namespace asmlint {
@@ -478,8 +479,11 @@ void runFlow(lint::Engine& e, AssemblerParser& p, const std::string& mainFile,
         }
         if ((n.fx.kill & n.liveOut) || fromMacro(n)) continue;
         unsigned r = n.fx.kill & REGS;
+        // (the fix: a load of a value or a transfer does nothing else; the
+        // rule leaves out I/O reads)
         e.report("mega65-dead-reg-write", fileOf(s), s.line, 1,
-                 "'" + text(n) + "': " + regName(r) + " is written again before anything reads it, and nothing tests its flags");
+                 "'" + text(n) + "': " + regName(r) + " is written again before anything reads it, and nothing tests its flags",
+                 asmstyle::removeInstructionFix(e, fileOf(s), s.line, n.m, "Remove '" + text(n) + "'"));
     }
 
     // ---- mega65-flag-stale (straight-line) ----
@@ -593,7 +597,8 @@ void runFlow(lint::Engine& e, AssemblerParser& p, const std::string& mainFile,
                 if (!n.key.empty() && same[r].count(n.key) && (!(n.liveOut & NZ) || flagsOf == r) && !fromMacro(n)) {
                     std::string what = n.key[0] == '#' ? "that value" : "that byte's value";
                     e.report("mega65-redundant-load", fileOf(s), s.line, 1,
-                             "'" + text(n) + "': " + regName(r) + " already holds " + what);
+                             "'" + text(n) + "': " + regName(r) + " already holds " + what,
+                             asmstyle::removeInstructionFix(e, fileOf(s), s.line, n.m, "Remove the load"));
                 } else {
                     same[r].clear();
                     if (!n.key.empty()) same[r].insert(n.key);
@@ -612,7 +617,9 @@ void runFlow(lint::Engine& e, AssemblerParser& p, const std::string& mainFile,
                         std::snprintf(b, sizeof b, "$%02X", n.v);
                         e.report("mega65-dead-store", fileOf(*S[first.stmt]), line(first), 1,
                                  "'" + text(first) + "': " + b + " is stored again (line " + std::to_string(s.line) +
-                                 ") before anything reads it");
+                                 ") before anything reads it",
+                                 asmstyle::removeInstructionFix(e, fileOf(*S[first.stmt]), line(first), first.m,
+                                                                "Remove the first store"));
                     }
                     stored[n.v] = (int)i;
                 } else if (md != AM::ABSOLUTE || !n.hasV || n.v < 0x100) {

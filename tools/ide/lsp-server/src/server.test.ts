@@ -314,6 +314,16 @@ describe('linters', () => {
     assert.deepEqual(parseLintJson('{}'), []);
   });
 
+  test('a finding\'s fix (#1218); a malformed one is left out', () => {
+    const fix = { description: 'Remove the load', edits: [{ line: 4, column: 1, endLine: 5, endColumn: 1, text: '' }] };
+    const f = parseLintJson(JSON.stringify([{ file: 'a.s', line: 4, column: 1, severity: 'info', rule: 'mega65-redundant-load', message: 'm', fix }]));
+    assert.deepEqual(f[0].fix, fix);
+    const bad = parseLintJson(JSON.stringify([{ file: 'a.s', line: 4, column: 1, severity: 'info', rule: 'r', message: 'm',
+      fix: { description: 'x', edits: [{ line: 0, column: 1, endLine: 1, endColumn: 1, text: '' }] } }]));
+    assert.equal(bad.length, 1);
+    assert.equal(bad[0].fix, undefined);
+  });
+
   test('cl45 on unsaved text, its .cc45-lint.yml, a file that does not compile', { skip, timeout: 30000 }, async () => {
     const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'm65lint-'));
     try {
@@ -426,6 +436,25 @@ describe('language server', () => {
         assert.equal(ld[0].code, 'mega65-io-not-volatile');
         assert.equal(ld[0].source, 'cl45');
         assert.equal(ld[0].range.start.line, 1);
+      }
+
+      // a finding's fix as a quick fix (#1218): from the diagnostic's data, or
+      // the published one when a client sends no data back
+      if (fs.existsSync(path.join(ROOT, 'bin', 'al45'))) {
+        send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri: uri('r.s45'), languageId: 'm65-asm', version: 1,
+          text: 'start:\n    lda #0\n    lda #0\n    sta $d020\n    rts\n' } } });
+        await until(() => (diags.get(uri('r.s45')) ?? []).some((d) => d.code === 'mega65-redundant-load'));
+        const rd = diags.get(uri('r.s45'))!.find((d) => d.code === 'mega65-redundant-load')! as unknown as { data?: unknown };
+        type Action = { title: string; kind: string; edit: { changes: Record<string, { range: { start: { line: number; character: number }; end: { line: number } }; newText: string }[]> } };
+        for (const d of [rd, { ...rd, data: undefined }]) {
+          const acts = await req<Action[]>('textDocument/codeAction', { textDocument: { uri: uri('r.s45') },
+            range: (d as unknown as { range: object }).range, context: { diagnostics: [d] } });
+          assert.equal(acts.length, 1, JSON.stringify(acts));
+          assert.equal(acts[0].title, 'Remove the load');
+          assert.equal(acts[0].kind, 'quickfix');
+          assert.deepEqual(acts[0].edit.changes[uri('r.s45')],
+            [{ range: { start: { line: 2, character: 0 }, end: { line: 3, character: 0 } }, newText: '' }]);
+        }
       }
 
       // a .c file another editor opens as 'cpp' is still C

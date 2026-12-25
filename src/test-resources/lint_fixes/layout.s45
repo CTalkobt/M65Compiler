@@ -1,0 +1,10 @@
+; layout fixture for the style rules' fixes (#1218): af45's layout, line by line
+	* = $2000
+start:	lda #1
+  sta $d020   ;  border
+      ldx  #2   
+@loop:   dex // count down
+    bne @loop
+        .byte 1, 2
+CONST = 3
+   rts

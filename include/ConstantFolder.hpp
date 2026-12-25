@@ -5,6 +5,7 @@
 #include "AddressTemplateDetector.hpp"
 #include "Diagnostic.hpp"
 #include "ConstEval.hpp"
+#include "LintFix.hpp"
 #include <cmath>
 #include <memory>
 #include <functional>
@@ -43,7 +44,8 @@ public:
     // folding and constant propagation can remove the comparison.
     std::vector<std::string> warnings;
     // cl45: the plain-unsigned warnings go here instead (its rule mega65-signedness)
-    std::function<void(const ASTNode&, const std::string&)> plainHook;
+    // (hint: 'signed' in the variable's declaration, its edits CLint's; #1218)
+    std::function<void(const ASTNode&, const std::string&, const lint::FixHint&)> plainHook;
 
     // A folded literal's value as its type says ((unsigned)65536 is 0):
     // conditions and alignments are decided on it, not on the raw value
@@ -437,6 +439,8 @@ public:
 
     void visit(VariableDeclaration& node) override {
         plainUnsigned_[node.name] = node.isPlainUnsigned ? node.type : std::string();
+        if (node.isPlainUnsigned) plainAt_[node.name] = {node.sourceFile, node.line, node.column};
+        else plainAt_.erase(node.name);
         if (node.isPlainUnsigned && node.arrayDims.empty() && node.initializer) {
             VariableReference ref(node.name);
             checkPlainStore(&ref, node.initializer.get(), *node.initializer);
@@ -828,10 +832,12 @@ public:
         knownConstants.clear(); // Fresh state for new function
         boolVars.clear();
         auto savedPlain = plainUnsigned_;   // the function's locals stay in it
+        auto savedAt = plainAt_;
         ConstScope scope(*this);
         // Record parameter types
         for (const auto& param : node.parameters) {
             plainUnsigned_[param.name].clear();
+            plainAt_.erase(param.name);
             constVars.erase(param.name);        // hides a const global
             innerConstVars.erase(param.name);
             constPointerVars.erase(param.name);
@@ -850,6 +856,7 @@ public:
         // We just need to call accept on it directly, not fold it via the helper.
         if (node.body) node.body->accept(*this);
         plainUnsigned_ = std::move(savedPlain);
+        plainAt_ = std::move(savedAt);
         // We don't set lastStmt here, as FunctionDeclaration is modified in place
     }
 
@@ -894,6 +901,8 @@ private:
 
     // name -> its declared type when it is a plain (default-unsigned) integer, else ""
     std::map<std::string, std::string> plainUnsigned_;
+    struct PlainAt { std::string file; int line = 0, col = 0; };
+    std::map<std::string, PlainAt> plainAt_;   // where a plain variable is declared (the fix)
     std::set<std::string> warned_;
 
     std::string plainVarType(Expression* e, std::string& name) {
@@ -929,7 +938,16 @@ private:
         if (!warned_.insert(key).second) return;
         std::string msg = "'" + name + "' is unsigned (plain " + type + " is unsigned in cc45): " + what +
                           "; declare it 'signed' (or use -fsigned-default)";
-        if (plainHook) plainHook(at, msg);
+        lint::FixHint hint;
+        auto p = plainAt_.find(name);
+        if (p != plainAt_.end() && p->second.line > 0) {
+            hint.kind = lint::FixHint::Signed;
+            hint.name = name;
+            hint.file = p->second.file;
+            hint.line = p->second.line;
+            hint.col = p->second.col;
+        }
+        if (plainHook) plainHook(at, msg, hint);
         else warnings.push_back(formatDiagnostic(at.sourceFile, at.line, at.column, Severity::Warning, msg));
     }
     // x = -1 / int x = -1

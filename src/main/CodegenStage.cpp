@@ -105,7 +105,9 @@ void CodegenStage::generateIR() {
 
     if (lint_)
         builder.lintReport = [this](const std::string& id, const std::string& file, int line, int col,
-                                    const std::string& msg) { lint_->report(id, file, line, col, msg); };
+                                    const std::string& msg, const lint::FixHint& hint) {
+            lint_->report(id, file, line, col, msg, hint);
+        };
 
     // Generate IR from AST
     builder.generate(*ast_);

@@ -1,4 +1,6 @@
 import {
+  CodeAction,
+  CodeActionKind,
   createConnection,
   DidChangeConfigurationNotification,
   FileChangeType,
@@ -120,6 +122,7 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     workspaceSymbolProvider: true,
     documentSymbolProvider: true,
     referencesProvider: true,
+    codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix] },
   };
   return { capabilities, serverInfo: { name: 'MEGA65 CC45/CA45 Language Server', version: '0.2.0' } };
 });
@@ -167,6 +170,32 @@ connection.onDocumentSymbol((params) => {
 connection.onReferences((params) => {
   const doc = documentManager.textDocuments.get(params.textDocument.uri);
   return doc ? referencesProvider.onReferences(params, doc) : [];
+});
+
+// the linters' fixes (#1218) as quick fixes: one per diagnostic in the
+// request that has one (al45 / cl45 "fix": 1-based, the end exclusive)
+connection.onCodeAction((params): CodeAction[] => {
+  const uri = params.textDocument.uri;
+  const actions: CodeAction[] = [];
+  for (const d of params.context.diagnostics) {
+    const fix = documentManager.fixOf(uri, d);
+    if (!fix) continue;
+    actions.push({
+      title: fix.description,
+      kind: CodeActionKind.QuickFix,
+      diagnostics: [d],
+      isPreferred: true,
+      edit: {
+        changes: {
+          [uri]: fix.edits.map((e) => ({
+            range: { start: { line: e.line - 1, character: e.column - 1 }, end: { line: e.endLine - 1, character: e.endColumn - 1 } },
+            newText: e.text,
+          })),
+        },
+      },
+    });
+  }
+  return actions;
 });
 
 // m65/assembly {uri, line}: the C document compiled to assembly (cc45 -S)
