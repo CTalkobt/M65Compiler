@@ -3068,6 +3068,18 @@
    "doc": ""
   },
   {
+   "name": "inet_ntop",
+   "header": "net.h",
+   "signature": "__fastcall__ const char *inet_ntop(signed int af, const void *src, char *dst, socklen_t size)",
+   "doc": ""
+  },
+  {
+   "name": "inet_pton",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int inet_pton(signed int af, const char *src, void *dst)",
+   "doc": "Text to an address and back, AF_INET or AF_INET6 (#889; stdlib/net_pton.c, stdlib/net_ntop.c: a member each). inet_pton: src \"a.b.c.d\" (AF_INET: four decimal parts 0-255, no leading zeros) or an IPv6 address (AF_INET6: up to eight groups of 1-4 hex digits, one \"::\" for a run of zero groups, the last 32 bits may be \"a.b.c.d\"; hex letters in either case, PETSCII or ASCII); 4 or 16 bytes in network order to dst. 1, 0 when src is not one, -1 EAFNOSUPPORT. inet_ntop: the address at src as text in dst (size bytes: INET_ADDRSTRLEN or INET6_ADDRSTRLEN is always room); IPv6 as RFC 5952 writes it (lower case, no leading zeros, the longest run of two or more zero groups as \"::\", the first when two are as long; an IPv4-mapped address \"::ffff:a.b.c.d\"); its letters are cc45's string literals' (PETSCII: 'a' is $41, so strcmp with a literal works). dst, or NULL with errno ENOSPC (size too small) or EAFNOSUPPORT."
+  },
+  {
    "name": "input_flush",
    "header": "input.h",
    "signature": "void input_flush(void)",

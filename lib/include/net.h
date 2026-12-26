@@ -71,6 +71,8 @@
 
 #define AF_INET      2
 #define PF_INET      AF_INET
+#define AF_INET6     10                  /* IPv6 addresses (#889): inet_pton / inet_ntop so far */
+#define PF_INET6     AF_INET6
 /* SOCK_STREAM names net_tcp.s45's __net_sock_stream (1), so a program that uses
  * it links TCP and one that does not, does not: its value is 1, but it is
  * not a constant expression (no case label) */
@@ -81,6 +83,7 @@ extern const signed int __net_sock_stream;
 #define IPPROTO_ICMP 1
 #define IPPROTO_TCP  6
 #define IPPROTO_UDP  17
+#define IPPROTO_ICMPV6 58
 
 typedef unsigned long in_addr_t;         /* network byte order */
 typedef unsigned int in_port_t;          /* network byte order */
@@ -107,6 +110,47 @@ struct sockaddr_in {
     unsigned char sin_zero[8];
 };
 
+/* IPv6 (#889). Only the addresses so far: inet_pton / inet_ntop, the
+ * constants and the tests below; sockets take AF_INET alone (EAFNOSUPPORT). */
+struct in6_addr {
+    unsigned char s6_addr[16];           /* network byte order */
+};
+
+struct sockaddr_in6 {                    /* 28 bytes */
+    sa_family_t sin6_family;             /* AF_INET6 */
+    in_port_t sin6_port;
+    unsigned long sin6_flowinfo;
+    struct in6_addr sin6_addr;
+    unsigned long sin6_scope_id;
+};
+
+/* Room for either family's address (sizeof: 28) */
+struct sockaddr_storage {
+    sa_family_t ss_family;
+    unsigned char __ss_data[26];
+};
+
+#define INET_ADDRSTRLEN  16              /* "255.255.255.255" and its NUL */
+#define INET6_ADDRSTRLEN 46              /* "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255" and its NUL */
+
+/* :: and ::1 (stdlib/net6_addrs.c), and initializers for them */
+extern const struct in6_addr in6addr_any;
+extern const struct in6_addr in6addr_loopback;
+#define IN6ADDR_ANY_INIT      {{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }}
+#define IN6ADDR_LOOPBACK_INIT {{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }}
+
+/* What kind of address *a (a const struct in6_addr *) is: macros, no code */
+#define __IN6_L(a, i) (((const unsigned long *)(a)->s6_addr)[i])
+#define IN6_IS_ADDR_UNSPECIFIED(a) ((__IN6_L(a, 0) | __IN6_L(a, 1) | __IN6_L(a, 2) | __IN6_L(a, 3)) == 0)
+#define IN6_IS_ADDR_LOOPBACK(a)    ((__IN6_L(a, 0) | __IN6_L(a, 1) | __IN6_L(a, 2)) == 0 && \
+                                    __IN6_L(a, 3) == 0x01000000UL)
+#define IN6_IS_ADDR_V4MAPPED(a)    ((__IN6_L(a, 0) | __IN6_L(a, 1)) == 0 && __IN6_L(a, 2) == 0xFFFF0000UL)
+#define IN6_IS_ADDR_MULTICAST(a)   ((a)->s6_addr[0] == 0xFF)
+#define IN6_IS_ADDR_LINKLOCAL(a)   ((a)->s6_addr[0] == 0xFE && ((a)->s6_addr[1] & 0xC0) == 0x80)
+#define IN6_IS_ADDR_SITELOCAL(a)   ((a)->s6_addr[0] == 0xFE && ((a)->s6_addr[1] & 0xC0) == 0xC0)
+#define IN6_ARE_ADDR_EQUAL(a, b)   (__IN6_L(a, 0) == __IN6_L(b, 0) && __IN6_L(a, 1) == __IN6_L(b, 1) && \
+                                    __IN6_L(a, 2) == __IN6_L(b, 2) && __IN6_L(a, 3) == __IN6_L(b, 3))
+
 struct hostent {
     char *h_name;
     char **h_aliases;
@@ -125,6 +169,22 @@ __fastcall__ unsigned long ntohl(unsigned long v);
 /* "a.b.c.d" to an address (INADDR_NONE if it is not one) and back (a static buffer) */
 __fastcall__ in_addr_t inet_addr(const char *cp);
 __fastcall__ char *inet_ntoa(struct in_addr in);
+/* Text to an address and back, AF_INET or AF_INET6 (#889; stdlib/net_pton.c,
+ * stdlib/net_ntop.c: a member each).
+ * inet_pton: src "a.b.c.d" (AF_INET: four decimal parts 0-255, no leading
+ *   zeros) or an IPv6 address (AF_INET6: up to eight groups of 1-4 hex
+ *   digits, one "::" for a run of zero groups, the last 32 bits may be
+ *   "a.b.c.d"; hex letters in either case, PETSCII or ASCII); 4 or 16 bytes
+ *   in network order to dst. 1, 0 when src is not one, -1 EAFNOSUPPORT.
+ * inet_ntop: the address at src as text in dst (size bytes: INET_ADDRSTRLEN
+ *   or INET6_ADDRSTRLEN is always room); IPv6 as RFC 5952 writes it (lower
+ *   case, no leading zeros, the longest run of two or more zero groups as
+ *   "::", the first when two are as long; an IPv4-mapped address
+ *   "::ffff:a.b.c.d"); its letters are cc45's string literals' (PETSCII:
+ *   'a' is $41, so strcmp with a literal works). dst, or NULL with errno
+ *   ENOSPC (size too small) or EAFNOSUPPORT. */
+__fastcall__ signed int inet_pton(signed int af, const char *src, void *dst);
+__fastcall__ const char *inet_ntop(signed int af, const void *src, char *dst, socklen_t size);
 
 /* Sockets: -1 and errno on an error */
 __fastcall__ signed int socket(signed int domain, signed int type, signed int protocol);
