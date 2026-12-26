@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: `gethostbyname2` (#889, step 6)
+
+- `gethostbyname2(name, AF_INET6)`: an IPv6 address as it is, else an AAAA query to the DNS server from the router
+  advertisement (RDNSS) or `net_config6`, else to the IPv4 DNS server. `AF_INET` is `gethostbyname`.
+- Tests: `test_net6c_xemu.c` (an AAAA answer after a CNAME, an address without a query, NXDOMAIN, `EAFNOSUPPORT`). The
+  TCP test of step 5 and this one are separate programs: together with SLAAC they reach past $C0C0, where the
+  results are written.
+
 ### `<net.h>`: TCP over IPv6 (#889, step 5)
 
 - `socket(AF_INET6, SOCK_STREAM, 0)`: `connect`, `listen` / `accept` (a `sockaddr_in6` for the peer), `send`, `recv`,
