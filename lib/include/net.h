@@ -193,6 +193,26 @@ __fastcall__ signed int net_leave(in_addr_t group);
  * open (both ends connecting to each other at once). About 530 bytes of code:
  * left out unless named, for programs tight on bank 0. */
 #define NET_TCP_FULL __asm__(".extern ___net_tcp_full")
+/* IPv4 fragment reassembly (#888): at file scope in one of the program's
+ * files,
+ *   NET_REASSEMBLY(n);
+ * takes fragmented datagrams of up to n bytes of payload (1480 to 16384; a
+ * multiple of 8), else dropped as before. One datagram at a time, kept in
+ * a buffer of n bytes net_init takes from the far heap (bank 5, else 4;
+ * -1 ENOMEM when it cannot) and a bitmap of n / 64 bytes in the program's
+ * BSS; a fragment of another datagram is dropped while one is under way,
+ * for at most 5 s from its first fragment. A datagram that fits the frame
+ * buffer (NET_FRAME_SIZE) is taken as one frame would be: UDP, TCP, ICMP
+ * (a ping of up to 1472 bytes sent in fragments is answered in one frame).
+ * A longer one is taken for UDP only, into its socket's ring, which must
+ * hold it and 8 bytes more (NET_SOCKETS(n, buf)): recvfrom gets it whole.
+ * About 1.4 KB of code. Sending never fragments (DF). */
+#define NET_REASSEMBLY(n)                                                                        \
+    __asm__(".extern ___net_reasm\n.global ___net_reasm_max, ___net_reasm_mapn, ___net_reasm_map\n" \
+            "___net_reasm_max = " #n "\n___net_reasm_mapn = (" #n " + 63) / 64\n"                \
+            ".assert " #n " >= 1480 && " #n " <= 16384 && (" #n " & 7) == 0, "                      \
+            "\"NET_REASSEMBLY: 1480 to 16384, a multiple of 8\"\n"                                \
+            ".segment \"bss\"\n___net_reasm_map: .res (" #n " + 63) / 64\n")
 #define SOL_SOCKET   1
 #define SO_KEEPALIVE 9
 __fastcall__ signed int setsockopt(signed int s, signed int level, signed int optname, const void *optval,

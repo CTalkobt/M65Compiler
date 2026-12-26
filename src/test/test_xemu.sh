@@ -543,6 +543,24 @@ else
     echo "FAIL: net_arp_probe or gethostbyaddr linked where not used (or no map)"
     failed=$((failed + 1))
 fi
+echo "Testing test_net_frag_xemu.c (<net.h>'s IPv4 fragment reassembly; #888)..."
+xemu_case "FAIL: test_net_frag_xemu.c (compilation/linking failed)" "src/test-resources/test_net_frag_xemu.c" "build/test/test_net_frag_xemu.prg" -- "test_net_frag" "build/test/test_net_frag_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net_frag_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_frag_xemu.c" "build/test/test_net_frag_stack_xemu.prg" "-fno-zpcall" -- "test_net_frag_stack" "build/test/test_net_frag_stack_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+# reassembly only with NET_REASSEMBLY (#888)
+mkdir -p build/test/net888m
+printf '#include <net.h>\nint main(void) { net_init(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/net888m/plain.c
+printf '#include <net.h>\nNET_REASSEMBLY(2048);\nint main(void) { net_init(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/net888m/reasm.c
+if $CC build/test/net888m/plain.c -o build/test/net888m/plain.prg -Wl,-m 2>/dev/null > build/test/net888m/plain.map &&
+   $CC build/test/net888m/reasm.c -o build/test/net888m/reasm.prg -Wl,-m 2>/dev/null > build/test/net888m/reasm.map &&
+   ! grep -q " ___net_reasm$" build/test/net888m/plain.map && grep -q " ___net_reasm$" build/test/net888m/reasm.map &&
+   printf '#include <net.h>\nNET_REASSEMBLY(100);\nint main(void) { return 0; }\n' > build/test/net888m/bad.c &&
+   ! $CC build/test/net888m/bad.c -o build/test/net888m/bad.prg >/dev/null 2>&1; then
+    echo "PASS: net_reasm linked only by NET_REASSEMBLY; NET_REASSEMBLY(100) refused"
+    passed=$((passed + 1))
+else
+    echo "FAIL: net_reasm linked without NET_REASSEMBLY, or not with it, or NET_REASSEMBLY(100) taken (or no map)"
+    failed=$((failed + 1))
+fi
 echo "Testing test_net_mcast_xemu.c (<net.h>'s multicast and IGMPv2; #887)..."
 xemu_case "FAIL: test_net_mcast_xemu.c (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_xemu.prg" -- "test_net_mcast" "build/test/test_net_mcast_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
 xemu_case "FAIL: test_net_mcast_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_stack_xemu.prg" "-fno-zpcall" -- "test_net_mcast_stack" "build/test/test_net_mcast_stack_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"

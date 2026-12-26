@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: IPv4 fragment reassembly (#888)
+
+- `NET_REASSEMBLY(n);` at file scope takes fragmented datagrams with up to `n` bytes of payload (1480 to 16384). One
+  datagram at a time, in a buffer from the far heap, with a 5 s timeout. Datagrams that fit a frame work for UDP, TCP
+  and ICMP; longer ones go to UDP sockets whole (the ring must hold them). Without the macro, fragments are dropped as
+  before (67 bytes more in the core).
+- Tests: `test_net_frag_xemu.c`, a map check, `src/test/hw/net888_hw.c` (passed on a MEGA65).
+
 ### `<net.h>`: DHCP, ARP and DNS additions (#899)
 
 - `net_dhcp` takes a second DNS server (option 6) and the domain name (option 15, in PETSCII):
