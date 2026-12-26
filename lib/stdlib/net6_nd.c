@@ -29,7 +29,7 @@ static unsigned char nd_mac[NN][6];
 static unsigned char nd_n, nd_next;
 static unsigned char asked[16];
 static clock_t asked_at;
-static unsigned char nd_tx[14 + 40 + 8 + 8 + 20 * 4];   /* NS / NA, or an MLD report of up to 4 groups */
+static unsigned char nd_tx[14 + 40 + 8 + 8 + 20 * 7];   /* NS / NA, or an MLD report: 3 groups of ours, 4 joined */
 
 __fastcall__ void __net6_eui64(unsigned char *a) {
     const unsigned char *m = __net_cfg + 16;
@@ -153,7 +153,7 @@ __fastcall__ void __net6_mld_report(void) {
     unsigned char *m = nd_tx + 54, *r = m + 16;
     const unsigned char *ll = (const unsigned char *)&__net6_cfg.ll;
     const unsigned char *ga = (const unsigned char *)&__net6_cfg.addr;
-    unsigned char n = 0, any = IN6_IS_ADDR_UNSPECIFIED((const struct in6_addr *)ll);
+    unsigned char n = 0, k, any = IN6_IS_ADDR_UNSPECIFIED((const struct in6_addr *)ll);
     memcpy(m, hbh, 8);
     memset(m + 8, 0, 8);
     m[8] = 143;
@@ -168,6 +168,9 @@ __fastcall__ void __net6_mld_report(void) {
         __net6_snm(h, __net6_tent);
         if (memcmp(g, h, 16)) { r = record(r, h); ++n; }
     }
+    k = __net6_mc_records(r);                    /* net_join6's groups (net6_join.c; weak: none) */
+    n += k;
+    r += (unsigned int)k * 20;
     m[15] = n;
     __net6_src_any = any;
     __net6_out(nd_tx, mldv2, NH_HOPOPT, (unsigned int)(r - m), 0);

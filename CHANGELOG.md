@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: `net_join6` / `net_leave6` (#889, step 7)
+
+- IPv6 multicast groups, as `net_join` / `net_leave` for IPv4: up to 4 groups; a datagram to a joined group goes to
+  the UDP socket bound to its port. MLDv2 reports tell routers and switches (also in answers to MLD queries).
+- Tests: `test_net6c_xemu.c` [2] (the report, a datagram taken and another group's dropped, `EINVAL`, `ENOMEM`, the
+  leave report, datagrams dropped after leaving).
+
 ### `<net.h>`: `gethostbyname2` (#889, step 6)
 
 - `gethostbyname2(name, AF_INET6)`: an IPv6 address as it is, else an AAAA query to the DNS server from the router
