@@ -42,6 +42,24 @@
  * cleared at the end; about 3 s each (stdlib_asm/ed25519_sign.s45, 650 bytes,
  * linked only when used).
  *
+ * AES-256 in CTR mode (FIPS 197, SP 800-38A; #941): aes256_ctr_init(&c,
+ * key, iv) then aes256_ctr_crypt(&c, data, len) any number of times: the
+ * keystream xored over data in place (encrypting and decrypting are one);
+ * the counter block a 128-bit big-endian number. Small amounts: about 4 ms
+ * a 16-byte block (stdlib_asm/aes256.s45, 780 bytes).
+ *
+ * bcrypt_pbkdf(pass, passlen, salt, saltlen, key, keylen, rounds) (#941):
+ * OpenBSD's key derivation, which OpenSSH's private key files take: keylen
+ * bytes (1-1024) into key from passlen bytes of passphrase (as they are:
+ * ssh.h's functions convert theirs to ASCII) and the salt. 0, or -1: EINVAL
+ * (a length or rounds 0, keylen over 1024), ENOMEM (no far memory for
+ * Blowfish's 4 KB copy). Slow by design: ceil(keylen / 32) x rounds bcrypt
+ * hashes, about 6.1 s each (Blowfish's state as byte planes,
+ * stdlib_asm/bcrypt_core.s45: 4.2 KB of state, 1.1 KB of code); an SSH key
+ * (48 bytes) takes 2 x rounds hashes: 12 s a round.
+ * bcrypt_pbkdf_set_progress(fn): fn (0: none) called after each hash with
+ * the hashes done and their total, e.g. to show progress.
+ *
  * crypto_random(buf, n): random bytes for keys, from the MEGA65's hardware
  * random number generator ($D7EF, a ring-oscillator source) conditioned by
  * SHA-256 with a pool kept between calls (stdlib/crypto_random.c).
@@ -110,5 +128,19 @@ __fastcall__ void chacha20_poly1305_encrypt(unsigned char *ct, unsigned char tag
 __fastcall__ signed int chacha20_poly1305_decrypt(unsigned char *pt, const unsigned char *ct, unsigned int len,
                                      const unsigned char tag[16], const unsigned char *aad, unsigned int aad_len,
                                      const unsigned char key[32], const unsigned char nonce[12]);
+
+typedef struct {
+    unsigned char rk[240];              /* the round keys */
+    unsigned char ctr[16];              /* the counter block */
+    unsigned char ks[16];               /* its keystream */
+    unsigned char n;                    /* the keystream's bytes used */
+} aes256_ctr_ctx;
+__fastcall__ void aes256_ctr_init(aes256_ctr_ctx *c, const unsigned char key[32], const unsigned char iv[16]);
+__fastcall__ void aes256_ctr_crypt(aes256_ctr_ctx *c, unsigned char *data, unsigned int len);
+
+__fastcall__ signed int bcrypt_pbkdf(const void *pass, unsigned int passlen, const unsigned char *salt,
+                                     unsigned int saltlen, unsigned char *key, unsigned int keylen,
+                                     unsigned int rounds);
+void bcrypt_pbkdf_set_progress(void (*fn)(unsigned int done, unsigned int total));
 
 #endif
