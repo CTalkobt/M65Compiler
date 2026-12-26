@@ -28,7 +28,12 @@
  *   [7] net_ping6 (step 3): a reply from off the link (its data, hop limit,
  *       sequence); time exceeded with net_ping6_hops(1); address
  *       unreachable; packet too big; a silent address (ETIMEDOUT); EMSGSIZE
- *   [8] $AA sentinel
+ *   [8] UDP over IPv6 (step 4): sendto the router's echo port and recvfrom
+ *       its answer (a sockaddr_in6: family, port, address; 28); a short
+ *       sockaddr (EINVAL); too long (EMSGSIZE); bound to [::]:5000, a
+ *       datagram taken with its sender, one without a checksum dropped;
+ *       connected: its peer's only; ::ffff:a.b.c.d goes by IPv4 (ARP)
+ *   [9] $AA sentinel
  */
 #include <net.h>
 #include <errno.h>
@@ -57,6 +62,7 @@ static unsigned char last[FMAX];                /* the last frame the stack sent
 static unsigned int lastlen, sent;
 static unsigned char dad_ns, mld, rs, rs_ok, bad_sum, peer_on, ns_peer;
 static unsigned char last_na[FMAX];
+static unsigned char udp_n;
 static unsigned char na_n;
 
 static unsigned int g16(const unsigned char *p) { return ((unsigned int)p[0] << 8) | p[1]; }
@@ -176,6 +182,21 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
         if (u[0] == 58 && u[2] == 5 && u[3] == 2 && ip[7] == 1 && dst[15] == 0x16 && u[8] == 143 &&
             !csum6(ip, u + 8, n - 8, 58) && buf[0] == 0x33 && buf[5] == 0x16)
             mld++;
+        return 1;
+    }
+    if (nh == 17) {                             /* UDP: the router's echo port */
+        if (csum6(ip, u, n, 17) || !(u[6] | u[7])) { bad_sum++; return 1; }
+        udp_n++;
+        if (g16(u + 2) == 7 && !memcmp(buf, r_mac, 6) && n <= 120) {
+            static unsigned char e[128];
+            unsigned char *f;
+            memcpy(e, u, n);
+            p16(e, 7);
+            p16(e + 2, g16(u));
+            e[6] = e[7] = 0;
+            f = put6(r_mac, my_mac, dst, src, 17, 60, e, n, 0);
+            if (f) p16(f + 60, csum6(f + 14, f + 54, n, 17));
+        }
         return 1;
     }
     if (nh != 58) return 1;
@@ -396,6 +417,80 @@ static int t_ping(void) {
     return net_ping6((const struct in6_addr *)far6, NET_PING6_MAX + 1, &r) == -1 && errno == EMSGSIZE && !bad_sum;
 }
 
+/* a UDP datagram from src:sport (through the router) to dst:dport */
+static void put_udp6(const unsigned char *src, unsigned int sport, const unsigned char *dst, unsigned int dport,
+                     const char *d, unsigned int n, unsigned char ck) {
+    unsigned char u[40];
+    unsigned char *f;
+    p16(u, sport);
+    p16(u + 2, dport);
+    p16(u + 4, n + 8);
+    u[6] = u[7] = 0;
+    memcpy(u + 8, d, n);
+    f = put6(r_mac, my_mac, src, dst, 17, 60, u, n + 8, 0);
+    if (f && ck) p16(f + 60, csum6(f + 14, f + 54, n + 8, 17));
+}
+
+static void sa6(struct sockaddr_in6 *a, const unsigned char *addr, unsigned int port) {
+    memset(a, 0, sizeof *a);
+    a->sin6_family = AF_INET6;
+    a->sin6_port = htons(port);
+    memcpy(&a->sin6_addr, addr, 16);
+}
+
+static unsigned char big[1453];
+
+static int t_udp(void) {
+    struct sockaddr_in6 to, from;
+    socklen_t fl;
+    unsigned char b[64], m[16];
+    signed int s, s2, s3, n;
+    s = socket(AF_INET6, SOCK_DGRAM, 0);
+    if (s < 0) return 0;
+    sa6(&to, far6, 7);
+    if (sendto(s, "hello, ipv6", 11, 0, (struct sockaddr *)&to, sizeof to) != 11) return 0;
+    fl = sizeof from;
+    n = recvfrom(s, b, sizeof b, 0, (struct sockaddr *)&from, &fl);
+    if (n != 11 || memcmp(b, "hello, ipv6", 11) || fl != 28 || from.sin6_family != AF_INET6 ||
+        from.sin6_port != htons(7) || memcmp(&from.sin6_addr, far6, 16))
+        return 0;
+    errno = 0;
+    if (sendto(s, "x", 1, 0, (struct sockaddr *)&to, 16) != -1 || errno != EINVAL) return 0;
+    errno = 0;
+    if (sendto(s, big, sizeof big, 0, (struct sockaddr *)&to, sizeof to) != -1 || errno != EMSGSIZE) return 0;
+    s2 = socket(AF_INET6, SOCK_DGRAM, 0);
+    sa6(&to, in6addr_any.s6_addr, 5000);
+    if (s2 < 0 || bind(s2, (struct sockaddr *)&to, sizeof to) != 0) return 0;
+    put_udp6(far6, 1234, net_info6()->addr.s6_addr, 5000, "zero", 4, 0);
+    put_udp6(far6, 1234, net_info6()->addr.s6_addr, 5000, "abc", 3, 1);
+    net_nonblock(s2, 1);
+    fl = sizeof from;
+    n = recvfrom(s2, b, sizeof b, 0, (struct sockaddr *)&from, &fl);
+    if (n != 3 || memcmp(b, "abc", 3) || from.sin6_port != htons(1234) || memcmp(&from.sin6_addr, far6, 16)) return 0;
+    errno = 0;
+    if (recvfrom(s2, b, sizeof b, 0, 0, 0) != -1 || errno != EAGAIN) return 0;
+    sa6(&to, far6, 7);
+    if (connect(s2, (struct sockaddr *)&to, sizeof to) != 0 || send(s2, "ping", 4, 0) != 4) return 0;
+    net_poll();
+    if (recv(s2, b, sizeof b, 0) != 4 || memcmp(b, "ping", 4)) return 0;
+    put_udp6(peer, 7, net_info6()->addr.s6_addr, 5000, "other", 5, 1);   /* not its peer: dropped */
+    errno = 0;
+    if (recv(s2, b, sizeof b, 0) != -1 || errno != EAGAIN) return 0;
+    net_config(inet_addr("192.168.1.50"), inet_addr("255.255.255.0"), inet_addr("192.168.1.1"), inet_addr("192.168.1.1"));
+    s3 = socket(AF_INET6, SOCK_DGRAM, 0);
+    inet_pton(AF_INET6, "::ffff:192.168.1.1", m);
+    sa6(&to, m, 7);
+    net_nonblock(s3, 1);
+    errno = 0;
+    if (s3 < 0 || sendto(s3, "v4", 2, 0, (struct sockaddr *)&to, sizeof to) != -1 || errno != EAGAIN ||
+        g16(last + 12) != 0x0806)
+        return 0;
+    closesocket(s);
+    closesocket(s2);
+    closesocket(s3);
+    return !bad_sum && udp_n == 2;
+}
+
 int main(void) {
     addrs();
     net_timeout(100);
@@ -407,6 +502,7 @@ int main(void) {
     OUT[5] = t_config();
     OUT[6] = t_mld();
     OUT[7] = t_ping();
-    OUT[8] = 0xAA;
+    OUT[8] = t_udp();
+    OUT[9] = 0xAA;
     return 0;
 }

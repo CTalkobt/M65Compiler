@@ -544,9 +544,9 @@ else
     echo "FAIL: inet_pton / inet_ntop: the other function, the constants or the stack in a map (or no map)"
     failed=$((failed + 1))
 fi
-echo "Testing test_net6_xemu.c (<net.h>'s IPv6 core on a simulated network: SLAAC, Neighbor Discovery, ICMPv6 echo, MLD, net_ping6; #889)..."
-xemu_case "FAIL: test_net6_xemu.c (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_xemu.prg" -- "test_net6" "build/test/test_net6_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
-xemu_case "FAIL: test_net6_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_stack_xemu.prg" "-fno-zpcall" -- "test_net6_stack" "build/test/test_net6_stack_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+echo "Testing test_net6_xemu.c (<net.h>'s IPv6 core on a simulated network: SLAAC, Neighbor Discovery, ICMPv6 echo, MLD, net_ping6, UDP; #889)..."
+xemu_case "FAIL: test_net6_xemu.c (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_xemu.prg" -- "test_net6" "build/test/test_net6_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net6_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_stack_xemu.prg" "-fno-zpcall" -- "test_net6_stack" "build/test/test_net6_stack_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
 # IPv6 is linked only by a program that sets it up (#889): an IPv4 program
 # has its weak stub alone, and net_config6 links no router advertisements
 printf '#include <net.h>\nint main(void) { net_init(); net_poll(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/inet6m/v4.c

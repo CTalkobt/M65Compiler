@@ -49,6 +49,9 @@ __fastcall__ void __net6_mld_report(void);
 __fastcall__ signed char __net6_dad(const unsigned char *a);
 __fastcall__ void __net6_eui64(unsigned char *a);
 
+/* net6_sock.c: UDP / TCP over IPv6 through the IPv4 sockets (tokens) */
+__fastcall__ signed char __net6_ip_send(const unsigned char *dst, unsigned char proto, unsigned int len);
+
 /* net6_weak.s45: the optional parts' hooks, which do nothing unless linked */
 __fastcall__ void __net6_ra_in(const unsigned char *ip6, const unsigned char *icmp, unsigned int len);
 __fastcall__ void __net6_icmp_reply(const unsigned char *ip6, const unsigned char *icmp, unsigned int len);
