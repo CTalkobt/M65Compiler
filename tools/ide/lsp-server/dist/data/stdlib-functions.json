@@ -5978,6 +5978,12 @@
    "doc": "Draw an ellipse pie slice with center at x/y and radii rx/ry using the current drawing color. The pie slice covers the angle between sa and ea, which must be in the range 0..360."
   },
   {
+   "name": "tgi_polygon",
+   "header": "tgi.h",
+   "signature": "__fastcall__ void tgi_polygon(const signed int *xy, unsigned char n)",
+   "doc": ""
+  },
+  {
    "name": "tgi_putimage",
    "header": "tgi.h",
    "signature": "__fastcall__ void tgi_putimage(signed int x, signed int y, const tgi_image_t *img, unsigned char op)",
@@ -6078,6 +6084,18 @@
    "header": "tgi.h",
    "signature": "void tgi_unload(void)",
    "doc": "Uninstall, then unload the currently loaded driver. Will call tgi_done if necessary."
+  },
+  {
+   "name": "tgi3d_draw",
+   "header": "tgi3d.h",
+   "signature": "unsigned char tgi3d_draw(const tgi3d_mesh_t *mesh, const tgi3d_obj_t *o, const tgi3d_view_t *v, unsigned char mode, signed int *scratch, signed int *bbox)",
+   "doc": "Draws the mesh: the edges drawn (WIRE, HIDDEN) or faces filled (FLAT). scratch: mesh->nv * 2 signed ints; bbox: 4 signed ints, or NULL. The TGI colour is kept (FLAT sets each face's, then puts it back)."
+  },
+  {
+   "name": "tgi3d_orient",
+   "header": "tgi3d.h",
+   "signature": "void tgi3d_orient(tgi3d_obj_t *o)",
+   "doc": "m from yaw, pitch and roll: m = Ry(yaw) . Rx(pitch) . Rz(roll) (roll first, then pitch, then yaw; positive yaw turns +z towards +x)"
   },
   {
    "name": "time",

@@ -4095,6 +4095,19 @@ for fmode in "zp|" "stack|-fno-zpcall"; do
     done
 done
 
+# Test: <tgi.h>'s tgi_polygon and <tgi3d.h> (#848): polygons filled (a
+# rectangle, a triangle, a U, clipped, a pentagram, 640x200 and a pattern),
+# every pixel of a box around each compared; a cube in wireframe, hidden-line
+# and flat shading (its projected corners, the edges and faces drawn)
+for tmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r tname tflags <<< "$tmode"
+    for tt in "tgi_polygon|8|01 01 01 01 01 01 01 AA" "tgi3d|7|01 01 01 01 01 01 AA"; do
+        IFS='|' read -r ttn ttb ttx <<< "$tt"
+        echo "Testing test_${ttn}_xemu.c ($tname)..."
+        xemu_case "FAIL: test_${ttn}_xemu.c $tname (compilation/linking failed)" "src/test-resources/test_${ttn}_xemu.c" "build/test/test_${ttn}_${tname}_xemu.prg" "$tflags" -- "test_${ttn}_$tname" "build/test/test_${ttn}_${tname}_xemu.prg" "C0C0" "$ttb" "$ttx"
+    done
+done
+
 # Test: <sprites.h>'s multiplexer, vspr_* (#849): two of the program's
 # raster functions take copies of the hardware sprites' registers (the rows
 # loaded by then), sorting, dropping, hidden sprites, other lines going on,

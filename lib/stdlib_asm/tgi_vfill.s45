@@ -1,0 +1,246 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; tgi_vfill.s45 — tgi_polygon's columns on the 320x200 drivers (#848)
+;
+; A character column's pixels are 8 bytes apart from the top of the screen
+; to its bottom (a column of 25 characters of 64 bytes), so a polygon's
+; column, pixel (x, y1) down to (x, y2), is one DMA fill with a destination
+; step of 8 (enhanced job options $84/$85: the step in 256ths and in
+; bytes). A job costs about 4.5 us however long the column is: tgi_polygon
+; fills a polygon a column at a time.
+;
+; void __tgi_f_vspan(int x, int y1, int y2): a column (x on the screen,
+;     y1 <= y2, clipped to rows 0-199 here)
+; void __tgi_f_vrun(int x1, int x2): columns x1..x2 (on the screen, x1 <=
+;     x2) between the two y's __tgi_vya and __tgi_vyb (16.16, half a pixel
+;     added: a pixel's row is the high word), each stepped by __tgi_vsa /
+;     __tgi_vsb a column; they are left at column x2 + 1
+;
+; In the colour, no pattern (tgi_polygon sends a pattern to tgi_bar).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___tgi_f_vspan, ___tgi_f_vrun
+.global ___tgi_vya, ___tgi_vsa, ___tgi_vyb, ___tgi_vsb
+.extern __tgi_addr, _tgi_color, ___tgi_draw
+
+PIX = $08                   ; a pixel's address (32 bits, __tgi_addr's)
+
+.segment "bss"
+___tgi_vya:     .res 4
+___tgi_vsa:     .res 4
+___tgi_vyb:     .res 4
+___tgi_vsb:     .res 4
+__v_xe:         .res 2
+
+.segment "data"
+__v_job:
+    .byte $0B, $81          ; F018B; the destination's megabyte:
+__v_mb:
+    .byte 0
+    .byte $84, 0, $85, 8    ; the destination's step: 8 bytes
+    .byte $00
+    .byte 3                 ; fill
+__v_n:
+    .byte 0, 0              ; the pixels
+__v_c:
+    .byte 0, 0, 0           ; the "source": the colour
+__v_d:
+    .byte 0, 0, 0           ; the destination: bits 0-15, the bank
+    .byte 0, 0, 0
+
+.segment "code"
+
+; the colour and the draw page's bank and megabyte (a page never crosses a
+; bank: a pixel's are the page's)
+proc __v_setup
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    lda _tgi_color
+    sta __v_c
+    lda ___tgi_draw+2
+    and #$0F
+    sta __v_d+2
+    lda ___tgi_draw+3
+    asl a
+    asl a
+    asl a
+    asl a
+    sta __v_mb
+    lda ___tgi_draw+2
+    lsr a
+    lsr a
+    lsr a
+    lsr a
+    ora __v_mb
+    sta __v_mb
+    rts
+endproc
+
+; the rows $14/$15 .. $16/$17 (signed, $14 <= $16) clipped to 0-199: C set
+; when none are left, else $12 the first, $16 the last
+proc __v_clip
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    lda $17
+    bmi @none               ; all above
+    lda $15
+    bmi @top                ; from above
+    bne @none               ; all below
+    lda $14
+    cmp #200
+    bcs @none
+    sta $12
+    bra @bot
+@top:
+    lda #0
+    sta $12
+@bot:
+    lda $17
+    bne @max
+    lda $16
+    cmp #200
+    bcc @ok
+@max:
+    lda #199
+    sta $16
+@ok:
+    clc
+    rts
+@none:
+    sec
+    rts
+endproc
+
+; column $10/$11, rows $12 .. $16: one DMA job
+proc __v_col
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    jsr __tgi_addr
+    lda $16
+    sec
+    sbc $12
+    clc
+    adc #1
+    sta __v_n
+    lda PIX
+    sta __v_d
+    lda PIX+1
+    sta __v_d+1
+    php                     ; (an interrupt's own job in between would
+    sei                     ; change the list's address)
+    lda #0
+    sta $D702               ; the list in bank 0, megabyte 0
+    sta $D704
+    lda #>__v_job
+    sta $D701
+    lda #<__v_job
+    sta $D705               ; start (enhanced job); the CPU waits
+    plp
+    rts
+endproc
+
+proc ___tgi_f_vspan
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $12, $14, $15, $16, $17
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    lda $14
+    sta $16
+    lda $15
+    sta $17
+    lda $12
+    sta $14
+    lda $13
+    sta $15
+    jsr __v_setup
+    jsr __v_clip
+    bcs @done
+    jsr __v_col
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___tgi_f_vrun
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $14, $15, $16, $17
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    lda $12
+    sta __v_xe
+    lda $13
+    sta __v_xe+1
+    jsr __v_setup
+@col:
+    lda ___tgi_vya+2        ; the rows, in order
+    sta $14
+    lda ___tgi_vya+3
+    sta $15
+    lda ___tgi_vyb+2
+    sta $16
+    lda ___tgi_vyb+3
+    sta $17
+    lda $16                 ; b < a: swapped
+    cmp $14
+    lda $17
+    sbc $15
+    bvc @nv
+    eor #$80
+@nv:
+    bpl @order
+    ldx $14
+    lda $16
+    sta $14
+    stx $16
+    ldx $15
+    lda $17
+    sta $15
+    stx $17
+@order:
+    jsr __v_clip
+    bcs @step
+    jsr __v_col
+@step:
+    clc
+    lda ___tgi_vya
+    adc ___tgi_vsa
+    sta ___tgi_vya
+    lda ___tgi_vya+1
+    adc ___tgi_vsa+1
+    sta ___tgi_vya+1
+    lda ___tgi_vya+2
+    adc ___tgi_vsa+2
+    sta ___tgi_vya+2
+    lda ___tgi_vya+3
+    adc ___tgi_vsa+3
+    sta ___tgi_vya+3
+    clc
+    lda ___tgi_vyb
+    adc ___tgi_vsb
+    sta ___tgi_vyb
+    lda ___tgi_vyb+1
+    adc ___tgi_vsb+1
+    sta ___tgi_vyb+1
+    lda ___tgi_vyb+2
+    adc ___tgi_vsb+2
+    sta ___tgi_vyb+2
+    lda ___tgi_vyb+3
+    adc ___tgi_vsb+3
+    sta ___tgi_vyb+3
+    lda $10                 ; the last column done?
+    cmp __v_xe
+    bne @next
+    lda $11
+    cmp __v_xe+1
+    beq @done
+@next:
+    inc $10
+    bne @col
+    inc $11
+    bra @col
+@done:
+    rts
+    .func_flags zp_call
+endproc
