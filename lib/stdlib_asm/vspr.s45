@@ -1,0 +1,268 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; vspr.s45 — <sprites.h>'s multiplexer (#849): its raster interrupt and
+; vspr_done (stdlib/vspr_list.c is the rest)
+;
+; vspr_update (C) writes the next frame's list into the pending table
+; (___vspr_pend: VMAX entries of each field, in the order the interrupt
+; takes them) and sets ___vspr_ready; ___vspr_isr, one function line of
+; <hw_raster.h>'s, runs at VSPR_TOP_LINE, copies a ready list into the live
+; table (___vspr_live) and turns the frame's hardware sprites on, then
+; follows the list down the screen: an entry is due at its line (RL/RH:
+; the line its hardware sprite's last image ended, or the top), and the
+; interrupt loads every entry due, then moves its own line to the next
+; one's (hw_raster.s45's ___hwr_reline). One due in the next two lines is
+; waited for in the interrupt (a compare written then might be passed
+; before it is set). After the last, back to the top.
+;
+; A raster interrupt can come while the float routines map the ROM over
+; $4000-$7FFF (float_map.s45): the interrupt, everything it reads and the
+; sprite pointers it writes (sprites.s45's ___spr_ptr) are in the "init"
+; segment, below $4000. Entered as an __interrupt function from
+; hw_raster.s45 (A X Y Z B pushed by the KERNAL's entry, base page 0):
+; absolute addressing only, A X Y changed, an RTI back.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+    .cpu 45gs02
+
+.global ___vspr_isr, ___vspr_pend, ___vspr_pn, ___vspr_pmask, ___vspr_ready
+.global ___vspr_i, ___vspr_ln, ___vspr_rmask, ___vspr_at, _vspr_done
+.extern ___hwr_reline, ___spr_ptr, _hw_raster_clear_callback
+
+VMAX = 32                   ; entries (VSPR_MAX)
+NF = 11                     ; fields
+FJ = 0 * VMAX               ; the hardware sprite (0-7)
+FXL = 1 * VMAX              ; x
+FXH = 2 * VMAX              ; (bit 0: x's bit 8, bit 1: its bit 9)
+FYL = 3 * VMAX              ; y
+FYH = 4 * VMAX              ; (bit 0: y's bit 8)
+FPL = 5 * VMAX              ; the image (address / 64)
+FPH = 6 * VMAX
+FCO = 7 * VMAX              ; colour
+FFL = 8 * VMAX              ; VSPR_ flags (bits 0-6: as __vspr_regs)
+FRL = 9 * VMAX              ; the line it is due at
+FRH = 10 * VMAX
+TOP = 8                     ; VSPR_TOP_LINE
+
+.segment "init"
+___vspr_pend:   .res NF * VMAX  ; the next frame's list (vspr_update)
+___vspr_live:   .res NF * VMAX  ; this frame's
+___vspr_pn:     .byte 0     ; entries in the pending list
+___vspr_pmask:  .byte 0     ; the hardware sprites it uses
+___vspr_ready:  .byte 0     ; 1: the pending list is complete
+___vspr_ln:     .byte 0     ; entries in the live list
+___vspr_lmask:  .byte 0     ; the hardware sprites it uses
+___vspr_rmask:  .byte 0     ; the multiplexer's hardware sprites
+___vspr_i:      .byte $FF   ; the next entry ($FF: the top of the frame next)
+___vspr_at:     .word TOP   ; the interrupt's line now
+__vspr_now:     .word 0     ; the raster line
+__vspr_nl:      .word 0     ; the line moved to
+__vspr_t:       .byte 0
+__vspr_m:       .byte 0     ; a sprite's bit
+__vspr_nm:      .byte 0     ; (the others)
+__vspr_f:       .byte 0     ; the flags being put
+__vspr_bit:     .byte $01, $02, $04, $08, $10, $20, $40, $80
+; the registers ($D0xx) of flag bits 0-6: multicolour, 16-colour, expanded
+; x, expanded y, wide, tall, behind
+__vspr_regs:    .byte $1C, $6B, $1D, $17, $57, $55, $1B
+
+___vspr_isr:
+    lda ___vspr_i
+    cmp #$FF
+    bne @list
+    lda ___vspr_ready       ; the top: a new list?
+    beq @same
+    ldx #NF * VMAX / 2      ; (176: two halves)
+@copy:
+    lda ___vspr_pend - 1,x
+    sta ___vspr_live - 1,x
+    lda ___vspr_pend + NF * VMAX / 2 - 1,x
+    sta ___vspr_live + NF * VMAX / 2 - 1,x
+    dex
+    bne @copy
+    lda ___vspr_pn
+    sta ___vspr_ln
+    lda ___vspr_pmask
+    sta ___vspr_lmask
+    lda #0
+    sta ___vspr_ready
+@same:
+    lda ___vspr_rmask       ; the list's sprites on, the rest of ours off
+    eor #$FF
+    and $D015
+    ora ___vspr_lmask
+    sta $D015
+    lda #0
+    sta ___vspr_i
+@list:
+    ldx ___vspr_i
+    cpx ___vspr_ln
+    bcs @end
+    jsr __vspr_line
+    ldx ___vspr_i
+    sec                     ; due line - now
+    lda ___vspr_live + FRL,x
+    sbc __vspr_now
+    sta __vspr_t
+    lda ___vspr_live + FRH,x
+    sbc __vspr_now+1
+    bmi @load               ; (passed)
+    bne @later
+    lda __vspr_t
+    beq @load               ; (now)
+    cmp #3
+    bcs @later
+@wait:                      ; in the next two lines
+    jsr __vspr_line
+    ldx ___vspr_i
+    lda __vspr_now
+    cmp ___vspr_live + FRL,x
+    lda __vspr_now+1
+    sbc ___vspr_live + FRH,x
+    bcc @wait
+@load:
+    jsr __vspr_load
+    inc ___vspr_i
+    bra @list
+@later:
+    lda ___vspr_live + FRH,x
+    pha
+    lda ___vspr_live + FRL,x
+    plx
+    jsr __vspr_move
+    bcc @out
+    ldx ___vspr_i           ; (another function at that line: waited for)
+    bra @wait
+@end:
+    lda #$FF
+    sta ___vspr_i
+    lda #TOP
+    ldx #0
+    jsr __vspr_move         ; (TOP is ours)
+@out:
+    rti
+
+; the interrupt's line to A/X: C clear; C set when another function has it
+__vspr_move:
+    sta __vspr_nl
+    stx __vspr_nl+1
+    jsr ___hwr_reline
+    bcs @no
+    lda __vspr_nl
+    sta ___vspr_at
+    lda __vspr_nl+1
+    sta ___vspr_at+1
+@no:
+    rts
+
+; the raster line now in __vspr_now (bit 8 read on both sides of the low byte)
+__vspr_line:
+@again:
+    lda $D011
+    sta __vspr_t
+    lda $D012
+    ldx $D011
+    cpx __vspr_t
+    bne @again
+    sta __vspr_now
+    txa
+    asl a                   ; bit 7 to C
+    lda #0
+    rol a
+    sta __vspr_now+1
+    rts
+
+; live entry X into its hardware sprite's registers
+__vspr_load:
+    lda ___vspr_live + FJ,x
+    tay
+    lda __vspr_bit,y
+    sta __vspr_m
+    eor #$FF
+    sta __vspr_nm
+    lda ___vspr_live + FCO,x
+    sta $D027,y
+    tya
+    asl a
+    tay
+    lda ___vspr_live + FXL,x
+    sta $D000,y
+    lda ___vspr_live + FYL,x
+    sta $D001,y
+    lda ___vspr_live + FPL,x
+    sta ___spr_ptr,y
+    lda ___vspr_live + FPH,x
+    sta ___spr_ptr+1,y
+    lda ___vspr_live + FXH,x
+    sta __vspr_f
+    lsr __vspr_f            ; x bit 8: $D010
+    ldy #$10
+    jsr __vspr_setbit
+    lsr __vspr_f            ; x bit 9: $D05F
+    ldy #$5F
+    jsr __vspr_setbit
+    lda ___vspr_live + FYH,x
+    lsr a                   ; y bit 8: $D077
+    ldy #$77
+    jsr __vspr_setbit
+    lda ___vspr_live + FFL,x
+    sta __vspr_f
+    phx
+    ldx #0
+@fl:
+    lsr __vspr_f
+    ldy __vspr_regs,x
+    jsr __vspr_setbit
+    inx
+    cpx #7
+    bcc @fl
+    plx
+    rts
+
+; the bit of the sprite __vspr_m in register $D000 + Y: set when C
+__vspr_setbit:
+    lda $D000,y
+    and __vspr_nm
+    bcc @out
+    ora __vspr_m
+@out:
+    sta $D000,y
+    rts
+
+.segment "code"
+
+; void vspr_done(void): the interrupt's line cleared, the multiplexer's
+; hardware sprites off
+proc _vspr_done
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    lda ___vspr_rmask
+    beq @off                ; (not started)
+    lda ___vspr_at
+    sta $10
+    lda ___vspr_at+1
+    sta $11
+    jsr _hw_raster_clear_callback
+    lda ___vspr_rmask
+    trb $D015
+    lda #0
+    sta ___vspr_rmask
+    sta ___vspr_ready
+    sta ___vspr_ln
+    lda #$FF
+    sta ___vspr_i
+    lda #TOP
+    sta ___vspr_at
+    lda #0
+    sta ___vspr_at+1
+@off:
+    plp
+    rts
+    .func_flags zp_call
+endproc

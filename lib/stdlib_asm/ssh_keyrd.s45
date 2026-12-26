@@ -21,21 +21,35 @@
 ; (161-192) kept; the comment converted to PETSCII (its letters) into the
 ; caller's buffer, as much as csize - 1 takes, ended by a 0.
 ;
-; Errors (the first kept): EOPNOTSUPP when the cipher is not "none" (a
-; passphrase, #941) or the key is not ssh-ed25519; EINVAL otherwise (no
-; BEGIN line, a character not of base64, a byte not as the format has it,
-; the text ending before the comment's end). After an error the seed is
-; cleared and the comment is "". The decoder's bits are cleared at the end.
-; One key at a time (the state is BSS).
+; A key with a passphrase (#941): string "aes256-ctr", string "bcrypt",
+; string its options (string the 16-byte salt, uint32 the rounds) in place
+; of the two "none"s and "": 32 bytes more, so that the bytes after them
+; are taken at their offsets in the unencrypted form (POS) + 32. The salt
+; and rounds are kept (__ssh_kd_salt, __ssh_kd_rounds: the KDF's, run
+; between two passes by ssh_keypass.c); the private part (from 98) is
+; decrypted a byte at a time by __ssh_kd_xor once __ssh_kd_ks is set (the
+; key: ssh_keydec.s45's; a weak one in ssh_kdweak.s45 that does nothing).
+; Without it the private part is passed over: EACCES.
+;
+; Errors (the first kept): EOPNOTSUPP when the cipher is neither "none" nor
+; "aes256-ctr" (with KDF "bcrypt") or the key is not ssh-ed25519; EACCES
+; for a key with a passphrase: none given, or the check words differ after
+; decrypting (another passphrase); EINVAL otherwise (no BEGIN line, a
+; character not of base64, a byte not as the format has it, the text ending
+; before the comment's end). After an error the seed is cleared and the
+; comment is "". The decoder's bits are cleared at the end. One key at a
+; time (the state is BSS).
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
 .global ___ssh_kd_begin, ___ssh_kd_feed, ___ssh_kd_end
-.extern _errno
+.global ___ssh_kd_salt, ___ssh_kd_rounds, ___ssh_kd_ks
+.extern _errno, ___ssh_kd_xor
 
 EINVAL = 3
+EACCES = 8
 EOPNOTSUPP = 25
 
 .segment "data"
@@ -59,6 +73,11 @@ T1:         .byte 0, 0, 0, 11                       ; 106
             .byte $73, $73, $68, $2D, $65, $64, $32, $35, $35, $31, $39
             .byte 0, 0, 0, 32                       ; 121 (the key at 125)
 T2:         .byte 0, 0, 0, 64                       ; 157 (seed at 161, key at 193)
+; a passphrase's header, from 19 (after the cipher's length, 10)
+TE:         .byte $61, $65, $73, $32, $35, $36, $2D, $63, $74, $72    ; aes256-ctr
+            .byte 0, 0, 0, 6, $62, $63, $72, $79, $70, $74            ; bcrypt
+            .byte 0, 0, 0, 24                       ; 39 its options
+            .byte 0, 0, 0, 16                       ; 43 the salt (at 47)
 
 .segment "bss"
 KP:         .res 2          ; the key
@@ -73,7 +92,12 @@ CHK:        .res 4          ; the first check word
 PLEN:       .res 2          ; the private part's length (high, low)
 CLEN:       .res 2          ; the comment's (high, low)
 BYTE:       .res 1          ; the byte decoded
+EI:         .res 1          ; in a passphrase's header: its byte's offset - 18 (1-48)
+ENC:        .res 1          ; a passphrase's key
+___ssh_kd_salt: .res 16
+___ssh_kd_rounds: .res 4    ; (big-endian)
 LEFT:       .res 2          ; feed's characters
+___ssh_kd_ks: .res 1        ; the key is set (not cleared by begin)
 
 .segment "code"
 
@@ -278,11 +302,49 @@ proc __kd_byte
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     sta BYTE
+    ldx EI
+    beq @notehdr
+    jmp __kd_ehdr
+@notehdr:
+    lda ENC                 ; a passphrase's private part (98 on)
+    beq @clear
+    lda POS+1
+    bne @private
+    lda POS
+    cmp #98
+    bcc @clear
+@private:
+    lda ___ssh_kd_ks
+    bne @decrypt
+    lda POS+1               ; no key: EACCES, the bytes passed over
+    bne @skip
+    lda POS
+    cmp #98
+    bne @skip
+    lda #EACCES
+    jsr __kd_err
+@skip:
+    jmp @next
+@decrypt:
+    lda BYTE
+    jsr ___ssh_kd_xor
+    sta BYTE
+@clear:
     lda POS+1
     beq @low
     jmp @comment
 @low:
     ldx POS
+    cpx #18                 ; the cipher's length: 10 for "aes256-ctr"
+    bne @not18
+    lda BYTE
+    cmp #10
+    bne @not18
+    lda #1
+    sta EI
+    sta ENC
+    rts
+@not18:
     cpx #62
     bcs @g62
     lda T0,x
@@ -353,6 +415,15 @@ proc __kd_byte
 @cmp:                       ; A: the byte wanted
     cmp BYTE
     beq @next
+    cpx #102                ; the second check word, decrypted: another passphrase
+    bcc @which
+    cpx #106
+    bcs @which
+    lda ENC
+    beq @which
+    lda #EACCES
+    bra @err
+@which:
     ; which error: the cipher (15-22), the public blob's type (39-61), the private key's (106-124)
     lda #EOPNOTSUPP
     cpx #15
@@ -437,6 +508,48 @@ proc __kd_byte
     inc POS
     bne @rts
     inc POS+1
+@rts:
+    rts
+endproc
+
+; a byte (BYTE) of a passphrase's header: X = EI, the byte at 18 + X
+proc __kd_ehdr
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    cpx #29                 ; 19-46: as TE
+    bcs @salt
+    lda TE-1,x
+    cmp BYTE
+    beq @adv
+    lda #EOPNOTSUPP         ; the cipher's name (19-28) or the KDF's (33-38)
+    cpx #11
+    bcc @err
+    cpx #15
+    bcc @inval
+    cpx #21
+    bcc @err
+@inval:
+    lda #EINVAL
+@err:
+    jsr __kd_err
+    bra @adv
+@salt:
+    lda BYTE
+    cpx #45                 ; 47-62: the salt
+    bcs @rounds
+    sta ___ssh_kd_salt-29,x
+    bra @adv
+@rounds:                    ; 63-66
+    sta ___ssh_kd_rounds-45,x
+@adv:
+    inc EI
+    lda EI
+    cmp #49
+    bne @rts
+    lda #0                  ; on at the unencrypted form's 35 (one key)
+    sta EI
+    lda #35
+    sta POS
 @rts:
     rts
 endproc
