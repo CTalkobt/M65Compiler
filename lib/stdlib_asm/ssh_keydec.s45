@@ -1,0 +1,115 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; ssh_keydec.s45 — the key reader's decryption (#941): a private key file's
+; private part, "aes256-ctr", a byte at a time as ssh_keyrd.s45 decodes it.
+;
+;   void __ssh_kd_key(const unsigned char key[48])   bcrypt_pbkdf's 48 bytes:
+;                       the AES key (32), the counter block (16); the reader's
+;                       __ssh_kd_ks set
+;   void __ssh_kd_unkey(void)                        the context cleared, the
+;                       flag too
+;   A = __ssh_kd_xor(A)                              the byte decrypted
+;
+; The strong __ssh_kd_xor (ssh_kdweak.s45 has the weak one): ssh_keypass.c
+; refers to __ssh_kd_key, so a program reads keys with passphrases only when
+; it calls ssh_key_parse_pass or ssh_key_load_pass. Uses $10-$1F only (the
+; reader keeps its pointers at $08 and $0C).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___ssh_kd_key, ___ssh_kd_unkey, ___ssh_kd_xor
+.extern _aes256_ctr_init, _aes256_ctr_crypt, ___ssh_kd_ks
+
+CTXSIZE = 273               ; aes256_ctr_ctx
+
+.segment "bss"
+CTX:        .res CTXSIZE
+XB:         .res 1
+
+.segment "code"
+
+; $10 = CTX
+proc __kdc_ctx
+    .zp_clobbers $10, $11
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda #<CTX
+    sta $10
+    lda #>CTX
+    sta $11
+    rts
+endproc
+
+; const unsigned char key[48] $10
+proc ___ssh_kd_key
+    .zp_uses $10, $11
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta $12
+    clc
+    adc #32
+    sta $14
+    lda $11
+    sta $13
+    adc #0
+    sta $15
+    jsr __kdc_ctx
+    jsr _aes256_ctr_init
+    lda #1
+    sta ___ssh_kd_ks
+    rts
+    .func_flags zp_call
+endproc
+
+proc ___ssh_kd_unkey
+    .zp_clobbers $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta ___ssh_kd_ks
+    sta XB
+    jsr __kdc_ctx
+    ldx #>CTXSIZE           ; whole pages, then the rest
+    ldy #0
+@page:
+    cpx #0
+    beq @rest
+@p:
+    sta ($10),y
+    iny
+    bne @p
+    inc $11
+    dex
+    bra @page
+@rest:
+    sta ($10),y
+    iny
+    cpy #<CTXSIZE
+    bne @rest
+    rts
+    .func_flags zp_call
+endproc
+
+; A: a byte of the private part; A decrypted
+proc ___ssh_kd_xor
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta XB
+    jsr __kdc_ctx
+    lda #<XB
+    sta $12
+    lda #>XB
+    sta $13
+    lda #1
+    sta $14
+    lda #0
+    sta $15
+    jsr _aes256_ctr_crypt
+    lda XB
+    rts
+    .func_flags zp_call
+endproc
