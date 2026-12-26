@@ -3796,6 +3796,46 @@ for skmode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
+# Test: <crypto.h>'s AES-256-CTR (FIPS 197, SP 800-38A) and bcrypt_pbkdf
+# (OpenBSD's vector; #941)
+for bcmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r bcname bcflags <<< "$bcmode"
+    echo "Testing test_bcrypt_xemu.c ($bcname)..."
+    xemu_case "FAIL: test_bcrypt_xemu.c $bcname (compilation/linking failed)" "src/test-resources/test_bcrypt_xemu.c" "build/test/test_bcrypt_${bcname}_xemu.prg" "$bcflags" -- "test_bcrypt_$bcname" "build/test/test_bcrypt_${bcname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
+# Test: <ssh.h>'s keys with a passphrase (#941): a key ssh-keygen made
+# (PCKEYP, -a 1 -N secret) read, keys written and read back; then the PC's
+# ssh-keygen -y -P reads MYKEYP and gives MYKEYP.PUB's line
+for kpmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r kpname kpflags <<< "$kpmode"
+    kpd="build/test/test_ssh_keypass_${kpname}.d81"
+    rm -f "$kpd"
+    echo "Testing test_ssh_keypass_xemu.c ($kpname)..."
+    if ./bin/disk45 create "$kpd" -n KEYS >/dev/null 2>&1 &&
+       ./bin/disk45 add "$kpd" src/test-resources/test_ssh_keypass_pc.seq PCKEYP >/dev/null 2>&1 &&
+       compile_link_test "src/test-resources/test_ssh_keypass_xemu.c" "build/test/test_ssh_keypass_${kpname}_xemu.prg" "$kpflags"; then
+        XEMU_SYNC=1 run_xemu_test "test_ssh_keypass_$kpname" "build/test/test_ssh_keypass_${kpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA" \
+            -8 "$PWD/$kpd"
+        if command -v ssh-keygen >/dev/null 2>&1; then
+            rm -f "build/test/test_ssh_keypass_${kpname}.key" "build/test/test_ssh_keypass_${kpname}.pub"
+            if ./bin/disk45 extract "$kpd" MYKEYP "build/test/test_ssh_keypass_${kpname}.key" >/dev/null 2>&1 &&
+               ./bin/disk45 extract "$kpd" MYKEYP.PUB "build/test/test_ssh_keypass_${kpname}.pub" >/dev/null 2>&1 &&
+               chmod 600 "build/test/test_ssh_keypass_${kpname}.key" &&
+               [ "$(ssh-keygen -y -P megasecret -f "build/test/test_ssh_keypass_${kpname}.key" 2>/dev/null)" = "$(cat "build/test/test_ssh_keypass_${kpname}.pub")" ]; then
+                echo "PASS: ssh-keygen reads the key with a passphrase the MEGA65 wrote ($kpname)"
+                passed=$((passed + 1))
+            else
+                echo "FAIL: ssh-keygen reading the key with a passphrase the MEGA65 wrote ($kpname)"
+                failed=$((failed + 1))
+            fi
+        fi
+    else
+        echo "FAIL: test_ssh_keypass_xemu.c $kpname (build failed)"
+        failed=$((failed + 1))
+    fi
+done
+
 # Test: <ssh.h>'s client (#912) against a server the program plays (the
 # conversation made by src/test/gen_ssh_test.py)
 for shmode in "zp|" "stack|-fno-zpcall"; do
