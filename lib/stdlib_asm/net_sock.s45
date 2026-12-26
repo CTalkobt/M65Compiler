@@ -43,6 +43,7 @@ cc45.icallinfo = 1
 .global ___net_udp_in, ___net_udp_send, ___net_icmp_sock
 .global ___net_fail, ___net_sk_clear, ___net_ring, ___net_sock_alloc, ___net_sock_free, ___net_ephemeral
 .global ___net_rings, ___net_valid, ___net_fill_addr, ___net_pa, ___nr_base, ___nr_at, ___nr_ptr, ___nr_n
+.extern ___net_udp_far
 .extern _errno, _net_poll, _far_reserve, _memcpy, ___dma_copy_far, ___net_udp_max
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting, _clock
 .extern ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
@@ -93,6 +94,7 @@ T_TIME_WAIT = 8             ; (net_tcp.s45's)
 ___nr_base: .res 4          ; __net_ring's: the ring,
 ___nr_at:   .res 2          ;   the offset (any multiple of the ring's size over),
 ___nr_ptr:  .res 2          ;   the bank-0 buffer,
+__nr_pb:    .res 1          ;   its bank (0; a reassembled datagram's, #888),
 ___nr_n:    .res 2          ;   the bytes
 __nr_first: .res 2
 __ns_s:     .res 1          ; the socket
@@ -222,6 +224,9 @@ proc ___net_ring
     lda ___nr_ptr+1
     adc __nr_first+1
     sta ___nr_ptr+1
+    bcc @same_bank
+    inc __nr_pb
+@same_bank:
     ldz #0
     stz ___nr_at
     stz ___nr_at+1
@@ -267,8 +272,9 @@ proc __nr_copy
     sta $00,x
     lda ___nr_ptr+1
     sta $01,x
+    lda __nr_pb
+    sta $02,x
     ldz #0
-    stz $02,x
     stz $03,x
     lda __nr_first
     sta $18
@@ -671,6 +677,13 @@ proc ___net_udp_in
     lda $13
     adc #0
     sta __ni_data+1
+    lda ___net_udp_far+2    ; reassembled (net_reasm.s45, #888): in far memory
+    beq @near
+    lda ___net_udp_far
+    sta __ni_data
+    lda ___net_udp_far+1
+    sta __ni_data+1
+@near:
     ldy #2                  ; to port
     lda ($12),y
     sta $08
@@ -749,6 +762,8 @@ proc ___net_udp_in
     sta ___nr_ptr
     lda __ni_data+1
     sta ___nr_ptr+1
+    lda ___net_udp_far+2
+    sta __nr_pb
     lda __ni_rec
     sta ___nr_n
     lda __ni_rec+1
@@ -763,6 +778,8 @@ proc ___net_udp_in
 @put:
     clc
     jsr ___net_ring
+    lda #0
+    sta __nr_pb
     ldx __ni_s              ; used += 8 + n
     lda ___sk_used,x
     clc

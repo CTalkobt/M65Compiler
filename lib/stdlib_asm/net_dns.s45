@@ -11,17 +11,28 @@
 ; come before it); names in it may be compressed (pointers). An RCODE
 ; (3: no such name): errno ENOENT. The name's letters are sent as ASCII lower
 ; case whether the program's strings are PETSCII or ASCII. The hostent is
-; static (the next call overwrites it). The last answer is kept (#884): the
-; name as the query put it (so case does not matter; names of up to 64
-; bytes so put), its address and the record's TTL (at most 65535 s): the
-; same name asked for again within it is answered without the network.
+; static (the next call overwrites it). The last 4 answers are kept (#884,
+; #899): the name as the query put it (so case does not matter; names of up
+; to 64 bytes so put), its address and the record's TTL (at most 65535 s):
+; the same name asked for again within it is answered without the network
+; (a name asked again replaces its entry; else an empty or stale one is
+; taken, else the next in turn). With a second DNS server (DHCP's, or
+; net_dns_servers', net_info()->dns2) the second try goes to it, and every
+; try when there is no first (#899).
+;
+;   unsigned char __dn_ask(void)  (gethostbyaddr's too, #899) the query for
+;       the name at __dn_namep, type __dn_qtype, asked (a socket, 3 tries):
+;       C clear when answered (in ANS until net_poll runs again: type A's
+;       address in __dn_addr, another type's record at __dn_rec, __dn_end
+;       the answer's end); C set, errno ETIMEDOUT, ENOENT, EHOSTUNREACH or
+;       socket's
 ; The ZP convention in either library (__fastcall__ in <net.h>).
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global _gethostbyname
+.global _gethostbyname, ___dn_ask, ___dn_namep, ___dn_qtype, ___dn_rec, ___dn_end
 .extern _inet_addr, _socket, _sendto, _recvfrom, _closesocket, _errno
 .extern ___net_random, ___net_cfg, ___net_wait, _clock
 
@@ -38,6 +49,13 @@ ENOENT = 6
 ETIMEDOUT = 11
 EHOSTUNREACH = 12
 CACHE_MAX = 64              ; the longest name (as the query puts it) kept
+CN = 4                      ; the answers kept
+E_QL = 0                    ; an entry: its query's length (0: empty),
+E_NAME = 1                  ;   the name as the query put it,
+E_ADDR = 1+CACHE_MAX        ;   the address,
+E_CT = E_ADDR+4             ;   clock() when it came,
+E_TTL = E_CT+3              ;   how long it is good for (frames)
+ESIZE = E_TTL+3
 MULTINA = $D770
 MULTINB = $D774
 PRODUCT = $D778
@@ -51,24 +69,26 @@ __dn_addrs: .res 4          ;   the address list (one, then NULL),
 __dn_noal:  .res 2          ;   no aliases,
 __dn_he:    .res 10         ;   h_name, h_aliases, h_addrtype, h_length, h_addr_list
 __dn_to:    .res 16         ; the server's sockaddr_in
-__dn_namep: .res 2          ; the name asked for
+__dn_namep:
+___dn_namep: .res 2         ; the name asked for
+___dn_qtype: .res 1         ; its record type (1 A, 12 PTR)
+___dn_rec:  .res 2          ; another type's record in the answer
 __dn_s:     .res 2          ; the socket
 __dn_id:    .res 2
 __dn_ql:    .res 2          ; the query's length
 __dn_saved: .res 2          ; net_timeout's, while waiting at least 2 s
 __dn_tries: .res 1
-__dn_end:   .res 2          ; parse: the answer's end,
+__dn_end:
+___dn_end:  .res 2          ; parse: the answer's end,
 __dn_cnt:   .res 2          ;   records left
 __dn_an:    .res 2          ;   the answers'
 __dn_t:     .res 1
 __dn_u:     .res 1
 __dn_ttl:   .res 2          ; the answer's TTL (seconds, at most 65535)
-__dn_cok:   .res 1          ; the cache (the last answer): kept,
-__dn_cql:   .res 2          ;   its query's length,
-__dn_cname: .res CACHE_MAX  ;   the name as the query put it,
-__dn_caddr: .res 4          ;   the address,
-__dn_ct:    .res 3          ;   clock() when it came,
-__dn_cttl:  .res 3          ;   and how long it is good for (frames)
+__dn_cache: .res CN*ESIZE   ; the answers kept
+__dn_cnext: .res 1          ; the entry taken next in turn
+__dn_ci:    .res 1          ; an entry
+__dn_ep:    .res 2          ; its address (while clock() runs)
 __dn_e:     .res 3
 
 .segment "code"
@@ -99,23 +119,42 @@ proc _gethostbyname
     lda #EINVAL
     jmp __dn_fail
 @lookup:
+    lda #1                  ; an A record
+    sta ___dn_qtype
+    jsr __dn_query
+    bcs @invalid
+    jsr __dn_cached         ; an answer kept, still good?
+    bcs @ask
+    jmp __dn_answer
+@ask:
+    jsr ___dn_ask
+    bcc @got
+    jmp __dn_null           ; (errno: ___dn_ask's)
+@got:
+    jsr __dn_keep
+    jmp __dn_answer
+    .func_flags zp_call
+endproc
+
+proc ___dn_ask
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
     lda ___net_cfg+12       ; a DNS server?
     ora ___net_cfg+13
     ora ___net_cfg+14
     ora ___net_cfg+15
+    ora ___net_cfg+30
+    ora ___net_cfg+31
+    ora ___net_cfg+32
+    ora ___net_cfg+33
     bne @server
     lda #EHOSTUNREACH
-    jmp __dn_fail
+    jmp __dn_err
 @server:
     jsr ___net_random
     sta __dn_id
     stx __dn_id+1
-    jsr __dn_query
-    bcs @invalid
-    jsr __dn_cached         ; the last answer, still good?
-    bcs @ask
-    jmp __dn_answer
-@ask:
     lda #2                  ; socket(AF_INET, SOCK_DGRAM, 0)
     sta $10
     ldz #0
@@ -129,7 +168,8 @@ proc _gethostbyname
     stx __dn_s+1
     txa
     bpl @socket
-    jmp __dn_null           ; (errno: socket's)
+    sec                     ; (errno: socket's)
+    rts
 @socket:
     ldx #15                 ; to: AF_INET, port 53, the server
 @zero:
@@ -141,12 +181,6 @@ proc _gethostbyname
     sta __dn_to
     lda #53
     sta __dn_to+3
-    ldx #3
-@dns:
-    lda ___net_cfg+12,x
-    sta __dn_to+4,x
-    dex
-    bpl @dns
     lda ___net_wait         ; at least 2 s (unless forever)
     sta __dn_saved
     ldx ___net_wait+1
@@ -174,6 +208,7 @@ proc _gethostbyname
     sta __dn_tries
 @try:
     jsr __dn_query
+    jsr __dn_pick
     lda __dn_s              ; sendto(s, msg, ql, 0, &to, 16)
     sta $10
     lda __dn_s+1
@@ -226,18 +261,66 @@ proc _gethostbyname
     beq @receive            ; not the answer: wait on
     bmi @no_name
     jsr __dn_done
-    jsr __dn_keep
-    jmp __dn_answer
+    clc
+    rts
 @no_name:
     jsr __dn_done
     lda #ENOENT
-    jmp __dn_fail
+    jmp __dn_err
 @next_try:
     dec __dn_tries
     bne @try
     jsr __dn_done
-    jmp __dn_null
+    sec
+    rts
     .func_flags zp_call
+endproc
+
+; errno A, C set
+proc __dn_err
+    .flag_clobbers C, N, Z, V
+    .reg_clobbers A, X, Y, Z
+    sta _errno
+    ldz #0
+    stz _errno+1
+    sec
+    rts
+endproc
+
+; the try's server into __dn_to: the second (net_info()->dns2) on the second
+; try, or on any when there is no first; else the first
+proc __dn_pick
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___net_cfg+12
+    ora ___net_cfg+13
+    ora ___net_cfg+14
+    ora ___net_cfg+15
+    beq @second
+    lda __dn_tries
+    cmp #2
+    bne @first
+@second:
+    lda ___net_cfg+30
+    ora ___net_cfg+31
+    ora ___net_cfg+32
+    ora ___net_cfg+33
+    beq @first
+    ldx #3
+@two:
+    lda ___net_cfg+30,x
+    sta __dn_to+4,x
+    dex
+    bpl @two
+    rts
+@first:
+    ldx #3
+@one:
+    lda ___net_cfg+12,x
+    sta __dn_to+4,x
+    dex
+    bpl @one
+    rts
 endproc
 
 ; net_timeout back, the socket closed
@@ -400,11 +483,11 @@ proc __dn_query
     inc $09
     bra @label
 @end:
-    sta ($0A),y             ; the root, type A, class IN
+    sta ($0A),y             ; the root, the type (__dn_qtype), class IN
     iny
     sta ($0A),y
     iny
-    lda #1
+    lda ___dn_qtype
     sta ($0A),y
     iny
     lda #0
@@ -505,20 +588,31 @@ proc __dn_parse
     lda #10
     jsr __dn_room
     bcs @none
-    ldy #0                  ; type A (1), class IN (1), 4 bytes?
+    ldy #0                  ; the type asked for, class IN (1)?
     lda ($0A),y
     ldy #2
-    ora ($0A),y
-    ldy #8
     ora ($0A),y
     bne @not_a
     ldy #1
     lda ($0A),y
-    cmp #1
+    cmp ___dn_qtype
     bne @not_a
     ldy #3
     lda ($0A),y
     cmp #1
+    bne @not_a
+    lda ___dn_qtype
+    cmp #1
+    beq @type_a
+    lda $0A                 ; another type: the record, for the caller
+    sta ___dn_rec
+    lda $0B
+    sta ___dn_rec+1
+    lda #1
+    rts
+@type_a:
+    ldy #8                  ; 4 bytes?
+    lda ($0A),y
     bne @not_a
     ldy #9
     lda ($0A),y
@@ -578,67 +672,133 @@ proc __dn_parse
     bra @answer
 endproc
 
-; the query in __dn_msg the cached one, and within its TTL: C clear,
+; the query in __dn_msg an entry's name, and within its TTL: C clear,
 ; __dn_addr its address; else C set
 proc __dn_cached
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda __dn_cok
-    beq @miss
-    lda __dn_ql
-    cmp __dn_cql
-    bne @miss
-    lda __dn_ql+1
-    cmp __dn_cql+1
-    bne @miss
+    ldx #CN-1
+@entry:
+    stx __dn_ci
+    jsr __dn_eptr
+    jsr __dn_ematch
+    bcs @next
+    jsr __dn_efresh
+    bcs @next
+    ldy #E_ADDR+3
+    ldx #3
+@addr:
+    lda ($08),y
+    sta __dn_addr,x
+    dey
+    dex
+    bpl @addr
+    clc
+    rts
+@next:
+    ldx __dn_ci
+    dex
+    bpl @entry
+    sec
+    rts
+endproc
+
+; $08 := entry X
+proc __dn_eptr
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda @lo,x
+    sta $08
+    lda @hi,x
+    sta $09
+    rts
+@lo:
+    .byte <__dn_cache, <(__dn_cache+ESIZE), <(__dn_cache+2*ESIZE), <(__dn_cache+3*ESIZE)
+@hi:
+    .byte >__dn_cache, >(__dn_cache+ESIZE), >(__dn_cache+2*ESIZE), >(__dn_cache+3*ESIZE)
+endproc
+
+; the entry at $08 holds the query's name (in __dn_msg): C clear; else C set
+proc __dn_ematch
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #E_QL
+    lda ($08),y
+    beq @no
+    ldx __dn_ql+1
+    bne @no
+    cmp __dn_ql
+    bne @no
     sec                     ; the name: the query's length less 16
-    lda __dn_ql
     sbc #16
     tax
 @name:
     dex
-    bmi @time
-    lda __dn_msg+12,x
-    cmp __dn_cname,x
+    bmi @yes
+    txa
+    tay
+    iny
+    lda ($08),y
+    cmp __dn_msg+12,x
     beq @name
-@miss:
+@no:
     sec
     rts
-@time:
-    jsr _clock              ; (24 bits: clock() - when, modulo 2^24)
-    sec
-    sbc __dn_ct
-    sta __dn_e
-    txa
-    sbc __dn_ct+1
-    sta __dn_e+1
-    tya
-    sbc __dn_ct+2
-    sta __dn_e+2
-    sec                     ; within the TTL: C clear
-    lda __dn_e
-    sbc __dn_cttl
-    lda __dn_e+1
-    sbc __dn_cttl+1
-    lda __dn_e+2
-    sbc __dn_cttl+2
-    bcs @out
-    ldq __dn_caddr
-    stq __dn_addr
+@yes:
     clc
-@out:
+    rts
+endproc
+
+; the entry at $08 within its TTL: C clear; stale: C set
+proc __dn_efresh
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $08
+    sta __dn_ep
+    lda $09
+    sta __dn_ep+1
+    jsr _clock              ; (24 bits: clock() - when, modulo 2^24)
+    sta __dn_e
+    stx __dn_e+1
+    sty __dn_e+2
+    lda __dn_ep
+    sta $08
+    lda __dn_ep+1
+    sta $09
+    ldy #E_CT
+    sec
+    lda __dn_e
+    sbc ($08),y
+    sta __dn_e
+    iny
+    lda __dn_e+1
+    sbc ($08),y
+    sta __dn_e+1
+    iny
+    lda __dn_e+2
+    sbc ($08),y
+    sta __dn_e+2
+    ldy #E_TTL              ; C clear while within the TTL
+    sec
+    lda __dn_e
+    sbc ($08),y
+    iny
+    lda __dn_e+1
+    sbc ($08),y
+    iny
+    lda __dn_e+2
+    sbc ($08),y
     rts
 endproc
 
 ; the answer just taken kept: the name (the query put again into __dn_msg,
 ; which held the answer), the address, when, the TTL in frames (seconds
-; times the frame rate, by the hardware multiplier); a name too long to keep
-; leaves none
+; times the frame rate, by the hardware multiplier), in the entry holding
+; the name, else an empty or stale one, else the next in turn; a name too
+; long to keep is not
 proc __dn_keep
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    ldz #0
-    stz __dn_cok
     jsr __dn_query
     bcs @out
     lda __dn_ql+1
@@ -646,21 +806,60 @@ proc __dn_keep
     lda __dn_ql
     cmp #CACHE_MAX+16+1
     bcs @out
-    sta __dn_cql
-    ldz #0
-    stz __dn_cql+1
+    ldx #CN-1
+@same:
+    stx __dn_ci
+    jsr __dn_eptr
+    jsr __dn_ematch
+    bcc @put
+    ldx __dn_ci
+    dex
+    bpl @same
+    ldx #CN-1
+@free:
+    stx __dn_ci
+    jsr __dn_eptr
+    ldy #E_QL
+    lda ($08),y
+    beq @put
+    jsr __dn_efresh
+    bcs @put
+    ldx __dn_ci
+    dex
+    bpl @free
+    lda __dn_cnext
+    inc a
+    and #CN-1
+    sta __dn_cnext
+    tax
+    jsr __dn_eptr
+@put:
+    ldy #E_QL               ; (empty while it is written)
+    lda #0
+    sta ($08),y
+    lda __dn_ql
     sec
     sbc #16
     tax
 @name:
     dex
     bmi @rest
+    txa
+    tay
+    iny
     lda __dn_msg+12,x
-    sta __dn_cname,x
+    sta ($08),y
     bra @name
 @rest:
-    ldq __dn_addr
-    stq __dn_caddr
+    ldy #E_ADDR
+    ldx #0
+@addr:
+    lda __dn_addr,x
+    sta ($08),y
+    iny
+    inx
+    cpx #4
+    bne @addr
     lda __dn_ttl
     sta MULTINA
     lda __dn_ttl+1
@@ -677,18 +876,39 @@ proc __dn_keep
     lda #60
 @hz:
     sta MULTINB
+    ldy #E_TTL
     lda PRODUCT
-    sta __dn_cttl
+    sta ($08),y
+    iny
     lda PRODUCT+1
-    sta __dn_cttl+1
+    sta ($08),y
+    iny
     lda PRODUCT+2
-    sta __dn_cttl+2
+    sta ($08),y
+    lda $08
+    sta __dn_ep
+    lda $09
+    sta __dn_ep+1
     jsr _clock
-    sta __dn_ct
-    stx __dn_ct+1
-    sty __dn_ct+2
-    lda #1
-    sta __dn_cok
+    sta __dn_e
+    stx __dn_e+1
+    sty __dn_e+2
+    lda __dn_ep
+    sta $08
+    lda __dn_ep+1
+    sta $09
+    ldy #E_CT
+    lda __dn_e
+    sta ($08),y
+    iny
+    lda __dn_e+1
+    sta ($08),y
+    iny
+    lda __dn_e+2
+    sta ($08),y
+    ldy #E_QL
+    lda __dn_ql
+    sta ($08),y
 @out:
     rts
 endproc

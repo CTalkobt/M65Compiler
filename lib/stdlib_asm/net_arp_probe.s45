@@ -1,0 +1,192 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; net_arp_probe.s45 — <net.h>'s net_arp_probe and NET_DHCP_PROBE (#899):
+; whether another host has an address (RFC 5227's probe)
+;
+;   signed char net_arp_probe(in_addr_t ip)    ip $10: 1 another host has
+;       it, 0 none answered
+;   void __net_arp_seen(void)   net_core's, for each ARP packet received
+;       (in __net_rx): while probing, one whose sender address is ip, or
+;       another host's probe for ip (sender address 0, target ip), from a
+;       MAC not ours: the address is taken
+;   unsigned char __net_dhcp_check(in_addr_t offered)   offered $10:
+;       net_dhcp's, before it takes an ACK's address: net_arp_probe's
+;       result (1: net_dhcp declines it); net_weak.s45's says 0. NET_DHCP_PROBE
+;       links this member (.extern ___net_dhcp_probe).
+;
+; Three probes (ARP requests: sender MAC ours, sender address 0, target
+; MAC 0, target ip), broadcast 200 ms apart, then 600 ms more: 1.2 s in all
+; (RFC 5227 has 1-2 s between probes and 2 s after: shortened, as a
+; MEGA65's LAN is small). net_poll runs while it waits.
+; The ZP convention in either library (__fastcall__ in <net.h>).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _net_arp_probe, ___net_arp_seen, ___net_dhcp_check, ___net_dhcp_probe
+.extern ___net_cfg, ___net_rx, ___net_drv_send, _net_tap_tx, _net_poll, _clock
+
+.segment "data"
+___net_dhcp_probe: .byte 1  ; (what NET_DHCP_PROBE names)
+
+.segment "bss"
+__ap_ip:    .res 4          ; the address probed
+__ap_on:    .res 1          ; probing
+__ap_hit:   .res 1          ; it answered
+__ap_n:     .res 1          ; the waits left (a probe with each of the first 3)
+__ap_t:     .res 1          ; clock() when the wait began (low byte)
+__ap_w:     .res 1          ; 200 ms in frames
+__ap_tx:    .res 42         ; the probe's frame
+
+.segment "code"
+
+proc _net_arp_probe
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldq $10
+    stq __ap_ip
+    ldx #41                 ; the frame: broadcast, ARP request
+@zero:
+    ldz #0
+    stz __ap_tx,x
+    dex
+    bpl @zero
+    ldx #5
+@macs:
+    lda #$FF
+    sta __ap_tx,x
+    lda ___net_cfg+16,x
+    sta __ap_tx+6,x         ; the frame's source
+    sta __ap_tx+22,x        ; the sender's (its address: 0)
+    dex
+    bpl @macs
+    ldx #7
+@head:
+    lda @fixed,x
+    sta __ap_tx+12,x
+    dex
+    bpl @head
+    lda #1
+    sta __ap_tx+21          ; a request
+    ldx #3
+@tpa:
+    lda __ap_ip,x
+    sta __ap_tx+38,x
+    dex
+    bpl @tpa
+    lda #10                 ; 200 ms
+    bit $D06F
+    bpl @hz
+    lda #12
+@hz:
+    sta __ap_w
+    ldz #0
+    stz __ap_hit
+    lda #6
+    sta __ap_n
+    lda #1
+    sta __ap_on
+@round:
+    lda __ap_n              ; the first 3 waits begin with a probe
+    cmp #4
+    bcc @timed
+    jsr __ap_send
+@timed:
+    jsr _clock
+    sta __ap_t
+@wait:
+    jsr _net_poll
+    lda __ap_hit
+    bne @done
+    jsr _clock
+    sec
+    sbc __ap_t
+    cmp __ap_w
+    bcc @wait
+    dec __ap_n
+    bne @round
+@done:
+    ldz #0
+    stz __ap_on
+    lda __ap_hit
+    ldx #0
+    rts
+@fixed:
+    .byte $08, $06, $00, $01, $08, $00, $06, $04  ; ARP; Ethernet, IPv4, 6, 4
+    .func_flags zp_call
+endproc
+
+; the probe sent (the program's tap shown it, as net_core's frames are)
+proc __ap_send
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr @args
+    jsr _net_tap_tx
+    jsr @args
+    jmp ___net_drv_send
+@args:
+    lda #<__ap_tx
+    sta $10
+    lda #>__ap_tx
+    sta $11
+    lda #42
+    sta $12
+    ldz #0
+    stz $13
+    rts
+endproc
+
+proc ___net_arp_seen
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda __ap_on
+    beq @out
+    ldx #5                  ; from us (our own probe): not an answer
+@mine:
+    lda ___net_rx+22,x
+    cmp ___net_cfg+16,x
+    bne @other
+    dex
+    bpl @mine
+@out:
+    rts
+@other:
+    ldx #3                  ; its sender address the probed one: taken
+@sender:
+    lda ___net_rx+28,x
+    cmp __ap_ip,x
+    bne @probe
+    dex
+    bpl @sender
+    bra @hit
+@probe:
+    lda ___net_rx+28        ; another host's probe for it (sender 0, target it)
+    ora ___net_rx+29
+    ora ___net_rx+30
+    ora ___net_rx+31
+    bne @out
+    ldx #3
+@target:
+    lda ___net_rx+38,x
+    cmp __ap_ip,x
+    bne @out
+    dex
+    bpl @target
+@hit:
+    lda #1
+    sta __ap_hit
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_dhcp_check
+    .zp_uses $10, $11, $12, $13
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp _net_arp_probe
+    .func_flags zp_call
+endproc
