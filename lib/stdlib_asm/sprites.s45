@@ -23,7 +23,7 @@ cc45.icallinfo = 1
 .global _sprite_multicolors, _sprite_h640, _sprite_collisions
 .global _sprite_bg_collisions, _sprite_overlap
 .global _sprite_palette_bank, _sprite_v400, _sprite_tile, _sprite_altcolors
-.global _sprite_alpha, _sprite_alpha_level
+.global _sprite_alpha, _sprite_alpha_level, ___spr_ptr
 
 .segment "data"
 __spr_bit:      .byte $01, $02, $04, $08, $10, $20, $40, $80
@@ -40,9 +40,15 @@ __spr_part:     .byte $49, $4B, $4D, $4F, $70
 __spr_pmask:    .byte $F0, $F0, $F0, $F0, $0C
 NPART = 5
 
-.segment "bss"
+.segment "init"
+; (below $4000 with the interrupts' code: <sprites.h>'s multiplexer,
+; vspr.s45, writes it from a raster interrupt, which may come while the
+; float routines map the ROM over $4000-$7FFF)
     .align 16               ; (16-bit pointer mode ignores the table address's bits 0-3)
+___spr_ptr:
 __spr_ptr:      .res 16     ; the sprite pointers (image address / 64)
+
+.segment "bss"
 __spr_xl:       .res 8      ; the positions
 __spr_xh:       .res 8
 __spr_yl:       .res 8

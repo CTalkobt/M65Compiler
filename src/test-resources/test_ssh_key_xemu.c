@@ -6,7 +6,8 @@
  * Results at $C0C0 (01 = pass):
  *   [0] PCKEY loads: its seed, public key and comment
  *   [1] its public key line is ssh-keygen's .pub line
- *   [2] ENCKEY: EOPNOTSUPP; a missing file ENOENT; a changed text EINVAL
+ *   [2] ENCKEY: EACCES (a passphrase: test_ssh_keypass_xemu.c, #941); a
+ *       missing file ENOENT; a changed text EINVAL
  *   [3] ssh_key_format's text parses back to the key (and its comment); a
  *       comment cut to csize, a text cut short (EINVAL), CR LF line ends
  *   [4] a key saved (MYKEY, MYKEY.PUB) loads back; test_xemu.sh then checks
@@ -43,7 +44,7 @@ int main(void) {
     r[1] = n == sizeof pc_line - 1 && !memcmp(text, pc_line, n) && !text[n];
 
     r[2] = 1;
-    if (ssh_key_load(&k2, 0, 0, "enckey", 8) != -1 || errno != EOPNOTSUPP) r[2] = 0;
+    if (ssh_key_load(&k2, 0, 0, "enckey", 8) != -1 || errno != EACCES) r[2] = 0;
     if (ssh_key_load(&k2, 0, 0, "nokey", 8) != -1 || errno != ENOENT) r[2] = 0;
     n = ssh_key_format(text, sizeof text, &k, "x");
     text[60] ^= 2;                                  /* a base64 character */
