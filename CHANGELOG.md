@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<path.h>`: movement paths, Catmull-Rom, Bezier and lines (#847)
+
+- `path_catmull`, `path_bezier` and `path_lines` bake a curve through or along control points into a table of points
+  spaced evenly along its length, in a buffer the program gives (no heap); `PATH_LOOP` closes it. `path_start`,
+  `path_step` and `path_heading` follow the table at a constant 8.8 speed with an offset (one add and one table read a
+  frame), the heading in `<sincos.h>` units for a bob's rotation frame. On a MEGA65: baking about 0.19 ms a point
+  (lines 0.06), `path_step` 18 µs. Tests: `test_path_xemu.c` (both conventions); `src/test/hw/path_hw.c` times it.
+
 ### `<tgi.h>`: `tgi_polygon`; `<tgi3d.h>`: simple 3D objects (#848)
 
 - `tgi_polygon(xy, n)` fills a polygon of up to `TGI_POLYGON_MAX` (32) points, convex or not (even-odd), clipped, in

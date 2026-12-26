@@ -49,6 +49,7 @@ is not a failure.
 | `basic_ti_hw.c` | basic45's TI conversion against BASIC 65's FDIV in both standards (#957): the results 1-2 units apart (the hardware divider rounds differently from xemu). |
 | `digi_hw.c` | `test_audio_xemu.c`'s check [6] (`<audio_digi.h>`): every audio DMA register it reads back, raw, against what the test wants; the control registers' bit 2 (the read-only `sample_valid` flag, #971) shows as a difference once a sample has played since power-on. |
 | `wide64_hw.c` | `test_wide_shiftdiv_xemu.c` run as it is, its result bytes sent to the PC (#960); the pattern for running any `*_xemu.c` test by hand: its results read by DMA, under the ROM at `$C000`. |
+| `path_hw.c` | `<path.h>`'s speed (#847): each bake ten times (Catmull-Rom through 5 points, one Bezier segment, a closed square of lines, a point every 2 pixels), 10000 `path_step` and `path_heading` calls; the ticks logged with `net_log` (`run_hw.sh`). |
 
 ## The runtime tests on a MEGA65 (`run_xemu_hw.sh`, #782)
 

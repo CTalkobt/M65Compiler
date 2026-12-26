@@ -4439,6 +4439,15 @@ echo "Testing test_particle_drv_xemu.c (<particle.h>'s drivers; #757)..."
 xemu_case "FAIL: test_particle_drv_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_xemu.prg" -- "test_particle_drv" "build/test/test_particle_drv_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 xemu_case "FAIL: test_particle_drv_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_stack_xemu.prg" "-fno-zpcall" -- "test_particle_drv_stack" "build/test/test_particle_drv_stack_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 
+# Test: <path.h> (#847): path_lines (exact points, a closed square, a step
+# that is not a divisor), path_catmull through its points (open and closed),
+# path_bezier (two segments; a straight one), the limits (max, n 0, one
+# point, step 0, +-30000), path_step (8.8 speed, the offset, the end, a
+# loop), path_heading
+echo "Testing test_path_xemu.c (<path.h>; #847)..."
+xemu_case "FAIL: test_path_xemu.c (compilation/linking failed)" "src/test-resources/test_path_xemu.c" "build/test/test_path_xemu.prg" -- "test_path" "build/test/test_path_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_path_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_path_xemu.c" "build/test/test_path_stack_xemu.prg" "-fno-zpcall" -- "test_path_stack" "build/test/test_path_stack_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+
 # Test: the tune player's digi voices against tune45's model: SID 1 and
 # the audio DMA's registers (channels 2-3: tune_digi_channels(2), the third
 # voice left out) after each of 150 frames, in both conventions (hits alone
