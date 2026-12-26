@@ -19,10 +19,13 @@
 ; requests) or __net_icmp_sock (UDP, TCP: net_sock.s45's, the sockets'
 ; errors; net_weak.s45's: none). UDP, TCP and DHCP are reached
 ; through weak defaults (net_weak.s45), so a program links only what it
-; uses.
+; uses; so is IPv6 (#889): a frame with EtherType 86DD (for us, broadcast
+; or an IPv6 multicast MAC, 33:33:...) goes to __net6_in(len), net6_core.c's.
 ;
 ;   signed int net_init(void)                    0, -1 EIO (no controller)
 ;   void net_config(in_addr_t ip, mask, gateway, dns)    $10, $14, $18, $1C
+;   void net_dns_servers(in_addr_t dns, in_addr_t dns2)  $10, $14 (#899)
+;   void net_arp_announce(void)    a gratuitous ARP for our address (#899)
 ;   void net_timeout(unsigned int frames)        $10
 ;   const net_info_t *net_info(void)
 ;   void net_poll(void)
@@ -37,9 +40,12 @@
 ;       unsigned int len)      dst $10, proto $12, len $14: the datagram of
 ;       len bytes at __net_tx + 34 sent to dst (4 bytes): 1 sent, 0 waiting
 ;       for ARP (a request sent), -1 (errno EMSGSIZE, EHOSTUNREACH) or the
-;       controller busy
+;       controller busy; to a token of net6_sock.c's (240.0.0.n, #889) by IPv6
 ;
-; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22, ntp 26 (30 bytes).
+; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22, ntp 26,
+; dns2 30, domain 34 (a pointer: net_dhcp.s45's, or 0) (36 bytes).
+; Each ARP packet received is shown first to __net_arp_seen (net_weak.s45's:
+; nothing; net_arp_probe.s45's while it probes, #899).
 ; The ZP convention in either library (__fastcall__ in the headers).
 
 ; no calls through pointers here (ln45's call graph)
@@ -48,13 +54,17 @@ cc45.icallinfo = 1
 
 .global ___net_cfg, ___net_wait, ___net_bcast_ok
 .global _net_init, _net_config, _net_timeout, _net_info, _net_poll
+.global _net_dns_servers, _net_arp_announce
 .global ___net_csum_add, ___net_csum, ___net_random
-.global ___net_waiting, ___net_ip_send, ___net_ttl
+.global ___net_waiting, ___net_ip_send, ___net_ttl, ___net_udp_far
 .extern _clock, _errno, _memcpy
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .extern ___net_mc_member, ___net_mc_mac, ___net_igmp_in   ; multicast: net_mcast.s45 (#887; weak: net_weak.s45)
 .extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
+.extern ___net6_in, ___net6_ip_send   ; IPv6: net6_core.c, net6_sock.c (#889; weak: net_weak.s45)
+.extern ___net_arp_seen     ; ARP probes: net_arp_probe.s45 (#899; weak: net_weak.s45)
+.extern ___net_ip_frag, ___net_reasm_init   ; reassembly: net_reasm.s45 (#888; weak: net_weak.s45)
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
@@ -69,8 +79,9 @@ __nc_x:         .word $2A5B  ; __net_random's state
 ___net_ttl:     .byte 64    ; the TTL of what is sent
 
 .segment "bss"
-___net_cfg:     .res 30
+___net_cfg:     .res 36
 ___net_bcast_ok: .res 1     ; DHCP running: IP frames for any address taken
+___net_udp_far: .res 3      ; a reassembled UDP datagram's data in far memory (net_reasm.s45, #888; byte 2 0: none)
 __arp_ip:       .res 16     ; the cache: byte b of entry e at b * 4 + e
 __arp_mac:      .res 24
 __arp_used:     .res 4
@@ -280,7 +291,10 @@ proc _net_init
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     jsr ___net_rings        ; the sockets' rings kept from the far heap
+    bcs @no_memory
+    jsr ___net_reasm_init   ; the reassembly buffer (net_reasm.s45, #888; weak: none)
     bcc @kept
+@no_memory:
     lda #ENOMEM
     bra @error
 @kept:
@@ -325,11 +339,62 @@ proc _net_config
 @lease:
     ldz #0
     stz ___net_cfg+22,x
-    stz ___net_cfg+26,x     ; (no NTP server)
+    stz ___net_cfg+26,x     ; (no NTP server,
+    stz ___net_cfg+30,x     ;  no second DNS server,
     dex
     bpl @lease
+    stz ___net_cfg+34       ;  no domain name)
+    stz ___net_cfg+35
     rts
     .func_flags zp_call, leaf
+endproc
+
+; net_dns_servers(dns $10, dns2 $14): gethostbyname's servers (#899)
+proc _net_dns_servers
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@copy:
+    lda $10,x
+    sta ___net_cfg+12,x
+    lda $14,x
+    sta ___net_cfg+30,x
+    dex
+    bpl @copy
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; net_arp_announce: an ARP request for our own address, broadcast, so that
+; neighbours update their caches (a gratuitous ARP, RFC 5227's announcement:
+; sender and target address ours, target MAC 0); none without an address
+proc _net_arp_announce
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+    jsr __nc_zero4
+    beq @out
+    ldx #5
+@macs:
+    lda #$FF
+    sta __arp_tx,x
+    ldz #0
+    stz __arp_tx+32,x
+    dex
+    bpl @macs
+    ldx #3
+@tpa:
+    lda ___net_cfg,x
+    sta __arp_tx+38,x
+    dex
+    bpl @tpa
+    lda #1
+    jmp __nc_arp_send
+@out:
+    rts
+    .func_flags zp_call
 endproc
 
 proc _net_timeout
@@ -492,6 +557,7 @@ proc __nc_arp_in
     bne @out
     dex
     bpl @hdr
+    jsr ___net_arp_seen     ; (an address being probed: #899)
     ldx #0                  ; for us?
     jsr __nc_zero4
     beq @not_us
@@ -635,6 +701,12 @@ proc ___net_ip_send
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    ldy #0                  ; 240.x.x.x: an IPv6 peer's token (#889): net6_sock.c's
+    lda ($10),y             ; (net_weak.s45's: EHOSTUNREACH; not the rest of
+    cmp #240                ; class E: 255.255.255.255 is broadcast)
+    bne @v4
+    jmp ___net6_ip_send
+@v4:
     lda $10
     sta __nc_dst
     sta __nc_hop
@@ -1191,10 +1263,6 @@ proc __nc_ip_in
     stx __nc_t
     ora __nc_t
     bne @out
-    lda ___net_rx+20        ; a fragment (MF or an offset)
-    and #$3F
-    ora ___net_rx+21
-    bne @out
     ldx #3                  ; for us?
 @dst:
     lda ___net_rx+30,x
@@ -1219,6 +1287,18 @@ proc __nc_ip_in
     lda ___net_bcast_ok
     beq @out
 @take:
+    lda ___net_rx+20        ; a fragment (MF or an offset): net_reasm.s45's
+    and #$3F                ; (#888; weak: dropped)
+    ora ___net_rx+21
+    beq @whole
+    jsr __nc_hook_args
+    jsr ___net_ip_frag      ; a datagram completed in __net_rx: its frame's
+    sta __nc_tl             ; length, taken again from the start
+    stx __nc_tl+1
+    ora __nc_tl+1
+    beq @out
+    jmp __nc_ip_in
+@whole:
     lda ___net_rx+23
     cmp #1
     bne @not_icmp
@@ -1347,8 +1427,10 @@ proc _net_poll
     bpl @ours
     bra @type
 @bcast:
-    lda ___net_rx           ; multicast (01:...: the IP layer checks the group, #887)
-    cmp #$01
+    lda ___net_rx           ; multicast (01:...: the IP layer checks the group, #887;
+    cmp #$01                ; 33:33:...: IPv6's, #889)
+    beq @type
+    cmp #$33
     beq @type
     ldx #5
 @ff:
@@ -1359,6 +1441,18 @@ proc _net_poll
     bpl @ff
 @type:
     lda ___net_rx+12
+    cmp #$86                ; IPv6 (#889): to net6_core.c (net_weak.s45's: dropped)
+    bne @not_v6
+    lda ___net_rx+13
+    cmp #$DD
+    bne @next
+    lda __nc_tl
+    sta $10
+    lda __nc_tl+1
+    sta $11
+    jsr ___net6_in
+    bra @next
+@not_v6:
     cmp #$08
     bne @next
     lda ___net_rx+13

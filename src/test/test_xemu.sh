@@ -523,9 +523,86 @@ xemu_case "FAIL: test_net_xemu.c -fno-zpcall (compilation/linking failed)" "src/
 echo "Testing test_net_select_xemu.c (<net.h>'s net_select; #886)..."
 xemu_case "FAIL: test_net_select_xemu.c (compilation/linking failed)" "src/test-resources/test_net_select_xemu.c" "build/test/test_net_select_xemu.prg" -- "test_net_select" "build/test/test_net_select_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_net_select_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_select_xemu.c" "build/test/test_net_select_stack_xemu.prg" "-fno-zpcall" -- "test_net_select_stack" "build/test/test_net_select_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
+echo "Testing test_net_dns_xemu.c (<net.h>'s second DNS server, domain name, gratuitous ARP, ARP probe, DNS cache of 4, gethostbyaddr; #899)..."
+xemu_case "FAIL: test_net_dns_xemu.c (compilation/linking failed)" "src/test-resources/test_net_dns_xemu.c" "build/test/test_net_dns_xemu.prg" -- "test_net_dns" "build/test/test_net_dns_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net_dns_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_dns_xemu.c" "build/test/test_net_dns_stack_xemu.prg" "-fno-zpcall" -- "test_net_dns_stack" "build/test/test_net_dns_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+# the ARP probe only with NET_DHCP_PROBE or net_arp_probe, gethostbyaddr only when called (#899)
+mkdir -p build/test/net899m
+printf '#include <net.h>\nint main(void) { net_init(); net_dhcp(); return gethostbyname("x") != 0; }\n' > build/test/net899m/plain.c
+printf '#include <net.h>\nNET_DHCP_PROBE;\nint main(void) { net_init(); return net_dhcp(); }\n' > build/test/net899m/probe.c
+printf '#include <net.h>\nint main(void) { unsigned char a[4] = {1, 2, 3, 4}; net_init(); return gethostbyaddr(a, 4, AF_INET) != 0; }\n' > build/test/net899m/ptr.c
+if $CC build/test/net899m/plain.c -o build/test/net899m/plain.prg -Wl,-m 2>/dev/null > build/test/net899m/plain.map &&
+   $CC build/test/net899m/probe.c -o build/test/net899m/probe.prg -Wl,-m 2>/dev/null > build/test/net899m/probe.map &&
+   $CC build/test/net899m/ptr.c -o build/test/net899m/ptr.prg -Wl,-m 2>/dev/null > build/test/net899m/ptr.map &&
+   grep -q " _gethostbyname$" build/test/net899m/plain.map && ! grep -qE " (_net_arp_probe|_gethostbyaddr)$" build/test/net899m/plain.map &&
+   grep -q " _net_arp_probe$" build/test/net899m/probe.map &&
+   grep -q " _gethostbyaddr$" build/test/net899m/ptr.map && ! grep -qE " (_gethostbyname|_net_arp_probe)$" build/test/net899m/ptr.map; then
+    echo "PASS: net_arp_probe linked only by NET_DHCP_PROBE (or a call), gethostbyaddr only when called"
+    passed=$((passed + 1))
+else
+    echo "FAIL: net_arp_probe or gethostbyaddr linked where not used (or no map)"
+    failed=$((failed + 1))
+fi
+echo "Testing test_net_frag_xemu.c (<net.h>'s IPv4 fragment reassembly; #888)..."
+xemu_case "FAIL: test_net_frag_xemu.c (compilation/linking failed)" "src/test-resources/test_net_frag_xemu.c" "build/test/test_net_frag_xemu.prg" -- "test_net_frag" "build/test/test_net_frag_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net_frag_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_frag_xemu.c" "build/test/test_net_frag_stack_xemu.prg" "-fno-zpcall" -- "test_net_frag_stack" "build/test/test_net_frag_stack_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+# reassembly only with NET_REASSEMBLY (#888)
+mkdir -p build/test/net888m
+printf '#include <net.h>\nint main(void) { net_init(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/net888m/plain.c
+printf '#include <net.h>\nNET_REASSEMBLY(2048);\nint main(void) { net_init(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/net888m/reasm.c
+if $CC build/test/net888m/plain.c -o build/test/net888m/plain.prg -Wl,-m 2>/dev/null > build/test/net888m/plain.map &&
+   $CC build/test/net888m/reasm.c -o build/test/net888m/reasm.prg -Wl,-m 2>/dev/null > build/test/net888m/reasm.map &&
+   ! grep -q " ___net_reasm$" build/test/net888m/plain.map && grep -q " ___net_reasm$" build/test/net888m/reasm.map &&
+   printf '#include <net.h>\nNET_REASSEMBLY(100);\nint main(void) { return 0; }\n' > build/test/net888m/bad.c &&
+   ! $CC build/test/net888m/bad.c -o build/test/net888m/bad.prg >/dev/null 2>&1; then
+    echo "PASS: net_reasm linked only by NET_REASSEMBLY; NET_REASSEMBLY(100) refused"
+    passed=$((passed + 1))
+else
+    echo "FAIL: net_reasm linked without NET_REASSEMBLY, or not with it, or NET_REASSEMBLY(100) taken (or no map)"
+    failed=$((failed + 1))
+fi
 echo "Testing test_net_mcast_xemu.c (<net.h>'s multicast and IGMPv2; #887)..."
 xemu_case "FAIL: test_net_mcast_xemu.c (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_xemu.prg" -- "test_net_mcast" "build/test/test_net_mcast_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
 xemu_case "FAIL: test_net_mcast_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_stack_xemu.prg" "-fno-zpcall" -- "test_net_mcast_stack" "build/test/test_net_mcast_stack_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
+echo "Testing test_inet6_xemu.c (<net.h>'s IPv6 addresses: inet_pton, inet_ntop, IN6_IS_ADDR_*; #889)..."
+xemu_case "FAIL: test_inet6_xemu.c (compilation/linking failed)" "src/test-resources/test_inet6_xemu.c" "build/test/test_inet6_xemu.prg" -- "test_inet6" "build/test/test_inet6_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_inet6_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_inet6_xemu.c" "build/test/test_inet6_stack_xemu.prg" "-fno-zpcall" -- "test_inet6_stack" "build/test/test_inet6_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+# Each a member of its own (#889): a program calling inet_pton links neither
+# inet_ntop nor the constants nor the stack, and one calling inet_ntop no inet_pton
+mkdir -p build/test/inet6m
+printf '#include <net.h>\nunsigned char a[16];\nint main(void) { return inet_pton(AF_INET6, "::1", a); }\n' > build/test/inet6m/pton.c
+printf '#include <net.h>\nunsigned char a[16];\nchar t[INET6_ADDRSTRLEN];\nint main(void) { return inet_ntop(AF_INET6, a, t, sizeof t) != 0; }\n' > build/test/inet6m/ntop.c
+if $CC build/test/inet6m/pton.c -o build/test/inet6m/pton.prg -Wl,-m 2>/dev/null > build/test/inet6m/pton.map &&
+   $CC build/test/inet6m/ntop.c -o build/test/inet6m/ntop.prg -Wl,-m 2>/dev/null > build/test/inet6m/ntop.map &&
+   grep -q " _inet_pton$" build/test/inet6m/pton.map && ! grep -qE " (_inet_ntop|_in6addr_any|_net_poll|_socket)$" build/test/inet6m/pton.map &&
+   grep -q " _inet_ntop$" build/test/inet6m/ntop.map && ! grep -qE " (_inet_pton|_in6addr_any|_net_poll|_socket)$" build/test/inet6m/ntop.map; then
+    echo "PASS: inet_pton and inet_ntop are members of their own (neither links the other, the constants or the stack)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: inet_pton / inet_ntop: the other function, the constants or the stack in a map (or no map)"
+    failed=$((failed + 1))
+fi
+echo "Testing test_net6_xemu.c / test_net6b_xemu.c / test_net6c_xemu.c (<net.h>'s IPv6 on net6_sim.h's simulated network: SLAAC, Neighbor Discovery, ICMPv6 echo, MLD, net_ping6, UDP; TCP; gethostbyname2; #889)..."
+xemu_case "FAIL: test_net6_xemu.c (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_xemu.prg" "-Isrc/test-resources" -- "test_net6" "build/test/test_net6_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net6_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_stack_xemu.prg" "-fno-zpcall -Isrc/test-resources" -- "test_net6_stack" "build/test/test_net6_stack_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net6b_xemu.c (compilation/linking failed)" "src/test-resources/test_net6b_xemu.c" "build/test/test_net6b_xemu.prg" "-Isrc/test-resources" -- "test_net6b" "build/test/test_net6b_xemu.prg" "C0C0" 3 "01 01 AA"
+xemu_case "FAIL: test_net6b_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net6b_xemu.c" "build/test/test_net6b_stack_xemu.prg" "-fno-zpcall -Isrc/test-resources" -- "test_net6b_stack" "build/test/test_net6b_stack_xemu.prg" "C0C0" 3 "01 01 AA"
+xemu_case "FAIL: test_net6c_xemu.c (compilation/linking failed)" "src/test-resources/test_net6c_xemu.c" "build/test/test_net6c_xemu.prg" "-Isrc/test-resources" -- "test_net6c" "build/test/test_net6c_xemu.prg" "C0C0" 4 "01 01 01 AA"
+xemu_case "FAIL: test_net6c_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net6c_xemu.c" "build/test/test_net6c_stack_xemu.prg" "-fno-zpcall -Isrc/test-resources" -- "test_net6c_stack" "build/test/test_net6c_stack_xemu.prg" "C0C0" 4 "01 01 01 AA"
+# IPv6 is linked only by a program that sets it up (#889): an IPv4 program
+# has its weak stub alone, and net_config6 links no router advertisements
+printf '#include <net.h>\nint main(void) { net_init(); net_poll(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/inet6m/v4.c
+printf '#include <net.h>\nint main(void) { net_init(); return net_config6(0, 0, 0, 0); }\n' > build/test/inet6m/cfg6.c
+if $CC build/test/inet6m/v4.c -o build/test/inet6m/v4.prg -Wl,-m 2>/dev/null > build/test/inet6m/v4.map &&
+   $CC build/test/inet6m/cfg6.c -o build/test/inet6m/cfg6.prg -Wl,-m 2>/dev/null > build/test/inet6m/cfg6.map &&
+   grep -q " _net_poll$" build/test/inet6m/v4.map && ! grep -qE " (___net6_out|___net6_cfg|_net_slaac|___net6_nd_in)$" build/test/inet6m/v4.map &&
+   grep -q " ___net6_out$" build/test/inet6m/cfg6.map && ! grep -qE " (___net6_ra_seen|_net_slaac)$" build/test/inet6m/cfg6.map; then
+    echo "PASS: IPv6 linked only when set up (an IPv4 program: the stub alone; net_config6: no router advertisements)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: IPv6 code in an IPv4 program's map, or router advertisements with net_config6 (or no map)"
+    failed=$((failed + 1))
+fi
 echo "Testing test_tcp_xemu.c / test_tcp_ka_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855; #885)..."
 xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
 xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
@@ -4015,6 +4092,19 @@ for fmode in "zp|" "stack|-fno-zpcall"; do
         IFS='|' read -r ftn ftb ftx <<< "$ft"
         echo "Testing test_${ftn}_xemu.c ($fname)..."
         xemu_case "FAIL: test_${ftn}_xemu.c $fname (compilation/linking failed)" "src/test-resources/test_${ftn}_xemu.c" "build/test/test_${ftn}_${fname}_xemu.prg" "$fflags" -- "test_${ftn}_$fname" "build/test/test_${ftn}_${fname}_xemu.prg" "C0C0" "$ftb" "$ftx"
+    done
+done
+
+# Test: <tgi.h>'s tgi_polygon and <tgi3d.h> (#848): polygons filled (a
+# rectangle, a triangle, a U, clipped, a pentagram, 640x200 and a pattern),
+# every pixel of a box around each compared; a cube in wireframe, hidden-line
+# and flat shading (its projected corners, the edges and faces drawn)
+for tmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r tname tflags <<< "$tmode"
+    for tt in "tgi_polygon|8|01 01 01 01 01 01 01 AA" "tgi3d|7|01 01 01 01 01 01 AA"; do
+        IFS='|' read -r ttn ttb ttx <<< "$tt"
+        echo "Testing test_${ttn}_xemu.c ($tname)..."
+        xemu_case "FAIL: test_${ttn}_xemu.c $tname (compilation/linking failed)" "src/test-resources/test_${ttn}_xemu.c" "build/test/test_${ttn}_${tname}_xemu.prg" "$tflags" -- "test_${ttn}_$tname" "build/test/test_${ttn}_${tname}_xemu.prg" "C0C0" "$ttb" "$ttx"
     done
 done
 

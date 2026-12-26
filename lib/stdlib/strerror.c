@@ -34,6 +34,7 @@ char *strerror(int errnum) {
         case EPROTO: return "Protocol error";
         case EBADMSG: return "Bad message";
         case ENOPROTOOPT: return "Protocol not available";
+        case ENOSPC: return "No space left";
         default:     return "Unknown error";
     }
 }
