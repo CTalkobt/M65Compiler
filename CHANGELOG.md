@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: `net_ping6` (#889, step 3)
+
+- `net_ping6_send` / `net_ping6_recv` / `net_ping6_hops` / `net_ping6`: ICMPv6 echo, as the IPv4 `net_ping*`
+  functions. A request answered by an ICMPv6 error (destination unreachable, packet too big, time exceeded) gives a
+  reply of that type from the router; `net_ping6_hops(1)` and up gives traceroute.
+- Tests: `test_net6_xemu.c` [7] (a reply with its data and hop limit, time exceeded, unreachable, too big, a timeout,
+  `EMSGSIZE`).
+
 ### `<net.h>`: IPv6 on the link: SLAAC, Neighbor Discovery, ICMPv6 (#889, step 2)
 
 - `net_slaac()` sets IPv6 up from the router: the link-local address (fe80:: and the MAC's modified EUI-64), router

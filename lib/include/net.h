@@ -214,6 +214,37 @@ __fastcall__ signed int net_slaac(void);
 __fastcall__ signed int net_config6(const struct in6_addr *addr, unsigned char prefix_len,
                                     const struct in6_addr *gw, const struct in6_addr *dns);
 __fastcall__ const net6_info_t *net_info6(void);
+/* ICMPv6 echo (#889; stdlib/net_ping6.c, net_ping6_wait.c), as net_ping_send /
+ * net_ping_recv / net_ping_ttl / net_ping for IPv4: 1 sent, 0 while Neighbor
+ * Discovery asks for the next hop (net_poll, then send again), -1 and errno
+ * (EMSGSIZE: over NET_PING6_MAX data bytes; EHOSTUNREACH: no address or no
+ * router). A reply may be an ICMPv6 error for the request instead (type
+ * NET_ICMP6_UNREACH, NET_ICMP6_TOO_BIG, NET_ICMP6_TIME_EXCEEDED, from the
+ * router that sent it, size 0). net_ping6_hops sets the requests' hop limit
+ * (1-255; 0: the router's), for traceroute. net_ping6: the round trip in
+ * microseconds, or -1 (ETIMEDOUT after net_timeout). */
+#define NET_PING6_MAX 1452               /* (with full frames: NET_FRAME_SIZE - 62) */
+typedef struct {
+    struct in6_addr from;                /* who answered */
+    unsigned int seq;                    /* the request's sequence number */
+    unsigned int size;                   /* its data bytes (0: an error) */
+    unsigned char hops;                  /* the reply's hop limit */
+    unsigned char type;                  /* NET_ICMP6_ECHO_REPLY, or an error for the request */
+    unsigned char code;                  /* the error's (for unreachable: NET_UNREACH6_*) */
+} net_ping6_reply_t;
+#define NET_ICMP6_UNREACH       1
+#define NET_ICMP6_TOO_BIG       2
+#define NET_ICMP6_TIME_EXCEEDED 3
+#define NET_ICMP6_PARAM_PROBLEM 4
+#define NET_ICMP6_ECHO_REPLY    129
+#define NET_UNREACH6_NOROUTE 0
+#define NET_UNREACH6_ADMIN   1
+#define NET_UNREACH6_ADDR    3
+#define NET_UNREACH6_PORT    4
+__fastcall__ signed int net_ping6_send(const struct in6_addr *to, unsigned int seq, unsigned int size);
+__fastcall__ signed int net_ping6_recv(net_ping6_reply_t *r);
+__fastcall__ void net_ping6_hops(unsigned char hops);
+__fastcall__ signed long net_ping6(const struct in6_addr *to, unsigned int size, net_ping6_reply_t *reply);
 __fastcall__ const char *inet_ntop(signed int af, const void *src, char *dst, socklen_t size);
 
 /* Sockets: -1 and errno on an error */
