@@ -1,0 +1,661 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; net_reasm.s45 — <net.h>'s IPv4 fragment reassembly (#888), linked by
+; NET_REASSEMBLY(n) (.extern ___net_reasm; n, the longest datagram's
+; payload: ___net_reasm_max, its bitmap ___net_reasm_map of
+; ___net_reasm_mapn bytes, the program's BSS)
+;
+;   unsigned char __net_reasm_init(void)   net_init's: the buffer, n bytes
+;       from the far heap (bank 5, else 4); C set when it was not given
+;   unsigned int __net_ip_frag(const unsigned char *ip,
+;       const unsigned char *payload, unsigned int len)
+;       net_core's, for each fragment for us (MF or an offset; the header
+;       checked): the frame's new length when it completed a datagram that
+;       fits the frame buffer, rebuilt in __net_rx (a header of 20 bytes,
+;       not a fragment) for net_core to take as it came; 0 otherwise (kept,
+;       dropped, or a UDP datagram too long for the frame buffer, which
+;       went to __net_udp_in from the far buffer: __net_udp_far)
+;
+; One datagram at a time (RFC 791, the key its source, destination, id and
+; protocol), its payload copied to the buffer at its offset; a bitmap of its
+; 8-byte blocks (RFC 815's hole list kept as bits: overlapping and repeated
+; fragments count once) and the last fragment's end give the moment it is
+; whole. A fragment of another datagram is dropped while one is under way,
+; for 5 s from its first fragment (RFC 1122's 60 s or more would hold the
+; one buffer up after a lost fragment); after that the next fragment starts
+; again. Dropped: a fragment with MF whose length is not a multiple of 8, a
+; datagram longer than n or whose ends disagree (the whole datagram). No
+; ICMP time exceeded when one times out. A datagram longer than the frame
+; buffer (__net_ip_lim) is taken only for UDP: its checksum checked from the
+; buffer in pieces of 512 bytes copied to __net_rx, then __net_udp_in copies
+; the data to the socket's ring from far memory (its ring, NET_SOCKETS's
+; size, must take it).
+; The ZP convention in either library.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___net_reasm, ___net_reasm_init, ___net_ip_frag
+.extern ___net_rx, ___net_ip_lim, ___net_reasm_max, ___net_reasm_map, ___net_reasm_mapn
+.extern ___net_udp_in, ___net_udp_far, ___net_csum, ___net_csum_add, ___dma_copy_far
+.extern _far_malloc, _clock
+
+CHUNK = 512                 ; the checksum's pieces, copied to __net_rx + 42
+
+.segment "data"
+___net_reasm: .byte 1       ; (what NET_REASSEMBLY names)
+__ra_bits: .byte $01, $02, $04, $08, $10, $20, $40, $80
+
+.segment "bss"
+__ra_fp:    .res 3          ; the buffer (far_ptr_t: bank, low, high; bank 0 none)
+__ra_on:    .res 1          ; a datagram under way
+__ra_key:   .res 11         ; its source, destination, id, protocol
+__ra_cur:   .res 11         ; this fragment's
+__ra_hdr:   .res 20         ; its header (the first fragment that came)
+__ra_t0:    .res 2          ; clock() at its first fragment
+__ra_total: .res 2          ; its length (the last fragment's end; $FFFF not yet)
+__ra_end:   .res 2          ; the furthest end come
+__ra_cnt:   .res 2          ; the blocks come
+__ra_p:     .res 2          ; this fragment's payload,
+__ra_len:   .res 2          ;   its length,
+__ra_off:   .res 2          ;   its offset,
+__ra_e:     .res 2          ;   its end
+__ra_mf:    .res 1          ;   more fragments
+__ra_b:     .res 2          ; a block
+__ra_be:    .res 2          ; the blocks' end
+__ra_ul:    .res 2          ; UDP's length
+__ra_at:    .res 2          ; the checksum's place in the buffer
+__ra_sum:   .res 4          ; its sum
+
+.segment "code"
+
+proc ___net_reasm_init
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta __ra_on
+    lda __ra_fp             ; (net_init again: kept)
+    bne @ok
+    lda #5
+    jsr __ra_alloc
+    bne @ok
+    lda #4
+    jsr __ra_alloc
+    bne @ok
+    sec
+    rts
+@ok:
+    clc
+    rts
+    .func_flags zp_call
+endproc
+
+; the buffer from bank A: __ra_fp; Z clear when it was given
+proc __ra_alloc
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $14
+    lda #0
+    sta $15
+    lda #<__ra_fp
+    sta $10
+    lda #>__ra_fp
+    sta $11
+    lda #<___net_reasm_max
+    sta $12
+    lda #>___net_reasm_max
+    sta $13
+    jsr _far_malloc
+    lda __ra_fp
+    ora __ra_fp+1
+    ora __ra_fp+2
+    rts
+endproc
+
+proc ___net_ip_frag
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $12
+    sta __ra_p
+    lda $13
+    sta __ra_p+1
+    lda $14
+    sta __ra_len
+    lda $15
+    sta __ra_len+1
+    lda __ra_fp             ; no buffer
+    bne @have
+    jmp @none
+@have:
+    lda ___net_rx+20        ; MF, the offset (in 8 bytes)
+    and #$20
+    sta __ra_mf
+    lda ___net_rx+20
+    and #$1F
+    sta __ra_off+1
+    lda ___net_rx+21
+    asl
+    rol __ra_off+1
+    asl
+    rol __ra_off+1
+    asl
+    rol __ra_off+1
+    sta __ra_off
+    lda __ra_mf             ; not the last: a multiple of 8
+    beq @len_ok
+    lda __ra_len
+    and #7
+    beq @len_ok
+    jmp @none
+@len_ok:
+    ldx #3                  ; the key: source, destination
+@key:
+    lda ___net_rx+26,x
+    sta __ra_cur,x
+    lda ___net_rx+30,x
+    sta __ra_cur+4,x
+    dex
+    bpl @key
+    lda ___net_rx+18        ; the id, the protocol
+    sta __ra_cur+8
+    lda ___net_rx+19
+    sta __ra_cur+9
+    lda ___net_rx+23
+    sta __ra_cur+10
+    lda __ra_on
+    beq @start
+    jsr _clock              ; under way 5 s: given up
+    sec
+    sbc __ra_t0
+    sta __ra_b
+    txa
+    sbc __ra_t0+1
+    sta __ra_b+1
+    lda #<250
+    ldx #>250
+    bit $D06F               ; (60 Hz)
+    bpl @hz
+    lda #<300
+    ldx #>300
+@hz:
+    cmp __ra_b
+    txa
+    sbc __ra_b+1
+    bcc @start              ; the timeout < the time
+    ldx #10                 ; another datagram's: dropped
+@same:
+    lda __ra_cur,x
+    cmp __ra_key,x
+    beq @same_next
+    jmp @none
+@same_next:
+    dex
+    bpl @same
+    bra @add
+@start:
+    ldx #10
+@new_key:
+    lda __ra_cur,x
+    sta __ra_key,x
+    dex
+    bpl @new_key
+    ldx #19
+@new_hdr:
+    lda ___net_rx+14,x
+    sta __ra_hdr,x
+    dex
+    bpl @new_hdr
+    ldx #<___net_reasm_mapn  ; the bitmap cleared (0: 256 bytes)
+@clear:
+    dex
+    stz ___net_reasm_map,x
+    cpx #0
+    bne @clear
+    lda #0
+    sta __ra_cnt
+    sta __ra_cnt+1
+    sta __ra_end
+    sta __ra_end+1
+    lda #$FF
+    sta __ra_total
+    sta __ra_total+1
+    jsr _clock
+    sta __ra_t0
+    stx __ra_t0+1
+    lda #1
+    sta __ra_on
+@add:
+    lda __ra_off            ; its end: within n
+    clc
+    adc __ra_len
+    sta __ra_e
+    lda __ra_off+1
+    adc __ra_len+1
+    sta __ra_e+1
+    bcs @discard
+    lda #<___net_reasm_max
+    cmp __ra_e
+    lda #>___net_reasm_max
+    sbc __ra_e+1
+    bcc @discard
+    lda __ra_mf
+    bne @more
+    lda __ra_total+1        ; the last: the length (the same as before, at
+    and __ra_total          ; least the furthest end)
+    cmp #$FF
+    beq @first_last
+    lda __ra_total
+    cmp __ra_e
+    bne @discard
+    lda __ra_total+1
+    cmp __ra_e+1
+    bne @discard
+@first_last:
+    lda __ra_e
+    sta __ra_total
+    lda __ra_e+1
+    sta __ra_total+1
+    lda __ra_total
+    cmp __ra_end
+    lda __ra_total+1
+    sbc __ra_end+1
+    bcc @discard
+    bra @ends
+@more:
+    lda __ra_total+1        ; not the last: within the length, once known
+    and __ra_total
+    cmp #$FF
+    beq @ends
+    lda __ra_total
+    cmp __ra_e
+    lda __ra_total+1
+    sbc __ra_e+1
+    bcs @ends
+@discard:
+    lda #0
+    sta __ra_on
+    jmp @none
+@ends:
+    lda __ra_end            ; the furthest end
+    cmp __ra_e
+    lda __ra_end+1
+    sbc __ra_e+1
+    bcs @copy
+    lda __ra_e
+    sta __ra_end
+    lda __ra_e+1
+    sta __ra_end+1
+@copy:
+    lda __ra_len
+    ora __ra_len+1
+    beq @mark
+    lda __ra_off            ; the payload to the buffer + its offset
+    jsr __ra_at_off
+    lda __ra_p
+    sta $14
+    lda __ra_p+1
+    sta $15
+    lda #0
+    sta $16
+    sta $17
+    lda __ra_len
+    sta $18
+    lda __ra_len+1
+    sta $19
+    jsr ___dma_copy_far
+@mark:
+    lda __ra_off            ; blocks off / 8 to (end + 7) / 8
+    sta __ra_b
+    lda __ra_off+1
+    sta __ra_b+1
+    ldx #3
+@b0:
+    lsr __ra_b+1
+    ror __ra_b
+    dex
+    bne @b0
+    lda __ra_e
+    clc
+    adc #7
+    sta __ra_be
+    lda __ra_e+1
+    adc #0
+    sta __ra_be+1
+    ldx #3
+@b1:
+    ror __ra_be+1           ; (the carry: bit 16)
+    ror __ra_be
+    clc
+    dex
+    bne @b1
+@block:
+    lda __ra_b
+    cmp __ra_be
+    lda __ra_b+1
+    sbc __ra_be+1
+    bcs @whole
+    lda __ra_b              ; byte b / 8 (< 256), bit b % 8
+    and #7
+    tay
+    lda __ra_b+1
+    sta __ra_at
+    lda __ra_b
+    lsr __ra_at
+    ror
+    lsr __ra_at
+    ror
+    lsr __ra_at
+    ror
+    tax
+    lda ___net_reasm_map,x
+    and __ra_bits,y
+    bne @had
+    lda ___net_reasm_map,x
+    ora __ra_bits,y
+    sta ___net_reasm_map,x
+    inc __ra_cnt
+    bne @had
+    inc __ra_cnt+1
+@had:
+    inc __ra_b
+    bne @block
+    inc __ra_b+1
+    bra @block
+@whole:
+    lda __ra_total+1        ; the length known, and every block come
+    and __ra_total
+    cmp #$FF
+    beq @none
+    lda __ra_total
+    clc
+    adc #7
+    sta __ra_b
+    lda __ra_total+1
+    adc #0
+    ldx #3
+@nb:
+    lsr
+    ror __ra_b
+    dex
+    bne @nb
+    cmp __ra_cnt+1
+    bne @none
+    lda __ra_b
+    cmp __ra_cnt
+    bne @none
+    lda #0
+    sta __ra_on
+    ldx #19                 ; its header, as the first fragment's
+@hdr:
+    lda __ra_hdr,x
+    sta ___net_rx+14,x
+    dex
+    bpl @hdr
+    lda __ra_total          ; fits the frame buffer: rebuilt there
+    cmp #<___net_ip_lim
+    lda __ra_total+1
+    sbc #>___net_ip_lim
+    bcs @long
+    jmp __ra_rebuild
+@long:
+    lda __ra_hdr+9          ; longer: UDP's only
+    cmp #17
+    bne @none
+    jmp __ra_udp
+@none:
+    lda #0
+    tax
+    rts
+    .func_flags zp_call
+endproc
+
+; $10-$13: the buffer + A (low), __ra_off+1 (high) as a linear address
+proc __ra_at_off
+    .zp_clobbers $10, $11, $12, $13
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    clc
+    adc __ra_fp+1
+    sta $10
+    lda __ra_off+1
+    adc __ra_fp+2
+    sta $11
+    lda __ra_fp
+    adc #0
+    sta $12
+    lda #0
+    sta $13
+    rts
+endproc
+
+; the datagram rebuilt in __net_rx: a 20-byte header, not a fragment;
+; A/X the frame's length
+proc __ra_rebuild
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #$45
+    sta ___net_rx+14
+    lda __ra_total          ; the total length: 20 + the payload's
+    clc
+    adc #20
+    sta ___net_rx+17
+    lda __ra_total+1
+    adc #0
+    sta ___net_rx+16
+    lda #0
+    sta ___net_rx+20
+    sta ___net_rx+21
+    sta ___net_rx+24
+    sta ___net_rx+25
+    lda #<(___net_rx+14)    ; the header's checksum
+    sta $10
+    lda #>(___net_rx+14)
+    sta $11
+    lda #20
+    sta $12
+    lda #0
+    sta $13
+    sta $14
+    sta $15
+    sta $16
+    sta $17
+    jsr ___net_csum
+    sta ___net_rx+25
+    stx ___net_rx+24
+    lda #0                  ; the payload: from the buffer's start
+    sta __ra_off+1
+    jsr __ra_at_off
+    ldq $10                 ; NOLINT(mega65-zp-param-block): __ra_at_off sets $10
+    stq $14
+    lda #<(___net_rx+34)    ;   to __net_rx + 34
+    sta $10
+    lda #>(___net_rx+34)
+    sta $11
+    lda #0
+    sta $12
+    sta $13
+    lda __ra_total
+    sta $18
+    lda __ra_total+1
+    sta $19
+    jsr ___dma_copy_far
+    lda __ra_total          ; the frame: 34 + the payload
+    clc
+    adc #34
+    pha
+    lda __ra_total+1
+    adc #0
+    tax
+    pla
+    rts
+endproc
+
+; a UDP datagram longer than the frame buffer: its header to __net_rx + 34,
+; the checksum checked, then __net_udp_in with the data in far memory
+proc __ra_udp
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0                  ; its 8 bytes to __net_rx + 34
+    sta __ra_at
+    sta __ra_at+1
+    lda #8
+    ldx #0
+    ldy #34
+    jsr __ra_fetch
+    lda ___net_rx+39        ; its length: 8 to the payload's
+    sta __ra_ul
+    lda ___net_rx+38
+    sta __ra_ul+1
+    bne @ul_long
+    lda __ra_ul
+    cmp #8
+    bcc @drop
+@ul_long:
+    lda __ra_total
+    cmp __ra_ul
+    lda __ra_total+1
+    sbc __ra_ul+1
+    bcc @drop
+    lda ___net_rx+40        ; a checksum given: checked
+    ora ___net_rx+41
+    beq @deliver
+    lda __ra_ul             ; the pseudo-header: the addresses, 17, the length
+    clc
+    adc #17
+    sta $14
+    lda __ra_ul+1
+    adc #0
+    sta $15
+    lda #0
+    sta $16
+    sta $17
+    sta $13
+    lda #<(___net_rx+26)
+    sta $10
+    lda #>(___net_rx+26)
+    sta $11
+    lda #8
+    sta $12
+    jsr ___net_csum_add
+    stq __ra_sum
+@piece:
+    lda __ra_ul             ; the length - at: what is left
+    sec
+    sbc __ra_at
+    sta __ra_b
+    lda __ra_ul+1
+    sbc __ra_at+1
+    sta __ra_b+1
+    ora __ra_b
+    beq @summed
+    lda __ra_b+1            ; at most CHUNK
+    cmp #>CHUNK
+    bcc @short
+    lda #<CHUNK
+    sta __ra_b
+    lda #>CHUNK
+    sta __ra_b+1
+@short:
+    lda __ra_b
+    ldx __ra_b+1
+    ldy #42
+    jsr __ra_fetch
+    lda #<(___net_rx+42)
+    sta $10
+    lda #>(___net_rx+42)
+    sta $11
+    lda __ra_b
+    sta $12
+    lda __ra_b+1
+    sta $13
+    ldq __ra_sum
+    stq $14
+    jsr ___net_csum_add
+    stq __ra_sum
+    lda __ra_at
+    clc
+    adc __ra_b
+    sta __ra_at
+    lda __ra_at+1
+    adc __ra_b+1
+    sta __ra_at+1
+    bra @piece
+@summed:
+    ldq __ra_sum            ; folded: all ones
+    stq $14
+    lda #0
+    sta $12
+    sta $13
+    jsr ___net_csum
+    stx __ra_b
+    ora __ra_b
+    bne @drop
+@deliver:
+    lda #0                  ; the data: the buffer + 8
+    sta __ra_off+1
+    lda #8
+    jsr __ra_at_off
+    lda $10                 ; NOLINT(mega65-zp-param-block): __ra_at_off sets $10-$12
+    sta ___net_udp_far
+    lda $11                 ; NOLINT(mega65-zp-param-block): __ra_at_off sets $10-$12
+    sta ___net_udp_far+1
+    lda $12                 ; NOLINT(mega65-zp-param-block): __ra_at_off sets $10-$12
+    sta ___net_udp_far+2
+    lda #<(___net_rx+14)
+    sta $10
+    lda #>(___net_rx+14)
+    sta $11
+    lda #<(___net_rx+34)
+    sta $12
+    lda #>(___net_rx+34)
+    sta $13
+    lda __ra_ul
+    sta $14
+    lda __ra_ul+1
+    sta $15
+    jsr ___net_udp_in
+    lda #0
+    sta ___net_udp_far+2
+@drop:
+    lda #0
+    tax
+    rts
+endproc
+
+; A/X bytes of the buffer from __ra_at to __net_rx + Y
+proc __ra_fetch
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $18
+    stx $19
+    tya
+    clc
+    adc #<___net_rx
+    sta $10
+    lda #>___net_rx
+    adc #0
+    sta $11
+    lda #0
+    sta $12
+    sta $13
+    lda __ra_at             ; the buffer + at: the source
+    clc
+    adc __ra_fp+1
+    sta $14
+    lda __ra_at+1
+    adc __ra_fp+2
+    sta $15
+    lda __ra_fp
+    adc #0
+    sta $16
+    lda #0
+    sta $17
+    jmp ___dma_copy_far
+endproc

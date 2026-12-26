@@ -55,13 +55,14 @@ cc45.icallinfo = 1
 .global _net_init, _net_config, _net_timeout, _net_info, _net_poll
 .global _net_dns_servers, _net_arp_announce
 .global ___net_csum_add, ___net_csum, ___net_random
-.global ___net_waiting, ___net_ip_send, ___net_ttl
+.global ___net_waiting, ___net_ip_send, ___net_ttl, ___net_udp_far
 .extern _clock, _errno, _memcpy
 .extern ___net_drv_init, ___net_drv_recv, ___net_drv_send, ___net_rings, _net_tap_rx, _net_tap_tx
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .extern ___net_mc_member, ___net_mc_mac, ___net_igmp_in   ; multicast: net_mcast.s45 (#887; weak: net_weak.s45)
 .extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
 .extern ___net_arp_seen     ; ARP probes: net_arp_probe.s45 (#899; weak: net_weak.s45)
+.extern ___net_ip_frag, ___net_reasm_init   ; reassembly: net_reasm.s45 (#888; weak: net_weak.s45)
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
@@ -78,6 +79,7 @@ ___net_ttl:     .byte 64    ; the TTL of what is sent
 .segment "bss"
 ___net_cfg:     .res 36
 ___net_bcast_ok: .res 1     ; DHCP running: IP frames for any address taken
+___net_udp_far: .res 3      ; a reassembled UDP datagram's data in far memory (net_reasm.s45, #888; byte 2 0: none)
 __arp_ip:       .res 16     ; the cache: byte b of entry e at b * 4 + e
 __arp_mac:      .res 24
 __arp_used:     .res 4
@@ -287,7 +289,10 @@ proc _net_init
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     jsr ___net_rings        ; the sockets' rings kept from the far heap
+    bcs @no_memory
+    jsr ___net_reasm_init   ; the reassembly buffer (net_reasm.s45, #888; weak: none)
     bcc @kept
+@no_memory:
     lda #ENOMEM
     bra @error
 @kept:
@@ -1250,10 +1255,6 @@ proc __nc_ip_in
     stx __nc_t
     ora __nc_t
     bne @out
-    lda ___net_rx+20        ; a fragment (MF or an offset)
-    and #$3F
-    ora ___net_rx+21
-    bne @out
     ldx #3                  ; for us?
 @dst:
     lda ___net_rx+30,x
@@ -1278,6 +1279,18 @@ proc __nc_ip_in
     lda ___net_bcast_ok
     beq @out
 @take:
+    lda ___net_rx+20        ; a fragment (MF or an offset): net_reasm.s45's
+    and #$3F                ; (#888; weak: dropped)
+    ora ___net_rx+21
+    beq @whole
+    jsr __nc_hook_args
+    jsr ___net_ip_frag      ; a datagram completed in __net_rx: its frame's
+    sta __nc_tl             ; length, taken again from the start
+    stx __nc_tl+1
+    ora __nc_tl+1
+    beq @out
+    jmp __nc_ip_in
+@whole:
     lda ___net_rx+23
     cmp #1
     bne @not_icmp
