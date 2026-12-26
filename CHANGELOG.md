@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: IPv6 on the link: SLAAC, Neighbor Discovery, ICMPv6 (#889, step 2)
+
+- `net_slaac()` sets IPv6 up from the router: the link-local address (fe80:: and the MAC's modified EUI-64), router
+  solicitations until a router advertises, then the global address from its prefix, the router as the gateway, its
+  DNS server (RDNSS) and MTU; each address after duplicate address detection. `net_config6(addr, prefix_len, gw,
+  dns)` takes a fixed address instead; `net_info6()` returns the configuration (`net6_info_t`). Errors:
+  `EADDRINUSE` (another host has the address), `ETIMEDOUT` (no router).
+- Once set up, the stack answers neighbor solicitations and pings for its addresses, resolves next hops by Neighbor
+  Discovery (a cache of 4), takes the router's advertisements, and reports its multicast groups to MLD queries.
+  IPv4 runs beside it unchanged. Sockets don't take `AF_INET6` yet (steps 4 and 5).
+- `net_poll` hands frames with EtherType 86DD (and IPv6 multicast MACs, 33:33:...) to the IPv6 core through a weak
+  hook: an IPv4-only program links a one-instruction stub and a byte, nothing more (`test_xemu.sh` checks the map).
+  IPv6 is in C (`stdlib/net6_*.c`), about 7 KB of code with `net_config6` and 8 KB with `net_slaac`.
+- `net_leave` no longer turns the controller's multicast filter off while IPv6 needs it.
+- Tests: `test_net6_xemu.c` on a simulated network with a router (both calling conventions).
+
 ### `<net.h>`: IPv6 addresses, `inet_pton` / `inet_ntop` (#889, step 1)
 
 - The first step of IPv6 (#889's plan): the addresses, with no IPv6 on the wire yet (sockets still take `AF_INET`

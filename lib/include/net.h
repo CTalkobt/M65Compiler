@@ -110,8 +110,9 @@ struct sockaddr_in {
     unsigned char sin_zero[8];
 };
 
-/* IPv6 (#889). Only the addresses so far: inet_pton / inet_ntop, the
- * constants and the tests below; sockets take AF_INET alone (EAFNOSUPPORT). */
+/* IPv6 (#889): the addresses (inet_pton / inet_ntop, the constants and the
+ * tests below), and the stack's setup (net_slaac / net_config6, below);
+ * sockets take AF_INET alone so far (EAFNOSUPPORT). */
 struct in6_addr {
     unsigned char s6_addr[16];           /* network byte order */
 };
@@ -184,6 +185,35 @@ __fastcall__ char *inet_ntoa(struct in_addr in);
  *   'a' is $41, so strcmp with a literal works). dst, or NULL with errno
  *   ENOSPC (size too small) or EAFNOSUPPORT. */
 __fastcall__ signed int inet_pton(signed int af, const char *src, void *dst);
+/* IPv6 setup (#889). The stack answers neighbor solicitations and pings for
+ * its addresses once one of these has run (after net_init); IPv4 goes on as
+ * before beside it.
+ * net_slaac: the link-local address (fe80:: and the modified EUI-64 of the
+ *   MAC), then router solicitations (3, 4 s apart) until a router
+ *   advertises: the global address from its 64-bit prefix, the router as
+ *   the gateway, its DNS server (RDNSS) and MTU. Each address after
+ *   duplicate address detection (1 s). 0 (the global address :: when the
+ *   router offered no prefix), -1 EADDRINUSE (another host has an
+ *   address), ETIMEDOUT (no router: the link-local address kept).
+ * net_config6: a fixed address (NULL or :: none) and prefix length, the
+ *   router (best its link-local address) and the DNS server (NULL none);
+ *   the link-local address made as net_slaac's when there is none. 0, -1
+ *   EADDRINUSE.
+ * net_info6: the configuration (:: where there is none). Lifetimes are not
+ *   counted down: what a router advertised stays until the next setup. */
+typedef struct {
+    struct in6_addr ll;                  /* link-local address */
+    struct in6_addr addr;                /* global address */
+    unsigned char prefix_len;            /* its prefix's length */
+    struct in6_addr gw;                  /* the router */
+    struct in6_addr dns;                 /* the DNS server */
+    unsigned int mtu;                    /* the link's MTU (1500, or the router's) */
+    unsigned char hop_limit;             /* what is sent (64, or the router's) */
+} net6_info_t;
+__fastcall__ signed int net_slaac(void);
+__fastcall__ signed int net_config6(const struct in6_addr *addr, unsigned char prefix_len,
+                                    const struct in6_addr *gw, const struct in6_addr *dns);
+__fastcall__ const net6_info_t *net_info6(void);
 __fastcall__ const char *inet_ntop(signed int af, const void *src, char *dst, socklen_t size);
 
 /* Sockets: -1 and errno on an error */

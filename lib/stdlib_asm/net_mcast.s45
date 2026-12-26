@@ -27,6 +27,7 @@ cc45.icallinfo = 1
 
 .global _net_join, _net_leave, ___net_mc_member, ___net_mc_mac, ___net_igmp_in
 .extern ___net_rx, ___net_tx, ___net_ip_send, ___net_csum, ___net_ttl, ___net_fail
+.extern ___net6_on          ; IPv6 set up (#889): the multicast filter stays on
 
 MC_MAX = 4
 EINVAL = 3
@@ -175,7 +176,9 @@ proc _net_leave
     iny
     dez
     bne @move
-    lda __nm_n              ; none left: the multicast filter off
+    lda __nm_n              ; none left: the multicast filter off (unless
+    bne @leave              ; IPv6 needs it, #889: its groups' frames)
+    lda ___net6_on
     bne @leave
     lda $D6E5
     and #$DF
