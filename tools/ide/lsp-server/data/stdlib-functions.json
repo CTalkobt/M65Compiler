@@ -3890,6 +3890,30 @@
    "doc": "The TTL of the echo requests sent from now on (1-255; 0: 64, the default): a router where it runs out answers with time exceeded, a reply of type NET_ICMP_TIME_EXCEEDED from it (traceroute)"
   },
   {
+   "name": "net_ping6",
+   "header": "net.h",
+   "signature": "__fastcall__ signed long net_ping6(const struct in6_addr *to, unsigned int size, net_ping6_reply_t *reply)",
+   "doc": ""
+  },
+  {
+   "name": "net_ping6_hops",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_ping6_hops(unsigned char hops)",
+   "doc": ""
+  },
+  {
+   "name": "net_ping6_recv",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_ping6_recv(net_ping6_reply_t *r)",
+   "doc": ""
+  },
+  {
+   "name": "net_ping6_send",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_ping6_send(const struct in6_addr *to, unsigned int seq, unsigned int size)",
+   "doc": ""
+  },
+  {
    "name": "net_poll",
    "header": "net.h",
    "signature": "__fastcall__ void net_poll(void)",

@@ -10,8 +10,10 @@
  * __net6_mc_member). Hop-by-hop, routing (no segments left) and
  * destination options headers are passed over; a fragment is dropped (no
  * reassembly). ICMPv6 (its checksum right): echo requests to one of our
- * addresses answered; echo replies and errors to the hooks (net_ping6, the
- * sockets); Neighbor Discovery to net6_nd.c, router advertisements to
+ * addresses answered; echo replies, and errors for what we sent (destination
+ * unreachable, packet too big, time exceeded, parameter problem) by the
+ * original's protocol, to the hooks (ICMPv6: net_ping6's; UDP, TCP: the
+ * sockets'); Neighbor Discovery to net6_nd.c, router advertisements to
  * net6_ra.c (linked by net_slaac), MLD queries answered with a report.
  * UDP and TCP to their hooks (weak: net6_weak.s45).
  *
@@ -35,6 +37,7 @@ unsigned char __net6_on;
 unsigned char __net6_tent[16];
 unsigned char __net6_dup;
 unsigned char __net6_src_any;
+unsigned char __net6_hops;             /* the hop limit of what is sent next (0: the router's): net_ping6_hops */
 /* __net6_allnodes (ff02::1): net6_weak.s45's, so that the core links the hooks' weak defaults */
 static const unsigned char any16[16];
 
@@ -91,8 +94,10 @@ static void icmp_in(const unsigned char *ip, unsigned char *m, unsigned int len)
         __net6_out(__net_tx, ip + 8, NH_ICMP6, len, __net_rx + 6);
     } else if (t == 129) {
         __net6_icmp_reply(ip, m, len);
-    } else if (t >= 1 && t <= 4) {
-        if (len >= 48) __net6_icmp_err(ip, m, len);
+    } else if (t >= 1 && t <= 4) {                   /* an error for what we sent (the original's source ours): */
+        if (len < 56 || __net6_is_mine(m + 16) != 1) return;   /* by the original's protocol */
+        if (m[14] == NH_ICMP6) __net6_icmp_reply(ip, m, len);
+        else __net6_icmp_sock(ip, m, len);
     } else if (t == 134) {
         __net6_ra_in(ip, m, len);
     } else if (t == 135 || t == 136) {
@@ -150,7 +155,7 @@ static unsigned char on_link(const unsigned char *dst) {
 __fastcall__ unsigned char __net6_fill(unsigned char *f, const unsigned char *dst, unsigned char nh, unsigned int len) {
     unsigned char *ip = f + 14, *u = f + 54;
     const unsigned char *src;
-    unsigned char unh = nh, hops = __net6_cfg.hop_limit, off = 0;
+    unsigned char unh = nh, hops = __net6_hops ? __net6_hops : __net6_cfg.hop_limit, off = 0;
     unsigned int ul = len, c;
     unsigned long s;
 
