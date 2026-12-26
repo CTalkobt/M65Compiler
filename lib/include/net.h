@@ -251,6 +251,14 @@ __fastcall__ signed int net_ping6_send(const struct in6_addr *to, unsigned int s
 __fastcall__ signed int net_ping6_recv(net_ping6_reply_t *r);
 __fastcall__ void net_ping6_hops(unsigned char hops);
 __fastcall__ signed long net_ping6(const struct in6_addr *to, unsigned int size, net_ping6_reply_t *reply);
+/* IPv6 multicast (#889; stdlib/net6_join.c, net6_leave.c), as net_join /
+ * net_leave for IPv4: the host joins a group (ff00::/8; up to 4); a
+ * datagram sent to it is taken by the UDP socket bound to its port. MLDv2
+ * reports tell the routers and switches (RFC 3810). Sending to a group
+ * needs no joining. 0, or -1 with errno EINVAL (not a multicast address;
+ * net_leave6: not joined), ENOMEM (4 joined). E.g. mDNS: ff02::fb, port 5353. */
+__fastcall__ signed int net_join6(const struct in6_addr *group);
+__fastcall__ signed int net_leave6(const struct in6_addr *group);
 __fastcall__ const char *inet_ntop(signed int af, const void *src, char *dst, socklen_t size);
 
 /* Sockets: -1 and errno on an error */
