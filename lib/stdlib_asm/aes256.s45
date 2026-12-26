@@ -1,0 +1,367 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; aes256.s45 — <crypto.h>'s AES-256 in CTR mode (FIPS 197, SP 800-38A;
+; #941): the cipher OpenSSH's private key files take ("aes256-ctr").
+;
+;   aes256_ctr_init(aes256_ctr_ctx *c, const unsigned char key[32],
+;                   const unsigned char iv[16])
+;   aes256_ctr_crypt(aes256_ctr_ctx *c, unsigned char *data, unsigned int len)
+;
+; init expands the key (60 words, c->rk) and sets the counter block (c->ctr)
+; to iv; crypt xors the keystream over data in place (encrypting and
+; decrypting are one), in any number of calls: each 16 bytes of keystream
+; the counter block encrypted, the counter then incremented as a 128-bit
+; big-endian number. The S-box is a table; MixColumns by xtime. Not fast
+; (about 4 ms a block): small amounts, as a key file's 150 to 300 bytes.
+; The block's working bytes are cleared after each block.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _aes256_ctr_init, _aes256_ctr_crypt
+
+; zero page: the context's pointers
+RM32 = $16                  ; c - 32 (w[i - 8])
+RM4 = $18                   ; c - 4 (w[i - 1])
+CTP = $1A                   ; c->ctr (c + 240)
+CP = $1C                    ; c->rk
+KSP = $1E                   ; c->ks (c + 256), c->n at 16
+
+.segment "data"
+SBOX:
+    .byte $63, $7C, $77, $7B, $F2, $6B, $6F, $C5, $30, $01, $67, $2B, $FE, $D7, $AB, $76
+    .byte $CA, $82, $C9, $7D, $FA, $59, $47, $F0, $AD, $D4, $A2, $AF, $9C, $A4, $72, $C0
+    .byte $B7, $FD, $93, $26, $36, $3F, $F7, $CC, $34, $A5, $E5, $F1, $71, $D8, $31, $15
+    .byte $04, $C7, $23, $C3, $18, $96, $05, $9A, $07, $12, $80, $E2, $EB, $27, $B2, $75
+    .byte $09, $83, $2C, $1A, $1B, $6E, $5A, $A0, $52, $3B, $D6, $B3, $29, $E3, $2F, $84
+    .byte $53, $D1, $00, $ED, $20, $FC, $B1, $5B, $6A, $CB, $BE, $39, $4A, $4C, $58, $CF
+    .byte $D0, $EF, $AA, $FB, $43, $4D, $33, $85, $45, $F9, $02, $7F, $50, $3C, $9F, $A8
+    .byte $51, $A3, $40, $8F, $92, $9D, $38, $F5, $BC, $B6, $DA, $21, $10, $FF, $F3, $D2
+    .byte $CD, $0C, $13, $EC, $5F, $97, $44, $17, $C4, $A7, $7E, $3D, $64, $5D, $19, $73
+    .byte $60, $81, $4F, $DC, $22, $2A, $90, $88, $46, $EE, $B8, $14, $DE, $5E, $0B, $DB
+    .byte $E0, $32, $3A, $0A, $49, $06, $24, $5C, $C2, $D3, $AC, $62, $91, $95, $E4, $79
+    .byte $E7, $C8, $37, $6D, $8D, $D5, $4E, $A9, $6C, $56, $F4, $EA, $65, $7A, $AE, $08
+    .byte $BA, $78, $25, $2E, $1C, $A6, $B4, $C6, $E8, $DD, $74, $1F, $4B, $BD, $8B, $8A
+    .byte $70, $3E, $B5, $66, $48, $03, $F6, $0E, $61, $35, $57, $B9, $86, $C1, $1D, $9E
+    .byte $E1, $F8, $98, $11, $69, $D9, $8E, $94, $9B, $1E, $87, $E9, $CE, $55, $28, $DF
+    .byte $8C, $A1, $89, $0D, $BF, $E6, $42, $68, $41, $99, $2D, $0F, $B0, $54, $BB, $16
+; ShiftRows: the byte (row r, column c: r + 4c) taken from r + 4((c + r) mod 4)
+SH:         .byte 0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11
+
+.segment "bss"
+ST:         .res 16         ; the state
+TMP:        .res 16
+T:          .res 4          ; the key schedule's word; MixColumns' t, a0
+RC:         .res 1
+YI:         .res 1
+RKO:        .res 1          ; the round key's offset
+RND:        .res 1
+
+.segment "code"
+
+; CP = $10 (c), CTP = c + 240, KSP = c + 256, RM32 = c - 32, RM4 = c - 4
+proc __aes_ptrs
+    .zp_uses $10, $11
+    .zp_clobbers $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta CP
+    clc
+    adc #240
+    sta CTP
+    lda $11
+    sta CP+1
+    adc #0
+    sta CTP+1
+    lda $10
+    sta KSP
+    lda $11
+    inc a
+    sta KSP+1
+    lda $10
+    sec
+    sbc #32
+    sta RM32
+    lda $11
+    sbc #0
+    sta RM32+1
+    lda $10
+    sec
+    sbc #4
+    sta RM4
+    lda $11
+    sbc #0
+    sta RM4+1
+    rts
+endproc
+
+; aes256_ctr_ctx *c $10, const unsigned char key[32] $12, iv[16] $14
+proc _aes256_ctr_init
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __aes_ptrs
+    ldy #31                 ; w[0..7]: the key
+@key:
+    lda ($12),y
+    sta (CP),y
+    dey
+    bpl @key
+    ldy #15
+@iv:
+    lda ($14),y
+    sta (CTP),y
+    dey
+    bpl @iv
+    lda #16                 ; no keystream yet
+    ldy #16
+    sta (KSP),y
+    lda #1
+    sta RC
+    ldy #32
+@word:                      ; w[i], Y = 4i
+    sty YI
+    ldx #0
+@prev:                      ; T = w[i - 1]
+    lda (RM4),y
+    sta T,x
+    iny
+    inx
+    cpx #4
+    bne @prev
+    lda YI
+    and #31
+    bne @not8
+    ldx T                   ; i % 8 = 0: SubWord(RotWord(T)) ^ Rcon
+    lda SBOX,x
+    pha
+    ldx T+1
+    lda SBOX,x
+    eor RC
+    sta T
+    ldx T+2
+    lda SBOX,x
+    sta T+1
+    ldx T+3
+    lda SBOX,x
+    sta T+2
+    pla
+    sta T+3
+    asl RC
+    bra @xor
+@not8:
+    cmp #16
+    bne @xor
+    ldy #3                  ; i % 8 = 4: SubWord(T)
+@sub:
+    ldx T,y
+    lda SBOX,x
+    sta T,y
+    dey
+    bpl @sub
+@xor:                       ; w[i] = w[i - 8] ^ T
+    ldy YI
+    ldx #0
+@x:
+    lda (RM32),y
+    eor T,x
+    sta (CP),y
+    iny
+    inx
+    cpx #4
+    bne @x
+    cpy #240
+    bne @word
+    lda #0
+    sta T
+    sta T+1
+    sta T+2
+    sta T+3
+    rts
+    .func_flags zp_call
+endproc
+
+; aes256_ctr_ctx *c $10, unsigned char *data $12, unsigned int len $14
+proc _aes256_ctr_crypt
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __aes_ptrs
+@byte:
+    lda $14
+    ora $15
+    beq @done
+    ldy #16
+    lda (KSP),y
+    cmp #16
+    bne @have
+    jsr __aes_block         ; the counter block encrypted, then counted
+    ldy #15
+@inc:
+    lda (CTP),y
+    inc a
+    sta (CTP),y
+    bne @counted
+    dey
+    bpl @inc
+@counted:
+    lda #0
+    ldy #16
+    sta (KSP),y
+@have:                      ; A: the keystream bytes used
+    tay
+    lda (KSP),y
+    ldz #0
+    eor ($12),z
+    sta ($12),z
+    ldy #16
+    lda (KSP),y
+    inc a
+    sta (KSP),y
+    inw $12
+    lda $14
+    bne @lo
+    dec $15
+@lo:
+    dec $14
+    bra @byte
+@done:
+    rts
+    .func_flags zp_call
+endproc
+
+; c->ks = AES-256(c->rk, c->ctr)
+proc __aes_block
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldy #15
+@first:
+    lda (CTP),y
+    eor (CP),y
+    sta ST,y
+    dey
+    bpl @first
+    lda #16
+    sta RKO
+    lda #13
+    sta RND
+@round:
+    jsr __aes_subshift
+    jsr __aes_mix
+    jsr __aes_addkey
+    dec RND
+    bne @round
+    jsr __aes_subshift
+    jsr __aes_addkey
+    ldy #15
+@out:
+    lda ST,y
+    sta (KSP),y
+    lda #0
+    sta ST,y
+    sta TMP,y
+    dey
+    bpl @out
+    sta T
+    sta T+1
+    rts
+endproc
+
+; SubBytes and ShiftRows
+proc __aes_subshift
+    .reg_clobbers A, X, Y
+    .flag_clobbers N, Z
+    ldy #15
+@s:
+    ldx SH,y
+    lda ST,x
+    tax
+    lda SBOX,x
+    sta TMP,y
+    dey
+    bpl @s
+    ldy #15
+@c:
+    lda TMP,y
+    sta ST,y
+    dey
+    bpl @c
+    rts
+endproc
+
+; MixColumns: b_i = a_i ^ t ^ xtime(a_i ^ a_(i+1)), t the column's xor
+proc __aes_mix
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z
+    ldx #0
+@col:
+    lda ST,x
+    sta T+1                 ; a0
+    eor ST+1,x
+    eor ST+2,x
+    eor ST+3,x
+    sta T                   ; t
+    lda ST,x
+    eor ST+1,x
+    jsr __aes_xt
+    eor T
+    eor ST,x
+    sta ST,x
+    lda ST+1,x
+    eor ST+2,x
+    jsr __aes_xt
+    eor T
+    eor ST+1,x
+    sta ST+1,x
+    lda ST+2,x
+    eor ST+3,x
+    jsr __aes_xt
+    eor T
+    eor ST+2,x
+    sta ST+2,x
+    lda ST+3,x
+    eor T+1
+    jsr __aes_xt
+    eor T
+    eor ST+3,x
+    sta ST+3,x
+    inx
+    inx
+    inx
+    inx
+    cpx #16
+    bne @col
+    rts
+endproc
+
+; A = xtime(A): A * 2 in GF(2^8)
+proc __aes_xt
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    asl a
+    bcc @rts
+    eor #$1B
+@rts:
+    rts
+endproc
+
+; ST ^= the round key at RKO; RKO + 16
+proc __aes_addkey
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+    ldx #0
+    ldy RKO
+@k:
+    lda (CP),y
+    eor ST,x
+    sta ST,x
+    iny
+    inx
+    cpx #16
+    bne @k
+    sty RKO
+    rts
+endproc
