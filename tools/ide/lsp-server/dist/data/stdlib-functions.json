@@ -4052,6 +4052,42 @@
    "doc": ""
   },
   {
+   "name": "path_bezier",
+   "header": "path.h",
+   "signature": "unsigned int path_bezier(path_t *p, const path_pt_t *ctl, unsigned char n, unsigned char step, path_pt_t *buf, unsigned int max)",
+   "doc": ""
+  },
+  {
+   "name": "path_catmull",
+   "header": "path.h",
+   "signature": "unsigned int path_catmull(path_t *p, const path_pt_t *ctl, unsigned char n, unsigned char step, path_pt_t *buf, unsigned int max)",
+   "doc": ""
+  },
+  {
+   "name": "path_heading",
+   "header": "path.h",
+   "signature": "__fastcall__ unsigned char path_heading(const path_follow_t *f)",
+   "doc": "The direction of travel at the point path_step returned last (before the first step: the first point), in <sincos.h>'s units: 0 right, 64 up the screen (y falling), 128 left, 192 down; e.g. a bob's rotation frame. From that point to the next (at an open path's end: from the one before); 0 for a path of fewer than 2 points"
+  },
+  {
+   "name": "path_lines",
+   "header": "path.h",
+   "signature": "unsigned int path_lines(path_t *p, const path_pt_t *ctl, unsigned char n, unsigned char step, path_pt_t *buf, unsigned int max)",
+   "doc": "Bake the curve through / along the n control points into buf (at most max points), a point every step pixels of the curve's length (step 0: 1). Sets p->pts, p->count (p->flags is kept: PATH_LOOP closes the curve) and returns the count. The first point is the first control point; an open path's last point is its end (so a follower reaches it), nearer than step to the one before. A curve longer than max points is cut short there. path_lines: straight segments between the points path_catmull: a Catmull-Rom spline through all the points (an open path's ends: its first and last point repeated) path_bezier: cubic Bezier segments: points 0-3, then 3-6, 6-9, ... (n = 3k + 1; extra points are ignored)"
+  },
+  {
+   "name": "path_start",
+   "header": "path.h",
+   "signature": "void path_start(path_follow_t *f, const path_t *p, unsigned int speed, signed int ox, signed int oy)",
+   "doc": "Follow p from its first point, speed points a step (8.8), (ox, oy) added"
+  },
+  {
+   "name": "path_step",
+   "header": "path.h",
+   "signature": "__fastcall__ unsigned char path_step(path_follow_t *f, signed int *x, signed int *y)",
+   "doc": "One step: *x, *y the point now (plus the offset), then on by the speed. Returns 1 while on the path, 0 at its end (*x, *y its last point); a PATH_LOOP path wraps round and never ends. An empty path: 0, the offset"
+  },
+  {
    "name": "perror",
    "header": "stdio.h",
    "signature": "void perror(const char *s)",
