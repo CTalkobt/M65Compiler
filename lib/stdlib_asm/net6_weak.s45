@@ -12,6 +12,12 @@
 ;   unsigned char __net6_mc_member(const unsigned char *group)   $10: 0
 ; The ZP convention in either library (__fastcall__ in the headers).
 
+;   __net6_allnodes: ff02::1, the core's (not weak): it makes the core link
+;   this member, so its references bind to these defaults unless the
+;   program uses the parts that define them (ln45 pulls a member for each
+;   name still undefined, in the library's order; a weak default counts
+;   only when its member is linked)
+
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
@@ -69,3 +75,8 @@ proc ___net6_mc_member
     rts
     .func_flags zp_call, leaf
 endproc
+
+.global ___net6_allnodes
+.segment "data"
+___net6_allnodes:
+    .byte $FF, $02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1

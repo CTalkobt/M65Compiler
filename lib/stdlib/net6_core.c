@@ -35,7 +35,7 @@ unsigned char __net6_on;
 unsigned char __net6_tent[16];
 unsigned char __net6_dup;
 unsigned char __net6_src_any;
-const unsigned char __net6_allnodes[16] = { 0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+/* __net6_allnodes (ff02::1): net6_weak.s45's, so that the core links the hooks' weak defaults */
 static const unsigned char any16[16];
 
 #define ZERO16(a) IN6_IS_ADDR_UNSPECIFIED((const struct in6_addr *)(a))
