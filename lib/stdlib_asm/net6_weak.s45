@@ -9,6 +9,7 @@
 ;                                        $10, $12, $14: dropped
 ; (UDP, TCP and their ICMPv6 errors are net6_sock.c's, linked with the core.)
 ;   unsigned char __net6_mc_member(const unsigned char *group)   $10: 0
+;   unsigned char __net6_mc_records(unsigned char *r)   $10: 0 (no groups joined)
 ; The ZP convention in either library (__fastcall__ in the headers).
 
 ;   __net6_allnodes: ff02::1, the core's (not weak): it makes the core link
@@ -21,8 +22,8 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.weak ___net6_ra_in, ___net6_icmp_reply, ___net6_mc_member
-.global ___net6_ra_in, ___net6_icmp_reply, ___net6_mc_member
+.weak ___net6_ra_in, ___net6_icmp_reply, ___net6_mc_member, ___net6_mc_records
+.global ___net6_ra_in, ___net6_icmp_reply, ___net6_mc_member, ___net6_mc_records
 
 .segment "code"
 
@@ -43,6 +44,15 @@ proc ___net6_icmp_reply
 endproc
 
 proc ___net6_mc_member
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_mc_records
     .zp_uses $10, $11
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V

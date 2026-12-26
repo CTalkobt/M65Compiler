@@ -59,6 +59,7 @@ __fastcall__ void __net6_icmp_sock(const unsigned char *ip6, const unsigned char
 __fastcall__ void __net6_udp_in(const unsigned char *ip6, const unsigned char *udp, unsigned int len);
 __fastcall__ void __net6_tcp_in(const unsigned char *ip6, const unsigned char *tcp, unsigned int len);
 __fastcall__ unsigned char __net6_mc_member(const unsigned char *group);
+__fastcall__ unsigned char __net6_mc_records(unsigned char *r);
 
 #define NH_HOPOPT 0
 #define NH_TCP    6

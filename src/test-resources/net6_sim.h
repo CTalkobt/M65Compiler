@@ -44,6 +44,7 @@ static unsigned char udp_n;
 static unsigned long srv_seq;              /* the router's TCP echo server at [far6]:80 */
 static unsigned int syn_mss, max_dl;
 static unsigned char tcp_fin;
+static unsigned char last_mld[FMAX];       /* the last MLD report */
 static unsigned char dns_q;                /* DNS queries the router answered */
 static const unsigned char ex_aaaa[16] = { 0x26, 0x06, 0x28, 0x00, 0x02, 0x20, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0x02, 0x48 };
 static unsigned char last_tcp[FMAX];       /* the last segment to another port */
@@ -186,8 +187,10 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
     if (g16(buf + 12) != 0x86DD || memcmp(buf + 6, my_mac, 6)) return 1;
     if (nh == 0) {                      /* MLD: router alert, hop limit 1, to ff02::16 */
         if (u[0] == 58 && u[2] == 5 && u[3] == 2 && ip[7] == 1 && dst[15] == 0x16 && u[8] == 143 &&
-            !csum6(ip, u + 8, n - 8, 58) && buf[0] == 0x33 && buf[5] == 0x16)
+            !csum6(ip, u + 8, n - 8, 58) && buf[0] == 0x33 && buf[5] == 0x16) {
             mld++;
+            memcpy(last_mld, buf, len < FMAX ? len : FMAX);
+        }
         return 1;
     }
     if (nh == 17) {                             /* UDP: the router's echo port */
