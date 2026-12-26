@@ -13,6 +13,98 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   signed integer, so `p < q` was wrong across `$8000`.
 - Test: `test_addr_signed_xemu.c` (-O2 and -O0, both conventions).
 
+### `<path.h>`: movement paths, Catmull-Rom, Bezier and lines (#847)
+
+- `path_catmull`, `path_bezier` and `path_lines` bake a curve through or along control points into a table of points
+  spaced evenly along its length, in a buffer the program gives (no heap); `PATH_LOOP` closes it. `path_start`,
+  `path_step` and `path_heading` follow the table at a constant 8.8 speed with an offset (one add and one table read a
+  frame), the heading in `<sincos.h>` units for a bob's rotation frame. On a MEGA65: baking about 0.19 ms a point
+  (lines 0.06), `path_step` 18 µs. Tests: `test_path_xemu.c` (both conventions); `src/test/hw/path_hw.c` times it.
+
+### `<tgi.h>`: `tgi_polygon`; `<tgi3d.h>`: simple 3D objects (#848)
+
+- `tgi_polygon(xy, n)` fills a polygon of up to `TGI_POLYGON_MAX` (32) points, convex or not (even-odd), clipped, in
+  the colour or the fill pattern, on any driver. On the 320x200 drivers each column is one DMA fill with a step of 8
+  bytes, and the column loop for convex polygons is assembly (`stdlib_asm/tgi_vfill.s45`). A 151x151 square takes
+  3.1 ms on a MEGA65.
+- `<tgi3d.h>` draws a mesh (vertices, edges, faces with normals) placed and turned in space: wireframe, hidden-line
+  (back faces culled, as Elite did) or flat-shaded with a light. `tgi3d_orient` builds the rotation from yaw, pitch
+  and roll; `tgi3d_draw` transforms and projects only the vertices it needs, on the hardware multiplier and divider,
+  and returns the box it drew. A turning cube takes about 6 ms a frame as lines, 12 ms flat-shaded.
+- Timing program: `src/test/hw/tgi3d_hw.c`.
+
+### `<net.h>`: `net_join6` / `net_leave6` (#889, step 7)
+
+- IPv6 multicast groups, as `net_join` / `net_leave` for IPv4: up to 4 groups; a datagram to a joined group goes to
+  the UDP socket bound to its port. MLDv2 reports tell routers and switches (also in answers to MLD queries).
+- Tests: `test_net6c_xemu.c` [2] (the report, a datagram taken and another group's dropped, `EINVAL`, `ENOMEM`, the
+  leave report, datagrams dropped after leaving).
+
+### `<net.h>`: `gethostbyname2` (#889, step 6)
+
+- `gethostbyname2(name, AF_INET6)`: an IPv6 address as it is, else an AAAA query to the DNS server from the router
+  advertisement (RDNSS) or `net_config6`, else to the IPv4 DNS server. `AF_INET` is `gethostbyname`.
+- Tests: `test_net6c_xemu.c` (an AAAA answer after a CNAME, an address without a query, NXDOMAIN, `EAFNOSUPPORT`). The
+  TCP test of step 5 and this one are separate programs: together with SLAAC they reach past $C0C0, where the
+  results are written.
+
+### `<net.h>`: TCP over IPv6 (#889, step 5)
+
+- `socket(AF_INET6, SOCK_STREAM, 0)`: `connect`, `listen` / `accept` (a `sockaddr_in6` for the peer), `send`, `recv`,
+  `shutdown`, `closesocket`, through the same tokens as UDP: the existing TCP code, not a second TCP. A SYN's MSS
+  option is lowered to 1440 both ways, so segments fit IPv6's longer header.
+- Tests: `test_net6b_xemu.c` [1] (connect, echo, FINs; listen, a SYN-ACK of MSS 1440, accept, data both ways). The
+  simulated network moved to `src/test-resources/net6_sim.h`, shared by `test_net6_xemu.c` (steps 2-4) and
+  `test_net6b_xemu.c` (steps 5-7): together they no longer fit bank 0 as one program.
+
+### `<net.h>`: UDP over IPv6 (#889, step 4)
+
+- `socket(AF_INET6, SOCK_DGRAM, 0)`, and a `struct sockaddr_in6` for `bind`, `connect` and `sendto`; `recvfrom` gives a
+  `sockaddr_in6` for an IPv6 sender. `::ffff:a.b.c.d` goes by IPv4, and a socket takes both families.
+- The existing assembly UDP (and TCP) code carries IPv6 peers: each is given a stand-in IPv4 address from 240.0.0.0/28
+  (class E, never on a network) for an entry of a 16-address table (`stdlib/net6_sock.c`), and small hooks in
+  `net_core.s45` / `net_sock.s45` hand those to IPv6. Programs without IPv6 get weak defaults.
+- Tests: `test_net6_xemu.c` [8] (echo with the sender's `sockaddr_in6`, `EINVAL`, `EMSGSIZE`, a bound port, a missing
+  checksum dropped, a connected socket's filter, an IPv4-mapped address sent as IPv4).
+
+### `<net.h>`: `net_ping6` (#889, step 3)
+
+- `net_ping6_send` / `net_ping6_recv` / `net_ping6_hops` / `net_ping6`: ICMPv6 echo, as the IPv4 `net_ping*`
+  functions. A request answered by an ICMPv6 error (destination unreachable, packet too big, time exceeded) gives a
+  reply of that type from the router; `net_ping6_hops(1)` and up gives traceroute.
+- Tests: `test_net6_xemu.c` [7] (a reply with its data and hop limit, time exceeded, unreachable, too big, a timeout,
+  `EMSGSIZE`).
+
+### `<net.h>`: IPv6 on the link: SLAAC, Neighbor Discovery, ICMPv6 (#889, step 2)
+
+- `net_slaac()` sets IPv6 up from the router: the link-local address (fe80:: and the MAC's modified EUI-64), router
+  solicitations until a router advertises, then the global address from its prefix, the router as the gateway, its
+  DNS server (RDNSS) and MTU; each address after duplicate address detection. `net_config6(addr, prefix_len, gw,
+  dns)` takes a fixed address instead; `net_info6()` returns the configuration (`net6_info_t`). Errors:
+  `EADDRINUSE` (another host has the address), `ETIMEDOUT` (no router).
+- Once set up, the stack answers neighbor solicitations and pings for its addresses, resolves next hops by Neighbor
+  Discovery (a cache of 4), takes the router's advertisements, and reports its multicast groups to MLD queries.
+  IPv4 runs beside it unchanged. Sockets don't take `AF_INET6` yet (steps 4 and 5).
+- `net_poll` hands frames with EtherType 86DD (and IPv6 multicast MACs, 33:33:...) to the IPv6 core through a weak
+  hook: an IPv4-only program links a one-instruction stub and a byte, nothing more (`test_xemu.sh` checks the map).
+  IPv6 is in C (`stdlib/net6_*.c`), about 7 KB of code with `net_config6` and 8 KB with `net_slaac`.
+- `net_leave` no longer turns the controller's multicast filter off while IPv6 needs it.
+- Tests: `test_net6_xemu.c` on a simulated network with a router (both calling conventions).
+
+### `<net.h>`: IPv6 addresses, `inet_pton` / `inet_ntop` (#889, step 1)
+
+- The first step of IPv6 (#889's plan): the addresses, with no IPv6 on the wire yet (sockets still take `AF_INET`
+  alone). `<net.h>` has `AF_INET6`, `IPPROTO_ICMPV6`, `struct in6_addr`, `struct sockaddr_in6`, `struct
+  sockaddr_storage`, `INET_ADDRSTRLEN` / `INET6_ADDRSTRLEN`, `in6addr_any` / `in6addr_loopback` with their
+  initializers, and the `IN6_IS_ADDR_*` tests and `IN6_ARE_ADDR_EQUAL` (macros, no code).
+- `inet_pton(af, src, dst)`: "a.b.c.d", or an IPv6 address (eight groups, one `::`, an IPv4 tail; hex letters in
+  either case, PETSCII or ASCII). `inet_ntop(af, src, dst, size)`: the text as RFC 5952 writes it (lower case, the
+  longest zero run as `::`, `::ffff:a.b.c.d`). Errors: `EAFNOSUPPORT`, and the new `ENOSPC` (29) for a buffer that
+  is too small, which `strerror` knows.
+- Each is a library member of its own (`stdlib/net_pton.c`, `net_ntop.c`, `net6_addrs.c`), linked only when
+  called and without the stack: `test_xemu.sh` checks the maps. Tests: `test_inet6_xemu.c` (both calling
+  conventions).
+
 ### `<net.h>`: IPv4 fragment reassembly (#888)
 
 - `NET_REASSEMBLY(n);` at file scope takes fragmented datagrams with up to `n` bytes of payload (1480 to 16384). One

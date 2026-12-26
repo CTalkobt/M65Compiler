@@ -368,6 +368,17 @@ __fastcall__ void tgi_pieslice(int x, int y, unsigned char rx, unsigned char ry,
  * pattern tgi_setpattern / tgi_setpattern_mono set. */
 __fastcall__ void tgi_bar(int x1, int y1, int x2, int y2);
 
+/* A filled polygon (#848): n points (x, y), xy[2i] and xy[2i + 1], joined
+ * in order and back to the first; convex or not (a point inside when a ray
+ * from it crosses the outline an odd number of times). In the current
+ * colour or pattern, a column at a time, both ends in, so the outline's
+ * pixels are filled (in each column, the outline's y there, rounded). On
+ * the 320x200 drivers a column is one DMA fill; elsewhere tgi_bar's. Up to
+ * TGI_POLYGON_MAX points: more, or none, TGI_ERR_INV_ARG (tgi_geterror) and
+ * nothing drawn. lib/stdlib/tgi_polygon.c, lib/stdlib_asm/tgi_vfill.s45 */
+#define TGI_POLYGON_MAX 32
+__fastcall__ void tgi_polygon(const signed int *xy, unsigned char n);
+
 /* Fill patterns for tgi_bar (a cc45 extension; lib/stdlib_asm/tgi_pattern.s45,
  * linked only by a program that sets one). A pattern is 8x8 pixels anchored
  * to the screen (pixel (x, y) takes the pattern's (x & 7, y & 7)), so bars
