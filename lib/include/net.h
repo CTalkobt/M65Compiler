@@ -71,6 +71,8 @@
 
 #define AF_INET      2
 #define PF_INET      AF_INET
+#define AF_INET6     10                  /* IPv6 addresses (#889): inet_pton / inet_ntop so far */
+#define PF_INET6     AF_INET6
 /* SOCK_STREAM names net_tcp.s45's __net_sock_stream (1), so a program that uses
  * it links TCP and one that does not, does not: its value is 1, but it is
  * not a constant expression (no case label) */
@@ -81,6 +83,7 @@ extern const signed int __net_sock_stream;
 #define IPPROTO_ICMP 1
 #define IPPROTO_TCP  6
 #define IPPROTO_UDP  17
+#define IPPROTO_ICMPV6 58
 
 typedef unsigned long in_addr_t;         /* network byte order */
 typedef unsigned int in_port_t;          /* network byte order */
@@ -107,6 +110,54 @@ struct sockaddr_in {
     unsigned char sin_zero[8];
 };
 
+/* IPv6 (#889): the addresses (inet_pton / inet_ntop, the constants and the
+ * tests below), the stack's setup (net_slaac / net_config6, below), and the
+ * sockets: socket(AF_INET6, SOCK_DGRAM / SOCK_STREAM, 0) and a struct
+ * sockaddr_in6 to bind, connect, sendto (an IPv4-mapped address,
+ * ::ffff:a.b.c.d, goes by IPv4); recvfrom and accept give a sockaddr_in6
+ * (28 bytes) for an IPv6 peer, a sockaddr_in for an IPv4 one. A socket
+ * takes both families. Over IPv6 a UDP datagram has at most 1452 bytes of
+ * data (20 fewer than IPv4's: EMSGSIZE) and TCP's MSS is 1440. Without
+ * IPv6 set up, an IPv6 address is EAFNOSUPPORT. */
+struct in6_addr {
+    unsigned char s6_addr[16];           /* network byte order */
+};
+
+struct sockaddr_in6 {                    /* 28 bytes */
+    sa_family_t sin6_family;             /* AF_INET6 */
+    in_port_t sin6_port;
+    unsigned long sin6_flowinfo;
+    struct in6_addr sin6_addr;
+    unsigned long sin6_scope_id;
+};
+
+/* Room for either family's address (sizeof: 28) */
+struct sockaddr_storage {
+    sa_family_t ss_family;
+    unsigned char __ss_data[26];
+};
+
+#define INET_ADDRSTRLEN  16              /* "255.255.255.255" and its NUL */
+#define INET6_ADDRSTRLEN 46              /* "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255" and its NUL */
+
+/* :: and ::1 (stdlib/net6_addrs.c), and initializers for them */
+extern const struct in6_addr in6addr_any;
+extern const struct in6_addr in6addr_loopback;
+#define IN6ADDR_ANY_INIT      {{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }}
+#define IN6ADDR_LOOPBACK_INIT {{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }}
+
+/* What kind of address *a (a const struct in6_addr *) is: macros, no code */
+#define __IN6_L(a, i) (((const unsigned long *)(a)->s6_addr)[i])
+#define IN6_IS_ADDR_UNSPECIFIED(a) ((__IN6_L(a, 0) | __IN6_L(a, 1) | __IN6_L(a, 2) | __IN6_L(a, 3)) == 0)
+#define IN6_IS_ADDR_LOOPBACK(a)    ((__IN6_L(a, 0) | __IN6_L(a, 1) | __IN6_L(a, 2)) == 0 && \
+                                    __IN6_L(a, 3) == 0x01000000UL)
+#define IN6_IS_ADDR_V4MAPPED(a)    ((__IN6_L(a, 0) | __IN6_L(a, 1)) == 0 && __IN6_L(a, 2) == 0xFFFF0000UL)
+#define IN6_IS_ADDR_MULTICAST(a)   ((a)->s6_addr[0] == 0xFF)
+#define IN6_IS_ADDR_LINKLOCAL(a)   ((a)->s6_addr[0] == 0xFE && ((a)->s6_addr[1] & 0xC0) == 0x80)
+#define IN6_IS_ADDR_SITELOCAL(a)   ((a)->s6_addr[0] == 0xFE && ((a)->s6_addr[1] & 0xC0) == 0xC0)
+#define IN6_ARE_ADDR_EQUAL(a, b)   (__IN6_L(a, 0) == __IN6_L(b, 0) && __IN6_L(a, 1) == __IN6_L(b, 1) && \
+                                    __IN6_L(a, 2) == __IN6_L(b, 2) && __IN6_L(a, 3) == __IN6_L(b, 3))
+
 struct hostent {
     char *h_name;
     char **h_aliases;
@@ -125,6 +176,90 @@ __fastcall__ unsigned long ntohl(unsigned long v);
 /* "a.b.c.d" to an address (INADDR_NONE if it is not one) and back (a static buffer) */
 __fastcall__ in_addr_t inet_addr(const char *cp);
 __fastcall__ char *inet_ntoa(struct in_addr in);
+/* Text to an address and back, AF_INET or AF_INET6 (#889; stdlib/net_pton.c,
+ * stdlib/net_ntop.c: a member each).
+ * inet_pton: src "a.b.c.d" (AF_INET: four decimal parts 0-255, no leading
+ *   zeros) or an IPv6 address (AF_INET6: up to eight groups of 1-4 hex
+ *   digits, one "::" for a run of zero groups, the last 32 bits may be
+ *   "a.b.c.d"; hex letters in either case, PETSCII or ASCII); 4 or 16 bytes
+ *   in network order to dst. 1, 0 when src is not one, -1 EAFNOSUPPORT.
+ * inet_ntop: the address at src as text in dst (size bytes: INET_ADDRSTRLEN
+ *   or INET6_ADDRSTRLEN is always room); IPv6 as RFC 5952 writes it (lower
+ *   case, no leading zeros, the longest run of two or more zero groups as
+ *   "::", the first when two are as long; an IPv4-mapped address
+ *   "::ffff:a.b.c.d"); its letters are cc45's string literals' (PETSCII:
+ *   'a' is $41, so strcmp with a literal works). dst, or NULL with errno
+ *   ENOSPC (size too small) or EAFNOSUPPORT. */
+__fastcall__ signed int inet_pton(signed int af, const char *src, void *dst);
+/* IPv6 setup (#889). The stack answers neighbor solicitations and pings for
+ * its addresses once one of these has run (after net_init); IPv4 goes on as
+ * before beside it.
+ * net_slaac: the link-local address (fe80:: and the modified EUI-64 of the
+ *   MAC), then router solicitations (3, 4 s apart) until a router
+ *   advertises: the global address from its 64-bit prefix, the router as
+ *   the gateway, its DNS server (RDNSS) and MTU. Each address after
+ *   duplicate address detection (1 s). 0 (the global address :: when the
+ *   router offered no prefix), -1 EADDRINUSE (another host has an
+ *   address), ETIMEDOUT (no router: the link-local address kept).
+ * net_config6: a fixed address (NULL or :: none) and prefix length, the
+ *   router (best its link-local address) and the DNS server (NULL none);
+ *   the link-local address made as net_slaac's when there is none. 0, -1
+ *   EADDRINUSE.
+ * net_info6: the configuration (:: where there is none). Lifetimes are not
+ *   counted down: what a router advertised stays until the next setup. */
+typedef struct {
+    struct in6_addr ll;                  /* link-local address */
+    struct in6_addr addr;                /* global address */
+    unsigned char prefix_len;            /* its prefix's length */
+    struct in6_addr gw;                  /* the router */
+    struct in6_addr dns;                 /* the DNS server */
+    unsigned int mtu;                    /* the link's MTU (1500, or the router's) */
+    unsigned char hop_limit;             /* what is sent (64, or the router's) */
+} net6_info_t;
+__fastcall__ signed int net_slaac(void);
+__fastcall__ signed int net_config6(const struct in6_addr *addr, unsigned char prefix_len,
+                                    const struct in6_addr *gw, const struct in6_addr *dns);
+__fastcall__ const net6_info_t *net_info6(void);
+/* ICMPv6 echo (#889; stdlib/net_ping6.c, net_ping6_wait.c), as net_ping_send /
+ * net_ping_recv / net_ping_ttl / net_ping for IPv4: 1 sent, 0 while Neighbor
+ * Discovery asks for the next hop (net_poll, then send again), -1 and errno
+ * (EMSGSIZE: over NET_PING6_MAX data bytes; EHOSTUNREACH: no address or no
+ * router). A reply may be an ICMPv6 error for the request instead (type
+ * NET_ICMP6_UNREACH, NET_ICMP6_TOO_BIG, NET_ICMP6_TIME_EXCEEDED, from the
+ * router that sent it, size 0). net_ping6_hops sets the requests' hop limit
+ * (1-255; 0: the router's), for traceroute. net_ping6: the round trip in
+ * microseconds, or -1 (ETIMEDOUT after net_timeout). */
+#define NET_PING6_MAX 1452               /* (with full frames: NET_FRAME_SIZE - 62) */
+typedef struct {
+    struct in6_addr from;                /* who answered */
+    unsigned int seq;                    /* the request's sequence number */
+    unsigned int size;                   /* its data bytes (0: an error) */
+    unsigned char hops;                  /* the reply's hop limit */
+    unsigned char type;                  /* NET_ICMP6_ECHO_REPLY, or an error for the request */
+    unsigned char code;                  /* the error's (for unreachable: NET_UNREACH6_*) */
+} net_ping6_reply_t;
+#define NET_ICMP6_UNREACH       1
+#define NET_ICMP6_TOO_BIG       2
+#define NET_ICMP6_TIME_EXCEEDED 3
+#define NET_ICMP6_PARAM_PROBLEM 4
+#define NET_ICMP6_ECHO_REPLY    129
+#define NET_UNREACH6_NOROUTE 0
+#define NET_UNREACH6_ADMIN   1
+#define NET_UNREACH6_ADDR    3
+#define NET_UNREACH6_PORT    4
+__fastcall__ signed int net_ping6_send(const struct in6_addr *to, unsigned int seq, unsigned int size);
+__fastcall__ signed int net_ping6_recv(net_ping6_reply_t *r);
+__fastcall__ void net_ping6_hops(unsigned char hops);
+__fastcall__ signed long net_ping6(const struct in6_addr *to, unsigned int size, net_ping6_reply_t *reply);
+/* IPv6 multicast (#889; stdlib/net6_join.c, net6_leave.c), as net_join /
+ * net_leave for IPv4: the host joins a group (ff00::/8; up to 4); a
+ * datagram sent to it is taken by the UDP socket bound to its port. MLDv2
+ * reports tell the routers and switches (RFC 3810). Sending to a group
+ * needs no joining. 0, or -1 with errno EINVAL (not a multicast address;
+ * net_leave6: not joined), ENOMEM (4 joined). E.g. mDNS: ff02::fb, port 5353. */
+__fastcall__ signed int net_join6(const struct in6_addr *group);
+__fastcall__ signed int net_leave6(const struct in6_addr *group);
+__fastcall__ const char *inet_ntop(signed int af, const void *src, char *dst, socklen_t size);
 
 /* Sockets: -1 and errno on an error */
 __fastcall__ signed int socket(signed int domain, signed int type, signed int protocol);
@@ -225,6 +360,13 @@ __fastcall__ signed int setsockopt(signed int s, signed int level, signed int op
  * each for its TTL (at most 65535 s): the same name again (any case) within
  * it is answered without the network. */
 __fastcall__ struct hostent *gethostbyname(const char *name);
+/* A name's address of family af (#889; stdlib/net_dns6.c): AF_INET is
+ * gethostbyname's; AF_INET6 an address written as one as it is, else an
+ * AAAA query to the DNS server (IPv6's, net_info6()->dns, else IPv4's), 3
+ * tries net_timeout apart: the first AAAA record (h_addrtype AF_INET6,
+ * h_length 16). NULL with errno ENOENT (no such name, or no AAAA record),
+ * ETIMEDOUT, EHOSTUNREACH (no DNS server), EAFNOSUPPORT, EINVAL. */
+__fastcall__ struct hostent *gethostbyname2(const char *name, signed int af);
 /* An IPv4 address's name by DNS (a PTR record for d.c.b.a.in-addr.arpa,
  * #899): addr points to 4 bytes (network order), len 4, type AF_INET. The
  * name is in PETSCII as cc45's literals (up to 127 characters); h_addr is

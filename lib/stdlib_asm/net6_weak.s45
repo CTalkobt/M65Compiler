@@ -1,0 +1,67 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; net6_weak.s45 — <net.h>'s IPv6 hooks when their part is not linked (#889):
+; net6_core.c calls them; router advertisements (net6_ra.c, linked by
+; net_slaac), echo replies and the errors for them (net_ping6) and multicast groups (net_join6) define them strong,
+; so a program links only the parts it uses. (A member of their own: a weak
+; definition is not overridden in the object that calls it.)
+;
+;   void __net6_ra_in(ip6, icmp, len), __net6_icmp_reply(ip6, icmp, len)
+;                                        $10, $12, $14: dropped
+; (UDP, TCP and their ICMPv6 errors are net6_sock.c's, linked with the core.)
+;   unsigned char __net6_mc_member(const unsigned char *group)   $10: 0
+;   unsigned char __net6_mc_records(unsigned char *r)   $10: 0 (no groups joined)
+; The ZP convention in either library (__fastcall__ in the headers).
+
+;   __net6_allnodes: ff02::1, the core's (not weak): it makes the core link
+;   this member, so its references bind to these defaults unless the
+;   program uses the parts that define them (ln45 pulls a member for each
+;   name still undefined, in the library's order; a weak default counts
+;   only when its member is linked)
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.weak ___net6_ra_in, ___net6_icmp_reply, ___net6_mc_member, ___net6_mc_records
+.global ___net6_ra_in, ___net6_icmp_reply, ___net6_mc_member, ___net6_mc_records
+
+.segment "code"
+
+proc ___net6_ra_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_icmp_reply
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_mc_member
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_mc_records
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+.global ___net6_allnodes
+.segment "data"
+___net6_allnodes:
+    .byte $FF, $02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
