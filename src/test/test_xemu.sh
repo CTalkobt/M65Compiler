@@ -4435,6 +4435,14 @@ for tamode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_time_asm_xemu.c $taname (compilation/linking failed)" "src/test-resources/test_time_asm_xemu.c" "build/test/test_time_asm_${taname}_xemu.prg" "$taflags" -- "test_time_asm_$taname" "build/test/test_time_asm_${taname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
+# Test: a signed value read through & keeps its sign widened to long, and
+# addresses compare unsigned (#1233); -O2 and -O0, both conventions
+for asmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpcall|-O0"; do
+    IFS='|' read -r asname asconv asopt <<< "$asmode"
+    echo "Testing test_addr_signed_xemu.c ($asname; #1233)..."
+    xemu_case "FAIL: test_addr_signed_xemu.c $asname (compilation/linking failed)" "src/test-resources/test_addr_signed_xemu.c" "build/test/test_addr_signed_${asname}_xemu.prg" "$asconv $asopt" -- "test_addr_signed_$asname" "build/test/test_addr_signed_${asname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 echo "Testing test_particle_drv_xemu.c (<particle.h>'s drivers; #757)..."
 xemu_case "FAIL: test_particle_drv_xemu.c (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_xemu.prg" -- "test_particle_drv" "build/test/test_particle_drv_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 xemu_case "FAIL: test_particle_drv_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_particle_drv_xemu.c" "build/test/test_particle_drv_stack_xemu.prg" "-fno-zpcall" -- "test_particle_drv_stack" "build/test/test_particle_drv_stack_xemu.prg" "C0C0" 5 "01 01 01 01 AA"

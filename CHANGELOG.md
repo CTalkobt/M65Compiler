@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a signed value read through `&` keeps its sign; addresses compare unsigned (#1233)
+
+- `*&v`, `(&a[0])[i]`, `(a + 0)[i]`, `*(&s.x + i)` and the like read a `signed` `char` or `int` as unsigned: widened
+  to `long` it was zero-extended (`-60` became `65476`), compared and divided unsigned. The pointer `&x` makes, and
+  an array's name as a pointer, now carry the element's signedness, as a pointer variable's does.
+- A comparison with a pointer on either side is unsigned. A signed pointer (`signed int *p`) was compared as a
+  signed integer, so `p < q` was wrong across `$8000`.
+- Test: `test_addr_signed_xemu.c` (-O2 and -O0, both conventions).
+
 ### `<path.h>`: movement paths, Catmull-Rom, Bezier and lines (#847)
 
 - `path_catmull`, `path_bezier` and `path_lines` bake a curve through or along control points into a table of points

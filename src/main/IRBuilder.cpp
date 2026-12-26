@@ -823,7 +823,9 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             // (an array of pointers: its elements are pointers)
             int totalSize = getTypeSize(tn, localPtrLevel_.count(ref->name) ? localPtrLevel_[ref->name] : 0);
             for (int d : ait->second) totalSize *= d;
-            IRTypeInfo r{ir::Type::PTR, tn, false, localTypes_[ref->name], totalSize};
+            // (signed: the elements', as for a pointer variable, so a[i] reached
+            // through a + i or &a[0] keeps it, #1233)
+            IRTypeInfo r{ir::Type::PTR, tn, localSigned_[ref->name], localTypes_[ref->name], totalSize};
             // (a one-dimensional array decays to a pointer to its element:
             // char *a[] is a char **, Issue #303)
             if (ait->second.size() == 1) r.ptrDepth = (localPtrLevel_.count(ref->name) ? localPtrLevel_[ref->name] : 0) + 1;
@@ -836,7 +838,8 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             std::string tn = globalTypeNames_[ref->name];
             int totalSize = getTypeSize(tn, globalPtrLevel_.count(ref->name) ? globalPtrLevel_[ref->name] : 0);
             for (int d : gait->second) totalSize *= d;
-            IRTypeInfo r{ir::Type::PTR, tn, false, globalTypes_[ref->name], totalSize};
+            auto gsit = globalSigned_.find(ref->name);   // (the elements', #1233)
+            IRTypeInfo r{ir::Type::PTR, tn, gsit != globalSigned_.end() && gsit->second, globalTypes_[ref->name], totalSize};
             if (gait->second.size() == 1) r.ptrDepth = (globalPtrLevel_.count(ref->name) ? globalPtrLevel_[ref->name] : 0) + 1;
             return r;
         }
@@ -1177,7 +1180,9 @@ IRBuilder::IRTypeInfo IRBuilder::getExprTypeInfo(Expression* expr) {
             // &struct_value points to the struct itself
             std::string tn = sub.typeName;
             if (sub.type == ir::Type::PTR || !structs_.count(getAggregateName(tn))) tn += "*";
-            return {ir::Type::PTR, tn, false, sub.type, 2};
+            // signed: the operand's, as a pointer variable's is its pointee's,
+            // so *&v and (&a[0])[i] read a signed value as signed (#1233)
+            return {ir::Type::PTR, tn, sub.isSigned, sub.type, 2};
         }
         // ++, --, ++_POST, --_POST: same type as operand
         if (deref->op == "++" || deref->op == "--" ||
@@ -7596,6 +7601,9 @@ void IRBuilder::visit(BinaryOperation& node) {
             if ((lhsInfo.isSigned && ls > rs) || (rhsInfo.isSigned && rs > ls)) bothSigned = true;
         }
     }
+    // An address is unsigned: a pointer's isSigned is its pointee's (signed
+    // int *p), never the pointer's own, so p < q compares unsigned (#1233)
+    if (lhsInfo.type == ir::Type::PTR || rhsInfo.type == ir::Type::PTR) bothSigned = false;
 
     ir::Op op = ir::Op::NOP;
     ir::Type finalResultType = resultType;
