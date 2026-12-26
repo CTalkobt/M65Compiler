@@ -114,6 +114,22 @@ struct Input {
     std::map<std::string, CallTime> callTimes;   // (ca45, exact's padding) routines of other objects, by name
 };
 
+// A routine's worst-case use (ln45 -g's call graph, #1235): the most stack
+// bytes its paths put below the stack pointer, its callees' included, and the
+// base-page bytes they read or write. Followed leniently: a call outside the
+// program (the ROM's) or through a pointer counts its return address only, a
+// jump there ends the path, a base-page access indexed by X or Y counts its
+// operand's byte; each such shortcut is in partial (the values are then at
+// least these). Not known: why (recursion, a loop pushing more than it pulls
+// with no bound, the stack pointer set...)
+struct Usage {
+    std::string name;
+    bool stackKnown = false, zpKnown = false;
+    long stack = 0, zp = 0;
+    std::string stackWhy, zpWhy;
+    std::set<std::string> partial;
+};
+
 struct Result {
     std::vector<std::string> errors;         // "file:line:col: error: ..."
     std::vector<std::string> notes;          // (with notes: each budget met)
@@ -171,6 +187,8 @@ std::vector<Pad> plan(const Input& in, std::vector<std::string>& errors);
 
 // The times of the routines starting at the places given (name, segment, offset)
 std::vector<CallTime> times(const Input& in, const std::vector<std::pair<std::string, std::pair<int, uint32_t>>>& routines);
+// each routine's Usage (a routine: its name, its segment and offset)
+std::vector<Usage> usage(const Input& in, const std::vector<std::pair<std::string, std::pair<int, uint32_t>>>& routines);
 
 // OPT_CALLTIME records, and back (false: malformed)
 std::vector<std::vector<uint8_t>> encodeTimes(const std::vector<CallTime>& times);

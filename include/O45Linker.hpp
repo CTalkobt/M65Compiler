@@ -4,6 +4,7 @@
 #include <string>
 #include <set>
 #include <map>
+#include "BudgetCheck.hpp"
 #include <cstdint>
 #include <iostream>
 #include "O45Types.hpp"
@@ -602,6 +603,22 @@ private:
     bool budgetNotes_ = false;
     std::vector<std::string> budgetErrors_, budgetNoteList_;
     void checkBudgets();
+    void budgetInput(const std::vector<budget::ObjectBudgets>& per, budget::Input& in) const;
+    // (#1235) each routine of the call graph: its calls, calls through
+    // pointers, and its worst-case stack and base-page use (budget::usage);
+    // for -g's debug file ("callgraph") and the map, made once
+    struct RoutineUse {
+        std::string name;
+        int64_t addr = -1;
+        std::vector<std::string> calls, tailCalls;   // JSR, and JMP alone (tail calls)
+        bool anyPointer = false, addressTaken = false;
+        std::vector<std::string> pointerSigs;        // the signatures it calls through
+        budget::Usage use;
+        bool measured = false;                       // (its code found)
+    };
+    const std::vector<RoutineUse>& routineUses() const;
+    mutable std::vector<RoutineUse> routineUses_;
+    mutable bool routineUsesDone_ = false;
     bool gcInputs_ = false;
     std::vector<std::string> keepSymbols_;
     std::vector<std::string> discardedObjects_;  // library members dropped by gcSections
