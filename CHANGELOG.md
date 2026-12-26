@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: TCP over IPv6 (#889, step 5)
+
+- `socket(AF_INET6, SOCK_STREAM, 0)`: `connect`, `listen` / `accept` (a `sockaddr_in6` for the peer), `send`, `recv`,
+  `shutdown`, `closesocket`, through the same tokens as UDP: the existing TCP code, not a second TCP. A SYN's MSS
+  option is lowered to 1440 both ways, so segments fit IPv6's longer header.
+- Tests: `test_net6b_xemu.c` [1] (connect, echo, FINs; listen, a SYN-ACK of MSS 1440, accept, data both ways). The
+  simulated network moved to `src/test-resources/net6_sim.h`, shared by `test_net6_xemu.c` (steps 2-4) and
+  `test_net6b_xemu.c` (steps 5-7): together they no longer fit bank 0 as one program.
+
 ### `<net.h>`: UDP over IPv6 (#889, step 4)
 
 - `socket(AF_INET6, SOCK_DGRAM, 0)`, and a `struct sockaddr_in6` for `bind`, `connect` and `sendto`; `recvfrom` gives a
