@@ -11,7 +11,7 @@
 /* the text of a key file: ssh_key_format's longest (a 128-character comment) */
 static char text[640];
 
-static signed int write_text(const char *file, unsigned char device, signed int n) {
+signed int __ssh_key_write(const char *file, unsigned char device, char *text, signed int n) {
     fd_t fd;
     signed int r = -1;
     if (n >= 0 && (fd = __ssh_key_open(file, device, 1)) >= 0) {
@@ -22,17 +22,17 @@ static signed int write_text(const char *file, unsigned char device, signed int 
             r = -1;
         }
     }
-    memset(text, 0, sizeof text);
+    if (n > 0) memset(text, 0, n);
     return r;
 }
 
 signed int ssh_key_save(const ssh_key_t *k, const char *comment, const char *file, unsigned char device) {
-    return write_text(file, device, ssh_key_format(text, sizeof text, k, comment));
+    return __ssh_key_write(file, device, text, ssh_key_format(text, sizeof text, k, comment));
 }
 
 signed int ssh_key_save_public(const unsigned char pub[32], const char *comment, const char *file,
                                unsigned char device) {
     signed int n = ssh_key_public_line(text, sizeof text - 1, pub, comment);
     if (n >= 0) text[n++] = 0x0A;
-    return write_text(file, device, n);
+    return __ssh_key_write(file, device, text, n);
 }

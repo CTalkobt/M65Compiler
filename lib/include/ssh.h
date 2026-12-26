@@ -217,11 +217,11 @@ __fastcall__ signed int ssh_recv_stderr(ssh_t *c, void *buf, unsigned int len);
  *   ssh_key_parse(&k, text, len, comment, csize)
  *                              the key from such a text (ssh-keygen -t
  *                              ed25519 -N '''s too; CR LF line ends taken):
- *                              0, or -1 EINVAL (not the format) or
- *                              EOPNOTSUPP (a passphrase, #941, or another
- *                              key type); the key's comment into comment
- *                              (csize bytes, may be NULL). text is cleared
- *                              after.
+ *                              0, or -1 EINVAL (not the format),
+ *                              EACCES (the key has a passphrase: below) or
+ *                              EOPNOTSUPP (another cipher or key type); the
+ *                              key's comment into comment (csize bytes, may
+ *                              be NULL). text is cleared after.
  * and on a drive, sequential files of these texts:
  *   ssh_key_save(&k, comment, "id_ed25519", 8)       the private key
  *   ssh_key_save_public(k.pub, comment, "id_ed25519.pub", 8)  its line
@@ -229,6 +229,33 @@ __fastcall__ signed int ssh_recv_stderr(ssh_t *c, void *buf, unsigned int len);
  *                              0, or -1: EIO (a drive error), ENOENT (no
  *                              such file), ssh_key_parse's errors (the
  *                              file read 64 bytes at a time: any length)
+ * Keys with a passphrase (#941), as ssh-keygen writes them by default
+ * (cipher aes256-ctr, KDF bcrypt):
+ *   ssh_key_parse_pass(&k, text, len, comment, csize, pass)
+ *   ssh_key_load_pass(&k, comment, csize, "id_ed25519", 8, pass)
+ *                              as ssh_key_parse / ssh_key_load, a key with a
+ *                              passphrase decrypted with pass (a key without
+ *                              one read as it is): EACCES when pass is
+ *                              another (or NULL, ""), EINVAL for one over 128
+ *                              characters, ENOMEM (no far memory for
+ *                              bcrypt's 4 KB), EOPNOTSUPP (rounds over 65535)
+ *   ssh_key_format_pass(out, size, &k, comment, pass, rounds)
+ *   ssh_key_save_pass(&k, comment, "id_ed25519", 8, pass, rounds)
+ *                              as ssh_key_format / ssh_key_save, the key
+ *                              protected by pass (NULL or "": none) with a
+ *                              random salt; rounds 0: SSH_KEY_ROUNDS (4).
+ *                              The text is about 40 bytes longer.
+ * The passphrase is cc45's string, its letters converted as the comment's
+ * (ssh-keygen's "secret" is typed secret). Slow by design: bcrypt_pbkdf
+ * (crypto.h) takes 2 x rounds hashes of about 6.1 s, so a key takes
+ * 12 s a round to read or write: 49 s at 4 rounds, 3.3 minutes at
+ * ssh-keygen's 16 (ssh-keygen -a sets it, and ssh-keygen -p -a 4 -f key
+ * changes a key's); bcrypt_pbkdf_set_progress(fn) shows the progress. A
+ * key with a passphrase is read in two passes over its text (the file read
+ * twice). stdlib/ssh_keypass.c, ssh_keyloadp.c, ssh_keywpass.c,
+ * ssh_keykdf.c and stdlib_asm/ssh_keydec.s45, with crypto.h's
+ * bcrypt_pbkdf, AES-256-CTR and SHA-512 (about 11 KB with Blowfish's
+ * 4.2 KB of state, and 4 KB of far memory), linked only when used.
  * File names are written in lower case (cc45's PETSCII: "id_ed25519" is the
  * DOS's ID_ED25519). A file is replaced when it exists ("@0:"). The text is ASCII, so the files
  * copy to and from a PC as they are (disk45 extract / add); the comment is
@@ -253,5 +280,14 @@ signed int ssh_key_save(const ssh_key_t *k, const char *comment, const char *fil
 signed int ssh_key_save_public(const unsigned char pub[32], const char *comment, const char *file,
                                unsigned char device);
 signed int ssh_key_load(ssh_key_t *k, char *comment, unsigned int csize, const char *file, unsigned char device);
+#define SSH_KEY_ROUNDS 4                /* ssh_key_format_pass's rounds by default */
+signed int ssh_key_parse_pass(ssh_key_t *k, char *text, unsigned int len, char *comment, unsigned int csize,
+                              const char *pass);
+signed int ssh_key_load_pass(ssh_key_t *k, char *comment, unsigned int csize, const char *file,
+                             unsigned char device, const char *pass);
+signed int ssh_key_format_pass(char *out, unsigned int size, const ssh_key_t *k, const char *comment,
+                               const char *pass, unsigned int rounds);
+signed int ssh_key_save_pass(const ssh_key_t *k, const char *comment, const char *file, unsigned char device,
+                             const char *pass, unsigned int rounds);
 
 #endif
