@@ -37,8 +37,6 @@
  */
 #include "net6_sim.h"
 
-static unsigned char big[1453];
-
 static int t_slaac(void) {
     const net6_info_t *i = net_info6();
     if (net_init() != 0 || net_slaac() != 0) return 0;
@@ -197,8 +195,6 @@ static int t_ping(void) {
     return net_ping6((const struct in6_addr *)far6, NET_PING6_MAX + 1, &r) == -1 && errno == EMSGSIZE && !bad_sum;
 }
 
-static unsigned char big[1453];
-
 static int t_udp(void) {
     struct sockaddr_in6 to, from;
     socklen_t fl;
@@ -216,7 +212,7 @@ static int t_udp(void) {
     errno = 0;
     if (sendto(s, "x", 1, 0, (struct sockaddr *)&to, 16) != -1 || errno != EINVAL) return 0;
     errno = 0;
-    if (sendto(s, big, sizeof big, 0, (struct sockaddr *)&to, sizeof to) != -1 || errno != EMSGSIZE) return 0;
+    if (sendto(s, (const void *)0x2001, 1453, 0, (struct sockaddr *)&to, sizeof to) != -1 || errno != EMSGSIZE) return 0;
     s2 = socket(AF_INET6, SOCK_DGRAM, 0);
     sa6(&to, in6addr_any.s6_addr, 5000);
     if (s2 < 0 || bind(s2, (struct sockaddr *)&to, sizeof to) != 0) return 0;
@@ -253,7 +249,7 @@ static int t_udp(void) {
 int main(void) {
     addrs();
     net_timeout(100);
-    OUT[0] = t_slaac();
+    OUT[0] = FITS() && t_slaac();
     OUT[1] = t_ns();
     OUT[2] = t_echo();
     OUT[3] = t_drop();
