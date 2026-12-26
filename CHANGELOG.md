@@ -52,6 +52,27 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   called and without the stack: `test_xemu.sh` checks the maps. Tests: `test_inet6_xemu.c` (both calling
   conventions).
 
+### `<net.h>`: IPv4 fragment reassembly (#888)
+
+- `NET_REASSEMBLY(n);` at file scope takes fragmented datagrams with up to `n` bytes of payload (1480 to 16384). One
+  datagram at a time, in a buffer from the far heap, with a 5 s timeout. Datagrams that fit a frame work for UDP, TCP
+  and ICMP; longer ones go to UDP sockets whole (the ring must hold them). Without the macro, fragments are dropped as
+  before (67 bytes more in the core).
+- Tests: `test_net_frag_xemu.c`, a map check, `src/test/hw/net888_hw.c` (passed on a MEGA65).
+
+### `<net.h>`: DHCP, ARP and DNS additions (#899)
+
+- `net_dhcp` takes a second DNS server (option 6) and the domain name (option 15, in PETSCII):
+  `net_info()->dns2` and `net_info()->domain`, appended to `net_info_t`. `net_dns_servers(dns, dns2)` sets them by
+  hand.
+- A gratuitous ARP once DHCP binds an address; `net_arp_announce()` sends one for a fixed address.
+- `net_arp_probe(ip)`: whether another host has an address (RFC 5227's probe). With `NET_DHCP_PROBE;` at file scope,
+  `net_dhcp` probes the offered address and declines (DHCPDECLINE) one that is taken; after 3, `EADDRINUSE`.
+- `gethostbyname` keeps the last 4 answers (was 1), each for its TTL, and sends its second try to the second DNS
+  server.
+- `gethostbyaddr(addr, 4, AF_INET)`: an address's name by a PTR query, in PETSCII.
+- Tests: `test_net_dns_xemu.c`, and a map check that the probe and `gethostbyaddr` are linked only when used.
+
 ### `<sprites.h>`: a hardware-sprite multiplexer, `vspr_*` (#849)
 
 - `vspr_init(v, n, first, count)`, `vspr_move`, `vspr_sort()`, `vspr_update()` and `vspr_done()` show up to 32 virtual
