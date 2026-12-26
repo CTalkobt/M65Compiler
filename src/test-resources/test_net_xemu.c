@@ -31,8 +31,8 @@
  *       net_icmp_error's arguments; net_ping_ttl(1): time exceeded from the
  *       router; TTL 64 again: the echo reply; host unreachable for a ping
  *  [13] (#884) net_hostname's option 12 in DISCOVER and REQUEST ([1] set it);
- *       DNS: the last answer kept (the same name in another case, no query),
- *       for its TTL (1 s: asked again after it); net_release: DHCPRELEASE
+ *       DNS: answers kept (the same name in another case, no query),
+ *       each for its TTL (1 s: asked again after it; 4 kept, #899); net_release: DHCPRELEASE
  *       to the server (ciaddr ours, the server id), the address dropped, EINVAL
  * Each check writes its number at $C0C0 + i (0 when wrong); $AA after the last.
  *
@@ -642,8 +642,8 @@ int main(void) {
     }
     h = gethostbyname("one.test");      /* past its TTL: asked again */
     ok = ok && h && (unsigned char)h->h_addr[3] == 1 && dns_reqs == 3;
-    h = gethostbyname("example.com");   /* (one.test's replaced it) */
-    ok = ok && h && (unsigned char)h->h_addr[0] == 93 && dns_reqs == 4;
+    h = gethostbyname("example.com");   /* (still kept: 4 answers are, #899) */
+    ok = ok && h && (unsigned char)h->h_addr[0] == 93 && dns_reqs == 3;
     RESULT(13) = ok ? 3 : 0;
     ok = ok && net_release() == 0 && release_seen == 1 && ni->ip == 0 && ni->lease == 0;
     ok = ok && net_release() < 0 && errno == EINVAL && release_seen == 1;

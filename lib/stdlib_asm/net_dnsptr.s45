@@ -1,0 +1,318 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; net_dnsptr.s45 — <net.h>'s gethostbyaddr (#899): an IPv4 address's name
+; by DNS (a PTR record, RFC 1035 3.5)
+;
+;   struct hostent *gethostbyaddr(const void *addr, socklen_t len, signed int type)
+;       addr $10, len $12, type $14
+;
+; The query for d.c.b.a.in-addr.arpa (type PTR) goes through
+; gethostbyname's (net_dns.s45's __dn_ask: the DNS servers, 3 tries, the
+; second server); the answer's first PTR record of class IN gives the name
+; (its labels followed through compression pointers, at most 16), in PETSCII
+; as cc45's literals (a-z $41-$5A, A-Z $C1-$DA; digits, '-' and '.' as they
+; are), up to 127 characters. The hostent (h_addrtype AF_INET, h_length 4,
+; h_addr the address asked for) is static, apart from gethostbyname's: the
+; next call overwrites it. Answers are not kept. NULL on an error, errno
+; EINVAL (addr NULL, len not 4), EAFNOSUPPORT (type not AF_INET), ENOENT (no
+; such name, or a name that does not decode), ETIMEDOUT, EHOSTUNREACH.
+; The ZP convention in either library (__fastcall__ in <net.h>).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _gethostbyaddr
+.extern _errno, ___dn_ask, ___dn_namep, ___dn_qtype, ___dn_rec, ___dn_end, ___net_rx
+
+EINVAL = 3
+ENOENT = 6
+EAFNOSUPPORT = 19
+NAME_MAX = 127
+JUMPS = 16
+
+.segment "bss"
+__dp_q:     .res 32         ; the query's name: d.c.b.a.in-addr.arpa
+__dp_name:  .res NAME_MAX+1  ; the hostent: its name,
+__dp_addr:  .res 4          ;   the address,
+__dp_addrs: .res 4          ;   the address list (one, then NULL),
+__dp_noal:  .res 2          ;   no aliases,
+__dp_he:    .res 10         ;   h_name, h_aliases, h_addrtype, h_length, h_addr_list
+__dp_j:     .res 1          ; pointers followed
+__dp_t:     .res 2
+
+.segment "code"
+
+proc _gethostbyaddr
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    ora $11
+    beq @invalid
+    lda $13
+    bne @invalid
+    lda $12
+    cmp #4
+    bne @invalid
+    lda $15
+    bne @family
+    lda $14
+    cmp #2                  ; AF_INET
+    beq @args
+@family:
+    lda #EAFNOSUPPORT
+    bra @fail
+@invalid:
+    lda #EINVAL
+@fail:
+    sta _errno
+    ldz #0
+    stz _errno+1
+@null:
+    lda #0
+    tax
+    rts
+@args:
+    ldy #3
+@copy:
+    lda ($10),y
+    sta __dp_addr,y
+    dey
+    bpl @copy
+    ldx #0                  ; the name: the bytes in decimal, the last first
+    ldy #3
+@byte:
+    lda __dp_addr,y
+    jsr __dp_dec
+    lda #'.'
+    sta __dp_q,x
+    inx
+    dey
+    bpl @byte
+    ldy #0
+@arpa:
+    lda @suffix,y
+    sta __dp_q,x
+    beq @ask
+    inx
+    iny
+    bra @arpa
+@ask:
+    lda #<__dp_q
+    sta ___dn_namep
+    lda #>__dp_q
+    sta ___dn_namep+1
+    lda #12                 ; PTR
+    sta ___dn_qtype
+    jsr ___dn_ask
+    bcs @null               ; (errno: __dn_ask's)
+    jsr __dp_decode
+    bcc @answer
+    lda #ENOENT
+    bra @fail
+@answer:
+    ldx #9
+@he:
+    lda @fixed,x
+    sta __dp_he,x
+    dex
+    bpl @he
+    lda #<__dp_addr
+    sta __dp_addrs
+    lda #>__dp_addr
+    sta __dp_addrs+1
+    ldz #0
+    stz __dp_addrs+2
+    stz __dp_addrs+3
+    stz __dp_noal
+    stz __dp_noal+1
+    lda #<__dp_he
+    ldx #>__dp_he
+    rts
+@suffix:                    ; "in-addr.arpa" in ASCII (sent as it is)
+    .byte $69, $6E, $2D, $61, $64, $64, $72, $2E, $61, $72, $70, $61, 0
+@fixed:
+    .word __dp_name, __dp_noal, 2, 4, __dp_addrs
+    .func_flags zp_call
+endproc
+
+; A in decimal at __dp_q + X (X past it; Y kept)
+proc __dp_dec
+    .reg_clobbers A, X, Z
+    .flag_clobbers C, N, Z, V
+    ldz #0                  ; Z: a digit written
+    cmp #100
+    bcc @tens
+    ldz #$30                ; '0'
+@hundreds:
+    cmp #100
+    bcc @put_hundreds
+    sbc #100                ; (C set)
+    inz
+    bra @hundreds
+@put_hundreds:
+    pha
+    tza
+    sta __dp_q,x
+    inx
+    pla
+    ldz #1
+@tens:
+    cpz #0
+    bne @ten_digit
+    cmp #10
+    bcc @ones
+@ten_digit:
+    ldz #'0'
+@ten:
+    cmp #10
+    bcc @put_ten
+    sbc #10
+    inz
+    bra @ten
+@put_ten:
+    pha
+    tza
+    sta __dp_q,x
+    inx
+    pla
+@ones:
+    clc
+    adc #'0'
+    sta __dp_q,x
+    inx
+    rts
+endproc
+
+; the PTR record at __dn_rec: its name (the record's data, past its 10
+; bytes of type, class, TTL and length) into __dp_name: C clear; C set when
+; it runs past the answer, loops or is empty
+proc __dp_decode
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda ___dn_rec
+    clc
+    adc #10
+    sta $08
+    lda ___dn_rec+1
+    adc #0
+    sta $09
+    ldz #0
+    stz __dp_j
+    ldx #0                  ; X: the name's length so far
+@label:
+    lda #1
+    jsr __dp_room
+    bcs @bad
+    ldy #0
+    lda ($08),y
+    beq @end
+    cmp #$C0
+    bcs @pointer
+    cmp #$40
+    bcs @bad
+    sta __dp_t              ; a label of A bytes
+    inc a
+    jsr __dp_room
+    bcs @bad
+    cpx #0
+    beq @chars
+    lda #'.'
+    jsr __dp_put
+    bcs @bad
+@chars:
+    iny
+    lda ($08),y             ; ASCII to PETSCII
+    cmp #$61
+    bcc @upper
+    cmp #$7B
+    bcs @put
+    sbc #$1F                ; (C clear: - $20)
+    bra @put
+@upper:
+    cmp #$41
+    bcc @put
+    cmp #$5B
+    bcs @put
+    ora #$80
+@put:
+    jsr __dp_put
+    bcs @bad
+    cpy __dp_t
+    bne @chars
+    iny                     ; past the label
+    tya
+    clc
+    adc $08
+    sta $08
+    bcc @label
+    inc $09
+    bra @label
+@pointer:
+    lda #2
+    jsr __dp_room
+    bcs @bad
+    inc __dp_j
+    lda __dp_j
+    cmp #JUMPS+1
+    bcs @bad
+    lda ($08),y             ; the offset from the message's start
+    and #$3F
+    sta __dp_t+1
+    iny
+    lda ($08),y
+    clc
+    adc #<___net_rx
+    sta $08
+    lda __dp_t+1
+    adc #>___net_rx
+    sta $09
+    bra @label
+@end:
+    stz __dp_name,x
+    cpx #1                  ; C set when empty
+    bcc @bad
+    clc
+    rts
+@bad:
+    sec
+    rts
+endproc
+
+; A appended to the name at X: C set when it is full
+proc __dp_put
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    cpx #NAME_MAX
+    bcs @full
+    sta __dp_name,x
+    inx
+    clc
+@full:
+    rts
+endproc
+
+; C set when $08 + A is past the answer's end
+proc __dp_room
+    .reg_clobbers A
+    .flag_clobbers C, N, Z, V
+    clc
+    adc $08
+    sta __dp_t+1
+    lda $09
+    adc #0
+    pha
+    lda ___dn_end
+    cmp __dp_t+1
+    pla
+    sta __dp_t+1
+    lda ___dn_end+1
+    sbc __dp_t+1
+    bcs @fits
+    sec
+    rts
+@fits:
+    clc
+    rts
+endproc

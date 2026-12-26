@@ -2456,10 +2456,16 @@
    "doc": "The environment (empty at the start; putenv's \"NAME=value\" strings)"
   },
   {
+   "name": "gethostbyaddr",
+   "header": "net.h",
+   "signature": "__fastcall__ struct hostent *gethostbyaddr(const void *addr, socklen_t len, signed int type)",
+   "doc": "An IPv4 address's name by DNS (a PTR record for d.c.b.a.in-addr.arpa, #899): addr points to 4 bytes (network order), len 4, type AF_INET. The name is in PETSCII as cc45's literals (up to 127 characters); h_addr is the address. The same servers and tries as gethostbyname; not kept. NULL on an error: errno EINVAL, EAFNOSUPPORT, ENOENT (no name), ETIMEDOUT, EHOSTUNREACH. The hostent is static, apart from gethostbyname's."
+  },
+  {
    "name": "gethostbyname",
    "header": "net.h",
    "signature": "__fastcall__ struct hostent *gethostbyname(const char *name)",
-   "doc": "A name's address by DNS (or \"a.b.c.d\" as it is); NULL on an error (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know). The last answer is kept for its TTL (at most 65535 s): the same name again (any case) within it is answered without the network."
+   "doc": "A name's address by DNS (or \"a.b.c.d\" as it is); NULL on an error (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know). 3 tries; with a second DNS server (net_info()->dns2: DHCP's, or net_dns_servers') the second try goes to it. The last 4 answers are kept, each for its TTL (at most 65535 s): the same name again (any case) within it is answered without the network."
   },
   {
    "name": "getopt",
@@ -3764,6 +3770,18 @@
    "doc": ""
   },
   {
+   "name": "net_arp_announce",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_arp_announce(void)",
+   "doc": "A gratuitous ARP: an ARP request for our own address, broadcast, so that neighbours update their caches (net_dhcp sends one; for a fixed address, call it after net_config). Nothing without an address. (#899)"
+  },
+  {
+   "name": "net_arp_probe",
+   "header": "net.h",
+   "signature": "__fastcall__ signed char net_arp_probe(in_addr_t ip)",
+   "doc": "Whether another host has the address ip (RFC 5227's probe: ARP requests with sender address 0, three 200 ms apart, then 600 ms more, net_poll running): 1 one answered (or probed for it too), 0 none. (#899)"
+  },
+  {
    "name": "net_config",
    "header": "net.h",
    "signature": "__fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns)",
@@ -3773,7 +3791,13 @@
    "name": "net_dhcp",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_dhcp(void)",
-   "doc": "An address by DHCP (renewed by net_poll before the lease ends): 0, -1 (ETIMEDOUT) when no server answered"
+   "doc": "An address by DHCP (renewed by net_poll before the lease ends): 0, -1 (ETIMEDOUT) when no server answered. Once bound, the address is announced by a gratuitous ARP (net_arp_announce). With NET_DHCP_PROBE (below), an offered address another host answers for (net_arp_probe) is declined (DHCPDECLINE) and DHCP starts again; the third time, -1 EADDRINUSE."
+  },
+  {
+   "name": "net_dns_servers",
+   "header": "net.h",
+   "signature": "__fastcall__ void net_dns_servers(in_addr_t dns, in_addr_t dns2)",
+   "doc": "gethostbyname's DNS servers set (a second one: 0 none), e.g. after net_config (#899)"
   },
   {
    "name": "net_hostname",
