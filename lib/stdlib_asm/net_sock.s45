@@ -47,6 +47,7 @@ cc45.icallinfo = 1
 .extern ___net_tx, ___net_cfg, ___net_csum_add, ___net_csum, ___net_ip_send, ___net_waiting, _clock
 .extern ___net_tcp_open, ___net_tcp_connect, ___net_tcp_send, ___net_tcp_recv, ___net_tcp_close
 .extern ___net_tcp_icmp
+.extern ___net6_addr_of, ___net6_fill_addr   ; AF_INET6's addresses (#889): net6_sock.c (weak: net_weak.s45)
 
 .extern ___net_nsk, ___net_nsk4, ___net_sock_buf, ___net_sk, ___net_skb0, ___net_skb1
 .extern ___net_skb2, ___net_skb3, ___sko_peer, ___sko_una, ___sko_nxt, ___sko_rcv
@@ -580,6 +581,27 @@ proc __ns_addr_of
     lda #EINVAL
     bra @fail
 @family:
+    ldy #1                  ; AF_INET6 (#889): the port and a token into
+    lda ($08),y             ; __ns_port / __ns_ip by net6_sock.c's
+    bne @not6               ; (net_weak.s45's: EAFNOSUPPORT)
+    dey
+    lda ($08),y
+    cmp #10
+    bne @not6
+    lda $08
+    sta $10
+    lda $09
+    sta $11
+    lda __ns_alen
+    sta $12
+    lda __ns_alen+1
+    sta $13
+    jsr ___net6_addr_of
+    cmp #0
+    bne @fail
+    clc
+    rts
+@not6:
     lda #EAFNOSUPPORT
 @fail:
     jsr ___net_fail
@@ -588,7 +610,8 @@ proc __ns_addr_of
 endproc
 
 ; a sockaddr_in into $08 (address), $0A (its length pointer): AF_INET,
-; __ns_port, __ns_ip; nothing when either is NULL or the length short
+; __ns_port, __ns_ip; nothing when either is NULL or the length short. A
+; token's (240.x.x.x, #889): a sockaddr_in6, net6_sock.c's
 proc ___net_fill_addr
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
@@ -598,6 +621,19 @@ proc ___net_fill_addr
     lda $0A
     ora $0B
     beq @out
+    lda __ns_ip
+    cmp #240
+    bne @v4
+    lda $08
+    sta $10
+    lda $09
+    sta $11
+    lda $0A
+    sta $12
+    lda $0B
+    sta $13
+    jmp ___net6_fill_addr
+@v4:
     ldy #1
     lda ($0A),y
     bne @fits
@@ -632,7 +668,7 @@ proc ___net_fill_addr
     sta ($0A),y
 @out:
     rts
-    .func_flags zp_call, leaf
+    .func_flags zp_call
 endproc
 
 ; ---- UDP ---------------------------------------------------------------------
@@ -897,11 +933,14 @@ proc _socket
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
-    lda $11                 ; AF_INET
+    lda $11                 ; AF_INET, or AF_INET6 (#889: its addresses net6_sock.c's)
     bne @family
     lda $10
     cmp #2
+    beq @inet
+    cmp #10
     bne @family
+@inet:
     lda $13
     bne @proto
     lda $12

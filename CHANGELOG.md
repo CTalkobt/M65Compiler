@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: UDP over IPv6 (#889, step 4)
+
+- `socket(AF_INET6, SOCK_DGRAM, 0)`, and a `struct sockaddr_in6` for `bind`, `connect` and `sendto`; `recvfrom` gives a
+  `sockaddr_in6` for an IPv6 sender. `::ffff:a.b.c.d` goes by IPv4, and a socket takes both families.
+- The existing assembly UDP (and TCP) code carries IPv6 peers: each is given a stand-in IPv4 address from 240.0.0.0/28
+  (class E, never on a network) for an entry of a 16-address table (`stdlib/net6_sock.c`), and small hooks in
+  `net_core.s45` / `net_sock.s45` hand those to IPv6. Programs without IPv6 get weak defaults.
+- Tests: `test_net6_xemu.c` [8] (echo with the sender's `sockaddr_in6`, `EINVAL`, `EMSGSIZE`, a bound port, a missing
+  checksum dropped, a connected socket's filter, an IPv4-mapped address sent as IPv4).
+
 ### `<net.h>`: `net_ping6` (#889, step 3)
 
 - `net_ping6_send` / `net_ping6_recv` / `net_ping6_hops` / `net_ping6`: ICMPv6 echo, as the IPv4 `net_ping*`

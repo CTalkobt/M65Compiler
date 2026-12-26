@@ -111,8 +111,14 @@ struct sockaddr_in {
 };
 
 /* IPv6 (#889): the addresses (inet_pton / inet_ntop, the constants and the
- * tests below), and the stack's setup (net_slaac / net_config6, below);
- * sockets take AF_INET alone so far (EAFNOSUPPORT). */
+ * tests below), the stack's setup (net_slaac / net_config6, below), and the
+ * sockets: socket(AF_INET6, SOCK_DGRAM / SOCK_STREAM, 0) and a struct
+ * sockaddr_in6 to bind, connect, sendto (an IPv4-mapped address,
+ * ::ffff:a.b.c.d, goes by IPv4); recvfrom and accept give a sockaddr_in6
+ * (28 bytes) for an IPv6 peer, a sockaddr_in for an IPv4 one. A socket
+ * takes both families. Over IPv6 a UDP datagram has at most 1452 bytes of
+ * data (20 fewer than IPv4's: EMSGSIZE) and TCP's MSS is 1440. Without
+ * IPv6 set up, an IPv6 address is EAFNOSUPPORT. */
 struct in6_addr {
     unsigned char s6_addr[16];           /* network byte order */
 };

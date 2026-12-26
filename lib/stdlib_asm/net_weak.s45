@@ -23,7 +23,9 @@
 ;       __net_tcp_simul_ack: C set, without NET_TCP_FULL (net_tcp_full.s45, #885)
 ;   __net6_in (len): an IPv6 frame dropped, without net6_core.c (#889);
 ;       ___net6_on: 0 (net_mcast.s45 then turns the multicast filter off
-;       with its last group)
+;       with its last group); __net6_ip_send (a token's datagram): -1
+;       EHOSTUNREACH; __net6_addr_of (a sockaddr_in6): EAFNOSUPPORT;
+;       __net6_fill_addr: nothing (net6_sock.c's, with IPv6)
 ;   __net_mc_member: C clear (no group joined), __net_mc_mac: C clear (a
 ;       group unreachable), __net_igmp_in: dropped, without net_mcast.s45
 ;       (net_join / net_leave, #887)
@@ -46,8 +48,9 @@ cc45.icallinfo = 1
 .global ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error, ___net_tcp_icmp
 .weak ___net_mc_member, ___net_mc_mac, ___net_igmp_in
 ; IPv6 (#889): a frame dropped; ___net6_on 0 (net6_core.c's: IPv6 set up)
-.weak ___net6_in, ___net6_on
-.global ___net6_in, ___net6_on
+.extern _errno
+.weak ___net6_in, ___net6_on, ___net6_ip_send, ___net6_addr_of, ___net6_fill_addr
+.global ___net6_in, ___net6_on, ___net6_ip_send, ___net6_addr_of, ___net6_fill_addr
 .global ___net_mc_member, ___net_mc_mac, ___net_igmp_in
 .weak ___net_ka_heard, ___net_ka_tick
 .global ___net_ka_heard, ___net_ka_tick
@@ -71,6 +74,36 @@ endproc
 
 proc ___net6_in
     .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_ip_send
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #12                 ; EHOSTUNREACH
+    sta _errno
+    lda #0
+    sta _errno+1
+    lda #$FF
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_addr_of
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #19                 ; EAFNOSUPPORT
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_fill_addr
+    .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     rts

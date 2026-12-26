@@ -38,7 +38,7 @@
 ;       unsigned int len)      dst $10, proto $12, len $14: the datagram of
 ;       len bytes at __net_tx + 34 sent to dst (4 bytes): 1 sent, 0 waiting
 ;       for ARP (a request sent), -1 (errno EMSGSIZE, EHOSTUNREACH) or the
-;       controller busy
+;       controller busy; to a token of net6_sock.c's (240.0.0.n, #889) by IPv6
 ;
 ; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22, ntp 26 (30 bytes).
 ; The ZP convention in either library (__fastcall__ in the headers).
@@ -56,7 +56,7 @@ cc45.icallinfo = 1
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .extern ___net_mc_member, ___net_mc_mac, ___net_igmp_in   ; multicast: net_mcast.s45 (#887; weak: net_weak.s45)
 .extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
-.extern ___net6_in          ; IPv6: net6_core.c (#889; weak: net_weak.s45)
+.extern ___net6_in, ___net6_ip_send   ; IPv6: net6_core.c, net6_sock.c (#889; weak: net_weak.s45)
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
@@ -637,6 +637,12 @@ proc ___net_ip_send
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    ldy #0                  ; 240.x.x.x: an IPv6 peer's token (#889): net6_sock.c's
+    lda ($10),y             ; (net_weak.s45's: EHOSTUNREACH; not the rest of
+    cmp #240                ; class E: 255.255.255.255 is broadcast)
+    bne @v4
+    jmp ___net6_ip_send
+@v4:
     lda $10
     sta __nc_dst
     sta __nc_hop
