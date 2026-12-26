@@ -1,0 +1,71 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; net6_weak.s45 — <net.h>'s IPv6 hooks when their part is not linked (#889):
+; net6_core.c calls them; router advertisements (net6_ra.c, linked by
+; net_slaac), echo replies (net_ping6), ICMPv6 errors and UDP / TCP (the
+; sockets' IPv6 part) and multicast groups (net_join6) define them strong,
+; so a program links only the parts it uses. (A member of their own: a weak
+; definition is not overridden in the object that calls it.)
+;
+;   void __net6_ra_in(ip6, icmp, len), __net6_icmp_reply(ip6, icmp, len),
+;   __net6_icmp_err(ip6, icmp, len), __net6_udp_in(ip6, udp, len),
+;   __net6_tcp_in(ip6, tcp, len)         $10, $12, $14: dropped
+;   unsigned char __net6_mc_member(const unsigned char *group)   $10: 0
+; The ZP convention in either library (__fastcall__ in the headers).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.weak ___net6_ra_in, ___net6_icmp_reply, ___net6_icmp_err, ___net6_udp_in, ___net6_tcp_in, ___net6_mc_member
+.global ___net6_ra_in, ___net6_icmp_reply, ___net6_icmp_err, ___net6_udp_in, ___net6_tcp_in, ___net6_mc_member
+
+.segment "code"
+
+proc ___net6_ra_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_icmp_reply
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_icmp_err
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_udp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_tcp_in
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net6_mc_member
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
+    rts
+    .func_flags zp_call, leaf
+endproc

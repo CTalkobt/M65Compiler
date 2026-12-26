@@ -19,7 +19,8 @@
 ; requests) or __net_icmp_sock (UDP, TCP: net_sock.s45's, the sockets'
 ; errors; net_weak.s45's: none). UDP, TCP and DHCP are reached
 ; through weak defaults (net_weak.s45), so a program links only what it
-; uses.
+; uses; so is IPv6 (#889): a frame with EtherType 86DD (for us, broadcast
+; or an IPv6 multicast MAC, 33:33:...) goes to __net6_in(len), net6_core.c's.
 ;
 ;   signed int net_init(void)                    0, -1 EIO (no controller)
 ;   void net_config(in_addr_t ip, mask, gateway, dns)    $10, $14, $18, $1C
@@ -55,6 +56,7 @@ cc45.icallinfo = 1
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .extern ___net_mc_member, ___net_mc_mac, ___net_igmp_in   ; multicast: net_mcast.s45 (#887; weak: net_weak.s45)
 .extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
+.extern ___net6_in          ; IPv6: net6_core.c (#889; weak: net_weak.s45)
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
@@ -1347,8 +1349,10 @@ proc _net_poll
     bpl @ours
     bra @type
 @bcast:
-    lda ___net_rx           ; multicast (01:...: the IP layer checks the group, #887)
-    cmp #$01
+    lda ___net_rx           ; multicast (01:...: the IP layer checks the group, #887;
+    cmp #$01                ; 33:33:...: IPv6's, #889)
+    beq @type
+    cmp #$33
     beq @type
     ldx #5
 @ff:
@@ -1359,6 +1363,18 @@ proc _net_poll
     bpl @ff
 @type:
     lda ___net_rx+12
+    cmp #$86                ; IPv6 (#889): to net6_core.c (net_weak.s45's: dropped)
+    bne @not_v6
+    lda ___net_rx+13
+    cmp #$DD
+    bne @next
+    lda __nc_tl
+    sta $10
+    lda __nc_tl+1
+    sta $11
+    jsr ___net6_in
+    bra @next
+@not_v6:
     cmp #$08
     bne @next
     lda ___net_rx+13

@@ -3782,6 +3782,12 @@
    "doc": "A fixed configuration (no DHCP)"
   },
   {
+   "name": "net_config6",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_config6(const struct in6_addr *addr, unsigned char prefix_len, const struct in6_addr *gw, const struct in6_addr *dns)",
+   "doc": ""
+  },
+  {
    "name": "net_dhcp",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_dhcp(void)",
@@ -3803,6 +3809,12 @@
    "name": "net_info",
    "header": "net.h",
    "signature": "__fastcall__ const net_info_t *net_info(void)",
+   "doc": ""
+  },
+  {
+   "name": "net_info6",
+   "header": "net.h",
+   "signature": "__fastcall__ const net6_info_t *net_info6(void)",
    "doc": ""
   },
   {
@@ -3893,6 +3905,12 @@
    "name": "net_select",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout)",
+   "doc": ""
+  },
+  {
+   "name": "net_slaac",
+   "header": "net.h",
+   "signature": "__fastcall__ signed int net_slaac(void)",
    "doc": ""
   },
   {

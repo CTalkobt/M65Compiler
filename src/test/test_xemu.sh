@@ -544,6 +544,23 @@ else
     echo "FAIL: inet_pton / inet_ntop: the other function, the constants or the stack in a map (or no map)"
     failed=$((failed + 1))
 fi
+echo "Testing test_net6_xemu.c (<net.h>'s IPv6 core on a simulated network: SLAAC, Neighbor Discovery, ICMPv6 echo, MLD; #889)..."
+xemu_case "FAIL: test_net6_xemu.c (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_xemu.prg" -- "test_net6" "build/test/test_net6_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net6_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net6_xemu.c" "build/test/test_net6_stack_xemu.prg" "-fno-zpcall" -- "test_net6_stack" "build/test/test_net6_stack_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+# IPv6 is linked only by a program that sets it up (#889): an IPv4 program
+# has its weak stub alone, and net_config6 links no router advertisements
+printf '#include <net.h>\nint main(void) { net_init(); net_poll(); return socket(AF_INET, SOCK_DGRAM, 0); }\n' > build/test/inet6m/v4.c
+printf '#include <net.h>\nint main(void) { net_init(); return net_config6(0, 0, 0, 0); }\n' > build/test/inet6m/cfg6.c
+if $CC build/test/inet6m/v4.c -o build/test/inet6m/v4.prg -Wl,-m 2>/dev/null > build/test/inet6m/v4.map &&
+   $CC build/test/inet6m/cfg6.c -o build/test/inet6m/cfg6.prg -Wl,-m 2>/dev/null > build/test/inet6m/cfg6.map &&
+   grep -q " _net_poll$" build/test/inet6m/v4.map && ! grep -qE " (___net6_out|___net6_cfg|_net_slaac|___net6_nd_in)$" build/test/inet6m/v4.map &&
+   grep -q " ___net6_out$" build/test/inet6m/cfg6.map && ! grep -qE " (___net6_ra_seen|_net_slaac)$" build/test/inet6m/cfg6.map; then
+    echo "PASS: IPv6 linked only when set up (an IPv4 program: the stub alone; net_config6: no router advertisements)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: IPv6 code in an IPv4 program's map, or router advertisements with net_config6 (or no map)"
+    failed=$((failed + 1))
+fi
 echo "Testing test_tcp_xemu.c / test_tcp_ka_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855; #885)..."
 xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
 xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
