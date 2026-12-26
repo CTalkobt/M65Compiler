@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<tgi.h>`: `tgi_polygon`; `<tgi3d.h>`: simple 3D objects (#848)
+
+- `tgi_polygon(xy, n)` fills a polygon of up to `TGI_POLYGON_MAX` (32) points, convex or not (even-odd), clipped, in
+  the colour or the fill pattern, on any driver. On the 320x200 drivers each column is one DMA fill with a step of 8
+  bytes, and the column loop for convex polygons is assembly (`stdlib_asm/tgi_vfill.s45`). A 151x151 square takes
+  3.1 ms on a MEGA65.
+- `<tgi3d.h>` draws a mesh (vertices, edges, faces with normals) placed and turned in space: wireframe, hidden-line
+  (back faces culled, as Elite did) or flat-shaded with a light. `tgi3d_orient` builds the rotation from yaw, pitch
+  and roll; `tgi3d_draw` transforms and projects only the vertices it needs, on the hardware multiplier and divider,
+  and returns the box it drew. A turning cube takes about 6 ms a frame as lines, 12 ms flat-shaded.
+- Timing program: `src/test/hw/tgi3d_hw.c`.
+
 ### `<ssh.h>`: private keys with a passphrase; `<crypto.h>`: AES-256-CTR and bcrypt_pbkdf (#941)
 
 - `ssh_key_parse_pass` / `ssh_key_load_pass` read the private key files ssh-keygen writes with a passphrase
