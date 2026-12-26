@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: IPv6 addresses, `inet_pton` / `inet_ntop` (#889, step 1)
+
+- The first step of IPv6 (#889's plan): the addresses, with no IPv6 on the wire yet (sockets still take `AF_INET`
+  alone). `<net.h>` has `AF_INET6`, `IPPROTO_ICMPV6`, `struct in6_addr`, `struct sockaddr_in6`, `struct
+  sockaddr_storage`, `INET_ADDRSTRLEN` / `INET6_ADDRSTRLEN`, `in6addr_any` / `in6addr_loopback` with their
+  initializers, and the `IN6_IS_ADDR_*` tests and `IN6_ARE_ADDR_EQUAL` (macros, no code).
+- `inet_pton(af, src, dst)`: "a.b.c.d", or an IPv6 address (eight groups, one `::`, an IPv4 tail; hex letters in
+  either case, PETSCII or ASCII). `inet_ntop(af, src, dst, size)`: the text as RFC 5952 writes it (lower case, the
+  longest zero run as `::`, `::ffff:a.b.c.d`). Errors: `EAFNOSUPPORT`, and the new `ENOSPC` (29) for a buffer that
+  is too small, which `strerror` knows.
+- Each is a library member of its own (`stdlib/net_pton.c`, `net_ntop.c`, `net6_addrs.c`), linked only when
+  called and without the stack: `test_xemu.sh` checks the maps. Tests: `test_inet6_xemu.c` (both calling
+  conventions).
+
 ### al45 / cl45: fixes in JSON and SARIF, quick fixes in the language server (#1218)
 
 - A finding whose rule knows the change that satisfies it now carries it: JSON's `fix`

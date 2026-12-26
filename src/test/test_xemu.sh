@@ -526,6 +526,24 @@ xemu_case "FAIL: test_net_select_xemu.c -fno-zpcall (compilation/linking failed)
 echo "Testing test_net_mcast_xemu.c (<net.h>'s multicast and IGMPv2; #887)..."
 xemu_case "FAIL: test_net_mcast_xemu.c (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_xemu.prg" -- "test_net_mcast" "build/test/test_net_mcast_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
 xemu_case "FAIL: test_net_mcast_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_stack_xemu.prg" "-fno-zpcall" -- "test_net_mcast_stack" "build/test/test_net_mcast_stack_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
+echo "Testing test_inet6_xemu.c (<net.h>'s IPv6 addresses: inet_pton, inet_ntop, IN6_IS_ADDR_*; #889)..."
+xemu_case "FAIL: test_inet6_xemu.c (compilation/linking failed)" "src/test-resources/test_inet6_xemu.c" "build/test/test_inet6_xemu.prg" -- "test_inet6" "build/test/test_inet6_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_inet6_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_inet6_xemu.c" "build/test/test_inet6_stack_xemu.prg" "-fno-zpcall" -- "test_inet6_stack" "build/test/test_inet6_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+# Each a member of its own (#889): a program calling inet_pton links neither
+# inet_ntop nor the constants nor the stack, and one calling inet_ntop no inet_pton
+mkdir -p build/test/inet6m
+printf '#include <net.h>\nunsigned char a[16];\nint main(void) { return inet_pton(AF_INET6, "::1", a); }\n' > build/test/inet6m/pton.c
+printf '#include <net.h>\nunsigned char a[16];\nchar t[INET6_ADDRSTRLEN];\nint main(void) { return inet_ntop(AF_INET6, a, t, sizeof t) != 0; }\n' > build/test/inet6m/ntop.c
+if $CC build/test/inet6m/pton.c -o build/test/inet6m/pton.prg -Wl,-m 2>/dev/null > build/test/inet6m/pton.map &&
+   $CC build/test/inet6m/ntop.c -o build/test/inet6m/ntop.prg -Wl,-m 2>/dev/null > build/test/inet6m/ntop.map &&
+   grep -q " _inet_pton$" build/test/inet6m/pton.map && ! grep -qE " (_inet_ntop|_in6addr_any|_net_poll|_socket)$" build/test/inet6m/pton.map &&
+   grep -q " _inet_ntop$" build/test/inet6m/ntop.map && ! grep -qE " (_inet_pton|_in6addr_any|_net_poll|_socket)$" build/test/inet6m/ntop.map; then
+    echo "PASS: inet_pton and inet_ntop are members of their own (neither links the other, the constants or the stack)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: inet_pton / inet_ntop: the other function, the constants or the stack in a map (or no map)"
+    failed=$((failed + 1))
+fi
 echo "Testing test_tcp_xemu.c / test_tcp_ka_xemu.c / test_tcp_listen_xemu.c (<net.h>'s TCP on a simulated network; #855; #885)..."
 xemu_case "FAIL: test_tcp_xemu.c (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_xemu.prg" -- "test_tcp" "build/test/test_tcp_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
 xemu_case "FAIL: test_tcp_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_tcp_xemu.c" "build/test/test_tcp_stack_xemu.prg" "-fno-zpcall" -- "test_tcp_stack" "build/test/test_tcp_stack_xemu.prg" "C0C0" 17 "01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F 10 AA"
