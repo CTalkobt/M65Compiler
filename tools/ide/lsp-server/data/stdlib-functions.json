@@ -6356,6 +6356,30 @@
    "doc": ""
   },
   {
+   "name": "vspr_done",
+   "header": "sprites.h",
+   "signature": "__fastcall__ void vspr_done(void)",
+   "doc": "The interrupt's line cleared, the multiplexer's hardware sprites off"
+  },
+  {
+   "name": "vspr_init",
+   "header": "sprites.h",
+   "signature": "unsigned char vspr_init(vspr_t *v, unsigned char n, unsigned char first, unsigned char count)",
+   "doc": "n (up to VSPR_MAX) virtual sprites, the program's array v, on hardware sprites first..first+count-1 (after sprite_init; hw_raster_init done if it was not): 1; 0 for arguments out of range or no hw_raster line free. Nothing shown before the first vspr_update. Again: the last one's done first."
+  },
+  {
+   "name": "vspr_sort",
+   "header": "sprites.h",
+   "signature": "void vspr_sort(void)",
+   "doc": "The sprites in y order (hidden ones last)"
+  },
+  {
+   "name": "vspr_update",
+   "header": "sprites.h",
+   "signature": "unsigned char vspr_update(void)",
+   "doc": "The next frame's list from the array as it is now, as sorted: the sprites left out for want of a hardware sprite"
+  },
+  {
    "name": "vsprintf",
    "header": "stdio.h",
    "signature": "int vsprintf(char *restrict buf, char *restrict fmt, va_list ap)",

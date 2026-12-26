@@ -4018,6 +4018,16 @@ for fmode in "zp|" "stack|-fno-zpcall"; do
     done
 done
 
+# Test: <sprites.h>'s multiplexer, vspr_* (#849): two of the program's
+# raster functions take copies of the hardware sprites' registers (the rows
+# loaded by then), sorting, dropping, hidden sprites, other lines going on,
+# vspr_done; the sprites shown (collisions with a text row)
+for vmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vname vflags <<< "$vmode"
+    echo "Testing test_vspr_xemu.c ($vname)..."
+    xemu_case "FAIL: test_vspr_xemu.c $vname (compilation/linking failed)" "src/test-resources/test_vspr_xemu.c" "build/test/test_vspr_${vname}_xemu.prg" "$vflags" -- "test_vspr_$vname" "build/test/test_vspr_${vname}_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: <hw_audio_mixer.h> (the SIDs' gains in the audio mixer, read back),
 # <hw_peripherals.h> and <input.h>'s joystick port functions (#645)
 for gmode in "zp|" "stack|-fno-zpcall"; do

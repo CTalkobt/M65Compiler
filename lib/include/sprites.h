@@ -104,4 +104,83 @@ __fastcall__ unsigned char sprite_bg_collisions(void);
    shown or not) */
 __fastcall__ unsigned char sprite_overlap(unsigned char a, unsigned char b);
 
+/* Multiplexing (#849): more sprites than the 8, by reusing a hardware sprite
+ * further down the screen once its image has ended there, from a raster
+ * interrupt (<hw_raster.h>: one of its function lines, which moves down
+ * the screen with the sprites and back to VSPR_TOP_LINE each frame).
+ *
+ *   static vspr_t ships[20];
+ *   sprite_init();
+ *   vspr_init(ships, 20, 0, 8);            all 20 on hardware sprites 0-7
+ *   ships[i].image = VSPR_IMAGE(0x40000UL); ships[i].color = 1;
+ *   ships[i].flags = VSPR_VISIBLE;
+ *   for (;;) {
+ *       vspr_move(&ships[i], x, y); ...    the program's array, any time
+ *       vspr_sort();                       by y (insertion: cheap when
+ *       vspr_update();                     the order barely changes), the
+ *       hw_raster_wait_vblank();           list for the next frame
+ *   }
+ *   vspr_done(); sprite_done();
+ *
+ * vspr_update takes a copy of the array, so the sprites can move while a
+ * frame shows the last one; the interrupt takes it up at the next frame's
+ * top (VSPR_TOP_LINE). Each sprite, in y order, goes to the hardware
+ * sprite whose last image ended first, loaded at the line after that
+ * image's last (the top for a hardware sprite's first): a sprite needs
+ * its y at least that line + 1, so a hardware sprite's images are 23 lines
+ * apart (21 rows, a line either side; SPRITE_EXPAND_Y twice the rows,
+ * VSPR_TALL sprite_height()'s). With more than `count` sprites on the same
+ * lines the ones further down are left out (dropped, not flickered):
+ * vspr_update returns how many; a program that would rather flicker takes
+ * turns at VSPR_VISIBLE. Hidden sprites, and those at negative positions,
+ * are left out and not counted; no reload after VSPR_LAST_LINE (the
+ * MEGA65's NTSC frame ends at 261).
+ *
+ * Coordinates as sprite_pos's (not SPRITE_H640's or V400 rows: the
+ * multiplexer's sprites are the standard frame's); the hardware sprites'
+ * other settings (palette, tiling, alpha) stay the program's. The program's
+ * other hw_raster lines go on, but not at the line the interrupt is due
+ * at: there it waits in the interrupt for the sprites' line instead. Not
+ * VSPR_TOP_LINE: a function put there takes the multiplexer's place.
+ * hw_raster_disable stops it too. Library: stdlib/vspr_list.c, stdlib_asm/vspr.s45.
+ */
+#define VSPR_MAX         32     /* virtual sprites */
+#define VSPR_TOP_LINE    8      /* the interrupt's line at the frame's top */
+#define VSPR_LAST_LINE   260    /* no reload after it */
+
+/* vspr_t.flags: the mode and size or'd, VSPR_VISIBLE to show it */
+#define VSPR_MULTICOLOR  0x01   /* SPRITE_MULTICOLOR */
+#define VSPR_16COLOR     0x02   /* SPRITE_16COLOR (color: the transparent colour) */
+#define VSPR_EXPAND_X    0x04
+#define VSPR_EXPAND_Y    0x08
+#define VSPR_WIDE        0x10
+#define VSPR_TALL        0x20   /* sprite_height() rows */
+#define VSPR_BEHIND      0x40   /* behind the foreground */
+#define VSPR_VISIBLE     0x80
+
+/* An image address (a multiple of 64, below 4 MB) as vspr_t.image */
+#define VSPR_IMAGE(addr) ((unsigned int)((unsigned long)(addr) >> 6))
+
+typedef struct {
+    signed int x, y;            /* sprite coordinates (0-1023; y 0-311) */
+    unsigned int image;         /* VSPR_IMAGE(address) */
+    unsigned char color;        /* sprite_color's */
+    unsigned char flags;        /* VSPR_ */
+} vspr_t;
+
+/* n (up to VSPR_MAX) virtual sprites, the program's array v, on hardware
+ * sprites first..first+count-1 (after sprite_init; hw_raster_init done if
+ * it was not): 1; 0 for arguments out of range or no hw_raster line free.
+ * Nothing shown before the first vspr_update. Again: the last one's done
+ * first. */
+unsigned char vspr_init(vspr_t *v, unsigned char n, unsigned char first, unsigned char count);
+#define vspr_move(v, X, Y)  ((v)->x = (X), (v)->y = (Y))
+/* The sprites in y order (hidden ones last) */
+void vspr_sort(void);
+/* The next frame's list from the array as it is now, as sorted: the
+ * sprites left out for want of a hardware sprite */
+unsigned char vspr_update(void);
+/* The interrupt's line cleared, the multiplexer's hardware sprites off */
+__fastcall__ void vspr_done(void);
+
 #endif

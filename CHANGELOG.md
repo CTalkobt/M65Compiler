@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<sprites.h>`: a hardware-sprite multiplexer, `vspr_*` (#849)
+
+- `vspr_init(v, n, first, count)`, `vspr_move`, `vspr_sort()`, `vspr_update()` and `vspr_done()` show up to 32 virtual
+  sprites on a range of the 8 hardware sprites, reloading each one further down the screen from one `<hw_raster.h>`
+  function line, which moves down the screen with the sprites each frame. `vspr_update` copies the program's array
+  into the next frame's list, so the sprites can move while a frame shows. A sprite with no hardware sprite free in
+  time (images of one hardware sprite 23 lines apart) is dropped and counted in `vspr_update`'s result.
+- `<hw_raster.h>`'s library has a new internal entry, `___hwr_reline`: a line's function moves its own line. The
+  sprite pointer table of `sprites.s45` moved into the "init" segment (below $4000), so an interrupt can write it
+  while the float routines map the ROM.
+- Test: `test_vspr_xemu.c` checks registers sampled between rows, sorting, dropping, hidden sprites, `vspr_done` and
+  collisions with a text row. It passes in xemu (both conventions) and on a MEGA65.
+
 ### `<ssh.h>`: private keys with a passphrase; `<crypto.h>`: AES-256-CTR and bcrypt_pbkdf (#941)
 
 - `ssh_key_parse_pass` / `ssh_key_load_pass` read the private key files ssh-keygen writes with a passphrase
