@@ -1,6 +1,6 @@
-/* test_net6b_xemu.c — <net.h>'s IPv6 (#889 steps 5-7) on net6_sim.h's
- * simulated network (test_net6_xemu.c has steps 2-4: the two do not fit
- * bank 0 as one program). Set up by net_slaac first. Results at $C0C0:
+/* test_net6b_xemu.c — <net.h>'s IPv6 (#889 step 5: TCP) on net6_sim.h's
+ * simulated network (test_net6_xemu.c has steps 2-4, test_net6c_xemu.c
+ * steps 6-7: together they do not fit bank 0 as one program). Set up by net_slaac first. Results at $C0C0:
  *   [0] net_slaac: the global address from the router's prefix
  *   [1] TCP over IPv6 (step 5): connect to [2001:db8:2::9]:80 (our SYN's
  *       MSS 1440 at most), send and recv (the router echoes), close (FINs);
@@ -51,7 +51,7 @@ static int t_tcp(void) {
 int main(void) {
     addrs();
     net_timeout(100);
-    OUT[0] = net_init() == 0 && net_slaac() == 0 && !memcmp(&net_info6()->addr, my_ga, 16);
+    OUT[0] = FITS() && net_init() == 0 && net_slaac() == 0 && !memcmp(&net_info6()->addr, my_ga, 16);
     OUT[1] = t_tcp();
     OUT[2] = 0xAA;
     return 0;

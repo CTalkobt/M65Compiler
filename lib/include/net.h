@@ -352,6 +352,13 @@ __fastcall__ signed int setsockopt(signed int s, signed int level, signed int op
  * each for its TTL (at most 65535 s): the same name again (any case) within
  * it is answered without the network. */
 __fastcall__ struct hostent *gethostbyname(const char *name);
+/* A name's address of family af (#889; stdlib/net_dns6.c): AF_INET is
+ * gethostbyname's; AF_INET6 an address written as one as it is, else an
+ * AAAA query to the DNS server (IPv6's, net_info6()->dns, else IPv4's), 3
+ * tries net_timeout apart: the first AAAA record (h_addrtype AF_INET6,
+ * h_length 16). NULL with errno ENOENT (no such name, or no AAAA record),
+ * ETIMEDOUT, EHOSTUNREACH (no DNS server), EAFNOSUPPORT, EINVAL. */
+__fastcall__ struct hostent *gethostbyname2(const char *name, signed int af);
 /* An IPv4 address's name by DNS (a PTR record for d.c.b.a.in-addr.arpa,
  * #899): addr points to 4 bytes (network order), len 4, type AF_INET. The
  * name is in PETSCII as cc45's literals (up to 127 characters); h_addr is

@@ -20,6 +20,11 @@ __fastcall__ signed char __net6_out(unsigned char *f, const unsigned char *dst, 
                                     unsigned int len, const unsigned char *mac);
 extern unsigned char __net_tx[];
 
+/* the results are written at $C0C0: the program (code and data) must end
+   below it, else [0] fails (net_slaac's result, or t_slaac's) */
+extern unsigned char _bss_end[];           /* the linker's __bss_end */
+#define FITS() ((unsigned int)_bss_end <= 0xC0C0u)
+
 #define QN 6
 #define FMAX 200
 static const unsigned char my_mac[6] = { 0x02, 0x47, 0x53, 0x65, 0x65, 0x01 };
@@ -39,6 +44,8 @@ static unsigned char udp_n;
 static unsigned long srv_seq;              /* the router's TCP echo server at [far6]:80 */
 static unsigned int syn_mss, max_dl;
 static unsigned char tcp_fin;
+static unsigned char dns_q;                /* DNS queries the router answered */
+static const unsigned char ex_aaaa[16] = { 0x26, 0x06, 0x28, 0x00, 0x02, 0x20, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0x02, 0x48 };
 static unsigned char last_tcp[FMAX];       /* the last segment to another port */
 static unsigned char na_n;
 
@@ -186,6 +193,35 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
     if (nh == 17) {                             /* UDP: the router's echo port */
         if (csum6(ip, u, n, 17) || !(u[6] | u[7])) { bad_sum++; return 1; }
         udp_n++;
+        if (g16(u + 2) == 53 && !memcmp(buf, r_mac, 6) && n <= 100) {   /* DNS */
+            static const unsigned char ex[13] = { 7, 0x65, 0x78, 0x61, 0x6D, 0x70, 0x6C, 0x65, 3, 0x63, 0x6F, 0x6D, 0 };
+            static unsigned char a[8 + 140];
+            const unsigned char *d = u + 8;
+            unsigned int k = n - 8, m;
+            unsigned char *f;
+            dns_q++;
+            memcpy(a + 8, d, k);                /* the query, its question */
+            a[8 + 2] = 0x81;
+            a[8 + 3] = 0x80;
+            m = 8 + k;
+            if (k == 12 + 13 + 4 && !memcmp(d + 12, ex, 13) && d[12 + 13 + 1] == 28) {
+                static const unsigned char cname[18] = { 0xC0, 12, 0, 5, 0, 1, 0, 0, 1, 0, 0, 6, 3, 0x77, 0x77, 0x77, 0xC0, 12 };
+                static const unsigned char aaaa[12] = { 0xC0, 12, 0, 28, 0, 1, 0, 0, 1, 0, 0, 16 };
+                a[8 + 7] = 2;
+                memcpy(a + m, cname, 18); m += 18;
+                memcpy(a + m, aaaa, 12); m += 12;
+                memcpy(a + m, ex_aaaa, 16); m += 16;
+            } else {
+                a[8 + 3] = 0x83;                /* NXDOMAIN */
+            }
+            p16(a, 53);
+            p16(a + 2, g16(u));
+            p16(a + 4, m);
+            a[6] = a[7] = 0;
+            f = put6(r_mac, my_mac, dst, src, 17, 60, a, m, 0);
+            if (f) p16(f + 60, csum6(f + 14, f + 54, m, 17));
+            return 1;
+        }
         if (g16(u + 2) == 7 && !memcmp(buf, r_mac, 6) && n <= 120) {
             static unsigned char e[128];
             unsigned char *f;
