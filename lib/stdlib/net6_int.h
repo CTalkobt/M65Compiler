@@ -29,6 +29,7 @@ extern unsigned char __net6_on;             /* IPv6 frames taken (net_slaac / ne
 extern unsigned char __net6_tent[16];       /* an address under DAD (:: none) */
 extern unsigned char __net6_dup;            /* DAD: someone else has __net6_tent */
 extern unsigned char __net6_src_any;        /* send from :: (DAD's NS) */
+extern unsigned char __net6_hops;           /* the next send's hop limit (0: the router's) */
 extern const unsigned char __net6_allnodes[16];
 __fastcall__ unsigned char __net6_fill(unsigned char *f, const unsigned char *dst, unsigned char nh, unsigned int len);
 __fastcall__ signed char __net6_xmit(unsigned char *f, unsigned int len, const unsigned char *mac);
@@ -51,7 +52,7 @@ __fastcall__ void __net6_eui64(unsigned char *a);
 /* net6_weak.s45: the optional parts' hooks, which do nothing unless linked */
 __fastcall__ void __net6_ra_in(const unsigned char *ip6, const unsigned char *icmp, unsigned int len);
 __fastcall__ void __net6_icmp_reply(const unsigned char *ip6, const unsigned char *icmp, unsigned int len);
-__fastcall__ void __net6_icmp_err(const unsigned char *ip6, const unsigned char *icmp, unsigned int len);
+__fastcall__ void __net6_icmp_sock(const unsigned char *ip6, const unsigned char *icmp, unsigned int len);
 __fastcall__ void __net6_udp_in(const unsigned char *ip6, const unsigned char *udp, unsigned int len);
 __fastcall__ void __net6_tcp_in(const unsigned char *ip6, const unsigned char *tcp, unsigned int len);
 __fastcall__ unsigned char __net6_mc_member(const unsigned char *group);

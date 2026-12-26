@@ -25,7 +25,10 @@
  *   [5] net_config6: an address another host has (EADDRINUSE); a fixed
  *       address, router and DNS (the link-local address kept)
  *   [6] an MLD query answered with a report
- *   [7] $AA sentinel
+ *   [7] net_ping6 (step 3): a reply from off the link (its data, hop limit,
+ *       sequence); time exceeded with net_ping6_hops(1); address
+ *       unreachable; packet too big; a silent address (ETIMEDOUT); EMSGSIZE
+ *   [8] $AA sentinel
  */
 #include <net.h>
 #include <errno.h>
@@ -45,6 +48,7 @@ static const unsigned char my_mac[6] = { 0x02, 0x47, 0x53, 0x65, 0x65, 0x01 };
 static const unsigned char r_mac[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
 static const unsigned char p_mac[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x09 };
 static unsigned char r_ll[16], my_ll[16], my_ga[16], far6[16], peer[16], taken[16], allnodes[16], prefix_dns[16];
+static unsigned char gone6[16], quiet6[16];
 
 static unsigned char q[QN][FMAX];
 static unsigned int qlen[QN];
@@ -103,7 +107,7 @@ static unsigned char *put6(const unsigned char *smac, const unsigned char *dmac,
     memcpy(ip + 8, src, 16);
     memcpy(ip + 24, dst, 16);
     memcpy(ip + 40, p, n);
-    if (ck) p16(ip + 42, csum6(ip, ip + 40, n, 58));
+    if (ck) { ip[42] = ip[43] = 0; p16(ip + 42, csum6(ip, ip + 40, n, 58)); }
     qset(f, 54 + n);
     return f;
 }
@@ -196,6 +200,23 @@ unsigned char __net_drv_send(const unsigned char *buf, unsigned int len) {
     } else if (u[0] == 136) {
         memcpy(last_na, buf, len < FMAX ? len : FMAX);
         na_n++;
+    } else if (u[0] == 128 && !memcmp(buf, r_mac, 6) && memcmp(dst, quiet6, 16)) {
+        /* a ping through the router: time exceeded at hop limit 1, address
+           unreachable, too big (over 1280), or the reply (hop limit 60) */
+        static unsigned char e[8 + 120];
+        unsigned int k = n > 72 ? 72 : n;
+        if (ip[7] == 1 || !memcmp(dst, gone6, 16) || n > 1232) {
+            memset(e, 0, 8);
+            e[0] = ip[7] == 1 ? 3 : n > 1232 ? 2 : 1;
+            e[1] = e[0] == 1 ? 3 : 0;
+            if (e[0] == 2) p16(e + 6, 1280);
+            memcpy(e + 8, ip, 40 + k);
+            put6(r_mac, my_mac, r_ll, src, 58, 64, e, 48 + k, 1);
+        } else if (n <= 120) {
+            memcpy(e, u, n);
+            e[0] = 129;
+            put6(r_mac, my_mac, dst, src, 58, 60, e, n, 1);
+        }
     }
     return 1;
 }
@@ -213,6 +234,8 @@ static void addrs(void) {
     inet_pton(AF_INET6, "2001:db8:1::bad", taken);
     inet_pton(AF_INET6, "ff02::1", allnodes);
     inet_pton(AF_INET6, "2001:db8:1::53", prefix_dns);
+    inet_pton(AF_INET6, "2001:db8:9::9", gone6);
+    inet_pton(AF_INET6, "2001:db8:7::7", quiet6);
 }
 
 static int t_slaac(void) {
@@ -352,6 +375,27 @@ static int t_mld(void) {
     return mld == m0 + 1;
 }
 
+static int t_ping(void) {
+    net_ping6_reply_t r;
+    signed long us;
+    us = net_ping6((const struct in6_addr *)far6, 32, &r);
+    if (us < 0 || r.type != NET_ICMP6_ECHO_REPLY || memcmp(&r.from, far6, 16) || r.size != 32 || r.hops != 60) return 0;
+    net_ping6_hops(1);
+    if (net_ping6((const struct in6_addr *)far6, 16, &r) < 0 || r.type != NET_ICMP6_TIME_EXCEEDED ||
+        memcmp(&r.from, r_ll, 16) || r.size != 0)
+        return 0;
+    net_ping6_hops(0);
+    if (net_ping6((const struct in6_addr *)far6, 16, &r) < 0 || r.type != NET_ICMP6_ECHO_REPLY) return 0;
+    if (net_ping6((const struct in6_addr *)gone6, 16, &r) < 0 || r.type != NET_ICMP6_UNREACH ||
+        r.code != NET_UNREACH6_ADDR)
+        return 0;
+    if (net_ping6((const struct in6_addr *)far6, 1300, &r) < 0 || r.type != NET_ICMP6_TOO_BIG) return 0;
+    errno = 0;
+    if (net_ping6((const struct in6_addr *)quiet6, 16, &r) != -1 || errno != ETIMEDOUT) return 0;
+    errno = 0;
+    return net_ping6((const struct in6_addr *)far6, NET_PING6_MAX + 1, &r) == -1 && errno == EMSGSIZE && !bad_sum;
+}
+
 int main(void) {
     addrs();
     net_timeout(100);
@@ -362,6 +406,7 @@ int main(void) {
     OUT[4] = t_send();
     OUT[5] = t_config();
     OUT[6] = t_mld();
-    OUT[7] = 0xAA;
+    OUT[7] = t_ping();
+    OUT[8] = 0xAA;
     return 0;
 }
