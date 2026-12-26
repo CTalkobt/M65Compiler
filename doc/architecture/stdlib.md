@@ -107,7 +107,7 @@ The C99 prototypes take `restrict` where the standard has it (`<string.h>`: `mem
 | `input.h` | see [§11a](#11a-keyboard-and-joysticks-inputh) | library |
 | `bob.h` | software sprites (bobs): drawn into the TGI page, on the raster rewrite buffer or on the hardware sprites, depth order, erasing, animation, collisions ([§12a](#software-sprites-bobh)) | library (`stdlib/bob*.c`, `stdlib_asm/bob_*.s45`) |
 | `particle.h` | particle emitters: a pool the program gives, styles as data (presets `particle_fire`, `particle_smoke`, `particle_sparks`, `particle_rain`, `particle_explosion`), a pixel each on the TGI draw page (every driver) with what is under it saved, or the program's drawing (`particle_draw_with`) ([§12a](#particle-emitters-particleh)) | library (`stdlib/particle*.c`, `stdlib_asm/particle_core.s45`) |
-| `sprites.h` | the VIC-IV's 8 hardware sprites ([§13](#hardware-sprites-spritesh)) | library (`stdlib_asm/sprites.s45`) |
+| `sprites.h` | the VIC-IV's 8 hardware sprites, and more multiplexed from raster interrupts (`vspr_*`) ([§13](#hardware-sprites-spritesh)) | library (`stdlib_asm/sprites.s45`, `vspr.s45`, `stdlib/vspr_list.c`) |
 | `font.h` | font45's fonts: measured, drawn into bitmaps and full-colour characters, 8x8 charsets ([§13](#fonts-fonth)) | library (`stdlib_asm/font.s45`, `font_glyph.s45`; `stdlib/font_load.c`) |
 | `load.h` | a file loaded to any 28-bit address ([§13](#loading-files-anywhere-loadh)) | library (`stdlib/load.c`) |
 | `unpack.h` | pack45's streams unpacked by DMA ([§13](#packed-data-unpackh)) | library (`stdlib_asm/unpack.s45`: the dispatch; the decoders `unpack1.s45`, `unpack2.s45`) |
@@ -1082,6 +1082,28 @@ int main(void) {
     return 0;
 }
 ```
+
+**Multiplexing** (`vspr_*`, #849; `lib/stdlib/vspr_list.c`, `lib/stdlib_asm/vspr.s45`): more sprites than 8, by reusing a hardware sprite further down the screen once its image there has ended. The name is Oscar64's, for its C64 multiplexer (and the Amiga's, for its VSprites). The method is the one in Cadaver's article on sprite multiplexing.
+
+- **The calls:**
+  - `vspr_init(v, n, first, count)` takes the program's array of `vspr_t` (`x`, `y`, `image` = `VSPR_IMAGE(address)`, `color`, `flags`), at most `VSPR_MAX` (32) of them. It puts them on hardware sprites `first`..`first+count-1`, after `sprite_init`.
+  - `vspr_move(v, x, y)` is a macro that sets the position.
+  - `vspr_sort()` puts the sprites in y order with an insertion sort, which is cheap when the order barely changes. Hidden sprites go last.
+  - `vspr_update()` copies the array as it is into the next frame's list and returns how many sprites were left out.
+  - `vspr_done()` takes the interrupt away and turns the multiplexer's sprites off.
+- **Flags:** the `VSPR_` flags are the `sprite_mode` / `sprite_size` settings, `VSPR_BEHIND` and `VSPR_VISIBLE`. The palette, tiling and alpha stay the program's settings for each hardware sprite.
+- **How it runs:** the multiplexer takes one of `<hw_raster.h>`'s function lines.
+  - At `VSPR_TOP_LINE` (8) the interrupt takes up a list that `vspr_update` completed, and turns on the hardware sprites it uses.
+  - It then loads each entry at the line after the last image of its hardware sprite.
+  - Between loads it moves its own line down to the next one due, using hw_raster.s45's `___hwr_reline`, which refuses a line another function has.
+  - A load due within two lines is waited for inside the interrupt.
+  - After the last load, the line goes back to the top.
+- **Assignment:** `vspr_update` gives each sprite, in y order, the hardware sprite whose last image ended first. A sprite needs its y at least one line after that end, so the images of one hardware sprite must be 23 lines apart: 21 rows plus a line either side. `SPRITE_EXPAND_Y` doubles the rows, and `VSPR_TALL` uses `sprite_height()`'s.
+- **Overflow:** a sprite that finds no hardware sprite free in time is dropped, not flickered, and counted. A program that would rather flicker can take turns with `VSPR_VISIBLE`. No reload comes after `VSPR_LAST_LINE` (260), because the MEGA65's NTSC frame ends at 261.
+- **Memory:** the interrupt, its tables (2 × 352 bytes) and the sprite pointer table it writes (`sprites.s45`'s, which moved there for this) are in the "init" segment, below $4000. A raster interrupt may come while the float routines map the ROM over $4000-$7FFF.
+- **Limits:** coordinates are `sprite_pos`'s in the standard frame (not H640 or V400). A program function at `VSPR_TOP_LINE` takes the multiplexer's place. `hw_raster_disable` stops the multiplexer too.
+
+Test: `test_vspr_xemu.c`. Two raster functions of the test's take copies of the sprite registers at lines 40 and 120, so they see the rows loaded by then. It checks sorting, dropping at 22 and 23 lines apart, hidden sprites, other lines going on and `vspr_done`. Sprite-to-foreground collisions with one text row show the second row really drawn. It passes on xemu and on a MEGA65.
 
 ### Packed data (`unpack.h`)
 

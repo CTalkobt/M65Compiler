@@ -37,7 +37,7 @@ cc45.icallinfo = 1
 .global _hw_raster_set_isr, _hw_raster_clear_callback, _hw_raster_current
 .global _hw_raster_get_x, _hw_raster_in_vblank, _hw_raster_wait_line
 .global _hw_raster_wait_vblank, _hw_raster_get_frame, _hw_raster_disable
-.global _hw_raster_enable, ___hw_raster_fn
+.global _hw_raster_enable, ___hw_raster_fn, ___hwr_reline
 .extern ___hw_raster_atexit
 
 IIRQ = $0314
@@ -212,6 +212,73 @@ __hwr_sync:
 __hwr_t:    .word 0         ; temporaries
 __hwr_l:    .word 0         ; the line being put / taken
 __hwr_kf:   .byte 0         ; it is the KERNAL's
+
+; In a line's function (interrupts off): its line moved to A/X, then the
+; next entry due after the raster now in the compare; C clear. C set, and
+; nothing changed, when another function has that line. For vspr.s45's
+; interrupt, which follows its sprites down the screen. A X Y changed; the
+; temporaries of a function the interrupt came in kept.
+___hwr_reline:
+    sta __hwr_nl
+    stx __hwr_nl+1
+    lda __hwr_t             ; (hw_raster_get_line's; hw_raster_set_isr's
+    pha                     ; line, taken before its sei)
+    lda __hwr_t+1
+    pha
+    lda __hwr_l
+    pha
+    lda __hwr_l+1
+    pha
+    lda __hwr_kf
+    pha
+    lda __hwr_nl            ; a function at the new line: its own, or no move
+    sta __hwr_l
+    lda __hwr_nl+1
+    sta __hwr_l+1
+    jsr __hwr_find
+    bcc @free
+    lda __hwr_ih,x
+    beq @free
+    cpx __hwr_tx
+    beq @ok                 ; (its own line)
+    sec
+    bra @out
+@free:
+    ldx __hwr_tx            ; the entry handled: its line and function
+    lda __hwr_ll,x
+    sta __hwr_l
+    lda __hwr_lh,x
+    sta __hwr_l+1
+    lda __hwr_il,x
+    sta __hwr_vec
+    lda __hwr_ih,x
+    sta __hwr_vec+1
+    lda #0
+    sta __hwr_kf
+    jsr __hwr_del
+    lda __hwr_nl
+    sta __hwr_l
+    lda __hwr_nl+1
+    sta __hwr_l+1
+    jsr __hwr_put           ; (room: its entry was freed)
+    jsr __hwr_find          ; the entry handled, where the table has it now
+    stx __hwr_tx
+    jsr __hwr_sync
+@ok:
+    clc
+@out:
+    pla
+    sta __hwr_kf
+    pla
+    sta __hwr_l+1
+    pla
+    sta __hwr_l
+    pla
+    sta __hwr_t+1
+    pla
+    sta __hwr_t
+    rts
+__hwr_nl:   .word 0         ; the new line
 
 ; the entry of line __hwr_l in X, C set; C clear when there is none
 __hwr_find:
