@@ -200,9 +200,18 @@ __fastcall__ signed int setsockopt(signed int s, signed int level, signed int op
 
 /* A name's address by DNS (or "a.b.c.d" as it is); NULL on an error
  * (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know).
- * The last answer is kept for its TTL (at most 65535 s): the same name again
- * (any case) within it is answered without the network. */
+ * 3 tries; with a second DNS server (net_info()->dns2: DHCP's, or
+ * net_dns_servers') the second try goes to it. The last 4 answers are kept,
+ * each for its TTL (at most 65535 s): the same name again (any case) within
+ * it is answered without the network. */
 __fastcall__ struct hostent *gethostbyname(const char *name);
+/* An IPv4 address's name by DNS (a PTR record for d.c.b.a.in-addr.arpa,
+ * #899): addr points to 4 bytes (network order), len 4, type AF_INET. The
+ * name is in PETSCII as cc45's literals (up to 127 characters); h_addr is
+ * the address. The same servers and tries as gethostbyname; not kept. NULL
+ * on an error: errno EINVAL, EAFNOSUPPORT, ENOENT (no name), ETIMEDOUT,
+ * EHOSTUNREACH. The hostent is static, apart from gethostbyname's. */
+__fastcall__ struct hostent *gethostbyaddr(const void *addr, socklen_t len, signed int type);
 
 /* The stack */
 typedef struct {
@@ -210,6 +219,9 @@ typedef struct {
     unsigned char mac[6];
     unsigned long lease;                 /* DHCP: seconds left of the lease (0: none / fixed) */
     in_addr_t ntp;                       /* DHCP: the network's NTP server (option 42), 0 none */
+    in_addr_t dns2;                      /* a second DNS server (DHCP's option 6), 0 none (#899) */
+    const char *domain;                  /* DHCP: the domain name (option 15), PETSCII as cc45's
+                                            literals, up to 31 characters; NULL none (#899) */
 } net_info_t;
 
 /* The controller reset and set up (filters: our address, broadcast), the
@@ -221,8 +233,25 @@ __fastcall__ signed int net_init(void);
 /* A fixed configuration (no DHCP) */
 __fastcall__ void net_config(in_addr_t ip, in_addr_t mask, in_addr_t gateway, in_addr_t dns);
 /* An address by DHCP (renewed by net_poll before the lease ends): 0, -1
- * (ETIMEDOUT) when no server answered */
+ * (ETIMEDOUT) when no server answered. Once bound, the address is announced
+ * by a gratuitous ARP (net_arp_announce). With NET_DHCP_PROBE (below), an
+ * offered address another host answers for (net_arp_probe) is declined
+ * (DHCPDECLINE) and DHCP starts again; the third time, -1 EADDRINUSE. */
 __fastcall__ signed int net_dhcp(void);
+/* gethostbyname's DNS servers set (a second one: 0 none), e.g. after
+ * net_config (#899) */
+__fastcall__ void net_dns_servers(in_addr_t dns, in_addr_t dns2);
+/* A gratuitous ARP: an ARP request for our own address, broadcast, so that
+ * neighbours update their caches (net_dhcp sends one; for a fixed address,
+ * call it after net_config). Nothing without an address. (#899) */
+__fastcall__ void net_arp_announce(void);
+/* Whether another host has the address ip (RFC 5227's probe: ARP requests
+ * with sender address 0, three 200 ms apart, then 600 ms more, net_poll
+ * running): 1 one answered (or probed for it too), 0 none. (#899) */
+__fastcall__ signed char net_arp_probe(in_addr_t ip);
+/* At file scope in one of the program's files: net_dhcp probes each offered
+ * address before taking it (1.2 s more). (#899) */
+#define NET_DHCP_PROBE __asm__(".extern ___net_dhcp_probe")
 /* The host name net_dhcp sends (option 12; routers list the machine by it):
  * up to 32 characters, copied, sent as ASCII lower case; NULL or "" none */
 __fastcall__ void net_hostname(const char *name);

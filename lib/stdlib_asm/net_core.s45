@@ -23,6 +23,8 @@
 ;
 ;   signed int net_init(void)                    0, -1 EIO (no controller)
 ;   void net_config(in_addr_t ip, mask, gateway, dns)    $10, $14, $18, $1C
+;   void net_dns_servers(in_addr_t dns, in_addr_t dns2)  $10, $14 (#899)
+;   void net_arp_announce(void)    a gratuitous ARP for our address (#899)
 ;   void net_timeout(unsigned int frames)        $10
 ;   const net_info_t *net_info(void)
 ;   void net_poll(void)
@@ -39,7 +41,10 @@
 ;       for ARP (a request sent), -1 (errno EMSGSIZE, EHOSTUNREACH) or the
 ;       controller busy
 ;
-; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22, ntp 26 (30 bytes).
+; net_info_t: ip 0, mask 4, gateway 8, dns 12, mac 16, lease 22, ntp 26,
+; dns2 30, domain 34 (a pointer: net_dhcp.s45's, or 0) (36 bytes).
+; Each ARP packet received is shown first to __net_arp_seen (net_weak.s45's:
+; nothing; net_arp_probe.s45's while it probes, #899).
 ; The ZP convention in either library (__fastcall__ in the headers).
 
 ; no calls through pointers here (ln45's call graph)
@@ -48,6 +53,7 @@ cc45.icallinfo = 1
 
 .global ___net_cfg, ___net_wait, ___net_bcast_ok
 .global _net_init, _net_config, _net_timeout, _net_info, _net_poll
+.global _net_dns_servers, _net_arp_announce
 .global ___net_csum_add, ___net_csum, ___net_random
 .global ___net_waiting, ___net_ip_send, ___net_ttl
 .extern _clock, _errno, _memcpy
@@ -55,6 +61,7 @@ cc45.icallinfo = 1
 .extern ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .extern ___net_mc_member, ___net_mc_mac, ___net_igmp_in   ; multicast: net_mcast.s45 (#887; weak: net_weak.s45)
 .extern ___net_icmp_reply, ___net_icmp_sock, _net_icmp_error
+.extern ___net_arp_seen     ; ARP probes: net_arp_probe.s45 (#899; weak: net_weak.s45)
 .extern ___net_rx, ___net_tx, ___net_ip_lim     ; net_frames.s45 (or the program's NET_FRAME_SIZE)
 
 
@@ -69,7 +76,7 @@ __nc_x:         .word $2A5B  ; __net_random's state
 ___net_ttl:     .byte 64    ; the TTL of what is sent
 
 .segment "bss"
-___net_cfg:     .res 30
+___net_cfg:     .res 36
 ___net_bcast_ok: .res 1     ; DHCP running: IP frames for any address taken
 __arp_ip:       .res 16     ; the cache: byte b of entry e at b * 4 + e
 __arp_mac:      .res 24
@@ -325,11 +332,62 @@ proc _net_config
 @lease:
     ldz #0
     stz ___net_cfg+22,x
-    stz ___net_cfg+26,x     ; (no NTP server)
+    stz ___net_cfg+26,x     ; (no NTP server,
+    stz ___net_cfg+30,x     ;  no second DNS server,
     dex
     bpl @lease
+    stz ___net_cfg+34       ;  no domain name)
+    stz ___net_cfg+35
     rts
     .func_flags zp_call, leaf
+endproc
+
+; net_dns_servers(dns $10, dns2 $14): gethostbyname's servers (#899)
+proc _net_dns_servers
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #3
+@copy:
+    lda $10,x
+    sta ___net_cfg+12,x
+    lda $14,x
+    sta ___net_cfg+30,x
+    dex
+    bpl @copy
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+; net_arp_announce: an ARP request for our own address, broadcast, so that
+; neighbours update their caches (a gratuitous ARP, RFC 5227's announcement:
+; sender and target address ours, target MAC 0); none without an address
+proc _net_arp_announce
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldx #0
+    jsr __nc_zero4
+    beq @out
+    ldx #5
+@macs:
+    lda #$FF
+    sta __arp_tx,x
+    ldz #0
+    stz __arp_tx+32,x
+    dex
+    bpl @macs
+    ldx #3
+@tpa:
+    lda ___net_cfg,x
+    sta __arp_tx+38,x
+    dex
+    bpl @tpa
+    lda #1
+    jmp __nc_arp_send
+@out:
+    rts
+    .func_flags zp_call
 endproc
 
 proc _net_timeout
@@ -492,6 +550,7 @@ proc __nc_arp_in
     bne @out
     dex
     bpl @hdr
+    jsr ___net_arp_seen     ; (an address being probed: #899)
     ldx #0                  ; for us?
     jsr __nc_zero4
     beq @not_us

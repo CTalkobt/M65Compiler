@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<net.h>`: DHCP, ARP and DNS additions (#899)
+
+- `net_dhcp` takes a second DNS server (option 6) and the domain name (option 15, in PETSCII):
+  `net_info()->dns2` and `net_info()->domain`, appended to `net_info_t`. `net_dns_servers(dns, dns2)` sets them by
+  hand.
+- A gratuitous ARP once DHCP binds an address; `net_arp_announce()` sends one for a fixed address.
+- `net_arp_probe(ip)`: whether another host has an address (RFC 5227's probe). With `NET_DHCP_PROBE;` at file scope,
+  `net_dhcp` probes the offered address and declines (DHCPDECLINE) one that is taken; after 3, `EADDRINUSE`.
+- `gethostbyname` keeps the last 4 answers (was 1), each for its TTL, and sends its second try to the second DNS
+  server.
+- `gethostbyaddr(addr, 4, AF_INET)`: an address's name by a PTR query, in PETSCII.
+- Tests: `test_net_dns_xemu.c`, and a map check that the probe and `gethostbyaddr` are linked only when used.
+
 ### `<sprites.h>`: a hardware-sprite multiplexer, `vspr_*` (#849)
 
 - `vspr_init(v, n, first, count)`, `vspr_move`, `vspr_sort()`, `vspr_update()` and `vspr_done()` show up to 32 virtual
