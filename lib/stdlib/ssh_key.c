@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <ssh.h>
 #include <string.h>
+#include "ssh_keyint.h"
 
 static const char b64[] = a"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 static const char begin[] = a"-----BEGIN OPENSSH PRIVATE KEY-----\n";
@@ -43,7 +44,7 @@ static unsigned char *put32(unsigned char *p, unsigned int n) {
     return p + 4;
 }
 
-static unsigned char *putstr(unsigned char *p, const void *s, unsigned int n) {
+static unsigned char *put_str(unsigned char *p, const void *s, unsigned int n) {
     p = put32(p, n);
     memcpy(p, s, n);
     return p + n;
@@ -51,8 +52,8 @@ static unsigned char *putstr(unsigned char *p, const void *s, unsigned int n) {
 
 /* the public key's blob (51 bytes): string "ssh-ed25519", string pub */
 static unsigned char *putblob(unsigned char *p, const unsigned char *pub) {
-    p = putstr(p, ktype, 11);
-    return putstr(p, pub, 32);
+    p = put_str(p, ktype, 11);
+    return put_str(p, pub, 32);
 }
 
 /* n bytes as base64 into out (with '=' padding); wrap: a '\n' after each
@@ -116,23 +117,40 @@ signed int ssh_key_public_line(char *out, unsigned int size, const unsigned char
 
 #define CMAX 128                      /* the longest comment kept */
 
-signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, const char *comment) {
-    static unsigned char bin[98 + 131 + CMAX + 8];
+static const char aes[] = a"aes256-ctr";
+static const char bcrypt[] = a"bcrypt";
+
+/* the file's bytes: the header, a passphrase's 32 more, the private part
+ * with a 128-character comment, padding to 16 */
+unsigned char __ssh_key_bin[98 + 32 + 131 + CMAX + 16];
+unsigned int __ssh_key_priv;
+
+unsigned int __ssh_key_build(const ssh_key_t *k, const char *comment, const unsigned char *kdf) {
     unsigned char *p, *priv;
-    unsigned int cl = comment ? strlen(comment) : 0, n, i;
-    unsigned char pad = 1;
+    unsigned int cl = comment ? strlen(comment) : 0;
+    unsigned char pad = 1, block = kdf ? 15 : 7;
     if (cl > CMAX) {
         errno = EINVAL;
-        return -1;
+        return 0;
     }
-    memcpy(bin, magic, 15);
-    p = putstr(bin + 15, none, 4);     /* cipher */
-    p = putstr(p, none, 4);            /* KDF */
-    p = put32(p, 0);                   /* its options */
+    memcpy(__ssh_key_bin, magic, 15);
+    if (kdf) {
+        p = put_str(__ssh_key_bin + 15, aes, 10);  /* cipher */
+        p = put_str(p, bcrypt, 6);                  /* KDF */
+        p = put32(p, 24);                          /* its options: string salt, uint32 rounds */
+        p = put_str(p, kdf, 16);
+        memcpy(p, kdf + 16, 4);
+        p += 4;
+    } else {
+        p = put_str(__ssh_key_bin + 15, none, 4);
+        p = put_str(p, none, 4);
+        p = put32(p, 0);
+    }
     p = put32(p, 1);                   /* one key */
     p = putblob(put32(p, 51), k->pub);
     priv = p;                          /* its length when known */
     p += 4;
+    __ssh_key_priv = p - __ssh_key_bin;
     crypto_random(p, 4);               /* the check words, the same twice */
     memcpy(p + 4, p, 4);
     p = putblob(p + 8, k->pub);
@@ -141,18 +159,32 @@ signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, cons
     memcpy(p + 32, k->pub, 32);
     p = put32(p + 64, cl);
     p += ascii_copy((char *)p, comment);
-    while ((p - priv - 4) & 7) *p++ = pad++;
+    while ((p - priv - 4) & block) *p++ = pad++;
     put32(priv, p - priv - 4);
-    n = p - bin;
-    i = (n + 2) / 3 * 4;
-    if (size < 36 + i + (i + 69) / 70 + 34 + 1) {
+    return p - __ssh_key_bin;
+}
+
+unsigned int __ssh_key_text_size(unsigned int n) {
+    unsigned int i = (n + 2) / 3 * 4;
+    return 36 + i + (i + 69) / 70 + 34 + 1;
+}
+
+signed int __ssh_key_text(char *out, unsigned int size, unsigned int n) {
+    unsigned int i;
+    if (size < __ssh_key_text_size(n)) {
+        memset(__ssh_key_bin, 0, sizeof __ssh_key_bin);
         errno = EMSGSIZE;
         return -1;
     }
     memcpy(out, begin, 36);
-    i = 36 + __ssh_b64(out + 36, bin, n, 1);
+    i = 36 + __ssh_b64(out + 36, __ssh_key_bin, n, 1);
     memcpy(out + i, end, 34);
     out[i + 34] = 0;
-    memset(bin, 0, sizeof bin);        /* the seed */
+    memset(__ssh_key_bin, 0, sizeof __ssh_key_bin);  /* the seed */
     return i + 34;
+}
+
+signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, const char *comment) {
+    unsigned int n = __ssh_key_build(k, comment, 0);
+    return n ? __ssh_key_text(out, size, n) : -1;
 }

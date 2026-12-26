@@ -404,6 +404,18 @@
    "doc": ""
   },
   {
+   "name": "aes256_ctr_crypt",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void aes256_ctr_crypt(aes256_ctr_ctx *c, unsigned char *data, unsigned int len)",
+   "doc": ""
+  },
+  {
+   "name": "aes256_ctr_init",
+   "header": "crypto.h",
+   "signature": "__fastcall__ void aes256_ctr_init(aes256_ctr_ctx *c, const unsigned char key[32], const unsigned char iv[16])",
+   "doc": ""
+  },
+  {
    "name": "alloca",
    "header": "alloca.h",
    "signature": "__fastcall__ void *alloca(unsigned int size)",
@@ -504,6 +516,18 @@
    "header": "bcd.h",
    "signature": "char *bcd_str(char *buf, bcd32_t v, unsigned char digits)",
    "doc": "the digits of v as text (PETSCII '0'-'9'), the lowest 'digits' of them (1-8), leading zeros kept, and a 0 after them: buf"
+  },
+  {
+   "name": "bcrypt_pbkdf",
+   "header": "crypto.h",
+   "signature": "__fastcall__ signed int bcrypt_pbkdf(const void *pass, unsigned int passlen, const unsigned char *salt, unsigned int saltlen, unsigned char *key, unsigned int keylen, unsigned int rounds)",
+   "doc": ""
+  },
+  {
+   "name": "bcrypt_pbkdf_set_progress",
+   "header": "crypto.h",
+   "signature": "void bcrypt_pbkdf_set_progress(void (*fn)(unsigned int done, unsigned int total))",
+   "doc": ""
   },
   {
    "name": "bgcolor",
@@ -5150,6 +5174,12 @@
    "doc": ""
   },
   {
+   "name": "ssh_key_format_pass",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_format_pass(char *out, unsigned int size, const ssh_key_t *k, const char *comment, const char *pass, unsigned int rounds)",
+   "doc": ""
+  },
+  {
    "name": "ssh_key_generate",
    "header": "ssh.h",
    "signature": "void ssh_key_generate(ssh_key_t *k)",
@@ -5162,10 +5192,22 @@
    "doc": ""
   },
   {
+   "name": "ssh_key_load_pass",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_load_pass(ssh_key_t *k, char *comment, unsigned int csize, const char *file, unsigned char device, const char *pass)",
+   "doc": ""
+  },
+  {
    "name": "ssh_key_parse",
    "header": "ssh.h",
    "signature": "signed int ssh_key_parse(ssh_key_t *k, char *text, unsigned int len, char *comment, unsigned int csize)",
    "doc": ""
+  },
+  {
+   "name": "ssh_key_parse_pass",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_parse_pass(ssh_key_t *k, char *text, unsigned int len, char *comment, unsigned int csize, const char *pass)",
+   "doc": "ssh_key_format_pass's rounds by default"
   },
   {
    "name": "ssh_key_public_line",
@@ -5177,6 +5219,12 @@
    "name": "ssh_key_save",
    "header": "ssh.h",
    "signature": "signed int ssh_key_save(const ssh_key_t *k, const char *comment, const char *file, unsigned char device)",
+   "doc": ""
+  },
+  {
+   "name": "ssh_key_save_pass",
+   "header": "ssh.h",
+   "signature": "signed int ssh_key_save_pass(const ssh_key_t *k, const char *comment, const char *file, unsigned char device, const char *pass, unsigned int rounds)",
    "doc": ""
   },
   {

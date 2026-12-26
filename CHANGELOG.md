@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<ssh.h>`: private keys with a passphrase; `<crypto.h>`: AES-256-CTR and bcrypt_pbkdf (#941)
+
+- `ssh_key_parse_pass` / `ssh_key_load_pass` read the private key files ssh-keygen writes with a passphrase
+  (its default: `aes256-ctr` with `bcrypt` and a salt), and `ssh_key_format_pass` / `ssh_key_save_pass` write them
+  (a random salt; `SSH_KEY_ROUNDS`, 4, by default). A key without a passphrase is read as before.
+- `ssh_key_parse` and `ssh_key_load` now fail with `EACCES` for a key with a passphrase (was `EOPNOTSUPP`).
+- Slow by design: 12 s per round (two bcrypt hashes of 6.1 s on a MEGA65). A key with 4 rounds takes 49 s, one with
+  ssh-keygen's default of 16 takes 3.3 minutes; `ssh-keygen -p -a 4 -f key` lowers a key's. `bcrypt_pbkdf_set_progress`
+  can show the progress.
+- `<crypto.h>` gains `aes256_ctr_init` / `aes256_ctr_crypt` (`stdlib_asm/aes256.s45`) and `bcrypt_pbkdf`
+  (`stdlib/bcrypt_pbkdf.c` over `stdlib_asm/bcrypt_core.s45`, Blowfish as byte planes; written by
+  `lib/tools/gen_bcrypt_core.py`). Blowfish's starting state is kept in far memory after the first call (4 KB, bank
+  5 or 4), so it costs 4.2 KB of bank 0 rather than 8.4.
+- Reading keys with a passphrase adds about 11 KB to a program; a program that doesn't use it links none of it.
+- Tests: `test_bcrypt_xemu.c` (FIPS 197, SP 800-38A, OpenBSD's `bcrypt_pbkdf` vector) and `test_ssh_keypass_xemu.c`
+  (a key from `ssh-keygen -a 1 -N secret`; keys written and read back; the PC's `ssh-keygen -y -P` reads the key
+  the MEGA65 saved), both conventions.
+
 ### al45 / cl45: fixes in JSON and SARIF, quick fixes in the language server (#1218)
 
 - A finding whose rule knows the change that satisfies it now carries it: JSON's `fix`

@@ -1,0 +1,23 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; ssh_kdweak.s45 — the key reader's decryption (ssh_keyrd.s45) when it is
+; not linked (#941): ssh_key_parse / ssh_key_load never set its key, so
+; this is not called; ssh_keydec.s45 has the strong one, linked by
+; ssh_key_parse_pass / ssh_key_load_pass. (A member of its own: a weak
+; definition is not overridden in the object that calls it.)
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.weak ___ssh_kd_xor
+.global ___ssh_kd_xor
+
+.segment "code"
+
+; A: a byte of the private part, as it is
+proc ___ssh_kd_xor
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call
+endproc

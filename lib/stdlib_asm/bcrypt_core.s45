@@ -1,0 +1,900 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; bcrypt_core.s45 — bcrypt's hash for <crypto.h>'s bcrypt_pbkdf (#941):
+;
+;   unsigned char __bf_hash(const unsigned char sha2pass[64],
+;             const unsigned char sha2salt[64], unsigned char out[32])
+;                                   0, or 1: no far memory for pi's copy
+;
+; as OpenBSD's bcrypt_hash: Blowfish's state from pi, expandstate(salt,
+; pass), 64 times expand0state(salt) and expand0state(pass), then the 32
+; bytes "OxychromaticBlowfishSwatDynamite" encrypted 64 times (ECB), its
+; eight words written little-endian. About 67,500 Blowfish encryptions,
+; 6.1 s on a MEGA65: most of the time a key takes to read (bcrypt_pbkdf:
+; 2 x rounds hashes for an SSH key).
+;
+; The state (P: 18 words, S: 4 x 256) is kept as byte planes, plane j the
+; words' byte j (the low first), so that F's four S-box reads are indexed
+; loads; two rounds a pass (16 unrolled measured no faster, 650 bytes
+; more). The planes start as pi's fractional hex digits (data). At the
+; first call they are copied to far memory (far_malloc: 4,168 bytes in
+; bank 5, else 4), and copied back by DMA after each hash: the state is
+; pi's again between calls, and the key material is gone.
+;
+; Written by lib/tools/gen_bcrypt_core.py (pi's digits computed there).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___bf_hash
+.extern _far_malloc, ___dma_copy_far
+
+; zero page: L $10-$13, R $14-$17 (the low byte first), F's sum $18-$1B,
+; the key's pointer $1C/$1D, the data's $1E/$1F
+XL = $10
+XR = $14
+T = $18
+KP = $1C
+DP = $1E
+
+.segment "data"
+; the state: P's planes, then S[0]'s ... S[3]'s; pi's digits at the start
+__bf_st:
+__bf_p0:
+    .byte $88, $D3, $2E, $44, $22, $D0, $98, $89, $E6, $77, $CF, $6C, $B7, $DD, $B5, $17
+    .byte $D9, $1B
+__bf_p1:
+    .byte $6A, $08, $8A, $73, $38, $31, $FA, $6C, $21, $13, $66, $0C, $29, $50, $D5, $09
+    .byte $D5, $FB
+__bf_p2:
+    .byte $3F, $A3, $19, $70, $09, $9F, $2E, $4E, $28, $D0, $54, $E9, $AC, $7C, $84, $47
+    .byte $16, $79
+__bf_p3:
+    .byte $24, $85, $13, $03, $A4, $29, $08, $EC, $45, $38, $BE, $34, $C0, $C9, $3F, $B5
+    .byte $92, $89
+__bf_s00:
+    .byte $A6, $AC, $DB, $B7, $ED, $96, $45, $99, $47, $F7, $E2, $16, $D8, $69, $A3, $7E
+    .byte $8F, $58, $58, $EE, $1D, $B5, $39, $13, $23, $F0, $18, $EF, $B0, $0E, $8B, $3E
+    .byte $C1, $27, $DA, $60, $F3, $94, $62, $40, $6A, $B6, $34, $CE, $AF, $93, $11, $2A
+    .byte $5D, $F6, $16, $1E, $33, $5C, $81, $77, $98, $AF, $1B, $93, $CC, $91, $60, $32
+    .byte $5D, $B1, $02, $88, $81, $C5, $F3, $39, $82, $04, $4A, $5E, $42, $9A, $61, $F0
+    .byte $D2, $68, $28, $A3, $6C, $E4, $50, $98, $1D, $76, $3E, $88, $19, $B4, $C3, $BE
+    .byte $D8, $73, $9F, $A6, $62, $06, $72, $3D, $24, $48, $D3, $9B, $C9, $7B, $D8, $F7
+    .byte $1A, $3B, $BD, $BA, $B6, $C4, $C2, $63, $AF, $B5, $EB, $6F, $1F, $2C, $44, $09
+    .byte $04, $FD, $07, $B3, $57, $0F, $39, $DB, $BD, $0A, $C6, $79, $FE, $CC, $F8, $F8
+    .byte $DF, $15, $C8, $AB, $FA, $60, $48, $82, $BB, $A0, $2E, $DB, $F6, $C3, $C6, $73
+    .byte $B0, $C8, $5D, $A0, $98, $B8, $6C, $5B, $79, $65, $BC, $90, $DA, $33, $41, $E8
+    .byte $DA, $01, $FE, $B4, $4D, $98, $71, $A0, $D0, $E0, $2F, $B7, $FB, $64, $12, $1C
+    .byte $A0, $1C, $91, $AD, $18, $77, $FE, $A1, $0F, $E8, $D6, $99, $E0, $B7, $81, $D9
+    .byte $66, $05, $14, $77, $65, $86, $F5, $CF, $0C, $A0, $D3, $49, $2D, $5E, $BB, $AF
+    .byte $9B, $1E, $1D, $AA, $89, $7F, $A2, $C5, $76, $A9, $68, $41, $CA, $4A, $52, $15
+    .byte $3F, $E4, $76, $00, $B5, $1F, $6B, $15, $21, $B6, $2E, $64, $5D, $A1, $99, $6A
+__bf_s01:
+    .byte $0B, $B5, $72, $DF, $AF, $7E, $90, $7F, $99, $6C, $F2, $FC, $20, $4E, $FE, $3D
+    .byte $74, $B6, $CD, $4A, $A4, $59, $D5, $60, $B0, $85, $79, $38, $DC, $18, $0E, $8A
+    .byte $77, $4B, $2F, $5C, $25, $AB, $98, $14, $39, $10, $5C, $E8, $86, $E9, $14, $BC
+    .byte $C5, $31, $3E, $93, $BA, $CF, $53, $86, $48, $B9, $E8, $21, $09, $A9, $AC, $80
+    .byte $5D, $75, $23, $1B, $3E, $AC, $6F, $42, $44, $20, $F0, $9B, $68, $6C, $9C, $88
+    .byte $A0, $2F, $A7, $33, $0B, $3B, $F0, $2A, $65, $01, $59, $0E, $86, $9F, $A5, $5E
+    .byte $75, $20, $44, $6A, $AA, $77, $DF, $02, $D7, $12, $EA, $C0, $72, $1B, $79, $DE
+    .byte $50, $4C, $E0, $06, $4F, $60, $9E, $24, $6F, $53, $B2, $EC, $51, $95, $45, $BD
+    .byte $D0, $4A, $28, $4B, $A8, $74, $5F, $FB, $C0, $32, $00, $72, $25, $A3, $E9, $22
+    .byte $16, $6B, $1E, $52, $B5, $87, $7B, $DF, $57, $8C, $56, $69, $A8, $FF, $32, $55
+    .byte $27, $58, $A3, $11, $3D, $83, $B5, $D3, $E4, $45, $49, $97, $F2, $7E, $13, $C6
+    .byte $CA, $4C, $9E, $1F, $DA, $91, $8E, $D5, $D1, $25, $5B, $94, $E2, $2B, $B8, $F0
+    .byte $5E, $C3, $F1, $C1, $22, $17, $2D, $1F, $CC, $74, $F3, $E2, $4F, $E0, $3B, $A8
+    .byte $A2, $77, $73, $14, $20, $FA, $42, $35, $AF, $89, $1B, $7E, $0E, $B3, $00, $E0
+    .byte $36, $B9, $91, $A6, $43, $53, $5B, $B9, $03, $CF, $19, $4A, $2D, $A9, $00, $29
+    .byte $57, $C6, $A4, $74, $6F, $E9, $EC, $D9, $65, $F9, $05, $56, $2D, $8F, $47, $07
+__bf_s02:
+    .byte $31, $DF, $FD, $1A, $E1, $26, $7C, $2C, $A1, $91, $01, $8E, $69, $57, $58, $93
+    .byte $95, $8E, $8B, $15, $54, $5A, $30, $F2, $D1, $60, $41, $DB, $79, $3A, $9E, $1E
+    .byte $15, $31, $AF, $60, $55, $55, $48, $E8, $CA, $AB, $CC, $41, $54, $72, $EE, $6F
+    .byte $A9, $18, $5C, $87, $D6, $24, $32, $95, $8F, $4B, $BF, $28, $D8, $21, $7C, $EC
+    .byte $84, $85, $26, $65, $89, $96, $6D, $F4, $0B, $84, $C8, $1F, $C6, $E9, $0C, $D3
+    .byte $51, $54, $0F, $51, $EF, $7A, $3B, $FB, $F1, $AF, $CA, $43, $EE, $6F, $84, $8B
+    .byte $6F, $C1, $1A, $C1, $D3, $3F, $FE, $9B, $D0, $0A, $0F, $F1, $53, $99, $D4, $E8
+    .byte $FE, $79, $6C, $C0, $A9, $9F, $5C, $6A, $FB, $6C, $39, $52, $FC, $30, $81, $5E
+    .byte $E3, $33, $0F, $2E, $CB, $C8, $0B, $D3, $79, $60, $A1, $2C, $9F, $1F, $A5, $32
+    .byte $75, $61, $50, $05, $3D, $23, $31, $00, $5C, $6F, $87, $17, $42, $7E, $67, $4F
+    .byte $5B, $CA, $FF, $F0, $FA, $21, $FC, $D1, $53, $F8, $8E, $FB, $DD, $CB, $FB, $E4
+    .byte $20, $77, $7E, $F1, $DB, $90, $AD, $93, $8E, $C7, $3C, $75, $F6, $12, $88, $0D
+    .byte $AD, $8F, $CF, $A8, $2F, $0E, $75, $02, $A0, $6F, $AC, $89, $A8, $13, $C4, $AD
+    .byte $5F, $95, $CC, $1A, $AD, $B5, $54, $9D, $CD, $3E, $41, $1E, $25, $71, $68, $B8
+    .byte $64, $09, $63, $DF, $C1, $5A, $7D, $E5, $26, $95, $C8, $73, $47, $14, $51, $53
+    .byte $0F, $9B, $60, $E6, $BA, $1B, $96, $0D, $63, $B9, $34, $85, $B0, $9F, $BA, $85
+__bf_s03:
+    .byte $D1, $98, $2F, $D0, $B8, $6A, $BA, $F1, $24, $B3, $08, $85, $63, $71, $A4, $F4
+    .byte $0D, $72, $71, $82, $7B, $C2, $9C, $2A, $C5, $28, $CA, $B8, $8E, $60, $6C, $B0
+    .byte $D7, $BD, $78, $55, $E6, $AA, $57, $63, $55, $2A, $B4, $11, $A1, $7C, $B3, $63
+    .byte $2B, $74, $CE, $9B, $AF, $6C, $7A, $28, $3B, $6B, $C4, $66, $61, $FB, $48, $5D
+    .byte $EF, $E9, $DC, $EB, $23, $D3, $0F, $83, $2E, $A4, $69, $9E, $21, $F6, $67, $AB
+    .byte $6A, $D8, $96, $AB, $6E, $13, $BA, $7E, $A1, $39, $66, $82, $8C, $45, $7D, $3B
+    .byte $E0, $85, $40, $56, $4E, $36, $1B, $42, $37, $D0, $DB, $49, $07, $80, $25, $F6
+    .byte $E3, $B6, $97, $04, $C1, $40, $5E, $19, $68, $3E, $13, $3B, $6D, $9B, $CC, $AF
+    .byte $BE, $DE, $66, $19, $C0, $45, $D2, $B9, $55, $1A, $D6, $40, $67, $FB, $8E, $DB
+    .byte $3C, $FD, $2F, $AD, $32, $FD, $53, $3E, $9E, $CA, $1A, $DF, $D5, $28, $AC, $8C
+    .byte $69, $BB, $E1, $B8, $10, $FD, $4A, $2D, $9A, $B6, $D2, $4B, $E1, $A4, $62, $CE
+    .byte $EF, $36, $D0, $2B, $95, $AE, $EA, $6B, $D0, $AF, $8E, $8E, $8F, $F2, $88, $90
+    .byte $4F, $68, $D1, $B3, $2F, $BE, $EA, $8B, $E5, $B5, $18, $CE, $B4, $FD, $7C, $D2
+    .byte $16, $80, $93, $21, $E6, $77, $C7, $FB, $EB, $7B, $D6, $AE, $00, $20, $22, $57
+    .byte $24, $F0, $55, $59, $78, $D9, $20, $02, $83, $62, $11, $4E, $B3, $7B, $1B, $9A
+    .byte $D6, $BC, $2B, $81, $08, $57, $F2, $2A, $B6, $E7, $FF, $C5, $53, $A9, $08, $6E
+__bf_s10:
+    .byte $E9, $44, $2E, $23, $B0, $7D, $B8, $66, $71, $FF, $6C, $E1, $A5, $29, $40, $3E
+    .byte $9A, $65, $D6, $D6, $07, $F5, $E6, $C1, $86, $26, $C6, $5E, $3F, $C9, $14, $A1
+    .byte $84, $86, $05, $37, $1C, $5C, $EC, $B8, $37, $0D, $04, $FF, $1A, $B2, $58, $BD
+    .byte $F9, $F6, $73, $01, $81, $DC, $34, $A7, $46, $0E, $3E, $41, $99, $2F, $A1, $31
+    .byte $38, $08, $03, $BF, $90, $79, $72, $AF, $1F, $10, $12, $2E, $1F, $24, $E6, $87
+    .byte $18, $17, $BC, $8C, $3A, $FA, $66, $D2, $47, $08, $37, $16, $43, $51, $02, $DD
+    .byte $9E, $55, $D6, $9B, $F1, $6B, $3B, $09, $ED, $FA, $2C, $6E, $70, $B1, $0A, $B3
+    .byte $1C, $FA, $B9, $0F, $D6, $25, $78, $6A, $BA, $78, $53, $F4, $A7, $3D, $0F, $60
+    .byte $08, $B6, $6E, $66, $95, $83, $D1, $28, $EF, $A5, $85, $02, $0F, $3B, $AD, $84
+    .byte $28, $70, $75, $10, $30, $96, $1E, $CF, $90, $39, $0B, $14, $BC, $A7, $AB, $6E
+    .byte $AF, $CA, $B9, $50, $32, $B3, $D5, $F7, $19, $99, $7E, $A8, $9A, $77, $5F, $81
+    .byte $29, $D6, $A1, $99, $A5, $63, $FF, $96, $EB, $54, $E4, $28, $EF, $EA, $61, $73
+    .byte $D9, $E3, $14, $E0, $B6, $EA, $15, $D0, $42, $B5, $1D, $05, $9E, $C7, $6A, $50
+    .byte $F2, $46, $A0, $A3, $C3, $92, $0B, $85, $00, $9D, $74, $00, $2A, $EA, $3E, $61
+    .byte $92, $41, $F1, $DB, $59, $60, $A7, $6E, $84, $9E, $55, $35, $AA, $C2, $FC, $DC
+    .byte $2E, $84, $05, $C9, $D3, $CD, $79, $40, $65, $D8, $9E, $20, $E7, $4A, $2B, $F7
+__bf_s11:
+    .byte $70, $29, $09, $26, $A6, $DF, $60, $B2, $8C, $17, $52, $9E, $02, $4C, $13, $3A
+    .byte $98, $9D, $E4, $3F, $9C, $30, $38, $5D, $20, $EB, $E9, $CC, $6B, $EF, $18, $70
+    .byte $35, $E2, $53, $07, $84, $AE, $44, $F2, $DA, $0C, $1F, $B3, $F5, $74, $7A, $21
+    .byte $13, $2F, $47, $47, $E5, $DA, $76, $DD, $61, $03, $C7, $1E, $CD, $0E, $BB, $B3
+    .byte $8B, $B9, $0D, $04, $12, $7C, $B0, $89, $77, $08, $AE, $3F, $72, $71, $DD, $CD
+    .byte $47, $DA, $9A, $7D, $EC, $1D, $43, $C3, $18, $D9, $3B, $BA, $4D, $C4, $00, $E4
+    .byte $F8, $4E, $77, $19, $56, $C7, $18, $A5, $E6, $FB, $BF, $3C, $45, $6F, $5E, $2A
+    .byte $E7, $06, $DC, $1D, $89, $C8, $C9, $B3, $0E, $EA, $3C, $2D, $4E, $2B, $26, $79
+    .byte $A7, $12, $FE, $1F, $45, $C8, $37, $FF, $DD, $5A, $21, $98, $A5, $95, $7D, $2F
+    .byte $B6, $61, $47, $15, $A8, $BD, $FE, $63, $5C, $A2, $9E, $DE, $86, $2C, $5C, $84
+    .byte $1E, $F0, $69, $BB, $5A, $B4, $E9, $B8, $0B, $A0, $99, $7D, $88, $2D, $93, $12
+    .byte $88, $1F, $DF, $BA, $84, $72, $C3, $46, $0A, $30, $48, $31, $F2, $FF, $ED, $3C
+    .byte $14, $B7, $5D, $13, $E2, $AB, $4F, $4F, $F4, $BB, $3B, $21, $79, $4D, $47, $62
+    .byte $A1, $26, $83, $B6, $24, $74, $8A, $B2, $BF, $48, $B1, $0E, $8D, $F5, $F4, $70
+    .byte $F0, $7E, $EC, $3B, $37, $74, $F2, $32, $80, $50, $D8, $97, $A7, $06, $AB, $CA
+    .byte $7A, $34, $67, $9E, $DB, $88, $DA, $43, $34, $38, $F8, $FF, $21, $3D, $9F, $AD
+__bf_s12:
+    .byte $7A, $B3, $75, $19, $6E, $A7, $EE, $ED, $AA, $9A, $64, $B1, $36, $09, $59, $18
+    .byte $54, $42, $8F, $F7, $D2, $E8, $2D, $25, $DD, $70, $82, $1E, $68, $BA, $97, $6A
+    .byte $7F, $A0, $9C, $50, $07, $DE, $7D, $16, $3A, $50, $1C, $00, $0C, $B5, $83, $09
+    .byte $91, $A9, $32, $F5, $E5, $C2, $B5, $F3, $44, $D0, $C8, $75, $38, $EA, $80, $3E
+    .byte $54, $6D, $42, $0A, $B8, $97, $79, $AF, $9A, $93, $8B, $CF, $12, $6B, $1A, $84
+    .byte $58, $08, $9F, $4B, $7A, $85, $09, $64, $1C, $15, $43, $C2, $A1, $65, $94, $3A
+    .byte $DF, $31, $AC, $11, $35, $A3, $11, $24, $8F, $F1, $BA, $15, $E3, $E9, $0E, $3E
+    .byte $1F, $3D, $65, $E7, $3E, $66, $4C, $10, $15, $E2, $FC, $0A, $F7, $1D, $39, $C2
+    .byte $23, $13, $AD, $C3, $BC, $7B, $7F, $8C, $32, $6C, $58, $AB, $CE, $2F, $EF, $6E
+    .byte $21, $07, $DD, $9F, $CC, $61, $34, $03, $73, $70, $9E, $AA, $CC, $62, $AB, $F3
+    .byte $8B, $BD, $23, $5A, $68, $2A, $9E, $21, $54, $5F, $F7, $3D, $37, $E3, $ED, $68
+    .byte $35, $E6, $DE, $58, $F5, $22, $83, $C2, $B3, $2E, $D9, $BC, $EB, $C6, $28, $7C
+    .byte $4A, $64, $10, $3E, $EE, $AA, $6C, $CB, $42, $6A, $4F, $CD, $1E, $85, $4B, $81
+    .byte $62, $8D, $88, $C7, $15, $CB, $84, $92, $5B, $19, $62, $82, $42, $55, $AD, $3F
+    .byte $72, $93, $5F, $22, $DE, $EE, $85, $77, $07, $F8, $EF, $D9, $69, $0C, $04, $0B
+    .byte $44, $45, $D5, $1E, $73, $55, $5F, $67, $C4, $3E, $28, $6D, $3E, $B0, $E3, $83
+__bf_s13:
+    .byte $4B, $B5, $DB, $C4, $AD, $49, $9C, $8F, $EC, $69, $56, $C2, $19, $75, $A0, $E4
+    .byte $3F, $5B, $6B, $99, $A1, $EF, $4D, $F0, $4C, $84, $63, $02, $09, $3E, $3C, $6B
+    .byte $68, $52, $B7, $AA, $3E, $7F, $8E, $57, $B0, $F0, $F0, $02, $AE, $3C, $25, $DC
+    .byte $D1, $7C, $94, $22, $3A, $37, $C8, $9A, $A9, $0F, $EC, $A4, $E2, $3B, $32, $18
+    .byte $4E, $4F, $6F, $F6, $2C, $24, $56, $BC, $DE, $D9, $B3, $DC, $55, $2E, $50, $9F
+    .byte $7A, $74, $BC, $E9, $EC, $DB, $63, $C4, $EF, $32, $DD, $24, $12, $2A, $50, $13
+    .byte $71, $10, $81, $5F, $04, $D7, $3C, $59, $F2, $97, $9E, $1E, $86, $EA, $86, $5A
+    .byte $77, $4E, $29, $99, $80, $52, $2E, $9C, $C6, $94, $A5, $1E, $F2, $36, $19, $19
+    .byte $52, $F7, $EB, $EA, $E3, $A6, $B1, $01, $C3, $BE, $65, $68, $EE, $DB, $2A, $5B
+    .byte $15, $29, $EC, $61, $13, $EB, $03, $AA, $B5, $4C, $D5, $CB, $EE, $60, $9C, $B2
+    .byte $64, $19, $A0, $65, $40, $3C, $31, $C0, $9B, $87, $95, $62, $F8, $97, $11, $16
+    .byte $0E, $C7, $96, $78, $57, $1B, $9B, $1A, $CD, $53, $8F, $6D, $58, $34, $FE, $EE
+    .byte $5D, $E8, $42, $20, $45, $A3, $DB, $FA, $C7, $EF, $65, $41, $D8, $86, $E4, $3D
+    .byte $CF, $5B, $FC, $C1, $7F, $69, $47, $56, $09, $AD, $14, $23, $58, $0C, $1D, $23
+    .byte $33, $8D, $D6, $6C, $7C, $CB, $40, $CE, $A6, $19, $E8, $61, $A9, $C5, $5A, $80
+    .byte $9E, $C3, $FD, $0E, $DB, $10, $67, $E3, $C5, $71, $3D, $F1, $15, $8F, $E6, $DB
+__bf_s20:
+    .byte $68, $F7, $1C, $34, $F7, $F7, $2E, $68, $71, $6A, $B7, $AF, $2E, $46, $74, $40
+    .byte $1D, $AF, $D3, $45, $EC, $85, $D0, $04, $B3, $41, $E6, $9A, $25, $F4, $DA, $FB
+    .byte $62, $00, $A4, $EE, $A2, $8C, $06, $B6, $7C, $EC, $99, $42, $35, $B9, $AB, $8B
+    .byte $F7, $56, $31, $B2, $74, $32, $F7, $FB, $4E, $97, $AC, $27, $3A, $87, $B7, $4B
+    .byte $BC, $58, $63, $33, $56, $F9, $1C, $7C, $02, $70, $5C, $E3, $48, $22, $3F, $DC
+    .byte $EE, $0F, $A4, $17, $EB, $D1, $8F, $64, $34, $60, $A3, $1B, $C2, $9E, $D1, $15
+    .byte $E0, $E1, $62, $22, $0E, $99, $8C, $28, $45, $FD, $62, $F0, $6F, $FA, $27, $1E
+    .byte $41, $74, $AB, $37, $60, $F8, $4C, $0D, $10, $37, $3B, $04, $C7, $A3, $92, $0B
+    .byte $FB, $9C, $0B, $A3, $88, $24, $BF, $EB, $B3, $79, $97, $2D, $A7, $3B, $CC, $1C
+    .byte $37, $E7, $E6, $50, $18, $FA, $D8, $C9, $59, $86, $6E, $2A, $4E, $5F, $88, $FE
+    .byte $57, $86, $F8, $4D, $46, $B0, $04, $CC, $33, $71, $87, $5F, $BE, $24, $99, $61
+    .byte $8F, $A2, $38, $C2, $C3, $74, $55, $B9, $61, $84, $79, $E2, $8E, $70, $91, $4C
+    .byte $E1, $D0, $48, $9E, $B6, $09, $A1, $33, $02, $8C, $25, $10, $1D, $DF, $0F, $69
+    .byte $83, $FE, $9B, $52, $01, $FA, $C4, $27, $27, $41, $06, $B5, $28, $E0, $AA, $62
+    .byte $D7, $63, $94, $34, $56, $DE, $A1, $76, $09, $88, $3D, $24, $5F, $B9, $B4, $FC
+    .byte $78, $B5, $D3, $C4, $5E, $F8, $D9, $3C, $E7, $C4, $CE, $37, $34, $12, $8E, $E0
+__bf_s21:
+    .byte $5A, $40, $26, $29, $20, $D4, $6B, $00, $24, $F4, $D4, $61, $F6, $45, $4F, $88
+    .byte $FC, $91, $DD, $2F, $09, $97, $6D, $85, $27, $39, $47, $0A, $78, $29, $86, $6D
+    .byte $14, $69, $C0, $8D, $FE, $AD, $E0, $D6, $1E, $5F, $A3, $2A, $9E, $85, $D7, $4E
+    .byte $FA, $18, $66, $97, $FA, $43, $E7, $20, $F5, $B3, $56, $95, $3A, $8D, $A9, $95
+    .byte $67, $9A, $29, $DB, $4A, $25, $7E, $31, $E8, $2F, $15, $2C, $15, $6D, $13, $86
+    .byte $C9, $1F, $79, $6E, $51, $C0, $C1, $35, $78, $9C, $E8, $6C, $B4, $32, $4F, $81
+    .byte $95, $92, $0B, $B9, $A2, $0D, $0C, $F7, $78, $94, $08, $F5, $A3, $48, $FD, $8D
+    .byte $63, $FF, $6E, $FD, $DC, $DD, $E1, $6B, $55, $2C, $D4, $E8, $0D, $FF, $0F, $ED
+    .byte $9F, $7D, $CF, $5E, $2F, $AD, $79, $D6, $2E, $59, $E2, $31, $AD, $2B, $4C, $F1
+    .byte $42, $51, $BB, $63, $10, $ED, $BD, $C3, $16, $13, $EC, $EA, $67, $A8, $E9, $C3
+    .byte $80, $C0, $7B, $60, $83, $1F, $AE, $FC, $6B, $AB, $41, $5E, $57, $AE, $42, $2E
+    .byte $F4, $FD, $EF, $BD, $F9, $8E, $F2, $D9, $26, $DF, $0E, $95, $59, $57, $55, $DE
+    .byte $AC, $05, $62, $A9, $19, $DC, $09, $46, $1F, $BE, $A0, $FE, $3D, $A4, $F2, $F1
+    .byte $DA, $06, $CE, $7F, $5E, $83, $B5, $D0, $8C, $86, $4C, $06, $7A, $86, $58, $7D
+    .byte $9E, $EA, $DD, $16, $EE, $B6, $7D, $1D, $E4, $01, $0A, $7C, $72, $9D, $5B, $B8
+    .byte $55, $A5, $7C, $0F, $EF, $E6, $14, $13, $C7, $4E, $BF, $C8, $32, $82, $FA, $00
+__bf_s22:
+    .byte $3D, $81, $4C, $69, $15, $02, $F4, $A2, $08, $20, $B7, $00, $39, $24, $21, $8B
+    .byte $95, $B5, $F4, $A0, $BC, $BD, $AC, $CB, $EB, $FD, $25, $CA, $50, $04, $2C, $B6
+    .byte $DC, $48, $0E, $A1, $3F, $87, $8C, $F4, $CE, $37, $78, $6B, $FE, $F3, $39, $12
+    .byte $C9, $6D, $A3, $E3, $6E, $5B, $41, $78, $0A, $FE, $40, $48, $53, $83, $6B, $96
+    .byte $A8, $15, $A9, $E1, $2A, $31, $F4, $29, $F8, $27, $BB, $28, $C1, $C6, $C1, $0F
+    .byte $F9, $04, $47, $88, $5F, $9B, $BC, $11, $7B, $2A, $F8, $63, $12, $E1, $66, $D1
+    .byte $23, $3E, $24, $BE, $B2, $BA, $72, $A2, $12, $B7, $7D, $CC, $49, $7D, $9D, $3E
+    .byte $47, $2E, $6F, $F8, $12, $EB, $1B, $6E, $7B, $67, $65, $D0, $29, $00, $39, $0F
+    .byte $7B, $DB, $91, $15, $13, $5B, $94, $3B, $39, $11, $26, $2E, $42, $6A, $75, $2E
+    .byte $12, $92, $A1, $FB, $6B, $CA, $25, $E1, $42, $12, $0C, $AB, $AF, $86, $BF, $E4
+    .byte $BC, $F7, $78, $03, $FD, $38, $45, $36, $42, $1E, $80, $00, $A0, $E8, $46, $58
+    .byte $58, $DD, $74, $89, $66, $B3, $75, $FC, $EB, $1D, $6A, $5F, $6E, $B4, $D5, $02
+    .byte $0B, $82, $A8, $74, $7F, $A9, $2D, $32, $5A, $F0, $99, $6E, $B9, $A5, $86, $68
+    .byte $B7, $39, $E2, $CD, $11, $06, $02, $E6, $F8, $3F, $60, $A8, $17, $F5, $60, $DC
+    .byte $E6, $38, $C2, $C2, $CB, $BC, $FC, $59, $05, $7C, $72, $92, $E3, $4D, $C1, $9E
+    .byte $54, $FC, $3D, $AD, $50, $61, $85, $51, $D5, $E1, $2A, $C6, $9A, $63, $0E, $60
+__bf_s23:
+    .byte $E9, $94, $F6, $94, $41, $76, $BC, $D4, $D4, $33, $43, $50, $1E, $97, $14, $BF
+    .byte $4D, $96, $70, $66, $BF, $03, $7F, $31, $96, $55, $DA, $AB, $28, $53, $0A, $E9
+    .byte $68, $D7, $68, $27, $4F, $E8, $B5, $7A, $AA, $D3, $CE, $40, $20, $D9, $EE, $3B
+    .byte $1D, $4B, $26, $EA, $3A, $DD, $68, $CA, $FB, $D8, $45, $BA, $55, $20, $FE, $D0
+    .byte $55, $A1, $CC, $99, $A6, $3F, $5E, $90, $FD, $04, $80, $05, $95, $E4, $48, $C7
+    .byte $07, $41, $40, $5D, $32, $D5, $F2, $41, $25, $60, $DF, $1F, $0E, $02, $AF, $CA
+    .byte $6B, $33, $3B, $EE, $85, $E6, $DE, $2D, $D0, $95, $64, $E7, $54, $87, $C3, $F3
+    .byte $0A, $99, $3A, $F4, $A8, $A1, $99, $DB, $C6, $6D, $27, $DC, $F1, $CC, $B5, $69
+    .byte $66, $CE, $A0, $D9, $BB, $51, $7B, $76, $37, $CC, $80, $F4, $68, $C6, $12, $78
+    .byte $6A, $B7, $06, $4B, $1A, $11, $3D, $E2, $44, $0A, $D9, $D5, $64, $DA, $BE, $64
+    .byte $9D, $F0, $60, $60, $D1, $F6, $77, $D7, $83, $F0, $B0, $3C, $77, $BD, $55, $BF
+    .byte $4E, $F2, $F4, $87, $53, $C8, $B4, $46, $7A, $8B, $84, $91, $46, $20, $8C, $C9
+    .byte $B9, $BB, $11, $75, $B7, $E0, $66, $C4, $E8, $09, $4A, $1D, $1A, $0B, $A1, $28
+    .byte $DC, $57, $A1, $4F, $50, $A7, $A0, $0D, $9A, $77, $C3, $61, $F0, $C0, $00, $30
+    .byte $11, $23, $53, $C2, $BB, $90, $EB, $CE, $6F, $4B, $39, $7C, $86, $72, $1A, $D3
+    .byte $ED, $08, $D8, $4D, $1E, $B1, $A2, $6C, $6F, $56, $36, $DD, $D7, $92, $67, $40
+__bf_s30:
+    .byte $37, $CF, $37, $1B, $9E, $42, $40, $BE, $9D, $15, $7E, $7B, $6B, $45, $BE, $B4
+    .byte $2F, $79, $D2, $C8, $EE, $7D, $1D, $C6, $DB, $50, $E8, $04, $F0, $9A, $E2, $22
+    .byte $B8, $F6, $AA, $A4, $BA, $4D, $50, $D6, $F9, $E1, $86, $E9, $D3, $DA, $69, $59
+    .byte $15, $01, $AD, $93, $5A, $97, $D9, $51, $3A, $7D, $D6, $28, $CF, $9B, $72, $4C
+    .byte $71, $E6, $FD, $9B, $8D, $CC, $29, $28, $91, $55, $44, $8C, $D4, $BA, $25, $BD
+    .byte $15, $A2, $EC, $2A, $9B, $F5, $FB, $19, $28, $F5, $82, $BB, $11, $F8, $67, $5F
+    .byte $51, $8E, $62, $91, $C2, $CE, $64, $32, $7E, $46, $69, $80, $10, $24, $FD, $66
+    .byte $0A, $DD, $CF, $AE, $DD, $40, $7F, $BB, $7E, $45, $44, $D5, $A8, $BB, $AE, $47
+    .byte $63, $9E, $1B, $70, $8D, $57, $71, $5D, $08, $CC, $6A, $84, $28, $1D, $B4, $48
+    .byte $82, $82, $4B, $F8, $B1, $DC, $2B, $BD, $E1, $4B, $B7, $C9, $7E, $F6, $C3, $C7
+    .byte $49, $9A, $CB, $38, $2A, $67, $7C, $4F, $B7, $3A, $FF, $9C, $2C, $2A, $71, $25
+    .byte $61, $EB, $59, $D1, $5E, $0C, $65, $42, $0E, $3B, $BE, $64, $32, $DF, $2B, $1E
+    .byte $41, $8C, $20, $D8, $8D, $2E, $47, $1D, $54, $91, $CF, $6F, $66, $05, $C5, $99
+    .byte $57, $23, $31, $02, $62, $B5, $97, $CC, $92, $D0, $1B, $14, $BD, $0A, $06, $9A
+    .byte $FD, $00, $E2, $F6, $05, $22, $7C, $2B, $C0, $D3, $60, $F0, $9C, $76, $C5, $60
+    .byte $4E, $D8, $B0, $7E, $5C, $8C, $E4, $F9, $69, $A0, $2D, $9F, $32, $5B, $E3, $E6
+__bf_s31:
+    .byte $CE, $F5, $77, $2D, $67, $37, $27, $9B, $8E, $73, $1C, $C4, $1B, $90, $B1, $6E
+    .byte $AB, $6E, $76, $C2, $F8, $DE, $0A, $4D, $BB, $46, $26, $E3, $D5, $51, $8C, $EE
+    .byte $C2, $2E, $03, $D0, $61, $6A, $15, $5B, $A2, $3A, $95, $62, $EF, $F7, $6F, $0A
+    .byte $A9, $86, $E6, $E5, $FD, $D7, $B7, $8B, $AC, $A6, $3E, $2D, $25, $B8, $B4, $F5
+    .byte $AC, $A5, $AC, $FA, $C4, $57, $66, $2E, $01, $60, $0E, $5E, $6D, $6D, $61, $F0
+    .byte $9E, $57, $1A, $07, $6D, $21, $66, $F3, $D9, $FD, $34, $3C, $77, $D9, $51, $92
+    .byte $17, $DC, $58, $F9, $90, $7B, $CE, $BE, $E3, $3D, $53, $E6, $08, $B2, $2D, $21
+    .byte $46, $C0, $DE, $C8, $F7, $8D, $01, $E3, $6A, $FF, $0A, $CD, $CE, $84, $12, $6F
+    .byte $E4, $5D, $77, $63, $0D, $13, $16, $7D, $CB, $E2, $46, $AF, $04, $3A, $9F, $A0
+    .byte $3B, $AB, $1D, $27, $60, $3F, $79, $25, $39, $79, $C9, $BA, $C8, $D1, $11, $AA
+    .byte $87, $BD, $DE, $DA, $C3, $36, $31, $2B, $59, $BB, $19, $45, $22, $FC, $FC, $15
+    .byte $93, $9C, $64, $A8, $07, $6A, $50, $A4, $6E, $DB, $A0, $E9, $95, $92, $34, $F2
+    .byte $74, $34, $71, $32, $9F, $2F, $6F, $F1, $DA, $D8, $79, $7E, $B1, $1D, $D2, $22
+    .byte $F3, $76, $35, $CD, $81, $EB, $36, $73, $62, $49, $90, $56, $C7, $14, $D0, $7B
+    .byte $53, $0F, $BF, $D2, $69, $02, $CF, $9C, $3E, $E3, $BD, $AD, $20, $CE, $A1, $60
+    .byte $FE, $8D, $F9, $AA, $C2, $8A, $6A, $E1, $F8, $DE, $25, $E6, $61, $E2, $DF, $72
+__bf_s32:
+    .byte $39, $FA, $C2, $C5, $B0, $A3, $82, $BC, $11, $0F, $2D, $00, $8C, $A1, $6E, $36
+    .byte $48, $94, $A3, $49, $0F, $8D, $73, $D0, $39, $BA, $95, $5E, $FA, $2D, $EF, $86
+    .byte $89, $24, $1E, $F2, $C0, $E9, $E5, $64, $26, $3A, $A9, $55, $2F, $52, $04, $FA
+    .byte $E4, $B0, $09, $3E, $90, $34, $F0, $2B, $D5, $7D, $CF, $7D, $9F, $F2, $D6, $88
+    .byte $29, $19, $B0, $93, $D3, $3B, $D5, $13, $5F, $75, $96, $D3, $05, $F4, $A1, $64
+    .byte $EB, $90, $27, $3A, $3F, $63, $9C, $DC, $33, $55, $56, $BA, $51, $0A, $CC, $AD
+    .byte $E8, $30, $9D, $20, $7A, $3E, $21, $4F, $B6, $29, $DE, $13, $AE, $6D, $85, $07
+    .byte $9A, $45, $6C, $20, $BE, $58, $D2, $B4, $A2, $59, $35, $B4, $EA, $64, $66, $3C
+    .byte $9B, $2F, $C2, $4E, $0E, $5B, $72, $53, $40, $B4, $D2, $15, $B0, $98, $B8, $6E
+    .byte $3F, $20, $1A, $72, $15, $93, $3A, $45, $88, $CE, $32, $1F, $1C, $C7, $01, $E8
+    .byte $90, $4F, $DA, $0A, $39, $91, $F9, $B1, $9E, $F5, $D5, $D9, $97, $E6, $91, $94
+    .byte $E5, $B6, $A8, $BA, $C1, $05, $D2, $03, $EC, $98, $98, $78, $1F, $D3, $A0, $71
+    .byte $0A, $A3, $BE, $76, $35, $99, $0B, $E3, $4C, $DA, $62, $3E, $18, $2C, $8F, $FB
+    .byte $23, $32, $A8, $CC, $F0, $75, $16, $D2, $96, $B9, $50, $C6, $C6, $7A, $E1, $F2
+    .byte $AA, $A8, $25, $BD, $12, $04, $CB, $76, $11, $40, $AB, $47, $38, $46, $AF, $75
+    .byte $CB, $E8, $AA, $F9, $48, $FB, $C3, $EB, $D4, $5C, $09, $08, $4E, $77, $8F, $C3
+__bf_s33:
+    .byte $3A, $D3, $AB, $5A, $5C, $4F, $D3, $99, $D5, $BF, $D6, $C7, $B7, $21, $B2, $6A
+    .byte $57, $BC, $C6, $65, $53, $46, $D5, $4C, $29, $A9, $AC, $BE, $A1, $6A, $63, $9A
+    .byte $C0, $43, $A5, $9C, $83, $9B, $8F, $BA, $28, $A7, $4B, $EF, $C7, $F7, $3F, $77
+    .byte $80, $87, $9B, $3B, $E9, $9E, $2C, $02, $96, $01, $D1, $7C, $1F, $AD, $5A, $5A
+    .byte $E0, $E0, $47, $ED, $E8, $28, $F8, $79, $78, $ED, $F7, $E3, $15, $88, $03, $05
+    .byte $C3, $3C, $97, $A9, $1B, $1E, $F5, $26, $75, $B1, $03, $8A, $28, $C2, $AB, $CC
+    .byte $4D, $38, $37, $93, $EA, $FB, $51, $77, $A8, $C3, $48, $64, $A2, $DD, $69, $09
+    .byte $B3, $64, $58, $1C, $5B, $1B, $CC, $6B, $DD, $3A, $3E, $BC, $72, $FA, $8D, $BF
+    .byte $D2, $54, $AE, $F6, $74, $E7, $F8, $AF, $40, $4E, $34, $01, $E1, $95, $06, $CE
+    .byte $6F, $35, $01, $27, $61, $E7, $BB, $34, $A0, $51, $2F, $A0, $E0, $BC, $CF, $A1
+    .byte $1A, $D4, $D0, $D5, $03, $C6, $8D, $E0, $F7, $43, $F2, $27, $BF, $15, $0F, $9B
+    .byte $FA, $CE, $C2, $12, $B6, $E3, $10, $CB, $E0, $16, $4C, $32, $9F, $E0, $D3, $89
+    .byte $1B, $4B, $C5, $C3, $DF, $9B, $E6, $0F, $E5, $1E, $CE, $CD, $16, $FD, $84, $F6
+    .byte $F5, $A6, $93, $56, $AC, $5A, $6E, $88, $DE, $81, $4C, $71, $E6, $32, $45, $C3
+    .byte $C9, $62, $BB, $35, $71, $B2, $B6, $CD, $53, $16, $38, $25, $BA, $F7, $77, $20
+    .byte $85, $8A, $7A, $4C, $19, $02, $01, $D6, $90, $A6, $3F, $C2, $B7, $CE, $57, $3A
+BFSIZE = 4168
+; "OxychromaticBlowfishSwatDynamite" as eight big-endian words, the low byte first
+CDATA:
+    .byte $63, $79, $78, $4F, $6D, $6F, $72, $68, $63, $69, $74, $61, $77, $6F, $6C, $42
+    .byte $68, $73, $69, $66, $74, $61, $77, $53, $61, $6E, $79, $44, $65, $74, $69, $6D
+
+.segment "bss"
+FP:         .res 3          ; the far copy (bank, low, high): 0 until made
+PASS:       .res 2
+SALT:       .res 2
+OUTP:       .res 2
+DOFF:       .res 1          ; the data's offset (expandstate), 0-63
+HASDATA:    .res 1
+IDX:        .res 1
+CNT:        .res 1
+CD:         .res 32         ; the 32 bytes encrypted at the end
+OL:         .res 4          ; an encryption's result: L
+OR:         .res 4          ; R
+
+.segment "code"
+
+; Blowfish's encryption of L (XL) and R (XR) in place, with the state:
+; two rounds a pass, P[i]'s xor before each
+proc __bf_enc
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    ldz #0
+@pass:
+    ; XL ^= P[i], XR ^= F(XL)
+    tza
+    tay
+    lda XL+0
+    eor __bf_p0,y
+    sta XL+0
+    lda XL+1
+    eor __bf_p1,y
+    sta XL+1
+    lda XL+2
+    eor __bf_p2,y
+    sta XL+2
+    lda XL+3
+    eor __bf_p3,y
+    sta XL+3
+    inz
+    ldx XL+3
+    ldy XL+2
+    clc
+    lda __bf_s00,x
+    adc __bf_s10,y
+    sta T+0
+    lda __bf_s01,x
+    adc __bf_s11,y
+    sta T+1
+    lda __bf_s02,x
+    adc __bf_s12,y
+    sta T+2
+    lda __bf_s03,x
+    adc __bf_s13,y
+    sta T+3
+    ldx XL+1
+    ldy XL+0
+    clc
+    lda T+0
+    eor __bf_s20,x
+    adc __bf_s30,y
+    eor XR+0
+    sta XR+0
+    lda T+1
+    eor __bf_s21,x
+    adc __bf_s31,y
+    eor XR+1
+    sta XR+1
+    lda T+2
+    eor __bf_s22,x
+    adc __bf_s32,y
+    eor XR+2
+    sta XR+2
+    lda T+3
+    eor __bf_s23,x
+    adc __bf_s33,y
+    eor XR+3
+    sta XR+3
+    ; XR ^= P[i], XL ^= F(XR)
+    tza
+    tay
+    lda XR+0
+    eor __bf_p0,y
+    sta XR+0
+    lda XR+1
+    eor __bf_p1,y
+    sta XR+1
+    lda XR+2
+    eor __bf_p2,y
+    sta XR+2
+    lda XR+3
+    eor __bf_p3,y
+    sta XR+3
+    inz
+    ldx XR+3
+    ldy XR+2
+    clc
+    lda __bf_s00,x
+    adc __bf_s10,y
+    sta T+0
+    lda __bf_s01,x
+    adc __bf_s11,y
+    sta T+1
+    lda __bf_s02,x
+    adc __bf_s12,y
+    sta T+2
+    lda __bf_s03,x
+    adc __bf_s13,y
+    sta T+3
+    ldx XR+1
+    ldy XR+0
+    clc
+    lda T+0
+    eor __bf_s20,x
+    adc __bf_s30,y
+    eor XL+0
+    sta XL+0
+    lda T+1
+    eor __bf_s21,x
+    adc __bf_s31,y
+    eor XL+1
+    sta XL+1
+    lda T+2
+    eor __bf_s22,x
+    adc __bf_s32,y
+    eor XL+2
+    sta XL+2
+    lda T+3
+    eor __bf_s23,x
+    adc __bf_s33,y
+    eor XL+3
+    sta XL+3
+    cpz #16
+    beq @last
+    jmp @pass
+@last:                      ; the halves swapped: L ^ P[16], R ^ P[17]
+    lda XR+0
+    eor __bf_p0+17
+    tax
+    lda XL+0
+    eor __bf_p0+16
+    sta XR+0
+    stx XL+0
+    lda XR+1
+    eor __bf_p1+17
+    tax
+    lda XL+1
+    eor __bf_p1+16
+    sta XR+1
+    stx XL+1
+    lda XR+2
+    eor __bf_p2+17
+    tax
+    lda XL+2
+    eor __bf_p2+16
+    sta XR+2
+    stx XL+2
+    lda XR+3
+    eor __bf_p3+17
+    tax
+    lda XL+3
+    eor __bf_p3+16
+    sta XR+3
+    stx XL+3
+    ldq XL                  ; the result for the callers (OL, OR)
+    stq OL
+    ldq XR
+    stq OR
+    rts
+endproc
+
+; P ^= the key's stream: P[i] ^= the big-endian word at (KP) + 4i mod 64
+proc __bf_keyxor
+    .zp_uses $1C, $1D
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldx #0
+    ldy #3
+@word:
+    lda (KP),y
+    eor __bf_p0,x
+    sta __bf_p0,x
+    dey
+    lda (KP),y
+    eor __bf_p1,x
+    sta __bf_p1,x
+    dey
+    lda (KP),y
+    eor __bf_p2,x
+    sta __bf_p2,x
+    dey
+    lda (KP),y
+    eor __bf_p3,x
+    sta __bf_p3,x
+    tya                     ; (Y: 4i) + 7, mod 64
+    clc
+    adc #7
+    and #63
+    tay
+    inx
+    cpx #18
+    bne @word
+    rts
+endproc
+
+; with data (expandstate): L and R ^= its next two big-endian words
+proc __bf_mix
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $1E, $1F
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda HASDATA
+    beq @rts
+    ldy DOFF
+    ldx #3
+@l:
+    lda (DP),y
+    eor XL,x
+    sta XL,x
+    iny
+    dex
+    bpl @l
+    ldx #3
+@r:
+    lda (DP),y
+    eor XR,x
+    sta XR,x
+    iny
+    dex
+    bpl @r
+    tya
+    and #63
+    sta DOFF
+@rts:
+    rts
+endproc
+
+; expandstate (HASDATA) or expand0state: the key at (KP), the data at (DP)
+proc __bf_expand
+    .zp_uses $1C, $1D, $1E, $1F
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __bf_keyxor
+    lda #0
+    sta DOFF
+    ldx #7
+@zero:
+    sta XL,x
+    dex
+    bpl @zero
+    sta IDX
+@p:
+    jsr __bf_mix
+    jsr __bf_enc
+    ldx IDX
+    lda OL+0
+    sta __bf_p0,x
+    lda OR+0
+    sta __bf_p0+1,x
+    lda OL+1
+    sta __bf_p1,x
+    lda OR+1
+    sta __bf_p1+1,x
+    lda OL+2
+    sta __bf_p2,x
+    lda OR+2
+    sta __bf_p2+1,x
+    lda OL+3
+    sta __bf_p3,x
+    lda OR+3
+    sta __bf_p3+1,x
+    inx
+    inx
+    stx IDX
+    cpx #18
+    bne @p
+    lda #0
+    sta IDX
+@s0:
+    jsr __bf_mix
+    jsr __bf_enc
+    ldx IDX
+    lda OL+0
+    sta __bf_s00,x
+    lda OR+0
+    sta __bf_s00+1,x
+    lda OL+1
+    sta __bf_s01,x
+    lda OR+1
+    sta __bf_s01+1,x
+    lda OL+2
+    sta __bf_s02,x
+    lda OR+2
+    sta __bf_s02+1,x
+    lda OL+3
+    sta __bf_s03,x
+    lda OR+3
+    sta __bf_s03+1,x
+    inx
+    inx
+    stx IDX
+    bne @s0
+@s1:
+    jsr __bf_mix
+    jsr __bf_enc
+    ldx IDX
+    lda OL+0
+    sta __bf_s10,x
+    lda OR+0
+    sta __bf_s10+1,x
+    lda OL+1
+    sta __bf_s11,x
+    lda OR+1
+    sta __bf_s11+1,x
+    lda OL+2
+    sta __bf_s12,x
+    lda OR+2
+    sta __bf_s12+1,x
+    lda OL+3
+    sta __bf_s13,x
+    lda OR+3
+    sta __bf_s13+1,x
+    inx
+    inx
+    stx IDX
+    bne @s1
+@s2:
+    jsr __bf_mix
+    jsr __bf_enc
+    ldx IDX
+    lda OL+0
+    sta __bf_s20,x
+    lda OR+0
+    sta __bf_s20+1,x
+    lda OL+1
+    sta __bf_s21,x
+    lda OR+1
+    sta __bf_s21+1,x
+    lda OL+2
+    sta __bf_s22,x
+    lda OR+2
+    sta __bf_s22+1,x
+    lda OL+3
+    sta __bf_s23,x
+    lda OR+3
+    sta __bf_s23+1,x
+    inx
+    inx
+    stx IDX
+    bne @s2
+@s3:
+    jsr __bf_mix
+    jsr __bf_enc
+    ldx IDX
+    lda OL+0
+    sta __bf_s30,x
+    lda OR+0
+    sta __bf_s30+1,x
+    lda OL+1
+    sta __bf_s31,x
+    lda OR+1
+    sta __bf_s31+1,x
+    lda OL+2
+    sta __bf_s32,x
+    lda OR+2
+    sta __bf_s32+1,x
+    lda OL+3
+    sta __bf_s33,x
+    lda OR+3
+    sta __bf_s33+1,x
+    inx
+    inx
+    stx IDX
+    bne @s3
+    rts
+endproc
+
+; DMA's addresses for the far copy: C clear, from the state to it ($10-$13
+; the copy's linear address, $14-$17 the state's); C set, back
+proc __bf_addrs
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z
+    php
+    lda FP+1
+    sta $10
+    lda FP+2
+    sta $11
+    lda FP
+    sta $12
+    lda #0
+    sta $13
+    sta $16
+    sta $17
+    lda #<__bf_st
+    sta $14
+    lda #>__bf_st
+    sta $15
+    lda #<BFSIZE
+    sta $18
+    lda #>BFSIZE
+    sta $19
+    plp
+    bcc @rts
+    ldq $10                 ; back: the addresses swapped
+    stq $1C
+    ldq $14
+    stq $10
+    ldq $1C
+    stq $14
+@rts:
+    rts
+endproc
+
+; the far copy made (once) from bank A; Z clear when it was given
+proc __bf_alloc
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    sta $14
+    lda #0
+    sta $15
+    lda #<FP
+    sta $10
+    lda #>FP
+    sta $11
+    lda #<BFSIZE
+    sta $12
+    lda #>BFSIZE
+    sta $13
+    jsr _far_malloc
+    lda FP
+    ora FP+1
+    ora FP+2
+    rts
+endproc
+
+; sha2pass $10, sha2salt $12, out $14
+proc ___bf_hash
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1A, $1B, $1C, $1D, $1E, $1F
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda $10
+    sta PASS
+    lda $11
+    sta PASS+1
+    lda $12
+    sta SALT
+    lda $13
+    sta SALT+1
+    lda $14
+    sta OUTP
+    lda $15
+    sta OUTP+1
+    lda FP                  ; the far copy of pi's state
+    ora FP+1
+    ora FP+2
+    bne @have
+    lda #5
+    jsr __bf_alloc
+    bne @made
+    lda #4
+    jsr __bf_alloc
+    bne @made
+    lda #1
+    rts
+@made:
+    clc                     ; the state to it
+    jsr __bf_addrs
+    jsr ___dma_copy_far
+@have:
+    ; expandstate(salt, pass)
+    jsr __bf_kpass
+    lda SALT
+    sta DP
+    lda SALT+1
+    sta DP+1
+    lda #1
+    sta HASDATA
+    jsr __bf_expand
+    lda #0
+    sta HASDATA
+    lda #64
+    sta CNT
+@rounds:
+    lda SALT
+    sta KP
+    lda SALT+1
+    sta KP+1
+    jsr __bf_expand
+    jsr __bf_kpass
+    jsr __bf_expand
+    dec CNT
+    bne @rounds
+    ldx #31
+@cd:
+    lda CDATA,x
+    sta CD,x
+    dex
+    bpl @cd
+    lda #64
+    sta CNT
+@ecb:
+    ldx #0
+@blk:
+    stx IDX
+    txa
+    tay
+    ldx #0
+@ld:
+    lda CD,y
+    sta XL,x
+    iny
+    inx
+    cpx #8
+    bne @ld
+    jsr __bf_enc
+    ldy IDX
+    ldx #0
+@st:
+    lda OL,x                ; (OR follows OL)
+    sta CD,y
+    iny
+    inx
+    cpx #8
+    bne @st
+    tya
+    tax
+    cpx #32
+    bne @blk
+    dec CNT
+    bne @ecb
+    lda OUTP
+    sta KP
+    lda OUTP+1
+    sta KP+1
+    ldy #31
+@out:
+    lda CD,y
+    sta (KP),y
+    lda #0
+    sta CD,y
+    dey
+    bpl @out
+    ldx #7
+@clr:
+    sta XL,x
+    sta T,x
+    dex
+    bpl @clr
+    sec                     ; pi's state back
+    jsr __bf_addrs
+    jsr ___dma_copy_far
+    lda #0
+    rts
+    .func_flags zp_call
+endproc
+
+proc __bf_kpass
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda PASS
+    sta KP
+    lda PASS+1
+    sta KP+1
+    rts
+endproc
