@@ -21,6 +21,9 @@
 ;   __net_tcp_ooo_put, __net_tcp_ooo_take, __net_tcp_simul: nothing (a
 ;       segment ahead dropped, a SYN in SYN_SENT passed over), and
 ;       __net_tcp_simul_ack: C set, without NET_TCP_FULL (net_tcp_full.s45, #885)
+;   __net_arp_seen: nothing, without net_arp_probe.s45 (#899)
+;   __net_dhcp_check (offered $10): A 0 (the address taken), without
+;       net_arp_probe.s45's NET_DHCP_PROBE (#899)
 ;   __net_mc_member: C clear (no group joined), __net_mc_mac: C clear (a
 ;       group unreachable), __net_igmp_in: dropped, without net_mcast.s45
 ;       (net_join / net_leave, #887)
@@ -35,6 +38,8 @@ cc45.icallinfo = 1
 
 .weak ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
 .global ___net_udp_in, ___net_dhcp_in, ___net_dhcp_tick, ___net_tcp_in, ___net_tcp_tick
+.weak ___net_arp_seen, ___net_dhcp_check
+.global ___net_arp_seen, ___net_dhcp_check
 .weak ___net_rings
 .global ___net_rings
 .weak _net_tap_rx, _net_tap_tx
@@ -142,6 +147,22 @@ endproc
 proc ___net_dhcp_tick
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_arp_seen
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    rts
+    .func_flags zp_call, leaf
+endproc
+
+proc ___net_dhcp_check
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda #0
     rts
     .func_flags zp_call, leaf
 endproc

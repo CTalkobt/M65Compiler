@@ -523,6 +523,26 @@ xemu_case "FAIL: test_net_xemu.c -fno-zpcall (compilation/linking failed)" "src/
 echo "Testing test_net_select_xemu.c (<net.h>'s net_select; #886)..."
 xemu_case "FAIL: test_net_select_xemu.c (compilation/linking failed)" "src/test-resources/test_net_select_xemu.c" "build/test/test_net_select_xemu.prg" -- "test_net_select" "build/test/test_net_select_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
 xemu_case "FAIL: test_net_select_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_select_xemu.c" "build/test/test_net_select_stack_xemu.prg" "-fno-zpcall" -- "test_net_select_stack" "build/test/test_net_select_stack_xemu.prg" "C0C0" 8 "01 02 03 04 05 06 07 AA"
+echo "Testing test_net_dns_xemu.c (<net.h>'s second DNS server, domain name, gratuitous ARP, ARP probe, DNS cache of 4, gethostbyaddr; #899)..."
+xemu_case "FAIL: test_net_dns_xemu.c (compilation/linking failed)" "src/test-resources/test_net_dns_xemu.c" "build/test/test_net_dns_xemu.prg" -- "test_net_dns" "build/test/test_net_dns_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+xemu_case "FAIL: test_net_dns_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_dns_xemu.c" "build/test/test_net_dns_stack_xemu.prg" "-fno-zpcall" -- "test_net_dns_stack" "build/test/test_net_dns_stack_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+# the ARP probe only with NET_DHCP_PROBE or net_arp_probe, gethostbyaddr only when called (#899)
+mkdir -p build/test/net899m
+printf '#include <net.h>\nint main(void) { net_init(); net_dhcp(); return gethostbyname("x") != 0; }\n' > build/test/net899m/plain.c
+printf '#include <net.h>\nNET_DHCP_PROBE;\nint main(void) { net_init(); return net_dhcp(); }\n' > build/test/net899m/probe.c
+printf '#include <net.h>\nint main(void) { unsigned char a[4] = {1, 2, 3, 4}; net_init(); return gethostbyaddr(a, 4, AF_INET) != 0; }\n' > build/test/net899m/ptr.c
+if $CC build/test/net899m/plain.c -o build/test/net899m/plain.prg -Wl,-m 2>/dev/null > build/test/net899m/plain.map &&
+   $CC build/test/net899m/probe.c -o build/test/net899m/probe.prg -Wl,-m 2>/dev/null > build/test/net899m/probe.map &&
+   $CC build/test/net899m/ptr.c -o build/test/net899m/ptr.prg -Wl,-m 2>/dev/null > build/test/net899m/ptr.map &&
+   grep -q " _gethostbyname$" build/test/net899m/plain.map && ! grep -qE " (_net_arp_probe|_gethostbyaddr)$" build/test/net899m/plain.map &&
+   grep -q " _net_arp_probe$" build/test/net899m/probe.map &&
+   grep -q " _gethostbyaddr$" build/test/net899m/ptr.map && ! grep -qE " (_gethostbyname|_net_arp_probe)$" build/test/net899m/ptr.map; then
+    echo "PASS: net_arp_probe linked only by NET_DHCP_PROBE (or a call), gethostbyaddr only when called"
+    passed=$((passed + 1))
+else
+    echo "FAIL: net_arp_probe or gethostbyaddr linked where not used (or no map)"
+    failed=$((failed + 1))
+fi
 echo "Testing test_net_mcast_xemu.c (<net.h>'s multicast and IGMPv2; #887)..."
 xemu_case "FAIL: test_net_mcast_xemu.c (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_xemu.prg" -- "test_net_mcast" "build/test/test_net_mcast_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
 xemu_case "FAIL: test_net_mcast_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_net_mcast_xemu.c" "build/test/test_net_mcast_stack_xemu.prg" "-fno-zpcall" -- "test_net_mcast_stack" "build/test/test_net_mcast_stack_xemu.prg" "C0C0" 7 "01 02 03 04 05 06 AA"
