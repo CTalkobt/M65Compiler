@@ -2687,7 +2687,20 @@ void optimizeTypeNarrowing(Module& mod) {
                 // Don't narrow local slot vregs
                 if (fn.localSlotVregs.count(inst.dest.vregId)) continue;
 
-                if (!allUsesTruncI8(inst.dest.vregId)) continue;
+                // x & K, K a byte's mask, tested as a condition only (#1243:
+                // if (x & 1) of a long, not a 32-bit and and a test of 4
+                // bytes): the result's other bytes are 0, so it is the low
+                // byte's and
+                auto byteMask = [](const Operand& o) { return o.isImm() && o.immVal >= 0 && o.immVal <= 0xFF; };
+                bool maskTest = false;
+                if (inst.op == Op::AND && (byteMask(inst.src1) || byteMask(inst.src2))) {
+                    auto it = uses.find(inst.dest.vregId);
+                    maskTest = it != uses.end();
+                    if (maskTest)
+                        for (auto& u : it->second)
+                            if (!lowByteUse(u) && !(u.inst->op == Op::BR_COND && u.role == UseInfo::SRC1)) maskTest = false;
+                }
+                if (!maskTest && !allUsesTruncI8(inst.dest.vregId)) continue;
 
                 // Narrow: change result type to I8
                 trace("narrow", fn.name, "v" + std::to_string(inst.dest.vregId) + " narrowed to I8", inst.loc);
