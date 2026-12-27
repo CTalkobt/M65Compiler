@@ -1515,6 +1515,39 @@ bool AssemblerOptimizer::optimizeInternal(
             st->noOpt = inNo || st->selfModified;
             st->noSeqExtract = noSeqx;
         }
+        // A write to the hypervisor's trap registers ($D640-$D67F, #1245)
+        // is a call of the hypervisor: it reads A, X, Y and Z as its
+        // arguments, returns its results in them and the carry, and resumes
+        // at the instruction after (a clv or nop). The write and that
+        // instruction are kept as written (as in .noopt_start / .noopt_end):
+        // no load before them taken as dead, none after them as redundant
+        static const std::set<std::string> writes = {"STA", "STX", "STY", "STZ", "STQ", "INC", "DEC", "ASL", "LSR",
+                                                     "ROL", "ROR", "ASR", "TSB", "TRB"};
+        auto& sts = parser->statements;
+        for (size_t i = 0; i < sts.size(); ++i) {
+            auto* st = sts[i].get();
+            if (st->type != AssemblerParser::Statement::INSTRUCTION || st->instr.operandTokenIndex < 0) continue;
+            std::string m = st->instr.mnemonic;
+            std::transform(m.begin(), m.end(), m.begin(), ::toupper);
+            AddressingMode md = st->instr.mode;
+            if (!writes.count(m) || (md != AddressingMode::ABSOLUTE && md != AddressingMode::ABSOLUTE_X &&
+                                     md != AddressingMode::ABSOLUTE_Y)) continue;
+            int64_t a = -1;
+            try { a = parser->evaluateExpressionAt(st->instr.operandTokenIndex, st->scopePrefix); }
+            catch (...) { continue; }
+            if (a < 0xD640 || a > 0xD67F) continue;
+            if (!st->noOpt)
+                report("hyper-trap", st, m + " " + st->instr.operand +
+                                         " calls the hypervisor: it and the next instruction kept as written, the"
+                                         " registers read by it and unknown after it (#1245)");
+            st->noOpt = st->hyperTrap = true;
+            for (size_t k = i + 1; k < sts.size(); ++k) {
+                auto* t = sts[k].get();
+                if (t->type == AssemblerParser::Statement::INSTRUCTION) { t->noOpt = t->hyperTrap = true; break; }
+                if (t->type != AssemblerParser::Statement::DIRECTIVE && t->type != AssemblerParser::Statement::NONE) break;
+                if (!t->label.empty()) break;
+            }
+        }
     }
 
     // Self-modifying code (#394): an instruction a store writes into
@@ -4819,6 +4852,9 @@ bool AssemblerOptimizer::optimizeInternal(
                 continue;
             }
             if (s->type != AssemblerParser::Statement::INSTRUCTION) { e = OPAQUE; continue; }
+            // (a hypervisor trap and the instruction it returns to, #1245:
+            // they read and write every register)
+            if (s->hyperTrap) { e = OPAQUE; continue; }
             std::string m = lower(s->instr.mnemonic);
             if (m == "proc") { e = FALL; continue; }
             switch (s->instr.mode) {
