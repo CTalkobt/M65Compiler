@@ -20,6 +20,29 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `.noopt_end`, `#pragma cc45 optimize(off)`).
 - Tests: `test_hyppo_xemu.c` (-O2 both conventions, -O0), `test_assembler.sh`'s hypervisor traps.
 
+### cc45: byte-array loops: a constant fill is one memset, an index a stepped pointer (#1244)
+
+- `for (i = A; i <= B; i++) g[i] = c;` (or `<`; `i` of 8 or 16 bits, signed or unsigned) over a global byte array of
+  more than 256 bytes (a smaller one is `sta g,x`), with a constant `c` and a trip count known and at least 16, is a call of `memset(&g[A], c, n)` (a DMA fill job) and
+  `i = ` its final value. It was 17 instructions a byte. New pass `LoopFill` (`-floop-fill` / `-fno-loop-fill`), on
+  from `-O1` but not at `-Os` (memset and the DMA job linked in). The older `-floop-idioms` (#323) is unchanged.
+- Loop strength reduction takes byte arrays (element size 1) of more than 256 bytes with a 16-bit index: `if (g[i])`
+  in a loop over `i` reads through a pointer stepped by `inw`, not base + index into a pointer on every pass.
+- The sieve benchmark (8 KB, 10 passes): 514,167 CIA ticks to 383,659 at -O2 (Oscar64: 341,458).
+- Test: `test_loop_fill_xemu.c` (-O2 both conventions, -O0).
+
+### cc45: 32-bit conditionals and long operations on a long's own bytes (#1243)
+
+- `if (x & K)` of a long with `K` a byte's mask (`x & 1`, `x & $80`) was a 32-bit `and` and a test of four bytes; the
+  low byte's `and` is enough, and on the base page it is one `bbr` / `bbs`.
+- A long and a constant, or a zero-extended byte (`c ^= *p`), combined on the long's own base-page bytes work byte
+  by byte in place: bytes the operand leaves as they are are skipped (`x ^ 0`, `x | 0`, `x & $FF`), `&` with a byte
+  clears the high bytes; no copy through A/X/Y/Z.
+- A value whose one use is the first operand of a value computed on a long's bytes goes on them too:
+  `c = (c >> 1) ^ K` is `lsrq c` and the xor in place.
+- crc32 over 1 KB (bitwise): 22,831 CIA ticks to 13,805 at -O2 (Oscar64 -O2: 12,045).
+- Test: `test_cond32_xemu.c` (-O2 and -O0, both conventions).
+
 ### cc45: long locals kept in the base page, worked on with the 45GS02's Q instructions (#1242)
 
 - Every local `long` / `unsigned long` was placed in memory as if its address were taken (`-Ralloc` said so), so a

@@ -25,7 +25,8 @@ assembler, not to this path.
 (from `-O4`), `optimizeConstArgs`, `optimizeParamNarrowing`, `optimizeStrengthReduction`,
 `optimizeAlgebraic`, `optimizeTypeNarrowing`, `optimizeBranchFold`,
 `optimizeConstVariables` (under `algebraic-simplify`), `optimizeCSE`,
-`optimizeShareDivMod`, `optimizeLICM`, `optimizeLoopStrengthReduction`,
+`optimizeShareDivMod`, `optimizeLICM`, `optimizeLoopFill` (`loop-fill`: a counted loop filling a byte array with a constant is one `memset`),
+`optimizeLoopStrengthReduction`,
 `optimizeCopyChains`, then `optimizeTypeNarrowing`, `optimizeCopyChains`,
 `optimizeAddrElemFusion`, `optimizeStrengthReduction` and `optimizeAlgebraic`
 again; `removeDeadTemps`; the leaf-function pointer allocation

@@ -809,6 +809,38 @@ void IRCodeGen::findPoolTargets(const ir::Function& fn) {
             if (ok) poolTargets_[t] = l;
         }
     }
+    // a value whose one use is the first operand of such a value's definition
+    // (t = u ^ K: its code reads each byte of u before writing that byte of
+    // t) goes on the local's bytes too, when nothing in between reads or
+    // writes the local (#1243: (c >> 1) ^ K, c >>= 1 in place, then the xor)
+    std::vector<uint32_t> work;
+    for (const auto& [t, l] : poolTargets_) work.push_back(t);
+    while (!work.empty()) {
+        uint32_t t = work.back(); work.pop_back();
+        uint32_t l = poolTargets_[t];
+        for (const auto& [b, i] : defsAt[t]) {
+            const auto& bi = fn.blocks[b].insts;
+            const ir::Inst& d = bi[i];
+            if (!d.src1.isVreg() || d.src1.vregId == l || (d.src2.isVreg() && d.src2.vregId == l)) continue;
+            switch (d.op) {
+                case ir::Op::AND: case ir::Op::OR: case ir::Op::XOR: case ir::Op::ADD: case ir::Op::SUB:
+                case ir::Op::NOT: case ir::Op::NEG: break;
+                case ir::Op::SHR: case ir::Op::ASR: if (d.src2.isImm()) break; continue;
+                default: continue;
+            }
+            uint32_t u = d.src1.vregId;
+            if (u < pc || uses[u] != 1 || defsAt[u].size() != 1 || defsAt[u][0].first != b || defsAt[u][0].second >= i ||
+                fn.localSlotVregs.count(u) || fn.memoryVregs.count(u) || regVregs_.count(u) || argTargets_.count(u) ||
+                storeTargets_.count(u) || zarVregs_.count(u) || zpParams_.count(u) || poolTargets_.count(u))
+                continue;
+            auto ut = fn.vregTypes.find(u);
+            if (ut == fn.vregTypes.end() || ut->second != ir::Type::I32) continue;
+            size_t du = defsAt[u][0].second;
+            bool ok = defOk(bi[du], l);
+            for (size_t k = du + 1; k < i && ok; k++) ok = !mentions(bi[k], l);
+            if (ok) { poolTargets_[u] = l; work.push_back(u); }
+        }
+    }
     if (poolTargets_.empty()) return;
     // Not a value put together from bytes (findByteJoins: the root loads each
     // byte where it lives, written over by then), nor one whose definition
@@ -6043,7 +6075,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             const auto& insts = blocks[b]->insts;
             for (size_t i = 0; i < insts.size(); i++) {
                 const auto& in = insts[i];
-                if (in.op != ir::Op::ZEXT || in.src1.type != ir::Type::I8 || !is16(in.resultType) ||
+                if (in.op != ir::Op::ZEXT || in.src1.type != ir::Type::I8 ||
+                    (!is16(in.resultType) && in.resultType != ir::Type::I32) ||
                     !in.dest.isVreg() || !in.src1.isVreg() || in.src1.vregId == in.dest.vregId) continue;
                 uint32_t d = in.dest.vregId, sv = in.src1.vregId;
                 if (defs[d] != 1 || fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || joinNodes.count(d))
@@ -6066,7 +6099,21 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 bool at1 = u.src1.isVreg() && u.src1.vregId == d, at2 = u.src2.isVreg() && u.src2.vregId == d;
                 if (at1 == at2) continue;
                 bool fits = false;
-                switch (u.op) {
+                // (to a long, #1243: and / or / xor done on the other
+                // operand's base-page bytes in place, which reads the byte
+                // alone: the long's own bytes and the destination's the same)
+                if (in.resultType == ir::Type::I32) {
+                    const ir::Operand& own = at1 ? u.src2 : u.src1;
+                    if ((u.op == ir::Op::AND || u.op == ir::Op::OR || u.op == ir::Op::XOR) &&
+                        u.resultType == ir::Type::I32 && u.dest.isVreg() && own.isVreg()) {
+                        auto da = alloc_.getAlloc(u.dest.vregId), oa = alloc_.getAlloc(own.vregId);
+                        auto sa = alloc_.getAlloc(sv);
+                        fits = da.loc == VRegAllocator::IN_ZP && oa.loc == VRegAllocator::IN_ZP && da.offset == oa.offset &&
+                               !(sa.loc == VRegAllocator::IN_ZP && sa.offset >= da.offset && sa.offset <= da.offset + 3);
+                    }
+                    if (!fits) continue;
+                }
+                switch (in.resultType == ir::Type::I32 ? ir::Op::NOP : u.op) {
                     case ir::Op::ADD: case ir::Op::SUB: case ir::Op::AND: case ir::Op::XOR:
                         fits = is16(u.resultType); break;
                     case ir::Op::CMP_EQ: case ir::Op::CMP_NE: case ir::Op::CMP_LT: case ir::Op::CMP_GE:
@@ -9158,6 +9205,75 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             }
             std::string reg = (inst.resultType == ir::Type::I32) ? ".AXYZ" : ".AX";
 
+            // a long and a constant on its own base-page bytes (#1243): each
+            // byte in place, those the constant leaves as they are skipped
+            if (inst.resultType == ir::Type::I32 && inst.dest.isVreg() && inst.src1.isVreg() && inst.src2.isImm()) {
+                auto d = alloc_.getAlloc(inst.dest.vregId), s1 = alloc_.getAlloc(inst.src1.vregId);
+                if (d.loc == VRegAllocator::IN_ZP && s1.loc == VRegAllocator::IN_ZP && d.offset == s1.offset) {
+                    uint32_t k = (uint32_t)inst.src2.immVal;
+                    const char* mn8 = inst.op == ir::Op::AND ? "and" : inst.op == ir::Op::OR ? "ora" : "eor";
+                    for (int i = 0; i < 4; i++) {
+                        uint8_t kb = (uint8_t)(k >> (8 * i));
+                        std::string at = "$" + hex8((uint8_t)(d.offset + i));
+                        if (inst.op == ir::Op::AND ? kb == 0xFF : kb == 0) continue;
+                        if (inst.op == ir::Op::AND && kb == 0) emit("lda #0");
+                        else if (inst.op == ir::Op::OR && kb == 0xFF) emit("lda #$FF");
+                        else { emit("lda " + at); emit(std::string(mn8) + " #$" + hex8(kb)); }
+                        emit("sta " + at);
+                    }
+                    ms_.invalidateAll();
+                    storeCache_.vreg = UINT32_MAX;
+                    resultInAX_ = -1;
+                    lastCmp_.valid = false;
+                    break;
+                }
+            }
+            // a long's own base-page bytes and another value (#1243: c ^= *p,
+            // the byte zero-extended): each byte in place, the bytes the
+            // other value is known to have 0 in skipped (or, xor) or cleared
+            // (and)
+            if (inst.resultType == ir::Type::I32 && inst.dest.isVreg() && inst.src1.isVreg() && inst.src2.isVreg()) {
+                auto d = alloc_.getAlloc(inst.dest.vregId);
+                bool done = false;
+                for (int side = 0; side < 2 && !done && d.loc == VRegAllocator::IN_ZP; side++) {
+                    const ir::Operand& own = side ? inst.src2 : inst.src1;
+                    const ir::Operand& other = side ? inst.src1 : inst.src2;
+                    auto a = alloc_.getAlloc(own.vregId);
+                    if (a.loc != VRegAllocator::IN_ZP || a.offset != d.offset) continue;
+                    if (other.vregId == own.vregId) continue;
+                    int zeros = 0;
+                    bool ok = true;
+                    for (int i = 0; i < 4 && ok; i++) {
+                        if (kb_.byteZero(other, 32, i)) { zeros++; continue; }
+                        std::string b = directByte(other, i);
+                        // (not one of the destination's own bytes: written before it is read)
+                        ok = !b.empty() && b.find_first_of("(,[") == std::string::npos;
+                        if (ok && b[0] == '$' && b.size() == 3) {
+                            int o = std::stoi(b.substr(1), nullptr, 16);
+                            ok = o < d.offset || o > d.offset + 3;
+                        }
+                    }
+                    if (!ok || zeros == 0) continue;
+                    const char* mn8 = inst.op == ir::Op::AND ? "and " : inst.op == ir::Op::OR ? "ora " : "eor ";
+                    for (int i = 0; i < 4; i++) {
+                        std::string at = "$" + hex8((uint8_t)(d.offset + i));
+                        if (kb_.byteZero(other, 32, i)) {
+                            if (inst.op != ir::Op::AND) continue;
+                            emit("lda #0");
+                        } else {
+                            emit("lda " + at);
+                            emit(mn8 + directByte(other, i));
+                        }
+                        emit("sta " + at);
+                    }
+                    ms_.invalidateAll();
+                    storeCache_.vreg = UINT32_MAX;
+                    resultInAX_ = -1;
+                    lastCmp_.valid = false;
+                    done = true;
+                }
+                if (done) break;
+            }
             // a long's other operand on the base page: andq / orq / eorq $xx,
             // one instruction (#1242), not and.32's four bytes through A
             auto bpOperand = [](const std::string& m) {
