@@ -3460,32 +3460,50 @@ bool AssemblerOptimizer::optimizeInternal(
                         "DEW", "BEQ", "BNE", "BMI", "BPL", "BVS", "BVC", "LDQ", "STQ"};
                     static const std::set<std::string> setsC = {"CLC", "SEC", "CMP", "CPX", "CPY", "CPZ",
                         "ASL", "LSR", "ASR", "PLP", "CMPQ", "ASLQ", "LSRQ", "ASRQ", "ASW"};
-                    for (size_t j = i + 1; j < parser->statements.size(); ++j) {
-                        auto* next = parser->statements[j].get();
-                        if (next->deleted || isLocDirective(next)) continue;
-                        // (a label alone, cc45's loop tags: no code, #1129)
-                        if (next->type == AssemblerParser::Statement::NONE ||
-                            (next->type == AssemblerParser::Statement::DIRECTIVE &&
-                             (next->dir.name == "loop" || next->dir.name == "loop_vars" || next->dir.name == "loopbound")))
-                            continue;
-                        // (the rts of a cc45 function whose caller reads no
-                        // flags after it, #1129: no .var cc45.retnz, #351;
-                        // any other proc's rts reads them all. A label on it
-                        // joins other paths, this one still ends there)
-                        if (next->type == AssemblerParser::Statement::INSTRUCTION && !next->noOpt &&
-                            upper(next->instr.mnemonic) == "RTS" && !(rtsReads(j) & 1))
-                            break;
-                        if (next->type != AssemblerParser::Statement::INSTRUCTION || !next->label.empty()) {
-                            safeToElim = false;
-                            break;
+                    // (a beq / bne / bmi / bpl / bvs / bvc: its target's path
+                    // checked too, lda hi / cmp #0 / bne t / ... / t: bcc
+                    // reads C on the branch's path, #1244)
+                    std::function<bool(size_t, int)> cSafeFrom = [&](size_t from, int depth) -> bool {
+                        for (size_t j = from; j < parser->statements.size(); ++j) {
+                            auto* next = parser->statements[j].get();
+                            if (next->deleted || isLocDirective(next)) continue;
+                            // (a label alone, cc45's loop tags: no code, #1129)
+                            if (next->type == AssemblerParser::Statement::NONE ||
+                                (next->type == AssemblerParser::Statement::DIRECTIVE &&
+                                 (next->dir.name == "loop" || next->dir.name == "loop_vars" || next->dir.name == "loopbound")))
+                                continue;
+                            // (the rts of a cc45 function whose caller reads no
+                            // flags after it, #1129: no .var cc45.retnz, #351;
+                            // any other proc's rts reads them all. A label on it
+                            // joins other paths, this one still ends there)
+                            if (next->type == AssemblerParser::Statement::INSTRUCTION && !next->noOpt &&
+                                upper(next->instr.mnemonic) == "RTS" && !(rtsReads(j) & 1))
+                                return true;
+                            if (next->type != AssemblerParser::Statement::INSTRUCTION ||
+                                (!next->label.empty() && !(depth > 0 && j == from)))
+                                return false;
+                            std::string nm = next->instr.mnemonic;
+                            std::transform(nm.begin(), nm.end(), nm.begin(), ::toupper);
+                            if (nm == "BEQ" || nm == "BNE" || nm == "BMI" || nm == "BPL" || nm == "BVS" || nm == "BVC") {
+                                // the target: one label of that name, no deeper than 3 branches
+                                // (a local label is kept with its scope's prefix: _f:@t)
+                                const std::string& tgt = next->instr.operand;
+                                std::string full = next->scopePrefix + tgt;
+                                size_t at = 0; int found = 0;
+                                for (size_t k = 0; k < parser->statements.size(); ++k) {
+                                    auto* t = parser->statements[k].get();
+                                    if (!t->deleted && !t->label.empty() && (t->label == full || t->label == tgt)) { at = k; ++found; }
+                                }
+                                if (found != 1 || depth >= 3 || !cSafeFrom(at, depth + 1)) return false;
+                                continue;
+                            }
+                            if (leavesC.count(nm)) continue;
+                            if (setsC.count(nm) && next->instr.mode != AddressingMode::BASE_PAGE_RELATIVE) return true;
+                            return false;     // reads C (bcc, adc, rol, php ...) or unknown
                         }
-                        std::string nm = next->instr.mnemonic;
-                        std::transform(nm.begin(), nm.end(), nm.begin(), ::toupper);
-                        if (leavesC.count(nm)) continue;
-                        if (setsC.count(nm) && next->instr.mode != AddressingMode::BASE_PAGE_RELATIVE) break;
-                        safeToElim = false;     // reads C (bcc, adc, rol, php ...) or unknown
-                        break;
-                    }
+                        return false;
+                    };
+                    safeToElim = cSafeFrom(i + 1, 0);
                     if (safeToElim) {
                         report("cmp-elim", s, "CMP #0 eliminated (flags already set from load)");
                         s->deleted = true; s->size = 0; changed = true; continue;

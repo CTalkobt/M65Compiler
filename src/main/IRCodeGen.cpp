@@ -2911,6 +2911,33 @@ std::string IRCodeGen::src2MemOperand(const ir::Operand& op) {
     return "#0";
 }
 
+bool IRCodeGen::emitElemHiY(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset) {
+    // (Oscar64's shape: (p),y adds the low bytes, the carry included, so only
+    // the high bytes are added: lda #<g / sta p / lda i+1 / clc / adc #>g /
+    // sta p+1 / ldy i, 7 instructions, not lda / ldx / clc / adc / sta / txa
+    // / adc / sta / ldy #0)
+    if (stride != 1 || base.kind != ir::OperandKind::GLOBAL || base.name.empty() || !index.isVreg() ||
+        justStored(index.vregId))
+        return false;
+    auto ia = alloc_.getAlloc(index.vregId);
+    if (ia.type != ir::Type::I16 && ia.type != ir::Type::PTR) return false;
+    std::string b0 = directByte(index, 0), b1 = directByte(index, 1);
+    if (b0.empty() || b1.empty() || b0[0] == '#' || b1[0] == '#' || b0.find("__zp_scratch") != std::string::npos ||
+        b1.find("__zp_scratch") != std::string::npos)
+        return false;
+    std::string sym = globalBase(base, elemOffset).substr(1);   // (past the '#')
+    emit("lda #<" + sym, "element address: the index's low byte in Y");
+    emit("sta __zp_scratch");
+    emit("lda " + b1);
+    emit("clc");
+    emit("adc #>" + sym);
+    emit("sta __zp_scratch+1");
+    emit("ldy " + b0);
+    elemCache_.valid = false;
+    ms_.invalidateAll();
+    return true;
+}
+
 void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand& indexOp,
                                    int stride, const std::string& destZP) {
     // Emit inline address calculation: result = baseAddr + (index * stride)
@@ -10178,6 +10205,25 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         emit("asl a");
                         ms_.invalidateAll();
                         cmpOp = op;
+                    } else if (unsignedSub && src2IsConst && !b0.empty()) {
+                        // Unsigned < / >= a constant, the operand where it is
+                        // kept: the high bytes first (#1244), the low ones only
+                        // when those are equal (C = not less either way): lda
+                        // hi / cmp / bne, mostly taken, not lda / cmp / lda /
+                        // sbc; a constant whose low byte is 0 needs no second
+                        // compare (C set when the high bytes are equal)
+                        int cl = (int)(c & 0xFF), ch = (int)((c >> 8) & 0xFF);
+                        emit("lda " + b1);
+                        emit("cmp #" + std::to_string(ch), irDesc("unsigned compare, high bytes first: C = not less"));
+                        if (cl != 0) {
+                            std::string l = "@__hc_" + std::to_string(labelCounter_++);
+                            emit("bne " + l);
+                            emit("lda " + b0);
+                            emit("cmp #" + std::to_string(cl));
+                            emitLabel(l);
+                        }
+                        ms_.invalidateAll();
+                        cmpOp = op;
                     } else if (unsignedSub) {
                         // Unsigned < / >= by subtraction: C = not less, 5
                         // bytes, not cmp.16's cpx / bne / cmp 6 (or lda lo /
@@ -10398,6 +10444,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     yOff = d;
                     emitComment("address in __zp_scratch: " + base.name + " + " + std::to_string(elemCache_.offset) +
                                 " + index*" + std::to_string(stride) + ", Y + " + std::to_string(d));
+                } else if (inst.resultType == ir::Type::I8 && emitElemHiY(base, index, stride, inst.elemOffset)) {
+                    emit("lda (__zp_scratch),y");
+                    emit("ldx #0");
+                    if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                    ms_.invalidateAll();
+                    break;
                 } else {
                     emitArrayElemAddr(baseStr, index, stride, "__zp_scratch");
                     elemCache_.valid = cacheable;
@@ -10887,10 +10939,26 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     int yOff = 0;
                     bool cacheable = base.kind == ir::OperandKind::GLOBAL && index.isVreg();
                     int d = inst.elemOffset - elemCache_.offset;
+                    // (a byte value at hand: Y the index's low byte, #1244)
+                    std::string valByte;
+                    if (inst.resultType == ir::Type::I8) {
+                        if (constVal) {
+                            int64_t v = inst.src1.isImm() ? inst.src1.immVal : vregConstVal_[inst.src1.vregId];
+                            valByte = "#" + std::to_string((int)(v & 0xFF));
+                        } else if (!justStored(inst.src1.vregId)) {
+                            valByte = directByte(inst.src1, 0);
+                            if (valByte.find("__zp_scratch") != std::string::npos) valByte.clear();
+                        }
+                    }
                     if (cacheable && elemCache_.valid && elemCache_.base == base.name &&
                         elemCache_.index == index.vregId && elemCache_.stride == stride && d >= 0 && d <= 250) {
                         yOff = d;
                         emitComment("address in __zp_scratch, Y + " + std::to_string(d));
+                    } else if (!valByte.empty() && emitElemHiY(base, index, stride, inst.elemOffset)) {
+                        emit("lda " + valByte);
+                        emit("sta (__zp_scratch),y");
+                        ms_.invalidateAll();
+                        break;
                     } else {
                         emitArrayElemAddr(baseStr, index, stride, "__zp_scratch");
                         elemCache_.valid = cacheable;

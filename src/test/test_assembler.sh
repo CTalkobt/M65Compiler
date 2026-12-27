@@ -1650,6 +1650,35 @@ else
     failed=$((failed + 1))
 fi
 
+# cmp #0 after a load sets C too (#1244): lda hi / cmp #0 / bne t / lda lo
+# / cmp #255 / t: bcc: the branch's path reads C, the cmp kept
+cat > build/test_cmp0_branch.s45 << 'END'
+    .segment "code"
+    .global _c0
+proc _c0
+    lda $11
+    cmp #0
+    bne @t
+    lda $10
+    cmp #255
+@t:
+    bcc @lt
+    lda #1
+    rts
+@lt:
+    lda #0
+    rts
+endproc
+END
+if $AS -c build/test_cmp0_branch.s45 -o build/test_cmp0_branch.o45 >/dev/null 2>&1 &&
+   ./bin/objdump45 -d build/test_cmp0_branch.o45 | grep -qP '\tcmp\t#\$00'; then
+    echo "SUCCESS: cmp #0 kept where a branch's target reads C (#1244)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: cmp #0 eliminated though the branch's target reads C (#1244)"
+    failed=$((failed + 1))
+fi
+
 # Dead base-page stores in an object (#827): a table of the file's own
 # segment indexed (sta _tab,y: its value the offset in DATA until linked) and
 # an ldax of an address read no base-page byte
