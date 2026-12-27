@@ -85,6 +85,47 @@ static bool binaryFloat(const std::string& op, double l, double r, ConstValue& o
 bool binary(const std::string& op, const ConstValue& left, const ConstValue& right, ConstValue& out) {
     if (left.kind == ConstValue::Kind::None || right.kind == ConstValue::Kind::None) return false;
     if (left.isFloat() || right.isFloat()) return binaryFloat(op, left.asDouble(), right.asDouble(), out);
+    // Pointer arithmetic on constant pointers (#1238): p ± n steps by
+    // elements, p - q counts them. Folded only when the size of what the
+    // pointer points to is plain (a scalar type spelled with keywords);
+    // otherwise the IR builder does it, knowing structs and typedefs
+    if ((op == "+" || op == "-") && (left.castPointerLevel > 0 || right.castPointerLevel > 0)) {
+        auto pointee = [](const ConstValue& p) -> int {
+            if (p.castPointerLevel != 1 || isFarPointerType(p.castType) || isNearPointerType(p.castType)) return 0;
+            int longs = 0, size = 2;
+            std::string w;
+            std::string t = p.castType + " ";
+            for (char ch : t) {
+                if (ch != ' ') { w += ch; continue; }
+                if (w.empty()) continue;
+                if (w == "char" || w == "void" || w == "_Bool") size = 1;
+                else if (w == "long") longs++;
+                else if (w != "short" && w != "int" && w != "signed" && w != "unsigned" &&
+                         w != "const" && w != "volatile") return 0;
+                w.clear();
+            }
+            return longs ? 4 : size;
+        };
+        bool lp = left.castPointerLevel > 0, rp = right.castPointerLevel > 0;
+        if (lp && rp) {
+            int s = pointee(left);
+            if (op != "-" || !s || s != pointee(right)) return false;
+            int64_t d = (left.value & 0xFFFF) - (right.value & 0xFFFF);
+            out = ConstValue::ofInt(d / s);
+            return true;
+        }
+        if (rp && op == "-") return false;
+        const ConstValue& p = lp ? left : right;
+        const ConstValue& n = lp ? right : left;
+        int s = pointee(p);
+        if (!s) return false;
+        int64_t k = n.intValue() * s;
+        out = ConstValue::ofInt(((p.value & 0xFFFF) + (op == "-" ? -k : k)) & 0xFFFF);
+        out.castType = p.castType;
+        out.castPointerLevel = p.castPointerLevel;
+        out.castIsSigned = p.castIsSigned;
+        return true;
+    }
     // C's usual arithmetic conversions on the two literals: each is taken at
     // its own width/signedness, then both are converted to the common type.
     // Comparisons are then signed or unsigned as that type says

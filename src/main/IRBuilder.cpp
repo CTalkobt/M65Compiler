@@ -7540,28 +7540,41 @@ void IRBuilder::visit(BinaryOperation& node) {
             elemSize = row;
         if (node.op == "-" && lhsInfo.type == ir::Type::PTR && rhsInfo.type == ir::Type::PTR) {
             // Pointer difference: (a - b) / sizeof(*a), a signed integer
-            auto diff = allocVreg(ir::Type::I16);
-            ir::Inst sub;
-            sub.op = ir::Op::SUB;
-            sub.dest = diff;
-            sub.resultType = ir::Type::I16;
-            sub.src1 = lhsVal;
-            sub.src2 = rhsVal;
-            sub.loc = loc(node);
-            emit(sub);
-            lastValue_ = diff;
-            if (elemSize > 1) {
-                auto q = allocVreg(ir::Type::I16);
-                ir::Inst div;
-                div.op = ir::Op::DIV;
-                div.dest = q;
-                div.resultType = ir::Type::I16;
-                div.src1 = diff;
-                div.src2 = ir::Operand::imm(elemSize, ir::Type::I16);
-                div.loc = loc(node);
-                emit(div);
-                lastValue_ = q;
+            // (#1238). The byte difference is 17 bits (two addresses up to
+            // 65535 bytes apart either way), and the division is exact:
+            // the power of two in the size is an arithmetic shift of the
+            // 17-bit difference (worked in 32 bits), the odd part a
+            // multiplication by its inverse modulo 2^16. Both are right
+            // whenever the count fits in a ptrdiff_t.
+            int k = 0, odd = elemSize > 1 ? elemSize : 1;
+            while (!(odd & 1)) { odd >>= 1; k++; }
+            auto binop = [&](ir::Op op, ir::Type t, ir::Operand a, ir::Operand b) {
+                auto d = allocVreg(t);
+                ir::Inst i;
+                i.op = op;
+                i.dest = d;
+                i.resultType = t;
+                i.src1 = a;
+                i.src2 = b;
+                i.loc = loc(node);
+                emit(i);
+                return d;
+            };
+            ir::Operand diff;
+            if (k > 0) {
+                auto wide = binop(ir::Op::SUB, ir::Type::I32, emitCast(lhsVal, ir::Type::I32, false),
+                                  emitCast(rhsVal, ir::Type::I32, false));
+                wide = binop(ir::Op::ASR, ir::Type::I32, wide, ir::Operand::imm(k, ir::Type::I8));
+                diff = emitCast(wide, ir::Type::I16, false);
+            } else {
+                diff = binop(ir::Op::SUB, ir::Type::I16, lhsVal, rhsVal);
             }
+            if (odd > 1) {
+                unsigned inv = odd;                       // Newton: odd·inv ≡ 1 (mod 2^16)
+                for (int n = 0; n < 4; n++) inv = (inv * (2u - odd * inv)) & 0xFFFF;
+                diff = binop(ir::Op::MUL_U, ir::Type::I16, diff, ir::Operand::imm(inv, ir::Type::I16));
+            }
+            lastValue_ = diff;
             return;
         }
         if (elemSize > 1) {

@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: pointer differences and constant pointer arithmetic count elements (#1238)
+
+- `p - q` with the addresses 32768 bytes or more apart gave the wrong count when the element is bigger than a byte
+  (two `int` pointers `$9000` bytes apart: -14336, not 18432): the byte difference was a signed 16-bit value before
+  the division. It is now 17 bits, the borrow its sign. The division is exact: an arithmetic shift for the power of
+  two in the size, then a multiplication by the inverse of the odd part modulo 2^16 (no division at run time).
+- Constant pointers folded at compile time ignored the element size: `(int *)0x8000 + 1` was `$8001`,
+  `(long *)0x8000 - (long *)0x7FF0` was 16. They now step and count by elements when the pointed-to type is a plain
+  scalar; others (structs, typedefs) are left to run-time code, which knows their size.
+- Test: `test_ptrdiff_far_xemu.c` (-O2 and -O0, both conventions).
+
 ### ln45: each routine's worst-case stack and base-page use (#1235)
 
 - `ln45 -g`'s debug file has a `callgraph` section: every routine of the program (the library's too) with its calls,
