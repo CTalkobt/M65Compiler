@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a write to the hypervisor's trap registers is a call; `<hyppo.h>` (#1245)
+
+- A write to `$D640`-`$D67F` traps to the hypervisor, which reads A, X, Y and Z and returns its results in them and
+  the carry. ca45's optimizer took it for a plain store: `ldx #$c1` / `lda #$4a` / `sta $d640` / `clv` / `ldx #0` lost
+  its first `ldx` (dead: X written before read), and a load after the trap of the value loaded before it was dropped
+  (redundant). The library's own `hw_hyper_set_filename` lost its `ldx #<__hyp_name` this way. The write and the
+  instruction after it are now left as written (as in `.noopt_start` / `.noopt_end`), the registers read by the trap
+  and unknown after it; `-Roptimizer` reports `[hyper-trap]`. The dead-load pass counts the trap and the
+  instruction after it as reading every register.
+- `<hyppo.h>`: the hypervisor's DOS calls as `static __forceinline` functions (getversion, the drives, setname,
+  loadfile to RAM and attic RAM, the D81 attach calls, closeall, the error code, any call by its registers), each a
+  `__jsr_raw` call of the new `__hyppo_trap` (`sta $D640` / `clv` / `rts`, `stdlib_asm/hw_hyper.s45`).
+- cc45.md "Hypervisor calls": the wrappers, and how to keep register code as written (`.noopt_start` /
+  `.noopt_end`, `#pragma cc45 optimize(off)`).
+- Tests: `test_hyppo_xemu.c` (-O2 both conventions, -O0), `test_assembler.sh`'s hypervisor traps.
+
 ### cc45: a byte array element by its index's low byte in Y; unsigned < a constant, high bytes first (#1244)
 
 - A byte of a global array at a 16-bit index whose bytes are in memory: `__zp_scratch` is the array's low byte, its

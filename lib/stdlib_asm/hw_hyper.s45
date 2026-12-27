@@ -10,6 +10,7 @@
 ;   loadfile ($36)  the file named, whole, to the 28-bit address X / Y / Z
 ;   trap $03        ($D643) a character to the serial monitor's UART
 ;                   (<hw_peripherals.h>'s hw_debug_print)
+;   __hyppo_trap    any DOS function by its registers (<hyppo.h>)
 ;
 ; All the ZP convention (__fastcall__ in either library): the arguments
 ; from $10.
@@ -20,13 +21,25 @@ cc45.icallinfo = 1
 
     .cpu 45gs02
 
-.global _hw_hyper_trap, _hw_hyper_set_filename, _hw_hyper_load_file, ___hw_debug_putc
+.global _hw_hyper_trap, _hw_hyper_set_filename, _hw_hyper_load_file, ___hw_debug_putc, ___hyppo_trap
 
 .segment "bss"
     .align 256              ; (the hypervisor takes the name's page only)
 __hyp_name: .res 64
 
 .segment "code"
+
+; __hyppo_trap (#1245): <hyppo.h>'s wrappers call it with __jsr_raw, which
+; loads A (the function), X, Y and Z just before the jsr and reads the
+; registers and the carry after it. The trap itself and the clv after it
+; (the instruction the hypervisor returns to) are all it is. A label, not
+; a proc: no attribute record, so ln45 bridges no calling convention for it
+; (a thunk between the registers loaded and the trap) and takes it to
+; change every register and flag.
+___hyppo_trap:
+    sta $D640
+    clv
+    rts
 
 ; int hw_hyper_trap(int trap_num, unsigned int param): A, X / Y
 proc _hw_hyper_trap
