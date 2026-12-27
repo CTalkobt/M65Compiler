@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a byte array element by its index's low byte in Y; unsigned < a constant, high bytes first (#1244)
+
+- A byte of a global array at a 16-bit index whose bytes are in memory: `__zp_scratch` is the array's low byte, its
+  high byte plus the index's (`lda #<g` / `sta` / `lda i+1` / `clc` / `adc #>g` / `sta`), and Y the index's low byte:
+  `(zp),y` adds the low bytes, the carry included. 7 instructions, not a full 16-bit add and `ldy #0`.
+- Unsigned `<` / `>=` (and `<=` / `>` as the next constant) of a 16-bit value in memory against a constant compares
+  the high bytes first and the low ones only when those are equal (`lda i+1` / `cmp #hi` / `bne` / `lda i` /
+  `cmp #lo`): C is "not less" either way.
+- ca45: `cmp #0` after a load was taken out when the carry it sets was read only on a branch's taken path
+  (`cmp #0` / `bne t` / ... / `t: bcc`); `cmp-elim` now follows a `beq` / `bne` / `bmi` / `bpl` / `bvs` / `bvc` to
+  its target too.
+- Sieve, CIA ticks at -O2: 383,659 → 344,665 (Oscar64 341,458); dispatch 42,862 → 42,328, lmath 22,673 → 22,579.
+
 ### cc45: byte-array loops: a constant fill is one memset, an index a stepped pointer (#1244)
 
 - `for (i = A; i <= B; i++) g[i] = c;` (or `<`; `i` of 8 or 16 bits, signed or unsigned) over a global byte array of
