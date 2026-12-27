@@ -230,6 +230,12 @@
    "doc": "the integers of two fixed values of F fraction bits: (a * b) >> f and (a << f) / b (cc45 calls them for * and / of 32-bit fixed types)"
   },
   {
+   "name": "__hyppo_trap",
+   "header": "hyppo.h",
+   "signature": "extern void __hyppo_trap(void)",
+   "doc": "the library's trap: sta $D640 / clv / rts, every register its argument and result"
+  },
+  {
    "name": "__intN_add",
    "header": "intwide.h",
    "signature": "void __intN_add(char *r, char *a, char *b, int n)",
