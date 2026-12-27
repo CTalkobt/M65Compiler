@@ -5,6 +5,7 @@
 #include <climits>
 #include <deque>
 #include <map>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <sstream>
@@ -437,8 +438,56 @@ public:
         return t;
     }
 
+    // (#1235) a routine's stack and base-page use, leniently (Usage). An
+    // error leaves the walker's caches unreliable: the caller makes a new
+    // Checker after one (failed)
+    Usage useOf(const std::string& name, uint64_t k, bool& failed) {
+        Usage u;
+        u.name = name;
+        lenient_ = true;
+        failed = false;
+        auto why = [](std::string w, const char* tail) {
+            size_t at = w.find(tail);
+            if (at != std::string::npos) w.erase(at);
+            at = w.find(" (");
+            if (at != std::string::npos) w.erase(at);
+            return w.size() > 160 ? w.substr(0, 160) : w;
+        };
+        notes_stack_.push_back({});
+        try {
+            u.stack = calleeStack(k, k);
+            u.stackKnown = true;
+        } catch (const PathError& pe) {
+            u.stackWhy = why(pe.msg, ": its stack use is not known");
+            failed = true;
+        }
+        u.partial = notes_stack_.back();
+        notes_stack_.clear();
+        try {   // (the base page's walk is its own: also after a stack error)
+            std::set<int> bytes;
+            std::set<uint64_t> done{k};
+            notes_stack_.push_back({});
+            footprint(graph(k, {}), bytes, done);
+            u.zp = (long)bytes.size();
+            u.zpKnown = true;
+            u.partial.insert(notes_stack_.back().begin(), notes_stack_.back().end());
+        } catch (const PathError& pe) {
+            u.zpWhy = why(pe.msg, ": the base-page bytes it uses are not known");
+            failed = true;
+        }
+        notes_stack_.clear();
+        return u;
+    }
+
 private:
     struct Region;
+    // (#1235) the lenient walk's shortcuts: a set per routine being measured
+    bool lenient_ = false;
+    std::vector<std::set<std::string>> notes_stack_;
+    std::map<uint64_t, std::set<std::string>> calleeNotes_;
+    void note(const std::string& n) {
+        if (!notes_stack_.empty()) notes_stack_.back().insert(n);
+    }
 
     // The instructions a routine's paths (or a budget's, to its .endbudget)
     // reach, and its natural loops: a jump back to an instruction that every
@@ -1558,6 +1607,17 @@ private:
         return pe;
     }
 
+    // (#1235, lenient) a jump or call that leaves what can be followed: to an
+    // address outside the program (the ROM's), through a pointer
+    static bool leaves(const PathError& pe) {
+        return pe.msg.find("outside the program") != std::string::npos || pe.msg.find("through a pointer") != std::string::npos;
+    }
+    static std::string shortcut(const PathError& pe) {
+        if (pe.msg.find("through a pointer") != std::string::npos) return "a call or jump through a pointer";
+        size_t a = pe.msg.find('$');
+        return "a call outside the program" + (a != std::string::npos ? " (" + pe.msg.substr(a, 5) + ")" : std::string());
+    }
+
     // what the instruction at k does to the stack pointer, when it does more
     // than push or pull: the frame's tsx txa sec sbc #n [bcc] tax txs (n
     // more), and the epilogue's tay txs tys back to the frame pointer (no
@@ -1628,9 +1688,17 @@ private:
     std::set<uint64_t> calleeStackOnPath_;
     long calleeStack(uint64_t k, uint64_t from) {
         auto c = calleeStack_.find(k);
-        if (c != calleeStack_.end()) return c->second;
-        if (calleeStackOnPath_.count(k)) throw PathError{"a recursive call: its stack use is not known", from};
+        if (c != calleeStack_.end()) {
+            if (lenient_ && !notes_stack_.empty()) notes_stack_.back().insert(calleeNotes_[k].begin(), calleeNotes_[k].end());
+            return c->second;
+        }
+        if (calleeStackOnPath_.count(k)) {
+            if (!lenient_) throw PathError{"a recursive call: its stack use is not known", from};
+            note("a recursive call (one level counted)");   // (#1235: its return address only)
+            return 0;
+        }
         calleeStackOnPath_.insert(k);
+        if (lenient_) notes_stack_.push_back({});
         long v;
         try {
             Region* top = topRegion(k, {});
@@ -1642,14 +1710,22 @@ private:
         }
         calleeStackOnPath_.erase(k);
         calleeStack_[k] = v;
+        if (lenient_) {
+            calleeNotes_[k] = notes_stack_.back();
+            notes_stack_.pop_back();
+            if (!notes_stack_.empty()) notes_stack_.back().insert(calleeNotes_[k].begin(), calleeNotes_[k].end());
+        }
         return v;
     }
 
     Depth stackNode(Region& r, uint64_t k) {
         auto w = r.stack.find(k);
         if (w != r.stack.end()) return {w->second.first, w->second.second};
-        if (r.stackOnPath.count(k))
-            throw PathError{"a loop entered other than at its first instruction: its stack use is not known", k};
+        if (r.stackOnPath.count(k)) {
+            if (!lenient_) throw PathError{"a loop entered other than at its first instruction: its stack use is not known", k};
+            note("a loop entered other than at its first instruction (once round counted)");   // (#1235)
+            return {0, 0};
+        }
         r.stackOnPath.insert(k);
         const Segment& g = segs_[segOf(k)];
         uint32_t off = offOf(k);
@@ -1671,8 +1747,11 @@ private:
         } else if (mn == "pla" || mn == "plp" || mn == "plx" || mn == "ply" || mn == "plz") {
             d = -1;
         } else if (mn == "txs" || mn == "tys") {
-            if (!spWrite(k, mn, d))
-                throw PathError{"the stack pointer set (" + mn + "): its stack use is not known", k};
+            if (!spWrite(k, mn, d)) {
+                if (!lenient_) throw PathError{"the stack pointer set (" + mn + "): its stack use is not known", k};
+                note("the stack pointer set (a stack switched: not counted)");   // (#1235)
+                d = 0;
+            }
         }
         if (ret) {
         } else if (isRelative(mode)) {
@@ -1682,15 +1761,42 @@ private:
             else next = {fall, to};
         } else if (mn == "jmp" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
-            try { target(k, in, to, "jumps to"); } catch (const PathError& pe) { throw forStack(pe); }
-            next = {to};
+            bool out = false;
+            try {
+                target(k, in, to, "jumps to");
+            } catch (const PathError& pe) {
+                if (!lenient_ || !leaves(pe)) throw forStack(pe);
+                note(shortcut(pe));
+                out = true;   // (lenient: the path ends there)
+            }
+            if (out) ret = true;
+            else next = {to};
         } else if (mn == "jsr" && mode == AddressingMode::ABSOLUTE) {
             uint64_t to;
-            try { target(k, in, to, "calls"); } catch (const PathError& pe) { throw forStack(pe); }
-            call = 2 + calleeStack(to, k);
-            next = {fall + (uint64_t)listAfter(to, fall)};
+            bool out = false;
+            try {
+                target(k, in, to, "calls");
+            } catch (const PathError& pe) {
+                if (!lenient_ || !leaves(pe)) throw forStack(pe);
+                note(shortcut(pe));
+                out = true;   // (lenient: its return address only)
+            }
+            if (out) {
+                call = 2;
+                next = {fall};
+            } else {
+                call = 2 + calleeStack(to, k);
+                next = {fall + (uint64_t)listAfter(to, fall)};
+            }
         } else if (mn == "jmp" || mn == "jsr") {
-            throw PathError{"a jump or call through a pointer: its stack use is not known", k};
+            if (!lenient_) throw PathError{"a jump or call through a pointer: its stack use is not known", k};
+            note("a call or jump through a pointer");
+            if (mn == "jsr") {
+                call = 2;
+                next = {fall};
+            } else {
+                ret = true;
+            }
         } else {
             next = {fall};
         }
@@ -1742,6 +1848,11 @@ private:
                     break;
                 case AddressingMode::BASE_PAGE_X: case AddressingMode::BASE_PAGE_Y:
                 case AddressingMode::BASE_PAGE_X_INDIRECT:
+                    if (lenient_) {   // (#1235: its operand's byte, the index not known)
+                        note("a base-page access indexed by X or Y");
+                        w = mode == AddressingMode::BASE_PAGE_X_INDIRECT ? 2 : 1;
+                        break;
+                    }
                     throw PathError{"a base-page access indexed by " +
                                     std::string(mode == AddressingMode::BASE_PAGE_Y ? "Y" : "X") +
                                     ": the base-page bytes it uses are not known", k};
@@ -1763,6 +1874,10 @@ private:
                     try {
                         target(k, in, to, mn == "jsr" ? "calls" : "jumps to");
                     } catch (PathError pe) {
+                        if (lenient_ && leaves(pe)) {
+                            note(shortcut(pe));
+                            continue;
+                        }
                         size_t p = pe.msg.find("its time is not known");
                         if (p != std::string::npos) pe.msg.replace(p, 21, "the base-page bytes it uses are not known");
                         throw pe;
@@ -1781,6 +1896,10 @@ private:
                     }
                 }
             } else if ((mn == "jmp" || mn == "jsr") && mode != AddressingMode::ABSOLUTE) {
+                if (lenient_) {
+                    note("a call or jump through a pointer");
+                    continue;
+                }
                 throw PathError{"a jump or call through a pointer: the base-page bytes it uses are not known", k};
             }
         }
@@ -1909,6 +2028,17 @@ std::vector<CallTime> times(const Input& in, const std::vector<std::pair<std::st
     Checker c(in, false);
     std::vector<CallTime> out;
     for (const auto& [name, at] : routines) out.push_back(c.timeOf(name, key(at.first, at.second)));
+    return out;
+}
+
+std::vector<Usage> usage(const Input& in, const std::vector<std::pair<std::string, std::pair<int, uint32_t>>>& routines) {
+    std::vector<Usage> out;
+    auto c = std::make_unique<Checker>(in, false);
+    for (const auto& [name, at] : routines) {
+        bool failed = false;
+        out.push_back(c->useOf(name, key(at.first, at.second), failed));
+        if (failed) c = std::make_unique<Checker>(in, false);   // (its caches after an error: a fresh walker)
+    }
     return out;
 }
 
