@@ -462,6 +462,12 @@ void IRCodeGen::emitAllocReport(const ir::Function& fn, bool useSAC, bool fnZp) 
                 else for (const auto& [o, oat] : zpParams_) if (oat == at && names.count(o)) owner = names[o];
                 why = "computed in the home of " + (owner.empty() ? std::string("the variable it is stored to") : "'" + owner + "'");
             }
+        } else if (a.loc == VRegAllocator::IN_ZP && poolTargets_.count(v) &&
+                   alloc_.getAlloc(poolTargets_[v]).loc == VRegAllocator::IN_ZP &&
+                   alloc_.getAlloc(poolTargets_[v]).offset == a.offset) {
+            where = range(a.offset, n);
+            uint32_t o = poolTargets_[v];
+            why = "computed in the home of " + (names.count(o) ? "'" + names[o] + "'" : std::string("the variable it is stored to"));
         } else if (a.loc == VRegAllocator::IN_ZP) {
             where = range(a.offset, n);
             if (regVregs_.count(v)) why = fn.registerVregs.count(v) ? "register pool: declared register" : "register pool: a register variable (pointer or counter)";
@@ -681,6 +687,181 @@ void IRCodeGen::findStoreTargets(const ir::Function& fn) {
             if (ok) { storeTargets_[t] = home->second; storeTargetOwner_[t] = l; }
         }
     }
+}
+
+// A long kept in the register pool (regVregs_: a leaf function's locals,
+// #1242): a value whose one use stores it there is computed on the local's
+// bytes (the allocator places it there, the store is not emitted), not in a
+// temporary copied over. As findStoreTargets, nothing from its definition to
+// the store may read or write the local; the definition itself may read it
+// where its code reads every byte of its operands before it writes a byte of
+// its result (and / or / xor / add / sub / not / neg / a shift right by a
+// constant: x = x ^ y). A value defined in each arm of a ?: (several
+// definitions) qualifies when each arm's block goes on only to the store's
+// block, which nothing else enters
+void IRCodeGen::findPoolTargets(const ir::Function& fn) {
+    poolTargets_.clear();
+    if (regVregs_.empty() || opts_.isOff(CodegenOptions::INPLACE)) return;
+    const size_t nb = fn.blocks.size();
+    std::map<std::string, size_t> blockAt;
+    for (size_t b = 0; b < nb; b++) blockAt[fn.blocks[b].label] = b;
+    for (const auto& blk : fn.blocks)
+        for (const auto& in : blk.insts)
+            if (in.op == ir::Op::ADDR_LABEL || in.op == ir::Op::BR_INDIRECT || in.op == ir::Op::ASM_INLINE) return;
+    // each block's successors and predecessors
+    std::vector<std::vector<size_t>> succ(nb), pred(nb);
+    for (size_t b = 0; b < nb; b++) {
+        const auto& insts = fn.blocks[b].insts;
+        auto add = [&](const ir::Operand& o) {
+            if (o.kind != ir::OperandKind::LABEL) return;
+            auto it = blockAt.find(o.name);
+            if (it != blockAt.end()) succ[b].push_back(it->second);
+        };
+        const ir::Inst* t = insts.empty() ? nullptr : &insts.back();
+        if (t && t->op == ir::Op::BR) add(t->src1);
+        else if (t && t->op == ir::Op::BR_COND) { add(t->dest); add(t->src2); }
+        else if (t && t->op == ir::Op::SWITCH) {
+            add(t->src2);
+            for (const auto& sc : t->switchCases) {
+                auto it = blockAt.find(sc.second);
+                if (it != blockAt.end()) succ[b].push_back(it->second);
+            }
+        } else if ((!t || (t->op != ir::Op::RET && t->op != ir::Op::RET_VOID)) && b + 1 < nb) succ[b].push_back(b + 1);
+        for (size_t n : succ[b]) pred[n].push_back(b);
+    }
+    std::map<uint32_t, int> uses;
+    std::map<uint32_t, std::vector<std::pair<size_t, size_t>>> defsAt;   // (block, index)
+    for (size_t b = 0; b < nb; b++)
+        for (size_t i = 0; i < fn.blocks[b].insts.size(); i++) {
+            const auto& in = fn.blocks[b].insts[i];
+            if (in.dest.isVreg()) defsAt[in.dest.vregId].push_back({b, i});
+            for (const ir::Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) uses[o->vregId]++;
+            for (const auto& a : in.args) if (a.isVreg()) uses[a.vregId]++;
+            for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) uses[ph.first.vregId] += 2;
+        }
+    auto mentions = [](const ir::Inst& x, uint32_t v) {
+        if (x.dest.isVreg() && x.dest.vregId == v) return true;
+        for (const ir::Operand* o : {&x.src1, &x.src2}) if (o->isVreg() && o->vregId == v) return true;
+        for (const auto& a : x.args) if (a.isVreg() && a.vregId == v) return true;
+        for (const auto& ph : x.phiIncoming) if (ph.first.isVreg() && ph.first.vregId == v) return true;
+        return false;
+    };
+    // the definition d of t may read l (never write it: t is its dest)
+    auto defOk = [&](const ir::Inst& d, uint32_t l) {
+        if (d.op == ir::Op::CONST || d.op == ir::Op::CALL || d.op == ir::Op::CALL_VOID ||
+            d.op == ir::Op::CALL_INDIRECT || d.op == ir::Op::PHI || !d.args.empty())
+            return false;
+        bool r1 = d.src1.isVreg() && d.src1.vregId == l, r2 = d.src2.isVreg() && d.src2.vregId == l;
+        if (!r1 && !r2) return true;
+        switch (d.op) {
+            case ir::Op::AND: case ir::Op::OR: case ir::Op::XOR: case ir::Op::ADD: return true;
+            case ir::Op::SUB: case ir::Op::NOT: case ir::Op::NEG: return !r2;
+            case ir::Op::SHR: case ir::Op::ASR: return !r2 && d.src2.isImm();
+            default: return false;
+        }
+    };
+    const uint32_t pc = (uint32_t)fn.paramTypes.size();
+    for (size_t sb = 0; sb < nb; sb++) {
+        const auto& insts = fn.blocks[sb].insts;
+        for (size_t s = 0; s < insts.size(); s++) {
+            const auto& st = insts[s];
+            if (st.op != ir::Op::STORE || !st.args.empty() || !st.src1.isVreg() || !st.src2.isVreg()) continue;
+            uint32_t t = st.src1.vregId, l = st.src2.vregId;
+            if (l < pc || !regVregs_.count(l) || !fn.localSlotVregs.count(l) || fn.memoryVregs.count(l) ||
+                fn.volatileVregs.count(l) || fn.vregSizes.count(l))
+                continue;
+            if (t < pc || uses[t] != 1 || fn.localSlotVregs.count(t) || fn.memoryVregs.count(t) ||
+                regVregs_.count(t) || argTargets_.count(t) || storeTargets_.count(t) || zarVregs_.count(t) ||
+                zpParams_.count(t) || poolTargets_.count(t))
+                continue;
+            auto vt = fn.vregTypes.find(t), lt = fn.vregTypes.find(l);
+            if (vt == fn.vregTypes.end() || lt == fn.vregTypes.end() || vt->second != ir::Type::I32 ||
+                lt->second != ir::Type::I32 || st.resultType != ir::Type::I32)
+                continue;
+            const auto& ds = defsAt[t];
+            if (ds.empty()) continue;
+            bool ok = true;
+            // (the store's block before the store: l untouched, after the
+            // definition when that is in the same block)
+            size_t from = 0;
+            if (ds.size() == 1 && ds[0].first == sb) {
+                if (ds[0].second >= s) continue;
+                from = ds[0].second + 1;
+                ok = defOk(insts[ds[0].second], l);
+            } else {
+                // each definition in a block of its own, whose only way on is
+                // the store's block, entered from those blocks alone
+                std::set<size_t> defBlocks;
+                for (const auto& [b, i] : ds) {
+                    if (b == sb || defBlocks.count(b) || succ[b].size() != 1 || succ[b][0] != sb) { ok = false; break; }
+                    defBlocks.insert(b);
+                    const auto& bi = fn.blocks[b].insts;
+                    ok = defOk(bi[i], l);
+                    for (size_t k = i + 1; k < bi.size() && ok; k++) ok = !mentions(bi[k], l);
+                    if (!ok) break;
+                }
+                if (ok) {
+                    std::set<size_t> preds(pred[sb].begin(), pred[sb].end());
+                    ok = preds == defBlocks;
+                }
+            }
+            for (size_t k = from; k < s && ok; k++) ok = !mentions(insts[k], l);
+            if (ok) poolTargets_[t] = l;
+        }
+    }
+    if (poolTargets_.empty()) return;
+    // Not a value put together from bytes (findByteJoins: the root loads each
+    // byte where it lives, written over by then), nor one whose definition
+    // reads a value of the local's through a copy or a width change the code
+    // generator reads in place (truncAlias_, zextAlias_ ...: its bytes read
+    // after the definition has written some of the local's)
+    std::set<uint32_t> joined;
+    for (const auto& [root, bj] : findByteJoins(fn)) {
+        joined.insert(root);
+        joined.insert(bj.nodes.begin(), bj.nodes.end());
+    }
+    std::map<uint32_t, const ir::Inst*> defOne;
+    for (const auto& [v, at] : defsAt)
+        if (at.size() == 1) defOne[v] = &fn.blocks[at[0].first].insts[at[0].second];
+    for (auto it = poolTargets_.begin(); it != poolTargets_.end();) {
+        uint32_t t = it->first, l = it->second;
+        bool ok = !joined.count(t);
+        // the values of l read through such operations, from l up
+        std::set<uint32_t> fromL;
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const auto& [v, d] : defOne) {
+                if (fromL.count(v)) continue;
+                if (d->op != ir::Op::TRUNC && d->op != ir::Op::ZEXT && d->op != ir::Op::SEXT && d->op != ir::Op::COPY)
+                    continue;
+                if (d->src1.isVreg() && (d->src1.vregId == l || fromL.count(d->src1.vregId))) { fromL.insert(v); grew = true; }
+            }
+        }
+        for (const auto& [b, i] : defsAt[t]) {
+            const ir::Inst& d = fn.blocks[b].insts[i];
+            for (const ir::Operand* o : {&d.src1, &d.src2})
+                if (o->isVreg() && o->vregId != l && fromL.count(o->vregId) &&
+                    !(poolTargets_.count(o->vregId) && poolTargets_[o->vregId] == l))
+                    ok = false;
+        }
+        if (ok) ++it;
+        else it = poolTargets_.erase(it);
+    }
+}
+
+bool IRCodeGen::emitQShiftInPlace(const ir::Inst& inst, const char* qmn) {
+    if (inst.resultType != ir::Type::I32 || !inst.dest.isVreg() || !inst.src1.isVreg() || !inst.src2.isImm()) return false;
+    int k = (int)inst.src2.immVal;
+    if (k < 1 || k > 3) return false;
+    auto d = alloc_.getAlloc(inst.dest.vregId), s = alloc_.getAlloc(inst.src1.vregId);
+    if (d.loc != VRegAllocator::IN_ZP || s.loc != VRegAllocator::IN_ZP || d.offset != s.offset) return false;
+    std::string at = "$" + hex8((uint8_t)d.offset);
+    for (int i = 0; i < k; i++) emit(std::string(qmn) + " " + at);
+    ms_.invalidateAll();
+    storeCache_.vreg = UINT32_MAX;
+    resultInAX_ = -1;
+    lastCmp_.valid = false;
+    return true;
 }
 
 std::string IRCodeGen::directBase(uint32_t vregId) const {
@@ -5115,12 +5296,9 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             // (a variable whose address is used, such as a small struct read
             // member by member, stays in memory)
             std::set<uint32_t> addressedLocals;
-            std::set<uint32_t> farAddrs;   // (a far pointer: its base-page bytes are its home, #348)
             for (const auto& blk : fn.blocks)
                 for (const auto& in : blk.insts) {
                     if (in.op == ir::Op::ADDR_LOCAL && in.src1.isVreg()) addressedLocals.insert(in.src1.vregId);
-                    const ir::Operand& fa = in.op == ir::Op::FAR_LOAD ? in.src1 : in.src2;
-                    if ((in.op == ir::Op::FAR_LOAD || in.op == ir::Op::FAR_STORE) && fa.isVreg()) farAddrs.insert(fa.vregId);
                 }
             for (const auto& [name, vid] : fn.localNames) {
                 if (vid < paramCount || fn.memoryVregs.count(vid) || fn.vregSizes.count(vid) ||
@@ -5128,11 +5306,12 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     continue;
                 if (fn.registerXVregs.count(vid) || fn.registerYVregs.count(vid) || fn.registerZVregs.count(vid)) continue;
                 auto t = fn.vregTypes.find(vid);
-                // pointers, and the char and int variables (loop counters):
-                // zero-page accesses instead of absolute ones
+                // pointers, the char and int variables (loop counters), and
+                // the long ones and far pointers (#348, #1242): zero-page
+                // accesses instead of absolute ones
                 if (t != fn.vregTypes.end() &&
                     (t->second == ir::Type::PTR || t->second == ir::Type::I16 || t->second == ir::Type::I8 ||
-                     (t->second == ir::Type::I32 && farAddrs.count(vid))))
+                     t->second == ir::Type::I32))
                     regVregs_.insert(vid);
             }
         }
@@ -5386,6 +5565,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     shareZarBlock(fn);
     findArgTargets(fn);
     findStoreTargets(fn);
+    findPoolTargets(fn);
+    alloc_.setHomeShareVregs(poolTargets_);
     {
         std::map<uint32_t, int> fixed = zpParams_;
         fixed.insert(zarVregs_.begin(), zarVregs_.end());
@@ -5813,7 +5994,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                           (x.op == ir::Op::LOAD && x.args.empty())))
                         ok = false;
                 }
-                if (ok && !storeTargets_.count(d)) truncAlias_[d] = in.src1;
+                if (ok && !storeTargets_.count(d) && !poolTargets_.count(d)) truncAlias_[d] = in.src1;
             }
         }
         // A byte variable's ZEXT whose one use is a 16-bit ADD/SUB, AND/XOR or
@@ -5914,7 +6095,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                           (x.op == ir::Op::LOAD && x.args.empty())))
                         ok = false;
                 }
-                if (ok && !storeTargets_.count(d)) zextAlias_[d] = in.src1;
+                if (ok && !storeTargets_.count(d) && !poolTargets_.count(d)) zextAlias_[d] = in.src1;
             }
         }
         // #550: (unsigned long)x << k, x a byte or an int in the base page,
@@ -5930,7 +6111,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     continue;
                 uint32_t d = in.dest.vregId, sv = in.src1.vregId;
                 if (defs[d] != 1 || fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || fn.memoryVregs.count(sv) ||
-                    storeTargets_.count(d) || alloc_.getAlloc(sv).loc != VRegAllocator::IN_ZP)
+                    storeTargets_.count(d) || poolTargets_.count(d) || alloc_.getAlloc(sv).loc != VRegAllocator::IN_ZP)
                     continue;
                 auto uit = uses.find(d);
                 if (uit == uses.end() || uit->second.size() != 1 || uit->second[0].blk != b) continue;
@@ -5962,7 +6143,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         continue;
                     uint32_t d = in.dest.vregId;
                     if (defs[d] != 1 || fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || storeTargets_.count(d) ||
-                        zext32Shl_.count(d) || zextAlias_.count(d) || zextSkip_.count(d))
+                        poolTargets_.count(d) || zext32Shl_.count(d) || zextAlias_.count(d) || zextSkip_.count(d))
                         continue;
                     auto uit = uses.find(d);
                     if (uit == uses.end() || uit->second.size() != 1 || uit->second[0].blk != b) continue;
@@ -6057,7 +6238,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     for (const auto& x : blk2.insts)
                         for (const auto& ph : x.phiIncoming)
                             if (ph.first.isVreg() && ph.first.vregId == d) inPhi = true;
-                if (!inPhi && !storeTargets_.count(d)) globalLoadAlias_[d] = g;
+                if (!inPhi && !storeTargets_.count(d) && !poolTargets_.count(d)) globalLoadAlias_[d] = g;
             }
         }
     }
@@ -8977,14 +9158,22 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             }
             std::string reg = (inst.resultType == ir::Type::I32) ? ".AXYZ" : ".AX";
 
+            // a long's other operand on the base page: andq / orq / eorq $xx,
+            // one instruction (#1242), not and.32's four bytes through A
+            auto bpOperand = [](const std::string& m) {
+                return m.size() == 3 && m[0] == '$' && isxdigit((unsigned char)m[1]) && isxdigit((unsigned char)m[2]);
+            };
+            const char* qmn = inst.op == ir::Op::AND ? "andq " : inst.op == ir::Op::OR ? "orq " : "eorq ";
             if (src2InFrame && !src1InFrame) {
                 std::string src1mem = src2MemOperand(inst.src1);
                 loadOperand(inst.src2);
-                emit(mn + " " + reg + ", " + src1mem);
+                if (inst.resultType == ir::Type::I32 && bpOperand(src1mem)) emit(qmn + src1mem);
+                else emit(mn + " " + reg + ", " + src1mem);
             } else {
                 std::string src2mem = src2MemOperand(inst.src2);
                 loadOperand(inst.src1);
-                emit(mn + " " + reg + ", " + src2mem);
+                if (inst.resultType == ir::Type::I32 && bpOperand(src2mem)) emit(qmn + src2mem);
+                else emit(mn + " " + reg + ", " + src2mem);
             }
             if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
             break;
@@ -9018,6 +9207,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
 
         case ir::Op::SHL: {
             bool is32 = (inst.resultType == ir::Type::I32);
+            if (emitQShiftInPlace(inst, "aslq")) break;
             // (unsigned long)x << k, x a byte or an int (#550): the source's
             // bytes placed at their byte offset in the destination, the rest
             // 0, then the remaining bits shifted on the bytes that can be
@@ -9161,6 +9351,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::SHR:
         case ir::Op::ASR: {
             bool is32 = (inst.resultType == ir::Type::I32);
+            if (emitQShiftInPlace(inst, inst.op == ir::Op::ASR ? "asrq" : "lsrq")) break;
             std::string mn;
             if (is32) mn = (inst.op == ir::Op::ASR) ? "asr.32 .AXYZ" : "lsr.32 .AXYZ";
             else mn = (inst.op == ir::Op::ASR) ? "asr.16 .AX" : "lsr.16 .AX";
@@ -10488,6 +10679,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 // its "skip the next store" is for this one)
                 if (resultInAX_ == -2) resultInAX_ = -1;
                 break;
+            }
+            // computed on the long's bytes in the register pool (findPoolTargets)
+            if (inst.src1.isVreg() && inst.src2.isVreg() && inst.args.empty() && poolTargets_.count(inst.src1.vregId) &&
+                poolTargets_[inst.src1.vregId] == inst.src2.vregId) {
+                auto a1 = alloc_.getAlloc(inst.src1.vregId), a2 = alloc_.getAlloc(inst.src2.vregId);
+                if (a1.loc == VRegAllocator::IN_ZP && a2.loc == VRegAllocator::IN_ZP && a1.offset == a2.offset) {
+                    if (resultInAX_ == -2) resultInAX_ = -1;
+                    break;
+                }
             }
             std::string storeR = irDesc(inst.src2.kind == ir::OperandKind::GLOBAL ? "→ " + inst.src2.name : "");
 

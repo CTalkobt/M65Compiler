@@ -346,6 +346,14 @@ private:
     // (zarVregs_): kept in that home, the store not emitted
     std::map<uint32_t, int> storeTargets_;
     void findStoreTargets(const ir::Function& fn);
+    // The same for a long kept in a leaf function's register pool (regVregs_,
+    // #1242): the temporary -> the local, the allocator giving it the local's
+    // bytes (VRegAllocator::setHomeShareVregs), its store not emitted
+    std::map<uint32_t, uint32_t> poolTargets_;
+    void findPoolTargets(const ir::Function& fn);
+    // a long shifted by 1-3 on its own base-page bytes: aslq / lsrq / asrq $xx
+    // there, Q not loaded (#1242); false: not that case, nothing emitted
+    bool emitQShiftInPlace(const ir::Inst& inst, const char* qmn);
     std::set<std::string> plainExterns_;    // imported data not on the base page
     std::set<std::string> volatileGlobals_; // globals declared volatile (mod.volatileGlobals)
     // Values put together from bytes of others (a | b << 8 | (long)c << 16):

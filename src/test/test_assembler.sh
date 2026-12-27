@@ -1488,10 +1488,12 @@ fi
 # no register taken (lda #0 kept); _c2 X holds 0: stx; _c3 0 stored twice,
 # Z free: ldz #0 / stz; _c4 A read after the store: the lda kept; _c5 a ?:
 # diamond's temporary, reloaded and passed on: lda #k on each path, no stx;
-# _c6 a word constant, lda #0 / ldx #8 / sta / stx, X 0 before: stx first
+# _c6 a word constant, lda #0 / ldx #8 / sta / stx, X 0 before: stx first;
+# _c7 orq (ORAQ to the lexer) writes A, X, Y and Z: Y's 0 before it is gone,
+# the lda #0 kept (#1242: the optimizer knew it as ORQ only)
 cat > build/test_cstore.s45 << 'END'
     .segment "code"
-    .global _c1, _c2, _c3, _c4, _c5, _c6
+    .global _c1, _c2, _c3, _c4, _c5, _c6, _c7
     .extern _sink
 proc _c1
     .var cc45.fp = 0
@@ -1572,6 +1574,17 @@ proc _c6
     sta $12
     jmp _sink
 endproc
+proc _c7
+    .var cc45.fp = 0
+    ldy #0
+    ldz #0
+    orq $36
+    stq $0480
+    lda #0
+    sta $0470
+    lda $40
+    rts
+endproc
 END
 D=$($AS -c build/test_cstore.s45 -o build/test_cstore.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_cstore.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
 cs_ok=1; cs_why=""
@@ -1581,6 +1594,7 @@ P=$(proc_of c3); grep -q '^ldz #\$00' <<< "$P" && grep -q '^stz \$0430' <<< "$P"
 P=$(proc_of c4); grep -q '^lda #\$00' <<< "$P" && grep -q '^sta \$0441' <<< "$P" || { cs_ok=0; cs_why+=" c4"; }
 P=$(proc_of c5); grep -q '^lda #\$00' <<< "$P" && ! grep -q '^stx \$32' <<< "$P" || { cs_ok=0; cs_why+=" c5"; }
 P=$(proc_of c6); grep -q '^stx \$10' <<< "$P" && grep -q '^stx \$11' <<< "$P" && ! grep -q '^lda #\$00' <<< "$P" || { cs_ok=0; cs_why+=" c6"; }
+P=$(proc_of c7); grep -q '^lda #\$00' <<< "$P" && grep -q '^sta \$0470' <<< "$P" || { cs_ok=0; cs_why+=" c7"; }
 if [ $cs_ok -eq 1 ]; then
     echo "SUCCESS: constants stored from a register holding them, or loaded once into a free one (#1130)"
     passed=$((passed + 1))

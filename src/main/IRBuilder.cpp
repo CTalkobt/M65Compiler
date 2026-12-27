@@ -5606,10 +5606,10 @@ void IRBuilder::visit(VariableDeclaration& node) {
     }
 
     if (node.pointerLevel == 0 && getTypeSize(node.type, 0) > 2 && node.arrayDims.empty() &&
-        !isFarPointerType(node.type)) {
+        !isFarPointerType(node.type) && t != ir::Type::I32) {
         // Large aggregates (non-array) must go to frame with correct byte size
-        // (a far pointer is a 4-byte scalar: a leaf keeps it in the base
-        // page, #348)
+        // (a far pointer and a long are 4-byte scalars: a leaf keeps them in
+        // the base page, #348, #1242)
         currentFunc_->memoryVregs.insert(vreg.vregId);
         currentFunc_->vregSizes[vreg.vregId] = getTypeSize(node.type, 0);
     }

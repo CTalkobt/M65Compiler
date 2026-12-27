@@ -2544,6 +2544,15 @@ for vsmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpca
     xemu_case "FAIL: test_volatile_stmt_xemu.c $vsname (compilation/linking failed)" "src/test-resources/test_volatile_stmt_xemu.c" "build/test/test_volatile_stmt_${vsname}_xemu.prg" "$vsconv $vsopt" -- "test_volatile_stmt_$vsname" "build/test/test_volatile_stmt_${vsname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: long locals in the base page (#1242): crc32, x op= y, a value from
+# both arms of ?:, the long read before its store, as the right operand, in a
+# function that makes calls; -O2 and -O0
+for llmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpcall|-O0"; do
+    IFS='|' read -r llname llconv llopt <<< "$llmode"
+    echo "Testing test_long_locals_xemu.c ($llname; #1242)..."
+    xemu_case "FAIL: test_long_locals_xemu.c $llname (compilation/linking failed)" "src/test-resources/test_long_locals_xemu.c" "build/test/test_long_locals_${llname}_xemu.prg" "$llconv $llopt" -- "test_long_locals_$llname" "build/test/test_long_locals_${llname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: __interrupt handlers run on their own base page (__zp_page_isr),
 # including after ROM calls, in both calling conventions
 for isrmode in "zp|" "stack|-fno-zpcall"; do

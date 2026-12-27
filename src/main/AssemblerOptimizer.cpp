@@ -2644,7 +2644,7 @@ bool AssemblerOptimizer::optimizeInternal(
             "TSX", "TSY", "PLA", "PLX", "PLY", "PLZ", "PLP", "ADC", "SBC", "AND", "ORA", "EOR",
             "ASL", "LSR", "ROL", "ROR", "ASR", "INC", "DEC", "NEG", "INX", "DEX", "INY", "DEY",
             "INZ", "DEZ", "INW", "DEW", "ASW", "ROW", "CMP", "CPX", "CPY", "CPZ", "BIT",
-            "ADCQ", "SBCQ", "ANDQ", "ORQ", "EORQ", "ASLQ", "LSRQ", "ROLQ", "RORQ", "ASRQ",
+            "ADCQ", "SBCQ", "ANDQ", "ORAQ", "EORQ", "ASLQ", "LSRQ", "ROLQ", "RORQ", "ASRQ",
             "INQ", "DEQ", "INCQ", "DECQ", "NEGQ", "CMPQ", "BITQ",
             // (stq is neg / neg / sta: its prefix sets N and Z from A, as xemu
             // runs it; the flags before it are gone)
@@ -3338,7 +3338,15 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (t && t->type == AssemblerParser::Statement::INSTRUCTION && t->label.empty() && !t->noOpt &&
                     !t->isSimulatedOp() && upper(t->instr.mnemonic) == "LDQ" && t->instr.mode == mode &&
                     t->instr.operand == op) {
-                    auto* after = nextLive(k + 1);
+                    // (past pushes: they change neither the flags nor Q, #1242)
+                    static const std::set<std::string> pushes = {"PHA", "PHX", "PHY", "PHZ"};
+                    size_t ak = k + 1;
+                    auto* after = nextLive(ak);
+                    while (after && after->type == AssemblerParser::Statement::INSTRUCTION && after->label.empty() &&
+                           !after->noOpt && !after->isSimulatedOp() && pushes.count(upper(after->instr.mnemonic))) {
+                        while (ak < parser->statements.size() && parser->statements[ak].get() != after) ++ak;
+                        after = nextLive(ak + 1);
+                    }
                     if (after && after->type == AssemblerParser::Statement::INSTRUCTION && after->label.empty() &&
                         !after->isSimulatedOp() && setsNZ.count(upper(after->instr.mnemonic))) {
                         report("redundant-load", t, "LDQ " + op + " eliminated (Q holds what STQ stored)");
@@ -4370,7 +4378,7 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             // 32-bit (Q = AXYZ) instructions
             else if (m == "LDQ" || m == "STQ" || m == "ADCQ" || m == "SBCQ" || m == "ANDQ" ||
-                     m == "ORQ" || m == "EORQ" || m == "ASLQ" || m == "LSRQ" || m == "ROLQ" ||
+                     m == "ORAQ" || m == "EORQ" || m == "ASLQ" || m == "LSRQ" || m == "ROLQ" ||
                      m == "RORQ" || m == "ASRQ" || m == "INQ" || m == "DEQ" || m == "NEGQ" ||
                      // (the lexer's names for inq / deq, #350: an inq $nn in
                      // place left what A held of $nn known)
@@ -4378,10 +4386,10 @@ bool AssemblerOptimizer::optimizeInternal(
                      m == "CMPQ" || m == "BITQ") {
                 bool regOnly = (mode == AddressingMode::ACCUMULATOR || mode == AddressingMode::IMPLIED);
                 bool writesMem = !regOnly && m != "LDQ" && m != "ADCQ" && m != "SBCQ" && m != "ANDQ" &&
-                                 m != "ORQ" && m != "EORQ" && m != "CMPQ" && m != "BITQ";
+                                 m != "ORAQ" && m != "EORQ" && m != "CMPQ" && m != "BITQ";
                 if (writesMem) memWritten(4);
                 if (m != "STQ" && m != "CMPQ" && m != "BITQ" && (regOnly || m == "LDQ" || m == "ADCQ" ||
-                    m == "SBCQ" || m == "ANDQ" || m == "ORQ" || m == "EORQ")) {
+                    m == "SBCQ" || m == "ANDQ" || m == "ORAQ" || m == "EORQ")) {
                     ms.invalidateReg(REG_A); ms.invalidateReg(REG_X);
                     ms.invalidateReg(REG_Y); ms.invalidateReg(REG_Z);
                 }
@@ -5691,7 +5699,7 @@ bool AssemblerOptimizer::optimizeInternal(
                 "lda", "ldx", "ldy", "ldz", "ldq", "adc", "sbc", "and", "ora", "eor", "cmp", "cpx", "cpy", "cpz",
                 "inc", "dec", "inx", "iny", "inz", "dex", "dey", "dez", "tax", "tay", "taz", "txa", "tya", "tza",
                 "tsx", "tsy", "pla", "plx", "ply", "plz", "asl", "lsr", "rol", "ror", "asr", "neg", "bit", "inw", "dew",
-                "adcq", "sbcq", "andq", "orq", "eorq", "cpq", "aslq", "lsrq", "rolq", "rorq", "asrq", "inq", "deq", "incq", "decq",
+                "adcq", "sbcq", "andq", "oraq", "eorq", "cpq", "aslq", "lsrq", "rolq", "rorq", "asrq", "inq", "deq", "incq", "decq",
                 "stq"};   // (its neg / neg prefix sets N and Z from A)
             static const std::set<std::string> neutral = {
                 "sta", "stx", "sty", "stz", "clc", "sec", "cld", "sed", "clv", "nop", "pha", "phx", "phy", "phz"};

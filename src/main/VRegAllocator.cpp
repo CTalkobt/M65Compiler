@@ -873,6 +873,17 @@ void VRegAllocator::assignLocations(const ir::Function& fn) {
             allocs_[lr.vregId] = {IN_ZP, fixedZpVregs_.at(lr.vregId), lr.type};
             continue;
         }
+        // a temporary stored into a local in the pool, its one use: on the
+        // local's bytes (#1242), if the local got some
+        if (auto hs = homeShareVregs_.find(lr.vregId);
+            hs != homeShareVregs_.end() && !localVarVregs.count(lr.vregId) && !crossesCall) {
+            auto la = allocs_.find(hs->second);
+            if (la != allocs_.end() && la->second.loc == IN_ZP &&
+                ir::typeSize(la->second.type) == ir::typeSize(lr.type)) {
+                allocs_[lr.vregId] = {IN_ZP, la->second.offset, lr.type};
+                continue;
+            }
+        }
 
         // Bug #179 fix: Locals (including parameters) MUST go to FRAME, never ZP.
         // They may be accessed by linked functions that expect frame offsets,

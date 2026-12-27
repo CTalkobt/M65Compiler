@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: long locals kept in the base page, worked on with the 45GS02's Q instructions (#1242)
+
+- Every local `long` / `unsigned long` was placed in memory as if its address were taken (`-Ralloc` said so), so a
+  32-bit value in a loop went through A/X/Y/Z and temporaries on every use. In a function that makes no calls a long
+  local now lives in the base page register pool, like a pointer or an int.
+- A value whose one use stores it into such a long is computed on the long's own bytes (`c ^= x`, `c = c >> 1`,
+  and a value from both arms of `?:`), not in a temporary copied over; `-Ralloc` reports it as computed in the
+  variable's home.
+- `and` / `or` / `xor` of a long with a base-page operand are one `andq` / `orq` / `eorq`, and a long shifted by 1 to
+  3 on its own bytes is `aslq` / `lsrq` / `asrq` there. ca45 also drops an `ldq X` after `stq X` when only pushes lie
+  between it and the next instruction that sets the flags.
+- crc32 over 1 KB (bitwise): 32,453 CIA ticks to 22,831 at -O2.
+- ca45: `orq` is read as `oraq` (the MEGA65 Book's name), but the optimizer knew it only as `ORQ`, so after an
+  `orq` it took A, X, Y and Z to hold what they held before it, and a constant store could take a register's stale
+  byte (`lda #0 / sta $34` became `sty $34`). The SSH key's base64 encoding went wrong this way once cc45 made `orq`.
+- Tests: `test_long_locals_xemu.c` (-O2 and -O0, both conventions); `test_assembler.sh`'s constant stores (`orq`).
+
 ### cc45: a volatile read made for its effect alone is made (#1230)
 
 - `REG(0xD01F);`, `(void)REG(x);`, `*p;`, `p[i];`, `v;` and `s.m;` of a volatile object produced no code at any
