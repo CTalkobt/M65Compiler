@@ -2162,6 +2162,22 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (#1244): a byte of a global array at a 16-bit index: the index's low
+# byte in Y, only the high bytes added (lda #<g / sta / lda i+1 / clc / adc
+# #>g / sta / ldy i); i < a constant: the high bytes first (lda i+1 / cmp #31
+# / bne)
+printf 'unsigned char g[8192];\nvoid f(unsigned int p) { unsigned int k; for (k = p; k < 8191; k += p) g[k] = 0; }\n' > build/test/test_elem_hiy.c
+if ./bin/cc45 -O2 -S -fno-lto build/test/test_elem_hiy.c -o build/test/test_elem_hiy.s >/dev/null 2>&1 &&
+   grep -A6 'lda #<_g' build/test/test_elem_hiy.s | grep -q 'adc #>_g' &&
+   grep -A6 'lda #<_g' build/test/test_elem_hiy.s | grep -q '^ *ldy ' &&
+   grep -A2 'cmp #31' build/test/test_elem_hiy.s | grep -q 'bne'; then
+    echo "SUCCESS: a byte array element: the index's low byte in Y; < a constant, high bytes first (#1244)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: byte array element by Y, or high-byte-first compare (#1244): $(grep -v '\.loc' build/test/test_elem_hiy.s | tr '\n' ';' | cut -c1-600)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

@@ -184,6 +184,9 @@ private:
     // baseStr can be "#symbol" (immediate) or memory operand
     // indexOp is the array index (can be immediate, operand, or vReg)
     // destZP is optional destination ZP address (e.g., "__zp_scratch"); if empty, result stays in A:X
+    // a byte of a global array at a 16-bit index: __zp_scratch = the base's
+    // low byte, its high byte plus the index's; Y the index's low byte (#1244)
+    bool emitElemHiY(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset);
     void emitArrayElemAddr(const std::string& baseStr, const ir::Operand& indexOp, int stride,
                            const std::string& destZP = "");
 
