@@ -35,6 +35,9 @@ public:
     // vregs kept at a fixed ZP address outside the pool (a leaf function's
     // parameters in the ZP parameter block)
     void setFixedZpVregs(const std::map<uint32_t, int>& m) { fixedZpVregs_ = m; }
+    // (temporary, local): the temporary placed on the local's ZP bytes, if the
+    // local got some (#1242: computed where it is stored, IRCodeGen::findPoolTargets)
+    void setHomeShareVregs(const std::map<uint32_t, uint32_t>& m) { homeShareVregs_ = m; }
 
     // (vreg, until): vreg stays live up to the definition of until
     void setLiveUntil(const std::vector<std::pair<uint32_t, uint32_t>>& v) { liveUntil_ = v; }
@@ -104,6 +107,7 @@ private:
     std::vector<std::pair<int,int>> freeFrameSlots_;  // {offset, size} of freed frame slots
     std::map<uint32_t, int> frameSlotSize_;     // frame slot size per vreg (aggregates > 2 bytes)
     std::map<uint32_t, int> fixedZpVregs_;
+    std::map<uint32_t, uint32_t> homeShareVregs_;
     std::set<uint32_t> pinnedFrameVregs_;      // locals/params/address-taken: never share their bytes
     bool frameSharing_ = false;
     std::map<uint32_t, int> frameShared_;

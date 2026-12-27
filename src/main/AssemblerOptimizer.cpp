@@ -3338,7 +3338,15 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (t && t->type == AssemblerParser::Statement::INSTRUCTION && t->label.empty() && !t->noOpt &&
                     !t->isSimulatedOp() && upper(t->instr.mnemonic) == "LDQ" && t->instr.mode == mode &&
                     t->instr.operand == op) {
-                    auto* after = nextLive(k + 1);
+                    // (past pushes: they change neither the flags nor Q, #1242)
+                    static const std::set<std::string> pushes = {"PHA", "PHX", "PHY", "PHZ"};
+                    size_t ak = k + 1;
+                    auto* after = nextLive(ak);
+                    while (after && after->type == AssemblerParser::Statement::INSTRUCTION && after->label.empty() &&
+                           !after->noOpt && !after->isSimulatedOp() && pushes.count(upper(after->instr.mnemonic))) {
+                        while (ak < parser->statements.size() && parser->statements[ak].get() != after) ++ak;
+                        after = nextLive(ak + 1);
+                    }
                     if (after && after->type == AssemblerParser::Statement::INSTRUCTION && after->label.empty() &&
                         !after->isSimulatedOp() && setsNZ.count(upper(after->instr.mnemonic))) {
                         report("redundant-load", t, "LDQ " + op + " eliminated (Q holds what STQ stored)");
