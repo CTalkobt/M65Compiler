@@ -16,7 +16,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   3 on its own bytes is `aslq` / `lsrq` / `asrq` there. ca45 also drops an `ldq X` after `stq X` when only pushes lie
   between it and the next instruction that sets the flags.
 - crc32 over 1 KB (bitwise): 32,453 CIA ticks to 22,831 at -O2.
-- Test: `test_long_locals_xemu.c` (-O2 and -O0, both conventions).
+- ca45: `orq` is read as `oraq` (the MEGA65 Book's name), but the optimizer knew it only as `ORQ`, so after an
+  `orq` it took A, X, Y and Z to hold what they held before it, and a constant store could take a register's stale
+  byte (`lda #0 / sta $34` became `sty $34`). The SSH key's base64 encoding went wrong this way once cc45 made `orq`.
+- Tests: `test_long_locals_xemu.c` (-O2 and -O0, both conventions); `test_assembler.sh`'s constant stores (`orq`).
 
 ### cc45: a volatile read made for its effect alone is made (#1230)
 

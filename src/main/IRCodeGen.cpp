@@ -809,6 +809,44 @@ void IRCodeGen::findPoolTargets(const ir::Function& fn) {
             if (ok) poolTargets_[t] = l;
         }
     }
+    if (poolTargets_.empty()) return;
+    // Not a value put together from bytes (findByteJoins: the root loads each
+    // byte where it lives, written over by then), nor one whose definition
+    // reads a value of the local's through a copy or a width change the code
+    // generator reads in place (truncAlias_, zextAlias_ ...: its bytes read
+    // after the definition has written some of the local's)
+    std::set<uint32_t> joined;
+    for (const auto& [root, bj] : findByteJoins(fn)) {
+        joined.insert(root);
+        joined.insert(bj.nodes.begin(), bj.nodes.end());
+    }
+    std::map<uint32_t, const ir::Inst*> defOne;
+    for (const auto& [v, at] : defsAt)
+        if (at.size() == 1) defOne[v] = &fn.blocks[at[0].first].insts[at[0].second];
+    for (auto it = poolTargets_.begin(); it != poolTargets_.end();) {
+        uint32_t t = it->first, l = it->second;
+        bool ok = !joined.count(t);
+        // the values of l read through such operations, from l up
+        std::set<uint32_t> fromL;
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const auto& [v, d] : defOne) {
+                if (fromL.count(v)) continue;
+                if (d->op != ir::Op::TRUNC && d->op != ir::Op::ZEXT && d->op != ir::Op::SEXT && d->op != ir::Op::COPY)
+                    continue;
+                if (d->src1.isVreg() && (d->src1.vregId == l || fromL.count(d->src1.vregId))) { fromL.insert(v); grew = true; }
+            }
+        }
+        for (const auto& [b, i] : defsAt[t]) {
+            const ir::Inst& d = fn.blocks[b].insts[i];
+            for (const ir::Operand* o : {&d.src1, &d.src2})
+                if (o->isVreg() && o->vregId != l && fromL.count(o->vregId) &&
+                    !(poolTargets_.count(o->vregId) && poolTargets_[o->vregId] == l))
+                    ok = false;
+        }
+        if (ok) ++it;
+        else it = poolTargets_.erase(it);
+    }
 }
 
 bool IRCodeGen::emitQShiftInPlace(const ir::Inst& inst, const char* qmn) {
@@ -5956,7 +5994,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                           (x.op == ir::Op::LOAD && x.args.empty())))
                         ok = false;
                 }
-                if (ok && !storeTargets_.count(d)) truncAlias_[d] = in.src1;
+                if (ok && !storeTargets_.count(d) && !poolTargets_.count(d)) truncAlias_[d] = in.src1;
             }
         }
         // A byte variable's ZEXT whose one use is a 16-bit ADD/SUB, AND/XOR or
@@ -6057,7 +6095,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                           (x.op == ir::Op::LOAD && x.args.empty())))
                         ok = false;
                 }
-                if (ok && !storeTargets_.count(d)) zextAlias_[d] = in.src1;
+                if (ok && !storeTargets_.count(d) && !poolTargets_.count(d)) zextAlias_[d] = in.src1;
             }
         }
         // #550: (unsigned long)x << k, x a byte or an int in the base page,
@@ -6073,7 +6111,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     continue;
                 uint32_t d = in.dest.vregId, sv = in.src1.vregId;
                 if (defs[d] != 1 || fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || fn.memoryVregs.count(sv) ||
-                    storeTargets_.count(d) || alloc_.getAlloc(sv).loc != VRegAllocator::IN_ZP)
+                    storeTargets_.count(d) || poolTargets_.count(d) || alloc_.getAlloc(sv).loc != VRegAllocator::IN_ZP)
                     continue;
                 auto uit = uses.find(d);
                 if (uit == uses.end() || uit->second.size() != 1 || uit->second[0].blk != b) continue;
@@ -6105,7 +6143,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         continue;
                     uint32_t d = in.dest.vregId;
                     if (defs[d] != 1 || fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || storeTargets_.count(d) ||
-                        zext32Shl_.count(d) || zextAlias_.count(d) || zextSkip_.count(d))
+                        poolTargets_.count(d) || zext32Shl_.count(d) || zextAlias_.count(d) || zextSkip_.count(d))
                         continue;
                     auto uit = uses.find(d);
                     if (uit == uses.end() || uit->second.size() != 1 || uit->second[0].blk != b) continue;
@@ -6200,7 +6238,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     for (const auto& x : blk2.insts)
                         for (const auto& ph : x.phiIncoming)
                             if (ph.first.isVreg() && ph.first.vregId == d) inPhi = true;
-                if (!inPhi && !storeTargets_.count(d)) globalLoadAlias_[d] = g;
+                if (!inPhi && !storeTargets_.count(d) && !poolTargets_.count(d)) globalLoadAlias_[d] = g;
             }
         }
     }
