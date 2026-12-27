@@ -426,7 +426,9 @@ for opt in "-O0" "" "-Os" "-fno-lto" "-fno-zpcall"; do
     [ "$n" = 6 ] && ok "cc45 $opt: each loop's budget met" || bad "cc45 $opt: each loop's budget met ($n of 6)"
 done
 $BIN/cc45 -O2 -fno-lto -S "$TMP/us.c" -o "$TMP/us.s45" 2> /dev/null
-for lb in '.loopbound 201, exact, "@for_cond' '.loopbound 41, exact' '.loopbound 121, exact' \
+# (v2's j only counts: a do-while counted down to 0, its body the header,
+# 40 passes, #1251)
+for lb in '.loopbound 201, exact, "@for_cond' '.loopbound 40, exact, "@for_body' '.loopbound 121, exact' \
           '.loopbound 201, exact, "@while_cond' '.loopbound 220, exact, "@do_body'; do
     has "cc45: $lb" "$TMP/us.s45" "$lb"
 done

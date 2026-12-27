@@ -25,7 +25,7 @@ assembler, not to this path.
 (from `-O4`), `optimizeConstArgs`, `optimizeParamNarrowing`, `optimizeStrengthReduction`,
 `optimizeAlgebraic`, `optimizeTypeNarrowing`, `optimizeBranchFold`,
 `optimizeConstVariables` (under `algebraic-simplify`), `optimizeCSE`,
-`optimizeShareDivMod`, `optimizeLICM`, `optimizeLoopFill` (`loop-fill`: a counted loop filling a byte array with a constant is one `memset`),
+`optimizeShareDivMod`, `optimizeLICM`, `optimizeLoopFill` (`loop-fill`: a counted loop filling a byte array with a constant is one `memset`), and after `optimizeCopyChains` `optimizeLoopCountDown` (`loop-count-down`: a counted loop whose variable only counts, counted down to 0 at the bottom),
 `optimizeLoopStrengthReduction`,
 `optimizeCopyChains`, then `optimizeTypeNarrowing`, `optimizeCopyChains`,
 `optimizeAddrElemFusion`, `optimizeStrengthReduction` and `optimizeAlgebraic`

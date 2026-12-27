@@ -23,7 +23,9 @@
 // immediate reads no byte of the block; #1131 in the dead-store pass's)
 static bool immAboveBasePage(AssemblerParser* parser, const AssemblerParser::Statement* t) {
     std::string sym = t->instr.operand;
-    sym.erase(std::remove_if(sym.begin(), sym.end(), [](char c) { return c == '#' || c == '<' || c == '>' || c == ' '; }),
+    // (#<(_a-2): the symbol inside the parentheses, #1251)
+    sym.erase(std::remove_if(sym.begin(), sym.end(), [](char c) {
+                  return c == '#' || c == '<' || c == '>' || c == ' ' || c == '(' || c == ')'; }),
               sym.end());
     if (!sym.empty() && parser->isExternSymbol(sym)) return true;
     std::string base = sym.substr(0, sym.find_first_of("+-"));
@@ -2807,12 +2809,44 @@ bool AssemblerOptimizer::optimizeInternal(
             };
             for (size_t i = 0; i < n; ++i) {
                 auto* t = st[at[i]].get();
+                // (add / sub / and / ora / eor / cmp.16 .AX, mem: mem's two
+                // bytes read, A and X written, no byte; an immediate none,
+                // #1251. Any other simulated op: all)
+                using ST = AssemblerParser::Statement;
+                bool axOp = t->type == ST::CMP16 || t->type == ST::ADD16 || t->type == ST::SUB16 ||
+                            t->type == ST::AND16 || t->type == ST::ORA16 || t->type == ST::EOR16 ||
+                            t->type == ST::ADDS16 || t->type == ST::SUBS16 || t->type == ST::CMP_S16;
+                if (axOp && t->instr.operand.rfind(".AX", 0) == 0) {
+                    succ[i].push_back(i + 1);
+                    std::string o = t->instr.operand.substr(t->instr.operand.find(',') == std::string::npos
+                                                            ? t->instr.operand.size() : t->instr.operand.find(',') + 1);
+                    o.erase(0, o.find_first_not_of(" \t"));
+                    if (!o.empty() && o[0] == '#') continue;
+                    uint32_t v = 0;
+                    bool known = false;
+                    if (t->exprTokenIndex >= 0) {
+                        try { v = parser->evaluateExpressionAt(t->exprTokenIndex, t->scopePrefix); known = true; }
+                        catch (...) {}
+                    }
+                    if (!known) gen[i].set();
+                    else for (uint32_t b = v; b < v + 2 && b < 256; b++) gen[i].set(b);
+                    continue;
+                }
                 if (t->type != AssemblerParser::Statement::INSTRUCTION) { gen[i].set(); succ[i].push_back(i + 1); continue; }
                 std::string tm = upper(t->instr.mnemonic);
                 AddressingMode md = t->instr.mode;
                 if (tm == "BSR") hasBsr = true;
                 auto target = [&](const std::string& l) {
                     auto it = labelPos.find(l);
+                    // (*+n, cc45's cpx / bne *+5 / cmp: the statement n bytes
+                    // on from the branch's start, by the sizes, #1251)
+                    if (it == labelPos.end() && l.size() > 2 && l[0] == '*' && l[1] == '+' &&
+                        l.find_first_not_of("0123456789", 2) == std::string::npos) {
+                        int want = std::stoi(l.substr(2)), acc = 0;
+                        size_t j = i;
+                        while (j < n && acc < want) { acc += st[at[j]]->size; j++; }
+                        if (acc == want && j <= n) { succ[i].push_back(j); return; }
+                    }
                     if (it == labelPos.end()) toAll[i] = true;
                     else succ[i].push_back(it->second);
                 };
@@ -3405,6 +3439,125 @@ bool AssemblerOptimizer::optimizeInternal(
                            lda->instr.mnemonic + ": N/Z reflect A)");
                     s->deleted = true; s->size = 0; changed = true;
                     ms.flags.setNZ(REG_A);
+                    continue;
+                }
+            }
+
+            // --- Bit test then the same shift on both paths (#1251) ---
+            //   bbr0 zp, L / lsr zp / <A> / bra M / L: lsr zp / M:
+            // is lsr zp / bcc M / <A> / M: (the shift puts bit 0 into C:
+            // crc32's c = c & 1 ? c >> 1 ^ K : c >> 1). lsr, lsrq or ror;
+            // also bbr7 with asl / rol. A straight-line (no label, branch or
+            // jump); L reached by the bbr alone
+            if (!s->noOpt && m.size() == 4 && (m == "BBR0" || m == "BBR7") && !s->instr.bitBranchTarget.empty()) {
+                auto& sts = parser->statements;
+                // (a label's references: branches, bit branches, directives)
+                auto refsOf = [&](const std::string& lab) {
+                    size_t colon = lab.find(':');
+                    std::string loc = lab.substr(colon == std::string::npos ? 0 : colon + 1);
+                    // (a local label, @l: only its own scope's references)
+                    std::string scope = colon == std::string::npos ? s->scopePrefix : lab.substr(0, colon + 1);
+                    bool local = !loc.empty() && loc[0] == '@';
+                    int refs = 0;
+                    for (const auto& t : sts) {
+                        if (t->deleted || (local && t->scopePrefix != scope)) continue;
+                        if (t->instr.operand == loc || t->instr.operand == lab || t->instr.bitBranchTarget == loc ||
+                            t->instr.bitBranchTarget == lab) refs++;
+                        if (t->type == AssemblerParser::Statement::DIRECTIVE && t->dir.name != "loop")
+                            for (const auto& a : t->dir.arguments) if (a.find(loc) != std::string::npos) refs += 2;
+                    }
+                    return refs;
+                };
+                auto noCode = [&](AssemblerParser::Statement* t) {
+                    return t->deleted || isLocDirective(t) ||
+                           (t->type == AssemblerParser::Statement::DIRECTIVE && t->label.empty() &&
+                            (t->dir.name == "loop" || t->dir.name == "loop_vars" || t->dir.name == "loopbound"));
+                };
+                auto skip = [&](size_t j) {   // the next statement with code (past labels nothing reaches)
+                    while (j < sts.size()) {
+                        auto* t = sts[j].get();
+                        if (noCode(t) || (t->type == AssemblerParser::Statement::NONE && !t->label.empty() &&
+                                          refsOf(t->label) == 0)) { j++; continue; }
+                        break;
+                    }
+                    return j;
+                };
+                auto up = [](std::string x) { std::transform(x.begin(), x.end(), x.begin(), ::toupper); return x; };
+                bool bit0 = m == "BBR0";
+                auto isShift = [&](AssemblerParser::Statement* t, bool labelled = false) {
+                    if (!t || t->type != AssemblerParser::Statement::INSTRUCTION || t->noOpt || (!labelled && !t->label.empty()))
+                        return false;
+                    std::string tm = up(t->instr.mnemonic);
+                    bool ok = bit0 ? (tm == "LSR" || tm == "LSRQ" || tm == "ROR") : (tm == "ASL" || tm == "ROL");
+                    return ok && t->instr.mode == AddressingMode::BASE_PAGE && t->instr.operand == s->instr.operand;
+                };
+                std::string L = s->instr.bitBranchTarget;
+                size_t j1 = skip(i + 1);
+                AssemblerParser::Statement* sh1 = j1 < sts.size() ? sts[j1].get() : nullptr;
+                size_t k = j1 + 1, braAt = SIZE_MAX;
+                bool ok = isShift(sh1);
+                while (ok) {
+                    k = skip(k);
+                    if (k >= sts.size()) { ok = false; break; }
+                    auto* t = sts[k].get();
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->noOpt) { ok = false; break; }
+                    std::string tm = up(t->instr.mnemonic);
+                    if (tm == "BRA") { braAt = k; break; }
+                    if ((tm.size() == 3 && tm[0] == 'B' && tm != "BIT") || tm.compare(0, 2, "BB") == 0 || tm == "JMP" ||
+                        tm == "JSR" || tm == "BSR" || tm == "RTS" || tm == "RTI" || tm == "BRK" || t->instr.mode == AddressingMode::RELATIVE) {
+                        ok = false; break;
+                    }
+                    k++;
+                }
+                // L: a label alone then the same shift, or the shift labelled L; then M
+                size_t lAt = SIZE_MAX, j2 = SIZE_MAX;
+                bool shiftHoldsL = false;
+                std::string full = s->scopePrefix + L;
+                if (ok) {
+                    size_t q = braAt + 1;
+                    while (q < sts.size() && noCode(sts[q].get())) q++;
+                    if (q < sts.size() && (sts[q]->label == full || sts[q]->label == L)) {
+                        lAt = q;
+                        shiftHoldsL = sts[q]->type == AssemblerParser::Statement::INSTRUCTION;
+                    } else ok = false;
+                    if (ok && !shiftHoldsL && sts[q]->type != AssemblerParser::Statement::NONE) ok = false;
+                }
+                if (ok) {
+                    j2 = shiftHoldsL ? lAt : skip(lAt + 1);
+                    ok = j2 < sts.size() && isShift(sts[j2].get(), shiftHoldsL) &&
+                         up(sts[j2]->instr.mnemonic) == up(sh1->instr.mnemonic);
+                }
+                std::string M = ok ? sts[braAt]->instr.operand : "";
+                if (ok) {   // M right after the second shift
+                    size_t q = j2 + 1;
+                    while (q < sts.size() && noCode(sts[q].get())) q++;
+                    std::string fm = sts[braAt]->scopePrefix + M;
+                    ok = q < sts.size() && !sts[q]->label.empty() && (sts[q]->label == fm || sts[q]->label == M);
+                }
+                if (ok) ok = refsOf(full) == 1;   // L reached from nowhere else
+                if (ok) {
+                    auto* bra = sts[braAt].get();
+                    report("bit-shift", s, m + " " + s->instr.operand + " then " + up(sh1->instr.mnemonic) +
+                                           " on both paths: the shift's carry branched on (BCC " + M + ")");
+                    // bbr -> the shift; the first shift -> bcc M; the bra and L's shift out
+                    s->instr = sh1->instr;
+                    s->size = sh1->size;
+                    s->exprTokenIndex = sh1->exprTokenIndex;
+                    sh1->instr = bra->instr;
+                    sh1->instr.mnemonic = "bcc";
+                    sh1->size = bra->size;
+                    sh1->exprTokenIndex = bra->exprTokenIndex;
+                    sh1->line = bra->line;
+                    bra->deleted = true; bra->size = 0;
+                    if (shiftHoldsL) {   // (the label stays: a statement of its own)
+                        sts[j2]->type = AssemblerParser::Statement::NONE;
+                        sts[j2]->instr = Instruction{};
+                        sts[j2]->size = 0;
+                    } else {
+                        sts[j2]->deleted = true; sts[j2]->size = 0;
+                    }
+                    changed = true;
+                    ms.invalidateAll();
                     continue;
                 }
             }
@@ -4895,6 +5048,13 @@ bool AssemblerOptimizer::optimizeInternal(
                 e = (rr & (reg == 'Y' || reg == 'Z' ? 4 : 2) ? RX : 0) | (rr & 1 ? RF : 0);
                 continue;
             }
+            // (a Q shift of memory, lsrq $30: no register read or written,
+            // the flags set; #1251)
+            if ((m == "lsrq" || m == "aslq" || m == "rolq" || m == "rorq" || m == "asrq") &&
+                (s->instr.mode == AddressingMode::BASE_PAGE || s->instr.mode == AddressingMode::ABSOLUTE)) {
+                e = WF | FALL;
+                continue;
+            }
             if (reg == 'X') {
                 if (readsX.count(m)) e |= RX;
                 if (writesX.count(m)) e |= WX;
@@ -5030,6 +5190,21 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             if (m == ld && (s->instr.mode == AddressingMode::IMMEDIATE ||
                             (reg != 'X' && reg != 'Z' && s->instr.mode == AddressingMode::BASE_PAGE))) {
+                // lda zp after dec / inc / a shift of the same byte, A not read
+                // after: N/Z are already the byte's (dec $38 / lda $38 / bne, #1251)
+                if (reg == 'A' && s->instr.mode == AddressingMode::BASE_PAGE && !(liveOut(i) & 1)) {
+                    long k = prevCode(i);
+                    std::string pm = k >= 0 ? lower(st[k]->instr.mnemonic) : "";
+                    if (k >= 0 && (pm == "dec" || pm == "inc" || pm == "asl" || pm == "lsr" || pm == "rol" || pm == "ror") &&
+                        st[k]->instr.mode == AddressingMode::BASE_PAGE && st[k]->instr.operand == s->instr.operand) {
+                        report("flag-reload", s, "LDA " + s->instr.operand + " eliminated (A not read; N/Z from " +
+                                                 upper(pm) + " " + st[k]->instr.operand + ")");
+                        s->deleted = true;
+                        s->size = 0;
+                        changed = true;
+                        continue;
+                    }
+                }
                 if (liveOut(i) == 0) {
                     report(reg == 'X' ? "dead-ldx" : reg == 'Y' ? "dead-ldy" : reg == 'Z' ? "dead-ldz" : "dead-lda", s, upper(ld) + " " + s->instr.operand + " eliminated (" + std::string(1, reg) +
                                            " written before it is read)");
