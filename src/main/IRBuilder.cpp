@@ -2961,6 +2961,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
                     if (inst.op == ir::Op::ASM_INLINE) continue;
                     if (inst.op == ir::Op::CPU_REG_WRITE || inst.op == ir::Op::CPU_FLAG_WRITE) continue;
                     if (currentFunc_->memoryVregs.count(inst.dest.vregId)) continue;
+                    if (effectReadVregs_[currentFunc_->name].count(inst.dest.vregId)) continue;   // (#1230)
                     if (readVregs.find(inst.dest.vregId) == readVregs.end()) {
                         inst.op = ir::Op::NOP;
                         changed = true;
@@ -4968,6 +4969,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
     // (a struct with a volatile member: its loads are never reused either, #825)
     const bool volatilePart = node.pointerLevel == 0 && !typeHasNoVolatile(node.type, 0);
     if (node.isVolatile || volatilePart) volatileNames_.insert(node.name);
+    if (node.pointerLevel > 0 && (node.pointeeVolatile || !typeHasNoVolatile(node.type, 0)))
+        volatilePointeeNames_.insert(node.name);   // (what it points to: #1230)
     // extern in a block: the file-scope variable (a local of the name hidden
     // to the block's end, which restores it: saveShadowed), declared as at
     // file scope
@@ -9727,7 +9730,81 @@ void IRBuilder::noteFormatNeeds(FunctionCall& call) {
 
 void IRBuilder::visit(ExpressionStatement& node) {
     if (auto* call = dynamic_cast<FunctionCall*>(node.expression.get())) simplifyPrintfCall(*call);
-    if (node.expression) node.expression->accept(*this);
+    if (node.expression) evalForEffect(node.expression.get());
+}
+
+// An expression evaluated for its effect alone (a statement): a read of a
+// volatile object is an effect (C11 5.1.2.3p2), so its load stays though
+// nothing uses the value (#1230): REG(x); (void)*p; v; a, *p;
+void IRBuilder::evalForEffect(Expression* e) {
+    auto* c = dynamic_cast<CastExpression*>(e);
+    if (c && c->pointerLevel == 0 && c->targetType == "void" && c->expression && readsVolatile(c->expression.get())) {
+        evalForEffect(c->expression.get());
+        return;
+    }
+    auto* b = dynamic_cast<BinaryOperation*>(e);
+    if (b && b->op == "," && b->left && b->right && (readsVolatile(b->left.get()) || readsVolatile(b->right.get()))) {
+        evalForEffect(b->left.get());
+        evalForEffect(b->right.get());
+        return;
+    }
+    e->accept(*this);
+    if (currentFunc_ && lastValue_.isVreg() && readsVolatile(e)) effectReadVregs_[currentFunc_->name].insert(lastValue_.vregId);
+}
+
+// Whether e's value is read from a volatile object: a volatile variable, a
+// volatile member, or what a pointer to volatile points to. Pointers whose
+// target may be volatile (not a plain T *, #825) count: a statement that
+// only reads is rare, and keeping its load costs little
+bool IRBuilder::readsVolatile(Expression* e) {
+    if (!e) return false;
+    if (auto* c = dynamic_cast<CastExpression*>(e))
+        return c->pointerLevel == 0 && c->targetType != "void" && readsVolatile(c->expression.get());
+    if (auto* v = dynamic_cast<VariableReference*>(e)) return nameVolatile(v->name);
+    if (auto* u = dynamic_cast<UnaryOperation*>(e)) return u->op == "*" && pointsToVolatile(u->operand.get());
+    if (auto* a = dynamic_cast<ArrayAccess*>(e)) return pointsToVolatile(a->arrayExpr.get());
+    if (auto* m = dynamic_cast<MemberAccess*>(e)) {
+        if (memberVolatile(*m)) return true;
+        return m->isArrow ? pointsToVolatile(m->structExpr.get()) : readsVolatile(m->structExpr.get());
+    }
+    return false;
+}
+
+// A variable declared volatile (anywhere in its type), or a local or
+// parameter the builder keeps as volatile
+bool IRBuilder::nameVolatile(const std::string& name) {
+    if (volatileNames_.count(name)) return true;
+    auto it = locals_.find(name);
+    return currentFunc_ && it != locals_.end() && it->second.isVreg() &&
+           currentFunc_->volatileVregs.count(it->second.vregId);
+}
+
+// Whether what pointer (or array) p reaches may be volatile
+bool IRBuilder::pointsToVolatile(Expression* p) {
+    if (!p) return false;
+    if (auto* c = dynamic_cast<CastExpression*>(p)) return c->pointerLevel > 0 && c->isVolatile;
+    // a constant address (the folder has made (volatile T *)a a literal):
+    // read alone, nearly always an I/O register
+    if (auto* l = dynamic_cast<IntegerLiteral*>(p)) return l->castPointerLevel > 0;
+    if (auto* v = dynamic_cast<VariableReference*>(p)) {
+        if (nameVolatile(v->name) || volatilePointeeNames_.count(v->name)) return true;
+        auto it = locals_.find(v->name);
+        return currentFunc_ && it != locals_.end() && it->second.isVreg() &&
+               !currentFunc_->plainPtrVregs.count(it->second.vregId);
+    }
+    if (auto* b = dynamic_cast<BinaryOperation*>(p))
+        return (b->op == "+" || b->op == "-") && (pointsToVolatile(b->left.get()) || pointsToVolatile(b->right.get()));
+    if (auto* u = dynamic_cast<UnaryOperation*>(p)) return u->op == "&" && readsVolatile(u->operand.get());
+    if (auto* m = dynamic_cast<MemberAccess*>(p)) return memberVolatile(*m);
+    return false;
+}
+
+// A struct member declared volatile (anywhere in its type)
+bool IRBuilder::memberVolatile(MemberAccess& m) {
+    IRTypeInfo ti = getExprTypeInfo(m.structExpr.get());
+    int off = 0;
+    IRMemberInfo* mi = findStructMember(getAggregateName(ti.typeName), m.memberName, off);
+    return mi && mi->isVolatile;
 }
 
 // printf("text") whose result is unused and whose text has no conversion

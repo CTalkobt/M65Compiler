@@ -1248,6 +1248,7 @@ std::unique_ptr<Statement> cloneAndSubstituteStatement(Statement* stmt, const st
         cloned->isSigned = var->isSigned;
         cloned->isPlainUnsigned = var->isPlainUnsigned;
         cloned->isVolatile = var->isVolatile;
+        cloned->pointeeVolatile = var->pointeeVolatile;
         cloned->isConst = var->isConst;
         cloned->isPointerConst = var->isPointerConst;
         cloned->isGlobal = var->isGlobal;
@@ -1352,6 +1353,7 @@ std::unique_ptr<Statement> cloneStatement(Statement* stmt) {
         cloned->isSigned = var->isSigned;
         cloned->isPlainUnsigned = var->isPlainUnsigned;
         cloned->isVolatile = var->isVolatile;
+        cloned->pointeeVolatile = var->pointeeVolatile;
         cloned->isConst = var->isConst;
         cloned->isPointerConst = var->isPointerConst;
         cloned->isGlobal = var->isGlobal;

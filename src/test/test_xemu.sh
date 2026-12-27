@@ -2535,6 +2535,15 @@ for pfmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpca
     xemu_case "FAIL: test_ptrdiff_far_xemu.c $pfname (compilation/linking failed)" "src/test-resources/test_ptrdiff_far_xemu.c" "build/test/test_ptrdiff_far_${pfname}_xemu.prg" "$pfconv $pfopt" -- "test_ptrdiff_far_$pfname" "build/test/test_ptrdiff_far_${pfname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: a volatile read made for its effect alone is made (#1230): CIA 1's
+# $DC0D cleared by REG(x);, (void)REG(x);, *p, p[0], a local and a
+# parameter pointer, a comma, a member; -O2 and -O0
+for vsmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpcall|-O0"; do
+    IFS='|' read -r vsname vsconv vsopt <<< "$vsmode"
+    echo "Testing test_volatile_stmt_xemu.c ($vsname; #1230)..."
+    xemu_case "FAIL: test_volatile_stmt_xemu.c $vsname (compilation/linking failed)" "src/test-resources/test_volatile_stmt_xemu.c" "build/test/test_volatile_stmt_${vsname}_xemu.prg" "$vsconv $vsopt" -- "test_volatile_stmt_$vsname" "build/test/test_volatile_stmt_${vsname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: __interrupt handlers run on their own base page (__zp_page_isr),
 # including after ROM calls, in both calling conventions
 for isrmode in "zp|" "stack|-fno-zpcall"; do
