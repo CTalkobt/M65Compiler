@@ -23,7 +23,7 @@
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-.global _tgi_setpattern, _tgi_setpattern_mono, _tgi_setsolid, ___tgi_pbar
+.global _tgi_setpattern, _tgi_setpattern_mono, _tgi_setsolid, ___tgi_pbar, ___tgi_pon
 .extern ___tgi_g_set
 .extern ___tgi_mode, __tgi_addr, _tgi_setpixel, _tgi_color
 
@@ -442,6 +442,17 @@ proc _tgi_setsolid
     .flag_clobbers N, Z
     lda #0
     sta __tp_on
+    rts
+    .func_flags zp_call
+endproc
+
+; unsigned char __tgi_pon(void): 1 while a pattern is set (tgi_polygon:
+; its columns then go to tgi_bar; tgi_polygon.c's weak default: 0)
+proc ___tgi_pon
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    lda __tp_on
+    ldx #0
     rts
     .func_flags zp_call
 endproc
