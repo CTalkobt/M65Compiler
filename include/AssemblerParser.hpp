@@ -449,6 +449,7 @@ public:
         bool deleted = false;
         bool seqRoutine = false;   // part of a routine SeqExtract made (not extracted again)
         bool noOpt = false;        // between .noopt_start and .noopt_end: no pass changes it
+        bool hyperTrap = false;    // a hypervisor trap ($D640-$D67F write) or the instruction after it (#1245)
         bool selfModified = false; // a store writes into it (sta lbl+1): left as written, #394
         bool noSeqExtract = false; // between .opt NoSeqExtract and .opt SeqExtract (#394)
         bool reportedLoopInline = false; // -Roptimizer said SeqExtract left its loop inline
