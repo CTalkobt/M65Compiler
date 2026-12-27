@@ -183,6 +183,12 @@ void OptimizationCatalog::initializeCatalog() {
         OptimizationCategory::SPEED, 1, -1, "-floop-fill", true, 3
     });
 
+    catalog_.push_back({
+        "LoopCountDown", "Loop Count-Down",
+        "A counted loop whose variable is only its counter (read nowhere but its test and step, unused after the loop) counts its trips down to 0: dec / bne",
+        OptimizationCategory::BOTH, 1, -1, "-floop-count-down", true, 3
+    });
+
     // Level 5: Advanced inlining and devirtualization
     catalog_.push_back({
         "CrossFunctionInlining", "Cross-Function Inlining",
@@ -364,6 +370,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"LICM",                 OptimizationImpl::IR_PASS,   "", 1},
         {"LoopStrengthReduction", OptimizationImpl::IR_PASS,  "", 1},
         {"LoopFill",             OptimizationImpl::IR_PASS,   "", 1},
+        {"LoopCountDown",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
         {"PostIncrementSink",    OptimizationImpl::IR_PASS,   "", 1},

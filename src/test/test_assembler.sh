@@ -1679,6 +1679,80 @@ else
     failed=$((failed + 1))
 fi
 
+# #1251: _b1 bbr0 $30 / lsr $30 / eor / bra / L: lsr $30 / M: is lsr /
+# bcc M (no bbr0, one lsr); _b2 the same with L also branched to from
+# elsewhere: left as written; _b3 dec $40 / lda $40 / bne, A not read: the
+# lda out; _b4 sta $32 before cmp.16 .AX, $34 / bne *+5 ..., $32 never read
+# after: the store out
+cat > build/test_cd1251.s45 << 'END'
+    .segment "code"
+    .global _b1, _b2, _b3, _b4
+proc _b1
+    .var cc45.fp = 0
+    bbr0 $30, @l
+    lsr $30
+    lda $30
+    eor #$8c
+    sta $30
+    bra @m
+@l:
+    lsr $30
+@m:
+    lda $30
+    sta $c000
+    rts
+endproc
+proc _b2
+    .var cc45.fp = 0
+    lda $31
+    beq @l
+    bbr0 $30, @l
+    lsr $30
+    lda #1
+    sta $31
+    bra @m
+@l:
+    lsr $30
+@m:
+    rts
+endproc
+proc _b3
+    .var cc45.fp = 0
+@top:
+    inc $41
+    dec $40
+    lda $40
+    bne @top
+    lda #0
+    rts
+endproc
+proc _b4
+    .var cc45.fp = 0
+    lda $36
+    ldx $37
+    sta $32
+    stx $33
+    cmp.16 .AX, $34
+    beq @out
+    lda #1
+@out:
+    rts
+endproc
+END
+D=$($AS -O2 -c build/test_cd1251.s45 -o build/test_cd1251.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_cd1251.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+cd_ok=1; cd_why=""
+P=$(proc_of b1); { [ "$(grep -c '^lsr ' <<< "$P")" -eq 1 ] && grep -q '^bcc' <<< "$P" && ! grep -q '^bbr0' <<< "$P"; } || { cd_ok=0; cd_why+=" b1"; }
+P=$(proc_of b2); { grep -q '^bbr0' <<< "$P" && [ "$(grep -c '^lsr ' <<< "$P")" -eq 2 ]; } || { cd_ok=0; cd_why+=" b2"; }
+P=$(proc_of b3); ! grep -q '^lda \$40' <<< "$P" || { cd_ok=0; cd_why+=" b3"; }
+P=$(proc_of b4); ! grep -q '^sta \$32' <<< "$P" || { cd_ok=0; cd_why+=" b4"; }
+if [ $cd_ok -eq 1 ]; then
+    echo "SUCCESS: bit test then shift as the carry; lda after dec left out; dead store before cmp.16 left out (#1251)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: #1251 ca45 cases:$cd_why: $(tr '\n' ';' <<< "$D")"
+    failed=$((failed + 1))
+fi
+
 # Dead base-page stores in an object (#827): a table of the file's own
 # segment indexed (sta _tab,y: its value the offset in DATA until linked) and
 # an ldax of an address read no base-page byte

@@ -596,6 +596,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -floop-idioms  Copy and fill loops of arrays as memmove / memset calls (off by default)" << std::endl;
                 std::cout << "  -floop-fill    A counted loop filling a byte array with a constant as one memset" << std::endl;
                 std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
+                std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;
+                std::cout << "                 at the bottom (dec / bne; on from -O1)" << std::endl;
                 std::cout << "  -Roptir        Report IR optimizer actions to stderr" << std::endl;
                 std::cout << "  -Rbudget       Report each __budget's cycles and bytes (notes; ca45 -Rbudget)" << std::endl;
                 std::cout << "  --call-times=FILE  The routines' times of an object or library, for exact budgets that\n"

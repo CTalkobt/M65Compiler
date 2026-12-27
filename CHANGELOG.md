@@ -4,6 +4,25 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: crc32 and sort ahead of Oscar64 (#1251)
+
+- cc45 `-floop-count-down` (from -O1, also at -Os): a counted loop whose variable only counts (read nowhere but its
+  test and step, unused after the loop) counts down to 0 and tests at the bottom, as a do-while: `for (b = 0; b < 8;
+  b++)` is `dec b` / `bne`, no `lda b` / `cmp #8` / `bcc`, no branch into the test or back to it. Its `.loopbound`
+  moves to the body. `matchForLoop` takes a loop whose exit is a block before it (an outer loop's test the inner one's
+  end was merged into); so does loop rotation.
+- ca45: `bbr0 zp, L` / `lsr zp` / ... / `bra M` / `L: lsr zp` / `M:` (bit 0 tested, then the same shift on both paths)
+  is `lsr zp` / `bcc M` / ... (also `lsrq`, `ror`; `bbr7` with `asl` / `rol`).
+- ca45: `lda zp` right after `dec` / `inc` / a shift of the same byte, A not read after, left out (the flags are the
+  byte's); a Q shift of memory reads no register.
+- ca45's base-page dead-store pass: a 16-bit simulated op `.AX, mem` reads `mem`'s two bytes (not every byte), a
+  branch to `*+n` is followed, `#<(sym-2)` of a label is no base-page address. A store of `a[j - 1]` to a temporary
+  nothing reads again is left out of sort's inner loop.
+- CIA ticks at -O2: crc32 13,805 → 11,163 (Oscar64 12,045), sort 106,104 → 99,877 (Oscar64 100,474); the others
+  unchanged.
+- Tests: `test_loop_count_down_xemu.c` (-O2 both conventions, -Os, -O0), test_compiler.sh, test_assembler.sh;
+  test_budget.sh's `v2` loop now `.loopbound 40, exact, "@for_body`.
+
 ### ca45: a write to the hypervisor's trap registers is a call; `<hyppo.h>` (#1245)
 
 - A write to `$D640`-`$D67F` traps to the hypervisor, which reads A, X, Y and Z and returns its results in them and

@@ -115,4 +115,6 @@ std::map<size_t, std::set<size_t>> naturalLoops(const Function& fn);
     void optimizeLoopStrengthReduction(Module& mod);
     // a byte array filled with a constant in a counted loop: memset (#1244)
     void optimizeLoopFill(Module& mod);
+    // a counted loop's counter alone counted down to 0
+    void optimizeLoopCountDown(Module& mod);
 }

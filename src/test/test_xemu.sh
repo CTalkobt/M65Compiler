@@ -2577,6 +2577,15 @@ for lfmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0"; do
     xemu_case "FAIL: test_loop_fill_xemu.c $lfname (compilation/linking failed)" "src/test-resources/test_loop_fill_xemu.c" "build/test/test_loop_fill_${lfname}_xemu.prg" "$lfconv $lfopt" -- "test_loop_fill_$lfname" "build/test/test_loop_fill_${lfname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: a counted loop's counter alone counted down to 0 at the bottom; a
+# bit test then the same shift as the shift's carry; dead stores before a
+# 16-bit compare (#1251)
+for cdmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r cdname cdconv cdopt <<< "$cdmode"
+    echo "Testing test_loop_count_down_xemu.c ($cdname; #1251)..."
+    xemu_case "FAIL: test_loop_count_down_xemu.c $cdname (compilation/linking failed)" "src/test-resources/test_loop_count_down_xemu.c" "build/test/test_loop_count_down_${cdname}_xemu.prg" "$cdconv $cdopt" -- "test_loop_count_down_$cdname" "build/test/test_loop_count_down_${cdname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: __interrupt handlers run on their own base page (__zp_page_isr),
 # including after ROM calls, in both calling conventions
 for isrmode in "zp|" "stack|-fno-zpcall"; do

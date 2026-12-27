@@ -4783,7 +4783,8 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
 // type, 0 to 2^bits - 1, not only those below the sign bit; still no wrap
 bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
                   size_t maxTrips = 255, bool truncInit = false, bool unsignedVals = false,
-                  const std::map<uint32_t, int64_t>* assumed = nullptr, bool fallIn = false) {
+                  const std::map<uint32_t, int64_t>* assumed = nullptr, bool fallIn = false,
+                  bool exitAnywhere = false) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -4795,6 +4796,20 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     for (size_t k = condIdx + 1; k < fn.blocks.size(); k++) {
         if (fn.blocks[k].label == br.dest.name && L.body == SIZE_MAX) L.body = k;
         if (fn.blocks[k].label == br.src2.name) { L.end = k; break; }
+    }
+    // (exitAnywhere: the exit may be a block before the loop, an outer
+    // loop's test the for's end was merged into: the increment is then the
+    // first for_inc after the body branching back to the condition)
+    if (exitAnywhere && L.body == condIdx + 1 && L.end == SIZE_MAX) {
+        for (size_t k = L.body + 1; k < fn.blocks.size(); k++) {
+            const Block& B = fn.blocks[k];
+            if (B.label.compare(0, 7, "for_inc") == 0 && !B.insts.empty() && B.insts.back().op == Op::BR &&
+                B.insts.back().src1.name == cl) { L.end = k + 1; break; }
+        }
+        bool inside = false;
+        for (size_t k = condIdx; k < L.end && L.end != SIZE_MAX; k++)
+            if (fn.blocks[k].label == br.src2.name) inside = true;
+        if (inside) return false;
     }
     if (L.body != condIdx + 1 || L.end == SIZE_MAX || L.end < L.body + 2) return false;
     L.inc = L.end - 1;
@@ -4969,6 +4984,176 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
 }
 
 } // namespace
+
+// Loop count-down: a counted loop whose variable is only its counter (set
+// before the loop, tested, stepped; read nowhere else, its value after the
+// loop unused) counts its trips down to 0: for (b = 0; b < 8; b++) is
+// b = 8 ... b = b - 1; b != 0, which is dec / bne, not inc / lda / cmp #8 /
+// bcc (crc32's bit loop, #1251)
+void optimizeLoopCountDown(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "LoopCountDown") || fn.blocks.size() < 4 || fn.staticLinkVreg >= 0) continue;
+        bool asmIn = false;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) if (in.op == Op::ASM_INLINE || in.op == Op::BR_INDIRECT) asmIn = true;
+        if (asmIn) continue;
+        // (the nops earlier passes left in a for's condition and increment:
+        // no code, but matchForLoop takes them for other work)
+        for (auto& b : fn.blocks)
+            if (b.label.compare(0, 8, "for_cond") == 0 || b.label.compare(0, 7, "for_inc") == 0)
+                b.insts.erase(std::remove_if(b.insts.begin(), b.insts.end(), [](const Inst& i) {
+                    return i.op == Op::NOP && !i.dest.isVreg() && !i.src1.isVreg() && !i.src2.isVreg() && i.args.empty();
+                }), b.insts.end());
+        for (size_t c = 1; c + 2 < fn.blocks.size(); c++) {
+            std::map<uint32_t, int> defCount;
+            for (const auto& b : fn.blocks)
+                for (const auto& i : b.insts) {
+                    if (i.dest.isVreg()) defCount[i.dest.vregId]++;
+                    if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) defCount[i.src2.vregId] += 2;
+                }
+            ForLoop L;
+            if (!matchForLoop(fn, c, defCount, L, 65535, true, true, nullptr, true, true)) continue;
+            size_t n = L.values.size();
+            if (n < 2 || (L.varType != Type::I8 && L.varType != Type::I16) ||
+                (L.varType == Type::I8 && n > 255) || fn.volatileVregs.count(L.var) ||
+                fn.memoryVregs.count(L.var))
+                continue;
+            uint32_t v = L.var;
+            auto usesVar = [&](const Inst& i) {
+                auto is = [&](const Operand& o) { return o.isVreg() && o.vregId == v; };
+                if (is(i.src1) || is(i.src2) || is(i.dest)) return true;
+                for (const auto& a : i.args) if (is(a)) return true;
+                return false;
+            };
+            // the condition: <consts / marks / nops> cmp v, const ; br_cond
+            Block& cb = fn.blocks[L.cond];
+            // (v read directly or through a zext / sext / copy of it: read by
+            // the compare alone, or by nothing)
+            Inst* cmp = nullptr;
+            std::set<uint32_t> exts;
+            bool ok = true;
+            for (size_t k = 0; k + 1 < cb.insts.size() && ok; k++) {
+                Inst& i = cb.insts[k];
+                if (i.op == Op::MARK || i.op == Op::NOP) { if (usesVar(i)) ok = false; continue; }
+                if (i.op == Op::CONST && !usesVar(i)) continue;
+                if ((i.op == Op::ZEXT || i.op == Op::SEXT || i.op == Op::COPY || i.op == Op::DEREF) &&
+                    i.src1.isVreg() && i.src1.vregId == v && i.dest.isVreg() && !cmp) {
+                    exts.insert(i.dest.vregId); continue;
+                }
+                if (i.op >= Op::CMP_EQ && i.op <= Op::CMP_GEU && i.src1.isVreg() &&
+                    (i.src1.vregId == v || exts.count(i.src1.vregId)) && !cmp &&
+                    cb.insts.back().src1.isVreg() && i.dest.isVreg() && i.dest.vregId == cb.insts.back().src1.vregId) {
+                    cmp = &i; continue;
+                }
+                ok = false;
+            }
+            if (!ok || !cmp) continue;
+            for (uint32_t e : exts) {
+                int uses = 0;
+                for (const auto& b : fn.blocks)
+                    for (const auto& i : b.insts) {
+                        if (i.src1.isVreg() && i.src1.vregId == e) uses++;
+                        if (i.src2.isVreg() && i.src2.vregId == e) uses++;
+                        for (const auto& a : i.args) if (a.isVreg() && a.vregId == e) uses++;
+                    }
+                if (uses != (cmp->src1.vregId == e ? 1 : 0)) ok = false;
+            }
+            if (!ok) continue;
+            // the increment: v's step alone (no other instruction there)
+            // (v, or a copy of it, plus or minus a constant, stored back:
+            // matchForLoop has checked the shape)
+            Block& ib = fn.blocks[L.inc];
+            std::set<uint32_t> vcopy{v};
+            for (size_t k = 0; k + 1 < ib.insts.size() && ok; k++) {
+                const Inst& i = ib.insts[k];
+                if (i.op == Op::NOP || i.op == Op::CONST) continue;
+                bool fromV = i.src1.isVreg() && vcopy.count(i.src1.vregId);
+                if ((i.op == Op::DEREF || i.op == Op::COPY || i.op == Op::ZEXT || i.op == Op::SEXT ||
+                     i.op == Op::TRUNC || i.op == Op::ADD || i.op == Op::SUB) && fromV && i.dest.isVreg()) {
+                    vcopy.insert(i.dest.vregId); continue;
+                }
+                if (i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == v) continue;
+                ok = false;
+            }
+            // v read or written nowhere else: not in the body, not after the
+            // loop (only the store of its start before the condition)
+            Block& pb = fn.blocks[L.cond - 1];
+            Inst* init = nullptr;
+            for (size_t k = pb.insts.size(); k-- > 0;)
+                if (pb.insts[k].op == Op::STORE && pb.insts[k].src2.isVreg() && pb.insts[k].src2.vregId == v) {
+                    init = &pb.insts[k]; break;
+                }
+            if (!ok || !init) continue;
+            for (size_t b = 0; b < fn.blocks.size() && ok; b++) {
+                if (b == L.cond || b == L.inc) continue;
+                for (const auto& i : fn.blocks[b].insts)
+                    if (&i != init && usesVar(i)) { ok = false; break; }
+            }
+            if (!ok) continue;
+            Type t = L.varType;
+            uint32_t nv = fn.allocVreg();
+            fn.vregTypes[nv] = t;
+            Inst k0;
+            k0.op = Op::CONST;
+            k0.resultType = t;
+            k0.dest = Operand::vreg(nv, t);
+            k0.src1 = Operand::imm((int64_t)n, t);
+            k0.loc = init->loc;
+            init->src1 = Operand::vreg(nv, t);
+            size_t at = (size_t)(init - &pb.insts[0]);
+            pb.insts.insert(pb.insts.begin() + at, k0);
+            // a do-while: n >= 1 trips, so the first test always holds. The
+            // condition block keeps no test (it falls into the body), the
+            // step tests: v = v - 1; v != 0 -> body, else out (dec / bne;
+            // no branch into the test, none back to it)
+            std::string bodyLabel = fn.blocks[L.body].label, outLabel = cb.insts.back().src2.name;
+            Type ct = cmp->resultType;
+            SourceLoc cloc = cmp->loc;
+            uint32_t cv = cmp->dest.vregId;
+            Inst mark;
+            bool haveMark = false;
+            for (auto it = cb.insts.begin(); it != cb.insts.end();) {
+                if (it->op == Op::MARK && it->asmText.compare(0, 11, ".loopbound ") == 0) {
+                    // (the header the body now: it runs n times, not n + 1)
+                    mark = *it;
+                    size_t sp = mark.asmText.find_first_of(", ", 11);
+                    mark.asmText = ".loopbound " + std::to_string(n) + (sp == std::string::npos ? "" : mark.asmText.substr(sp));
+                    haveMark = true;
+                    it = cb.insts.erase(it);
+                } else if (it->op == Op::BR_COND || (it->dest.isVreg() && (it->dest.vregId == cv || exts.count(it->dest.vregId)))) {
+                    it = cb.insts.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (haveMark) fn.blocks[L.body].insts.insert(fn.blocks[L.body].insts.begin(), mark);
+            // the step: v = v - 1
+            Inst br = ib.insts.back();
+            SourceLoc loc = br.loc;
+            ib.insts.clear();
+            uint32_t dv = fn.allocVreg();
+            fn.vregTypes[dv] = t;
+            Inst sub;
+            sub.op = Op::SUB; sub.resultType = t; sub.loc = loc;
+            sub.dest = Operand::vreg(dv, t); sub.src1 = Operand::vreg(v, t); sub.src2 = Operand::imm(1, t);
+            Inst st;
+            st.op = Op::STORE; st.resultType = t; st.loc = loc;
+            st.src1 = Operand::vreg(dv, t); st.src2 = Operand::vreg(v, t);
+            ib.insts.push_back(sub);
+            ib.insts.push_back(st);
+            Inst ne;
+            ne.op = Op::CMP_NE; ne.resultType = ct; ne.loc = cloc;
+            ne.dest = Operand::vreg(cv, ct); ne.src1 = Operand::vreg(v, t); ne.src2 = Operand::imm(0, t);
+            Inst bc;
+            bc.op = Op::BR_COND; bc.loc = br.loc;
+            bc.src1 = Operand::vreg(cv, ct); bc.dest = Operand::label(bodyLabel); bc.src2 = Operand::label(outLabel);
+            ib.insts.push_back(ne);
+            ib.insts.push_back(bc);
+            trace("loop-count-down", fn.name, "@" + cb.label + ": " + std::to_string(n) +
+                  " trips, counted down to 0 at the bottom", cloc);
+        }
+    }
+}
 
 // A loop that fills a byte array with a constant (#1244):
 //   for (i = A; i <= B; i++) g[i] = c;      (or <, i of 8 or 16 bits)
@@ -7239,7 +7424,8 @@ void foldElemIndexOffset(Module& mod) {
 // the body; the block before the loop branches to the test once. The same
 // code (the latch's branch becomes the entry's), one branch less an
 // iteration. Only a one-block test whose branch goes to the block after it
-// and out of the loop, and the last branch back to it (a continue's stay).
+// and out of the loop (past the latch or before the test), and the last
+// branch back to it (a continue's stay).
 // The functions on decides; returns those it changed. (Run by CodegenStage
 // on the finished IR, which keeps a function's rotation only when it is no
 // larger in the assembled object.)
@@ -7299,7 +7485,9 @@ std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool
             if (t == at.end() || f == at.end()) continue;
             size_t in = t->second, out = f->second;
             if (in != h + 1) std::swap(in, out);
-            if (in != h + 1 || out <= latch) continue;
+            // (the exit after the latch, or before the loop: an outer loop's
+            // test the inner one's end was merged into, #1251)
+            if (in != h + 1 || (out <= latch && out >= h)) continue;
             // the block before falls into H: it branches there now
             Block& P = fn.blocks[h - 1];
             if (!ends(P)) {
@@ -7775,6 +7963,9 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // and the copies its narrowing leaves
         {"TypeNarrowing",     optimizeTypeNarrowing},
         {"CopyPropagation",   optimizeCopyChains},
+        // a counted loop's counter alone: down to 0 (#1251; after
+        // LoopStrengthReduction, which can leave the index only counting)
+        {"LoopCountDown",     optimizeLoopCountDown},
         {"AddrElemFusion",    optimizeAddrElemFusion},
         // again: constants the passes above made visible (a char divided by
         // a constant: the promoted divisor became a constant only now)
