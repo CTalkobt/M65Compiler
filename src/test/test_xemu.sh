@@ -2527,6 +2527,14 @@ for pdmode in "stack|-fno-zpcall" "zp|"; do
     xemu_case "FAIL: test_ptrdiff_xemu.c $pdname (compilation/linking failed)" "src/test-resources/test_ptrdiff_xemu.c" "build/test/test_ptrdiff_${pdname}_xemu.prg" "$pdflags" -- "test_ptrdiff_$pdname" "build/test/test_ptrdiff_${pdname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: pointer differences with the addresses 32768 bytes or more apart
+# (#1238): ints, longs, structs, 2-D rows, near and used; -O2 and -O0
+for pfmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpcall|-O0"; do
+    IFS='|' read -r pfname pfconv pfopt <<< "$pfmode"
+    echo "Testing test_ptrdiff_far_xemu.c ($pfname; #1238)..."
+    xemu_case "FAIL: test_ptrdiff_far_xemu.c $pfname (compilation/linking failed)" "src/test-resources/test_ptrdiff_far_xemu.c" "build/test/test_ptrdiff_far_${pfname}_xemu.prg" "$pfconv $pfopt" -- "test_ptrdiff_far_$pfname" "build/test/test_ptrdiff_far_${pfname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: __interrupt handlers run on their own base page (__zp_page_isr),
 # including after ROM calls, in both calling conventions
 for isrmode in "zp|" "stack|-fno-zpcall"; do
