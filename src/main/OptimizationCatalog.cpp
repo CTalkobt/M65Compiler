@@ -173,8 +173,14 @@ void OptimizationCatalog::initializeCatalog() {
 
     catalog_.push_back({
         "LoopStrengthReduction", "Loop Strength Reduction",
-        "Replace g[i] (element size not a power of 2) and i * K in a loop over i with a variable stepped by i's step times the size",
+        "Replace g[i] (element size 1 or not a power of 2) and i * K in a loop over i with a variable stepped by i's step times the size",
         OptimizationCategory::BOTH, 1, -1, "-floop-strength-reduction", true, 3
+    });
+
+    catalog_.push_back({
+        "LoopFill", "Loop Fill",
+        "A counted loop filling a global byte array of more than 256 bytes with a constant (16 bytes or more) is one memset, a DMA fill job (off at -Os)",
+        OptimizationCategory::SPEED, 1, -1, "-floop-fill", true, 3
     });
 
     // Level 5: Advanced inlining and devirtualization
@@ -357,6 +363,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"CommonSubexprElim",    OptimizationImpl::IR_PASS,   "", 1},
         {"LICM",                 OptimizationImpl::IR_PASS,   "", 1},
         {"LoopStrengthReduction", OptimizationImpl::IR_PASS,  "", 1},
+        {"LoopFill",             OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
         {"PostIncrementSink",    OptimizationImpl::IR_PASS,   "", 1},

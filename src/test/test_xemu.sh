@@ -2562,6 +2562,13 @@ for c32mode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0" "stack_O0|-fno-zpc
     xemu_case "FAIL: test_cond32_xemu.c $c32name (compilation/linking failed)" "src/test-resources/test_cond32_xemu.c" "build/test/test_cond32_${c32name}_xemu.prg" "$c32conv $c32opt" -- "test_cond32_$c32name" "build/test/test_cond32_${c32name}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
+# Test: a loop filling a byte array with a constant is one memset (#1244)
+for lfmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0"; do
+    IFS='|' read -r lfname lfconv lfopt <<< "$lfmode"
+    echo "Testing test_loop_fill_xemu.c ($lfname; #1244)..."
+    xemu_case "FAIL: test_loop_fill_xemu.c $lfname (compilation/linking failed)" "src/test-resources/test_loop_fill_xemu.c" "build/test/test_loop_fill_${lfname}_xemu.prg" "$lfconv $lfopt" -- "test_loop_fill_$lfname" "build/test/test_loop_fill_${lfname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: __interrupt handlers run on their own base page (__zp_page_isr),
 # including after ROM calls, in both calling conventions
 for isrmode in "zp|" "stack|-fno-zpcall"; do
