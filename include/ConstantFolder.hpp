@@ -414,6 +414,7 @@ public:
         } else {
             auto c = std::make_unique<CastExpression>(node.targetType, node.pointerLevel, node.isSigned, std::move(operand));
             c->encoding = node.encoding;   // (#778)
+            c->isVolatile = node.isVolatile;   // ((volatile T *)e: #1230)
             lastExpr = copyPos(std::move(c), node);
         }
     }
@@ -498,6 +499,7 @@ public:
         decl->alignmentExpr = std::move(alignmentExpr);
         decl->alignment = node.alignment;
         decl->isVolatile = node.isVolatile;
+        decl->pointeeVolatile = node.pointeeVolatile;   // (volatile T *p: #1230)
         decl->encoding = node.encoding;   // (#778)
         decl->isConst = node.isConst;
         decl->isPointerConst = node.isPointerConst;

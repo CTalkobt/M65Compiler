@@ -87,6 +87,11 @@ public:
     void visit(GotoStatement& node) override;
     void visit(LabelledStatement& node) override;
     void visit(ExpressionStatement& node) override;
+    void evalForEffect(Expression* e);              // (#1230)
+    bool readsVolatile(Expression* e);
+    bool nameVolatile(const std::string& name);
+    bool pointsToVolatile(Expression* p);
+    bool memberVolatile(MemberAccess& m);
     void visit(IfStatement& node) override;
     void visit(WhileStatement& node) override;
     void visit(DoWhileStatement& node) override;
@@ -274,6 +279,10 @@ private:
     // (IRBuilderLoopIdiom.cpp) a copy / fill loop as memmove / memset calls
     bool tryLoopIdiom(ForStatement& node);
     std::set<std::string> volatileNames_;   // variables declared volatile (loop idioms leave them)
+    std::set<std::string> volatilePointeeNames_;   // pointers to volatile (volatile T *p; #1230)
+    // by function: vRegs holding a volatile read made for its effect alone
+    // (REG(x); (void)*p; #1230), whose loads the dead-code pass keeps
+    std::map<std::string, std::set<uint32_t>> effectReadVregs_;
     void restoreShadowed(std::vector<std::function<void()>>& r);
     // Struct/union and float returns use a caller-allocated result buffer passed
     // as a hidden first parameter "__sret" (the callee also returns it in AX).

@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a volatile read made for its effect alone is made (#1230)
+
+- `REG(0xD01F);`, `(void)REG(x);`, `*p;`, `p[i];`, `v;` and `s.m;` of a volatile object produced no code at any
+  optimisation level: the builder's dead-code pass dropped a load nothing used. Reading a volatile object is an effect
+  (C11 5.1.2.3), and many MEGA65 registers act when read (the sprite collisions, `$D019`, the CIAs' interrupt flags,
+  FIFOs), so the idiomatic `REG(x);` to clear one silently did nothing. Such a statement's load is now kept; a read
+  through a constant address counts as volatile.
+- The constant folder dropped `volatile` from `volatile T *p` and from `(volatile T *)e`, so the compiler treated
+  such pointers as plain ones and could forward a value stored through one to a later read (#825). It keeps them now.
+- Test: `test_volatile_stmt_xemu.c` (CIA 1's `$DC0D` cleared by reading it; -O2 and -O0, both conventions).
+
 ### cc45: pointer differences and constant pointer arithmetic count elements (#1238)
 
 - `p - q` with the addresses 32768 bytes or more apart gave the wrong count when the element is bigger than a byte
