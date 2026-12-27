@@ -5307,6 +5307,33 @@ void O45Linker::writeDebugFile(std::ostream& out, const std::string& program) co
         first = false;
     }
     out << "\n  },\n";
+    // (#1235) the call graph: each routine's calls and its worst-case stack and base-page use
+    out << "  \"callgraph\": [";
+    first = true;
+    auto list = [&](const std::vector<std::string>& v) {
+        std::string r = "[";
+        for (size_t k = 0; k < v.size(); k++) r += (k ? ", " : "") + esc(v[k]);
+        return r + "]";
+    };
+    for (const auto& r : routineUses()) {
+        out << (first ? "\n    " : ",\n    ") << "{\"name\": " << esc(r.name) << ", \"addr\": "
+            << (r.addr >= 0 ? std::to_string(r.addr) : "null") << ", \"calls\": " << list(r.calls)
+            << ", \"tail_calls\": " << list(r.tailCalls);
+        if (r.anyPointer) out << ", \"calls_any_pointer\": true";
+        if (!r.pointerSigs.empty()) out << ", \"calls_pointers\": " << list(r.pointerSigs);
+        if (r.addressTaken) out << ", \"address_taken\": true";
+        if (r.measured) {
+            out << ", \"stack\": " << (r.use.stackKnown ? std::to_string(r.use.stack) : "null");
+            if (!r.use.stackKnown) out << ", \"stack_why\": " << esc(r.use.stackWhy);
+            out << ", \"zp\": " << (r.use.zpKnown ? std::to_string(r.use.zp) : "null");
+            if (!r.use.zpWhy.empty()) out << ", \"zp_why\": " << esc(r.use.zpWhy);
+            if (!r.use.partial.empty())
+                out << ", \"partial\": " << list(std::vector<std::string>(r.use.partial.begin(), r.use.partial.end()));
+        }
+        out << "}";
+        first = false;
+    }
+    out << "\n  ],\n";
     out << "  \"variables\": [" << vars.str() << "\n  ]\n}\n";
 }
 
@@ -5598,6 +5625,26 @@ void O45Linker::writeMap(std::ostream& out) const {
         }
     }
 
+    // (#1235) each routine's worst-case stack and base-page use, its callees'
+    // included ("+": at least: a call outside the program or through a pointer
+    // not followed, a base-page access indexed by X or Y)
+    if (!routineUses().empty()) {
+        out << "\nStack and Base Page\n";
+        out << "-------------------\n";
+        size_t w = 0;
+        for (const auto& r : routineUses()) w = std::max(w, r.name.size());
+        for (const auto& r : routineUses()) {
+            if (!r.measured) continue;
+            std::string plus = r.use.partial.empty() ? "" : "+";
+            out << "  " << r.name << std::string(w + 2 - r.name.size(), ' ') << "stack "
+                << (r.use.stackKnown ? std::to_string(r.use.stack) + plus : "?") << "  zp "
+                << (r.use.zpKnown ? std::to_string(r.use.zp) + plus : "?");
+            if (!r.use.stackKnown) out << "  (stack: " << r.use.stackWhy << ")";
+            else if (!r.use.zpKnown) out << "  (zp: " << r.use.zpWhy << ")";
+            out << "\n";
+        }
+    }
+
     // What the -vv log says of calls through pointers and of the base page
     // (#595): the same lines, for a build that links against this program
     if (!mapPointerCalls_.empty()) {
@@ -5676,31 +5723,11 @@ void O45Linker::writeMap(std::ostream& out) const {
     }
 }
 
-// =============================================================================
-// __budget (#773): the budgets whose paths leave their object (OPT_BUDGET),
-// followed through the linked code (BudgetCheck.hpp). The results are kept
-// (budgetErrors(), budgetNoteList()): ln45 reports them after the link
-// =============================================================================
-void O45Linker::checkBudgets() {
-    budgetErrors_.clear();
-    budgetNoteList_.clear();
-    std::vector<budget::ObjectBudgets> per(objects_.size());
-    bool any = false;
-    for (size_t i = 0; i < objects_.size(); i++) {
-        std::vector<std::vector<uint8_t>> recs;
-        for (const auto& o : objects_[i].obj.options)
-            if (o.type == OPT_BUDGET) recs.push_back(o.data);
-        if (recs.empty()) continue;
-        if (!budget::decode(recs, per[i])) {
-            budgetErrors_.push_back("ln45: error: " + objects_[i].filename + ": malformed __budget record (OPT_BUDGET)");
-            continue;
-        }
-        any = any || !per[i].markers.empty();
-    }
-    if (!any) return;   // (only loops' bounds: no budget)
-
-    // the code's places: the resident text, each section's code, each code overlay's
-    budget::Input in;
+// The linked code as the __budget walker follows it (BudgetCheck.hpp): the
+// resident text, each section's code, each code overlay's; the routines'
+// names, the C lines and loops' bounds the objects record (per: their
+// OPT_BUDGET records decoded), and their budgets' markers
+void O45Linker::budgetInput(const std::vector<budget::ObjectBudgets>& per, budget::Input& in) const {
     in.linked = true;
     in.segments.push_back({"text", textBase_, &mergedText_, nullptr});
     for (size_t k = 0; k < sectCode_.size(); k++) {
@@ -5795,6 +5822,100 @@ void O45Linker::checkBudgets() {
             in.markers.push_back(m);
         }
     }
+}
+
+const std::vector<O45Linker::RoutineUse>& O45Linker::routineUses() const {
+    if (routineUsesDone_) return routineUses_;
+    routineUsesDone_ = true;
+    std::set<std::string> names;
+    for (const auto& [f, attr] : funcAttrs_)   // (a function's _f__sac body is _f's)
+        if (f.size() <= 5 || f.compare(f.size() - 5, 5, "__sac") != 0 || !funcAttrs_.count(f.substr(0, f.size() - 5)))
+            names.insert(f);
+    for (const auto& [from, tos] : callGraph_) {
+        names.insert(from);
+        names.insert(tos.begin(), tos.end());
+    }
+    // calls through pointers, as the -vv log and the map say them
+    std::map<std::string, std::vector<std::string>> sigs;
+    std::set<std::string> any, taken;
+    for (const auto& l : mapPointerCalls_) {
+        const std::string head = "call graph: ";
+        if (l.rfind(head, 0) != 0) continue;
+        std::string rest = l.substr(head.size());
+        size_t p;
+        if (rest.rfind("address of ", 0) == 0) {
+            std::string t = rest.substr(11);
+            taken.insert(t.substr(0, t.find(' ')));
+        } else if ((p = rest.find(" calls through any pointer")) != std::string::npos) {
+            any.insert(rest.substr(0, p));
+        } else if ((p = rest.find(" calls through pointers ")) != std::string::npos) {
+            sigs[rest.substr(0, p)].push_back(rest.substr(p + 24));
+        }
+    }
+    // the walker's input (the objects' loops' bounds and C lines), and where each routine starts
+    std::vector<budget::ObjectBudgets> per(objects_.size());
+    for (size_t i = 0; i < objects_.size(); i++) {
+        std::vector<std::vector<uint8_t>> recs;
+        for (const auto& o : objects_[i].obj.options)
+            if (o.type == OPT_BUDGET) recs.push_back(o.data);
+        if (!recs.empty() && !budget::decode(recs, per[i])) per[i] = budget::ObjectBudgets{};
+    }
+    budget::Input in;
+    budgetInput(per, in);
+    in.markers.clear();   // (the budgets are checkBudgets')
+    std::map<std::string, std::pair<int, uint32_t>> at;
+    for (const auto& [place, n] : in.names) at.emplace(n, place);
+    std::vector<std::pair<std::string, std::pair<int, uint32_t>>> routines;
+    for (const auto& n : names) {
+        RoutineUse r;
+        r.name = n;
+        auto g = globalSymbols_.find(n);
+        if (g != globalSymbols_.end()) r.addr = g->second;
+        auto cg = callGraph_.find(n);
+        if (cg != callGraph_.end())
+            for (const auto& to : cg->second) (tailOnlyEdges_.count({n, to}) ? r.tailCalls : r.calls).push_back(to);
+        r.anyPointer = any.count(n) > 0;
+        r.addressTaken = taken.count(n) > 0;
+        if (sigs.count(n)) r.pointerSigs = sigs[n];
+        auto a = at.find(n);
+        if (a != at.end()) {
+            r.measured = true;
+            routines.push_back({n, a->second});
+        }
+        routineUses_.push_back(r);
+    }
+    const auto uses = budget::usage(in, routines);
+    size_t u = 0;
+    for (auto& r : routineUses_)
+        if (r.measured && u < uses.size()) r.use = uses[u++];
+    return routineUses_;
+}
+
+// =============================================================================
+// __budget (#773): the budgets whose paths leave their object (OPT_BUDGET),
+// followed through the linked code (BudgetCheck.hpp). The results are kept
+// (budgetErrors(), budgetNoteList()): ln45 reports them after the link
+// =============================================================================
+void O45Linker::checkBudgets() {
+    budgetErrors_.clear();
+    budgetNoteList_.clear();
+    std::vector<budget::ObjectBudgets> per(objects_.size());
+    bool any = false;
+    for (size_t i = 0; i < objects_.size(); i++) {
+        std::vector<std::vector<uint8_t>> recs;
+        for (const auto& o : objects_[i].obj.options)
+            if (o.type == OPT_BUDGET) recs.push_back(o.data);
+        if (recs.empty()) continue;
+        if (!budget::decode(recs, per[i])) {
+            budgetErrors_.push_back("ln45: error: " + objects_[i].filename + ": malformed __budget record (OPT_BUDGET)");
+            continue;
+        }
+        any = any || !per[i].markers.empty();
+    }
+    if (!any) return;   // (only loops' bounds: no budget)
+
+    budget::Input in;
+    budgetInput(per, in);
     budget::Result r = budget::run(in, budgetNotes_);
     budgetErrors_.insert(budgetErrors_.end(), r.errors.begin(), r.errors.end());
     budgetNoteList_ = r.notes;

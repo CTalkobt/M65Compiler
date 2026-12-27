@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45: each routine's worst-case stack and base-page use (#1235)
+
+- `ln45 -g`'s debug file has a `callgraph` section: every routine of the program (the library's too) with its calls,
+  tail calls, calls through pointers, and the most stack bytes and base-page bytes its paths use, its callees'
+  included, measured as `__budget`'s `stack = n` and `zp = n` are. What cannot be followed (a ROM call, a call through
+  a pointer, recursion, a stack switch, an indexed base-page access) is counted as far as it can be and named in
+  `partial`: the values are then at least these. The map has them too, in a new *Stack and Base Page* section. For an
+  IDE's call hierarchy (m65ide); no new option.
+
 ### cc45: a signed value read through `&` keeps its sign; addresses compare unsigned (#1233)
 
 - `*&v`, `(&a[0])[i]`, `(a + 0)[i]`, `*(&s.x + i)` and the like read a `signed` `char` or `int` as unsigned: widened
