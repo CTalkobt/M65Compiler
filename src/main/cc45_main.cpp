@@ -594,6 +594,8 @@ int main(int argc, char** argv) {
                           << " -floop-invariant-code-motion; see doc/architecture/optimizations.md)" << std::endl;
                 std::cout << "  --future       Warn when an optimization that is not implemented yet is requested" << std::endl;
                 std::cout << "  -floop-idioms  Copy and fill loops of arrays as memmove / memset calls (off by default)" << std::endl;
+                std::cout << "  -floop-fill    A counted loop filling a byte array with a constant as one memset" << std::endl;
+                std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
                 std::cout << "  -Roptir        Report IR optimizer actions to stderr" << std::endl;
                 std::cout << "  -Rbudget       Report each __budget's cycles and bytes (notes; ca45 -Rbudget)" << std::endl;
                 std::cout << "  --call-times=FILE  The routines' times of an object or library, for exact budgets that\n"
@@ -804,6 +806,9 @@ int main(int argc, char** argv) {
                 if (config.optOverrides.emplace("LoopRotation", false).second) config.osNoRotate = true;
                 // (larger: the stores on entry, #776; __inline_var still honoured)
                 if (config.optOverrides.emplace("InlineVars", false).second) config.osNoInlineVars = true;
+                // (memset and its DMA job linked in: larger unless the
+                // program uses them anyway; -floop-fill takes them, #1244)
+                config.optOverrides.emplace("LoopFill", false);
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;

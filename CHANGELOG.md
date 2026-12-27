@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: byte-array loops: a constant fill is one memset, an index a stepped pointer (#1244)
+
+- `for (i = A; i <= B; i++) g[i] = c;` (or `<`; `i` of 8 or 16 bits, signed or unsigned) over a global byte array of
+  more than 256 bytes (a smaller one is `sta g,x`), with a constant `c` and a trip count known and at least 16, is a call of `memset(&g[A], c, n)` (a DMA fill job) and
+  `i = ` its final value. It was 17 instructions a byte. New pass `LoopFill` (`-floop-fill` / `-fno-loop-fill`), on
+  from `-O1` but not at `-Os` (memset and the DMA job linked in). The older `-floop-idioms` (#323) is unchanged.
+- Loop strength reduction takes byte arrays (element size 1) of more than 256 bytes with a 16-bit index: `if (g[i])`
+  in a loop over `i` reads through a pointer stepped by `inw`, not base + index into a pointer on every pass.
+- The sieve benchmark (8 KB, 10 passes): 514,167 CIA ticks to 383,659 at -O2 (Oscar64: 341,458).
+- Test: `test_loop_fill_xemu.c` (-O2 both conventions, -O0).
+
 ### cc45: 32-bit conditionals and long operations on a long's own bytes (#1243)
 
 - `if (x & K)` of a long with `K` a byte's mask (`x & 1`, `x & $80`) was a 32-bit `and` and a test of four bytes; the

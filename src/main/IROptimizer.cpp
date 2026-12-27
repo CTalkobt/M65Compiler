@@ -3954,7 +3954,19 @@ void optimizeLoopStrengthReduction(Module& mod) {
                     bool elem = in.op == Op::ADDR_ELEM;
                     if (elem && !in.args.empty() && in.args[0].isImm()) {
                         k = in.args[0].immVal;
-                        if (k <= 1 || isPow2(k) || !invariant(in.src1) || !varOf(in.src2, v, widened)) continue;
+                        // (a byte array too, #1244: a pointer stepped by 1 is one inw, not
+                        // base + index into a pointer on every pass; only for a 16-bit
+                        // index into a global of more than 256 bytes: a smaller one, or
+                        // a byte index, is read as abs,X / abs,Y)
+                        if (k < 1 || (k > 1 && isPow2(k)) || !invariant(in.src1) || !varOf(in.src2, v, widened)) continue;
+                        if (k == 1) {
+                            auto vt1 = fn.vregTypes.find(v);
+                            if (widened || vt1 == fn.vregTypes.end() || vt1->second != Type::I16 ||
+                                in.src1.kind != OperandKind::GLOBAL) continue;
+                            auto gv = std::find_if(mod.globals.begin(), mod.globals.end(),
+                                                   [&](const Module::GlobalVar& g) { return g.name == in.src1.name; });
+                            if (gv == mod.globals.end() || gv->size <= 256) continue;
+                        }
                         key = "e " + (in.src1.kind == OperandKind::GLOBAL ? in.src1.name : "%" + std::to_string(in.src1.vregId)) +
                               " " + std::to_string(in.elemOffset) + " " + std::to_string(k);
                     } else if ((in.op == Op::MUL || in.op == Op::MUL_U) && in.resultType == Type::I16) {
@@ -4771,7 +4783,7 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
 // type, 0 to 2^bits - 1, not only those below the sign bit; still no wrap
 bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
                   size_t maxTrips = 255, bool truncInit = false, bool unsignedVals = false,
-                  const std::map<uint32_t, int64_t>* assumed = nullptr) {
+                  const std::map<uint32_t, int64_t>* assumed = nullptr, bool fallIn = false) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -4872,10 +4884,14 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     // Initial value: the block before the condition stores a constant into v
     if (condIdx == 0) return false;
     const Block& pb = fn.blocks[condIdx - 1];
-    if (pb.insts.empty() || pb.insts.back().op != Op::BR || pb.insts.back().src1.name != cl) return false;
+    // (fallIn: the block may fall into the condition, ending in no branch)
+    bool falls = fallIn && !pb.insts.empty() && pb.insts.back().op != Op::BR && pb.insts.back().op != Op::BR_COND &&
+                 pb.insts.back().op != Op::BR_INDIRECT && pb.insts.back().op != Op::SWITCH &&
+                 pb.insts.back().op != Op::RET && pb.insts.back().op != Op::RET_VOID;
+    if (!falls && (pb.insts.empty() || pb.insts.back().op != Op::BR || pb.insts.back().src1.name != cl)) return false;
     int64_t init = 0;
     bool haveInit = false;
-    for (size_t k = pb.insts.size() - 1; k-- > 0;) {
+    for (size_t k = falls ? pb.insts.size() : pb.insts.size() - 1; k-- > 0;) {
         const Inst& i = pb.insts[k];
         if (i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == var) {
             haveInit = isConstOperand(fn, i.src1, init, defCount);
@@ -4953,6 +4969,154 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
 }
 
 } // namespace
+
+// A loop that fills a byte array with a constant (#1244):
+//   for (i = A; i <= B; i++) g[i] = c;      (or <, i of 8 or 16 bits)
+// is one call of memset(&g[A], c, n) (a DMA fill job) and i = its final
+// value. Taken when g is a global of more than 256 bytes (not volatile), i a
+// local in no memory, the trip count known and at least 16, and the body
+// nothing but the store (its constant and its address computed for it).
+void optimizeLoopFill(Module& mod) {
+    for (const auto& f : mod.functions)
+        if (f.name == "_memset" || f.name == "memset") return;   // (a memset of the program's own)
+    bool used = false;
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "LoopFill") || fn.blocks.size() < 4 || fn.staticLinkVreg >= 0) continue;
+        bool asmIn = false;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) if (in.op == Op::ASM_INLINE || in.op == Op::BR_INDIRECT) asmIn = true;
+        if (asmIn) continue;
+        for (size_t c = 0; c + 3 < fn.blocks.size(); c++) {
+            std::map<uint32_t, int> defCount, useCount, defs;
+            for (const auto& b : fn.blocks)
+                for (const auto& i : b.insts) {
+                    if (i.dest.isVreg()) { defCount[i.dest.vregId]++; defs[i.dest.vregId]++; }
+                    if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) defCount[i.src2.vregId] += 2;
+                    if (i.src1.isVreg()) useCount[i.src1.vregId]++;
+                    if (i.src2.isVreg()) useCount[i.src2.vregId]++;
+                    for (const auto& a : i.args) if (a.isVreg()) useCount[a.vregId]++;
+                }
+            ForLoop L;
+            if (!matchForLoop(fn, c, defCount, L, 1u << 16, false, true, nullptr, true)) continue;
+            if (L.values.size() < 16 || L.inc != L.body + 1) continue;
+            bool consecutive = true;
+            for (size_t k = 1; k < L.values.size(); k++)
+                if (L.values[k] != L.values[k - 1] + 1) { consecutive = false; break; }
+            if (!consecutive || fn.volatileVregs.count(L.var)) continue;
+            // the body: g[i] = c alone
+            const Block& bb = fn.blocks[L.body];
+            std::map<uint32_t, const Inst*> defIn;   // the body's definitions
+            const Inst* st = nullptr;
+            bool ok = true;
+            for (size_t k = 0; k < bb.insts.size() && ok; k++) {
+                const Inst& i = bb.insts[k];
+                if (i.op == Op::NOP || i.op == Op::MARK) continue;
+                if (i.op == Op::BR && k + 1 == bb.insts.size() && i.src1.name == fn.blocks[L.inc].label) continue;
+                if ((i.op == Op::CONST || i.op == Op::ADDR_ELEM || i.op == Op::ZEXT) && i.dest.isVreg() &&
+                    defs[i.dest.vregId] == 1 && useCount[i.dest.vregId] == 1) {
+                    defIn[i.dest.vregId] = &i;
+                    continue;
+                }
+                if (i.op == Op::STORE && i.resultType == Type::I8 && !st) { st = &i; continue; }
+                ok = false;
+            }
+            if (!ok || !st || !st->src1.isVreg() || !defIn.count(st->src1.vregId)) continue;
+            const Inst* cv = defIn[st->src1.vregId];
+            if (cv->op != Op::CONST || !cv->src1.isImm()) continue;
+            // the address: g + i (an addr_elem, or one fused into the store)
+            Operand base, idx;
+            int64_t stride = 0;
+            if (st->args.size() >= 3) {
+                base = st->args[0]; idx = st->args[1];
+                stride = st->args[2].isImm() ? st->args[2].immVal : 0;
+            } else if (st->src2.isVreg() && defIn.count(st->src2.vregId) && defIn[st->src2.vregId]->op == Op::ADDR_ELEM) {
+                const Inst* ae = defIn[st->src2.vregId];
+                base = ae->src1; idx = ae->src2;
+                stride = ae->args.empty() ? 2 : (ae->args[0].isImm() ? ae->args[0].immVal : 0);
+            } else continue;
+            if (stride != 1 || base.kind != OperandKind::GLOBAL || base.name.empty() ||
+                base.name.find_first_of("+-()<> ") != std::string::npos || mod.volatileGlobals.count(base.name))
+                continue;
+            // (an array of more than 256 bytes: a smaller one is filled by
+            // sta g,x / g,y, 4 instructions a byte, and a __budget can count it)
+            auto gv = std::find_if(mod.globals.begin(), mod.globals.end(),
+                                   [&](const Module::GlobalVar& g) { return g.name == base.name; });
+            if (gv == mod.globals.end() || gv->size <= 256) continue;
+            bool idxOk = idx.isVreg() && idx.vregId == L.var;
+            if (!idxOk && idx.isVreg() && defIn.count(idx.vregId)) {
+                const Inst* z = defIn[idx.vregId];
+                idxOk = z->op == Op::ZEXT && z->src1.isVreg() && z->src1.vregId == L.var;
+            }
+            if (!idxOk) continue;
+            // no way into the body or the increment but the loop's own
+            for (size_t b = 0; b < fn.blocks.size() && ok; b++) {
+                if (b == L.cond || b == L.body) continue;
+                for (const auto& i : fn.blocks[b].insts) {
+                    for (size_t t : {L.body, L.inc}) {
+                        const std::string& lb = fn.blocks[t].label;
+                        if (b == L.body && t == L.inc) continue;
+                        if ((i.op == Op::BR && i.src1.name == lb) ||
+                            (i.op == Op::BR_COND && (i.dest.name == lb || i.src2.name == lb)) ||
+                            (i.op == Op::SWITCH)) ok = false;
+                    }
+                }
+            }
+            if (!ok || fn.addressTakenLabels.count(fn.blocks[L.body].label) ||
+                fn.addressTakenLabels.count(fn.blocks[L.inc].label)) continue;
+
+            int64_t first = L.values.front(), n = (int64_t)L.values.size();
+            ir::SourceLoc loc = st->loc;
+            std::string endLabel = fn.blocks[L.end].label;
+            std::vector<Inst> out;
+            Operand addr = Operand::vreg(fn.allocVreg(), Type::PTR);
+            {
+                Inst a; a.op = Op::ADDR_GLOBAL; a.dest = addr; a.resultType = Type::PTR;
+                a.src1 = Operand::global(base.name); a.loc = loc;
+                out.push_back(a);
+                fn.vregTypes[addr.vregId] = Type::PTR;
+            }
+            if (first) {
+                Operand a2 = Operand::vreg(fn.allocVreg(), Type::PTR);
+                Inst a; a.op = Op::ADD; a.dest = a2; a.resultType = Type::PTR;
+                a.src1 = addr; a.src2 = Operand::imm(first, Type::I16); a.loc = loc;
+                out.push_back(a);
+                fn.vregTypes[a2.vregId] = Type::PTR;
+                addr = a2;
+            }
+            {
+                Inst call; call.op = Op::CALL_VOID; call.resultType = Type::VOID;
+                call.src1 = Operand::global("_memset");
+                call.args = {addr, Operand::imm(cv->src1.immVal & 0xFF, Type::I16), Operand::imm(n, Type::I16)};
+                call.callConv = CallConv::ZP;
+                call.loc = loc;
+                out.push_back(call);
+            }
+            {
+                Operand fv = Operand::vreg(fn.allocVreg(), L.varType);
+                fn.vregTypes[fv.vregId] = L.varType;
+                int64_t mask = L.varType == Type::I8 ? 0xFF : 0xFFFF;
+                Inst k; k.op = Op::CONST; k.dest = fv; k.resultType = L.varType;
+                k.src1 = Operand::imm(L.finalValue & mask, L.varType); k.loc = loc;
+                out.push_back(k);
+                Inst s; s.op = Op::STORE; s.resultType = L.varType; s.src1 = fv;
+                s.src2 = Operand::vreg(L.var, L.varType); s.loc = loc;
+                out.push_back(s);
+            }
+            {
+                Inst br; br.op = Op::BR; br.resultType = Type::VOID; br.src1 = Operand::label(endLabel); br.loc = loc;
+                out.push_back(br);
+            }
+            trace("loop-fill", fn.name, base.name + "[" + std::to_string(first) + ".." +
+                  std::to_string(first + n - 1) + "] = " + std::to_string(cv->src1.immVal & 0xFF) +
+                  ": memset (#1244)", loc);
+            fn.blocks[L.cond].insts = std::move(out);
+            fn.blocks.erase(fn.blocks.begin() + (long)L.body, fn.blocks.begin() + (long)L.inc + 1);
+            used = true;
+        }
+    }
+    if (used && std::find(mod.externs.begin(), mod.externs.end(), "_memset") == mod.externs.end())
+        mod.externs.push_back("_memset");
+}
 
 namespace {
 
@@ -7602,6 +7766,9 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // a global the loop reads and writes, in a temp for it (#1128)
         {"LICM",              optimizeLoopGlobals},
         // after LICM: g[r] hoisted out of an inner loop is reduced in the outer one
+        // a byte array filled with a constant: memset (#1244; before
+        // LoopStrengthReduction, which would step a pointer through it)
+        {"LoopFill",          optimizeLoopFill},
         {"LoopStrengthReduction", optimizeLoopStrengthReduction},
         {"CopyPropagation",   optimizeCopyChains},
         // again: copies merged (a ?: result's definitions are one vreg now),

@@ -113,4 +113,6 @@ std::map<size_t, std::set<size_t>> naturalLoops(const Function& fn);
     // (MUL by power-of-2 → LSL, DIV_U by power-of-2 → LSR, MOD_U by power-of-2 → AND)
     void optimizeStrengthReduction(Module& mod);
     void optimizeLoopStrengthReduction(Module& mod);
+    // a byte array filled with a constant in a counted loop: memset (#1244)
+    void optimizeLoopFill(Module& mod);
 }
