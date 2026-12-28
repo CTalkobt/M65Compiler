@@ -1178,6 +1178,31 @@ for fmt in d90 dnp d2m; do
     $DISK45 create "$H1082/n.$fmt" --dir-sectors 3 2>&1 | grep -q 'already puts files on any track' &&
         pass "$fmt --dir-sectors: refused, named the formats (#1082)" || fail "$fmt --dir-sectors not refused (#1082)"
 done
+# add -t / --type: the CBM type whatever the extension; without it .seq / .usr,
+# else PRG; an unknown type (REL) and a missing value refused
+TT="$TMPDIR/addtype"
+mkdir -p "$TT"
+printf 'TCH' > "$TT/font.vfn"
+printf 'x' > "$TT/a.seq"
+if $DISK45 create "$TT/t.d81" -n T >/dev/null 2>&1 &&
+   $DISK45 add "$TT/t.d81" "$TT/font.vfn" FONT.VFN -t usr >/dev/null 2>&1 &&
+   $DISK45 add "$TT/t.d81" "$TT/font.vfn" PLAIN >/dev/null 2>&1 &&
+   $DISK45 add "$TT/t.d81" "$TT/a.seq" ASEQ >/dev/null 2>&1 &&
+   $DISK45 add "$TT/t.d81" "$TT/a.seq" ASPRG --type PRG >/dev/null 2>&1 &&
+   $DISK45 add "$TT/t.d81" "$TT/font.vfn" ASS -t s >/dev/null 2>&1 &&
+   ! $DISK45 add "$TT/t.d81" "$TT/font.vfn" X -t rel 2>"$TT/e1" && grep -q "rel-create" "$TT/e1" &&
+   ! $DISK45 add "$TT/t.d81" "$TT/font.vfn" Y -t 2>/dev/null; then
+    l=$($DISK45 list "$TT/t.d81")
+    if echo "$l" | grep -q '"FONT.VFN".*USR' && echo "$l" | grep -q '"PLAIN".*PRG' && echo "$l" | grep -q '"ASEQ".*SEQ' &&
+       echo "$l" | grep -q '"ASPRG".*PRG' && echo "$l" | grep -q '"ASS".*SEQ' && ! echo "$l" | grep -q '"X"\|"Y"'; then
+        pass "add -t: the type given (usr, PRG, s), else the extension's, else PRG; rel and no value refused"
+    else
+        fail "add -t: $l"
+    fi
+else
+    fail "add -t: a command failed ($(cat "$TT/e1" 2>/dev/null))"
+fi
+
 # ============================================================================
 echo ""
 echo "disk45 tests: $passed passed, $failed failed"

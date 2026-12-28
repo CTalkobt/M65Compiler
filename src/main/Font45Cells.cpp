@@ -15,6 +15,7 @@ namespace font45 {
 std::vector<uint8_t> cellData(const Font& f, const CellOptions& o, bool proportional, int first, int last) {
     const bool ncm = o.ncm;
     const int charW = ncm ? 16 : 8;                     // a character's pixels across
+    const int charH = o.tall ? 16 : 8;                  // a cell's rows (tall: two characters)
     int extra = o.shadow >= 0 ? 1 : 0;                  // (the shadow's pixel below and right)
     int edge = o.edge >= 0 ? 1 : 0;                     // (the edge's pixel round the glyph)
     int maxW = 1;
@@ -23,10 +24,11 @@ std::vector<uint8_t> cellData(const Font& f, const CellOptions& o, bool proporti
         if (it != f.glyphs.end()) maxW = std::max(maxW, it->second.w);
     }
     int pixW = maxW + extra + 2 * edge, pixH = f.height + extra + 2 * edge;
-    int cols = (pixW + charW - 1) / charW, rows = (pixH + 7) / 8;
+    int cols = (pixW + charW - 1) / charW, rows = (pixH + charH - 1) / charH;
     int n = last - first + 1;
-    std::vector<uint8_t> out = {'F', '4', 1, (uint8_t)(rows * 8), (uint8_t)(f.baseline + edge), (uint8_t)first, (uint8_t)last,
-                                (uint8_t)(ncm ? 4 : 8), (uint8_t)((proportional ? 1 : 0) | (ncm ? 4 : 2)), (uint8_t)(cols * charW),
+    std::vector<uint8_t> out = {'F', '4', 1, (uint8_t)(rows * charH), (uint8_t)(f.baseline + edge), (uint8_t)first, (uint8_t)last,
+                                (uint8_t)(ncm ? 4 : 8), (uint8_t)((proportional ? 1 : 0) | (ncm ? 4 : 2) | (o.tall ? 8 : 0)),
+                                (uint8_t)(cols * charW),
                                 (uint8_t)cols, (uint8_t)rows};
     if (proportional)
         for (int c = first; c <= last; c++) {
@@ -42,9 +44,9 @@ std::vector<uint8_t> cellData(const Font& f, const CellOptions& o, bool proporti
         auto it = f.glyphs.find(c);
         const Glyph* g = it == f.glyphs.end() ? nullptr : &it->second;
         // the glyph's pixels as palette entries (0: transparent)
-        std::vector<int> pix((size_t)cols * charW * rows * 8, 0);
+        std::vector<int> pix((size_t)cols * charW * rows * charH, 0);
         auto lit = [&](int x, int y) { return g && g->at(x - edge, y - edge) >= 128; };
-        for (int y = 0; y < rows * 8; y++)
+        for (int y = 0; y < rows * charH; y++)
             for (int x = 0; x < cols * charW; x++) {
                 int v = 0;
                 uint8_t cov = g ? g->at(x - edge, y - edge) : 0;
@@ -59,11 +61,13 @@ std::vector<uint8_t> cellData(const Font& f, const CellOptions& o, bool proporti
                 }
                 pix[(size_t)y * cols * charW + x] = v;
             }
-        // the characters down each column, then the next column
+        // the characters down each column, then the next column (tall: a
+        // cell's even rows, then its odd rows)
         for (int cx = 0; cx < cols; cx++)
             for (int cy = 0; cy < rows; cy++)
-                for (int y = 0; y < 8; y++) {
-                    const int* row = &pix[(size_t)(cy * 8 + y) * cols * charW + cx * charW];
+                for (int k = 0; k < charH; k++) {
+                    const int y = o.tall ? (k & 7) * 2 + (k >> 3) : k;
+                    const int* row = &pix[(size_t)(cy * charH + y) * cols * charW + cx * charW];
                     if (ncm) {
                         for (int x = 0; x < 16; x += 2)   // (the left pixel the low nibble)
                             out.push_back((uint8_t)((row[x] & 15) | ((row[x + 1] & 15) << 4)));

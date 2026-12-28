@@ -71,7 +71,8 @@ void usage() {
         "                     or petscii; --count 256 (default) or 512\n"
         "  --tall             --charset: 8x16 characters (256, 4096 bytes) for CHARY16, the\n"
         "                     even rows first, the odd rows 2048 bytes later; a charset\n"
-        "                     input: read as 8x16 (4096 bytes)\n"
+        "                     input: read as 8x16 (4096 bytes); --fcm / --ncm: 16-row\n"
+        "                     cells (8x16 / 16x16), two characters each (font_put_cells)\n"
         "  --bpp 1|2|4        a <font.h> font, 1, 2 or 4 bits a pixel (coverage levels)\n"
         "  --vfn              a TGI vector font (.vfn, tgi_load_vectorfont): a Hershey font's\n"
         "                     strokes; any other font (TrueType: --size) filled with strokes,\n"
@@ -368,9 +369,15 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (f.height > 255) { std::cerr << "font45: glyphs over 255 rows high\n"; return 1; }
+        if (tall && !cellSet && format != "charset") {
+            std::cerr << "font45: --tall is for --charset (8x16 characters) or --fcm / --ncm (16-row cells)\n";
+            return 1;
+        }
         if (cellSet) {
+            cells.tall = tall;
             out = font45::cellData(f, cells, proportional, first, last);
             what = std::string(proportional ? "a proportional" : "a fixed") + " glyph set, " + (cells.ncm ? "NCM" : "FCM") +
+                   (tall ? (cells.ncm ? " 16x16 (CHARY16)" : " 8x16 (CHARY16)") : "") +
                    " characters " + std::to_string(out[10]) + " x " + std::to_string(out[11]) + " a glyph, codes " +
                    std::to_string(first) + "-" + std::to_string(last);
         } else {

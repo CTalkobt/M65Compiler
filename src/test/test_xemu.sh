@@ -4739,9 +4739,9 @@ if ./bin/font45 convert src/test-resources/font45/tiny.txt --vfn -o $VF/tiny.vfn
    ./bin/font45 convert src/test-resources/font45/tiny.txt --bpp 1 --encoding ascii -o $VF/tinyf.c >/dev/null 2>&1 &&
    ./bin/font45 convert src/test-resources/font45/tiny.bdf --bpp 1 --encoding ascii -o $VF/bdff.c >/dev/null 2>&1 &&
    ./bin/disk45 create $VF/vfn.d81 -n VFN >/dev/null 2>&1 &&
-   cp $VF/tiny.vfn $VF/tiny.usr && ./bin/disk45 add $VF/vfn.d81 $VF/tiny.usr TINY.VFN >/dev/null 2>&1 &&
-   cp $VF/bdf.vfn $VF/bdf.usr && ./bin/disk45 add $VF/vfn.d81 $VF/bdf.usr BDF.VFN >/dev/null 2>&1 &&
-   cp $VF/her.vfn $VF/her.usr && ./bin/disk45 add $VF/vfn.d81 $VF/her.usr HER.VFN >/dev/null 2>&1; then
+   ./bin/disk45 add $VF/vfn.d81 $VF/tiny.vfn TINY.VFN -t usr >/dev/null 2>&1 &&
+   ./bin/disk45 add $VF/vfn.d81 $VF/bdf.vfn BDF.VFN -t usr >/dev/null 2>&1 &&
+   ./bin/disk45 add $VF/vfn.d81 $VF/her.vfn HER.VFN -t usr >/dev/null 2>&1; then
     for vfmode in "zp|" "stack|-fno-zpcall"; do
         IFS='|' read -r vfname vfflags <<< "$vfmode"
         echo "Testing test_vfn_font45_xemu.c ($vfname)..."
@@ -4765,6 +4765,24 @@ if ./bin/font45 convert src/test-resources/font45/tiny.txt --charset ascii --tal
     done
 else
     echo "FAIL: test_font_tall_xemu.c: font45 failed"
+    failed=$((failed + 1))
+fi
+
+# Test: 8x16 full-colour and 16x16 nibble-colour glyph sets for CHARY16
+# (font45 --fcm / --ncm --tall) against the 8-row sets, font_put_cells
+FTC=build/test/fonttc
+mkdir -p $FTC
+if ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --fcm --name segf -o $FTC/segf.c >/dev/null 2>&1 &&
+   ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --fcm --tall --name segft -o $FTC/segft.c >/dev/null 2>&1 &&
+   ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --ncm --name segn -o $FTC/segn.c >/dev/null 2>&1 &&
+   ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --ncm --tall --name segnt -o $FTC/segnt.c >/dev/null 2>&1; then
+    for ftcmode in "zp|" "stack|-fno-zpcall"; do
+        IFS='|' read -r ftcname ftcflags <<< "$ftcmode"
+        echo "Testing test_font_tall_cells_xemu.c ($ftcname)..."
+        xemu_case "FAIL: test_font_tall_cells_xemu.c $ftcname (compilation/linking failed)" "src/test-resources/test_font_tall_cells_xemu.c" "build/test/test_font_tall_cells_${ftcname}_xemu.prg" "$ftcflags -I$FTC" "$FTC/segf.c $FTC/segft.c $FTC/segn.c $FTC/segnt.c" -- "test_font_tall_cells_$ftcname" "build/test/test_font_tall_cells_${ftcname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+    done
+else
+    echo "FAIL: test_font_tall_cells_xemu.c: font45 failed"
     failed=$((failed + 1))
 fi
 

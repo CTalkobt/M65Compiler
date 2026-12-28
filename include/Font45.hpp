@@ -116,9 +116,12 @@ void decodeCharset(Font& f, Order order);
 // in pixels, 10 cols, 11 rows. A coverage level n (of levels) is palette
 // entry base + n - 1 (gradient: the ramp chosen by the row, ramp r's
 // entries base + r * levels ...), 0 is transparent; edge / shadow (>= 0)
-// the entries of a pixel round the glyph / below and right of it
+// the entries of a pixel round the glyph / below and right of it.
+// tall (flags bit 3): 16-pixel character rows for CHARY16, each cell two
+// characters, its even rows then its odd rows (the VIC-IV takes the next
+// glyph on a row's second raster line); header byte 3 rows * 16
 struct CellOptions {
-    bool ncm = false;
+    bool ncm = false, tall = false;
     int base = 1, levels = 1, gradient = 0, shadow = -1, edge = -1;
 };
 std::vector<uint8_t> cellData(const Font& f, const CellOptions& o, bool proportional, int first, int last);
