@@ -596,6 +596,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -floop-idioms  Copy and fill loops of arrays as memmove / memset calls (off by default)" << std::endl;
                 std::cout << "  -floop-fill    A counted loop filling a byte array with a constant as one memset" << std::endl;
                 std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
+                std::cout << "  -floop-pointer-bound  A byte array's index stepped by an invariant: a pointer and its bound" << std::endl;
+                std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;
                 std::cout << "                 at the bottom (dec / bne; on from -O1)" << std::endl;
                 std::cout << "  -Roptir        Report IR optimizer actions to stderr" << std::endl;
@@ -811,6 +813,8 @@ int main(int argc, char** argv) {
                 // (memset and its DMA job linked in: larger unless the
                 // program uses them anyway; -floop-fill takes them, #1244)
                 config.optOverrides.emplace("LoopFill", false);
+                // (the loop twice: its pointer form and as written, #1244)
+                config.optOverrides.emplace("LoopPointerBound", false);
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;

@@ -4985,6 +4985,364 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
 
 } // namespace
 
+// Loop pointer bound (#1244 item 1): a loop over a byte array whose index
+// steps by a loop-invariant amount and is read nowhere but as the array's
+// index, its own step and its test against a constant,
+//     H: c = k <= K (or k < K); br_cond c, B, X
+//     B: ... addr_elem @a, k, 1 ...        (no branch, falls into I)
+//     I: t = k + s; store t, k; br H
+// steps a pointer p = &a[k] instead and tests p <= &a[K]: no address
+// computed each pass, no index kept. Exact, on its own conditions: K below
+// a's length (&a[K] does not wrap); on the way in, p = &a + k wrapping past
+// $FFFF skips the loop (k is then past K: the loop would not run), and
+// &a[K] + s carrying runs the loop as written (kept: versioned). k unread
+// after the loop (only stored outside it), not volatile, its address not
+// taken; s a constant or a variable the loop does not store. Not at -Os
+// (the loop is there twice). sieve's mark loop: 317,934 -> 281,141 ticks
+void optimizeLoopPointerBound(Module& mod) {
+    std::map<std::string, int> arrayLen;
+    for (const auto& g : mod.globals) if (g.size > 0) arrayLen[g.name] = g.size;
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "LoopPointerBound") || fn.blocks.size() < 3 || fn.staticLinkVreg >= 0) continue;
+        bool skip = false;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts)
+                if (in.op == Op::ASM_INLINE || in.op == Op::BR_INDIRECT || in.op == Op::PHI)
+                    skip = true;
+        if (skip) continue;
+        int made = 0;
+        for (size_t h = 0; h + 2 < fn.blocks.size() && made < 4; h++) {
+            Block& H = fn.blocks[h];
+            Block& B = fn.blocks[h + 1];
+            Block& I = fn.blocks[h + 2];
+            // I: ... br H
+            if (I.insts.empty() || I.insts.back().op != Op::BR || I.insts.back().src1.name != H.label) continue;
+            // H: (nops) c = cmp k, K; br_cond c, B, X
+            // (a loop __budget counts, .loopbound in its header: left as written)
+            std::vector<size_t> hReal, hConst;
+            for (size_t i = 0; i < H.insts.size(); i++) {
+                if (H.insts[i].op == Op::NOP) continue;
+                if (H.insts[i].op == Op::CONST && H.insts[i].dest.isVreg()) { hConst.push_back(i); continue; }
+                hReal.push_back(i);
+            }
+            if (hReal.size() != 2) continue;
+            const Inst& cmp = H.insts[hReal[0]];
+            const Inst& brc = H.insts[hReal[1]];
+            if ((cmp.op != Op::CMP_LEU && cmp.op != Op::CMP_LTU) || !cmp.src1.isVreg() || !cmp.src2.isImm() ||
+                !cmp.dest.isVreg() || brc.op != Op::BR_COND || !brc.src1.isVreg() || brc.src1.vregId != cmp.dest.vregId ||
+                brc.dest.name != B.label || brc.src2.name == B.label || brc.src2.name == H.label ||
+                brc.src2.name == I.label)
+                continue;
+            const uint32_t k = cmp.src1.vregId;
+            const std::string X = brc.src2.name;
+            const int64_t K = cmp.src2.immVal;
+            auto vt = fn.vregTypes.find(k);
+            if (vt == fn.vregTypes.end() || vt->second != Type::I16 || !fn.localSlotVregs.count(k) ||
+                fn.memoryVregs.count(k) || fn.volatileVregs.count(k) || K < 0 || K > 0xFFFF)
+                continue;
+            bool bad = false;
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts)
+                    if (in.op == Op::ADDR_LOCAL && in.src1.isVreg() && in.src1.vregId == k) bad = true;
+            if (bad) continue;
+            // B: no branch, no call; k only as addr_elem @a, k, 1 (one array)
+            std::string arr;
+            std::set<uint32_t> bDefs;
+            for (const auto& in : B.insts) {
+                if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH || in.op == Op::RET ||
+                    in.op == Op::RET_VOID || in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT ||
+                    in.op == Op::STORE_ZP)
+                    bad = true;
+                if (in.dest.isVreg() && in.op != Op::STORE) {
+                    if (fn.localSlotVregs.count(in.dest.vregId)) bad = true;
+                    bDefs.insert(in.dest.vregId);
+                }
+                bool asIndex = in.op == Op::ADDR_ELEM && in.src1.kind == OperandKind::GLOBAL && in.src2.isVreg() &&
+                               in.src2.vregId == k && in.args.size() == 1 && in.args[0].isImm() && in.args[0].immVal == 1;
+                if (asIndex) {
+                    if (in.elemOffset != 0) bad = true;   // (g[k + c]: not &g[k])
+                    if (!arr.empty() && arr != in.src1.name) bad = true;
+                    arr = in.src1.name;
+                    continue;
+                }
+                auto uses = [&](const Operand& o) { return o.isVreg() && o.vregId == k; };
+                if (uses(in.src1) || uses(in.src2) || (in.op != Op::STORE && uses(in.dest))) bad = true;
+                if (in.op == Op::STORE && uses(in.src2)) bad = true;
+                // (H's test: not run on the new way in)
+                auto usesC = [&](const Operand& o) { return o.isVreg() && o.vregId == cmp.dest.vregId; };
+                if (usesC(in.src1) || usesC(in.src2) || usesC(in.dest)) bad = true;
+                for (const auto& a : in.args) if (usesC(a)) bad = true;
+                for (const auto& a : in.args) if (uses(a)) bad = true;
+                if (B.insts.size() > 12) bad = true;
+            }
+            if (bad || arr.empty()) continue;
+            auto al = arrayLen.find(arr);
+            if (al == arrayLen.end() || K >= al->second) continue;
+            // B's values only in B
+            for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++) {
+                if (ob == h + 1) continue;
+                for (const auto& in : fn.blocks[ob].insts) {
+                    auto usesB = [&](const Operand& o) { return o.isVreg() && bDefs.count(o.vregId); };
+                    if (usesB(in.src1) || usesB(in.src2) || usesB(in.dest)) bad = true;
+                    for (const auto& a : in.args) if (usesB(a)) bad = true;
+                }
+            }
+            // (H's constants: used in the loop only; the new loop makes its own)
+            for (size_t ci : hConst) {
+                uint32_t cv = H.insts[ci].dest.vregId;
+                for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++) {
+                    if (ob >= h && ob <= h + 2) continue;
+                    for (const auto& in : fn.blocks[ob].insts) {
+                        auto u = [&](const Operand& o) { return o.isVreg() && o.vregId == cv; };
+                        if (u(in.src1) || u(in.src2) || u(in.dest)) bad = true;
+                        for (const auto& a : in.args) if (u(a)) bad = true;
+                    }
+                }
+            }
+            if (bad) continue;
+            // I: (nops) t = add k, s; store t, k; br H
+            // (a constant made there, the step: its value)
+            std::vector<size_t> iReal;
+            std::map<uint32_t, int64_t> iConst;
+            for (size_t i = 0; i < I.insts.size(); i++) {
+                const Inst& x = I.insts[i];
+                if (x.op == Op::NOP) continue;
+                if (x.op == Op::CONST && x.dest.isVreg() && x.src1.isImm()) { iConst[x.dest.vregId] = x.src1.immVal; continue; }
+                iReal.push_back(i);
+            }
+            if (iReal.size() != 3) continue;
+            const Inst& ad = I.insts[iReal[0]];
+            const Inst& sto = I.insts[iReal[1]];
+            if (ad.op != Op::ADD || !ad.dest.isVreg() || ad.resultType != Type::I16 || !ad.src1.isVreg() ||
+                ad.src1.vregId != k || sto.op != Op::STORE || !sto.src1.isVreg() || sto.src1.vregId != ad.dest.vregId ||
+                !sto.src2.isVreg() || sto.src2.vregId != k || !sto.args.empty())
+                continue;
+            Operand step = ad.src2;
+            if (step.isVreg() && iConst.count(step.vregId)) step = Operand::imm(iConst[step.vregId], Type::I16);
+            if (step.isVreg()) {
+                // (a variable or a value made before the loop: not set in it)
+                uint32_t sv = step.vregId;
+                if (fn.memoryVregs.count(sv) || fn.volatileVregs.count(sv) || sv == k || bDefs.count(sv))
+                    continue;
+                for (size_t b2 : {h, h + 1, h + 2})
+                    for (const auto& in : fn.blocks[b2].insts)
+                        if ((in.op == Op::STORE && in.src2.isVreg() && in.src2.vregId == sv) ||
+                            (in.op != Op::STORE && in.dest.isVreg() && in.dest.vregId == sv))
+                            bad = true;
+            } else if (!step.isImm()) {
+                continue;
+            }
+            if (bad) continue;
+            // the add's value only stored
+            for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++)
+                for (size_t ii = 0; ii < fn.blocks[ob].insts.size(); ii++) {
+                    const auto& in = fn.blocks[ob].insts[ii];
+                    if (ob == h + 2 && ii == iReal[1]) continue;
+                    auto usesT = [&](const Operand& o) { return o.isVreg() && o.vregId == ad.dest.vregId; };
+                    if (usesT(in.src1) || usesT(in.src2) || (ob != h + 2 && usesT(in.dest))) bad = true;
+                    for (const auto& a : in.args) if (usesT(a)) bad = true;
+                }
+            // k elsewhere: only written (stored); the cmp's value only the branch's
+            for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++) {
+                if (ob >= h && ob <= h + 2) continue;
+                for (const auto& in : fn.blocks[ob].insts) {
+                    auto uses = [&](const Operand& o) { return o.isVreg() && o.vregId == k; };
+                    if (uses(in.src1) || (in.op != Op::STORE && uses(in.src2)) || (in.op != Op::STORE && uses(in.dest)))
+                        bad = true;
+                    for (const auto& a : in.args) if (uses(a)) bad = true;
+                    for (const auto& ph : in.phiIncoming) if (uses(ph.first)) bad = true;
+                    if (in.dest.isVreg() && in.dest.vregId == cmp.dest.vregId) bad = true;
+                    if (in.src1.isVreg() && in.src1.vregId == cmp.dest.vregId) bad = true;
+                }
+            }
+            if (bad) continue;
+            // k set on every way into the loop (or the function's entry: a
+            // parameter): the pointer loop leaves k as it found it, so a way
+            // back in with k as the loop left it (an outer loop not setting
+            // it again) would run it again where the loop as written would not
+            if (h == 0) continue;
+            {
+                auto storesK = [&](const Block& blk) {
+                    for (const auto& in : blk.insts)
+                        if (in.op == Op::STORE && in.src2.isVreg() && in.src2.vregId == k) return true;
+                    return false;
+                };
+                const Block& prev = fn.blocks[h - 1];
+                bool falls = prev.insts.empty() ||
+                             (prev.insts.back().op != Op::BR && prev.insts.back().op != Op::BR_COND &&
+                              prev.insts.back().op != Op::RET && prev.insts.back().op != Op::RET_VOID &&
+                              prev.insts.back().op != Op::SWITCH && prev.insts.back().op != Op::BR_INDIRECT);
+                if (falls && !(h - 1 == 0 || storesK(prev))) continue;
+                for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++) {
+                    if (ob == h + 2) continue;
+                    const Block& blk = fn.blocks[ob];
+                    bool toH = false;
+                    for (const auto& in : blk.insts) {
+                        if (in.op != Op::BR && in.op != Op::BR_COND && in.op != Op::SWITCH) continue;
+                        for (const Operand* o : {&in.dest, &in.src1, &in.src2})
+                            if (o->kind == OperandKind::LABEL && o->name == H.label) toH = true;
+                        for (const auto& a : in.args) if (a.kind == OperandKind::LABEL && a.name == H.label) toH = true;
+                        for (const auto& c : in.switchCases) if (c.second == H.label) toH = true;
+                    }
+                    if (toH && ob != h + 2 && !(ob == 0 || storesK(blk))) bad = true;
+                    if (toH && ob >= h && ob <= h + 1) bad = true;   // (H or B: not the loop's shape)
+                }
+                if (bad) continue;
+            }
+            // (nothing in the loop branches into it but I, nothing but H leaves it)
+            // the new blocks
+            const SourceLoc loc = cmp.loc;
+            const std::string tag = "__lpb" + std::to_string(fn.allocVreg());
+            const std::string g1 = tag + "_in", g2 = tag + "_chk", nbL = tag + "_body", ni = tag + "_inc";
+            auto nv = [&](Type t) { uint32_t v = fn.allocVreg(); fn.vregTypes[v] = t; return v; };
+            uint32_t pv = nv(Type::PTR);
+            fn.localSlotVregs.insert(pv);
+            {
+                std::string name = "__lpb_" + std::to_string(pv);
+                fn.localNames[name] = pv;
+                fn.localNamesOrder.push_back(name);
+            }
+            auto mk = [&](Op op, Type t) { Inst x; x.op = op; x.resultType = t; x.loc = loc; return x; };
+            auto elem = [&](uint32_t d, Operand idx) {
+                Inst x = mk(Op::ADDR_ELEM, Type::PTR);
+                x.dest = Operand::vreg(d, Type::PTR);
+                x.src1 = Operand::global(arr);
+                x.src2 = idx;
+                x.args.push_back(Operand::imm(1, Type::I16));
+                return x;
+            };
+            auto brc2 = [&](uint32_t c, const std::string& t, const std::string& f) {
+                Inst x = mk(Op::BR_COND, Type::VOID);
+                x.src1 = Operand::vreg(c, Type::I8);
+                x.dest = Operand::label(t);
+                x.src2 = Operand::label(f);
+                return x;
+            };
+            auto cmpI = [&](Op op, uint32_t d, Operand a, Operand b) {
+                Inst x = mk(op, Type::I8);
+                x.dest = Operand::vreg(d, Type::I8);
+                x.src1 = a;
+                x.src2 = b;
+                return x;
+            };
+            // G1: k <= K (k < K), else X (the loop as written would not run
+            // either); then &a + k does not wrap, and the loop runs once at least
+            Block G1; G1.label = g1;
+            uint32_t w0 = nv(Type::I8);
+            G1.insts.push_back(cmpI(cmp.op, w0, Operand::vreg(k, Type::I16), Operand::imm(K, Type::I16)));
+            G1.insts.push_back(brc2(w0, g2, X));
+            // G2: p = &a[k]; &a[K] + s carrying -> H (as written), else the body
+            Block G2; G2.label = g2;
+            uint32_t p0 = nv(Type::PTR), e = nv(Type::PTR), es = nv(Type::PTR), w1 = nv(Type::I8);
+            G2.insts.push_back(elem(p0, Operand::vreg(k, Type::I16)));
+            {
+                Inst st = mk(Op::STORE, Type::PTR);
+                st.src1 = Operand::vreg(p0, Type::PTR);
+                st.src2 = Operand::vreg(pv, Type::PTR);
+                G2.insts.push_back(st);
+            }
+            G2.insts.push_back(elem(e, Operand::imm(K, Type::I16)));
+            {
+                Inst a = mk(Op::ADD, Type::PTR);
+                a.dest = Operand::vreg(es, Type::PTR);
+                a.src1 = Operand::vreg(e, Type::PTR);
+                a.src2 = step.isImm() ? Operand::imm(step.immVal & 0xFFFF, Type::I16) : Operand::vreg(step.vregId, Type::I16);
+                G2.insts.push_back(a);
+            }
+            G2.insts.push_back(cmpI(Op::CMP_LTU, w1, Operand::vreg(es, Type::PTR), Operand::vreg(e, Type::PTR)));
+            G2.insts.push_back(brc2(w1, H.label, nbL));
+            std::map<uint32_t, Operand> ren;
+            for (size_t ci : hConst) {   // (H's constants, under names of the new loop's own)
+                Inst x = H.insts[ci];
+                Type t = fn.vregTypes.count(x.dest.vregId) ? fn.vregTypes[x.dest.vregId] : x.dest.type;
+                uint32_t d = nv(t);
+                ren[x.dest.vregId] = Operand::vreg(d, x.dest.type);
+                x.dest = Operand::vreg(d, x.dest.type);
+                G2.insts.insert(G2.insts.end() - 2, x);
+            }
+            // NB: B with its values renamed, &a[k] as p
+            Block NB; NB.label = nbL;
+            for (const auto& in : B.insts) {
+                bool asIndex = in.op == Op::ADDR_ELEM && in.src1.kind == OperandKind::GLOBAL && in.src2.isVreg() &&
+                               in.src2.vregId == k;
+                if (asIndex) {
+                    // (p's value in a temporary: a store to p itself would assign p)
+                    uint32_t t = nv(Type::PTR);
+                    Inst cp = mk(Op::COPY, Type::PTR);
+                    cp.dest = Operand::vreg(t, Type::PTR);
+                    cp.src1 = Operand::vreg(pv, Type::PTR);
+                    NB.insts.push_back(cp);
+                    ren[in.dest.vregId] = Operand::vreg(t, Type::PTR);
+                    continue;
+                }
+                Inst x = in;
+                auto fix = [&](Operand& o) {
+                    if (!o.isVreg()) return;
+                    auto r = ren.find(o.vregId);
+                    if (r != ren.end()) { Type t = o.type; bool ptr = fn.vregTypes.count(r->second.vregId) && fn.vregTypes[r->second.vregId] == Type::PTR; o = r->second; if (!ptr) o.type = t; }
+                };
+                fix(x.src1); fix(x.src2);
+                if (x.op == Op::STORE) fix(x.dest);
+                for (auto& a : x.args) fix(a);
+                if (x.dest.isVreg() && x.op != Op::STORE && bDefs.count(x.dest.vregId)) {
+                    Type t = fn.vregTypes.count(x.dest.vregId) ? fn.vregTypes[x.dest.vregId] : x.dest.type;
+                    uint32_t d = nv(t);
+                    if (fn.vregSizes.count(x.dest.vregId)) fn.vregSizes[d] = fn.vregSizes[x.dest.vregId];
+                    ren[x.dest.vregId] = Operand::vreg(d, x.dest.type);
+                    x.dest = Operand::vreg(d, x.dest.type);
+                }
+                NB.insts.push_back(x);
+            }
+            // NI: p = p + s; p <= &a[K] (p < &a[K]) -> NB, else X (the test at the bottom)
+            Block NI; NI.label = ni;
+            {
+                uint32_t t2 = nv(Type::PTR), c2 = nv(Type::I8);
+                Inst a = mk(Op::ADD, Type::PTR);
+                a.dest = Operand::vreg(t2, Type::PTR);
+                a.src1 = Operand::vreg(pv, Type::PTR);
+                a.src2 = step.isImm() ? Operand::imm(step.immVal & 0xFFFF, Type::I16) : Operand::vreg(step.vregId, Type::I16);
+                NI.insts.push_back(a);
+                Inst st = mk(Op::STORE, Type::PTR);
+                st.src1 = Operand::vreg(t2, Type::PTR);
+                st.src2 = Operand::vreg(pv, Type::PTR);
+                NI.insts.push_back(st);
+                // (p itself after the store: the add computed in its place; &a[K] from G2, in a register)
+                NI.insts.push_back(cmpI(cmp.op, c2, Operand::vreg(pv, Type::PTR), Operand::vreg(e, Type::PTR)));
+                NI.insts.push_back(brc2(c2, nbL, X));
+            }
+            // the ways into H from outside the loop: to G1 (falling in: G1 sits before H)
+            const std::string hl = H.label;
+            for (size_t ob = 0; ob < fn.blocks.size(); ob++) {
+                if (ob == h + 2) continue;   // (I's branch back stays)
+                for (auto& in : fn.blocks[ob].insts) {
+                    auto re = [&](Operand& o) { if (o.kind == OperandKind::LABEL && o.name == hl) o.name = g1; };
+                    if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH) {
+                        re(in.dest); re(in.src1); re(in.src2);
+                        for (auto& a : in.args) re(a);
+                    }
+                    for (auto& c : in.switchCases) if (c.second == hl) c.second = g1;
+                }
+            }
+            std::vector<Block> blocks;
+            blocks.reserve(fn.blocks.size() + 5);
+            for (size_t ob = 0; ob < fn.blocks.size(); ob++) {
+                if (ob == h) { blocks.push_back(G1); blocks.push_back(G2); }
+                blocks.push_back(std::move(fn.blocks[ob]));
+                if (ob == h + 2) {
+                    blocks.push_back(std::move(NB));
+                    blocks.push_back(std::move(NI));
+                }
+            }
+            fn.blocks = std::move(blocks);
+            trace("loop-pointer-bound", fn.name, "@" + hl + ": " + arr + "[k], k stepped and tested against " +
+                  std::to_string(K) + ": a pointer stepped and tested against &" + arr + "[" + std::to_string(K) +
+                  "] (the loop as written kept for a step past $FFFF)", loc);
+            made++;
+            h += 6;   // (past the new blocks)
+        }
+    }
+}
+
 // Loop count-down: a counted loop whose variable is only its counter (set
 // before the loop, tested, stepped; read nowhere else, its value after the
 // loop unused) counts its trips down to 0: for (b = 0; b < 8; b++) is
@@ -7957,6 +8315,11 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // a byte array filled with a constant: memset (#1244; before
         // LoopStrengthReduction, which would step a pointer through it)
         {"LoopFill",          optimizeLoopFill},
+        // a byte array's index stepped by an invariant and tested against a
+        // constant: a pointer and its bound (#1244; before
+        // LoopStrengthReduction, which steps a pointer but keeps the index
+        // for the test)
+        {"LoopPointerBound",  optimizeLoopPointerBound},
         {"LoopStrengthReduction", optimizeLoopStrengthReduction},
         {"CopyPropagation",   optimizeCopyChains},
         // again: copies merged (a ?: result's definitions are one vreg now),

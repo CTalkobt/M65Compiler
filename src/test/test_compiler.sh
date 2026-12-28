@@ -2220,6 +2220,31 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (#1244): a byte array's index stepped by a variable and tested
+# against a constant: a pointer stepped, tested against &fl[8190] as
+# immediates (#>(_fl+8190), high bytes first), the step's carry past $FFFF
+# tested once on the way in as the add's carry (lda #<(_fl+8190) / adc s /
+# lda #>(_fl+8190) / adc s+1 / bcs); not at -Os (the loop twice)
+printf 'unsigned char fl[8191];\nvoid mark(unsigned int k, unsigned int s) { for (; k <= 8190; k += s) fl[k] = 0; }\n' > build/test/test_ptrbound.c
+pb_ok=1; pb_why=""
+for o in -O2 -O3 -Os; do
+    want=2; [ "$o" = -Os ] && want=0
+    if ./bin/cc45 $o -fno-lto -c build/test/test_ptrbound.c -o build/test/test_ptrbound.o45 >/dev/null 2>&1 &&
+       ./bin/objdump45 -d build/test/test_ptrbound.o45 > build/test/test_ptrbound.txt; then
+        [ "$(grep -c '<_fl+8190> hi' build/test/test_ptrbound.txt)" -eq $want ] || { pb_ok=0; pb_why+=" $o:bound"; }
+        if [ $want -eq 2 ]; then
+            grep -A1 'lda.*<_fl+8190> lo' build/test/test_ptrbound.txt | grep -q 'clc' || { pb_ok=0; pb_why+=" $o:carry"; }
+        fi
+    else pb_ok=0; pb_why+=" $o:build"; fi
+done
+if [ $pb_ok -eq 1 ]; then
+    echo "SUCCESS: a pointer stepped and tested against &fl[8190] (#1244)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: loop pointer bound (#1244):$pb_why: $(tr '\n' ';' < build/test/test_ptrbound.txt | cut -c1-900)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

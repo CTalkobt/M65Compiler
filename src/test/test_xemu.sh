@@ -2586,6 +2586,15 @@ for scmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_self_call_xemu.c $scname (compilation/linking failed)" "src/test-resources/test_self_call_xemu.c" "build/test/test_self_call_${scname}_xemu.prg" "$scconv $scopt" -- "test_self_call_$scname" "build/test/test_self_call_${scname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: a byte array's index stepped by an invariant and tested against a
+# constant: a pointer stepped and tested against &a[K]; the loop as written
+# for a step carrying past $FFFF; the index read after the loop (#1244)
+for pbmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r pbname pbconv pbopt <<< "$pbmode"
+    echo "Testing test_loop_ptr_bound_xemu.c ($pbname; #1244)..."
+    xemu_case "FAIL: test_loop_ptr_bound_xemu.c $pbname (compilation/linking failed)" "src/test-resources/test_loop_ptr_bound_xemu.c" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "$pbconv $pbopt" -- "test_loop_ptr_bound_$pbname" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: a counted loop's counter alone counted down to 0 at the bottom; a
 # bit test then the same shift as the shift's carry; dead stores before a
 # 16-bit compare (#1251)
