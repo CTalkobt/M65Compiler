@@ -378,6 +378,28 @@ and cc45 and ln45 take the libraries from `bin/../lib/build` or
 these. Keep the default `BINDIR`/`LIBDIR`/`INCDIR` (relative to `PREFIX`);
 with others, set `CC45_INCLUDE` and `CC45_LIB`.
 
+## Performance: cc45 and Oscar64
+
+Seven small C benchmarks, each built by cc45 and by Oscar64 (v1.32.273-245-gf52a4ff,
+`-tm=mega65`) and run in xemu-xmega65. Times are CIA ticks measured by the program itself
+(CIA2 timers A and B chained, interrupts off while timing). Sizes are of the `.prg` file,
+startup code and library included. Both compilers' programs compute the same checksums.
+Measured with cc45 at main `bea93a19`; lower is better, the better one in **bold**.
+
+| Benchmark | What it does | cc45 -O2 ticks | Oscar64 -O2 ticks | cc45 -O2 bytes | Oscar64 -O2 bytes | cc45 -Os bytes | Oscar64 -Os bytes |
+|---|---|---:|---:|---:|---:|---:|---:|
+| sieve | Sieve of Eratosthenes, 8190 flags | **300,323** | 341,458 | **895** | 8,666 | **679** | 8,656 |
+| fib | recursive Fibonacci (u16) | **62,863** | 133,967 | 688 | **451** | 688 | **441** |
+| crc32 | CRC-32 of 1 KB | **11,069** | 12,045 | **638** | 1,494 | **638** | 1,460 |
+| lmath | 32-bit multiply and divide | **22,579** | 226,642 | **751** | 1,010 | **773** | 1,000 |
+| sort | insertion sort of 400 u16 | **99,845** | 100,474 | **800** | 1,456 | **818** | 1,446 |
+| matmul | 20×20 u16 matrix multiply | **37,013** | 58,586 | **998** | 3,090 | **1,003** | 3,080 |
+| dispatch | calls through a function-pointer table | **34,843** | 44,938 | 633 | **536** | 633 | **519** |
+
+cc45 is faster on every benchmark. Its programs are smaller except fib and dispatch, where
+most of the difference is cc45's startup code (crt0, 204 bytes). At `-O3` cc45's times are
+the same; its fib is 612 bytes. Oscar64's `-O3` and `-Os` times are within 5% of its `-O2` ones.
+
 ## Documentation
 New to the suite? Start with a tutorial: [C with cc45](doc/guide/getting-started-c.md),
 [BASIC with basic45](doc/guide/getting-started-basic45.md) or [the other tools](doc/guide/getting-started-tools.md); networking: [doc/guide/networking.md](doc/guide/networking.md).
