@@ -6,13 +6,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ### ln45 / ca45: the startup code a program uses (#1264)
 
-- ca45 `.linkif name` … `.endlinkif`: a section ln45 keeps only when another object of the link defines `name`; dropped,
-  the code after it moves up (a label at its start is the code after it). Relative branches over one are refused.
+- ca45 `.linkif name` … `.endlinkif`: a section ln45 keeps only when `name`'s definition is a strong one (not a weak
+  default, also one in a library member of its own) and the code running into it is kept; dropped, the code after it
+  moves up (a label at its start is the code after it). Relative branches over one are refused. Inside a `proc` the
+  code before and after it are sections kept together.
   New option record `OPT_SECTCOND` ($1C); nm45 `-S` / objdump45 `-h` show `[linkif name]`.
 - crt0 (both conventions): the calls of `___mainargs`, `___atexit_run`, `_init_features`, `__ovl_init`, `__zp_init`,
   `___exit_hook`, `__ovl_exit`, `__romram_exit`, `__irqhook_exit` and `__basic_call`'s tests are `.linkif` pieces; the
   weak `rts` defaults and `__abort` are sections linked when called. `int main(void) { return 0; }`: 280 → 213 bytes.
-- Tests: test_assembler.sh (`.linkif` kept/dropped, a label at its start, the errors), test_crt0.sh (the size; atexit's
+- The library: `exit`'s atexit call (11 bytes), setjmp/longjmp's overlay calls, the network send tap (21 bytes) and the
+  ARP probe's, the DHCP tick. (Hooks inside loops or skipped by a branch stay: a `jmp` around one costs what it saves.)
+- Tests: test_assembler.sh (`.linkif` kept/dropped, in a proc with a library member's weak default, a label at its
+  start, the errors), test_crt0.sh (the size; atexit's
   call and `__abort` kept when used).
 
 ### 8x16 characters (CHARY16): font45 `--tall`, `<font.h>`'s `font_tall`

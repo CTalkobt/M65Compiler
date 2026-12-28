@@ -200,14 +200,19 @@ inline bool o45DecodeSections(const std::vector<uint8_t>& d, std::vector<O45Sect
 }
 
 // The OPT_SECTREF payloads for a list of references
-// OPT_SECTCOND payload: entries of section(2 LE) name (NUL-terminated):
-// the section (ca45 .linkif name ... .endlinkif) is kept only when another
-// object of the link defines name -- not this object's own (weak) default
-// -- and dropped otherwise, the code after it moving up. Such a section
-// is never merged with another; code may run into it and on out of it.
-// A linker that does not know the record keeps the section.
+// OPT_SECTCOND payload: entries of section(2 LE) before(2 LE) after(2 LE)
+// name (NUL-terminated): the section (ca45 .linkif name ... .endlinkif) is
+// kept only when name's definition is a strong one (a weak default does
+// nothing the call needs) and the code that runs into it, before (a
+// section, or $FFFF the residual), is kept; dropped, the code after it
+// moves up. before and after (what it runs on into) are kept or dropped
+// together: the parts of a function around it. Such a section is never
+// merged with another. A linker that does not know the record keeps the
+// section (and the object links as before).
 struct O45SectCond {
     uint16_t section = 0;
+    uint16_t before = 0xFFFF;
+    uint16_t after = 0xFFFF;
     std::string name;
 };
 
@@ -216,7 +221,8 @@ inline std::vector<std::vector<uint8_t>> o45EncodeSectConds(const std::vector<O4
     std::vector<uint8_t> cur;
     for (const auto& c : conds) {
         std::string name = c.name.substr(0, 200);
-        std::vector<uint8_t> e{(uint8_t)c.section, (uint8_t)(c.section >> 8)};
+        std::vector<uint8_t> e{(uint8_t)c.section, (uint8_t)(c.section >> 8), (uint8_t)c.before, (uint8_t)(c.before >> 8),
+                               (uint8_t)c.after, (uint8_t)(c.after >> 8)};
         e.insert(e.end(), name.begin(), name.end());
         e.push_back(0);
         if (cur.size() + e.size() > O45_OPT_PAYLOAD_MAX) { out.push_back(cur); cur.clear(); }
@@ -229,10 +235,12 @@ inline std::vector<std::vector<uint8_t>> o45EncodeSectConds(const std::vector<O4
 inline bool o45DecodeSectConds(const std::vector<uint8_t>& d, std::vector<O45SectCond>& out) {
     size_t p = 0;
     while (p < d.size()) {
-        if (p + 3 > d.size()) return false;
+        if (p + 7 > d.size()) return false;
         O45SectCond c;
         c.section = (uint16_t)(d[p] | (d[p + 1] << 8));
-        p += 2;
+        c.before = (uint16_t)(d[p + 2] | (d[p + 3] << 8));
+        c.after = (uint16_t)(d[p + 4] | (d[p + 5] << 8));
+        p += 6;
         size_t e = p;
         while (e < d.size() && d[e]) e++;
         if (e >= d.size() || e == p) return false;

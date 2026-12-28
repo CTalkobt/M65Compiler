@@ -1218,6 +1218,7 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             open[seg] = (int)secs.size() - 1;
         };
         std::set<int> procSecs;
+        std::map<std::string, int> linkifResume;   // segment -> the section a .linkif interrupted (-1: none)
         for (const auto& stmt : parser.statements) {
             if (stmt->deleted) continue;
             const std::string& seg = stmt->segmentName;
@@ -1257,6 +1258,9 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                     if (segIdFromName(seg) != SEG_TEXT)
                         throw std::runtime_error(stmt->sourceFile + ":" + std::to_string(stmt->sourceLine ? stmt->sourceLine : stmt->line) +
                                                  ": error: .linkif is for code (a text segment)");
+                    // (inside a proc or a .split: its code goes on after .endlinkif)
+                    auto cur = open.find(seg);
+                    linkifResume[seg] = cur != open.end() && secs[cur->second].cond.empty() ? cur->second : -1;
                     openSec(seg, stmt->address, "linkif." + stmt->dir.arguments[0], 0);
                     secs[open[seg]].cond = stmt->dir.arguments[0];
                     pendingAlign.erase(seg);
@@ -1268,6 +1272,13 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                         throw std::runtime_error(stmt->sourceFile + ":" + std::to_string(stmt->sourceLine ? stmt->sourceLine : stmt->line) +
                                                  ": error: .endlinkif without .linkif");
                     closeAt(seg, stmt->address);
+                    auto rs = linkifResume.find(seg);
+                    if (rs != linkifResume.end() && rs->second >= 0) {
+                        int was = rs->second;
+                        openSec(seg, stmt->address, secs[was].name, 0);
+                        if (procSecs.count(was)) procSecs.insert(open[seg]);
+                    }
+                    linkifResume.erase(seg);
                     continue;
                 }
                 if (d == "keep") { auto it = open.find(seg); if (it != open.end()) secs[it->second].keep = true; continue; }
@@ -1387,15 +1398,7 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         uniteAt = nullptr;
         for (size_t i = 0; i < secs.size(); i++) {
             if (segIdFromName(secs[i].seg) != SEG_TEXT) continue;
-            if (!secs[i].cond.empty()) {
-                // (code runs into it and on out of it: the residual, which is
-                // kept, or another .linkif section)
-                int next = find(secs[i].seg, secs[i].end);
-                if (next >= 0 && !isCond(next))
-                    condError(nullptr, "the .linkif section '" + secs[i].cond + "' is followed by a section ('" + secs[next].name +
-                                       "'): end it in the residual");
-                continue;
-            }
+            if (!secs[i].cond.empty()) continue;   // (its chain, below)
             const AssemblerParser::Statement* last = nullptr;
             for (const auto& stmt : parser.statements)
                 if (!stmt->deleted && stmt->size > 0 && stmt->segmentName == secs[i].seg &&
@@ -1404,7 +1407,8 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             bool ends = last && last->type == AssemblerParser::Statement::INSTRUCTION &&
                         terminal.count(last->instr.mnemonic);
             uint32_t segEnd = parser.segments.at(secs[i].seg)->pc;
-            if (!ends && secs[i].end < segEnd) unite(node(secs[i].seg, (int)i), node(secs[i].seg, find(secs[i].seg, secs[i].end)));
+            if (!ends && secs[i].end < segEnd && !isCond(find(secs[i].seg, secs[i].end)))
+                unite(node(secs[i].seg, (int)i), node(secs[i].seg, find(secs[i].seg, secs[i].end)));
             // residual code right before the section that can run on into it
             const AssemblerParser::Statement* prev = nullptr;
             for (const auto& stmt : parser.statements)
@@ -1415,6 +1419,35 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
             if (prev && find(secs[i].seg, prev->address) < 0 &&
                 prev->type == AssemblerParser::Statement::INSTRUCTION && !terminal.count(prev->instr.mnemonic))
                 unite(node(secs[i].seg, (int)i), node(secs[i].seg, -1));
+        }
+        // .linkif chains (one or more .linkif sections in a row): the code
+        // that runs into the chain (before) and what it runs on into (after)
+        // are kept together -- the parts of a function around it are tied,
+        // not merged (a merged span would cover the chain); the residual on
+        // one side makes the other residual
+        std::map<int, std::pair<int, int>> condTie;   // section -> (before, after); -1 the residual
+        for (size_t c = 0; c < secs.size(); c++) {
+            if (secs[c].cond.empty() || (secs[c].start > 0 && isCond(find(secs[c].seg, secs[c].start - 1)))) continue;
+            const std::string& seg = secs[c].seg;
+            const AssemblerParser::Statement* prev = nullptr;
+            for (const auto& stmt : parser.statements)
+                if (!stmt->deleted && stmt->size > 0 && stmt->segmentName == seg && stmt->address < secs[c].start &&
+                    (!prev || stmt->address >= prev->address))
+                    prev = stmt.get();
+            bool runsIn = prev && prev->type == AssemblerParser::Statement::INSTRUCTION && !terminal.count(prev->instr.mnemonic);
+            int before = runsIn ? find(seg, prev->address) : -1;
+            std::vector<int> chain;
+            uint32_t x = secs[c].start;
+            for (int k = find(seg, x); isCond(k); k = find(seg, x)) { chain.push_back(k); x = secs[k].end; }
+            uint32_t segEnd = parser.segments.at(seg)->pc;
+            int after = x < segEnd ? find(seg, x) : -1;
+            // (nothing runs into it -- a function starting with it: a label
+            // at its start is the code after it when it goes, so a reference
+            // to it keeps what follows, and the piece goes with that)
+            if (!runsIn) before = after;
+            else if (before >= 0 && after < 0) unite(node(seg, before), node(seg, -1));
+            else if (before < 0 && after >= 0) unite(node(seg, after), node(seg, -1));
+            for (int k : chain) condTie[k] = {before, after};
         }
         // label differences (a - b): both labels' sections stay together
         auto unitePair = [&](const std::vector<std::string>& names, const std::string& scope) {
@@ -1492,6 +1525,13 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                 if (isResidual[i] && secs[i].seg == g.seg && secs[i].start < g.end && secs[i].end > g.start) return true;
             return false; }), finalSecs.end());
 
+        // (no merged span around a .linkif section: what ties the code on
+        // its two sides together other than running through it)
+        for (const auto& g : finalSecs)
+            for (const auto& c : secs)
+                if (!c.cond.empty() && g.cond.empty() && c.seg == g.seg && c.start >= g.start && c.end <= g.end && c.end > c.start)
+                    condError(nullptr, "the code around the .linkif section '" + c.cond +
+                                       "' is tied together (a relative branch or a label difference across it)");
         // table entries: offsets within the .o45 segment bodies
         auto segOffset = [&](const std::string& seg) -> int64_t {
             uint32_t base = parser.segments.at(seg)->startAddress;
@@ -1504,6 +1544,7 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         };
         std::vector<O45Section> table;
         std::vector<O45SectCond> conds;
+        std::vector<Sec> condSrc;   // (each entry's section, for its before / after)
         std::vector<std::pair<std::string, std::pair<uint32_t, uint32_t>>> tableSpan;   // seg, [start, end) addresses
         for (int pass = 0; pass < 4; pass++) {
             O45Segment want = pass == 0 ? SEG_TEXT : pass == 1 ? SEG_DATA : pass == 2 ? SEG_BSS : SEG_ZP;
@@ -1523,7 +1564,13 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                 sc.length = finalSecs[i].end - finalSecs[i].start;
                 sc.alignLog2 = finalSecs[i].align;
                 sc.name = finalSecs[i].name;
-                if (!finalSecs[i].cond.empty()) conds.push_back({(uint16_t)table.size(), finalSecs[i].cond});
+                if (!finalSecs[i].cond.empty()) {
+                    O45SectCond sc2;
+                    sc2.section = (uint16_t)table.size();
+                    sc2.name = finalSecs[i].cond;
+                    conds.push_back(sc2);
+                    condSrc.push_back(finalSecs[i]);
+                }
                 table.push_back(sc);
                 tableSpan.push_back({finalSecs[i].seg, {finalSecs[i].start, finalSecs[i].end}});
             }
@@ -1576,6 +1623,23 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
                 ref.key = syms.getImportIndex(name);
                 ref.section = sec < 0 ? O45_SECT_RESIDUAL : (uint16_t)sec;
                 refs.push_back(ref);
+            }
+        }
+        // each .linkif entry's before / after, as table indices (a section
+        // now residual: $FFFF)
+        for (size_t k = 0; k < conds.size(); k++) {
+            for (size_t c = 0; c < secs.size(); c++) {
+                if (secs[c].cond.empty() || secs[c].seg != condSrc[k].seg || secs[c].start != condSrc[k].start) continue;
+                auto t = condTie.find((int)c);
+                if (t == condTie.end()) break;
+                auto idx = [&](int sIdx) -> uint16_t {
+                    if (sIdx < 0) return O45_SECT_RESIDUAL;
+                    int ti = tableIndex(secs[sIdx].seg, secs[sIdx].start);
+                    return ti < 0 ? O45_SECT_RESIDUAL : (uint16_t)ti;
+                };
+                conds[k].before = idx(t->second.first);
+                conds[k].after = idx(t->second.second);
+                break;
             }
         }
         if (!table.empty()) {

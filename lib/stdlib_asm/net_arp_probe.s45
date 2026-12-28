@@ -123,8 +123,10 @@ proc __ap_send
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+.linkif _net_tap_tx         ; (the program's tap: the library's does nothing)
     jsr @args
     jsr _net_tap_tx
+.endlinkif
     jsr @args
     jmp ___net_drv_send
 @args:

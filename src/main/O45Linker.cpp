@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <set>
 #include <map>
+#include <functional>
 #include "LinkerLog.hpp"
 #include <iostream>
 #include <streambuf>
@@ -368,17 +369,30 @@ void O45Linker::gcSections(size_t numRoots) {
     std::vector<std::pair<size_t, int>> work;
     // .linkif sections (#1264): kept only when another object defines their
     // name, never by a reference (one to its start is to the code after it)
-    std::vector<std::map<int, std::string>> condOf(n);
+    // (a reference to one keeps the code that runs into it; the code on its
+    // two sides -- a function's parts -- is kept together)
+    struct CondSec { std::string name; int before, after; };
+    std::vector<std::map<int, CondSec>> condOf(n);
+    std::vector<std::map<int, std::vector<int>>> tiedTo(n);
     for (size_t i = 0; i < n; i++)
-        if (compactable(objects_[i].obj))
-            for (const auto& c : objects_[i].obj.sectConds) condOf[i][c.section] = c.name;
-    auto mark = [&](size_t i, int u) {
-        if (condOf[i].count(u)) u = maps[i].residual;   // (only its object)
+        if (compactable(objects_[i].obj)) {
+            int res = maps[i].residual;
+            for (const auto& c : objects_[i].obj.sectConds) {
+                int b = c.before == O45_SECT_RESIDUAL ? res : c.before, a = c.after == O45_SECT_RESIDUAL ? res : c.after;
+                condOf[i][c.section] = {c.name, b, a};
+                if (a != b && a != res && b != res) { tiedTo[i][a].push_back(b); tiedTo[i][b].push_back(a); }
+            }
+        }
+    std::function<void(size_t, int)> mark = [&](size_t i, int u) {
+        auto co = condOf[i].find(u);
+        if (co != condOf[i].end()) u = co->second.before;
         if (live[i][u]) return;
         live[i][u] = true;
         work.push_back({i, u});
         int res = maps[i].residual;
         if (!live[i][res]) { live[i][res] = true; work.push_back({i, res}); }   // the residual comes along
+        auto tt = tiedTo[i].find(u);
+        if (tt != tiedTo[i].end()) for (int v : tt->second) mark(i, v);
     };
     for (size_t i = 0; i < n && i < numRoots; i++) strongOk[i] = true;
     // --gc-inputs: the input objects are not roots themselves -- when there
@@ -417,10 +431,13 @@ void O45Linker::gcSections(size_t numRoots) {
             for (size_t s = 0; s < objects_[i].obj.sections.size(); s++)
                 if (objects_[i].obj.sections[s].keep) mark(i, (int)s);
     }
-    // a .linkif section's condition: another object of the link defines the
-    // name (__zp_init: ln45 generates it when a live object has a __zp or
-    // __section variable with an initial value, or __section code)
+    // a .linkif section's condition: the name's definition is a strong one
+    // -- a weak default (the object's own, or a library member of defaults)
+    // does nothing the call needs; no definition at all keeps the call (its
+    // error stays) -- or, __zp_init, ln45 generates it (a live object has a
+    // __zp or __section variable with an initial value, or __section code)
     auto condHolds = [&](size_t i, const std::string& name) {
+        (void)i;
         if (name == "__zp_init") {
             for (size_t k = 0; k < n; k++) {
                 if (!live[k][maps[k].residual]) continue;
@@ -431,7 +448,8 @@ void O45Linker::gcSections(size_t numRoots) {
             }
         }
         std::pair<size_t, size_t> d;
-        return definer(name, d) && d.first != i;
+        if (!definer(name, d)) return true;
+        return !objects_[d.first].obj.exports[d.second].isWeak();
     };
     for (bool more = true; more; ) {
     more = false;
@@ -484,8 +502,8 @@ void O45Linker::gcSections(size_t numRoots) {
     }
     for (size_t i = 0; i < n; i++) {
         if (!live[i][maps[i].residual]) continue;
-        for (const auto& [u, name] : condOf[i])
-            if (!live[i][u] && condHolds(i, name)) {
+        for (const auto& [u, cs] : condOf[i])
+            if (!live[i][u] && live[i][cs.before] && condHolds(i, cs.name)) {
                 live[i][u] = true;
                 work.push_back({i, u});
                 more = true;
@@ -501,8 +519,8 @@ void O45Linker::gcSections(size_t numRoots) {
 
     for (size_t i = 0; i < n; i++)
         if (live[i][maps[i].residual])
-            for (const auto& [u, name] : condOf[i])
-                if (!live[i][u]) droppedLinkIfs_.insert(name);
+            for (const auto& [u, cs] : condOf[i])
+                if (!live[i][u]) droppedLinkIfs_.insert(cs.name);
     std::vector<InputObject> kept;
     for (size_t i = 0; i < n; i++) {
         if (!live[i][maps[i].residual]) { discardedObjects_.push_back(objects_[i].filename); continue; }

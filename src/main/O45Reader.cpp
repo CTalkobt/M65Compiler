@@ -344,7 +344,9 @@ bool O45Reader::read(const std::vector<uint8_t>& data, O45File& out, std::string
             }
         }
         for (const auto& c : out.sectConds) {
-            if (c.section >= out.sections.size()) {
+            if (c.section >= out.sections.size() ||
+                (c.before != O45_SECT_RESIDUAL && c.before >= out.sections.size()) ||
+                (c.after != O45_SECT_RESIDUAL && c.after >= out.sections.size())) {
                 errorMsg = "conditional section record names a missing section";
                 return false;
             }

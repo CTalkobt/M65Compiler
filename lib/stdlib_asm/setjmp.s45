@@ -63,7 +63,9 @@ proc _setjmp
     lda $FE
     iny
     sta ($10), y
+.linkif __ovl_jsave         ; (code overlays only)
     jsr __ovl_jsave         ; env[6], env[7]
+.endlinkif
 
     ; Return 0
     lda #0
@@ -111,7 +113,9 @@ proc _longjmp
     iny
     lda ($10), y
     sta $FE
+.linkif __ovl_jrestore      ; (code overlays only)
     jsr __ovl_jrestore      ; the overlay setjmp's caller runs in
+.endlinkif
 
     ; Push saved return address onto hardware stack
     ldy #1

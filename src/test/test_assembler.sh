@@ -842,6 +842,42 @@ if $AS -c $SD/li_br.s45 -o $SD/li_br.o45 2>&1 | grep -q "a relative branch over 
 else
     echo "FAIL: .linkif errors / bytes ($(xxd -s 2 -p $SD/li_lo.prg 2>/dev/null))"; failed=$((failed + 1))
 fi
+# .linkif inside a proc, the weak default in a library member of its own
+# (as <net.h>'s hooks): the call goes when only the weak default is linked
+# (its member and the unused _g with it), stays with a strong definition;
+# the proc's two parts around it are kept together
+cat > $SD/lip.s45 << 'EOF'
+        .extern _hook
+        .global _f, _g
+        .code
+proc _f
+        lda #1
+.linkif _hook
+        jsr _hook
+.endlinkif
+        sta $c0c0
+endproc
+proc _g
+        rts
+endproc
+EOF
+printf '        .weak _hook\n        .global _hook\n        .code\n_hook:  rts\n' > $SD/lip_w.s45
+printf '        .global _hook\n        .code\n_hook:  inx\n        rts\n' > $SD/lip_h.s45
+printf '        .global _main\n        .extern _f\n        .code\n_main:  jsr _f\n        rts\n' > $SD/lip_m.s45
+rm -f $SD/lip.lib
+if $AS -c -ffunction-sections $SD/lip.s45 -o $SD/lip.o45 >/dev/null 2>&1 &&
+   ./bin/nm45 -S $SD/lip.o45 | grep -qF "00000002         3      1  linkif._hook  [linkif _hook]" &&
+   $AS -c $SD/lip_w.s45 -o $SD/lip_w.o45 >/dev/null 2>&1 && $AS -c $SD/lip_h.s45 -o $SD/lip_h.o45 >/dev/null 2>&1 &&
+   $AS -c $SD/lip_m.s45 -o $SD/lip_m.o45 >/dev/null 2>&1 &&
+   ./bin/ar45 c $SD/lip.lib $SD/lip.o45 $SD/lip_w.o45 >/dev/null 2>&1 &&
+   ./bin/ln45 -prg -t 2000 -o $SD/lip_a.prg $SD/lip_m.o45 $SD/lip.lib >/dev/null 2>&1 &&
+   [ "$(xxd -s 2 -p $SD/lip_a.prg)" = "4c0320a9018dc0c060" ] &&
+   ./bin/ln45 -prg -t 2000 -o $SD/lip_b.prg $SD/lip_m.o45 $SD/lip_h.o45 $SD/lip.lib >/dev/null 2>&1 &&
+   [ "$(xxd -s 2 -p $SD/lip_b.prg)" = "4c0520e860a9012003208dc0c060" ]; then
+    echo "SUCCESS: .linkif in a proc: dropped with only a weak default linked, kept with a strong one"; passed=$((passed + 1))
+else
+    echo "FAIL: .linkif in a proc: $(xxd -s 2 -p $SD/lip_a.prg 2>/dev/null) / $(xxd -s 2 -p $SD/lip_b.prg 2>/dev/null)"; failed=$((failed + 1))
+fi
 # -ffunction-sections does the same as the directive; a sectioned object
 # links to the same program as without sections (ln45 does not drop yet)
 grep -v function_sections $SD/ref.s45 > $SD/ref_plain.s45

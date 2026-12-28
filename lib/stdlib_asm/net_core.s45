@@ -276,11 +276,13 @@ proc __nc_send
     .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+.linkif _net_tap_tx         ; (the program's tap: the library's does nothing)
     ldq $10
     stq __nc_sq
     jsr _net_tap_tx
     ldq __nc_sq
     stq $10
+.endlinkif
     jmp ___net_drv_send
 endproc
 
@@ -1467,7 +1469,9 @@ proc _net_poll
     dec __nc_n
     bne @frame
 @ticks:
+.linkif ___net_dhcp_tick    ; (DHCP)
     jsr ___net_dhcp_tick
+.endlinkif
     jmp ___net_tcp_tick
     .func_flags zp_call
 endproc

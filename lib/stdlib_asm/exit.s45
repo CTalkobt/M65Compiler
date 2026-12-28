@@ -30,6 +30,7 @@ proc _exit
     .reg_clobbers A, X, Y, Z
     .flag_clobbers N, Z
 
+.linkif ___atexit_run       ; (linked only with atexit's handlers: crt0's is empty)
     lda $10
     ldx $11
     pha
@@ -37,6 +38,7 @@ proc _exit
     jsr ___atexit_run
     plx
     pla
+.endlinkif
     jmp __exit
     .func_flags zp_call
     endproc
