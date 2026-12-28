@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: the multiplier's operand stored into it, the pool's dead stores around it (#1272)
+
+- The base-page liveness of a cc45 proc follows `mul.16 .AX, mem` (it reads mem's two bytes) and `ldax #label` (no
+  byte): before, either made every byte of the pool live. Stores of a temporary the multiply took from A/X, and of
+  its product, go.
+- `mul.16 .AX, b`: b's bytes, stored just before it and dead after it, are stored into the multiplier's second
+  argument (`$D774`) instead of copied there (`mul-arg`): 8 bytes a multiply less.
+- -O2: matmul 797 → 779 bytes and 28,365 → 23,334 CIA ticks (−18 %); lmath 667 → 663 bytes and 22,579 → 22,139
+  ticks; sieve 813 → 805 bytes; crc32 561 → 559. -Os: matmul 821 → 815 bytes, 34,592 → 33,428 ticks; sieve
+  598 → 594. fib, sort and dispatch the same.
+- Tests: test_optimizations.sh (the operand stored into the multiplier, and not when a store is on one path only, the
+  operand is read after, or a label between is reached from elsewhere; a dead store across `ldax #label`).
+
 ### cc45: loops entered at the body when their first test passes (#1272)
 
 - Loop rotation: a loop whose first test is known to pass (its variable set to a constant before it, `for (i = 0;
