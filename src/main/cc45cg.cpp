@@ -107,7 +107,15 @@ std::string cc45cg::generate(ir::Module& module, const CodegenOptions& optsIn, c
     std::map<std::string, std::set<std::string>> onlyLoops;
     auto loopOn = [&](const ir::Function& f, const std::string& head) {
         auto it = onlyLoops.find(f.name);
-        return it == onlyLoops.end() || it->second.count(head) > 0;
+        if (it != onlyLoops.end()) return it->second.count(head) > 0;
+        // (a loop whose latch's carry branch is its way round, unrotated:
+        // faster on the whole, #1272 -- not under a cycle budget, which
+        // counts the longest path: the carry's, a bra more a pass unrotated)
+        bool budget = f.budgetCycles > 0;
+        for (const auto& b : f.blocks)
+            for (const auto& i : b.insts)
+                if (i.op == ir::Op::MARK && i.asmText.compare(0, 8, ".budget ") == 0) budget = true;
+        return budget || !ir::loopLatchStepsByCarry(f, head);
     };
     for (const auto& fn : module.functions) {
         if (fn.noOptimize) continue;    // (#pragma cc45 optimize(off))

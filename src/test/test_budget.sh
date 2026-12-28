@@ -356,7 +356,7 @@ done
 # test tya / cmp #10 a cpy #10, #776)
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> "$TMP/n.err"
 has "cc45 -O2 -fno-lto: the loops' cycles" "$TMP/n.err" \
-    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2840 cycles; its code is 57 bytes (line 7: 1094, line 8: 832, line 6: 624, line 5: 290)"
+    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2610 cycles; its code is 52 bytes (line 7: 986, line 8: 800, line 6: 544, line 5: 280)"
 
 # a for loop that declares its variable (its start a constant truncated):
 # ldy 2, bra 4; the condition runs 5 times: 4 ways round (tya 1, cmp 2,
@@ -365,7 +365,7 @@ has "cc45 -O2 -fno-lto: the loops' cycles" "$TMP/n.err" \
 printf 'unsigned char tab[8];\n__budget(cycles = 500) void lp(void) { for (unsigned char i = 0; i < 4; i++) tab[i] = i; }\n' > "$TMP/lc.c"
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/lc.c" -o "$TMP/lc.o45" 2> "$TMP/lc.err"
 has "cc45: for (unsigned char i = 0; ...) counted" "$TMP/lc.err" \
-    "lc.c:2:1: note: __budget(cycles = 500): the longest path takes 64 cycles; its code is 14 bytes"
+    "lc.c:2:1: note: __budget(cycles = 500): the longest path takes 53 cycles; its code is 12 bytes"
 
 # while and do loops that step their variable themselves: counted
 cat > "$TMP/wl.c" <<'EOF'
@@ -428,8 +428,8 @@ done
 $BIN/cc45 -O2 -fno-lto -S "$TMP/us.c" -o "$TMP/us.s45" 2> /dev/null
 # (v2's j only counts: a do-while counted down to 0, its body the header,
 # 40 passes, #1251)
-for lb in '.loopbound 201, exact, "@for_cond' '.loopbound 40, exact, "@for_body' '.loopbound 121, exact' \
-          '.loopbound 201, exact, "@while_cond' '.loopbound 220, exact, "@do_body'; do
+for lb in '.loopbound 200, exact, "@for_body' '.loopbound 40, exact, "@for_body' '.loopbound 120, exact' \
+          '.loopbound 200, exact, "@while_body' '.loopbound 220, exact, "@do_body'; do
     has "cc45: $lb" "$TMP/us.s45" "$lb"
 done
 has "cc45 exact: a loop to 200 padded" "$TMP/us.err" "us.c:7:1: note: __budget(cycles = 20000, exact): every path takes 20000 cycles"
@@ -689,14 +689,13 @@ for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
     n=$(grep -c "xl.c:[0-9]*:[0-9]*: note: __budget(cycles = [0-9]*, exact): every path takes" "$TMP/xl.err")
     [ "$n" = 7 ] && ok "cc45 $opt: each loop's exact budget met" || bad "cc45 $opt: each loop's exact budget met ($n of 7)"
 done
-# lq at -O2 -fno-lto: 182 cycles at the start (3 NOPs, a delay loop of n =
-# 33: 14 + 165), ldy # 2; the test runs 5 times: 4 ways
-# round (tya 1, cmp # 2, bcs 2, lda abs,y 5, the if evened to 11, iny 1,
-# bra 4: 26) and the way out (tya, cmp, bcs 4: 7), rts 5: 182 + 2 + 104 +
-# 7 + 5 = 300
+# lq at -O2 -fno-lto: 203 cycles at the start (4 NOPs, a delay loop of n =
+# 37: 14 + 185), ldy # 2; rotated, its first test known to pass (#1272):
+# 4 ways round (lda abs,y 5, the if evened to 11, iny 1, cpy # 2, bcc 4:
+# 23), the last bcc not taken (2 less), rts 5: 203 + 2 + 90 + 5 = 300
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/xl.c" -o "$TMP/xl.o45" 2> "$TMP/xl.err"
 q=$(hexof "$TMP/xl.o45" _lq)
-[ "$q" = "eaeaea08daa222cad0fdfa28a000c004b012b90200d007eaeaeaeaea8003ee0000c880ea60" ] &&
+[ "$q" = "eaeaeaea08daa225cad0fdfa28a000b90200d007eaeaeaeaea8003ee0000c8c00490ec60" ] &&
     ok "cc45 exact: lq's loop padded" || bad "cc45 exact: lq's loop padded ($q)"
 
 # cc45: the padding at each level (the code run: test_xemu.sh's
@@ -1061,7 +1060,7 @@ for opt in "-O0" "-O2" "-Os" "-O2 -fno-lto" "-O2 -fno-zpcall"; do
     [ "$n" = 3 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 3)"
 done
 $BIN/cc45 -O2 -fno-lto -S "$TMP/vs.c" -o "$TMP/vs.s45" 2> /dev/null
-for lb in '.loopbound 68, "@for_cond' '.loopbound 88, "@do_body' '.loopbound 101, "@for_cond'; do
+for lb in '.loopbound 67, "@for_body' '.loopbound 88, "@do_body' '.loopbound 100, "@for_body'; do
     has "cc45: $lb (not exact)" "$TMP/vs.s45" "$lb"
 done
 # not counted: a wrap at the largest step (249 + 9), != (a larger step can
@@ -1099,7 +1098,7 @@ for opt in "-O0" "-O2" "-Os" "-O2 -fno-lto" "-O2 -fno-zpcall"; do
     [ "$n" = 4 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 4)"
 done
 $BIN/cc45 -O2 -fno-lto -S "$TMP/il.c" -o "$TMP/il.s45" 2> /dev/null
-for lb in '.loopbound 16, exact, "@while_cond' '.loopbound 61, "@while_cond' '.loopbound 21, exact, "@while_cond'; do
+for lb in '.loopbound 16, exact, "@while_cond' '.loopbound 60, "@while_body' '.loopbound 21, exact, "@while_cond'; do
     has "cc45: $lb" "$TMP/il.s45" "$lb"
 done
 
