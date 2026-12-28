@@ -209,12 +209,12 @@ error naming the character (a smaller `--size`). A filled TrueType font fits up 
 font45 convert futural.jhf --vfn -o futura.vfn             # Hershey strokes
 font45 convert DejaVuSans-Bold.ttf --size 24 --vfn -o dj.vfn  # filled, 24 pixels a line
 font45 preview futura.vfn -o futura.png                    # what a .vfn holds
-cp dj.vfn dj.usr && disk45 add game.d81 dj.usr DJ.VFN      # on the disk as a USR file
+disk45 add game.d81 dj.vfn DJ.VFN -t usr                  # on the disk as a USR file
 ```
 
 **On the disk, a `.vfn` is a USR file.** `tgi_load_vectorfont` opens it with `fopen(name, "rb")`, and the library's
-`fopen` takes a `b` mode as a USR file (`",U,R"`). disk45 takes the type from the host file's extension, so add it
-as `name.usr`.
+`fopen` takes a `b` mode as a USR file (`",U,R"`): add it with `disk45 add … -t usr` (or from a host file named
+`name.usr`).
 
 The file: `TCH`, version 0, the size of the rest (16 bits, low byte first); then the top (the highest point above
 the baseline), the bottom (the lowest below it, as a positive number) and their sum; a width per character; each

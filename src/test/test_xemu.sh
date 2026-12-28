@@ -4739,9 +4739,9 @@ if ./bin/font45 convert src/test-resources/font45/tiny.txt --vfn -o $VF/tiny.vfn
    ./bin/font45 convert src/test-resources/font45/tiny.txt --bpp 1 --encoding ascii -o $VF/tinyf.c >/dev/null 2>&1 &&
    ./bin/font45 convert src/test-resources/font45/tiny.bdf --bpp 1 --encoding ascii -o $VF/bdff.c >/dev/null 2>&1 &&
    ./bin/disk45 create $VF/vfn.d81 -n VFN >/dev/null 2>&1 &&
-   cp $VF/tiny.vfn $VF/tiny.usr && ./bin/disk45 add $VF/vfn.d81 $VF/tiny.usr TINY.VFN >/dev/null 2>&1 &&
-   cp $VF/bdf.vfn $VF/bdf.usr && ./bin/disk45 add $VF/vfn.d81 $VF/bdf.usr BDF.VFN >/dev/null 2>&1 &&
-   cp $VF/her.vfn $VF/her.usr && ./bin/disk45 add $VF/vfn.d81 $VF/her.usr HER.VFN >/dev/null 2>&1; then
+   ./bin/disk45 add $VF/vfn.d81 $VF/tiny.vfn TINY.VFN -t usr >/dev/null 2>&1 &&
+   ./bin/disk45 add $VF/vfn.d81 $VF/bdf.vfn BDF.VFN -t usr >/dev/null 2>&1 &&
+   ./bin/disk45 add $VF/vfn.d81 $VF/her.vfn HER.VFN -t usr >/dev/null 2>&1; then
     for vfmode in "zp|" "stack|-fno-zpcall"; do
         IFS='|' read -r vfname vfflags <<< "$vfmode"
         echo "Testing test_vfn_font45_xemu.c ($vfname)..."
