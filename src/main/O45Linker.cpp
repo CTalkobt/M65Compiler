@@ -10,7 +10,10 @@
 #include <queue>
 #include <sstream>
 #include <cstring>
+#include <cstdint>
+#include <set>
 #include <map>
+#include <functional>
 #include "LinkerLog.hpp"
 #include <iostream>
 #include <streambuf>
@@ -364,12 +367,32 @@ void O45Linker::gcSections(size_t numRoots) {
 
     std::vector<std::vector<bool>> live(n);
     std::vector<std::pair<size_t, int>> work;
-    auto mark = [&](size_t i, int u) {
+    // .linkif sections (#1264): kept only when another object defines their
+    // name, never by a reference (one to its start is to the code after it)
+    // (a reference to one keeps the code that runs into it; the code on its
+    // two sides -- a function's parts -- is kept together)
+    struct CondSec { std::string name; int before, after; };
+    std::vector<std::map<int, CondSec>> condOf(n);
+    std::vector<std::map<int, std::vector<int>>> tiedTo(n);
+    for (size_t i = 0; i < n; i++)
+        if (compactable(objects_[i].obj)) {
+            int res = maps[i].residual;
+            for (const auto& c : objects_[i].obj.sectConds) {
+                int b = c.before == O45_SECT_RESIDUAL ? res : c.before, a = c.after == O45_SECT_RESIDUAL ? res : c.after;
+                condOf[i][c.section] = {c.name, b, a};
+                if (a != b && a != res && b != res) { tiedTo[i][a].push_back(b); tiedTo[i][b].push_back(a); }
+            }
+        }
+    std::function<void(size_t, int)> mark = [&](size_t i, int u) {
+        auto co = condOf[i].find(u);
+        if (co != condOf[i].end()) u = co->second.before;
         if (live[i][u]) return;
         live[i][u] = true;
         work.push_back({i, u});
         int res = maps[i].residual;
         if (!live[i][res]) { live[i][res] = true; work.push_back({i, res}); }   // the residual comes along
+        auto tt = tiedTo[i].find(u);
+        if (tt != tiedTo[i].end()) for (int v : tt->second) mark(i, v);
     };
     for (size_t i = 0; i < n && i < numRoots; i++) strongOk[i] = true;
     // --gc-inputs: the input objects are not roots themselves -- when there
@@ -395,11 +418,41 @@ void O45Linker::gcSections(size_t numRoots) {
     for (size_t i = 0; i < n; i++) {
         bool root = i < numRoots;
         for (const auto& sa : objects_[i].obj.segAttrs) if (sa.name == "init") root = true;
-        if (root) { for (int u = 0; u <= maps[i].residual; u++) mark(i, u); continue; }
+        // (startup code with .linkif sections, #1264: its other sections
+        // too are linked only when something uses them -- crt0's defaults)
+        if (root && !condOf[i].empty() && i >= numRoots) {
+            mark(i, maps[i].residual);
+            for (size_t s = 0; s < objects_[i].obj.sections.size(); s++)
+                if (objects_[i].obj.sections[s].keep) mark(i, (int)s);
+            continue;
+        }
+        if (root) { for (int u = 0; u <= maps[i].residual; u++) mark(i, u); continue; }   // (not its .linkif sections)
         if (compactable(objects_[i].obj))
             for (size_t s = 0; s < objects_[i].obj.sections.size(); s++)
                 if (objects_[i].obj.sections[s].keep) mark(i, (int)s);
     }
+    // a .linkif section's condition: the name's definition is a strong one
+    // -- a weak default (the object's own, or a library member of defaults)
+    // does nothing the call needs; no definition at all keeps the call (its
+    // error stays) -- or, __zp_init, ln45 generates it (a live object has a
+    // __zp or __section variable with an initial value, or __section code)
+    auto condHolds = [&](size_t i, const std::string& name) {
+        (void)i;
+        if (name == "__zp_init") {
+            for (size_t k = 0; k < n; k++) {
+                if (!live[k][maps[k].residual]) continue;
+                for (const auto& e : objects_[k].obj.exports)
+                    if (e.name.rfind("cc45.zpinit.", 0) == 0 || e.name.rfind("cc45.sectinit.", 0) == 0) return true;
+                for (const auto& sa : objects_[k].obj.segAttrs)
+                    if (sa.segId == SEG_TEXT && sa.name.rfind("sect.", 0) == 0) return true;
+            }
+        }
+        std::pair<size_t, size_t> d;
+        if (!definer(name, d)) return true;
+        return !objects_[d.first].obj.exports[d.second].isWeak();
+    };
+    for (bool more = true; more; ) {
+    more = false;
     while (!work.empty()) {
         auto [i, u] = work.back();
         work.pop_back();
@@ -447,6 +500,16 @@ void O45Linker::gcSections(size_t numRoots) {
                 if (found && !used) mark(d.first, exportUnit(d.first, d.second));
             }
     }
+    for (size_t i = 0; i < n; i++) {
+        if (!live[i][maps[i].residual]) continue;
+        for (const auto& [u, cs] : condOf[i])
+            if (!live[i][u] && live[i][cs.before] && condHolds(i, cs.name)) {
+                live[i][u] = true;
+                work.push_back({i, u});
+                more = true;
+            }
+    }
+    }
     // the objects found live now count their strong definitions: walk again
     // when that adds any
     again = false;
@@ -454,6 +517,10 @@ void O45Linker::gcSections(size_t numRoots) {
         if (live[i][maps[i].residual] && !strongOk[i]) { strongOk[i] = true; again = true; }
     }
 
+    for (size_t i = 0; i < n; i++)
+        if (live[i][maps[i].residual])
+            for (const auto& [u, cs] : condOf[i])
+                if (!live[i][u]) droppedLinkIfs_.insert(cs.name);
     std::vector<InputObject> kept;
     for (size_t i = 0; i < n; i++) {
         if (!live[i][maps[i].residual]) { discardedObjects_.push_back(objects_[i].filename); continue; }
@@ -545,10 +612,23 @@ bool O45Linker::compactObject(const O45File& o, const std::vector<bool>& keepSec
         if (u != residual && !keepSec[u]) return false;   // dead
         return mapOff(seg, off, u, outOff);
     };
+    // A dropped .linkif section (#1264): a label at its start is the code
+    // after it -- the first byte kept from there on
+    std::set<int> condSecs;
+    for (const auto& c : o.sectConds) condSecs.insert(c.section);
+    auto droppedCondStart = [&](int unit, uint32_t off) {
+        return unit != residual && !keepSec[unit] && condSecs.count(unit) && off == o.sections[unit].offset;
+    };
+    auto mapAfter = [&](uint8_t seg, uint32_t off) -> uint32_t {
+        for (const auto& p : pieces[seg])
+            if (p.oldStart >= off) return p.newStart;
+        return newLen[seg];
+    };
 
     out = o;
     out.sections.clear();
     out.sectRefs.clear();
+    out.sectConds.clear();
     // bodies
     for (uint8_t seg : {(uint8_t)SEG_TEXT, (uint8_t)SEG_DATA}) {
         const auto& src = seg == SEG_TEXT ? o.textBody : o.dataBody;
@@ -606,6 +686,21 @@ bool O45Linker::compactObject(const O45File& o, const std::vector<bool>& keepSec
                 uint32_t base = segOrigBase(o, (uint8_t)r.segment);
                 uint32_t rel = v - base;
                 int unit = ref != refUnit.end() ? ref->second : m.unitAt((uint8_t)r.segment, rel);
+                if (r.type != R_LOW && droppedCondStart(unit, rel)) {
+                    uint32_t nv = (uint32_t)((int64_t)v + ((int64_t)mapAfter((uint8_t)r.segment, rel) - rel));
+                    if (r.type == R_HIGH) {
+                        body[r.offset] = (uint8_t)(nv >> 8);
+                        r.extra = (uint8_t)nv;
+                    } else if (r.type == R_LOWX) {
+                        body[r.offset] = (uint8_t)nv;
+                        r.extra = (uint8_t)(nv >> 8);
+                    } else {
+                        int sz = o45RelocPatchSize((uint8_t)r.type);
+                        for (int b = 0; b < sz && r.offset + b < body.size(); b++) body[r.offset + b] = (uint8_t)(nv >> (8 * b));
+                    }
+                    kept.push_back(r);
+                    continue;
+                }
                 if (unit != residual && !keepSec[unit]) {
                     err = "a kept relocation (offset " + std::to_string(oldSite) + ") points into dropped section '" +
                           o.sections[unit].name + "'";
@@ -615,9 +710,28 @@ bool O45Linker::compactObject(const O45File& o, const std::vector<bool>& keepSec
                 int64_t delta = 0;
                 if (r.type == R_LOW && ref != refUnit.end()) {
                     // only the low byte is stored: the section's start moves the value
-                    uint32_t start = unit == residual ? 0 : o.sections[unit].offset, ns2;
-                    if (!mapOff((uint8_t)r.segment, start, unit, ns2)) { err = "unmapped R_LOW target"; return false; }
-                    delta = (int64_t)ns2 - start;
+                    // (the residual's pieces must all move alike then: a
+                    // dropped .linkif section in it moves the code after it)
+                    int64_t moved = INT64_MIN;
+                    if (unit == residual && !condSecs.empty()) {
+                        for (const auto& p : pieces[(uint8_t)r.segment]) {
+                            if (p.unit != residual) continue;
+                            int64_t dp = (int64_t)p.newStart - p.oldStart;
+                            if (moved != INT64_MIN && dp != moved) {
+                                err = "the low byte of an address in the residual (offset " + std::to_string(oldSite) +
+                                      ") with a .linkif section dropped before part of it: put its label in a section of its own (.split)";
+                                return false;
+                            }
+                            moved = dp;
+                        }
+                    }
+                    if (moved != INT64_MIN) {
+                        delta = moved;
+                    } else {
+                        uint32_t start = unit == residual ? 0 : o.sections[unit].offset, ns2;
+                        if (!mapOff((uint8_t)r.segment, start, unit, ns2)) { err = "unmapped R_LOW target"; return false; }
+                        delta = (int64_t)ns2 - start;
+                    }
                 } else {
                     uint32_t nrel;
                     // a value outside the target unit (one past the end, a negative addend):
@@ -654,6 +768,11 @@ bool O45Linker::compactObject(const O45File& o, const std::vector<bool>& keepSec
         if (seg >= SEG_TEXT && seg <= SEG_ZP) {
             auto ref = refUnit.find({O45_SECTREF_EXPORT, (uint32_t)e});
             int unit = ref != refUnit.end() ? ref->second : m.unitAt(seg, exp.offset);
+            if (droppedCondStart(unit, exp.offset)) {
+                exp.offset = mapAfter(seg, exp.offset);
+                out.exports.push_back(exp);
+                continue;
+            }
             if (unit != residual && !keepSec[unit]) continue;
             uint32_t no;
             if (!mapOff(seg, exp.offset, unit, no)) continue;
@@ -2332,6 +2451,12 @@ std::vector<uint8_t> O45Linker::linkOnce(std::string& errorMsg, bool isPrg) {
     generateThunks();
     // Copies of the __zp variables' initial values (appended to mergedText_)
     generateZpInit();
+    // (crt0's call of it is a .linkif section: kept when the walk saw a
+    // reason for one, #1264)
+    if (zpInitAt_ && droppedLinkIfs_.count("__zp_init")) {
+        errorMsg = "internal error: __zp_init generated, but the startup code's call of it was dropped";
+        return {};
+    }
 
     // Thunks were appended to the text after data/BSS were placed: if they now
     // overlap automatically placed data or BSS, move them up and re-resolve.

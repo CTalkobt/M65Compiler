@@ -437,8 +437,10 @@ static void printSectionHeaders(const O45File& obj, const std::string& filename)
         printf("Idx %-5s %-10s %-10s %-5s %s\n", "Seg", "Offset", "Size", "Align", "Name");
         for (size_t i = 0; i < obj.sections.size(); i++) {
             const auto& sc = obj.sections[i];
-            printf("%3zu %-5s %08X   %08X   %-5u %s%s\n", i, sc.segId <= 5 ? segName[sc.segId] : "?",
-                   sc.offset, sc.length, 1u << sc.alignLog2, sc.name.c_str(), sc.keep ? " [keep]" : "");
+            std::string cond;   // (.linkif: kept only when another object defines the name)
+            for (const auto& c : obj.sectConds) if (c.section == i) cond = " [linkif " + c.name + "]";
+            printf("%3zu %-5s %08X   %08X   %-5u %s%s%s\n", i, sc.segId <= 5 ? segName[sc.segId] : "?",
+                   sc.offset, sc.length, 1u << sc.alignLog2, sc.name.c_str(), sc.keep ? " [keep]" : "", cond.c_str());
         }
     }
 }
@@ -2417,10 +2419,12 @@ static Json objectModel(const O45File& obj, const std::string& filename,
     m.set("segments", std::move(segs));
     Json secs = Json::array();
     static const char* segName[] = {"?", "?", "TEXT", "DATA", "BSS", "ZP"};
-    for (const auto& sc : obj.sections) {
+    for (size_t i = 0; i < obj.sections.size(); i++) {
+        const auto& sc = obj.sections[i];
         Json s = Json::object();
         s.set("name", sc.name).set("seg", sc.segId <= 5 ? segName[sc.segId] : "?").set("offset", (double)sc.offset)
          .set("size", (double)sc.length).set("align", (double)(1u << sc.alignLog2)).set("keep", sc.keep);
+        for (const auto& c : obj.sectConds) if (c.section == i) s.set("linkif", c.name);
         secs.push(std::move(s));
     }
     m.set("sections", std::move(secs));

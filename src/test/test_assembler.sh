@@ -795,6 +795,89 @@ else
     echo "FAIL: .ref"
     failed=$((failed + 1))
 fi
+# .linkif name ... .endlinkif (#1264): a section ln45 keeps only when another
+# object defines name; dropped, the code after it moves up, and a label at
+# its start (here _out, jumped to) is the code after it
+cat > $SD/li.s45 << 'EOF'
+        .global __start
+        .weak _hook
+        .extern _main
+        .segment "init"
+__start:
+.linkif _hook
+        jsr _hook
+.endlinkif
+        jsr _main
+_out:
+.linkif _hook
+        jsr _hook
+.endlinkif
+        rts
+_hook:  rts
+_back:  jmp _out
+EOF
+sec_check li "Sections (2)" "00000000         3      1  linkif._hook  [linkif _hook]" "00000006         3      1  linkif._hook  [linkif _hook]"
+printf '        .global _main\n        .code\n_main:  rts\n' > $SD/li_m.s45
+printf '        .global _hook\n        .code\n_hook:  rts\n' > $SD/li_h.s45
+if $AS -c $SD/li_m.s45 -o $SD/li_m.o45 >/dev/null 2>&1 && $AS -c $SD/li_h.s45 -o $SD/li_h.o45 >/dev/null 2>&1 &&
+   ./bin/ln45 -prg -t 2000 -o $SD/li_a.prg $SD/li.o45 $SD/li_m.o45 >/dev/null 2>&1 &&
+   [ "$(xxd -s 2 -p $SD/li_a.prg)" = "20082060604c032060" ] &&
+   ./bin/ln45 -prg -t 2000 -o $SD/li_b.prg $SD/li.o45 $SD/li_m.o45 $SD/li_h.o45 >/dev/null 2>&1 &&
+   [ "$(xxd -s 2 -p $SD/li_b.prg)" = "200f20200e20200f2060604c06206060" ]; then
+    echo "SUCCESS: .linkif: its section dropped without the name (the code after it moved up), kept with it"; passed=$((passed + 1))
+else
+    echo "FAIL: .linkif: $(xxd -s 2 -p $SD/li_a.prg 2>/dev/null) / $(xxd -s 2 -p $SD/li_b.prg 2>/dev/null)"; failed=$((failed + 1))
+fi
+# no relative branch over a .linkif section (dropping it would change the
+# distance); .endlinkif needs a .linkif; a label's low byte (#<_t: R_LOWX,
+# its address whole) follows the code's move, residual on both sides
+printf '        .weak _hook\n        .segment "init"\n_s:     bne _e\n.linkif _hook\n        jsr _hook\n.endlinkif\n_e:     rts\n_hook:  rts\n' > $SD/li_br.s45
+printf '        .segment "init"\n.endlinkif\n        rts\n' > $SD/li_end.s45
+printf '        .weak _hook\n        .segment "init"\n_s:     inx\n.linkif _hook\n        jsr _hook\n.endlinkif\n        lda #<_t\n        ldx #>_t\n        rts\n_hook:  rts\n_t:     .byte 0\n' > $SD/li_lo.s45
+if $AS -c $SD/li_br.s45 -o $SD/li_br.o45 2>&1 | grep -q "a relative branch over or into the .linkif section '_hook'" &&
+   $AS -c $SD/li_end.s45 -o $SD/li_end.o45 2>&1 | grep -q ".endlinkif without .linkif" &&
+   $AS -c $SD/li_lo.s45 -o $SD/li_lo.o45 >/dev/null 2>&1 &&
+   ./bin/ln45 -prg -t 2000 -o $SD/li_lo.prg $SD/li_lo.o45 >/dev/null 2>&1 && [ "$(xxd -s 2 -p $SD/li_lo.prg)" = "e8a907a220606000" ]; then
+    echo "SUCCESS: .linkif: no branch over it, .endlinkif alone, a label's bytes after a dropped one"; passed=$((passed + 1))
+else
+    echo "FAIL: .linkif errors / bytes ($(xxd -s 2 -p $SD/li_lo.prg 2>/dev/null))"; failed=$((failed + 1))
+fi
+# .linkif inside a proc, the weak default in a library member of its own
+# (as <net.h>'s hooks): the call goes when only the weak default is linked
+# (its member and the unused _g with it), stays with a strong definition;
+# the proc's two parts around it are kept together
+cat > $SD/lip.s45 << 'EOF'
+        .extern _hook
+        .global _f, _g
+        .code
+proc _f
+        lda #1
+.linkif _hook
+        jsr _hook
+.endlinkif
+        sta $c0c0
+endproc
+proc _g
+        rts
+endproc
+EOF
+printf '        .weak _hook\n        .global _hook\n        .code\n_hook:  rts\n' > $SD/lip_w.s45
+printf '        .global _hook\n        .code\n_hook:  inx\n        rts\n' > $SD/lip_h.s45
+printf '        .global _main\n        .extern _f\n        .code\n_main:  jsr _f\n        rts\n' > $SD/lip_m.s45
+rm -f $SD/lip.lib
+if $AS -c -ffunction-sections $SD/lip.s45 -o $SD/lip.o45 >/dev/null 2>&1 &&
+   ./bin/nm45 -S $SD/lip.o45 | grep -qF "00000002         3      1  linkif._hook  [linkif _hook]" &&
+   $AS -c $SD/lip_w.s45 -o $SD/lip_w.o45 >/dev/null 2>&1 && $AS -c $SD/lip_h.s45 -o $SD/lip_h.o45 >/dev/null 2>&1 &&
+   $AS -c $SD/lip_m.s45 -o $SD/lip_m.o45 >/dev/null 2>&1 &&
+   ./bin/ar45 c $SD/lip.lib $SD/lip.o45 $SD/lip_w.o45 >/dev/null 2>&1 &&
+   ./bin/ln45 -prg -t 2000 -o $SD/lip_a.prg $SD/lip_m.o45 $SD/lip.lib >/dev/null 2>&1 &&
+   [ "$(xxd -s 2 -p $SD/lip_a.prg)" = "4c0320a9018dc0c060" ] &&
+   ./bin/ln45 -prg -t 2000 -o $SD/lip_b.prg $SD/lip_m.o45 $SD/lip_h.o45 $SD/lip.lib >/dev/null 2>&1 &&
+   [ "$(xxd -s 2 -p $SD/lip_b.prg)" = "4c0520e860a9012003208dc0c060" ]; then
+    echo "SUCCESS: .linkif in a proc: dropped with only a weak default linked, kept with a strong one"; passed=$((passed + 1))
+else
+    echo "FAIL: .linkif in a proc: $(xxd -s 2 -p $SD/lip_a.prg 2>/dev/null) / $(xxd -s 2 -p $SD/lip_b.prg 2>/dev/null)"; failed=$((failed + 1))
+fi
 # -ffunction-sections does the same as the directive; a sectioned object
 # links to the same program as without sections (ln45 does not drop yet)
 grep -v function_sections $SD/ref.s45 > $SD/ref_plain.s45

@@ -93,9 +93,15 @@ __dma_job = 0
 ; abort(), and $FFFF (set at startup) if the program never reached __exit.
 __exit_status = $FD
 
+; The pieces between .linkif name and .endlinkif are linked only when the
+; program has name (a strong definition elsewhere: the library's part that
+; needs the call): ln45 drops the others, the code after them moving up
+; (#1264). No relative branch may cross one (jmp instead).
 __init:
+.linkif __bc_run            ; (__basic_call: basic_call.s45)
     lda #0
     sta __bc_mode           ; started as a program (not by __basic_call)
+.endlinkif
 __start:
     ; Save caller's stack pointer for clean return
     tsx
@@ -151,10 +157,13 @@ __start:
 
     ; __basic_call fills BSS on its first call only (globals keep their
     ; values from one SYS to the next)
+.linkif __bc_run
     lda __bc_mode
     beq @do_fill
     lda __bc_done
-    bne @bss_done
+    beq @do_fill
+    jmp @bss_done           ; (over the .linkif __zp_init below)
+.endlinkif
 @do_fill:
 
     ; Fill BSS (__bss_start..__bss_end, which includes the private base
@@ -170,36 +179,56 @@ __start:
     lda #<__bss_job
     sta $D700               ; list address low: starts the job
     plp
-    jsr __zp_init           ; __zp variables' initial values (ln45; weak: none)
+.linkif __zp_init
+    jsr __zp_init           ; __zp variables' initial values (ln45 generates it)
+.endlinkif
 @bss_done:
 
+.linkif __bc_run
     lda __bc_mode
     beq @program
     jmp __bc_run            ; (basic_call.s45: started by __basic_call)
+.endlinkif
 @program:
+.linkif _init_features
     jsr _init_features
+.endlinkif
+.linkif __ovl_init
     jsr __ovl_init          ; code overlays: load their file (weak: none)
+.endlinkif
     ; main(argc, argv): the library's __mainargs (mainargs.s45, linked when
     ; main takes parameters) parses the BASIC line and leaves argc and argv
     ; in the ZP parameter block and, for the stack convention, on the stack
     ; as two words (__exit restores the caller's stack pointer, so they are
     ; never popped); the weak default below does nothing (main has none)
+.linkif ___mainargs
     jsr ___mainargs
+.endlinkif
     jsr _main
 
     ; Returning from main runs the atexit handlers as exit() does
+.linkif ___atexit_run
     pha
     phx
     jsr ___atexit_run
     plx
     pla
+.endlinkif
 
     ; Fall through to __exit
 __exit:
+.linkif ___exit_hook
     jsr ___exit_hook        ; (weak: nothing; A:X the status, kept)
+.endlinkif
+.linkif __ovl_exit
     jsr __ovl_exit          ; (mapped code overlays: the ROM's map back)
+.endlinkif
+.linkif __romram_exit
     jsr __romram_exit       ; (rom_ram.h: the ROM area write-protected again)
+.endlinkif
+.linkif __irqhook_exit
     jsr __irqhook_exit      ; (basic45 --compile: its interrupt hook out again)
+.endlinkif
     ; Back to the ROM's zero page, then record the exit status (A:X) there
     tay
     lda #0
@@ -226,6 +255,9 @@ __saved_p:
 
 ; Default init_features — does nothing. Override with a strong definition
 ; to set up hardware (16-bit stack, I/O mapping, DMA, etc.)
+; (the defaults below are sections of their own: linked when something
+; still calls them, #1264)
+.split "init_features"
 _init_features:
     rts
 
@@ -233,6 +265,7 @@ _init_features:
 ; cbm_args.s45 (__jsr's register bytes) and rom_call.s45 (__rom_call's saved
 ; stack pointer) save and restore what the interrupted code may be using
 ; when a program links them; here (neither linked) they do nothing.
+.split "isr_hooks"
 __jsr_isr_save:
 __jsr_isr_restore:
 __rc_isr_save:
@@ -241,16 +274,19 @@ __rc_isr_restore:
 
 ; Default __ovl_init — no code overlays. ln45 links the library's (ovl.s45)
 ; when a program has them: it loads their file into far memory.
+.split "ovl_init"
 __ovl_init:
     rts
 
 ; Default __zp_init — no __zp variable has an initial value. ln45 generates
 ; one that copies them into the base page when some has.
+.split "zp_init"
 __zp_init:
     rts
 
 ; Defaults of the mapped overlays' hooks (ovl.s45): after a ROM call, and
 ; at exit: none
+.split "hooks"
 __ovl_rom_leave:
 ; Default __romram_exit -- rom_ram.s45 (<rom_ram.h>) protects the ROM area
 ; again when the program left it writable
@@ -268,14 +304,12 @@ __ovl_jrestore:
 ; linked only when a program has such functions; it sets __bc_mode and
 ; jumps to __start, which then goes on at its __bc_run (weak: below)
 
-; (in the init code, which is RAM)
-__bc_mode:  .byte 0
-__bc_done:  .byte 0
 
 ; Default __atexit_run: no handlers. atexit.c in the library replaces it
 ; when the program calls atexit.
 ; Default __mainargs: main takes no parameters, nothing to set up.
 ; mainargs.s45 in the library replaces it when main is defined with them.
+.split "args_exit"
 ___mainargs:
 ___atexit_run:
     rts
@@ -283,12 +317,20 @@ ___atexit_run:
 ; __abort — abnormal termination. Non-overridable core implementation.
 ; abort() (weak) calls this. Users override abort() for pre-abort hooks,
 ; then call __abort for the actual termination.
+.split "abort"
 __abort:
     ; Return to the caller (BASIC's READY. prompt) like exit(), marked as an
     ; abort, rather than stopping in the monitor with BRK
     lda #$FE                ; exit status $FFFE
     ldx #$FF
-    bra __exit
+    jmp __exit              ; (a branch would cross the .linkif pieces)
+
+.nosplit
+; (in the init code, which is RAM)
+.linkif __bc_run
+__bc_mode:  .byte 0
+__bc_done:  .byte 0
+.endlinkif
 
 ; __bp_rom — switch to the ROM's base page (0) before calling KERNAL/BASIC.
 ; Preserves A, X, Y and Z.

@@ -96,6 +96,7 @@ option_data   (option_length - 2 bytes)   ; at most 253 bytes
 | `$19`  | `OPT_IR`           | cc45 from `-O1` (not `-fno-lto`) | ln45 (generates the object's code again) | The module's IR and the code generator's options (1.13) |
 | `$1A`  | `OPT_BUDGET`       | ca45, for a `.budget` it leaves to the link | ln45 (checks it on the program linked) | `__budget` limits and the line map of their code (1.14) |
 | `$1B`  | `OPT_CALLTIME`     | ca45, for the routines its text exports | ca45 `--call-times` (`exact`'s padding), ln45's link-time code generation | Each exported routine's time, or why it is not known (1.15) |
+| `$1C`  | `OPT_SECTCOND`     | with `.linkif` | ln45, reader (checked), nm45 `-S`, objdump45 `-h` | Sections kept only when another object defines a name (1.10) |
 | `$50`  | (retired)          | never | skipped | Once the cross-module optimisation hints (1.9) |
 
 Unknown options are skipped.
@@ -184,7 +185,9 @@ An internal relocation's target section is the one containing the value stored a
 
 Kind 3 (`key` = an import index; ca45 `.ref`): the section needs that import's definition although no relocation uses it — ln45 links the definition only while the section is kept.
 
-The reader rejects a malformed record, a section outside its segment, overlapping or unsorted sections, and references to a missing section or export, or references without a section table.
+`OPT_SECTCOND` payload — entries of `section (2 bytes LE)`, `before (2 bytes LE)`, `after (2 bytes LE)` and `name (N+1, NUL-terminated)` (ca45 `.linkif name` … `.endlinkif`, #1264): the text section is kept only when `name`'s definition is a strong one (a weak default does nothing the call needs; no definition keeps it; `__zp_init`: when ln45 will generate it) and the section `before` it — the code that runs into it; `$FFFF` the residual — is kept. `before` and `after` (the code it runs on into) are kept or dropped together: the parts of a function around it; with nothing running into it, `before` is `after`. A reference to the section keeps `before`. Dropped, the code after it moves up: an export or an internal relocation's target at its start is the first byte kept from there on. A linker that does not know the record keeps the section (the object links as before, whole).
+
+The reader rejects a malformed record, a section outside its segment, overlapping or unsorted sections, and references to a missing section or export, or references (or `OPT_SECTCOND` entries) without a section table.
 
 ### 1.11 Weak Absolute Uses (`OPT_WEAKUSE`)
 

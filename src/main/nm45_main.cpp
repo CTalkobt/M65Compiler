@@ -112,8 +112,10 @@ static void printSections(const O45File& obj) {
     printf("  %4s  %-4s  %8s  %8s  %5s  %s\n", "idx", "seg", "offset", "length", "align", "name");
     for (size_t i = 0; i < obj.sections.size(); i++) {
         const auto& s = obj.sections[i];
-        printf("  %4zu  %-4s  %08X  %8u  %5u  %s%s\n", i, s.segId <= 5 ? segName[s.segId] : "?",
-               s.offset, s.length, 1u << s.alignLog2, s.name.c_str(), s.keep ? "  [keep]" : "");
+        std::string cond;   // (.linkif: kept only when another object defines the name)
+        for (const auto& c : obj.sectConds) if (c.section == i) cond = "  [linkif " + c.name + "]";
+        printf("  %4zu  %-4s  %08X  %8u  %5u  %s%s%s\n", i, s.segId <= 5 ? segName[s.segId] : "?",
+               s.offset, s.length, 1u << s.alignLog2, s.name.c_str(), s.keep ? "  [keep]" : "", cond.c_str());
     }
     if (!obj.sectRefs.empty()) {
         std::cout << "Section references (" << obj.sectRefs.size() << "):" << std::endl;

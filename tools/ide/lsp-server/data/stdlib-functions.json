@@ -2342,6 +2342,12 @@
    "doc": ""
   },
   {
+   "name": "font_tall",
+   "header": "font.h",
+   "signature": "__fastcall__ void font_tall(unsigned char on)",
+   "doc": ""
+  },
+  {
    "name": "font_width",
    "header": "font.h",
    "signature": "__fastcall__ unsigned int font_width(const font_t *f, const char *s)",

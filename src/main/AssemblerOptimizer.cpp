@@ -2023,11 +2023,15 @@ bool AssemblerOptimizer::optimizeInternal(
         if (parser->functionSections) {
             std::map<std::string, int> open;
             int nextSec = 0;
+            std::map<std::string, bool> linkifIn;
             for (size_t k = 0; k < st.size(); ++k) {
                 auto* x = st[k].get();
                 const std::string& seg = x->segmentName;
                 if (x->type == AssemblerParser::Statement::DIRECTIVE) {
-                    if (x->dir.name == "split") open[seg] = nextSec++;
+                    // (.endlinkif inside a proc: its code goes on, a section of its own)
+                    if (x->dir.name == "linkif") { linkifIn[seg] = open.count(seg) > 0; open[seg] = nextSec++; }
+                    else if (x->dir.name == "endlinkif") { if (linkifIn[seg]) open[seg] = nextSec++; else open.erase(seg); }
+                    else if (x->dir.name == "split") open[seg] = nextSec++;
                     else if (x->dir.name == "nosplit") open.erase(seg);
                 } else if (x->type == AssemblerParser::Statement::INSTRUCTION && x->instr.mnemonic == "proc") {
                     open[seg] = nextSec++;
@@ -2643,11 +2647,14 @@ bool AssemblerOptimizer::optimizeInternal(
         secOf.assign(parser->statements.size(), -1);
         std::map<std::string, int> open;
         int next = 0;
+        std::map<std::string, bool> linkifIn;
         for (size_t i = 0; i < parser->statements.size(); ++i) {
             auto* st = parser->statements[i].get();
             const std::string& seg = st->segmentName;
             if (st->type == AssemblerParser::Statement::DIRECTIVE) {
-                if (st->dir.name == "split") open[seg] = next++;
+                if (st->dir.name == "linkif") { linkifIn[seg] = open.count(seg) > 0; open[seg] = next++; }
+                else if (st->dir.name == "endlinkif") { if (linkifIn[seg]) open[seg] = next++; else open.erase(seg); }
+                else if (st->dir.name == "split") open[seg] = next++;
                 else if (st->dir.name == "nosplit") open.erase(seg);
             } else if (st->type == AssemblerParser::Statement::INSTRUCTION) {
                 if (st->instr.mnemonic == "proc") open[seg] = next++;

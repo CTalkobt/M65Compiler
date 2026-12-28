@@ -6,6 +6,10 @@
 #     writes found $D611 reading $FF and the KERNAL's keyboard scan turned its
 #     Ctrl-S pause ($1119) on: the next PRINT waited for ever (#667). The
 #     window is two instructions, too narrow for a runtime test to hit.
+#  2. a program that uses none of crt0's optional parts links without them
+#     (#1264: .linkif pieces, defaults in sections of their own): int
+#     main(void) { return 0; } is at most 213 bytes, in both conventions; one
+#     that calls atexit and abort keeps their pieces
 
 DIR=${1:-lib/build}
 OBJDUMP=./bin/objdump45
@@ -35,6 +39,31 @@ for o in "$DIR"/crt0*.o45; do
     fi
 done
 [ $n -ge 2 ] || fail "no crt0 object with the \$D02F knock in $DIR (crt0.o45 and crt0_zp.o45 have it)"
+
+if [ -z "$1" ] && [ -x ./bin/cc45 ]; then
+    T=$(mktemp -d)
+    printf 'int main(void) { return 0; }\n' > $T/min.c
+    printf '#include <stdlib.h>\nstatic void bye(void) { }\nint main(void) { atexit(bye); if (!bye) abort(); return 0; }\n' > $T/use.c
+    for conv in "" "-fno-zpcall"; do
+        if ./bin/cc45 $conv $T/min.c -o $T/min.prg -Wl,-M,$T/min.map >/dev/null 2>&1; then
+            sz=$(stat -c %s $T/min.prg)
+            if [ "$sz" -le 213 ]; then pass "int main(void) { return 0; } ${conv:-zp}: $sz bytes (at most 213)"
+            else fail "int main(void) { return 0; } ${conv:-zp}: $sz bytes, more than 213"; fi
+            grep -q "linkif.___atexit_run" $T/min.map && pass "${conv:-zp}: crt0's atexit call dropped (none registered)" ||
+                fail "${conv:-zp}: no dropped crt0 piece in the map"
+        else
+            fail "int main(void) { return 0; } ${conv:-zp}: does not link"
+        fi
+        if ./bin/cc45 $conv $T/use.c -o $T/use.prg -Wl,-M,$T/use.map >/dev/null 2>&1; then
+            ! grep -q "linkif.___atexit_run" $T/use.map && grep -qE '^ *\$[0-9A-Fa-f]{4} +__abort ' $T/use.map &&
+                pass "${conv:-zp}: atexit's call and __abort kept when the program uses them" ||
+                fail "${conv:-zp}: atexit's call or __abort missing ($(grep -E 'linkif|__abort' $T/use.map | head -3 | tr '\n' ' '))"
+        else
+            fail "atexit/abort program ${conv:-zp}: does not link"
+        fi
+    done
+    rm -rf $T
+fi
 
 echo "crt0 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

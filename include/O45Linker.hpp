@@ -600,6 +600,7 @@ private:
     ThunkMode thunkMode_ = THUNK_AUTO;
     uint8_t bssFill_ = 0;
     bool gcObjectsOn_ = true;
+    std::set<std::string> droppedLinkIfs_;   // .linkif sections dropped, by name (#1264)
     bool budgetNotes_ = false;
     std::vector<std::string> budgetErrors_, budgetNoteList_;
     void checkBudgets();
