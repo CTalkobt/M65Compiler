@@ -5609,6 +5609,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // copies them from the parameter block)
     zarVregs_.clear();
     zarSize_ = 0;
+    std::vector<std::pair<uint32_t, int>> overCap;   // candidates past the cap, by the rule's order
     {
         bool leaf = true;
         for (const auto& blk : fn.blocks)
@@ -5635,6 +5636,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             // also what cc45cg::zpCandidates gives ln45)
             std::map<uint32_t, int> uses, derefs;
             std::vector<uint32_t> cands = zpCandidatesOf(fn, addressed, uses, derefs);
+            overCap.clear();
             // ln45's program-wide plan (-fzp-plan, #304): a function it lists
             // takes exactly the variables it chose (no cap: the plan fits the
             // area); one it does not know keeps the rule above
@@ -5670,6 +5672,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 emit("cc45.zc." + symOf(v) + " = " + std::to_string(rec));
                 zpCands_.push_back({fn.name, symOf(v), (uint32_t)sz, typeOf(v) == ir::Type::PTR,
                                     (uint32_t)std::min(uses[v], 4095), (uint32_t)std::min(derefs[v], 4095)});
+                if (!planned && zarAllowed && zarSize_ + sz > zarMax) { overCap.push_back({v, sz}); continue; }
                 if (planned ? !planned->count(symOf(v)) || zarSize_ + sz > zarPlanLimit_
                             : (!zarAllowed || zarSize_ + sz > zarMax)) continue;
                 zarVregs_[v] = ZAR_START + zarSize_;
@@ -5678,6 +5681,43 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         }
     }
     shareZarBlock(fn);
+    // (the cap is the shared block's: a candidate that did not fit is taken
+    // when the block, shared again with it, still fits -- matmul's s, the
+    // inner loop's total, after six pointers its bytes outlive, #1272)
+    if (!overCap.empty()) {
+        int zarMax = ZAR_MAX;
+        if (opts_.zpLocalsMax >= 0) zarMax = std::min(opts_.zpLocalsMax, ZAR_END - ZAR_START);
+        std::map<uint32_t, int> flat;   // the chosen ones one after another, unshared
+        int flatSize = 0;
+        {
+            std::vector<std::pair<int, uint32_t>> byAt;
+            for (const auto& [v, at] : zarVregs_) byAt.push_back({at, v});
+            std::sort(byAt.begin(), byAt.end());
+            for (const auto& [at, v] : byAt) {
+                auto t = fn.vregTypes.find(v);
+                ir::Type ty = v < fn.paramTypes.size() ? fn.paramTypes[v] : t == fn.vregTypes.end() ? ir::Type::I16 : t->second;
+                flat[v] = ZAR_START + flatSize;
+                flatSize += ty == ir::Type::I8 ? 1 : ty == ir::Type::I32 ? 4 : 2;
+            }
+        }
+        for (const auto& [v, sz] : overCap) {
+            auto keptVregs = zarVregs_;
+            auto keptShared = zarShared_;
+            int keptSize = zarSize_;
+            zarVregs_ = flat;
+            zarVregs_[v] = ZAR_START + flatSize;
+            zarSize_ = flatSize + sz;
+            shareZarBlock(fn);
+            if (zarSize_ <= zarMax) {
+                flat[v] = ZAR_START + flatSize;
+                flatSize += sz;
+            } else {
+                zarVregs_ = keptVregs;
+                zarShared_ = keptShared;
+                zarSize_ = keptSize;
+            }
+        }
+    }
     findArgTargets(fn);
     findStoreTargets(fn);
     findPoolTargets(fn);
