@@ -1910,9 +1910,179 @@ void optimizeStrengthReduction(Module& mod) {
 // ============================================================================
 
 
+// A long built from bytes, t = zext(b3) << 24 | zext(b2) << 16 | zext(b1)
+// << 8 | zext(b0) (any of them left out: 0), stored in a local and read
+// back in the same block as (u8)t and (u8)(t >> 8k): each read the byte
+// itself (t_stop's CIA timer bytes, ~al ...: no long put together and
+// taken apart again). The byte values single definitions, not variables;
+// the store and the ORs are left to the passes that drop unread code
+static void forwardBuiltLongBytes(Function& fn) {
+    std::set<uint32_t> forwarded;
+    std::map<uint32_t, int> defs;
+    std::map<uint32_t, const Inst*> def1;
+    for (const auto& b : fn.blocks)
+        for (const auto& i : b.insts) if (i.dest.isVreg()) { defs[i.dest.vregId]++; def1[i.dest.vregId] = &i; }
+    auto single = [&](uint32_t v) -> const Inst* {
+        if (defs[v] != 1 || fn.localSlotVregs.count(v) || fn.memoryVregs.count(v)) return nullptr;
+        return def1[v];
+    };
+    // the bytes of an OR tree: position (0-3) -> an i8 vreg
+    std::function<bool(const Operand&, std::map<int, uint32_t>&, int)> bytesOf =
+        [&](const Operand& o, std::map<int, uint32_t>& out, int depth) -> bool {
+        if (!o.isVreg() || depth > 8) return false;
+        const Inst* d = single(o.vregId);
+        if (!d || d->resultType != Type::I32) return false;
+        if (d->op == Op::OR) return bytesOf(d->src1, out, depth + 1) && bytesOf(d->src2, out, depth + 1);
+        int pos = 0;
+        const Inst* z = d;
+        if (d->op == Op::SHL || d->op == Op::LSL) {
+            if (!d->src2.isImm() || d->src2.immVal % 8 || d->src2.immVal < 8 || d->src2.immVal > 24) return false;
+            pos = (int)d->src2.immVal / 8;
+            if (!d->src1.isVreg() || !(z = single(d->src1.vregId))) return false;
+        }
+        if (z->op != Op::ZEXT || !z->src1.isVreg() || z->src1.type != Type::I8) return false;
+        uint32_t b = z->src1.vregId;
+        if (!single(b) || out.count(pos)) return false;
+        out[pos] = b;
+        return true;
+    };
+    for (auto& blk : fn.blocks) {
+        auto& insts = blk.insts;
+        for (size_t s = 0; s < insts.size(); s++) {
+            const Inst& st = insts[s];
+            if (st.op != Op::STORE || !st.args.empty() || st.resultType != Type::I32 || !st.src2.isVreg()) continue;
+            uint32_t t = st.src2.vregId;
+            if (!fn.localSlotVregs.count(t) || fn.memoryVregs.count(t) || fn.volatileVregs.count(t)) continue;
+            std::map<int, uint32_t> bytes;
+            if (!bytesOf(st.src1, bytes, 0)) continue;
+            std::map<uint32_t, int> shrOf;   // vreg = t >> 8k: k
+            for (size_t k = s + 1; k < insts.size(); k++) {
+                Inst& i = insts[k];
+                if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT || i.op == Op::ASM_INLINE) break;
+                if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg() && i.src2.vregId == t) break;
+                if (i.dest.isVreg() && i.dest.vregId == t) break;
+                if ((i.op == Op::SHR || i.op == Op::LSR) && i.src1.isVreg() && i.src1.vregId == t && i.src2.isImm() &&
+                    i.src2.immVal % 8 == 0 && i.src2.immVal >= 8 && i.src2.immVal <= 24 && i.dest.isVreg() &&
+                    single(i.dest.vregId))
+                    shrOf[i.dest.vregId] = (int)i.src2.immVal / 8;
+                if (i.op != Op::TRUNC || i.resultType != Type::I8 || !i.src1.isVreg()) continue;
+                int pos = -1;
+                if (i.src1.vregId == t) pos = 0;
+                else if (shrOf.count(i.src1.vregId)) pos = shrOf[i.src1.vregId];
+                if (pos < 0) continue;
+                trace("longbytes", fn.name, blk.label + ": byte " + std::to_string(pos) + " of %" + std::to_string(t), i.loc);
+                Operand src = bytes.count(pos) ? Operand::vreg(bytes[pos], Type::I8) : Operand::imm(0, Type::I8);
+                i.op = bytes.count(pos) ? Op::COPY : Op::CONST;
+                i.src1 = src;
+                i.src2 = Operand();
+                forwarded.insert(t);
+            }
+        }
+    }
+    if (forwarded.empty()) return;
+    auto dce = [&]() {
+    for (bool changed = true; changed;) {
+        changed = false;
+        std::map<uint32_t, int> uses;
+        for (const auto& b : fn.blocks)
+            for (const auto& i : b.insts) {
+                for (const Operand* o : {&i.src1, &i.src2}) if (o->isVreg()) uses[o->vregId]++;
+                for (const auto& a : i.args) if (a.isVreg()) uses[a.vregId]++;
+                if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.dest.isVreg()) uses[i.dest.vregId]++;
+            }
+        for (auto& b : fn.blocks)
+            for (auto& i : b.insts) {
+                bool pure = i.op == Op::OR || i.op == Op::SHL || i.op == Op::LSL || i.op == Op::ZEXT || i.op == Op::SHR ||
+                            i.op == Op::LSR;
+                if (!pure || !i.dest.isVreg() || uses[i.dest.vregId] || defs[i.dest.vregId] != 1 ||
+                    fn.localSlotVregs.count(i.dest.vregId) || fn.memoryVregs.count(i.dest.vregId) ||
+                    fn.volatileVregs.count(i.dest.vregId)) continue;
+                Type ty = i.resultType;
+                i = Inst();
+                i.op = Op::NOP;
+                i.resultType = ty;
+                changed = true;
+            }
+    }
+    };
+    dce();
+    // a local now never read: its stores and what only they read go
+    for (uint32_t t : forwarded) {
+        bool read = false;
+        for (const auto& b : fn.blocks)
+            for (const auto& i : b.insts) {
+                if (i.src1.isVreg() && i.src1.vregId == t) read = true;
+                if (i.src2.isVreg() && i.src2.vregId == t && !((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.args.empty())) read = true;
+                if (i.dest.isVreg() && i.dest.vregId == t) read = true;
+                for (const auto& a : i.args) if (a.isVreg() && a.vregId == t) read = true;
+            }
+        if (read) continue;
+        for (auto& b : fn.blocks)
+            for (auto& i : b.insts)
+                if (i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == t) {
+                    trace("longbytes", fn.name, "%" + std::to_string(t) + " never read: its store dropped", i.loc);
+                    i = Inst();
+                    i.op = Op::NOP;
+                }
+    }
+    dce();
+}
+
+// A byte value computed early and stored once later in its block (t_stop's
+// ~al ... ~bh, each to a temporary and back): computed just before the
+// store (lda al / eor #$ff / sta), where nothing between writes what it reads
+static void sinkByteValues(Function& fn) {
+    std::map<uint32_t, int> defs1;
+    for (const auto& b : fn.blocks)
+        for (const auto& i : b.insts) if (i.dest.isVreg()) defs1[i.dest.vregId]++;
+    for (auto& blk : fn.blocks) {
+        auto& insts = blk.insts;
+        for (size_t d = 0; d < insts.size(); d++) {
+            Inst& di = insts[d];
+            if (!di.dest.isVreg() || di.resultType != Type::I8 || defs1[di.dest.vregId] != 1 ||
+                fn.localSlotVregs.count(di.dest.vregId) || fn.memoryVregs.count(di.dest.vregId)) continue;
+            if (di.op != Op::NOT && di.op != Op::XOR && di.op != Op::AND && di.op != Op::OR && di.op != Op::ADD &&
+                di.op != Op::SUB) continue;
+            uint32_t v = di.dest.vregId;
+            auto readsOK = [&](const Operand& o) {
+                return !o.isVreg() || (!fn.memoryVregs.count(o.vregId) && !fn.volatileVregs.count(o.vregId));
+            };
+            if (!readsOK(di.src1) || !readsOK(di.src2)) continue;
+            size_t use = SIZE_MAX, n = 0;
+            for (const auto& b : fn.blocks)
+                for (size_t k = 0; k < b.insts.size(); k++) {
+                    const auto& i = b.insts[k];
+                    int c = (i.src1.isVreg() && i.src1.vregId == v) + (i.src2.isVreg() && i.src2.vregId == v);
+                    for (const auto& a : i.args) c += a.isVreg() && a.vregId == v;
+                    if (c) { n += c; if (&b == &blk && k > d) use = k; }
+                }
+            if (n != 1 || use == SIZE_MAX || use == d + 1) continue;
+            if (insts[use].op != Op::STORE || !insts[use].src1.isVreg() || insts[use].src1.vregId != v) continue;
+            bool ok = true;
+            for (size_t k = d + 1; k < use && ok; k++) {
+                const auto& i = insts[k];
+                if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT || i.op == Op::ASM_INLINE ||
+                    i.op == Op::STORE_ZP) ok = false;
+                for (const Operand* o : {&di.src1, &di.src2}) {
+                    if (!o->isVreg()) continue;
+                    if (i.dest.isVreg() && i.dest.vregId == o->vregId) ok = false;
+                    if (i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == o->vregId) ok = false;
+                }
+            }
+            if (!ok) continue;
+            Inst moved = di;
+            insts.insert(insts.begin() + use, moved);
+            insts.erase(insts.begin() + d);
+            d--;
+        }
+    }
+}
+
 void optimizeAlgebraic(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "AlgebraicSimplify")) continue;
+        forwardBuiltLongBytes(fn);
+        sinkByteValues(fn);
         // Build constant value map
         std::map<uint32_t, int64_t> constVals = singleDefConsts(fn);
         // (vregs are not SSA: only a single definition becomes a constant)
@@ -3768,6 +3938,7 @@ std::set<size_t> loopBlocks(const Function& fn) {
 // c * size right after v's update, the uses read w. v is a 16-bit local
 // whose address is never taken (its value wraps as w's does); the base a
 // global or a value the loop does not change. Loops innermost first.
+static void slotConstsIntoPreheaders(Function& fn);
 void optimizeLoopStrengthReduction(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "LoopStrengthReduction") || fn.blocks.size() < 2 || fn.staticLinkVreg >= 0) continue;
@@ -4186,6 +4357,73 @@ void optimizeLoopStrengthReduction(Module& mod) {
             defCount.clear();
             for (const auto& blk : fn.blocks)
                 for (const auto& in : blk.insts) if (in.dest.isVreg()) defCount[in.dest.vregId]++;
+        }
+        slotConstsIntoPreheaders(fn);
+    }
+}
+
+// A loop's preheader (LICM's, LoopStrengthReduction's: the starting
+// pointer &a[k][0]) reading a local that the one block before it has just
+// set to a constant (k = 0 for an inner loop): the constant read instead,
+// for the later passes to fold (no multiply of 0 at run time)
+static void slotConstsIntoPreheaders(Function& fn) {
+    for (size_t b = 1; b < fn.blocks.size(); b++) {
+        Block& ph = fn.blocks[b];
+        if (ph.label.size() < 3 || ph.label.compare(ph.label.size() - 3, 3, "_ph") != 0) continue;
+        if (fn.addressTakenLabels.count(ph.label)) continue;
+        // its one way in: the block before it (falling in or branching to it)
+        bool other = false;
+        for (size_t k = 0; k < fn.blocks.size() && !other; k++)
+            for (const auto& i : fn.blocks[k].insts) {
+                bool to = (i.op == Op::BR && i.src1.name == ph.label) ||
+                          (i.op == Op::BR_COND && (i.dest.name == ph.label || i.src2.name == ph.label));
+                if (i.op == Op::SWITCH) {
+                    if (i.src2.name == ph.label) to = true;
+                    for (const auto& sc : i.switchCases) if (sc.second == ph.label) to = true;
+                }
+                if (i.op == Op::BR_INDIRECT) to = true;
+                if (to && (k != b - 1 || i.op != Op::BR)) other = true;
+            }
+        if (other) continue;
+        const Block& P = fn.blocks[b - 1];
+        std::map<uint32_t, int64_t> constOf;   // CONST vregs of P
+        std::map<uint32_t, int64_t> known;     // slot -> the constant it was set to
+        for (const auto& i : P.insts) {
+            if (i.op == Op::CONST && i.dest.isVreg() && i.src1.isImm()) constOf[i.dest.vregId] = i.src1.immVal;
+            if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT || i.op == Op::ASM_INLINE) {
+                known.clear();
+                continue;
+            }
+            if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) {
+                uint32_t v = i.src2.vregId;
+                known.erase(v);
+                if (i.op == Op::STORE && i.args.empty() && fn.localSlotVregs.count(v) && !fn.memoryVregs.count(v) &&
+                    !fn.volatileVregs.count(v)) {
+                    if (i.src1.isImm()) known[v] = i.src1.immVal;
+                    else if (i.src1.isVreg() && constOf.count(i.src1.vregId)) known[v] = constOf[i.src1.vregId];
+                }
+            }
+            if (i.dest.isVreg()) known.erase(i.dest.vregId);
+        }
+        if (known.empty()) continue;
+        for (auto& i : ph.insts) {
+            if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT || i.op == Op::ASM_INLINE) break;
+            auto sub = [&](Operand& o) {
+                if (!o.isVreg()) return;
+                auto it = known.find(o.vregId);
+                if (it != known.end() && (o.type == Type::I8 || o.type == Type::I16)) {
+                    trace("slotconst", fn.name, ph.label + ": %" + std::to_string(o.vregId) + " = " +
+                          std::to_string(it->second), i.loc);
+                    o = Operand::imm(it->second, o.type);
+                }
+            };
+            if (i.op == Op::ADDR_ELEM || i.op == Op::ADD || i.op == Op::SUB || i.op == Op::MUL ||
+                i.op == Op::SHL || i.op == Op::LSL) {
+                sub(i.src2);
+                if (i.op != Op::ADDR_ELEM) sub(i.src1);
+            }
+            if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) known.erase(i.src2.vregId);
+            if (i.dest.isVreg()) known.erase(i.dest.vregId);
         }
     }
 }
@@ -4626,6 +4864,7 @@ void optimizeLICM(Module& mod) {
                 break; // Indices shifted — restart CFG analysis
             }
         } // while (restart)
+        slotConstsIntoPreheaders(fn);
     }
 }
 
@@ -6521,6 +6760,97 @@ void markLoopBounds(Module& mod) {
             trace("loopbound", fn.name, hb.label + ": runs at most " + std::to_string(best) + " times", m.loc);
         }
     }
+}
+
+// The largest value of each for-loop counter in each block of the loop's
+// body: the test (k < K, k <= K, unsigned, K a constant) has just passed
+// there, and the body does not write k, take its address or let anything
+// in but the test (a branch, or a block falling in); its start and step do
+// not matter. A byte index scaled into Y, lda (p),y (IRCodeGen's foldedAddrs_)
+std::map<size_t, std::map<uint32_t, int64_t>> forCounterMax(const Function& fn) {
+    std::map<size_t, std::map<uint32_t, int64_t>> out;
+    std::map<std::string, size_t> at;
+    for (size_t b = 0; b < fn.blocks.size(); b++) at[fn.blocks[b].label] = b;
+    for (size_t c = 0; c < fn.blocks.size(); c++) {
+        const Block& cb = fn.blocks[c];
+        const std::string& cl = cb.label;
+        if (cl.compare(0, 8, "for_cond") != 0 || cl.size() == 8 || cb.insts.empty()) continue;
+        const Inst& br = cb.insts.back();
+        if (br.op != Op::BR_COND || !br.src1.isVreg() || br.dest.kind != OperandKind::LABEL) continue;
+        int n = 0;
+        try { n = std::stoi(cl.substr(8)); } catch (...) { continue; }
+        auto bi = at.find(br.dest.name), ii = at.find("for_inc" + std::to_string(n + 2));
+        if (bi == at.end() || ii == at.end() || br.dest.name != "for_body" + std::to_string(n + 1)) continue;
+        size_t body = bi->second, inc = ii->second;
+        if (inc <= body || body == c) continue;
+        // the test: k < K or k <= K of the counter, nothing writing it after
+        const Inst* cmp = nullptr;
+        size_t ck = 0;
+        for (size_t k = cb.insts.size() - 1; k-- > 0;)
+            if (cb.insts[k].dest.isVreg() && cb.insts[k].dest.vregId == br.src1.vregId) { cmp = &cb.insts[k]; ck = k; break; }
+        if (!cmp || (cmp->op != Op::CMP_LTU && cmp->op != Op::CMP_LEU) || !cmp->src1.isVreg() || !cmp->src2.isImm())
+            continue;
+        uint32_t var = cmp->src1.vregId;
+        if (!fn.localSlotVregs.count(var) || fn.memoryVregs.count(var) || fn.volatileVregs.count(var)) continue;
+        int64_t hi = cmp->src2.immVal - (cmp->op == Op::CMP_LTU ? 1 : 0);
+        if (hi < 0) continue;
+        bool ok = true;
+        auto writes = [&](const Inst& i) {
+            return (i.dest.isVreg() && i.dest.vregId == var) ||
+                   ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg() && i.src2.vregId == var) ||
+                   (i.op == Op::ADDR_LOCAL && i.src1.isVreg() && i.src1.vregId == var) ||
+                   i.op == Op::ASM_INLINE;
+        };
+        for (size_t k = ck + 1; k < cb.insts.size(); k++) if (writes(cb.insts[k])) ok = false;
+        std::set<std::string> bodyLabels;
+        for (size_t b = body; b < inc; b++) bodyLabels.insert(fn.blocks[b].label);
+        for (size_t b = body; b < inc && ok; b++) {
+            if (fn.addressTakenLabels.count(fn.blocks[b].label)) ok = false;
+            for (const auto& i : fn.blocks[b].insts)
+                if (writes(i) || i.op == Op::ADDR_LABEL || i.op == Op::BR_INDIRECT) ok = false;
+        }
+        // nothing else in: no branch from outside but the test's, and the
+        // block before the body the test or one ending in a jump
+        for (size_t b = 0; b < fn.blocks.size() && ok; b++) {
+            if (b >= body && b < inc) continue;
+            for (const auto& i : fn.blocks[b].insts) {
+                auto into = [&](const std::string& t) {
+                    if (bodyLabels.count(t) && !(b == c && &i == &br && t == br.dest.name)) ok = false;
+                };
+                if (i.op == Op::BR) into(i.src1.name);
+                if (i.op == Op::BR_COND) { into(i.dest.name); into(i.src2.name); }
+                if (i.op == Op::SWITCH) { into(i.src2.name); for (const auto& sc : i.switchCases) into(sc.second); }
+            }
+        }
+        // (the counter live through the body: the increment reads it
+        // before writing it, or does not write it; the test reads it next)
+        {
+            bool wrote = false, readFirst = false;
+            for (const auto& i : fn.blocks[inc].insts) {
+                bool rd = (i.src1.isVreg() && i.src1.vregId == var) ||
+                          (i.src2.isVreg() && i.src2.vregId == var && i.op != Op::STORE && i.op != Op::STORE_ZP);
+                for (const auto& a : i.args) rd = rd || (a.isVreg() && a.vregId == var);
+                if (rd && !wrote) readFirst = true;
+                if (writes(i)) wrote = true;
+            }
+            const Inst& ib = fn.blocks[inc].insts.empty() ? br : fn.blocks[inc].insts.back();
+            if ((wrote && !readFirst) || ib.op != Op::BR || ib.src1.name != cl) ok = false;
+        }
+        if (!ok) continue;
+        if (body != c + 1) {
+            const Block& pb = fn.blocks[body - 1];
+            if (pb.insts.empty()) continue;
+            Op last = pb.insts.back().op;
+            if (last != Op::BR && last != Op::RET && last != Op::RET_VOID && last != Op::BR_INDIRECT) continue;
+        }
+        if (br.src2.kind == OperandKind::LABEL && br.src2.name == br.dest.name) continue;
+        for (size_t b = body; b < inc; b++) {
+            auto& m = out[b];
+            auto e = m.find(var);
+            m[var] = e == m.end() ? hi : std::min(e->second, hi);
+        }
+    }
+    return out;
 }
 
 void optimizeLoopUnroll(Module& mod) {

@@ -356,7 +356,7 @@ done
 # test tya / cmp #10 a cpy #10, #776)
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> "$TMP/n.err"
 has "cc45 -O2 -fno-lto: the loops' cycles" "$TMP/n.err" \
-    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2958 cycles; its code is 56 bytes (line 7: 1082, line 8: 800, line 6: 768, line 5: 308)"
+    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2840 cycles; its code is 57 bytes (line 7: 1094, line 8: 832, line 6: 624, line 5: 290)"
 
 # a for loop that declares its variable (its start a constant truncated):
 # ldy 2, bra 4; the condition runs 5 times: 4 ways round (tya 1, cmp 2,

@@ -105,6 +105,9 @@ void optimizeBlockReorder(Module& mod);
 // edges (a branch to a block at or before the branch's, as cc45 lays out
 // structured code)
 std::set<size_t> loopBlocks(const Function& fn);
+// The largest value of each for-loop counter (a constant start, step and
+// bound) in each block of its body, where nothing else writes it
+std::map<size_t, std::map<uint32_t, int64_t>> forCounterMax(const Function& fn);
 // The natural loops of fn by header block (a back edge's target dominates
 // its source; a rotated loop's header is its test): the blocks of every back
 // edge's loop to that header (#827). Unlike loopBlocks, a block jumping into
