@@ -2604,6 +2604,16 @@ for ifmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_no
     xemu_case "FAIL: test_loop_index_fold_xemu.c $ifname (compilation/linking failed)" "src/test-resources/test_loop_index_fold_xemu.c" "build/test/test_loop_index_fold_${ifname}_xemu.prg" "$ifconv $ifopt" -- "test_loop_index_fold_$ifname" "build/test/test_loop_index_fold_${ifname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
+# Test: 16-bit (and wider) elements through a stepped pointer: a counted
+# loop's pointer tested != its end, the loop not kept; one whose start is
+# unknown kept for a wrap; a[i]'s address stepped by 2 beside i; a[j - 1]
+# beside a[j]; the index's doubling as tay / tya (#1272)
+for pwmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_nolto||-O2 -fno-lto" "zp_O0||-O0"; do
+    IFS='|' read -r pwname pwconv pwopt <<< "$pwmode"
+    echo "Testing test_loop_ptr_wide_xemu.c ($pwname; #1272)..."
+    xemu_case "FAIL: test_loop_ptr_wide_xemu.c $pwname (compilation/linking failed)" "src/test-resources/test_loop_ptr_wide_xemu.c" "build/test/test_loop_ptr_wide_${pwname}_xemu.prg" "$pwconv $pwopt" -- "test_loop_ptr_wide_$pwname" "build/test/test_loop_ptr_wide_${pwname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: matmul's size: an element of a row through a pointer by a for-loop
 # counter as Y = k * size / lda (p),y; a preheader's counter just set to a
 # constant; a long built from bytes read back byte by byte; a byte value

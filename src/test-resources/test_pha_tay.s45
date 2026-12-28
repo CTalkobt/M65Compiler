@@ -1,0 +1,39 @@
+; test_pha_tay.s45 — pha ... pla around statements leaving Y and the stack
+; alone, Y not read after: tay ... tya (#1272; test_assembler.sh). Line 8
+; changed; kept: Y read after (line 20), Y written and read between (line 31)
+    proc _dbl
+    .var cc45.fp = 0
+    lda $30
+    ldx $31
+    asl
+    pha
+    txa
+    rol
+    tax
+    pla
+    sta $0400
+    stx $0401
+    rts
+    endproc
+    proc _keep_y
+    .var cc45.fp = 0
+    asl
+    pha
+    txa
+    rol
+    tax
+    pla
+    sta $0400,y
+    rts
+    endproc
+    proc _keep_mid
+    .var cc45.fp = 0
+    asl
+    pha
+    ldy #1
+    sty $0402
+    txa
+    pla
+    sta $0400
+    rts
+    endproc

@@ -3067,6 +3067,22 @@ else
     failed=$((failed + 1))
 fi
 
+echo "Testing pha / pla as tay / tya (#1272)..."
+# the doubling of A:X (asl / pha / txa / rol / tax / pla), Y not read after:
+# tay / tya; kept with Y read after, or written and read between
+PT=$($AS -c -O2 -Roptimizer src/test-resources/test_pha_tay.s45 -o build/test/test_pha_tay.o45 2>&1 |
+     grep -o 'asm:[0-9]*: \[pha-to-tay\]' | tr '\n' ' ')
+PTB=$(./bin/objdump45 -d build/test/test_pha_tay.o45 2>/dev/null | tail -n +2 | awk -F'\t' '{print $2}' | tr -d ' \n')
+# (_dbl: asl / tay / txa / rol / tax / tya; _keep_y and _keep_mid: pha, pla)
+if [ "$PT" = "asm:13: [pha-to-tay] " ] &&
+   [ "$PTB" = "a530a6310aa88a2aaa988d00048e0104600a488a2a68990004600a48a0018c0204688d000460" ]; then
+    echo "SUCCESS: pha / pla as tay / tya only where Y is free"
+    passed=$((passed + 1))
+else
+    echo "FAIL: pha / pla as tay / tya (#1272): $PT / $PTB"
+    failed=$((failed + 1))
+fi
+
 # Pass 2 settles (#946): a name defined twice (E = 8 ... E = 4: each part of
 # the file its own value), a loop whose label is its only reset point
 # (hw_raster.s45) and the library's two that ran to the 100-iteration limit

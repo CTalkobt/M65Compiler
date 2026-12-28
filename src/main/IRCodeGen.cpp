@@ -8809,6 +8809,18 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 auto cit = vregConstVal_.find(inst.src2.vregId);
                 if (cit != vregConstVal_.end() && cit->second == 1) src2IsOne = true;
             }
+            // (± 2 in the base page too: inw / dew twice, 4 bytes, not the
+            // add's 9: a pointer to 16-bit elements stepped, #1272)
+            int incTimes = 1;
+            bool incDown = inst.op == ir::Op::SUB;
+            if (!src2IsOne && inst.src2.isImm()) {
+                int64_t c = (inst.op == ir::Op::ADD ? inst.src2.immVal : -inst.src2.immVal) & 0xFFFF;
+                if (c == 2 || c == 0xFFFE || c == 0xFFFF) {
+                    incTimes = c == 0xFFFF ? 1 : 2;
+                    incDown = c != 2;
+                    src2IsOne = true;
+                }
+            }
             if ((inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR) && src2IsOne &&
                 inst.src1.isVreg() && inst.dest.isVreg()) {
                 auto* nextInst = peekNextInst();
@@ -8822,13 +8834,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         std::stringstream lo, hi;
                         lo << "$" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << srcAlloc.offset;
                         hi << "$" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << (srcAlloc.offset + 1);
-                        std::string r = irDesc(inst.op == ir::Op::ADD ? "inc16 ZP" : "dec16 ZP");
-                        emit((inst.op == ir::Op::ADD ? "inw " : "dew ") + lo.str(), r);
+                        std::string r = irDesc(!incDown ? "inc16 ZP" : "dec16 ZP");
+                        for (int t = 0; t < incTimes; t++) emit((!incDown ? "inw " : "dew ") + lo.str(), t ? "" : r);
                         resultInAX_ = -2;
                         ms_.invalidateAll();
                         break;
                     }
-                    if (srcAlloc.loc == VRegAllocator::IN_FRAME) {
+                    if (incTimes != 1 || incDown != (inst.op == ir::Op::SUB)) {
+                        // (± 2, or + $FFFF: only in the base page) the add below
+                    } else if (srcAlloc.loc == VRegAllocator::IN_FRAME) {
                         if (currentFunctionUseSAC_) {
                             // SAC mode: use absolute BSS symbol
                             std::string sym = sacSymbol(inst.src1.vregId);

@@ -638,5 +638,35 @@ ifc() { ./bin/cc45 "$@" -Roptir -c $T/ifold.c -o $T/ifold.o45 2>&1 | grep -c '\[
     ! sed -n '/proc _f/,/endproc/p' $T/ifold.s | grep -qE 'inx|__mulc' && pass ||
     fail "#1272: j doubled in the k loop, or as 16 bits before it"
 
+# #1272 item 5: 16-bit elements. A counted loop over a u16 array as a
+# pointer tested != its end, the loop not kept (no second copy); the
+# address of a[i] stepped by 2 (inw twice) where i is read beside it; not
+# where a[j - 1] beside a[j] shares one address computed each pass
+cat > $T/wide.c <<'EOF'
+unsigned int a[400];
+unsigned long g(unsigned int x) {
+    unsigned int i, j, v; unsigned long sum = 0;
+    for (i = 0; i < 400; i++) { x = x * 3u + 7u; a[i] = x; }
+    for (i = 1; i < 400; i++) {
+        v = a[i]; j = i;
+        while (j > 0 && a[j - 1] > v) { a[j] = a[j - 1]; j--; }
+        a[j] = v;
+    }
+    for (i = 0; i < 400; i++) sum += a[i] ^ i;
+    return sum;
+}
+EOF
+WR=$(./bin/cc45 -O2 -Roptir -c $T/wide.c -o $T/wide.o45 2>&1)
+[ "$(grep -c 'loop-pointer-bound.*tested != &_a\[400\]' <<< "$WR")" -eq 1 ] &&
+    ! grep -q 'loop as written kept' <<< "$WR" &&
+    [ "$(grep -c 'ADDR_ELEM \*2 .* stepped by 2$' <<< "$WR")" -eq 1 ] &&
+    ! grep -q 'ADDR_ELEM \*2 .* stepped by 65534' <<< "$WR" && pass ||
+    fail "#1272: 16-bit elements: $(grep -E 'loop-pointer-bound|ADDR_ELEM' <<< "$WR" | tr '\n' ';')"
+./bin/cc45 -O2 -S $T/wide.c -o $T/wide.s 2>/dev/null
+[ "$(grep -cE '^\s+inw\s' $T/wide.s)" -ge 3 ] && ! grep -qE 'adc #\$?0*2$' $T/wide.s && pass ||
+    fail "#1272: a pointer stepped by 2 as inw / inw"
+[ "$(./bin/cc45 -Os -Roptir -c $T/wide.c -o $T/wide.o45 2>&1 | grep -c loop-pointer-bound)" -eq 0 ] && pass ||
+    fail "#1272: loop-pointer-bound at -Os"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
