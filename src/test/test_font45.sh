@@ -201,6 +201,16 @@ $F convert $T/tiny.txt --charset ascii --tall -o $D/tall.bin >/dev/null &&
     [ "$(xxd -s $((2048 + 193 * 8)) -l 8 -p $D/talls.bin)" = "6f6fffffffffffff" ] &&
     pass "--tall: an 8x16 charset, the even rows first and the odd rows 2048 bytes later (inverse too)" ||
     fail "--tall: $(xxd -s $((65 * 8)) -l 8 -p $D/tall.bin) $(xxd -s $((2048 + 65 * 8)) -l 8 -p $D/tall.bin)"
+
+# --fcm --tall: 16-row cells, two characters each (A: rows 0 2 4, then 1 3); flags bit 3, rows x 16
+$F convert $T/tiny.txt --fcm --tall --range 193-193 -o $D/tallf.bin >/dev/null &&
+    [ "$(xxd -s 3 -l 1 -p $D/tallf.bin)" = 10 ] && [ "$(xxd -s 8 -l 1 -p $D/tallf.bin)" = 0a ] &&
+    [ "$(xxd -s 11 -l 1 -p $D/tallf.bin)" = 01 ] &&
+    [ "$(xxd -s 64 -l 24 -p $D/tallf.bin)" = "000101000000000001010101000000000100000100000000" ] &&
+    [ "$(xxd -s 128 -l 16 -p $D/tallf.bin)" = "01000001000000000100000100000000" ] &&
+    ! $F convert $T/tiny.txt --bpp 1 --tall -o $D/tallb.bin 2>/dev/null &&
+    pass "--fcm --tall: a cell's even rows, then its odd rows (FONT_TALL, rows x 16); --tall with --bpp refused" ||
+    fail "--fcm --tall: $(xxd -s 0 -l 12 -p $D/tallf.bin) $(xxd -s 64 -l 24 -p $D/tallf.bin) $(xxd -s 128 -l 16 -p $D/tallf.bin)"
 # a 16-row font (BDF-free: a PSF2 8x16 made here) through --tall and read back with --tall: the same bytes
 python3 - "$D" <<'PYEOF'
 import sys, struct

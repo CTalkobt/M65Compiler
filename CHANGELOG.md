@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### 8x16 full-colour and 16x16 nibble-colour glyph sets for CHARY16: font45 `--fcm` / `--ncm --tall`
+
+- With CHARY16 the VIC-IV draws a full-colour (FCM) or nibble-colour (NCM) character's second raster line from the
+  next character (mega65-core #902). font45 `--fcm` / `--ncm --tall` writes glyph sets of 16-row cells, each two
+  characters (the even rows, then the odd; flags bit 3, `<font.h>`'s `FONT_TALL`), and `font_put_cells` puts the
+  first of each cell on the screen, so with `font_tall(1)` the cells are 8x16 (FCM) or 16x16 (NCM). `--tall` with
+  only `--bpp` is refused. Test: `test_font_tall_cells_xemu.c`, `test_font45.sh`.
+- xemu drew those characters' even rows twice: fixed in CTalkobt/xemu `cc45-dev` (3b01b6c, xemu #2), which the
+  Docker images now build. mmemu already draws them.
+
 ### disk45 `add -t prg|seq|usr`: the file's CBM type, whatever the host file is called
 
 - `disk45 add <image> <file> [name] -t usr` (or `--type`; `prg`, `seq`, `usr`, `p`, `s`, `u`) adds the file as that

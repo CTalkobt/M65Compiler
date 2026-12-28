@@ -31,7 +31,7 @@ RUN make clean && make -j$(nproc) all && make -C lib -j$(nproc)
 
 # --- xemu: CTalkobt/xemu cc45-dev (upstream dev with XEMU_PREF_DIR, the
 # monitor's breakpoint list for dbg45, the hardware divider as the core
-# computes it), pinned ---
+# computes it, CHARY16 with full-colour characters), pinned ---
 FROM ubuntu:22.04 AS xemu
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -39,7 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/*
 
 ARG XEMU_REPO=https://github.com/CTalkobt/xemu.git
-ARG XEMU_REF=06408fca8b16f3896b542836814fddb6ab4a0f02
+ARG XEMU_REF=3b01b6c20ff6b01e5d15b1630d07cb6cb0608d0d
 RUN git clone --filter=blob:none "$XEMU_REPO" /xemu && cd /xemu && git checkout -q "$XEMU_REF" && \
     make -C targets/mega65 -j$(nproc) && test -x build/bin/xmega65.native
 

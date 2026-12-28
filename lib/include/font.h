@@ -31,7 +31,12 @@
  *                 glyph its cols x rows characters; the column after. The
  *                 set must be at a multiple of 64 (font45's C array is),
  *                 where the VIC-IV sees it; colour RAM is the program's
- *                 (NCM: byte 0 bit 3 a character)
+ *                 (NCM: byte 0 bit 3 a character). A FONT_TALL set (font45
+ *                 --tall) has 16-row cells, two characters each (the even
+ *                 rows, then the odd): with font_tall(1) the VIC-IV shows
+ *                 the second on each row's second raster line, so a cell
+ *                 is 8x16 (FCM) or 16x16 (NCM). That takes FCLRLO, or the
+ *                 set above character 255 with FCLRHI ($D054 bits 1, 2)
  *   font_load     a font file font45 wrote (--bin; --pack too) loaded from
  *                 the program's drive to lin (<load.h>) and unpacked if
  *                 packed (to the address it was packed for): a font_t for it
@@ -51,6 +56,7 @@
 #define FONT_PROPORTIONAL 1     /* flags: a width per glyph */
 #define FONT_FCM 2              /* a glyph set of full-colour characters (bpp 8) */
 #define FONT_NCM 4              /* a glyph set of nibble-colour characters (bpp 4) */
+#define FONT_TALL 8             /* a glyph set of 16-row cells for CHARY16 (font_tall) */
 
 typedef struct {
     unsigned char height, baseline, first, last, bpp, flags;
