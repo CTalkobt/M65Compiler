@@ -60,7 +60,7 @@ void usage() {
         "Inputs (by extension, or --format): .bdf (X11), .psf / .psfu (PSF1 / PSF2),\n"
         ".bin / .64c / .chr (a C64 / C65 charset, 2048 or 4096 bytes, load address or not),\n"
         ".txt (hand-drawn glyphs: \"<code>: 01110 10001 ...\", a row of 0/1 or ./# each),\n"
-        ".ttf / .otf (TrueType, OpenType: --size), .png / .bmp / .gif / .jpg / .tga (a glyph\n"
+        ".ttf / .otf (TrueType, OpenType: --size), .jhf (Hershey stroke fonts), .vfn (TGI vector fonts), .png / .bmp / .gif / .jpg / .tga (a glyph\n"
         "sheet: --grid or --marker), a MEGA65 ROM image (128 KB: its character set), and\n"
         "font45's own fonts (a binary file, or the .c / .s45 it wrote).\n"
         "  -o FILE            the output: .c (and its .h), .s45 / .asm, .bin / .prg (binary)\n"
@@ -70,6 +70,9 @@ void usage() {
         "                     screencode (the C64's lower/upper case set; 128-255 inverse)\n"
         "                     or petscii; --count 256 (default) or 512\n"
         "  --bpp 1|2|4        a <font.h> font, 1, 2 or 4 bits a pixel (coverage levels)\n"
+        "  --vfn              a TGI vector font (.vfn, tgi_load_vectorfont): a Hershey font's\n"
+        "                     strokes; any other font (TrueType: --size) filled with strokes,\n"
+        "                     a line a row of pixels, solid when drawn at a text scale of 1\n"
         "  --encoding E       the font's codes: petscii (default: cc45's string literals),\n"
         "                     ascii (#pragma encoding ascii) or screencode\n"
         "  --proportional     a width per glyph (default: fixed, the widest glyph's cell)\n"
@@ -78,11 +81,12 @@ void usage() {
         "  --map FROM=TO      a code's glyph also under another code (repeatable)\n"
         "  --bold, --italic, --outline   a derived variant\n"
         "  --load-at ADDR     binary: a two-byte load address in front (cbm_load / load_far)\n"
-        "  --format F         the input's format: bdf, psf, charset, text, truetype, image, rom, font45\n"
+        "  --format F         the input's format: bdf, psf, charset, text, truetype, hershey, vfn, image, rom, font45\n"
         "  --from ORDER       a charset input's order: screencode (default), petscii, ascii\n"
-        "  --size N           TrueType: the line's height in pixels (default 16)\n"
+        "  --size N           TrueType: the line's height in pixels (default 16); Hershey:\n"
+        "                     scaled to N units from the lowest point to the highest\n"
         "  --grid WxH         an image: glyph cells W x H pixels, rows first (--order columns)\n"
-        "  --first N          an image: the first glyph's code (default 32)\n"
+        "  --first N          an image, a Hershey font: the first glyph's code (default 32)\n"
         "  --marker           an image: one row of glyphs, each starting at a mark in the top row\n"
         "  --invert           an image: its commonest colour is the ink, not the background\n"
         "  --baseline N       an image: the baseline's row (default: under the cell)\n"
@@ -131,6 +135,7 @@ int main(int argc, char** argv) {
 
     std::string input, output, name, format, form, charset, encoding = "petscii", from = "screencode", text = "The quick brown fox";
     int size = 16, scale = 4, segments = 0;
+    bool sizeSet = false, vfn = false;
     bool ghost = true;
     long packAt = -1;
     font45::CellOptions cells;
@@ -151,7 +156,8 @@ int main(int argc, char** argv) {
         else if (a == "--name") name = need("a name");
         else if (a == "--format") format = need("a format (bdf, psf, charset, text)");
         else if (a == "--c" || a == "--asm" || a == "--bin") form = a.substr(2);
-        else if (a == "--size") { long v; if (!parseNum(need("pixels"), v) || v < 4 || v > 255) { std::cerr << "font45: --size is 4-255 pixels\n"; return 1; } size = (int)v; }
+        else if (a == "--size") { long v; if (!parseNum(need("pixels"), v) || v < 4 || v > 255) { std::cerr << "font45: --size is 4-255 pixels\n"; return 1; } size = (int)v; sizeSet = true; }
+        else if (a == "--vfn") vfn = true;
         else if (a == "--grid") {
             std::string g = need("WxH");
             auto x = g.find_first_of("xX");
@@ -229,6 +235,7 @@ int main(int argc, char** argv) {
     if (cells.ncm && cellSet && cells.base + cells.levels * std::max(1, cells.gradient) - 1 > 15)
         std::cerr << "font45: warning: --ncm's entries are 0-15 (a character's 16): the ramp goes past 15\n";
     font45::Font f;
+    font45::VectorFont strokes;   // (a Hershey font's)
     std::string err;
     bool ok;
     img.proportional = proportional;
@@ -239,6 +246,14 @@ int main(int argc, char** argv) {
     if (format == "segments") ok = font45::makeSegmentFont(segments, size, ghost, f, err);
     else if (format == "bdf") ok = font45::readBDF(data, f, err);
     else if (format == "truetype") ok = font45::readTrueType(data, size, f, err);
+    else if (format == "hershey") {
+        ok = font45::readHershey(std::string(data.begin(), data.end()), img.first, sizeSet ? size : 0, strokes, err);
+        if (ok) f = font45::rasterize(strokes);
+    }
+    else if (format == "vfn") {
+        ok = font45::readVfn(data, strokes, err);
+        if (ok) f = font45::rasterize(strokes);
+    }
     else if (format == "image") ok = font45::readImage(data, img, f, err);
     else if (format == "rom") ok = font45::readRom(data, upperSet, f, err);
     else if (format == "font45bin") ok = font45::readFont45(data, f, err);
@@ -246,7 +261,7 @@ int main(int argc, char** argv) {
     else if (format == "psf") ok = font45::readPSF(data, f, err);
     else if (format == "charset") ok = font45::readCharset(data, f, err);
     else if (format == "text") ok = font45::readGlyphText(std::string(data.begin(), data.end()), f, err);
-    else { std::cerr << "font45: " << input << ": an unknown format (--format bdf, psf, charset, text, truetype, image, rom, font45)\n"; return 1; }
+    else { std::cerr << "font45: " << input << ": an unknown format (--format bdf, psf, charset, text, truetype, hershey, vfn, image, rom, font45)\n"; return 1; }
     if (!ok) { std::cerr << "font45: " << input << ": " << err << "\n"; return 1; }
     font45::Order fromOrder, encOrder;
     if (!parseOrder(from, fromOrder)) { std::cerr << "font45: --from is screencode, petscii or ascii\n"; return 1; }
@@ -256,10 +271,20 @@ int main(int argc, char** argv) {
     // charset's order is --charset's, from the character codes)
     // (font45's own fonts are in their codes already)
     bool own = format == "font45" || format == "font45bin";
-    if (charset.empty() && cmd == "convert" && !own) font45::reencode(f, encOrder);
+    // (a .vfn's characters are ASCII, as the font's codes)
+    if (charset.empty() && cmd == "convert" && !own && !vfn) font45::reencode(f, encOrder);
 
-    for (auto [from, to] : maps) font45::remap(f, from, to);
-    if (lo >= 0) font45::keepRange(f, (int)lo, (int)hi);
+    for (auto [from, to] : maps) {
+        font45::remap(f, from, to);
+        if (strokes.glyphs.count(from)) strokes.glyphs[to] = strokes.glyphs[from];
+    }
+    if (lo >= 0) {
+        font45::keepRange(f, (int)lo, (int)hi);
+        for (auto it = strokes.glyphs.begin(); it != strokes.glyphs.end();)
+            it = it->first < lo || it->first > hi ? strokes.glyphs.erase(it) : std::next(it);
+    }
+    // (a variant is of the bitmap: a Hershey font's then filled, not stroked)
+    if (bold || italic || outline) strokes.glyphs.clear();
     if (bold) font45::makeBold(f);
     if (italic) font45::makeItalic(f);
     if (outline) font45::makeOutline(f);
@@ -297,6 +322,24 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> out;
     std::string what;
     bool isFont = charset.empty();
+    if (vfn) {
+        if (!charset.empty() || bpp || cellSet || packAt >= 0 || loadAt >= 0 || form != "bin") {
+            std::cerr << "font45: --vfn writes a .vfn file for tgi_load_vectorfont: not with --charset, --bpp, --fcm / --ncm, "
+                         "--pack, --load-at, --c or --asm\n";
+            return 1;
+        }
+        const bool stroked = !strokes.glyphs.empty();
+        const font45::VectorFont vf = stroked ? strokes : font45::fillStrokes(f);
+        if (!font45::vfnData(vf, out, err)) { std::cerr << "font45: " << input << ": " << err << "\n"; return 1; }
+        int n = 0;
+        for (int c = 0x20; c <= 0x7E; c++) n += vf.glyphs.count(c) ? 1 : 0;
+        what = std::string("a vector font (.vfn), ") + (stroked ? "stroked" : "filled") + ", " + std::to_string(n) +
+               " of the 95 characters $20-$7E, " + std::to_string(vf.top) + " up and " + std::to_string(vf.bottom) +
+               " down from the baseline";
+        if (!writeBytes(output, out)) { std::cerr << "font45: cannot write " << output << "\n"; return 1; }
+        std::cout << "font45: " << input << ": " << what << ", " << out.size() << " bytes -> " << output << std::endl;
+        return 0;
+    }
     if (!isFont) {
         font45::Order order;
         if (charset == "ascii") order = font45::Order::Ascii;

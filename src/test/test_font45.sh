@@ -189,5 +189,44 @@ printf 'A: 01z0\n' > $D/bad.txt
     ! $F convert /nonexistent.bdf -o $D/x.bin 2>$D/e4 && grep -q 'cannot read' $D/e4 &&
     pass "errors: a bad row character, an unknown order, a bpp, a missing file" || fail "errors: $(cat $D/e1 $D/e2 $D/e3 $D/e4)"
 
+# --vfn: a TGI vector font. A Hershey font's strokes (tiny.jhf: H, I, and J
+# with its record split over two lines; 'H' from code 72, its lowest point
+# the baseline; x from the left edge, y up): H = (1,21)-(1,0), (9,21)-(9,0),
+# (1,11)-(9,11), the last operation's X bit 7
+$F convert $T/tiny.jhf --first 72 --vfn -o $D/tj.vfn >/dev/null &&
+    [ "$(xxd -l 9 -p $D/tj.vfn)" = "54434800$(printf '%02x%02x' $((288 + 2 * 92 + 12 + 4 + 4 & 255)) $((288 + 2 * 92 + 12 + 4 + 4 >> 8)))150015" ] &&
+    [ "$(xxd -s $((9 + 40)) -l 3 -p $D/tj.vfn)" = "0a0808" ] &&
+    [ "$(xxd -s $((9 + 95 + 80)) -l 6 -p $D/tj.vfn)" = "50005c006000" ] &&
+    [ "$(xxd -s $((9 + 95 + 190 + 80)) -l 20 -p $D/tj.vfn)" = "0115018009150980010b898b0415848004158480" ] &&
+    [ "$(xxd -s $((9 + 95 + 190)) -l 2 -p $D/tj.vfn)" = "8000" ] &&
+    pass "--vfn from a Hershey font: the header (top 21, bottom 0), widths, offsets, H's moves and lines, an empty character \$80 \$00" ||
+    fail "--vfn Hershey: $(xxd -p $D/tj.vfn | tr -d '\n' | head -c 120)"
+# a bitmap font filled with strokes, read back (.vfn as an input): the same
+# charset and <font.h> font as straight from the source (a descender too)
+$F convert $T/tiny.txt --vfn -o $D/tiny.vfn >/dev/null && $F convert $D/tiny.vfn --charset ascii -o $D/vrt.bin >/dev/null &&
+    $F convert $T/tiny.txt --charset ascii -o $D/vdir.bin >/dev/null && cmp -s $D/vrt.bin $D/vdir.bin &&
+    $F convert $T/tiny.bdf --vfn -o $D/bdf.vfn >/dev/null &&
+    $F convert $D/bdf.vfn --bpp 1 --encoding ascii --proportional --range 65-106 -o $D/vrt2.bin >/dev/null && cmp -s $D/vrt2.bin $T/tinybdf_p1.golden &&
+    pass "--vfn filled: a row's (or a column's) runs of pixels each a line; read back, the source's pixels" ||
+    fail "--vfn filled: the round trip differs"
+# fewer strokes: tiny.txt's I (one column) is one vertical line, not a line a row
+[ "$(xxd -s $((9 + 95 + 190 + 2 * (73 - 32))) -l 4 -p $D/tiny.vfn | head -c 2)" != "" ] &&
+    o=$(( $(xxd -s $((9 + 95 + 2 * (73 - 32))) -l 1 -p $D/tiny.vfn | sed 's/^/0x/') + 256 * $(xxd -s $((9 + 95 + 2 * (73 - 32) + 1)) -l 1 -p $D/tiny.vfn | sed 's/^/0x/') )) &&
+    [ "$(xxd -s $((9 + 95 + 190 + o)) -l 4 -p $D/tiny.vfn)" = "00048080" ] &&
+    pass "--vfn filled: a glyph drawn by columns when that takes fewer lines (I: one line)" ||
+    fail "--vfn columns: $(xxd -s $((9 + 95 + 190 + o)) -l 8 -p $D/tiny.vfn)"
+# .vfn read back and written again: the same bytes; list and preview read it
+$F convert $D/tj.vfn --vfn -o $D/tj2.vfn >/dev/null && cmp -s $D/tj.vfn $D/tj2.vfn &&
+    $F list $D/tj.vfn | grep -q 'glyphs:   95' && $F preview $T/tiny.jhf --first 72 -o $D/tj.png >/dev/null && [ -s $D/tj.png ] &&
+    pass "a .vfn read back: written again the same; list; a Hershey font's preview" || fail "--vfn read back"
+# errors: a point past -64..63 (a TrueType size too big is the same check), the forms
+printf '12345  3NVR!R[\n' > $D/tall.jhf
+! $F convert $D/tall.jhf --first 72 --size 100 --vfn -o $D/x.vfn 2>$D/v1 && grep -q 'points are -64..63' $D/v1 &&
+    ! $F convert $T/tiny.txt --vfn --charset ascii -o $D/x.vfn 2>$D/v2 && grep -q 'not with --charset' $D/v2 &&
+    ! $F convert $T/tiny.txt --vfn -o $D/x.c 2>$D/v3 && grep -q 'tgi_load_vectorfont' $D/v3 &&
+    printf '12345 10MW\n' > $D/short.jhf && ! $F convert $D/short.jhf --vfn -o $D/x.vfn 2>$D/v4 && grep -q 'end early' $D/v4 &&
+    pass "--vfn errors: a point out of range, --charset, a C output, a glyph cut short" ||
+    fail "--vfn errors: $(cat $D/v1 $D/v2 $D/v3 $D/v4)"
+
 echo "font45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
