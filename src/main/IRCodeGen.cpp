@@ -8015,7 +8015,7 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
             }
         }
     }
-    // (live after the call over the blocks, #1253: a range that spans the
+    // (live after the call over the blocks, #1256: a range that spans the
     // call only as a line, a value set on another path and next read after
     // a write past the call, is not saved. A store to a local's slot writes
     // it; a value made before the call from one and live after it keeps it)
@@ -12779,7 +12779,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     // live slots pushed: the entry thunk's copy of the
                     // parameter block into its slots here, inline, and the
                     // call past the thunk; the thunk may be __zp_args' loop,
-                    // run on every call, #1253)
+                    // run on every call, #1256)
                     const ir::Function* sf = currentFn_;
                     if (inSelfCall_ && currentFunctionUseSAC_ && sf && inst.src1.name == sf->name &&
                         sf->conv == ir::CallConv::ZP && !sf->isVariadic && !sf->isRegparm &&

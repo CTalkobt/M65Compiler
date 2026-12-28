@@ -1383,7 +1383,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 ++i;
             }
 
-            // --- A loop-invariant store to the scratch bytes (#1253) ---
+            // --- A loop-invariant store to the scratch bytes (#1256) ---
             // cc45's element store a[i] with i's low byte in Y sets the
             // pointer's low byte to the array's every pass: lda #<_a / sta
             // __zp_scratch. In a loop (.loop N, its own statements: an inner
@@ -1625,7 +1625,7 @@ bool AssemblerOptimizer::optimizeInternal(
     MachineState ms;
     // the base-page bytes no pointer names in a cc45 proc (.var cc45.fp):
     // its register pool, $30-$7F, and its block (.zar), as the dead-store
-    // pass takes them (#1253); null elsewhere
+    // pass takes them (#1256); null elsewhere
     std::vector<std::bitset<256>> cc45KeepSets;
     std::unordered_map<const AssemblerParser::Statement*, size_t> cc45KeepOf;
     bool cc45KeepBuilt = false;
@@ -3182,7 +3182,7 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
                 // (a call of the proc itself, by its name or a label in it,
                 // _f__sac: a recursive call reads the block it stored its
-                // arguments in, #1253)
+                // arguments in, #1256)
                 if (tm == "JSR" && md == AddressingMode::ABSOLUTE) {
                     const std::string& o = t->instr.operand;
                     std::string self = ps->instr.operand.substr(0, ps->instr.operand.find(','));
@@ -4512,7 +4512,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     auto zOk = [&](const auto& t) { return !parser->cpu6502 || (t.from != REG_Z && t.to != REG_Z); };
                     for (const auto& t : tr)
                         if (zOk(t) && t.to == r && ms.getZP(zpAddr).isSameAs(t.from)) { direct = t.mn; from = t.from; }
-                    // (or loaded from it since: ldy $84 ... lda $84 is tya, #1253;
+                    // (or loaded from it since: ldy $84 ... lda $84 is tya, #1256;
                     // once the loop registers are done, .loop tags gone: their
                     // ldy b / lda b is Y's, then tya)
                     bool loaded = false;
@@ -4782,7 +4782,7 @@ bool AssemblerOptimizer::optimizeInternal(
                                            mode == AddressingMode::FLAT_INDIRECT_Z ||
                                            mode == AddressingMode::BASE_PAGE_X_INDIRECT ||
                                            mode == AddressingMode::BASE_PAGE_INDIRECT_SP_Y)) {
-                    // (through a pointer in a cc45 proc: not its pool or its block, #1253)
+                    // (through a pointer in a cc45 proc: not its pool or its block, #1256)
                     ms.clobberUnknownMemExcept(*cc45Keep(s));
                 } else {
                     // Indexed / indirect / stack-relative: target unknown
@@ -6428,7 +6428,7 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             // (a proc that calls itself, jsr / bsr to its name or a label in
             // it, _f__sac: its code runs again each call, as a loop's does;
-            // left inline, #1253)
+            // left inline, #1256)
             for (size_t p = 0; p < st.size(); ++p) {
                 auto* ps = st[p].get();
                 if (ps->deleted || ps->type != AssemblerParser::Statement::INSTRUCTION || ps->instr.mnemonic != "proc") continue;

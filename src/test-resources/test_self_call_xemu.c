@@ -1,5 +1,5 @@
 /* test_self_call_xemu.c — a function in static allocation that calls itself
- * (#1253): its argument copied into its slots and the call past the entry
+ * (#1256): its argument copied into its slots and the call past the entry
  * thunk; only the values live after a call saved (a result set on another
  * path not); the call read as reading its own base-page block. A loop's
  * store of a[k] stepping by a variable (the pointer's low byte set once,

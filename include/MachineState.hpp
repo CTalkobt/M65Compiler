@@ -396,7 +396,7 @@ struct MachineState {
 
     // A store through a pointer that cannot reach the base-page bytes in
     // keep (cc45's own: its register pool and the proc's block, which no
-    // pointer names, #1253): what is known of those stays
+    // pointer names, #1256): what is known of those stays
     void clobberUnknownMemExcept(const std::bitset<256>& keep) {
         for (int i = 0; i < 256; i++) {
             if (!keep.test(i)) zpMem[i] = ValueInfo::unknown();

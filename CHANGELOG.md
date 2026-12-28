@@ -4,7 +4,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
-### cc45 / ca45: fib and sieve ahead of Oscar64 (#1253)
+### cc45 / ca45: fib and sieve ahead of Oscar64 (#1256)
 
 - cc45: a function in static allocation that calls itself (#1013) pushes before each self-call only the bytes live
   after it over the function's blocks (fib: 2, not 4: the result set on the other branch is not); a ZP-convention one

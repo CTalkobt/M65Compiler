@@ -2197,7 +2197,7 @@ else
     failed=$((failed + 1))
 fi
 
-# cc45 (#1253): fib's self-calls copy the argument into its slots and call
+# cc45 (#1256): fib's self-calls copy the argument into its slots and call
 # _fib__sac (not the thunk, __zp_args' loop), saving 2 bytes each (n, then
 # the first result; not the result set on the other path); -O3 too, the
 # copy not moved into a bsr routine
@@ -2213,10 +2213,10 @@ for o in -O2 -O3; do
     else sc_ok=0; sc_why+=" $o:build"; fi
 done
 if [ $sc_ok -eq 1 ]; then
-    echo "SUCCESS: a self-call past the thunk, 2 bytes saved each (#1253)"
+    echo "SUCCESS: a self-call past the thunk, 2 bytes saved each (#1256)"
     passed=$((passed + 1))
 else
-    echo "FAIL: self-call (#1253):$sc_why: $(tr '\n' ';' < build/test/test_selfcall.txt | cut -c1-900)"
+    echo "FAIL: self-call (#1256):$sc_why: $(tr '\n' ';' < build/test/test_selfcall.txt | cut -c1-900)"
     failed=$((failed + 1))
 fi
 

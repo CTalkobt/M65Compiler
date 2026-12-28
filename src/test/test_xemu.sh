@@ -2579,10 +2579,10 @@ done
 
 # Test: a function in static allocation calling itself: the argument copied
 # into its slots, the call past the thunk, only live values saved; a loop's
-# invariant scratch store moved out (#1253)
+# invariant scratch store moved out (#1256)
 for scmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
     IFS='|' read -r scname scconv scopt <<< "$scmode"
-    echo "Testing test_self_call_xemu.c ($scname; #1253)..."
+    echo "Testing test_self_call_xemu.c ($scname; #1256)..."
     xemu_case "FAIL: test_self_call_xemu.c $scname (compilation/linking failed)" "src/test-resources/test_self_call_xemu.c" "build/test/test_self_call_${scname}_xemu.prg" "$scconv $scopt" -- "test_self_call_$scname" "build/test/test_self_call_${scname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 

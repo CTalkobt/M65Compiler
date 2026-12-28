@@ -1122,7 +1122,7 @@ proc _t
 endproc
 END
 D=$($AS -c build/test_inq_mem.s45 -o build/test_inq_mem.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_inq_mem.o45)
-# (the ldx $38 right after lda $38: tax, the slot unchanged between, #1253)
+# (the ldx $38 right after lda $38: tax, the slot unchanged between, #1256)
 if grep -q 'lda.*\$38' <<< "$D" && [ $(grep -cE 'ldx.*\$38|\btax\b' <<< "$D") -eq 2 ] &&
    grep -A1 'deq' <<< "$D" | grep -q 'ldx.*\$38'; then
     echo "SUCCESS: inq / deq on memory: the loads after them stay"
@@ -1681,7 +1681,7 @@ else
     failed=$((failed + 1))
 fi
 
-# #1253: _h1 a loop's lda #<_tab / sta __zp_scratch (nothing else in the
+# #1256: _h1 a loop's lda #<_tab / sta __zp_scratch (nothing else in the
 # loop writes it) moves to the loop's way in, in X (A read there); _h2 a
 # loop that also writes __zp_scratch elsewhere: left; _h3 sta $00 / sta $01
 # (its block, $80-$81) before jsr _h3__sac (a call of the proc itself): kept; _h4 ldy $34 /
@@ -1787,10 +1787,10 @@ P=$(proc_of h2); grep -q '^sta \$08' <<< "$P" || { li_ok=0; li_why+=" h2"; }
 P=$(proc_of h3); [ "$(awk '/^jsr/{exit} 1' <<< "$P" | grep -c '^sta \$0[01]')" -eq 2 ] || { li_ok=0; li_why+=" h3"; }
 P=$(proc_of h4); { grep -q '^tya' <<< "$P" && ! grep -q '^lda \$34' <<< "$P"; } || { li_ok=0; li_why+=" h4"; }
 if [ $li_ok -eq 1 ]; then
-    echo "SUCCESS: loop-invariant scratch store moved out; self-call's stores kept; ldy / lda as tya (#1253)"
+    echo "SUCCESS: loop-invariant scratch store moved out; self-call's stores kept; ldy / lda as tya (#1256)"
     passed=$((passed + 1))
 else
-    echo "FAIL: #1253 ca45 cases:$li_why: $(tr '\n' ';' <<< "$D")"
+    echo "FAIL: #1256 ca45 cases:$li_why: $(tr '\n' ';' <<< "$D")"
     failed=$((failed + 1))
 fi
 
