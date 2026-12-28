@@ -2,6 +2,22 @@
 
 All notable changes to the cc45 / ca45 suite will be documented in this file.
 
+## [v1.8.5] - 2026-12-28
+
+A maintenance release of v1.8.4 (the branch `v1.8.x`).
+
+### ca45: a write to the hypervisor's trap registers is a call (#1245)
+
+- A write to `$D640`-`$D67F` traps to the MEGA65 hypervisor, which reads A, X, Y and Z as its arguments
+  and returns its results in them and the carry. ca45's optimizer took it for a plain store: in
+  `ldx #$c1` / `lda #$4a` / `sta $d640` / `clv` / `ldx #0` the first `ldx` was removed (`dead-ldx`), and
+  a reload after the trap of a value loaded before it could be dropped (`RedundantLoad`). The write and
+  the instruction after it are now kept as written, as between `.noopt_start` and `.noopt_end`, and
+  taken to read and change every register; `-Roptimizer` reports `[hyper-trap]`.
+- The library was affected too: `hw_hyper_set_filename` lost its `ldx #<__hyp_name`, so the DOS
+  setname call got a wrong X. Rebuilt with this ca45, it keeps it.
+- Test: `test_assembler.sh` hypervisor-trap case (fails with v1.8.4's ca45).
+
 ## [v1.8.4] - 2026-12-18
 
 A maintenance release of v1.8.3 (the branch `v1.8.x`).

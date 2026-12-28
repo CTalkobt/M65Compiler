@@ -1469,6 +1469,53 @@ else
     failed=$((failed + 1))
 fi
 
+# A write to the hypervisor's trap registers is a call (#1245): _h1 the
+# issue's ldx #$c1 / lda #$4a / sta $d640 / clv / ldx #0: the first ldx kept
+# (the trap reads X); _h2 lda #$38 / sta $d640 / clv / lda #$38: the second
+# lda kept (the trap returns in A); _h3 an indexed trap register ($d640,x)
+# and the clv after it kept
+cat > build/test_hyper.s45 << 'END'
+    .segment "code"
+    .global _h1, _h2, _h3
+proc _h1
+    ldx #$c1
+    lda #$4a
+    sta $d640
+    clv
+    ldx #0
+    rts
+endproc
+proc _h2
+    lda #$38
+    sta $d640
+    clv
+    lda #$38
+    sta $0400
+    rts
+endproc
+proc _h3
+    ldx #3
+    lda #$41
+    sta $d640,x
+    clv
+    ldx #3
+    stx $0401
+    rts
+endproc
+END
+D=$($AS -c build/test_hyper.s45 -o build/test_hyper.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_hyper.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+hy_ok=1; hy_why=""
+P=$(proc_of h1); grep -q '^ldx #\$c1' <<< "$P" && grep -q '^clv' <<< "$P" || { hy_ok=0; hy_why+=" h1"; }
+P=$(proc_of h2); [ "$(grep -c '^lda #\$38' <<< "$P")" -eq 2 ] || { hy_ok=0; hy_why+=" h2"; }
+P=$(proc_of h3); [ "$(grep -c '^ldx #\$03' <<< "$P")" -eq 2 ] && grep -q '^clv' <<< "$P" || { hy_ok=0; hy_why+=" h3"; }
+if [ $hy_ok -eq 1 ]; then
+    echo "SUCCESS: a hypervisor trap reads and returns the registers: loads around it kept (#1245)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: hypervisor trap (#1245):$hy_why: $(tr '\n' ';' <<< "$D")"
+    failed=$((failed + 1))
+fi
+
 # Dead base-page stores in an object (#827): a table of the file's own
 # segment indexed (sta _tab,y: its value the offset in DATA until linked) and
 # an ldax of an address read no base-page byte
