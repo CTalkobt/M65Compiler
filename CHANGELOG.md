@@ -10,7 +10,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   a local the loop does not set, starts at `p + j * size` and is read as `p` itself. matmul's `b[k][j]` in the `k`
   loop no longer doubles `j` on every pass; the start is `&b[0][j]`. When an enclosing loop runs only while `j < N`
   and `(N - 1) * size` fits in a byte, the offset is a byte's shift with no carry into the high byte.
-- matmul at -O2: 28,365 → 27,516 CIA ticks, 797 → 802 bytes (the start's add before the loop). Other benchmarks
+- matmul at -O2: 23,334 → 22,422 CIA ticks (−3.9 %), 779 → 782 bytes (the start's add before the loop). Other benchmarks
   unchanged. Tests: `test_loop_index_fold_xemu.c` (an index past a byte, changed in the loop, stepped before it, the
   pointer read after the loop), `test_optimizations.sh`.
 
