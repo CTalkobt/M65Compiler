@@ -439,6 +439,9 @@ public:
 
         // MUL specific
         int mulWidth = 8;
+        // mul.16 .AX, b whose b the optimizer stored into the multiplier's
+        // second argument ($D774) itself: the expansion does not copy it (#1272)
+        bool mulArg2Set = false;
 
         // the assembly file it is in when not the main source (an #include's)
         std::string asmFile;
