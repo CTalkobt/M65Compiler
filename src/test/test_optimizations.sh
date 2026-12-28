@@ -242,6 +242,140 @@ printf 'unsigned int m[10][20];\nunsigned int col(unsigned char j) { unsigned in
 TCC -O2 -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\]" && fail "col's loop rotated at -O2" || pass
 TCC -O2 -frotate-loops -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\] _col" && pass || fail "-frotate-loops does not rotate col's loop"
 
+# cc45's own base-page block (-fno-lto: no link-time choice): the 16-byte cap
+# is the shared block's (#1272). mm's six pointers and three counters took 15
+# bytes before sharing, and s, sum after them were left in memory; shared,
+# the block was 9 bytes: now they join it (15 bytes) and nothing of mm's
+# stays in memory
+cat > $T/hot.c <<'EOF'
+#define N 20
+unsigned int A[N][N], B[N][N], C[N][N];
+extern unsigned char seed;
+void t(void);
+void u(unsigned long v);
+void mm(void) {
+    unsigned char i, j, k; unsigned int s; unsigned long sum = 0;
+    for (i = 0; i < N; i++) for (j = 0; j < N; j++) { A[i][j] = i + j + seed; B[i][j] = i * 3 + j; }
+    t();
+    for (i = 0; i < N; i++)
+        for (j = 0; j < N; j++) {
+            s = 0;
+            for (k = 0; k < N; k++) s += A[i][k] * B[k][j];
+            C[i][j] = s;
+        }
+    for (i = 0; i < N; i++) for (j = 0; j < N; j++) sum += C[i][j];
+    u(sum);
+}
+EOF
+TCC -O2 -fno-lto -c hot.c -o hot.o45 2>/dev/null
+[ "$(./bin/nm45 $T/hot.o45 | awk '$3 == "cc45.zarsize._mm" {print $1}')" = 0000000f ] && pass || fail "mm's block not 15 bytes"
+[ "$(./bin/objdump45 -d $T/hot.o45 | grep -c '_mm__ar')" = 0 ] && pass || fail "mm's s or sum left in memory"
+
+# ca45: mul.16 .AX, b with b's bytes stored into the pool just before it and
+# dead after it: stored into the multiplier ($D774) instead (#1272). Only _ok:
+# _arm stores b+1 on one path only, _after reads b after the multiply, _into
+# is entered between the stores and the multiply
+cat > $T/mula.s45 <<'EOF'
+proc _ok
+    .var cc45.fp = 0
+    lda $10
+    ldx $11
+    sta $32
+    stx $33
+    lda $12
+    asl
+    bcc @n
+    inx
+@n:
+    ldx $13
+    mul.16 .AX, $32
+    sta $40
+    stx $41
+    rts
+endproc
+proc _arm
+    .var cc45.fp = 0
+    lda $10
+    ldx $11
+    sta $32
+    lda $12
+    bcc @n
+    stx $33
+@n:
+    ldx $13
+    mul.16 .AX, $32
+    sta $40
+    stx $41
+    rts
+endproc
+proc _after
+    .var cc45.fp = 0
+    lda $10
+    ldx $11
+    sta $32
+    stx $33
+    lda $12
+    ldx $13
+    mul.16 .AX, $32
+    clc
+    adc $32
+    sta $40
+    stx $41
+    rts
+endproc
+proc _into
+    .var cc45.fp = 0
+    lda $10
+    ldx $11
+    sta $32
+    stx $33
+@in:
+    lda $12
+    ldx $13
+    mul.16 .AX, $32
+    sta $40
+    stx $41
+    dec $14
+    bne @in
+    rts
+endproc
+EOF
+n=$(./bin/ca45 -O2 -c -Roptimizer $T/mula.s45 -o $T/mula.o45 2>&1 | grep -c "\[mul-arg\]")
+[ "$n" = 1 ] && pass || fail "mul-arg applied $n times, not once (_ok only)"
+dis=$(./bin/objdump45 -d $T/mula.o45 | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | awk '{print $1, $2}' | tr '\n' ';')
+case "$dis" in
+    "lda \$10;ldx \$11;sta MATH_ARG20;stx MATH_ARG21;lda \$12;asl a;bcc "*";inx ;ldx \$13;sta MATH_ARG10;stx MATH_ARG11;ldx MATH_PRODUCT1;lda MATH_PRODUCT0;"*) pass ;;
+    *) fail "_ok's multiply: $dis" ;;
+esac
+[ "$(./bin/objdump45 -d $T/mula.o45 | grep -c 'lda.\$32')" = 3 ] && pass || fail "_arm / _after / _into do not copy b into the multiplier"
+# ... from C: a dot product's element, through cc45's asl / bcc / inx of an index
+printf 'unsigned int a[10][10], b[10][10];\nunsigned int dot(unsigned char r, unsigned char c) { unsigned int s = 0; unsigned char k; for (k = 0; k < 10; k++) s += a[r][k] * b[k][c]; return s; }\n' > $T/mul1.c
+TCC -O2 -S mul1.c -o mul1.s 2>/dev/null
+./bin/ca45 -O2 -c -Roptimizer $T/mul1.s -o $T/mul1.o45 2>&1 | grep -q "\[mul-arg\] mul.16 .AX" && pass || fail "dot's multiply copies its operand"
+# ca45: ldax #label reads no base-page byte (it made the whole pool live,
+# #1272): the first store to $34, overwritten before it is read, goes
+cat > $T/ldaxl.s45 <<'EOF'
+.extern _g
+proc _f
+    .var cc45.fp = 0
+    lda $10
+    sta $34
+    ldax #_tab
+    sta $0400
+    stx $0401
+    jsr _g
+    lda $11
+    sta $34
+    jsr _g
+    lda $34
+    sta $0402
+    rts
+endproc
+_tab: .byte 1, 2
+EOF
+./bin/ca45 -O2 -c $T/ldaxl.s45 -o $T/ldaxl.o45 >/dev/null 2>&1
+[ "$(./bin/objdump45 -d $T/ldaxl.o45 | grep -c 'sta.\$34')" = 1 ] && pass || fail "the dead store to \$34 kept across an ldax #label"
+
 # ca45: a label reached only by a backward branch (a reset label between)
 # starts with the registers at the branch: f's body does not reload A; g's
 # label has two branches to it, so it does
