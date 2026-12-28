@@ -289,7 +289,18 @@ pool / block byte that is not live after it goes (`dead-store`), and
 `taz ... tza`) when the byte is dead after the load, Y (Z) is untouched
 between and written before it is read after, nothing between is a label,
 branch or call, and N / Z after the store are not read (`spill-reg`; 2 bytes
-instead of 4). Labels are kept as `proc:name` and named `name` by operands.
+instead of 4). `mul.n` into the registers reads only its operand's n / 8
+bytes (none for an immediate or a register), and `ldax` / `lday` / `ldaz`
+only the two bytes of a plain address, none for `#label` of the file's code,
+data or bss (#1272: matmul's `ldax #_A` made every byte of main's pool live).
+And `mul.16 .AX, b` whose two bytes are stored by plain `sta` / `stx` before
+it, and dead after it, has them stored into the multiplier's second argument
+(`$D774`) instead, and does not copy them itself (`mul-arg`, #1272: 8 bytes
+less). Between the stores and the multiply: no call or jump, nothing reading
+the two bytes or writing the multiplier, branches only forward to a label in
+that stretch (cc45's `asl` / `bcc` / `inx` of an index), no way into it from
+elsewhere, and no branch over either store. matmul -O2: 797 → 779 bytes,
+28,365 → 23,334 CIA ticks. Labels are kept as `proc:name` and named `name` by operands.
 (Pass 1e now leaves a proc that holds such a shared routine alone: the
 caller reads what the routine stores.) Examples: 3,387 bytes (2.3 %); the
 accessors 57 and 145 bytes. Test: `test_assembler.sh` (shared routine,

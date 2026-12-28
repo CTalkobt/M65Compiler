@@ -39,9 +39,10 @@ FROM alpine:3.20 AS xemu
 RUN apk add --no-cache build-base sdl2-dev git bash python3 linux-headers
 
 # CTalkobt/xemu cc45-dev: upstream dev (XEMU_PREF_DIR), the monitor's
-# breakpoint list (dbg45), the hardware divider as the core computes it
+# breakpoint list (dbg45), the hardware divider as the core computes it,
+# CHARY16 with full-colour characters
 ARG XEMU_REPO=https://github.com/CTalkobt/xemu.git
-ARG XEMU_REF=06408fca8b16f3896b542836814fddb6ab4a0f02
+ARG XEMU_REF=3b01b6c20ff6b01e5d15b1630d07cb6cb0608d0d
 RUN git clone --filter=blob:none "$XEMU_REPO" /xemu && cd /xemu && git checkout -q "$XEMU_REF" && \
     make -C targets/mega65 -j"$(nproc)" && test -x build/bin/xmega65.native
 

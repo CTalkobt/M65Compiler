@@ -14,6 +14,39 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   unchanged. Tests: `test_loop_index_fold_xemu.c` (an index past a byte, changed in the loop, stepped before it, the
   pointer read after the loop), `test_optimizations.sh`.
 
+### cc45: a base-page block's cap is the shared block's (#1272)
+
+- Without link-time code generation (`-fno-lto`; LTO's own choice is unchanged), a function's base-page block took its
+  candidates up to 16 bytes counted one after another, then shared the bytes of locals never live together: a block
+  shared down to 9 bytes still left out what did not fit the unshared 16. Each candidate left out is now taken when the
+  block, shared again with it, stays within the cap (`-fzp-locals-max=N`).
+- matmul -O2 -fno-lto: 822 → 797 bytes and 29,246 → 28,365 CIA ticks (the inner loop's total `s` in the base page),
+  what the default LTO build already gives; the other benchmarks, and every default build, the same.
+- Tests: test_optimizations.sh (matmul's main under -fno-lto: a 15-byte block, nothing of it left in memory).
+
+### ca45: the multiplier's operand stored into it, the pool's dead stores around it (#1272)
+
+- The base-page liveness of a cc45 proc follows `mul.16 .AX, mem` (it reads mem's two bytes) and `ldax #label` (no
+  byte): before, either made every byte of the pool live. Stores of a temporary the multiply took from A/X, and of
+  its product, go.
+- `mul.16 .AX, b`: b's bytes, stored just before it and dead after it, are stored into the multiplier's second
+  argument (`$D774`) instead of copied there (`mul-arg`): 8 bytes a multiply less.
+- -O2: matmul 797 → 779 bytes and 28,365 → 23,334 CIA ticks (−18 %); lmath 667 → 663 bytes and 22,579 → 22,139
+  ticks; sieve 813 → 805 bytes; crc32 561 → 559. -Os: matmul 821 → 815 bytes, 34,592 → 33,428 ticks; sieve
+  598 → 594. fib, sort and dispatch the same.
+- Tests: test_optimizations.sh (the operand stored into the multiplier, and not when a store is on one path only, the
+  operand is read after, or a label between is reached from elsewhere; a dead store across `ldax #label`).
+
+### 8x16 full-colour and 16x16 nibble-colour glyph sets for CHARY16: font45 `--fcm` / `--ncm --tall`
+
+- With CHARY16 the VIC-IV draws a full-colour (FCM) or nibble-colour (NCM) character's second raster line from the
+  next character (mega65-core #902). font45 `--fcm` / `--ncm --tall` writes glyph sets of 16-row cells, each two
+  characters (the even rows, then the odd; flags bit 3, `<font.h>`'s `FONT_TALL`), and `font_put_cells` puts the
+  first of each cell on the screen, so with `font_tall(1)` the cells are 8x16 (FCM) or 16x16 (NCM). `--tall` with
+  only `--bpp` is refused. Test: `test_font_tall_cells_xemu.c`, `test_font45.sh`.
+- xemu drew those characters' even rows twice: fixed in CTalkobt/xemu `cc45-dev` (3b01b6c, xemu #2), which the
+  Docker images now build. mmemu already draws them.
+
 ### disk45 `add -t prg|seq|usr`: the file's CBM type, whatever the host file is called
 
 - `disk45 add <image> <file> [name] -t usr` (or `--type`; `prg`, `seq`, `usr`, `p`, `s`, `u`) adds the file as that

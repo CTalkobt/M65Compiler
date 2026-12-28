@@ -1,5 +1,6 @@
 #include <unordered_set>
 #include "AssemblerOptimizer.hpp"
+#include "Mega65Registers.hpp"
 #include "AssemblerParser.hpp"
 #include "Diagnostic.hpp"
 #include "MachineState.hpp"
@@ -3140,6 +3141,64 @@ bool AssemblerOptimizer::optimizeInternal(
                     else for (uint32_t b = v; b < v + 2 && b < 256; b++) gen[i].set(b);
                     continue;
                 }
+                // (mul.n into registers, mem: the multiplier's registers, then
+                // mem's n / 8 bytes read, A (X, Y, Z) written, no base-page
+                // byte; an immediate or registers none. cc45's mul.16 .AX made
+                // the bytes it multiplies and the product live before it: their
+                // stores kept, #1272)
+                if (t->type == ST::MUL && t->mulArg2Set) { succ[i].push_back(i + 1); continue; }
+                if (t->type == ST::MUL) {
+                    const std::string& d = t->instr.operand;
+                    if (d == ".A" || d == ".AX" || d == ".AXY" || d == ".AXYZ" || d == ".Q") {
+                        succ[i].push_back(i + 1);
+                        int idx = t->exprTokenIndex;
+                        if (idx < 0 || idx >= (int)parser->tokens.size()) { gen[i].set(); continue; }
+                        const auto& tk = parser->tokens[idx];
+                        if (tk.type == AssemblerTokenType::HASH || tk.type == AssemblerTokenType::REGISTER) continue;
+                        uint32_t v = 0;
+                        try { v = parser->evaluateExpressionAt(idx, t->scopePrefix); }
+                        catch (...) { gen[i].set(); continue; }
+                        int nb = std::max(1, std::min(4, t->mulWidth / 8));
+                        for (uint32_t b = v; b < v + (uint32_t)nb && b < 256; b++) gen[i].set(b);
+                        continue;
+                    }
+                }
+                // (ldax / lday / ldaz #label: an address, no byte read, if the
+                // label is not on the base page; ldax mem: mem's two bytes.
+                // matmul's ldax #_A made every byte of main's pool live, #1272)
+                if (t->type == ST::LDW && t->exprTokenIndex >= 0 && t->exprTokenIndex < (int)parser->tokens.size()) {
+                    succ[i].push_back(i + 1);
+                    int idx = t->exprTokenIndex;
+                    bool imm = parser->tokens[idx].type == AssemblerTokenType::HASH;
+                    std::string ex;
+                    for (int k = idx + (imm ? 1 : 0); k < (int)parser->tokens.size(); k++) {
+                        const auto& tk = parser->tokens[k];
+                        if (tk.type == AssemblerTokenType::NEWLINE || tk.type == AssemblerTokenType::END_OF_FILE) break;
+                        ex += tk.value;
+                    }
+                    if (imm) {
+                        bool sym = std::any_of(ex.begin(), ex.end(), [](char c) { return std::isalpha((unsigned char)c) || c == '_'; });
+                        if (!sym) continue;   // (a number)
+                        std::string base = ex.substr(0, ex.find_first_of("+-"));
+                        Symbol* sy = base.empty() || ex.find_first_of("()<>*/,") != std::string::npos
+                                   ? nullptr : parser->resolveSymbol(base, t->scopePrefix);
+                        if (sy && sy->isAddress && !sy->isVariable && !sy->isConstant && !sy->segment.empty() &&
+                            sy->segment != "zp")
+                            continue;
+                        gen[i].set();
+                        continue;
+                    }
+                    uint32_t off = 0;
+                    if (ex.find(',') != std::string::npos || parser->isStackRelativeOperand(idx, off, t->scopePrefix)) {
+                        gen[i].set();
+                        continue;
+                    }
+                    uint32_t v = 0;
+                    try { v = parser->evaluateExpressionAt(idx, t->scopePrefix); }
+                    catch (...) { gen[i].set(); continue; }
+                    for (uint32_t b = v; b < v + 2 && b < 256; b++) gen[i].set(b);
+                    continue;
+                }
                 if (t->type != AssemblerParser::Statement::INSTRUCTION) { gen[i].set(); succ[i].push_back(i + 1); continue; }
                 std::string tm = upper(t->instr.mnemonic);
                 AddressingMode md = t->instr.mode;
@@ -3297,6 +3356,106 @@ bool AssemblerOptimizer::optimizeInternal(
                 report("dead-store", t, upper(t->instr.mnemonic) + " " + t->instr.operand + " eliminated (its base-page byte is dead after it)");
                 t->deleted = true;
                 t->size = 0;
+                changed = true;
+            }
+            // mul.16 .AX, b: b's two bytes stored into the pool just before
+            // it, by plain sta / stx ..., nothing between reading them or
+            // touching the multiplier, and dead after it; between, no call or
+            // jump, a branch only forward to a label between (cc45's asl / bcc
+            // / inx of an index), nothing from elsewhere into it, and no
+            // branch over either store:
+            // stored into the multiplier's second argument instead, which the
+            // expansion then leaves alone (sta $32 / stx $33 ... lda $32 / sta
+            // $D774 / lda $33 / sta $D775: 8 bytes less, #1272)
+            for (size_t k = p + 1; k < end; ++k) {
+                auto* mu = st[k].get();
+                if (!live(mu) || mu->type != AssemblerParser::Statement::MUL || mu->noOpt || !mu->label.empty() ||
+                    mu->mulArg2Set || mu->mulWidth != 16 || mu->instr.operand != ".AX")
+                    continue;
+                int ti = mu->exprTokenIndex;
+                if (ti < 0 || ti >= (int)parser->tokens.size() || parser->tokens[ti].type == AssemblerTokenType::HASH ||
+                    parser->tokens[ti].type == AssemblerTokenType::REGISTER)
+                    continue;
+                uint32_t v;
+                try { v = parser->evaluateExpressionAt(ti, mu->scopePrefix); } catch (...) { continue; }
+                auto pm = posOf.find(k);
+                if (v >= 255 || !inBlock((int)v) || !inBlock((int)v + 1) || pm == posOf.end() ||
+                    out[pm->second].test(v) || out[pm->second].test(v + 1))
+                    continue;
+                long sLo = -1, sHi = -1;
+                bool bad = false;
+                for (long j = (long)k - 1, m = 0; j > (long)p && m < 24 && !bad && (sLo < 0 || sHi < 0); --j) {
+                    auto* t = st[j].get();
+                    if (!live(t)) continue;
+                    m++;
+                    std::string fm = upper(t->instr.mnemonic);
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || t->noOpt ||
+                        (flow(t) && (fm == "JMP" || fm == "JSR" || fm == "BSR" || fm == "RTS" || fm == "RTI" || fm == "RTN"))) {
+                        bad = true;
+                        break;
+                    }
+                    auto pj = posOf.find((size_t)j);
+                    if (pj == posOf.end()) { bad = true; break; }
+                    std::string tm = upper(t->instr.mnemonic);
+                    AddressingMode md = t->instr.mode;
+                    bool plain = (tm == "STA" || tm == "STX" || tm == "STY" || tm == "STZ") && md == AddressingMode::BASE_PAGE;
+                    const auto& kl = kill[pj->second];
+                    if (plain && kl.count() == 1 && (kl.test(v) || kl.test(v + 1))) {
+                        long& s = kl.test(v) ? sLo : sHi;
+                        if (s < 0) s = j;
+                        continue;
+                    }
+                    // (the bytes read or written between, before both stores
+                    // are found: not followed)
+                    if (gen[pj->second].test(v) || gen[pj->second].test(v + 1) || kl.test(v) || kl.test(v + 1)) {
+                        bad = true;
+                        break;
+                    }
+                    // (the multiplier: anything not on the base page that may
+                    // write it, or is not understood)
+                    if (tm == "MAP" || tm == "EOM" || tm == "BRK") { bad = true; break; }
+                    static const std::set<std::string> writes = {"STA", "STX", "STY", "STZ", "STQ", "INC", "DEC",
+                        "ASL", "LSR", "ROL", "ROR", "ASR", "TSB", "TRB", "INW", "DEW", "ASW", "ROW"};
+                    if (writes.count(tm) && md != AddressingMode::BASE_PAGE && md != AddressingMode::BASE_PAGE_X &&
+                        md != AddressingMode::BASE_PAGE_Y && md != AddressingMode::ACCUMULATOR &&
+                        md != AddressingMode::IMPLIED) {
+                        uint32_t a;
+                        bool known = (md == AddressingMode::ABSOLUTE) && opAddr(t, a);
+                        if (!known || (a >= m65::MULT_ARG1 && a <= m65::MULT_RES + 7)) { bad = true; break; }
+                    }
+                }
+                if (bad || sLo < 0 || sHi < 0) continue;
+                {
+                    size_t a = posOf[(size_t)std::min(sLo, sHi)], b = pm->second;
+                    size_t pa = posOf[(size_t)sLo], pb = posOf[(size_t)sHi];
+                    for (size_t x = a; x < b && !bad; ++x) {
+                        if (toAll[x]) bad = true;
+                        for (size_t y : succ[x])
+                            if (y <= x || y > b || (x < pa && y > pa) || (x < pb && y > pb)) bad = true;
+                    }
+                    for (size_t x = 0; x < n && !bad; ++x)
+                        if (x < a || x >= b)
+                            for (size_t y : succ[x]) if (y > a && y <= b) bad = true;
+                    if (bad) continue;
+                }
+                auto toArg = [&](long j, uint16_t a) {
+                    auto* t = st[j].get();
+                    char buf[8];
+                    snprintf(buf, sizeof buf, "$%04X", a);
+                    AssemblerToken tk; tk.type = AssemblerTokenType::HEX_LITERAL; tk.value = buf; tk.line = 0; tk.column = 0;
+                    AssemblerToken nl; nl.type = AssemblerTokenType::NEWLINE; nl.value = "\n"; nl.line = 0; nl.column = 0;
+                    t->instr.operandTokenIndex = (int)parser->tokens.size();
+                    parser->tokens.push_back(tk);
+                    parser->tokens.push_back(nl);
+                    t->instr.operand = buf;
+                    t->instr.mode = AddressingMode::ABSOLUTE;
+                    t->size = 3;
+                };
+                report("mul-arg", mu, "mul.16 .AX, " + parser->tokens[ti].value + ": its operand stored into the multiplier");
+                toArg(sLo, m65::MULT_ARG2);
+                toArg(sHi, m65::MULT_ARG2 + 1);
+                mu->mulArg2Set = true;
+                mu->size = 12;
                 changed = true;
             }
             for (size_t k = p + 1; k < end; ++k) {
