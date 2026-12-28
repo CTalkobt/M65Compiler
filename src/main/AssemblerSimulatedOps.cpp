@@ -2768,6 +2768,13 @@ void AssemblerSimulatedOps::dispatch_Expr(AssemblerParser* p, M65Emitter& e, Stm
     emitExpressionCode(p, e, s->exprTarget, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_Mul(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (s->mulArg2Set) {   // (A:X to the first argument, the product back: 12 bytes)
+        e.sta_addr(m65::MULT_ARG1);
+        e.stx_addr(m65::MULT_ARG1 + 1);
+        e.ldx_addr(m65::MULT_RES + 1);
+        e.lda_addr(m65::MULT_RES);
+        return;
+    }
     emitMulCode(p, e, s->mulWidth, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_Div(AssemblerParser* p, M65Emitter& e, Stmt* s) {
