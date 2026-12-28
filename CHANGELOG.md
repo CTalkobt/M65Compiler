@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `<font.h>`'s `font_draw_tall`: text drawn into 8x16 / 16x16 full-colour characters
+
+- `font_draw_tall(1)` makes `font_draw_fcm` / `font_draw_ncm` draw into 16-row cells of two characters (the even
+  rows, then the odd), the layout CHARY16 shows (`font_tall`) and font45 `--fcm` / `--ncm --tall` writes; `strip`
+  counts characters, two a cell. Off by default. Test: `test_font_tall_cells_xemu.c` (every pixel against the
+  8-row drawing, numbered down the columns and along the rows).
+
 ### 8x16 full-colour and 16x16 nibble-colour glyph sets for CHARY16: font45 `--fcm` / `--ncm --tall`
 
 - With CHARY16 the VIC-IV draws a full-colour (FCM) or nibble-colour (NCM) character's second raster line from the
