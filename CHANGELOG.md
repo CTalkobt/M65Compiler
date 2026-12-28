@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a base-page block's cap is the shared block's (#1272)
+
+- Without link-time code generation (`-fno-lto`; LTO's own choice is unchanged), a function's base-page block took its
+  candidates up to 16 bytes counted one after another, then shared the bytes of locals never live together: a block
+  shared down to 9 bytes still left out what did not fit the unshared 16. Each candidate left out is now taken when the
+  block, shared again with it, stays within the cap (`-fzp-locals-max=N`).
+- matmul -O2 -fno-lto: 822 → 797 bytes and 29,246 → 28,365 CIA ticks (the inner loop's total `s` in the base page),
+  what the default LTO build already gives; the other benchmarks, and every default build, the same.
+- Tests: test_optimizations.sh (matmul's main under -fno-lto: a 15-byte block, nothing of it left in memory).
+
 ### disk45 `add -t prg|seq|usr`: the file's CBM type, whatever the host file is called
 
 - `disk45 add <image> <file> [name] -t usr` (or `--type`; `prg`, `seq`, `usr`, `p`, `s`, `u`) adds the file as that
