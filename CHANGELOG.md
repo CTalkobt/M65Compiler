@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: dispatch's size (746 → 633 bytes, #1259)
+
+- cc45: inline asm of only `sei` / `cli` / `clc` / `sec` / `cld` / `sed` / `clv` (a harness's `SEI()` / `CLI()`) does not
+  count as a call for keeping parameters in the parameter block, for a leaf's base-page block or for its pointer
+  parameters: `t_stop(u32 sum)` has no entry thunk, and the program no `__zp_args` (77 bytes).
+- cc45: `(u8)(x >> 8k)` of a variable read where it is kept is `lda x+k`, not the value loaded and its bytes moved
+  (`ldq` / `txa` / `pha` / `pla`).
+- cc45: a call through a pointer (ZP convention) sets the `jsr`'s operand before copying the arguments, from where the
+  pointer was just computed, not kept in the pool across them.
+- cc45: a long variable set to a constant is `lda #b` / `sta v+k` per byte, a repeated byte not reloaded, not the
+  constant in the pool and `ldq` / `stq`.
+- ca45: the base-page dead-store pass takes `lda tab,y` of a label of the file's code, data or bss as reading no
+  base-page byte (dispatch's `lda _ops,y` kept every store to `main`'s pool live).
+- dispatch: 746 → 633 bytes and 42,328 → 34,843 CIA ticks at -O2 (Oscar64 536 bytes, 44,938 ticks); every benchmark
+  6–95 bytes smaller (the harness's `t_stop`); crc32 11,163 → 11,069 ticks.
+- Tests: `test_dispatch_size_xemu.c` (-O2 both conventions, -O3, -Os, -O0), test_compiler.sh, test_assembler.sh.
+
 ### cc45: a byte array's stepped index as a pointer and its bound (#1244)
 
 - cc45 `-floop-pointer-bound` (from -O2, not at -Os): a loop whose 16-bit variable is read only as a global byte

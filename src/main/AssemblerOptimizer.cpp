@@ -33,6 +33,17 @@ static bool immAboveBasePage(AssemblerParser* parser, const AssemblerParser::Sta
     return sy && sy->isAddress && !sy->isVariable && !sy->isConstant && !sy->segment.empty() && sy->segment != "zp";
 }
 
+// An operand naming a label of this file's code, data or bss (+/- a
+// number): not a base-page address (an imported symbol may be one)
+static bool labelAboveBasePage(AssemblerParser* parser, const AssemblerParser::Statement* t) {
+    std::string sym = t->instr.operand;
+    sym.erase(std::remove_if(sym.begin(), sym.end(), [](char c) { return c == ' ' || c == '(' || c == ')'; }), sym.end());
+    std::string base = sym.substr(0, sym.find_first_of("+-"));
+    if (base.empty() || parser->isExternSymbol(base)) return false;
+    Symbol* sy = parser->resolveSymbol(base, t->scopePrefix);
+    return sy && sy->isAddress && !sy->isVariable && !sy->isConstant && !sy->segment.empty() && sy->segment != "zp";
+}
+
 // A .loc line (source line info, no label): the passes look past it, so a
 // file assembles to the same code with or without line info
 // line info, or an equate (NAME = expr): no code, nothing the code does
@@ -3210,6 +3221,12 @@ bool AssemblerOptimizer::optimizeInternal(
                     for (uint32_t b = v; b < v + 4 && b < 256; b++) kill[i].set(b);
                     continue;
                 }
+                // (abs,x / abs,y of a label of this file's code, data or bss:
+                // no base-page byte, whatever its value before linking; not an
+                // imported one, which may be a base-page symbol. dispatch's
+                // lda _ops,y made every byte of main's pool live)
+                if ((md == AddressingMode::ABSOLUTE_X || md == AddressingMode::ABSOLUTE_Y) && labelAboveBasePage(parser, t))
+                    continue;
                 if (md == AddressingMode::BASE_PAGE_X || md == AddressingMode::BASE_PAGE_Y ||
                     md == AddressingMode::ABSOLUTE_X || md == AddressingMode::ABSOLUTE_Y || md == AddressingMode::INDIRECT ||
                     md == AddressingMode::ABSOLUTE_INDIRECT || md == AddressingMode::ABSOLUTE_X_INDIRECT) {

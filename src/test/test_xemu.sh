@@ -2595,6 +2595,15 @@ for pbmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_loop_ptr_bound_xemu.c $pbname (compilation/linking failed)" "src/test-resources/test_loop_ptr_bound_xemu.c" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "$pbconv $pbopt" -- "test_loop_ptr_bound_$pbname" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: dispatch's size: sei / cli asm leaves parameters in the parameter
+# block; a long's bytes read where it is kept; a pointer call's jsr set
+# before its arguments; a long set to a constant byte by byte
+for dsmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r dsname dsconv dsopt <<< "$dsmode"
+    echo "Testing test_dispatch_size_xemu.c ($dsname)..."
+    xemu_case "FAIL: test_dispatch_size_xemu.c $dsname (compilation/linking failed)" "src/test-resources/test_dispatch_size_xemu.c" "build/test/test_dispatch_size_${dsname}_xemu.prg" "$dsconv $dsopt" -- "test_dispatch_size_$dsname" "build/test/test_dispatch_size_${dsname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: a counted loop's counter alone counted down to 0 at the bottom; a
 # bit test then the same shift as the shift's carry; dead stores before a
 # 16-bit compare (#1251)

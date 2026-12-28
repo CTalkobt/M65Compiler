@@ -340,7 +340,9 @@ What a SAC function looks like:
   - `<fn>__sac` is the entry past that thunk.
 - **Leaf functions in ZP mode keep their parameters in the ZP block.** A
   ZP-convention function that makes no calls and has no inline asm or float
-  code (`ir::paramsStayInZp`) uses its arguments where the caller put them,
+  code (`ir::paramsStayInZp`; asm of only `sei` / `cli` / `clc` / `sec` /
+  `cld` / `sed` / `clv`, `ir::asmIsInert`, a harness's `SEI()` / `CLI()`, is
+  not counted: it writes no byte) uses its arguments where the caller put them,
   `$10`…, which nothing it runs can overwrite: no copy at the entry, and a
   pointer parameter is dereferenced in place (`lda ($10),y`). The same holds
   with a stack frame. A parameter whose address is used (`&x`, a vector

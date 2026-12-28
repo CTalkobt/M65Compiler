@@ -6988,6 +6988,33 @@ void optimizePostIncrementSink(Module& mod) {
 // which same-file callers fill before entering at _f__sac; or a stack frame):
 // one used twice or more is stored at the start of the body into a new local,
 // a register variable, that every other use refers to.
+// Inline asm of only implied-mode instructions that touch no memory and no
+// register (sei / cli and the carry, decimal and overflow flags': a
+// harness's SEI() / CLI()): it overwrites no parameter block, no base-page
+// block, unlike a call (other asm is taken as one; not see / cle, which
+// change the stack)
+bool asmIsInert(const std::string& text) {
+    static const char* ok[] = {"sei", "cli", "clc", "sec", "cld", "sed", "clv"};
+    bool any = false;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() + 1 : nl + 1;
+        size_t sc = line.find(';');
+        if (sc != std::string::npos) line = line.substr(0, sc);
+        size_t b = line.find_first_not_of(" \t\r"), e = line.find_last_not_of(" \t\r");
+        if (b == std::string::npos) continue;
+        line = line.substr(b, e - b + 1);
+        for (auto& ch : line) ch = (char)std::tolower((unsigned char)ch);
+        bool known = false;
+        for (const char* m : ok) if (line == m) known = true;
+        if (!known) return false;
+        any = true;
+    }
+    return any;
+}
+
 bool paramsStayInZp(const Function& fn) {
     if (getenv("CC45_NO_ZP_PARAMS")) return false;
     if (fn.conv != CallConv::ZP || fn.isVariadic || fn.isRegparm || fn.isNaked || fn.isInterrupt ||
@@ -6999,7 +7026,7 @@ bool paramsStayInZp(const Function& fn) {
         for (const auto& in : blk.insts) {
             // a call or asm can overwrite the block; float operations call the runtime
             if (in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT ||
-                in.op == Op::ASM_INLINE || in.resultType == Type::F32 ||
+                (in.op == Op::ASM_INLINE && !asmIsInert(in.asmText)) || in.resultType == Type::F32 ||
                 in.src1.type == Type::F32 || in.src2.type == Type::F32)
                 return false;
         }
@@ -7013,7 +7040,8 @@ void leafPointerParamsToZp(Module& mod) {
         bool leaf = true;
         for (const auto& blk : fn.blocks)
             for (const auto& in : blk.insts)
-                if (in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT || in.op == Op::ASM_INLINE)
+                if (in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT ||
+                    (in.op == Op::ASM_INLINE && !asmIsInert(in.asmText)))
                     leaf = false;
         if (!leaf) continue;
         // the copy must run once: no branch (or label address) to the entry block

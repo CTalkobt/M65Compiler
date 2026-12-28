@@ -5456,7 +5456,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         size_t nb = fn.blocks.size();
         auto isCall = [](const ir::Inst& in) {
             return in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID ||
-                   in.op == ir::Op::CALL_INDIRECT || in.op == ir::Op::ASM_INLINE;
+                   in.op == ir::Op::CALL_INDIRECT || (in.op == ir::Op::ASM_INLINE && !ir::asmIsInert(in.asmText));
         };
         std::vector<size_t> firstCall(nb);
         std::map<std::string, size_t> blockAt;
@@ -5585,7 +5585,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         for (const auto& blk : fn.blocks)
             for (const auto& in : blk.insts)
                 if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID || in.op == ir::Op::CALL_INDIRECT ||
-                    in.op == ir::Op::ASM_INLINE)
+                    (in.op == ir::Op::ASM_INLINE && !ir::asmIsInert(in.asmText)))
                     leaf = false;
         bool willSac = staticAllocMode_ && !fn.isRecurse && !fn.isInterrupt && !fn.isNaked &&
                        !callsRuntimeAlloca(fn) &&
@@ -6092,6 +6092,39 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         addrByteSkip_.clear();
         addCarry_.clear();
         addCarrySkip_.clear();
+        varByte_.clear();
+        varByteSkip_.clear();
+        {
+            std::map<uint32_t, int> nUse;
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts) {
+                    for (const ir::Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUse[o->vregId]++;
+                    if (in.op == ir::Op::STORE && in.dest.isVreg()) nUse[in.dest.vregId]++;
+                    for (const auto& a : in.args) if (a.isVreg()) nUse[a.vregId]++;
+                    for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) nUse[ph.first.vregId] += 2;
+                }
+            for (const auto& blk : fn.blocks) {
+                std::vector<const ir::Inst*> real;
+                for (const auto& in : blk.insts) if (in.op != ir::Op::NOP) real.push_back(&in);
+                for (size_t i = 0; i + 1 < real.size(); i++) {
+                    const ir::Inst& sh = *real[i];
+                    const ir::Inst& tr = *real[i + 1];
+                    if ((sh.op != ir::Op::SHR && sh.op != ir::Op::LSR && sh.op != ir::Op::ASR) || !sh.dest.isVreg() ||
+                        !sh.src1.isVreg() || !sh.src2.isImm() || fn.localSlotVregs.count(sh.dest.vregId) ||
+                        nUse[sh.dest.vregId] != 1 || !fn.localSlotVregs.count(sh.src1.vregId) ||
+                        fn.memoryVregs.count(sh.src1.vregId))
+                        continue;
+                    int size = sh.resultType == ir::Type::I32 ? 4 : (sh.resultType == ir::Type::I16 || sh.resultType == ir::Type::PTR) ? 2 : 0;
+                    int sc = (int)sh.src2.immVal;
+                    if (!size || sc <= 0 || sc % 8 || sc / 8 >= size) continue;
+                    if (tr.op != ir::Op::TRUNC || tr.resultType != ir::Type::I8 || !tr.dest.isVreg() ||
+                        !tr.src1.isVreg() || tr.src1.vregId != sh.dest.vregId)
+                        continue;
+                    varByte_[tr.dest.vregId] = {sh.src1, sc / 8};
+                    varByteSkip_[sh.dest.vregId] = tr.dest.vregId;
+                }
+            }
+        }
         {
             std::map<uint32_t, int> nDef, nUse;
             std::map<uint32_t, const ir::Inst*> defOf;
@@ -6535,6 +6568,9 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                             } else if (fn.localSlotVregs.count(inst.src2.vregId) &&
                                        deadCallArgSlots.count(inst.src2.vregId)) {
                                 hasUse = true; // store to dead call arg slot
+                            } else if (fn.localSlotVregs.count(inst.src2.vregId) && inst.resultType == ir::Type::I32 &&
+                                       !fn.memoryVregs.count(inst.src2.vregId) && inst.src2.vregId != vid) {
+                                hasUse = true; // a long variable set to a constant: its bytes as immediates, not the pool's
                             } else {
                                 canSuppress = false; break;
                             }
@@ -8357,6 +8393,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             if (!ok) addCarry_.erase(it);
         }
         if (ok) return;
+    }
+    // (a variable's byte: lda x+k by the TRUNC, when x's bytes are where it
+    // is kept now; else the shift as it is)
+    if (inst.dest.isVreg() && varByteSkip_.count(inst.dest.vregId)) {
+        uint32_t td = varByteSkip_.at(inst.dest.vregId);
+        varByteSkip_.erase(inst.dest.vregId);
+        auto vb = varByte_.find(td);
+        if (vb != varByte_.end()) {
+            const ir::Operand& x = vb->second.first;
+            std::string b = (!x.isVreg() || justStored(x.vregId) ||
+                             alloc_.getAlloc(x.vregId).loc == VRegAllocator::IN_AX) ? "" : directByte(x, vb->second.second);
+            if (!b.empty() && b[0] != '#' && b.find("__zp_scratch") == std::string::npos) return;
+            varByte_.erase(vb);
+        }
     }
     // #657: &local + c as the address of a load or store, in a function
     // whose locals have fixed addresses: the load or store of <symbol>+c
@@ -11356,6 +11406,30 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         resultInAX_ = -1;
                         break;
                     }
+                    // a long variable set to a constant, its bytes where it is
+                    // kept: lda #b / sta v+k (a repeated byte not reloaded),
+                    // not the constant in the pool and ldq / stq
+                    if (inst.resultType == ir::Type::I32 && inst.src1.isVreg() &&
+                        suppressedVregs_.count(inst.src1.vregId) && vregConstVal_.count(inst.src1.vregId)) {
+                        bool direct = !justStored(inst.src2.vregId);
+                        for (int k = 0; direct && k < 4; k++) {
+                            std::string d = directByte(inst.src2, k);
+                            direct = !d.empty() && d[0] != '#';
+                        }
+                        if (direct) {
+                            int64_t cv = vregConstVal_.at(inst.src1.vregId);
+                            int prev = -1;
+                            for (int k = 0; k < 4; k++) {
+                                int b = (int)((cv >> (8 * k)) & 0xFF);
+                                if (b != prev) emit("lda #" + std::to_string(b), k ? "" : "a long set to a constant");
+                                prev = b;
+                                emit("sta " + directByte(inst.src2, k));
+                            }
+                            ms_.invalidateAll();
+                            resultInAX_ = -1;
+                            break;
+                        }
+                    }
                     // Store-forwarding: if src1 result is still in A:X (or A:Z), skip reload
                     if (inst.src1.isVreg() && (int32_t)inst.src1.vregId == resultInAX_) {
                         // Result still in registers from previous instruction — store directly.
@@ -12491,6 +12565,17 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::CALL:
         case ir::Op::CALL_VOID:
         case ir::Op::CALL_INDIRECT: {
+            // a call through a pointer (ZP convention): the jsr's operand set
+            // first, from where the pointer was just computed, not kept in
+            // the pool across the arguments' copies (nothing in those writes
+            // the jsr; dispatch's ops[i & 3](v, i))
+            std::string zpCallSite;
+            if (inst.callConv == ir::CallConv::ZP && inst.op == ir::Op::CALL_INDIRECT) {
+                zpCallSite = "@__call_site_" + std::to_string(labelCounter_++);
+                loadOperand(inst.src1);
+                emit("sta " + zpCallSite + "+1");
+                emit("stx " + zpCallSite + "+2");
+            }
             if (inst.callConv == ir::CallConv::ZP) {
                 // ZP convention: store args to the ZP parameter block ($10-$2F),
                 // one slot per argument of at least 2 bytes
@@ -12941,12 +13026,9 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     if (!inst.asmText.empty()) emit(inst.asmText);
                 }
             } else if (inst.callConv == ir::CallConv::ZP && inst.op == ir::Op::CALL_INDIRECT) {
-                // Through a function pointer: self-modified JSR (as for stack calls)
-                loadOperand(inst.src1);
-                std::string callLabel = "@__call_site_" + std::to_string(labelCounter_++);
-                emit("sta " + callLabel + "+1");
-                emit("stx " + callLabel + "+2");
-                emitLabel(callLabel);
+                // Through a function pointer: self-modified JSR (its operand
+                // set before the arguments, above)
+                emitLabel(zpCallSite);
                 emit("jsr $0000");
             }
 
@@ -13113,6 +13195,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         }
 
         case ir::Op::TRUNC: {
+            if (inst.dest.isVreg() && varByte_.count(inst.dest.vregId)) {
+                const auto& vb = varByte_.at(inst.dest.vregId);
+                emit("lda " + directByte(vb.first, vb.second), "a variable's byte");
+                ms_.invalidateAll();
+                storeVreg(inst.dest.vregId);
+                break;
+            }
             if (inst.dest.isVreg() && addrByte_.count(inst.dest.vregId)) {
                 emit("lda " + addrByte_.at(inst.dest.vregId), "address byte");
                 ms_.invalidateAll();

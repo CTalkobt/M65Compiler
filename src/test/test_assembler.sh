@@ -1794,6 +1794,80 @@ else
     failed=$((failed + 1))
 fi
 
+# dispatch's size: sta $30 / ... / jsr / sta $30 / adc $30, an indexed load
+# between (a call reads none of the pool, so only the liveness pass sees the
+# first store dead): _v1 lda _tab,y (a bss label: no base-page byte read): the first
+# store dead, gone; _v2 _ext,y (imported: maybe a base-page symbol) and _v3
+# lda $2F,x (the base page): kept
+cat > build/test_dsabs.s45 << 'END'
+    .segment "code"
+    .global _v1, _v2, _v3
+    .extern _ext, _f
+    .segment "bss"
+_tab: .res 16
+    .segment "code"
+proc _v1
+    .var cc45.fp = 0
+    lda $11
+    sta $30
+    ldy $10
+    lda _tab,y
+    sta $c001
+    jsr _f
+    lda $12
+    sta $30
+    lda #5
+    clc
+    adc $30
+    sta $c000
+    rts
+endproc
+proc _v2
+    .var cc45.fp = 0
+    lda $11
+    sta $30
+    ldy $10
+    lda _ext,y
+    sta $c001
+    jsr _f
+    lda $12
+    sta $30
+    lda #5
+    clc
+    adc $30
+    sta $c000
+    rts
+endproc
+proc _v3
+    .var cc45.fp = 0
+    lda $11
+    sta $30
+    ldx $10
+    lda $2F,x
+    sta $c001
+    jsr _f
+    lda $12
+    sta $30
+    lda #5
+    clc
+    adc $30
+    sta $c000
+    rts
+endproc
+END
+D=$($AS -O2 -c build/test_dsabs.s45 -o build/test_dsabs.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_dsabs.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+ds_ok=1; ds_why=""
+P=$(proc_of v1); ! grep -q '^lda \$11' <<< "$P" || { ds_ok=0; ds_why+=" v1"; }
+P=$(proc_of v2); grep -q '^lda \$11' <<< "$P" || { ds_ok=0; ds_why+=" v2"; }
+P=$(proc_of v3); grep -q '^lda \$11' <<< "$P" || { ds_ok=0; ds_why+=" v3"; }
+if [ $ds_ok -eq 1 ]; then
+    echo "SUCCESS: abs,y of a label of the file reads no base-page byte (dispatch)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: abs,y base-page liveness:$ds_why: $(tr '\n' ';' <<< "$D")"
+    failed=$((failed + 1))
+fi
+
 # #1251: _b1 bbr0 $30 / lsr $30 / eor / bra / L: lsr $30 / M: is lsr /
 # bcc M (no bbr0, one lsr); _b2 the same with L also branched to from
 # elsewhere: left as written; _b3 dec $40 / lda $40 / bne, A not read: the
