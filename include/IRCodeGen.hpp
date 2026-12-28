@@ -177,6 +177,7 @@ private:
     // Get a memory operand string for src2 in binary ops (for simulated ops like add.16)
     // Returns "#imm" for immediates, "$ZZ" for ZP vRegs, "symbol, s" for frame vRegs.
     // If the vReg is in A:X, spills it to __zp_scratch first and returns the ZP addr.
+    std::string widenMemOperand(const ir::Operand& op, const std::string& mem, int nb);
     std::string src2MemOperand(const ir::Operand& op);
 
     // Emit inline address calculation: result = base + index*stride
@@ -284,7 +285,9 @@ private:
     std::set<uint32_t> multiDefVregs_;  // vregs with more than one definition (never constants)
     std::map<uint32_t, long> indexBound_;  // values never negative: an upper bound (#1173)
     bool indexNoWrap(uint32_t vreg, int stride) const;
-    struct FoldedAddr { uint32_t base; int offset; };
+    // (hasIdx: + idx * scale, idx a for-loop counter whose largest value
+    // keeps the access within (p),255: Y = idx * scale + offset)
+    struct FoldedAddr { uint32_t base; int offset; bool hasIdx = false; uint32_t idx = 0; int scale = 1; };
     std::map<uint32_t, FoldedAddr> foldedAddrs_;  // vreg = base + offset, used only as load/store address
     // An element address of a global used only as load/store addresses, its
     // index in the base page (#318): each access is base+off,y (Y = the
@@ -397,6 +400,7 @@ private:
     int zarSize_ = 0;
     int zarPlanLimit_ = ZAR_END - ZAR_START;   // a planned block's bytes (below the file's __zp variables)  // byte TRUNC stored as is: the STORE reads its source's low byte
     std::string foldedPtr(uint32_t addrVreg, const std::string& scratch, int& yOff);
+    void foldedY(uint32_t addrVreg, int n);   // Y = the folded address's offset n (its index's * scale + n)
 
     // Track which functions use SAC (Static Allocation Convention)
     // Used to emit .global declarations for __ar symbols in preamble

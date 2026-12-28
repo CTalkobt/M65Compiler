@@ -2595,6 +2595,16 @@ for pbmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_loop_ptr_bound_xemu.c $pbname (compilation/linking failed)" "src/test-resources/test_loop_ptr_bound_xemu.c" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "$pbconv $pbopt" -- "test_loop_ptr_bound_$pbname" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: matmul's size: an element of a row through a pointer by a for-loop
+# counter as Y = k * size / lda (p),y; a preheader's counter just set to a
+# constant; a long built from bytes read back byte by byte; a byte value
+# computed at its store
+for mmmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r mmname mmconv mmopt <<< "$mmmode"
+    echo "Testing test_matmul_size_xemu.c ($mmname)..."
+    xemu_case "FAIL: test_matmul_size_xemu.c $mmname (compilation/linking failed)" "src/test-resources/test_matmul_size_xemu.c" "build/test/test_matmul_size_${mmname}_xemu.prg" "$mmconv $mmopt" -- "test_matmul_size_$mmname" "build/test/test_matmul_size_${mmname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: dispatch's size: sei / cli asm leaves parameters in the parameter
 # block; a long's bytes read where it is kept; a pointer call's jsr set
 # before its arguments; a long set to a constant byte by byte

@@ -14,6 +14,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Tests: `test_font45.sh` (the layout, inverse screen codes, a 16-row font through and back, the refusals),
   `test_font_tall_xemu.c` (the 4 KB through `$FF7E000` and back by DMA, `$D07A`; both conventions).
 
+### cc45: matmul's size (998 → 854 bytes, #1266)
+
+- An element of a row reached through a pointer by a byte `for` counter, `p[k]`, is `lda k / asl / tay / lda (p),y`
+  where the loop's bound keeps the access within `(p),255` (`ir::forCounterMax`), not its address added up in 16 bits.
+- A loop's preheader reading a counter the block before it has just set to a constant reads the constant: `&B[k][j]`
+  after `k = 0` is `&B[0][j]`, no hardware multiply.
+- A long built from bytes and read back as its bytes (`t = ~bh << 24 | … | ~al`, `(u8)(t >> 8)`) reads each byte
+  itself; the long is not built or stored. A byte value stored once later in its block is computed at the store.
+- matmul: 998 → 854 bytes and 37,013 → 28,365 CIA ticks at -O2; every benchmark 26 bytes smaller (the harness's
+  `t_stop`: 128 → 102 bytes); crc32 11,069 → 10,881 ticks.
+- Bytes through a parameter pointer kept in instruction operands (`__inline_var`, -O2's inline vars) keep
+  `lda $nnnn,y`: the `(p),y` fold leaves them alone.
+- Fixed: a 16- or 32-bit division, modulo or multiply whose divisor (or second factor) had been narrowed to a byte read
+  its high byte from whatever followed it in the base page; it is 0 now. `v %= 100` of an `unsigned char` after a
+  pointer copy into the next bytes (`inet_ntop`'s digits, stack convention) divided by `100 + 256 * p's high byte`.
+- Tests: `test_matmul_size_xemu.c` (-O2 both conventions, -O3, -Os, -O0, a byte's digits through a pointer),
+  test_compiler.sh; test_inline_vars.sh and test_budget.sh expect the fold's fewer cycles (496 → 440, 2958 → 2840).
+
 ### font45: vector fonts, `--vfn`; Hershey fonts and `.vfn` files as inputs
 
 - `font45 convert <font> --vfn -o x.vfn` writes a TGI vector font, the `.vfn` file cc65's `chrcvt65` writes and
