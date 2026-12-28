@@ -11,6 +11,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   Without `-t` the type is the extension's as before (`.seq`, `.usr`), else PRG. `-t rel` is refused, pointing at
   `rel-create`. Test: `test_disk45.sh`; `test_vfn_font45_xemu.c`'s disk is made with `-t usr`.
 
+### cc45: loops entered at the body when their first test passes (#1272)
+
+- Loop rotation: a loop whose first test is known to pass (its variable set to a constant before it, `for (i = 0;
+  i < 4; i++)`) is entered at the body, not by a branch to its test at the bottom: one branch and one test less.
+  The cycle budget's `.loopbound` moves to the body, one less (the body runs once less often than the test did); the
+  `(p),y` fold (#1266) takes the rotated loop.
+- At -O2 a loop whose last block steps a 16-bit value by a byte constant (2–255, a pointer by a row) stays unrotated:
+  that step's `bcc` is its way round. `-frotate-loops` still rotates it, and so does a function with a cycle budget
+  (its longest path, the carry's, a `bra` shorter rotated).
+- -O2: sieve 869 → 868 bytes and 300,323 → 292,776 CIA ticks; sort 774 → 767 bytes; lmath 725 → 722; dispatch
+  607 → 605; matmul 854 → 852 (ticks the same); fib and crc32 the same.
+- Tests: test_optimizations.sh (a loop entered at its body; a row-stepped loop not rotated at -O2); test_budget.sh and
+  test_inline_vars.sh expect the fewer cycles and bytes (lc 64 → 53 cycles, scan 2840 → 2610, xl 259 → 249).
+
 ### ln45 / ca45: the startup code a program uses (#1264)
 
 - ca45 `.linkif name` … `.endlinkif`: a section ln45 keeps only when `name`'s definition is a strong one (not a weak
