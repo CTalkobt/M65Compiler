@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an invariant index added to a stepped pointer before its loop (#1272)
+
+- `-floop-index-fold` (from -O2, not at -Os): a pointer a loop steps by a constant and reads only as `p[j]`, with `j`
+  a local the loop does not set, starts at `p + j * size` and is read as `p` itself. matmul's `b[k][j]` in the `k`
+  loop no longer doubles `j` on every pass; the start is `&b[0][j]`. When an enclosing loop runs only while `j < N`
+  and `(N - 1) * size` fits in a byte, the offset is a byte's shift with no carry into the high byte.
+- matmul at -O2: 23,334 → 22,422 CIA ticks (−3.9 %), 779 → 782 bytes (the start's add before the loop). Other benchmarks
+  unchanged. Tests: `test_loop_index_fold_xemu.c` (an index past a byte, changed in the loop, stepped before it, the
+  pointer read after the loop), `test_optimizations.sh`.
+
 ### cc45: a base-page block's cap is the shared block's (#1272)
 
 - Without link-time code generation (`-fno-lto`; LTO's own choice is unchanged), a function's base-page block took its
