@@ -1,17 +1,21 @@
 # font45 — Fonts for the MEGA65
 
-`font45` converts a font (bitmap, TrueType or an image of glyphs) into one of three forms (#466):
+`font45` converts a font (bitmap, TrueType, Hershey strokes or an image of glyphs) into one of four forms (#466):
 
 - an **8x8 charset** for the VIC-IV's text mode, 256 or 512 characters, in ASCII, screen-code or PETSCII order;
 - a **`<font.h>` font**: 1, 2 or 4 bits a pixel, fixed or proportional, any height up to 255 rows. The library
   measures it and draws it into a bitmap or into characters ([stdlib.md](../architecture/stdlib.md#fonts-fonth));
 - a **glyph set** (`--fcm`, `--ncm`): each glyph pre-drawn into the VIC-IV's full-colour or nibble-colour
   characters, coloured from a ramp of palette entries, which `font_put_cells` puts on the screen (large digits,
-  titles, score displays).
+  titles, score displays);
+- a **vector font** (`--vfn`): a `.vfn` file for `<tgi.h>`'s vector text (`tgi_load_vectorfont`), drawn with
+  lines at any text scale and in either direction: a Hershey font's strokes, or any other font filled with strokes
+  ([Vector fonts](#vector-fonts---vfn)).
 
 `--segments 7|14|16` makes a segment display's font instead of reading one.
 
-All are written as C (an array and its header), ca45 assembly or a binary file.
+All but the vector font are written as C (an array and its header), ca45 assembly or a binary file; a vector font is
+a file.
 
 ## Usage
 
@@ -35,6 +39,8 @@ The format comes from the extension, or from `--format`:
 | `.txt`, `.glyphs` | `text` | Hand-drawn glyphs, below |
 | `.ttf`, `.otf` | `truetype` | TrueType and OpenType fonts, rasterized by `stb_truetype` (not hinted) at `--size` pixels: the line's height from ascent to descent. It takes ASCII, Latin-1 and the arrows and π PETSCII has. Coverage is anti-aliased, 0–255 |
 | `.png`, `.bmp`, `.gif`, `.jpg`, `.tga` | `image` | A sheet of glyphs (`stb_image`). With `--grid WxH`, cells W x H pixels, rows first (`--order columns`: down the columns first), codes from `--first` (32). With `--marker`, one row of glyphs whose top row marks where each glyph starts (proportional sheets). The background is the image's commonest brightness (transparent pixels are background; `--invert` when the commonest is the ink), and a pixel's coverage is its difference from it |
+| `.jhf` | `hershey` | A Hershey stroke font in the `.jhf` form (as the hershey-fonts collection has them): a glyph to a record, its strokes as letter pairs. Glyph *n* is code `--first` + *n* (32: the collection's are in ASCII order). Read as strokes for `--vfn`; drawn one pixel a unit for the other outputs, `list` and `preview` |
+| `.vfn`, `.tch` | `vfn` | A TGI vector font (cc65's, or font45 `--vfn`'s): read back as strokes, for `--vfn` again, `list`, `preview` or a bitmap output |
 | a 128 KB `.rom` | `rom` | A MEGA65 ROM image: its lower / upper case set at `$29800` (`--upper`: the upper case / graphics set at `$29000`), in screen-code order |
 | `.bin`, `.prg` with `F4`; `.c`, `.h`, `.s45`, `.asm` | `font45` | font45's own fonts: a binary (with or without a load address), or the C or assembly it wrote. They keep their codes (no `--encoding`), so a font can be converted again, listed or previewed |
 
@@ -62,6 +68,7 @@ I: 1 1 1 1 1
 | `--center` | With `--charset`: a glyph narrower than 8 pixels centred across its cell (by its inked columns), not at its left |
 | `--encoding E` | A `<font.h>` font's codes: `petscii` (the default: cc45's plain literals, `'A'` is 193, `'a'` 65), `ascii` (a program under `#pragma encoding ascii`, or `a"…"` strings) or `screencode` |
 | `--bpp 1\|2\|4` | Write a `<font.h>` font with this many bits a pixel (the default is 1) |
+| `--vfn` | Write a TGI vector font (`.vfn`) instead: a Hershey or `.vfn` font's strokes, any other font filled with strokes ([Vector fonts](#vector-fonts---vfn)). Not with `--charset`, `--bpp`, `--fcm` / `--ncm`, `--pack`, `--load-at` or a C / assembly output |
 | `--proportional` | Store a width for each glyph. The default is fixed: every glyph is the widest glyph's width |
 | `--fixed W` | A cell W pixels wide (wider glyphs are cut) |
 | `--range A-B` | Keep only codes A to B (in the font's encoding: `--range 193-218` is PETSCII's A-Z). They also become the font's first and last code (codes with no glyph are blank) |
@@ -70,9 +77,9 @@ I: 1 1 1 1 1
 | `--italic` | Italic: rows slant right, one pixel for each four rows above the baseline |
 | `--outline` | Outline: the pixels around the glyph, the glyph itself cleared (two wider) |
 | `--load-at ADDR` | Binary output: a two-byte load address (0–`$FFFF`) in front (for `cbm_load` or [`load_far`](../architecture/stdlib.md#loading-files-anywhere-loadh)) |
-| `--format F` | The input's format: `bdf`, `psf`, `charset`, `text`, `truetype`, `image`, `rom`, `font45` |
-| `--size N` | TrueType: the line's height in pixels, 4–255 (default 16) |
-| `--grid WxH`, `--first N`, `--order rows\|columns` | An image: the cells, the first cell's code, the cells' order |
+| `--format F` | The input's format: `bdf`, `psf`, `charset`, `text`, `truetype`, `hershey`, `vfn`, `image`, `rom`, `font45` |
+| `--size N` | TrueType: the line's height in pixels, 4–255 (default 16). Hershey: the font scaled to N units from its lowest point to its highest (default: as drawn, about 32 for the hershey-fonts collection's) |
+| `--grid WxH`, `--first N`, `--order rows\|columns` | An image: the cells, the first cell's code, the cells' order. `--first` is also a Hershey font's first code |
 | `--marker` | An image: one row of glyphs, each starting at a mark in the top row |
 | `--invert` | An image: the commonest colour is the ink, not the background |
 | `--baseline N` | An image: the baseline's row (default: the cell's bottom) |
@@ -145,6 +152,43 @@ The characters start 64-byte aligned from the font's start, and the font must be
 is `_Alignas(64)`, its assembly `.align 64`), so character *n* of the set is at the font's address + 64·*n*. That is
 what the VIC-IV needs to show it, and what `font_put_cells` writes to the screen. A glyph is drawn from its cell's
 top-left, coverage level *n* as palette entry B + *n* − 1 (0 transparent), the edge and the shadow round it.
+
+## Vector fonts (`--vfn`)
+
+`--vfn` writes a TGI vector font, the `.vfn` file cc65's `chrcvt65` writes and `<tgi.h>`'s `tgi_load_vectorfont`
+reads ([stdlib.md](../architecture/stdlib.md#12a-graphics-tgih)). Its characters are ASCII `$20`-`$7E` (the font's
+own codes, not `--encoding`'s: `tgi_outtext` turns the program's PETSCII into ASCII); a character the font does not
+have draws nothing and is 0 wide. Each is a list of points, x right from the pen and y up from the baseline, each a
+move or a line from the point before, scaled by `tgi_settextscale` when drawn.
+
+- **A Hershey font** (`.jhf`) keeps its strokes: thin lines that stay thin at every scale, in either direction
+  (`TGI_TEXT_VERTICAL`). Its baseline is the lowest point of `H`, x is from the glyph's left edge, the width its
+  right edge.
+- **Any other font** (TrueType at `--size`, BDF, PSF, a charset, an image, hand-drawn glyphs) is **filled when it
+  is converted**: each glyph's pixels (coverage 128 and more) as lines, one for each run of pixels in a row, or in a
+  column when that takes fewer lines. Drawn at a text scale of 1 (`$100`, or less) the glyph is solid, pixel for
+  pixel the bitmap; above 1 the lines move apart, so for bigger text convert at a bigger `--size` instead.
+
+`.vfn` points are 7-bit signed, -64..63, so a glyph is at most 64 units wide and 127 high; a point outside is an
+error naming the character (a smaller `--size`). A filled TrueType font fits up to about `--size 70`.
+
+```bash
+font45 convert futural.jhf --vfn -o futura.vfn             # Hershey strokes
+font45 convert DejaVuSans-Bold.ttf --size 24 --vfn -o dj.vfn  # filled, 24 pixels a line
+font45 preview futura.vfn -o futura.png                    # what a .vfn holds
+cp dj.vfn dj.usr && disk45 add game.d81 dj.usr DJ.VFN      # on the disk as a USR file
+```
+
+**On the disk, a `.vfn` is a USR file.** `tgi_load_vectorfont` opens it with `fopen(name, "rb")`, and the library's
+`fopen` takes a `b` mode as a USR file (`",U,R"`). disk45 takes the type from the host file's extension, so add it
+as `name.usr`.
+
+The file: `TCH`, version 0, the size of the rest (16 bits, low byte first); then the top (the highest point above
+the baseline), the bottom (the lowest below it, as a positive number) and their sum; a width per character; each
+character's offset from the operations (16 bits); then the operations, two bytes each: x (7 bits; bit 7 set on the
+character's last) and y (7 bits, up; bit 7 a line from the point before, else a move). A character with nothing to
+draw is the one operation `$80 $00`. (`<tgi/tgi-vectorfont.h>`'s struct names the second byte `baseline`; the files
+hold the bottom there, and the library reads only the top.)
 
 ## Example
 
@@ -262,3 +306,4 @@ int main(void) {
 
 - TrueType is not hinted: small sizes are softer than a hinted rasterizer makes them. 2 bpp keeps them readable.
 - PSF's Unicode table is ignored: glyphs keep their position as their code.
+- A filled vector font is solid at a text scale up to 1; scaled up, its rows of lines move apart.

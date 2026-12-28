@@ -500,9 +500,9 @@ $(PACK_TARGET): $(LIB_DIR)/lib45-common.a
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/pack45_main.o $(OBJ_DIR)/PackAudio.o $(OBJ_DIR)/Font45Stb.o $(OBJ_DIR)/Font45.o $(LIB_DIR)/lib45-common.a
 
 # Fonts (font45, #466) - uses common
-$(FONT_TARGET): $(OBJ_DIR)/font45_main.o $(OBJ_DIR)/Font45.o $(OBJ_DIR)/Font45Stb.o $(OBJ_DIR)/Font45Cells.o $(LIB_DIR)/lib45-common.a | $(LIB_DIR)
+$(FONT_TARGET): $(OBJ_DIR)/font45_main.o $(OBJ_DIR)/Font45.o $(OBJ_DIR)/Font45Stb.o $(OBJ_DIR)/Font45Cells.o $(OBJ_DIR)/Font45Vector.o $(LIB_DIR)/lib45-common.a | $(LIB_DIR)
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/font45_main.o $(OBJ_DIR)/Font45.o $(OBJ_DIR)/Font45Stb.o $(OBJ_DIR)/Font45Cells.o $(LIB_DIR)/lib45-common.a
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/font45_main.o $(OBJ_DIR)/Font45.o $(OBJ_DIR)/Font45Stb.o $(OBJ_DIR)/Font45Cells.o $(OBJ_DIR)/Font45Vector.o $(LIB_DIR)/lib45-common.a
 
 # Linker (ln45) - uses linker + opt + common
 # (with the back end and the assembler: link-time code generation, #1051)

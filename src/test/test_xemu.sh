@@ -4727,6 +4727,31 @@ for tvmode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
+# Test: font45 --vfn's files drawn by <tgi.h>: two bitmap fonts filled with
+# strokes, pixel for pixel against their <font.h> forms; a Hershey font's
+# strokes, at scales 1 and 2 (USR files: tgi_load_vectorfont opens "rb")
+VF=build/test/vfnf
+mkdir -p $VF
+rm -f $VF/vfn.d81
+if ./bin/font45 convert src/test-resources/font45/tiny.txt --vfn -o $VF/tiny.vfn >/dev/null 2>&1 &&
+   ./bin/font45 convert src/test-resources/font45/tiny.bdf --vfn -o $VF/bdf.vfn >/dev/null 2>&1 &&
+   ./bin/font45 convert src/test-resources/font45/tiny.jhf --first 72 --vfn -o $VF/her.vfn >/dev/null 2>&1 &&
+   ./bin/font45 convert src/test-resources/font45/tiny.txt --bpp 1 --encoding ascii -o $VF/tinyf.c >/dev/null 2>&1 &&
+   ./bin/font45 convert src/test-resources/font45/tiny.bdf --bpp 1 --encoding ascii -o $VF/bdff.c >/dev/null 2>&1 &&
+   ./bin/disk45 create $VF/vfn.d81 -n VFN >/dev/null 2>&1 &&
+   cp $VF/tiny.vfn $VF/tiny.usr && ./bin/disk45 add $VF/vfn.d81 $VF/tiny.usr TINY.VFN >/dev/null 2>&1 &&
+   cp $VF/bdf.vfn $VF/bdf.usr && ./bin/disk45 add $VF/vfn.d81 $VF/bdf.usr BDF.VFN >/dev/null 2>&1 &&
+   cp $VF/her.vfn $VF/her.usr && ./bin/disk45 add $VF/vfn.d81 $VF/her.usr HER.VFN >/dev/null 2>&1; then
+    for vfmode in "zp|" "stack|-fno-zpcall"; do
+        IFS='|' read -r vfname vfflags <<< "$vfmode"
+        echo "Testing test_vfn_font45_xemu.c ($vfname)..."
+        xemu_case "FAIL: test_vfn_font45_xemu.c $vfname (compilation/linking failed)" "src/test-resources/test_vfn_font45_xemu.c" "build/test/test_vfn_font45_${vfname}_xemu.prg" "$vfflags -I$VF" "$VF/tinyf.c $VF/bdff.c" -- "test_vfn_font45_$vfname" "build/test/test_vfn_font45_${vfname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA" -8 "$PWD/$VF/vfn.d81"
+    done
+else
+    echo "FAIL: test_vfn_font45_xemu.c: font45 or disk45 failed"
+    failed=$((failed + 1))
+fi
+
 # Test: the code the size passes change (a global's member at its address,
 # sxt.8, constant masks byte by byte, 32-bit shifts by bytes and bits,
 # ca45's dropped flag tests and register transfers)

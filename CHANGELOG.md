@@ -22,6 +22,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Tests: `test_matmul_size_xemu.c` (-O2 both conventions, -O3, -Os, -O0, a byte's digits through a pointer),
   test_compiler.sh; test_inline_vars.sh and test_budget.sh expect the fold's fewer cycles (496 → 440, 2958 → 2840).
 
+### font45: vector fonts, `--vfn`; Hershey fonts and `.vfn` files as inputs
+
+- `font45 convert <font> --vfn -o x.vfn` writes a TGI vector font, the `.vfn` file cc65's `chrcvt65` writes and
+  `tgi_load_vectorfont` reads. A Hershey font (`.jhf`, new input) keeps its strokes; any other font is filled when it
+  is converted: each run of pixels in a row (or a column, when fewer) a line, so TrueType at `--size` draws solid at a
+  text scale up to 1. `.vfn` is an input too (`list`, `preview`, a bitmap output). Points are -64..63: a glyph out of
+  range is an error naming it.
+- On the disk a `.vfn` is a USR file (`tgi_load_vectorfont` opens `"rb"`); documented in `font45.md` and `stdlib.md`.
+- Tests: `test_font45.sh` (the bytes of a Hershey font's `.vfn`, filled fonts read back as their source's pixels, the
+  errors), `test_vfn_font45_xemu.c` (font45's files drawn by `<tgi.h>`: filled glyphs pixel for pixel, Hershey strokes
+  at scales 1 and 2; both conventions).
+
 ### cc45 / ca45: dispatch's size (746 → 633 bytes, #1259)
 
 - cc45: inline asm of only `sei` / `cli` / `clc` / `sec` / `cld` / `sed` / `clv` (a harness's `SEI()` / `CLI()`) does not
