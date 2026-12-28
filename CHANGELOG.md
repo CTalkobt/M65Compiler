@@ -21,7 +21,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - CIA ticks: fib 155,445 → 62,863 at -O2 (75,348 → 62,863 at -O3; Oscar64 133,967), sieve 344,665 → 317,934 at -O2
   and -O3 (Oscar64 341,458); the others unchanged.
 - Tests: `test_self_call_xemu.c` (-O2 both conventions, -O3, -Os, -O0), test_compiler.sh, test_assembler.sh
-  (`inq` / `deq` on memory: the `ldx` after `lda` of the same byte may be `tax`).
+  (`inq` / `deq` on memory: the `ldx` after `lda` of the same byte may be `tax`); test_objdump45.sh's overlay
+  message check masks the largest overlay's size and the region's end (438 → 432 bytes here).
 
 ### cc45 / ca45: crc32 and sort ahead of Oscar64 (#1251)
 
