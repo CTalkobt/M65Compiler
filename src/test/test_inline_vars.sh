@@ -219,7 +219,7 @@ done
 # address's (lda abs,x 5, lda abs,y 5, sta abs,x 4) and the immediate's (adc #
 # 2), a page crossing costing nothing more at 40 MHz: xl's loop of 10 passes
 # takes 259 cycles (30 on entry, 22 a pass, 4 out, the rts; its test cpx #10,
-# not txa / cmp #10), 496 with the pointer in the base page ((zp),y)
+# not txa / cmp #10), 440 with the pointer in the base page (lda (p),y, Y = i)
 cat > $T/c.c <<'EOF'
 unsigned char tab[256];
 __budget(cycles = 2000) void xl(unsigned char *d) { unsigned char i; for (i = 0; i < 10; i++) d[i] = tab[d[i]]; }
@@ -227,7 +227,7 @@ __budget(cycles = 2000) void ak(unsigned char *d, __inline_var unsigned char k) 
 void blk(unsigned char *d, unsigned char k) { unsigned char i; __budget(cycles = 200, exact) { for (i = 0; i < 9; i++) d[i] = k; } }
 EOF
 cyc() { $CC $2 -fno-lto -Rbudget -c $T/c.c -o $T/c.o45 2>&1 | grep "c.c:$1:[0-9]*: note" | sed 's/.*takes \([0-9]*\) cycles.*/\1/'; }
-[ "$(cyc 2 -O2)" = 259 ] && [ "$(cyc 2 "-O2 -fno-inline-vars")" = 496 ] && pass "a cycles budget: 259 cycles patched, 496 not" ||
+[ "$(cyc 2 -O2)" = 259 ] && [ "$(cyc 2 "-O2 -fno-inline-vars")" = 440 ] && pass "a cycles budget: 259 cycles patched, 440 not" ||
     fail "the cycles budget: $(cyc 2 -O2) patched, $(cyc 2 "-O2 -fno-inline-vars") not"
 a=$(cyc 3 -Os); b=$(cyc 3 "-Os -fno-inline-vars")
 [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && pass "-Os: the __inline_var's immediate counted ($a cycles, $b without)" || fail "-Os: $a with __inline_var, $b without"

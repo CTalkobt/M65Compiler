@@ -155,6 +155,19 @@ std::string IRCodeGen::foldedPtr(uint32_t addrVreg, const std::string& scratch, 
     return scratch;
 }
 
+// Y for a folded address's byte at offset n (n counts its constant offset):
+// ldy #n, or with an index, its value * scale + n (A changed)
+void IRCodeGen::foldedY(uint32_t addrVreg, int n) {
+    const auto& fa = foldedAddrs_.at(addrVreg);
+    if (!fa.hasIdx) { emit("ldy #" + std::to_string(n)); return; }
+    loadVregA(fa.idx);
+    for (int s = fa.scale; s > 1; s >>= 1) emit("asl");
+    if (n > 2) { emit("clc"); emit("adc #" + std::to_string(n)); }
+    emit("tay");
+    for (int k = 0; n <= 2 && k < n; k++) emit("iny");
+    ms_.invalidateAll();
+}
+
 // An element index never negative and index * stride below $10000 (its
 // bound, indexBound_): base + c + index * stride is (base + c),y (#1173)
 bool IRCodeGen::indexNoWrap(uint32_t vreg, int stride) const {
@@ -2885,6 +2898,22 @@ void IRCodeGen::loadOperand(const ir::Operand& op) {
             emit("ldx #0");
             break;
     }
+}
+
+// A memory operand of src2MemOperand's for an operation nb bytes wide: an
+// operand narrowed to fewer bytes (a byte vreg in a 16-bit division) is
+// copied to __zp_scratch2 with its other bytes 0 -- the operation would
+// read whatever follows it in the base page
+std::string IRCodeGen::widenMemOperand(const ir::Operand& op, const std::string& mem, int nb) {
+    if (!op.isVreg() || mem.empty() || mem[0] == '#' || mem == "__zp_scratch2") return mem;
+    int have = ir::typeSize(alloc_.getAlloc(op.vregId).type);
+    if (have <= 0 || have >= nb) return mem;
+    for (int k = 0; k < nb; k++) {
+        emit(k >= have ? std::string("lda #0") : "lda " + mem + (k ? "+" + std::to_string(k) : std::string()));
+        emit("sta __zp_scratch2" + (k ? "+" + std::to_string(k) : std::string()));
+    }
+    ms_.invalidateAll();
+    return "__zp_scratch2";
 }
 
 std::string IRCodeGen::src2MemOperand(const ir::Operand& op) {
@@ -5735,10 +5764,87 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 for (const auto& a : in.args) note(a, false);
             }
         }
+        // (#776: the function's eligibility, its loop blocks, the vregs it writes)
+        const bool inlineHere = inlineVarsHere(fn);
+        // (__inline_var: only the variables so marked, where the function
+        // allows it though the option or its heuristics do not choose it)
+        const std::string askedWhy = fn.askedVarNames.empty() ? "" : askedVarsWhyNot(fn);
+        const bool askedHere = !fn.askedVarNames.empty() && askedWhy.empty() && !lintMode_;
+        std::set<size_t> inLoopBlocks;
+        std::set<uint32_t> writtenVregs;
+        if (inlineHere || askedHere) {
+            inLoopBlocks = ir::loopBlocks(fn);
+            for (const auto& bk : fn.blocks)
+                for (const auto& x : bk.insts) {
+                    if (x.dest.isVreg() && x.op != ir::Op::STORE) writtenVregs.insert(x.dest.vregId);
+                    if (x.op == ir::Op::STORE && x.src2.isVreg()) writtenVregs.insert(x.src2.vregId);
+                    if (x.op == ir::Op::ADDR_LOCAL && x.src1.isVreg()) writtenVregs.insert(x.src1.vregId);   // (its address taken)
+                }
+        }
+        // (an element of a pointer's row by a for-loop counter: its largest value)
+        const auto counterMax = ir::forCounterMax(fn);
         for (size_t b = 0; b < blocks.size(); b++) {
             const auto& insts = blocks[b]->insts;
             for (size_t i = 0; i < insts.size(); i++) {
                 const auto& in = insts[i];
+                // p[k] (an element of a row reached through a pointer, a
+                // byte k): Y = k * size, lda (p),y, where the loop bound
+                // keeps the last byte read within (p),255
+                if (in.op == ir::Op::ADDR_ELEM && in.dest.isVreg() && in.src1.isVreg() && in.src2.isVreg() &&
+                    in.src2.type == ir::Type::I8 && !in.args.empty() && in.args[0].isImm()) {
+                    int scale = (int)in.args[0].immVal;
+                    uint32_t d = in.dest.vregId, base = in.src1.vregId, idx = in.src2.vregId;
+                    if (scale != 1 && scale != 2 && scale != 4) continue;
+                    if (fn.localSlotVregs.count(d) || fn.memoryVregs.count(d)) continue;
+                    auto bl = alloc_.getAlloc(base).loc;
+                    if (bl != VRegAllocator::IN_ZP && bl != VRegAllocator::IN_FRAME) continue;
+                    if (fn.memoryVregs.count(base) || !fn.localSlotVregs.count(base)) continue;
+                    // (a register variable too: forCounterMax's counters are
+                    // live through the body, the increment and test read them)
+                    if (!fn.localSlotVregs.count(idx) || fn.memoryVregs.count(idx) || fn.volatileVregs.count(idx)) continue;
+                    auto cb = counterMax.find(b);
+                    if (cb == counterMax.end() || !cb->second.count(idx)) continue;
+                    int64_t mx = cb->second.at(idx);
+                    auto uit = uses.find(d);
+                    if (uit == uses.end() || uit->second.empty()) continue;
+                    bool ok = true;
+                    size_t last = i;
+                    for (const auto& u : uit->second) {
+                        if (!u.addrOnly || u.blk != b || u.idx <= i) { ok = false; break; }
+                        last = std::max(last, u.idx);
+                        ir::Type t = insts[u.idx].resultType;
+                        int size = t == ir::Type::I8 ? 1 : (t == ir::Type::I16 || t == ir::Type::PTR) ? 2 : 0;
+                        if (!size || mx * scale + in.elemOffset + size - 1 > 255 || in.elemOffset < 0) { ok = false; break; }
+                    }
+                    // (a register variable's slot may serve another value
+                    // after its last use, the ADDR_ELEM: only an access
+                    // right after it, as for a pointer + constant)
+                    // (bytes at p[k] through a parameter pointer kept in the
+                    // accesses' addresses, #776: lda $nnnn,y below, faster)
+                    if (ok && scale == 1 && in.elemOffset == 0 &&
+                        (inlineHere || (askedHere && fn.askedVarNames.count(base))) && inLoopBlocks.count(b) &&
+                        base < fn.paramTypes.size() && !writtenVregs.count(base) && !regVregs_.count(base)) {
+                        bool bytes = true;
+                        for (const auto& u : uit->second) if (insts[u.idx].resultType != ir::Type::I8) bytes = false;
+                        if (bytes) ok = false;
+                    }
+                    if (ok && regVregs_.count(base)) {
+                        if (uit->second.size() != 1) ok = false;
+                        for (size_t k = i + 1; ok && k < uit->second[0].idx; k++)
+                            if (insts[k].op != ir::Op::NOP) ok = false;
+                    }
+                    for (size_t j = i + 1; j <= last && ok; j++) {
+                        const auto& x = insts[j];
+                        for (uint32_t v : {base, idx}) {
+                            if (x.dest.isVreg() && x.dest.vregId == v) ok = false;
+                            if ((x.op == ir::Op::STORE || x.op == ir::Op::STORE_ZP) && x.src2.isVreg() && x.src2.vregId == v) ok = false;
+                        }
+                        if (x.op == ir::Op::CALL || x.op == ir::Op::CALL_INDIRECT || x.op == ir::Op::ASM_INLINE) ok = false;
+                    }
+                    if (!ok) continue;
+                    foldedAddrs_[d] = {base, (int)in.elemOffset, true, idx, scale};
+                    continue;
+                }
                 // (a COPY of a pointer: offset 0)
                 bool isCopy = (in.op == ir::Op::COPY || in.op == ir::Op::DEREF) && in.resultType == ir::Type::PTR;
                 if (!isCopy && (in.op != ir::Op::ADD || in.resultType != ir::Type::PTR ||
@@ -5785,23 +5891,6 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 if (!ok) continue;
                 foldedAddrs_[d] = {base, isCopy ? 0 : (int)in.src2.immVal};
             }
-        }
-        // (#776: the function's eligibility, its loop blocks, the vregs it writes)
-        const bool inlineHere = inlineVarsHere(fn);
-        // (__inline_var: only the variables so marked, where the function
-        // allows it though the option or its heuristics do not choose it)
-        const std::string askedWhy = fn.askedVarNames.empty() ? "" : askedVarsWhyNot(fn);
-        const bool askedHere = !fn.askedVarNames.empty() && askedWhy.empty() && !lintMode_;
-        std::set<size_t> inLoopBlocks;
-        std::set<uint32_t> writtenVregs;
-        if (inlineHere || askedHere) {
-            inLoopBlocks = ir::loopBlocks(fn);
-            for (const auto& bk : fn.blocks)
-                for (const auto& x : bk.insts) {
-                    if (x.dest.isVreg() && x.op != ir::Op::STORE) writtenVregs.insert(x.dest.vregId);
-                    if (x.op == ir::Op::STORE && x.src2.isVreg()) writtenVregs.insert(x.src2.vregId);
-                    if (x.op == ir::Op::ADDR_LOCAL && x.src1.isVreg()) writtenVregs.insert(x.src1.vregId);   // (its address taken)
-                }
         }
         // Element addresses of a global (ADDR_ELEM) used only as load/store
         // addresses in their block, the index in the base page and unchanged
@@ -9922,8 +10011,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             }
             if (mulCallOk && (mulCallForced || (mulCallHere && !constFactor))) {
                 bool is32 = inst.resultType == ir::Type::I32;
-                std::string src2 = src2MemOperand(mi.src2);
                 int nb = is32 ? 4 : 2;
+                std::string src2 = widenMemOperand(mi.src2, src2MemOperand(mi.src2), nb);
                 if (src2 != "__zp_scratch2") {
                     long long iv = 0;
                     bool imm = src2[0] == '#';
@@ -10035,7 +10124,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     break;
                 }
             }
-            std::string src2 = src2MemOperand(mi.src2);
+            std::string src2 = widenMemOperand(mi.src2, src2MemOperand(mi.src2), inst.resultType == ir::Type::I32 ? 4 : 2);
             loadOperand(mi.src1);
             if (inst.resultType == ir::Type::I32) {
                 emit("mul.32 .AXYZ, " + src2);
@@ -10093,6 +10182,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
                 break;
             }
+            // (a divisor narrowed to fewer bytes: the others 0)
+            src2 = widenMemOperand(inst.src2, src2, is32 ? 4 : 2);
             if (relocMode_ && !frame32) {
                 int nb = is32 ? 4 : 2;
                 if (src2 != "__zp_scratch2") {
@@ -11081,16 +11172,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     zpPair = "__zp_scratch";
                 }
                 
-                if (tryFusedRMW(inst, zpPair, yOff)) break;
+                const bool ldIdx = inst.src1.isVreg() && foldedAddrs_.count(inst.src1.vregId) &&
+                                   foldedAddrs_.at(inst.src1.vregId).hasIdx;
+                if (!ldIdx && tryFusedRMW(inst, zpPair, yOff)) break;
                 ms_.invalidateAll();
                 if (inst.resultType == ir::Type::I8) {
+                    if (ldIdx) foldedY(inst.src1.vregId, yOff);
+                    else
                     emit("ldy #" + std::to_string(yOff));
                     emit("lda (" + zpPair + "),y");
                     // (into a byte register: X is not part of it, #344)
                     if (!(inst.dest.isVreg() && alloc_.getAlloc(inst.dest.vregId).type == ir::Type::I8 &&
                           alloc_.getAlloc(inst.dest.vregId).loc == VRegAllocator::IN_ZP))
                         emit("ldx #0");
-                } else if (inst.resultType == ir::Type::I32 && yOff == 0) {
+                } else if (inst.resultType == ir::Type::I32 && yOff == 0 && !ldIdx) {
                     // Z = 0: (zp),z of LDQ adds Z on the MEGA65 core and xemu
                     // (the MEGA65 book documents no index): the same either way
                     emit("ldz #0");
@@ -11105,6 +11200,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     emit("ply");
                 } else {
                     // high byte first: no pha/pla
+                    if (ldIdx) foldedY(inst.src1.vregId, yOff + 1);
+                    else
                     emit("ldy #" + std::to_string(yOff + 1));
                     emit("lda (" + zpPair + "),y"); emit("tax");
                     emit("dey"); emit("lda (" + zpPair + "),y");
@@ -11536,6 +11633,31 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         break;
                     }
 
+                    // p[k] (Y = k * size): a value whose bytes are read
+                    // where they are (a constant, a variable) after Y is
+                    // set; one in registers kept on the stack meanwhile
+                    const bool stIdx = foldedAddrs_.count(inst.src2.vregId) && foldedAddrs_.at(inst.src2.vregId).hasIdx;
+                    if (stIdx) {
+                        int n = inst.resultType == ir::Type::I8 ? 1 : 2;
+                        bool direct = true;
+                        for (int k = 0; k < n && direct; k++) {
+                            std::string b = directByte(inst.src1, k);
+                            direct = !b.empty() && b.find("__zp_scratch") == std::string::npos;
+                        }
+                        if (direct) {
+                            foldedY(inst.src2.vregId, yOff);
+                            std::string prev;
+                            for (int k = 0; k < n; k++) {
+                                std::string b = directByte(inst.src1, k);
+                                if (k) emit("iny");
+                                if (b != prev || b[0] != '#') emit("lda " + b);
+                                prev = b;
+                                emit("sta (" + zpPair + "),y");
+                            }
+                            ms_.invalidateAll();
+                            break;
+                        }
+                    }
                     // Now load the VALUE to store
                     if (inst.resultType == ir::Type::I8) {
                         // 8-bit store: only need A, skip X load
@@ -11563,6 +11685,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                         emit("sty __zp_scratch3");
                         emit("stz __zp_scratch3+1");
                     }
+                    if (stIdx) { emit("pha"); foldedY(inst.src2.vregId, yOff); emit("pla"); }
+                    else
                     emit("ldy #" + std::to_string(yOff));
                     if (inst.resultType == ir::Type::I8) {
                         emit("sta (" + zpPair + "),y");
@@ -12232,6 +12356,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::ADDR_ELEM: {
             // used as base+off,y by its loads and stores (elemAbsY_)
             if (inst.dest.isVreg() && elemAbsY_.count(inst.dest.vregId)) break;
+            // (p[k]: Y = k * size at each access, foldedAddrs_)
+            if (inst.dest.isVreg() && foldedAddrs_.count(inst.dest.vregId)) break;
             int fromCache = elemAddrFromCache(inst);
             if (fromCache >= 0) {
                 std::string d = "$" + hex8((uint8_t)alloc_.getAlloc(inst.dest.vregId).offset);

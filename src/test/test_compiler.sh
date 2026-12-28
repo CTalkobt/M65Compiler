@@ -2245,6 +2245,37 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (matmul's size): mm's A[i][k] and B[k][j] through row pointers by
+# byte counters are Y = k * 2 / lda (p),y, no 16-bit address computed
+# (__mulc); the inner loop's start &B[0][j] after k = 0 is no hardware
+# multiply ($D770); tb's long built from four bytes and taken apart is
+# lda / eor #$FF / sta per byte, no long (stq / ldq)
+cat > build/test/test_mms.c << 'EOF2'
+typedef unsigned char u8; typedef unsigned int u16; typedef unsigned long u32;
+extern void ext(void);
+u16 A[20][20], B[20][20];
+volatile u8 o[4];
+u16 mm(void) { u8 i, j, k; u16 s = 0; ext(); for (i = 0; i < 20; i++) for (j = 0; j < 20; j++) for (k = 0; k < 20; k++) s += A[i][k] * B[k][j]; ext(); return s; }
+void tb(u8 a, u8 b, u8 c, u8 d) { u32 t = ((u32)(u8)~d << 24) | ((u32)(u8)~c << 16) | ((u32)(u8)~b << 8) | (u8)~a; o[0] = (u8)t; o[1] = (u8)(t >> 8); o[2] = (u8)(t >> 16); o[3] = (u8)(t >> 24); }
+EOF2
+ms_ok=1; ms_why=""
+for o in -O2 -Os; do
+    if ./bin/cc45 $o -fno-lto -S build/test/test_mms.c -o build/test/test_mms.s45 >/dev/null 2>&1; then
+        M=$(awk '/proc _mm$/{p=1} /endproc/{p=0} p' build/test/test_mms.s45)
+        T=$(awk '/proc _tb/{p=1} /endproc/{p=0} p' build/test/test_mms.s45)
+        { ! grep -q '__mulc' <<< "$M" && [ "$(grep -c 'lda (.*),y' <<< "$M")" -ge 4 ]; } || { ms_ok=0; ms_why+=" $o:index"; }
+        ! grep -qi 'd77[0-9]\|MATH_' <<< "$M" || { ms_ok=0; ms_why+=" $o:start"; }
+        { ! grep -qi 'stq\|ldq' <<< "$T" && [ "$(grep -ci 'eor #\$FF' <<< "$T")" -eq 4 ]; } || { ms_ok=0; ms_why+=" $o:bytes"; }
+    else ms_ok=0; ms_why+=" $o:build"; fi
+done
+if [ $ms_ok -eq 1 ]; then
+    echo "SUCCESS: a row through a pointer by a byte counter as lda (p),y; a loop start after k = 0 unmultiplied; a long's bytes read themselves"
+    passed=$((passed + 1))
+else
+    echo "FAIL: matmul size cases:$ms_why: $(tr '\n' ';' < build/test/test_mms.s45 | cut -c1-900)"
+    failed=$((failed + 1))
+fi
+
 # cc45 (dispatch's size): g's sei / cli asm leaves its parameters in the
 # parameter block (no entry thunk: g starts with sei); h's (u8)(x >> 8) of
 # a long parameter is lda $11; k's call through a pointer sets the jsr's
