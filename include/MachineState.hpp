@@ -1,4 +1,5 @@
 #pragma once
+#include <bitset>
 #include <cstdint>
 #include <array>
 #include <string>
@@ -391,6 +392,20 @@ struct MachineState {
         invalidateAllMem();
         for (int i = 0; i < REG_COUNT; i++)
             if (reg[i].kind == ValueInfo::SAME_AS_MEM) reg[i] = ValueInfo::unknown();
+    }
+
+    // A store through a pointer that cannot reach the base-page bytes in
+    // keep (cc45's own: its register pool and the proc's block, which no
+    // pointer names, #1256): what is known of those stays
+    void clobberUnknownMemExcept(const std::bitset<256>& keep) {
+        for (int i = 0; i < 256; i++) {
+            if (!keep.test(i)) zpMem[i] = ValueInfo::unknown();
+            stackMem[i] = ValueInfo::unknown();
+        }
+        for (auto& e : memCache) e.valid = false;
+        for (int i = 0; i < REG_COUNT; i++)
+            if (reg[i].kind == ValueInfo::SAME_AS_MEM && !(reg[i].mirrorAddr < 256 && keep.test(reg[i].mirrorAddr)))
+                reg[i] = ValueInfo::unknown();
     }
 
     // --- Register value updates (non-standard) ---

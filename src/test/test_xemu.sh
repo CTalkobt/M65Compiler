@@ -2577,6 +2577,15 @@ for lfmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O0||-O0"; do
     xemu_case "FAIL: test_loop_fill_xemu.c $lfname (compilation/linking failed)" "src/test-resources/test_loop_fill_xemu.c" "build/test/test_loop_fill_${lfname}_xemu.prg" "$lfconv $lfopt" -- "test_loop_fill_$lfname" "build/test/test_loop_fill_${lfname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: a function in static allocation calling itself: the argument copied
+# into its slots, the call past the thunk, only live values saved; a loop's
+# invariant scratch store moved out (#1256)
+for scmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r scname scconv scopt <<< "$scmode"
+    echo "Testing test_self_call_xemu.c ($scname; #1256)..."
+    xemu_case "FAIL: test_self_call_xemu.c $scname (compilation/linking failed)" "src/test-resources/test_self_call_xemu.c" "build/test/test_self_call_${scname}_xemu.prg" "$scconv $scopt" -- "test_self_call_$scname" "build/test/test_self_call_${scname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 # Test: a counted loop's counter alone counted down to 0 at the bottom; a
 # bit test then the same shift as the shift's carry; dead stores before a
 # 16-bit compare (#1251)

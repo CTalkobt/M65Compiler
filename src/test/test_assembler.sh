@@ -1122,7 +1122,9 @@ proc _t
 endproc
 END
 D=$($AS -c build/test_inq_mem.s45 -o build/test_inq_mem.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_inq_mem.o45)
-if grep -q 'lda.*\$38' <<< "$D" && [ $(grep -c 'ldx.*\$38' <<< "$D") -eq 2 ]; then
+# (the ldx $38 right after lda $38: tax, the slot unchanged between, #1256)
+if grep -q 'lda.*\$38' <<< "$D" && [ $(grep -cE 'ldx.*\$38|\btax\b' <<< "$D") -eq 2 ] &&
+   grep -A1 'deq' <<< "$D" | grep -q 'ldx.*\$38'; then
     echo "SUCCESS: inq / deq on memory: the loads after them stay"
     passed=$((passed + 1))
 else
@@ -1676,6 +1678,119 @@ if $AS -c build/test_cmp0_branch.s45 -o build/test_cmp0_branch.o45 >/dev/null 2>
     passed=$((passed + 1))
 else
     echo "FAIL: cmp #0 eliminated though the branch's target reads C (#1244)"
+    failed=$((failed + 1))
+fi
+
+# #1256: _h1 a loop's lda #<_tab / sta __zp_scratch (nothing else in the
+# loop writes it) moves to the loop's way in, in X (A read there); _h2 a
+# loop that also writes __zp_scratch elsewhere: left; _h3 sta $00 / sta $01
+# (its block, $80-$81) before jsr _h3__sac (a call of the proc itself): kept; _h4 ldy $34 /
+# lda #0 / sta ($08),y / lda $34 is tya ($34 is cc45's own: no pointer
+# names it)
+cat > build/test_li1253.s45 << 'END'
+    .segment "code"
+    .global _h1, _h2, _h3, _h4
+    .segment "bss"
+_tab: .res 512
+    .segment "code"
+__zp_scratch = $08
+proc _h1
+    .var cc45.fp = 0
+    .loop 0
+    lda #0
+    sta $34
+    lda #2
+    bra @c
+    .loop 1
+@b:
+    lda #<_tab
+    sta __zp_scratch
+    lda $35
+    sta __zp_scratch+1
+    ldy $34
+    lda #0
+    sta (__zp_scratch),y
+    inc $34
+    lda $34
+@c:
+    cmp #200
+    bcc @b
+    .loop 0
+    rts
+endproc
+proc _h2
+    .var cc45.fp = 0
+    .loop 0
+    lda #0
+    sta $34
+    bra @c
+    .loop 1
+@b:
+    lda #<_tab
+    sta __zp_scratch
+    ldy $34
+    lda #0
+    sta (__zp_scratch),y
+    sty __zp_scratch
+    inc $34
+@c:
+    lda $34
+    cmp #200
+    bcc @b
+    .loop 0
+    rts
+endproc
+    .global cc45.zarsize._h3
+    cc45.zarsize._h3 = 2
+proc _h3
+    .var cc45.fp = 0
+    .zar $80, 2
+    lda $10
+    beq @out
+    sec
+    sbc #1
+    sta $10
+    lda $80
+    pha
+    lda $10
+    sta $80
+    lda #0
+    sta $81
+    jsr _h3__sac
+    pla
+    sta $80
+@out:
+    rts
+_h3__sac:
+    lda $80
+    sta $c000
+    lda $81
+    sta $c001
+    rts
+endproc
+proc _h4
+    .var cc45.fp = 0
+    ldy $34
+    lda #0
+    sta ($08),y
+    lda $34
+    clc
+    adc #3
+    sta $c000
+    rts
+endproc
+END
+D=$($AS -O2 -c build/test_li1253.s45 -o build/test_li1253.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_li1253.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+li_ok=1; li_why=""
+P=$(proc_of h1); { grep -q '^stx \$08' <<< "$P" && ! grep -q '^sta \$08' <<< "$P"; } || { li_ok=0; li_why+=" h1"; }
+P=$(proc_of h2); grep -q '^sta \$08' <<< "$P" || { li_ok=0; li_why+=" h2"; }
+P=$(proc_of h3); [ "$(awk '/^jsr/{exit} 1' <<< "$P" | grep -c '^sta \$0[01]')" -eq 2 ] || { li_ok=0; li_why+=" h3"; }
+P=$(proc_of h4); { grep -q '^tya' <<< "$P" && ! grep -q '^lda \$34' <<< "$P"; } || { li_ok=0; li_why+=" h4"; }
+if [ $li_ok -eq 1 ]; then
+    echo "SUCCESS: loop-invariant scratch store moved out; self-call's stores kept; ldy / lda as tya (#1256)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: #1256 ca45 cases:$li_why: $(tr '\n' ';' <<< "$D")"
     failed=$((failed + 1))
 fi
 

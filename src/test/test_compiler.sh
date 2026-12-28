@@ -2197,6 +2197,29 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (#1256): fib's self-calls copy the argument into its slots and call
+# _fib__sac (not the thunk, __zp_args' loop), saving 2 bytes each (n, then
+# the first result; not the result set on the other path); -O3 too, the
+# copy not moved into a bsr routine
+printf 'unsigned int fib(unsigned int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }\n' > build/test/test_selfcall.c
+sc_ok=1; sc_why=""
+for o in -O2 -O3; do
+    if ./bin/cc45 $o -fno-lto -c build/test/test_selfcall.c -o build/test/test_selfcall.o45 >/dev/null 2>&1 &&
+       ./bin/objdump45 -d build/test/test_selfcall.o45 > build/test/test_selfcall.txt; then
+        B=$(awk '/<_fib__sac>:/{on=1} on' build/test/test_selfcall.txt)
+        [ "$(grep -c 'jsr.*<_fib__sac>' <<< "$B")" -eq 2 ] || { sc_ok=0; sc_why+=" $o:sac"; }
+        [ "$(grep -cP '\tpha\t' <<< "$B")" -eq 4 ] || { sc_ok=0; sc_why+=" $o:pha"; }
+        ! grep -qP '\tbsr\t|__zp_args' <<< "$B" || { sc_ok=0; sc_why+=" $o:bsr"; }
+    else sc_ok=0; sc_why+=" $o:build"; fi
+done
+if [ $sc_ok -eq 1 ]; then
+    echo "SUCCESS: a self-call past the thunk, 2 bytes saved each (#1256)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: self-call (#1256):$sc_why: $(tr '\n' ';' < build/test/test_selfcall.txt | cut -c1-900)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0

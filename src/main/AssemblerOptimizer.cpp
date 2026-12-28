@@ -1382,6 +1382,215 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 changed = true;
                 ++i;
             }
+
+            // --- A loop-invariant store to the scratch bytes (#1256) ---
+            // cc45's element store a[i] with i's low byte in Y sets the
+            // pointer's low byte to the array's every pass: lda #<_a / sta
+            // __zp_scratch. In a loop (.loop N, its own statements: an inner
+            // one's are not) with no call, no simulated instruction and no
+            // code not followed, where nothing else writes the byte, reads of
+            // it only after the store in the same straight code, A (X, Y) and
+            // N / Z not read after the store before they are written, the
+            // byte not read after the loop: the pair moves to each way in (a
+            // branch entry an unconditional one: before it; falling in: right
+            // after the statement falling in), in a register not read there
+            // (X, Y, then A) and N / Z not read there. One way in (two, but
+            // not where code size comes first)
+            build();
+            {
+                std::vector<int> lp(n, 0);
+                {
+                    int c = 0;
+                    size_t i = 0;
+                    for (size_t k = p + 1; k < end; ++k) {
+                        auto* t = st[k].get();
+                        if (isLoopDir(t) && lowerDir(t) == "loop") {
+                            int v = 0;
+                            std::string a = t->dir.arguments.empty() ? "" : t->dir.arguments[0];
+                            a = a.substr(0, a.find_first_of(" ,\t"));
+                            if (parseByte(a, v)) c = v;
+                        }
+                        while (i < n && at[i] < k) ++i;
+                        if (i < n && at[i] == k) lp[i] = c;
+                    }
+                }
+                std::set<size_t> targets;   // (positions a label names)
+                for (const auto& [l, q] : labelPos) targets.insert(q);
+                std::set<int> ids(lp.begin(), lp.end());
+                ids.erase(0);
+                // (does statement t reach byte a: 0 no, 1 a plain read, 2 a
+                // read through a pointer pair holding it, 3 a write or not
+                // known; by the operand's value, base-page or absolute mode:
+                // cc45 names the scratch bytes by symbol)
+                auto reach = [&](const S* t, uint32_t a) -> int {
+                    if (t->type == S::NONE) return 0;
+                    if (t->isSimulatedOp()) {
+                        // (a load into the registers, ldax #_tab: not the scratch bytes)
+                        std::string sm = t->instr.mnemonic;
+                        std::transform(sm.begin(), sm.end(), sm.begin(), ::tolower);
+                        return sm.rfind("ld", 0) == 0 && t->instr.operand.find("__zp_scratch") == std::string::npos &&
+                               isKnownOp(sm) ? 0 : 3;
+                    }
+                    if (t->type != S::INSTRUCTION) return 3;
+                    std::string tm = upper(t->instr.mnemonic);
+                    AddressingMode md = t->instr.mode;
+                    if (md == AddressingMode::IMPLIED || md == AddressingMode::ACCUMULATOR ||
+                        md == AddressingMode::IMMEDIATE || md == AddressingMode::IMMEDIATE16)
+                        return 0;
+                    bool bit = tm.size() == 4 && (tm.compare(0, 3, "BBR") == 0 || tm.compare(0, 3, "BBS") == 0);
+                    if (!bit && (isBranch(tm) || isLongBranch(tm) || tm == "BRA" || tm == "BRL" || tm == "JMP"))
+                        return 0;
+                    uint32_t v;
+                    if (!opAddr(t, v)) return 3;
+                    if (v >= 256) {
+                        // (an absolute address: indexed, it may still wrap into nothing here)
+                        return 0;
+                    }
+                    if (md == AddressingMode::BASE_PAGE_X || md == AddressingMode::BASE_PAGE_Y ||
+                        md == AddressingMode::ABSOLUTE_X || md == AddressingMode::ABSOLUTE_Y)
+                        return 3;
+                    bool ptr = md == AddressingMode::BASE_PAGE_INDIRECT_Y || md == AddressingMode::BASE_PAGE_INDIRECT_Z ||
+                               md == AddressingMode::BASE_PAGE_X_INDIRECT || md == AddressingMode::BASE_PAGE_INDIRECT_SP_Y ||
+                               md == AddressingMode::INDIRECT || md == AddressingMode::FLAT_INDIRECT_Z;
+                    int w = ptr ? (md == AddressingMode::FLAT_INDIRECT_Z ? 4 : 2)
+                          : (tm.size() >= 3 && tm.back() == 'Q' && tm != "BEQ") ? 4
+                          : (tm == "INW" || tm == "DEW" || tm == "ASW" || tm == "ROW" || tm == "PHW") ? 2 : 1;
+                    if (a < v || a >= v + (uint32_t)w) return 0;
+                    if (ptr) return md == AddressingMode::BASE_PAGE_X_INDIRECT ? 3 : 2;
+                    static const std::set<std::string> rd = {"LDA", "LDX", "LDY", "LDZ", "ADC", "SBC", "AND", "ORA",
+                                                             "EOR", "CMP", "CPX", "CPY", "CPZ", "BIT", "PHW"};
+                    return rd.count(tm) || bit ? 1 : 3;
+                };
+                // (is byte a read from position i0 on before it is written: rts leaves the proc, its own bytes dead)
+                auto scratchLiveAt = [&](size_t i0, uint32_t a) {
+                    std::vector<size_t> todo{i0};
+                    std::set<size_t> seen;
+                    while (!todo.empty()) {
+                        size_t i = todo.back();
+                        todo.pop_back();
+                        if (!seen.insert(i).second) continue;
+                        if (seen.size() > 200 || i >= n) return true;
+                        auto* t = st[at[i]].get();
+                        if (succ[i].unknown) return true;
+                        if (t->deleted) { for (size_t x : succ[i].to) todo.push_back(x); continue; }
+                        int k = reach(t, a);
+                        if (k == 1 || k == 2) return true;
+                        if (k == 3) {
+                            std::string tm = upper(t->instr.mnemonic);
+                            if (tm == "STA" || tm == "STX" || tm == "STY" || tm == "STZ") continue;   // written: dead here
+                            return true;
+                        }
+                        std::string tm = t->type == S::INSTRUCTION ? upper(t->instr.mnemonic) : "";
+                        if (tm == "JSR" || tm == "BSR") continue;   // (a call writes the scratch bytes)
+                        if (succ[i].leaves) continue;
+                        for (size_t x : succ[i].to) todo.push_back(x);
+                    }
+                    return false;
+                };
+                bool moved = false;
+                for (int id : ids) {
+                    if (moved) break;   // (one a round: the positions change)
+                    std::vector<bool> in(n + 1, false);
+                    bool ok = true;
+                    for (size_t i = 0; i < n; ++i)
+                        if (lp[i] == id) {
+                            in[i] = true;
+                            auto* t = st[at[i]].get();
+                            std::string tm = t->type == S::INSTRUCTION ? upper(t->instr.mnemonic) : "";
+                            if ((t->noOpt && !t->selfModified) || succ[i].unknown || tm == "JSR" || tm == "BSR" ||
+                                tm == "RTI" || t->isSimulatedOp() || t->type != S::INSTRUCTION)
+                                ok = false;
+                        }
+                    if (!ok || in[0]) continue;
+                    struct Edge { size_t from, to; bool fall; };
+                    std::vector<Edge> entries, exits;
+                    for (size_t i = 0; i < n; ++i)
+                        for (size_t x : succ[i].to) {
+                            bool fall = succ[i].falls && x == i + 1;
+                            if (!in[i] && x < n && in[x]) entries.push_back({i, x, fall});
+                            if (in[i] && (x >= n || !in[x])) exits.push_back({i, x, fall});
+                        }
+                    if (entries.empty() || entries.size() > (optSizeAt(at[entries[0].to]) ? 1u : 2u)) continue;
+                    for (const auto& e : entries) {
+                        if (e.fall) continue;
+                        std::string tm = upper(st[at[e.from]]->instr.mnemonic);
+                        if (!(tm == "BRA" || tm == "BRL" || tm == "LBRA" || tm == "JMP")) ok = false;
+                    }
+                    if (!ok) continue;
+                    for (size_t i = 0; i + 1 < n && !moved; ++i) {
+                        if (!in[i] || !in[i + 1]) continue;
+                        auto* ld = st[at[i]].get();
+                        auto* sto = st[at[i + 1]].get();
+                        if (ld->noOpt || sto->noOpt || ld->type != S::INSTRUCTION || sto->type != S::INSTRUCTION) continue;
+                        std::string lm = upper(ld->instr.mnemonic), sm = upper(sto->instr.mnemonic);
+                        if (lm.size() != 3 || lm.compare(0, 2, "LD") != 0 || std::string("AXY").find(lm[2]) == std::string::npos ||
+                            ld->instr.mode != AddressingMode::IMMEDIATE || sm != "ST" + lm.substr(2) ||
+                            (sto->instr.mode != AddressingMode::BASE_PAGE && sto->instr.mode != AddressingMode::ABSOLUTE) ||
+                            sto->instr.operand.rfind("__zp_scratch", 0) != 0 ||
+                            targets.count(i + 1) || succ[i].to.size() != 1 || succ[i].to[0] != i + 1)
+                            continue;
+                        uint32_t a;
+                        if (!opAddr(sto, a) || a >= 256) continue;
+                        // (the rest of the loop: no other write of the byte;
+                        // reads only in the straight code after the store)
+                        size_t runEnd = i + 2;   // (the straight code after the store: [i + 2, runEnd))
+                        while (runEnd < n && in[runEnd] && !targets.count(runEnd) &&
+                               succ[runEnd - 1].to.size() == 1 && succ[runEnd - 1].to[0] == runEnd)
+                            ++runEnd;
+                        bool fine = true;
+                        for (size_t q = 0; q < n && fine; ++q) {
+                            if (!in[q] || q == i || q == i + 1) continue;
+                            int k = reach(st[at[q]].get(), a);
+                            if (!k) continue;
+                            if (k == 3 || q < i + 2 || q >= runEnd) fine = false;
+                        }
+                        if (!fine) continue;
+                        // (the value moved: the load's register and N / Z not read after the store)
+                        char R = lm[2];
+                        if (i + 2 >= n || nzReadAt(i + 2) || (R == 'A' ? !aDeadAt(i + 2) : regLiveAt(i + 2, R))) continue;
+                        for (const auto& e : exits)
+                            if (e.to < n && scratchLiveAt(e.to, a)) fine = false;
+                        if (!fine) continue;
+                        // a register for each way in
+                        std::vector<char> regs;
+                        for (const auto& e : entries) {
+                            char use = 0;
+                            if (!nzReadAt(e.to)) {
+                                if (!regLiveAt(e.to, 'X')) use = 'X';
+                                else if (!regLiveAt(e.to, 'Y')) use = 'Y';
+                                else if (aDeadAt(e.to)) use = 'A';
+                            }
+                            if (!use) { fine = false; break; }
+                            regs.push_back(use);
+                        }
+                        if (!fine) continue;
+                        std::vector<std::pair<size_t, std::unique_ptr<S>>> adds;
+                        for (size_t k = 0; k < entries.size(); ++k) {
+                            std::string r(1, (char)std::tolower((unsigned char)regs[k]));
+                            auto l2 = std::make_unique<S>(*ld);
+                            auto s2 = std::make_unique<S>(*sto);
+                            l2->label.clear(); s2->label.clear();
+                            l2->instr.mnemonic = "ld" + r;
+                            s2->instr.mnemonic = "st" + r;
+                            size_t where = entries[k].fall ? at[entries[k].from] + 1 : at[entries[k].from];
+                            adds.push_back({where, std::move(s2)});
+                            adds.push_back({where, std::move(l2)});
+                        }
+                        report("loop-invariant", ld, lm + " #" + ld->instr.operand + " / " + sm + " " + sto->instr.operand +
+                                                     " moved out of the loop (to its " + std::to_string(entries.size()) +
+                                                     (entries.size() == 1 ? " way in)" : " ways in)"));
+                        for (S* t : {ld, sto}) {
+                            if (t->label.empty()) { t->deleted = true; t->size = 0; }
+                            else { t->type = S::NONE; t->size = 0; }
+                        }
+                        // (from the last place; at one place the store after the load)
+                        std::stable_sort(adds.begin(), adds.end(),
+                                         [](const auto& x, const auto& y) { return x.first > y.first; });
+                        for (auto& [w, sp] : adds) st.insert(st.begin() + (long)w, std::move(sp));
+                        changed = moved = true;
+                    }
+                }
+            }
         }
     }
     // the tags are done with (and say nothing to the other passes)
@@ -1414,6 +1623,54 @@ bool AssemblerOptimizer::optimizeInternal(
     };
 
     MachineState ms;
+    // the base-page bytes no pointer names in a cc45 proc (.var cc45.fp):
+    // its register pool, $30-$7F, and its block (.zar), as the dead-store
+    // pass takes them (#1256); null elsewhere
+    std::vector<std::bitset<256>> cc45KeepSets;
+    std::unordered_map<const AssemblerParser::Statement*, size_t> cc45KeepOf;
+    bool cc45KeepBuilt = false;
+    auto cc45Keep = [&](const AssemblerParser::Statement* s) -> const std::bitset<256>* {
+        if (!cc45KeepBuilt) {
+            cc45KeepBuilt = true;
+            const auto& sts = parser->statements;
+            for (size_t i = 0; i < sts.size(); ++i) {
+                auto* ps = sts[i].get();
+                if (ps->deleted || ps->type != AssemblerParser::Statement::INSTRUCTION || ps->instr.mnemonic != "proc" ||
+                    !ps->procCtx)
+                    continue;
+                size_t e = i + 1;
+                bool cc = false;
+                for (; e < sts.size(); ++e) {
+                    auto* t = sts[e].get();
+                    if (t->type == AssemblerParser::Statement::INSTRUCTION &&
+                        (t->instr.mnemonic == "endproc" || t->instr.mnemonic == "proc")) break;
+                    if (t->type == AssemblerParser::Statement::DIRECTIVE && t->dir.name == "var" &&
+                        t->dir.varName.find("cc45.fp") != std::string::npos)
+                        cc = true;
+                }
+                if (!cc) continue;
+                std::bitset<256> k;
+                for (int a = 0x30; a < 0x80; a++) k.set(a);
+                int lo = ps->procCtx->zarStart, len = ps->procCtx->zarLen;
+                for (int a = lo; lo >= 0 && a < lo + len && a < 256; a++) k.set(a);
+                cc45KeepSets.push_back(k);
+                for (size_t q = i + 1; q < e; ++q) cc45KeepOf[sts[q].get()] = cc45KeepSets.size() - 1;
+            }
+        }
+        auto it = cc45KeepOf.find(s);
+        return it == cc45KeepOf.end() ? nullptr : &cc45KeepSets[it->second];
+    };
+    // (are cc45's .loop tags still there: the loop-register pass not yet run)
+    int loopTagsState = -1;
+    auto loopTagsLeft = [&]() {
+        if (loopTagsState < 0) {
+            loopTagsState = 0;
+            for (const auto& t : parser->statements)
+                if (!t->deleted && t->type == AssemblerParser::Statement::DIRECTIVE &&
+                    (t->dir.name == "loop" || t->dir.name == "loop_vars")) { loopTagsState = 1; break; }
+        }
+        return loopTagsState == 1;
+    };
     // the base-page bytes holding what register r holds (stored from it, or
     // the same constant; #350)
     auto sameBytes = [&](RegId r) {
@@ -2923,6 +3180,15 @@ bool AssemblerOptimizer::optimizeInternal(
                         gen[i].set();   // (a byte's address taken; not an imported symbol's, nor a code, data or bss label's, #1131)
                     continue;
                 }
+                // (a call of the proc itself, by its name or a label in it,
+                // _f__sac: a recursive call reads the block it stored its
+                // arguments in, #1256)
+                if (tm == "JSR" && md == AddressingMode::ABSOLUTE) {
+                    const std::string& o = t->instr.operand;
+                    std::string self = ps->instr.operand.substr(0, ps->instr.operand.find(','));
+                    self.erase(self.find_last_not_of(" \t") + 1);
+                    if (o == self || labelPos.count(o)) { gen[i].set(); continue; }
+                }
                 if ((tm.size() == 3 && tm[0] == 'B' && tm != "BIT" && tm != "BRK" && !bit) ||
                     ((tm == "JMP" || tm == "JSR" || tm == "BSR") && md == AddressingMode::ABSOLUTE))
                     continue;
@@ -4246,6 +4512,13 @@ bool AssemblerOptimizer::optimizeInternal(
                     auto zOk = [&](const auto& t) { return !parser->cpu6502 || (t.from != REG_Z && t.to != REG_Z); };
                     for (const auto& t : tr)
                         if (zOk(t) && t.to == r && ms.getZP(zpAddr).isSameAs(t.from)) { direct = t.mn; from = t.from; }
+                    // (or loaded from it since: ldy $84 ... lda $84 is tya, #1256;
+                    // once the loop registers are done, .loop tags gone: their
+                    // ldy b / lda b is Y's, then tya)
+                    bool loaded = false;
+                    if (!direct && !loopTagsLeft())
+                        for (const auto& t : tr)
+                            if (zOk(t) && t.to == r && ms.reg[t.from].isSameAsMem(zpAddr)) { direct = t.mn; from = t.from; loaded = true; }
                     // (the byte a constant another register holds too: ldx #0;
                     // stx $35 ... lda $35 is txa, #350)
                     if (!direct && ms.getZP(zpAddr).isConst())
@@ -4255,8 +4528,9 @@ bool AssemblerOptimizer::optimizeInternal(
                                 direct = t.mn; from = t.from;
                             }
                     if (direct) {
-                        report("store-transfer", s, m + " " + op + " -> " + direct + " (the slot holds " +
-                               std::string("AXYZ").substr(from, 1) + ")");
+                        report("store-transfer", s, m + " " + op + " -> " + direct +
+                               (loaded ? " (" + std::string("AXYZ").substr(from, 1) + " was loaded from the slot)"
+                                       : " (the slot holds " + std::string("AXYZ").substr(from, 1) + ")"));
                         toTransfer(s, direct);
                         ms.setTransfer(r, from);
                         changed = true;
@@ -4503,6 +4777,13 @@ bool AssemblerOptimizer::optimizeInternal(
                     // Relocatable symbols evaluate to placeholders; they can't
                     // alias ZP, but may alias tracked absolute addresses
                     if (!known) ms.clobberAbsMem();
+                } else if (cc45Keep(s) && (mode == AddressingMode::BASE_PAGE_INDIRECT_Y ||
+                                           mode == AddressingMode::BASE_PAGE_INDIRECT_Z ||
+                                           mode == AddressingMode::FLAT_INDIRECT_Z ||
+                                           mode == AddressingMode::BASE_PAGE_X_INDIRECT ||
+                                           mode == AddressingMode::BASE_PAGE_INDIRECT_SP_Y)) {
+                    // (through a pointer in a cc45 proc: not its pool or its block, #1256)
+                    ms.clobberUnknownMemExcept(*cc45Keep(s));
                 } else {
                     // Indexed / indirect / stack-relative: target unknown
                     ms.clobberUnknownMem();
@@ -6144,6 +6425,37 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (!sameProc) continue;
                 for (size_t k = (size_t)t; k <= i; ++k)
                     if (loopBack[k] < 0 || loopBack[k] > (long)i) loopBack[k] = (long)i;
+            }
+            // (a proc that calls itself, jsr / bsr to its name or a label in
+            // it, _f__sac: its code runs again each call, as a loop's does;
+            // left inline, #1256)
+            for (size_t p = 0; p < st.size(); ++p) {
+                auto* ps = st[p].get();
+                if (ps->deleted || ps->type != AssemblerParser::Statement::INSTRUCTION || ps->instr.mnemonic != "proc") continue;
+                size_t e = p + 1;
+                while (e < st.size() && !(st[e]->type == AssemblerParser::Statement::INSTRUCTION &&
+                                          (st[e]->instr.mnemonic == "endproc" || st[e]->instr.mnemonic == "proc")))
+                    ++e;
+                std::set<std::string> own;
+                std::string self = ps->instr.operand.substr(0, ps->instr.operand.find(','));
+                self.erase(self.find_last_not_of(" \t") + 1);
+                own.insert(self);
+                for (size_t k = p + 1; k < e; ++k)
+                    if (!st[k]->deleted && !st[k]->label.empty()) {
+                        const std::string& l = st[k]->label;
+                        size_t c = l.rfind(':');
+                        own.insert(c == std::string::npos ? l : l.substr(c + 1));
+                    }
+                bool rec = false;
+                for (size_t k = p + 1; k < e && !rec; ++k) {
+                    auto* t = st[k].get();
+                    if (t->deleted || t->type != AssemblerParser::Statement::INSTRUCTION) continue;
+                    std::string m = lower(t->instr.mnemonic);
+                    if ((m == "jsr" || m == "bsr") && own.count(t->instr.operand)) rec = true;
+                }
+                if (rec)
+                    for (size_t k = p + 1; k < e; ++k)
+                        if (loopBack[k] < 0) loopBack[k] = (long)(e - 1);
             }
         }
         // (-Roptimizer: the loops a repeated run was left inline in)
