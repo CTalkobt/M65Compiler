@@ -1424,6 +1424,13 @@ proc _font_put_cells
     sta __fc_per
     lda $D779
     sta __fc_per+1
+    ; FONT_TALL (CHARY16): two characters a cell, the VIC-IV shows the second
+    ldy #F_FLAGS
+    lda (FP),y
+    and #8
+    beq @loop
+    asl __fc_per
+    rol __fc_per+1
 @loop:
     ldy #0
     lda ($1C),y
@@ -1534,6 +1541,12 @@ proc _font_put_cells
     lda SP+1
     sta [WP],z
     inw SP
+    ldy #F_FLAGS
+    lda (FP),y
+    and #8
+    beq @one
+    inw SP                  ; (FONT_TALL: the cell's second character)
+@one:
     clc
     lda WP
     adc $16

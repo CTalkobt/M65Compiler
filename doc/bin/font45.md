@@ -65,7 +65,7 @@ I: 1 1 1 1 1
 | `--name NAME` | The array's or label's name. The default is the output's base name |
 | `--charset ORDER` | Write an 8x8 charset in this order instead of a font: `ascii`, `screencode` or `petscii` (below) |
 | `--count N` | With `--charset`: 256 (the default) or 512 characters |
-| `--tall` | With `--charset`: 8x16 characters for the VIC-IV's CHARY16 (256, 4096 bytes; [below](#8x16-characters---tall)). With a charset input: read it as 8x16 |
+| `--tall` | With `--charset`: 8x16 characters for the VIC-IV's CHARY16 (256, 4096 bytes; [below](#8x16-characters---tall)). With `--fcm` / `--ncm`: a glyph set of 16-row cells, 8x16 / 16x16 ([Glyph sets](#glyph-sets---fcm---ncm)). With a charset input: read it as 8x16 |
 | `--center` | With `--charset`: a glyph narrower than 8 pixels centred across its cell (by its inked columns), not at its left |
 | `--encoding E` | A `<font.h>` font's codes: `petscii` (the default: cc45's plain literals, `'A'` is 193, `'a'` 65), `ascii` (a program under `#pragma encoding ascii`, or `a"…"` strings) or `screencode` |
 | `--bpp 1\|2\|4` | Write a `<font.h>` font with this many bits a pixel (the default is 1) |
@@ -185,6 +185,18 @@ The characters start 64-byte aligned from the font's start, and the font must be
 is `_Alignas(64)`, its assembly `.align 64`), so character *n* of the set is at the font's address + 64·*n*. That is
 what the VIC-IV needs to show it, and what `font_put_cells` writes to the screen. A glyph is drawn from its cell's
 top-left, coverage level *n* as palette entry B + *n* − 1 (0 transparent), the edge and the shadow round it.
+
+**16-row cells (`--tall`, flags bit 3, `FONT_TALL`).** With CHARY16 (`font_tall(1)`) the VIC-IV draws a full-colour
+or nibble-colour character's row twice in V200 text and takes the second raster line from the *next* character
+(mega65-core #902). So a `--tall` set's cell is 16 pixels high and two characters: its rows 0, 2 … 14, then its
+rows 1, 3 … 15. A glyph's characters are still numbered down each column (two a cell), offset 3 is rows × 16, and
+`font_put_cells` puts the first of each cell on the screen, one screen row a cell. An FCM cell is 8x16, an NCM one
+16x16. The VIC-IV takes the next character only for full-colour ones it fetches through FCLRLO (characters 0–255)
+or FCLRHI (above 255; `$D054` bits 1 and 2), not those of a character with colour RAM byte 0 bit 4 set.
+
+```bash
+font45 convert DejaVuSans.ttf --size 16 --fcm --tall --palette 16,4 --bpp 2 --range 32-126 -o big.c
+```
 
 ## Vector fonts (`--vfn`)
 
