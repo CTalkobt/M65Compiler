@@ -178,6 +178,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "LoopPointerBound", "Loop Pointer Bound",
+        "A byte array's index stepped by a loop-invariant amount and tested against a constant: a pointer stepped and tested against the element's address (the loop as written kept for a step past $FFFF; off at -Os)",
+        OptimizationCategory::SPEED, 2, -1, "-floop-pointer-bound", true, 3
+    });
+
+    catalog_.push_back({
         "LoopFill", "Loop Fill",
         "A counted loop filling a global byte array of more than 256 bytes with a constant (16 bytes or more) is one memset, a DMA fill job (off at -Os)",
         OptimizationCategory::SPEED, 1, -1, "-floop-fill", true, 3
@@ -370,6 +376,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"LICM",                 OptimizationImpl::IR_PASS,   "", 1},
         {"LoopStrengthReduction", OptimizationImpl::IR_PASS,  "", 1},
         {"LoopFill",             OptimizationImpl::IR_PASS,   "", 1},
+        {"LoopPointerBound",     OptimizationImpl::IR_PASS,   "", 1},
         {"LoopCountDown",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},

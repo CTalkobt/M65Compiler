@@ -906,6 +906,33 @@ std::string IRCodeGen::directBase(uint32_t vregId) const {
     return "";
 }
 
+// #1244: a byte of an add-carry test's operand where it can be read: an
+// immediate, a constant address (&g[K], add ptr @g, K) or a variable's byte
+// where it is kept (not a temporary: the add it fed is not emitted)
+std::string IRCodeGen::addCarryByte(const ir::Operand& op, int k) {
+    if (op.isImm()) return "#" + std::to_string((int)((op.immVal >> (8 * k)) & 0xFF));
+    if (!op.isVreg() || !currentFn_) return "";
+    for (const auto& blk : currentFn_->blocks)
+        for (const auto& ii : blk.insts) {
+            if (!ii.dest.isVreg() || ii.dest.vregId != op.vregId || ii.op == ir::Op::STORE) continue;
+            long off = 0;
+            if (ii.op == ir::Op::ADD && ii.src1.kind == ir::OperandKind::GLOBAL && !ii.src1.name.empty() && ii.src2.isImm())
+                off = (long)(int16_t)(ii.src2.immVal & 0xFFFF);
+            else if (ii.op == ir::Op::ADDR_ELEM && ii.src1.kind == ir::OperandKind::GLOBAL && !ii.src1.name.empty() &&
+                     ii.src2.isImm() && ii.args.size() == 1 && ii.args[0].isImm())
+                off = (long)ii.elemOffset + (long)ii.src2.immVal * (long)ii.args[0].immVal;
+            else
+                continue;
+            std::string sym = off == 0 ? ii.src1.name
+                                       : "(" + ii.src1.name + (off > 0 ? "+" : "-") + std::to_string(off > 0 ? off : -off) + ")";
+            return (k == 0 ? "#<" : "#>") + sym;
+        }
+    if (!currentFn_->localSlotVregs.count(op.vregId) || currentFn_->memoryVregs.count(op.vregId)) return "";
+    std::string b = directByte(op, k);
+    if (b.empty() || b[0] == '#' || b.find("__zp_scratch") != std::string::npos) return "";
+    return b;
+}
+
 std::string IRCodeGen::directByte(const ir::Operand& op, int k) const {
     auto imm = [k](int64_t v) { return "#" + std::to_string((int)((v >> (8 * k)) & 0xFF)); };
     if (op.isImm()) return imm(op.immVal);
@@ -6063,6 +6090,8 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // lda #<sym / lda #>sym, not the address in A:X and its AND / shift
         addrByte_.clear();
         addrByteSkip_.clear();
+        addCarry_.clear();
+        addCarrySkip_.clear();
         {
             std::map<uint32_t, int> nDef, nUse;
             std::map<uint32_t, const ir::Inst*> defOf;
@@ -6093,6 +6122,43 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         addrByteSkip_.insert(v);
                     }
                 }
+        }
+        {
+            // #1244: t = a + b; c = t < a (or b); br_cond c: the add's carry
+            std::map<uint32_t, int> nUse, nDef;
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts) {
+                    if (in.dest.isVreg() && in.op != ir::Op::STORE) nDef[in.dest.vregId]++;
+                    for (const ir::Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUse[o->vregId]++;
+                    if (in.op == ir::Op::STORE && in.dest.isVreg()) nUse[in.dest.vregId]++;
+                    for (const auto& a : in.args) if (a.isVreg()) nUse[a.vregId]++;
+                    for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) nUse[ph.first.vregId] += 2;
+                }
+            auto w16 = [](ir::Type t) { return t == ir::Type::I16 || t == ir::Type::PTR; };
+            for (const auto& blk : fn.blocks) {
+                std::vector<const ir::Inst*> real;
+                for (const auto& in : blk.insts) if (in.op != ir::Op::NOP) real.push_back(&in);
+                for (size_t i = 0; i + 2 < real.size(); i++) {
+                    const ir::Inst& ad = *real[i];
+                    const ir::Inst& cm = *real[i + 1];
+                    const ir::Inst& br = *real[i + 2];
+                    if (ad.op != ir::Op::ADD || !ad.dest.isVreg() || !w16(ad.resultType) ||
+                        fn.localSlotVregs.count(ad.dest.vregId) || nDef[ad.dest.vregId] != 1 ||
+                        nUse[ad.dest.vregId] != 1 || cm.op != ir::Op::CMP_LTU || !cm.src1.isVreg() ||
+                        cm.src1.vregId != ad.dest.vregId || !cm.src2.isVreg() || !cm.dest.isVreg() ||
+                        nUse[cm.dest.vregId] != 1 || br.op != ir::Op::BR_COND || !br.src1.isVreg() ||
+                        br.src1.vregId != cm.dest.vregId || !ad.src1.isVreg() || !(ad.src2.isVreg() || ad.src2.isImm()))
+                        continue;
+                    bool isA = ad.src1.vregId == cm.src2.vregId;
+                    bool isB = ad.src2.isVreg() && ad.src2.vregId == cm.src2.vregId;
+                    if (!isA && !isB) continue;
+                    addCarry_[cm.dest.vregId] = {ad.src1, ad.src2};
+                }
+            }
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts)
+                    if (in.op == ir::Op::CMP_LTU && in.dest.isVreg() && addCarry_.count(in.dest.vregId))
+                        addCarrySkip_[in.src1.vregId] = in.dest.vregId;
         }
         zextAlias_.clear();
         std::set<uint32_t> joinNodes;
@@ -8277,6 +8343,21 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
     if (inst.dest.isVreg() && byteJoinSkip_.count(inst.dest.vregId)) return;
     // (#1132: an address's AND / shift, made by its byte TRUNC)
     if (inst.dest.isVreg() && addrByteSkip_.count(inst.dest.vregId)) return;
+    // (#1244: an add whose one use is its carry test: made by the compare)
+    // (each operand's bytes readable where it is, a constant address or a
+    // base-page / static variable; else the add as it is, the compare too)
+    if (inst.dest.isVreg() && addCarrySkip_.count(inst.dest.vregId)) {
+        uint32_t cmpDest = addCarrySkip_.at(inst.dest.vregId);
+        addCarrySkip_.erase(inst.dest.vregId);
+        bool ok = false;
+        auto it = addCarry_.find(cmpDest);
+        if (it != addCarry_.end()) {
+            ok = !addCarryByte(it->second.a, 0).empty() && !addCarryByte(it->second.a, 1).empty() &&
+                 !addCarryByte(it->second.b, 0).empty() && !addCarryByte(it->second.b, 1).empty();
+            if (!ok) addCarry_.erase(it);
+        }
+        if (ok) return;
+    }
     // #657: &local + c as the address of a load or store, in a function
     // whose locals have fixed addresses: the load or store of <symbol>+c
     if (!localDirect_.empty()) {
@@ -10018,7 +10099,62 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             char signFlag = 0;
             bool signFlagSet = true;
             std::string signBbs;    // a base-page byte whose bit 7 is the sign
-            if (inst.src2.isVreg() && zextAlias_.count(inst.src2.vregId)) {
+            // a 16-bit value against a constant address (&g[K]: a loop's
+            // pointer against its bound, #1244): the address's bytes as
+            // immediates, #>(g+K) / #<(g+K), the high bytes first (C and Z
+            // as cmp.16's), not the address made in the base page first
+            std::string addrSym;
+            if (inst.src2.isVreg() && currentFn_ && inst.op != ir::Op::CMP_LT && inst.op != ir::Op::CMP_LE &&
+                inst.op != ir::Op::CMP_GT && inst.op != ir::Op::CMP_GE &&
+                (inst.src1.type == ir::Type::I16 || inst.src1.type == ir::Type::PTR)) {
+                for (const auto& blk : currentFn_->blocks)
+                    for (const auto& ii : blk.insts)
+                        if (ii.dest.isVreg() && ii.dest.vregId == inst.src2.vregId && ii.op == ir::Op::ADDR_ELEM &&
+                            ii.src1.kind == ir::OperandKind::GLOBAL && !ii.src1.name.empty() && ii.src2.isImm() &&
+                            ii.args.size() == 1 && ii.args[0].isImm()) {
+                            long off = (long)ii.elemOffset + (long)ii.src2.immVal * (long)ii.args[0].immVal;
+                            addrSym = off == 0 ? ii.src1.name
+                                               : "(" + ii.src1.name + (off > 0 ? "+" : "-") + std::to_string(off > 0 ? off : -off) + ")";
+                        }
+                        else if (ii.dest.isVreg() && ii.dest.vregId == inst.src2.vregId && ii.op == ir::Op::ADD &&
+                                 ii.src1.kind == ir::OperandKind::GLOBAL && !ii.src1.name.empty() && ii.src2.isImm()) {
+                            long off = (long)(int16_t)(ii.src2.immVal & 0xFFFF);   // (add ptr @g, K: AddrElemFusion's &g[K])
+                            addrSym = off == 0 ? ii.src1.name
+                                               : "(" + ii.src1.name + (off > 0 ? "+" : "-") + std::to_string(off > 0 ? off : -off) + ")";
+                        }
+            }
+            if (inst.dest.isVreg() && addCarry_.count(inst.dest.vregId)) {
+                // t = a + b, t < a: the add's carry (C set: less), the sum not kept
+                const AddCarry& ac = addCarry_.at(inst.dest.vregId);
+                emit("lda " + addCarryByte(ac.a, 0), irDesc("a + b < a: the add's carry"));
+                emit("clc");
+                emit("adc " + addCarryByte(ac.b, 0));
+                emit("lda " + addCarryByte(ac.a, 1));
+                emit("adc " + addCarryByte(ac.b, 1));
+                ms_.invalidateAll();
+                cmpOp = ir::Op::CMP_GEU;   // (true when C is set)
+            } else if (!addrSym.empty()) {
+                std::string b0, b1;
+                if (inst.src1.isVreg() && !justStored(inst.src1.vregId)) {
+                    b0 = directByte(inst.src1, 0);
+                    b1 = directByte(inst.src1, 1);
+                    if (b0.empty() || b1.empty() || b0[0] == '#' || b1[0] == '#') b0.clear();
+                }
+                std::string l = "@__ac_" + std::to_string(labelCounter_++);
+                if (!b0.empty()) {
+                    emit("lda " + b1);
+                    emit("cmp #>" + addrSym, irDesc("against a constant address, high bytes first"));
+                    emit("bne " + l);
+                    emit("lda " + b0);
+                } else {
+                    loadOperand(inst.src1);
+                    emit("cpx #>" + addrSym, irDesc("against a constant address, high bytes first"));
+                    emit("bne " + l);
+                }
+                emit("cmp #<" + addrSym);
+                emitLabel(l);
+                ms_.invalidateAll();
+            } else if (inst.src2.isVreg() && zextAlias_.count(inst.src2.vregId)) {
                 // a zero-extended byte (not emitted): the high byte against 0
                 std::string b = directByte(inst.src2, 0);
                 loadOperand(inst.src1);

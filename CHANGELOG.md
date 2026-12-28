@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a byte array's stepped index as a pointer and its bound (#1244)
+
+- cc45 `-floop-pointer-bound` (from -O2, not at -Os): a loop whose 16-bit variable is read only as a global byte
+  array's index, by its step (a constant or a value the loop does not set) and by its test against a constant below
+  the array's length, and is unused after the loop, steps a pointer and tests it against `&g[K]` at the bottom. On the
+  way in the variable's own test, then one add's carry: `&g[K]` plus the step carrying past `$FFFF` runs the loop as
+  written, which is kept.
+- cc45 code generation: a 16-bit unsigned compare with a constant address (`&g[K]`) takes its bytes as immediates,
+  `#>(g+K)` / `#<(g+K)`, the high bytes first, not the address made in the base page; `t = a + b` used only by
+  `t < a` (or `t < b`) and a branch is the add's carry, the sum not kept.
+- CIA ticks: sieve 317,934 → 300,638 at -O2 (300,323 at -O3; Oscar64 341,458); the others unchanged.
+- Tests: `test_loop_ptr_bound_xemu.c` (-O2 both conventions, -O3, -Os, -O0: `<=` with a variable step, `<` with a
+  constant one, no trips, a step carrying `&g[K]` past `$FFFF`, an index wrapping past `$FFFF`, the index read after
+  the loop), test_compiler.sh.
+
 ### cc45 / ca45: fib and sieve ahead of Oscar64 (#1256)
 
 - cc45: a function in static allocation that calls itself (#1013) pushes before each self-call only the bytes live

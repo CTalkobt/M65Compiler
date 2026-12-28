@@ -316,6 +316,13 @@ private:
     // the TRUNC loads #<sym / #>sym; the AND / SHR (its one use) is not emitted
     std::map<uint32_t, std::string> addrByte_;
     std::set<uint32_t> addrByteSkip_;
+    // #1244: t = a + b used only by t < a (or t < b), the add's carry: the
+    // compare (its dest the key) adds the low and high bytes and leaves C,
+    // the add (addCarrySkip_) not emitted
+    struct AddCarry { ir::Operand a, b; };
+    std::map<uint32_t, AddCarry> addCarry_;
+    std::map<uint32_t, uint32_t> addCarrySkip_;   // the add's dest -> its compare's
+    std::string addCarryByte(const ir::Operand& op, int k);
     // A byte ZEXT used once by a 16-bit add/sub, and/xor or compare: not
     // emitted; the use reads the byte where it lives and 0 above it
     std::map<uint32_t, ir::Operand> zextAlias_;
