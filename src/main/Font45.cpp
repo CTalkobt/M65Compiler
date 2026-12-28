@@ -40,6 +40,8 @@ std::string formatOf(const std::string& path) {
     if (ext == "bin" || ext == "64c" || ext == "chr" || ext == "rom" || ext == "prg") return "charset";
     if (ext == "txt" || ext == "glyphs") return "text";
     if (ext == "ttf" || ext == "otf") return "truetype";
+    if (ext == "jhf") return "hershey";
+    if (ext == "vfn" || ext == "tch") return "vfn";
     if (ext == "png" || ext == "bmp" || ext == "gif" || ext == "jpg" || ext == "jpeg" || ext == "tga") return "image";
     if (ext == "c" || ext == "h" || ext == "s45" || ext == "asm") return "font45";
     return "";

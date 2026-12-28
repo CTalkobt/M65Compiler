@@ -66,7 +66,7 @@ bool readFont45(const std::vector<uint8_t>& data, Font& f, std::string& err);
 bool readFont45Source(const std::string& text, Font& f, std::string& err);
 
 // the format by the name's extension (.bdf .psf .psfu .bin .64c .chr .txt
-// .ttf .otf .png .bmp .gif .jpg .tga .rom .c .h .s45 .asm); "" when unknown
+// .ttf .otf .png .bmp .gif .jpg .tga .rom .c .h .s45 .asm .jhf .vfn); "" when unknown
 std::string formatOf(const std::string& path);
 
 // the preview: every glyph on a grid and a sample text below, scale pixels
@@ -140,6 +140,41 @@ std::string asHeader(const std::vector<uint8_t>& data, const std::string& name, 
                      bool isFont);
 std::string asAsm(const std::vector<uint8_t>& data, const std::string& name, const std::string& what);
 std::vector<uint8_t> asBinary(const std::vector<uint8_t>& data, int loadAt);   // loadAt < 0: none
+
+// --- vector fonts (cc65's TGI .vfn, <tgi.h>'s tgi_load_vectorfont) ---
+// A stroke glyph: polylines of points (x right from the pen, y up from the
+// baseline), each drawn point to point; advance the pen's step after it
+struct StrokeGlyph {
+    int advance = 0;
+    std::vector<std::vector<std::pair<int, int>>> strokes;
+};
+// top: the highest point above the baseline, bottom: the lowest below it
+// (as a positive number)
+struct VectorFont {
+    int top = 0, bottom = 0;
+    std::map<int, StrokeGlyph> glyphs;
+};
+// Hershey fonts (.jhf: a glyph a line, "nnnnnPPP" then PPP coordinate pairs,
+// each letter - 'R', " R" lifting the pen; the first pair the left and right
+// edges; a glyph may go on over several lines): glyph n is code first + n.
+// The baseline is the lowest point of 'H' (else 9, Hershey's); size > 0
+// scales the font so that top + bottom is size units
+bool readHershey(const std::string& text, int first, int size, VectorFont& vf, std::string& err);
+// a .vfn file read back (as vfnData writes them, or cc65's)
+bool readVfn(const std::vector<uint8_t>& data, VectorFont& vf, std::string& err);
+// a bitmap font filled with strokes: each row's runs of pixels (coverage >=
+// 128) a line (or each column's, whichever takes fewer), one unit a pixel
+VectorFont fillStrokes(const Font& f);
+// the strokes drawn into a bitmap font (preview, list, charsets), one pixel a unit
+Font rasterize(const VectorFont& vf);
+// the .vfn file, as cc65's chrcvt65 writes it: "TCH", version 0, the size
+// (16 bits, the bytes after it); top, bottom, top + bottom; a width per
+// character $20-$7E; each character's offset from the operations (16 bits);
+// the operations, two bytes each: X (7 bits signed; bit 7 the character's
+// last) and Y (7 bits signed, up; bit 7 a line from the previous point, else
+// a move). A character with nothing to draw is the one operation $80 $00.
+// Points must be within -64..63 (err otherwise)
+bool vfnData(const VectorFont& vf, std::vector<uint8_t>& out, std::string& err);
 
 // a summary for font45 list: the codes, the cell, every glyph's width
 std::string describe(const Font& f);
