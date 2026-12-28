@@ -100,12 +100,15 @@ disk45 list game.d81 | grep "<"      # locked files
 #### add / write
 
 ```
-disk45 add <image> <host_file> [cbm_name] [-p|--petscii]
+disk45 add <image> <host_file> [cbm_name] [-t prg|seq|usr] [-p|--petscii]
 ```
 
-Add a host file. The CBM type comes from the host file's extension: `.prg`→PRG, `.seq`→SEQ, `.usr`→USR, anything else→PRG. The CBM name defaults to the host file name without directory and extension; names are upper-cased and truncated to 16 characters (the `Added "…"` line shows the name stored, noting a cut one, #737). Adding fails if the name already exists or the image is full.
+Add a host file. The CBM type is `-t` / `--type`'s (`prg`, `seq` or `usr`, or `p`, `s`, `u`; any case) when given;
+otherwise it comes from the host file's extension: `.seq`→SEQ, `.usr`→USR, anything else→PRG. So a file keeps its
+name on the host and is still added as the type a program opens it as: `disk45 add game.d81 font.vfn FONT.VFN -t usr`
+(`<tgi.h>`'s `tgi_load_vectorfont` opens a USR file). A REL file is made with `rel-create`. The CBM name defaults to the host file name without directory and extension; names are upper-cased and truncated to 16 characters (the `Added "…"` line shows the name stored, noting a cut one, #737). Adding fails if the name already exists or the image is full.
 
-`-p` converts ASCII→PETSCII, but only when the file is added as SEQ (host extension `.seq`).
+`-p` converts ASCII→PETSCII, but only when the file is added as SEQ (`-t seq`, or the host extension `.seq`).
 
 Placement (for loaders that read sectors in a set order; sector-based images): `-s N` puts each next sector `N` sectors on along the track (the interleave; without it, the next free sector), `-b N` starts at sector `N`, `-e` on the empty track nearest the directory, `--track T` on track `T`; a file that fills its track goes on where the format would put it, at the same interleave. Without these options the format's own allocation is used.
 
@@ -123,6 +126,8 @@ A name with a path adds into a CBM subdirectory: `ASSETS/SPRITES` (the file `SPR
 disk45 add game.d81 build/main.prg GAME
 disk45 add game.d81 build/main.prg          # CBM name "MAIN"
 disk45 add game.d81 readme.seq README -p    # SEQ file, ASCII → PETSCII
+disk45 add game.d81 notes.txt NOTES -t seq -p   # the same from a .txt
+disk45 add game.d81 font.vfn FONT.VFN -t usr    # a USR file (tgi_load_vectorfont)
 disk45 add game.d81 assets/sprites.bin SPRITES
 
 for f in build/*.prg; do disk45 add game.d81 "$f"; done

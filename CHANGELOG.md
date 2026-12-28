@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### disk45 `add -t prg|seq|usr`: the file's CBM type, whatever the host file is called
+
+- `disk45 add <image> <file> [name] -t usr` (or `--type`; `prg`, `seq`, `usr`, `p`, `s`, `u`) adds the file as that
+  type, so a host file need not be renamed `.usr` / `.seq` first (a `.vfn` for `tgi_load_vectorfont` is a USR file).
+  Without `-t` the type is the extension's as before (`.seq`, `.usr`), else PRG. `-t rel` is refused, pointing at
+  `rel-create`. Test: `test_disk45.sh`; `test_vfn_font45_xemu.c`'s disk is made with `-t usr`.
+
 ### ln45 / ca45: the startup code a program uses (#1264)
 
 - ca45 `.linkif name` … `.endlinkif`: a section ln45 keeps only when `name`'s definition is a strong one (not a weak

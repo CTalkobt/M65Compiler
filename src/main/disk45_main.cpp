@@ -62,7 +62,8 @@ static void usage() {
               << "  disk45 create <image> [-n name] [-i id] [-t tracks] [--geos] [--partitions LIST] [--dir-sectors N]  Create disk image\n"
               << "  disk45 list <image>                       List directory\n"
               << "  disk45 info <image>                       Show disk info\n"
-              << "  disk45 add <image> <file> [cbm_name] [-p]  Add file to image\n"
+              << "  disk45 add <image> <file> [cbm_name] [-t prg|seq|usr] [-p]  Add file to image\n"
+              << "                                                 (type: -t, else .seq/.usr, else PRG)\n"
               << "  disk45 extract <image> <cbm_name> <file> [-p]  Extract file\n"
               << "  disk45 extract-all <image> [dir] [pattern]  Extract all files (subdirectories as directories)\n"
               << "  disk45 copy <src> <pattern> <dst> [-r]    Copy files between images (-r: subdirectories too)\n"
@@ -977,10 +978,12 @@ static int cmdAdd(int argc, char** argv) {
     // placement: -s N interleave, -b N first sector, -e an empty track,
     // --track T a track (demo loaders that read sectors in a set order)
     DiskImage::Placement place;
+    std::string typeArg;   // -t / --type: the CBM type, whatever the host file's extension
     {
         int out = 0;
         for (int i = 0; i < argc; i++) {
             std::string a = argv[i];
+            if ((a == "-t" || a == "--type") && i + 1 < argc) { typeArg = argv[++i]; continue; }
             auto num = [&](int& dst) {
                 if (i + 1 >= argc) return false;
                 dst = (int)argNum(argv[++i]);   // ($ / 0x hex too, #735)
@@ -998,6 +1001,20 @@ static int cmdAdd(int argc, char** argv) {
     std::string imagePath = argv[0];
     std::string hostFile = argv[1];
     std::string cbmName = (argc >= 3) ? argv[2] : baseName(hostFile);
+
+    CbmFileType ftype = typeFromExtension(hostFile);
+    if (!typeArg.empty()) {
+        std::string t = typeArg;
+        std::transform(t.begin(), t.end(), t.begin(), ::tolower);
+        if (t == "prg" || t == "p") ftype = CbmFileType::PRG;
+        else if (t == "seq" || t == "s") ftype = CbmFileType::SEQ;
+        else if (t == "usr" || t == "u") ftype = CbmFileType::USR;
+        else {
+            std::cerr << "Error: unknown file type \"" << typeArg << "\" (-t prg, seq or usr"
+                      << (t == "rel" || t == "l" ? "; a REL file is made with disk45 rel-create" : "") << ")\n";
+            return 1;
+        }
+    }
 
     auto img = DiskImage::load(imagePath);
     if (!img) { std::cerr << "Error: failed to load " << imagePath << "\n"; return 1; }
@@ -1041,8 +1058,6 @@ static int cmdAdd(int argc, char** argv) {
                   << hostFile << ")\n";
         return 0;
     }
-
-    CbmFileType ftype = typeFromExtension(hostFile);
 
     // Convert ASCII → PETSCII for SEQ file content
     if (petscii && ftype == CbmFileType::SEQ) {
@@ -2963,8 +2978,8 @@ static bool checkOptions(const std::string& cmd, int argc, char** argv) {
     static const std::map<std::string, std::vector<std::string>> table = {
         {"create", {"-n=", "-i=", "-t=", "--partitions=", "-P=", "--geos", "--dir-sectors="}},
         {"list", {"--petscii"}}, {"ls", {"--petscii"}}, {"dir", {"--petscii"}},
-        {"add", {"-s=", "-b=", "--track=", "-e", "-p", "--petscii"}},
-        {"write", {"-s=", "-b=", "--track=", "-e", "-p", "--petscii"}},
+        {"add", {"-s=", "-b=", "--track=", "-e", "-p", "--petscii", "-t=", "--type="}},
+        {"write", {"-s=", "-b=", "--track=", "-e", "-p", "--petscii", "-t=", "--type="}},
         {"diff", {"--sectors", "-s"}}, {"compare", {"--sectors", "-s"}},
         {"basic", {"--65", "--v2", "--v7", "-2", "-6", "-7"}},
         {"repair", {"--dry", "-n"}},
