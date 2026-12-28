@@ -4742,6 +4742,22 @@ else
     failed=$((failed + 1))
 fi
 
+# Test: 8x16 characters (CHARY16): font45 --charset ascii --tall's 4096 bytes
+# copied into the character ROM at $FF7E000 and read back, font_tall setting
+# and clearing $D07A bit 4, the machine's font put back
+FT=build/test/fonttall
+mkdir -p $FT
+if ./bin/font45 convert src/test-resources/font45/tiny.txt --charset ascii --tall --name tall -o $FT/tall.c >/dev/null 2>&1; then
+    for ftmode in "zp|" "stack|-fno-zpcall"; do
+        IFS='|' read -r ftname ftflags <<< "$ftmode"
+        echo "Testing test_font_tall_xemu.c ($ftname)..."
+        xemu_case "FAIL: test_font_tall_xemu.c $ftname (compilation/linking failed)" "src/test-resources/test_font_tall_xemu.c" "build/test/test_font_tall_${ftname}_xemu.prg" "$ftflags -I$FT" "$FT/tall.c" -- "test_font_tall_$ftname" "build/test/test_font_tall_${ftname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+    done
+else
+    echo "FAIL: test_font_tall_xemu.c: font45 failed"
+    failed=$((failed + 1))
+fi
+
 # Test: the code the size passes change (a global's member at its address,
 # sxt.8, constant masks byte by byte, 32-bit shifts by bytes and bits,
 # ca45's dropped flag tests and register transfers)

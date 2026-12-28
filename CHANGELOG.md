@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### 8x16 characters (CHARY16): font45 `--tall`, `<font.h>`'s `font_tall`
+
+- `font45 convert <font> --charset ORDER --tall` writes 256 characters 8 wide and 16 high in the 4096-byte layout the
+  VIC-IV's CHARY16 mode (`$D07A` bit 4) reads from the character ROM at `$FF7E000`: each character's even rows at
+  character × 8, its odd rows 2 KB later. A charset input read with `--tall` is taken as that layout.
+- `font_tall(on)` (`stdlib_asm/font_tall.s45`) sets or clears CHARY16; `FONT_CHARROM` and `FONT_TALL_BYTES` with
+  `font_install` copy a set into the character ROM and the machine's own back out (`font45.md`, `stdlib.md`).
+- Tests: `test_font45.sh` (the layout, inverse screen codes, a 16-row font through and back, the refusals),
+  `test_font_tall_xemu.c` (the 4 KB through `$FF7E000` and back by DMA, `$D07A`; both conventions).
+
 ### font45: vector fonts, `--vfn`; Hershey fonts and `.vfn` files as inputs
 
 - `font45 convert <font> --vfn -o x.vfn` writes a TGI vector font, the `.vfn` file cc65's `chrcvt65` writes and

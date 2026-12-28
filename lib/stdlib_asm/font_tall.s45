@@ -1,0 +1,36 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; font_tall.s45 — <font.h>'s font_tall: 8x16 characters (CHARY16)
+;
+;   void font_tall(unsigned char on)                                on $10
+;
+; $D07A bit 4 (CHARY16) set or cleared. In V200 text (V400 off) the VIC-IV
+; shows each character row on two rasters; with CHARY16 the second fetches
+; its row from the character ROM's second 2 KB ($FF7E800), so a character is
+; 8 x 16 rasters: its even rows at $FF7E000 + c * 8, its odd rows 2 KB later
+; (font45 --charset ... --tall). Only for the character ROM: a charset at
+; $1000 / $9000 (font_select(0x1000)); characters from RAM stay 8x8.
+; $D07A is read, changed and written: its bit 6 (EXTIRQS) reads as 0 on the
+; MEGA65, so a program using the extra interrupt sources sets it again.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _font_tall
+
+.segment "code"
+
+proc _font_tall
+    .zp_uses $10
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    lda $D07A
+    and #$EF
+    ldx $10
+    beq @set
+    ora #$10
+@set:
+    sta $D07A
+    rts
+    .func_flags zp_call
+endproc

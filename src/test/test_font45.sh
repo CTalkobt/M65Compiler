@@ -189,6 +189,34 @@ printf 'A: 01z0\n' > $D/bad.txt
     ! $F convert /nonexistent.bdf -o $D/x.bin 2>$D/e4 && grep -q 'cannot read' $D/e4 &&
     pass "errors: a bad row character, an unknown order, a bpp, a missing file" || fail "errors: $(cat $D/e1 $D/e2 $D/e3 $D/e4)"
 
+# --tall: 8x16 characters for CHARY16 (4096 bytes): A (.##. #..# #### #..# #..#)
+# has its even rows 0, 2, 4 at 65 * 8 and its odd rows 1, 3 at 2048 + 65 * 8;
+# screen-code order's inverse at 193 is inverted in both halves (all 16 rows)
+$F convert $T/tiny.txt --charset ascii --tall -o $D/tall.bin >/dev/null &&
+    [ "$(stat -c %s $D/tall.bin)" = 4096 ] &&
+    [ "$(xxd -s $((65 * 8)) -l 8 -p $D/tall.bin)" = "60f0900000000000" ] &&
+    [ "$(xxd -s $((2048 + 65 * 8)) -l 8 -p $D/tall.bin)" = "9090000000000000" ] &&
+    $F convert $T/tiny.txt --charset screencode --tall -o $D/talls.bin >/dev/null &&
+    [ "$(xxd -s $((193 * 8)) -l 8 -p $D/talls.bin)" = "9f0f6fffffffffff" ] &&
+    [ "$(xxd -s $((2048 + 193 * 8)) -l 8 -p $D/talls.bin)" = "6f6fffffffffffff" ] &&
+    pass "--tall: an 8x16 charset, the even rows first and the odd rows 2048 bytes later (inverse too)" ||
+    fail "--tall: $(xxd -s $((65 * 8)) -l 8 -p $D/tall.bin) $(xxd -s $((2048 + 65 * 8)) -l 8 -p $D/tall.bin)"
+# a 16-row font (BDF-free: a PSF2 8x16 made here) through --tall and read back with --tall: the same bytes
+python3 - "$D" <<'PYEOF'
+import sys, struct
+d = sys.argv[1]
+hdr = struct.pack('<8I', 0x864ab572, 0, 32, 0, 256, 16, 16, 8)
+glyphs = b''.join(bytes([(c * 7 + y * 13) & 0xff for y in range(16)]) for c in range(256))
+open(d + '/t16.psf', 'wb').write(hdr + glyphs)
+PYEOF
+$F convert $D/t16.psf --charset ascii --tall -o $D/t16.bin >/dev/null 2>&1 &&
+    $F convert $D/t16.bin --tall --from ascii --charset ascii --tall -o $D/t16b.bin >/dev/null && cmp -s $D/t16.bin $D/t16b.bin &&
+    [ "$(xxd -s $((2048 + 65 * 8)) -l 1 -p $D/t16.bin)" = "$(printf '%02x' $(( (65 * 7 + 1 * 13) & 255 )))" ] &&
+    ! $F convert $T/tiny.txt --charset ascii --tall --count 512 -o $D/x.bin 2>$D/te && grep -q '256 characters' $D/te &&
+    ! $F convert $D/cs.bin --tall --charset ascii -o $D/x.bin 2>$D/te2 && grep -q "4096 bytes" $D/te2 &&
+    pass "--tall: a 16-row font's rows all kept, read back the same; 512 characters, a 2 KB set read as 8x16 refused" ||
+    fail "--tall round trip: $(cat $D/te)"
+
 # --vfn: a TGI vector font. A Hershey font's strokes (tiny.jhf: H, I, and J
 # with its record split over two lines; 'H' from code 72, its lowest point
 # the baseline; x from the left edge, y up): H = (1,21)-(1,0), (9,21)-(9,0),

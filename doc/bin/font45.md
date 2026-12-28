@@ -65,6 +65,7 @@ I: 1 1 1 1 1
 | `--name NAME` | The array's or label's name. The default is the output's base name |
 | `--charset ORDER` | Write an 8x8 charset in this order instead of a font: `ascii`, `screencode` or `petscii` (below) |
 | `--count N` | With `--charset`: 256 (the default) or 512 characters |
+| `--tall` | With `--charset`: 8x16 characters for the VIC-IV's CHARY16 (256, 4096 bytes; [below](#8x16-characters---tall)). With a charset input: read it as 8x16 |
 | `--center` | With `--charset`: a glyph narrower than 8 pixels centred across its cell (by its inked columns), not at its left |
 | `--encoding E` | A `<font.h>` font's codes: `petscii` (the default: cc45's plain literals, `'A'` is 193, `'a'` 65), `ascii` (a program under `#pragma encoding ascii`, or `a"…"` strings) or `screencode` |
 | `--bpp 1\|2\|4` | Write a `<font.h>` font with this many bits a pixel (the default is 1) |
@@ -111,7 +112,39 @@ shows the sample text in PETSCII's letters.
 | `petscii` | PETSCII code *i*: 65–90 `a`–`z`, 193–218 `A`–`Z` (the shifted set) |
 
 With `--count 512` the second 256 characters repeat the first. Glyphs taller than 8 rows lose their lower rows
-(a warning); glyphs narrower than 8 are placed at the left (`--center`: centred).
+(a warning; `--tall` keeps 16); glyphs narrower than 8 are placed at the left (`--center`: centred).
+
+### 8x16 characters (`--tall`)
+
+`--charset ORDER --tall` writes 256 characters 8 pixels wide and 16 high for the VIC-IV's CHARY16 mode
+(`$D07A` bit 4): in V200 text each character row is drawn on two rasters, and with CHARY16 the second takes its row
+from the character ROM's second 2 KB. So the 4096 bytes hold each character's even rows (0, 2 … 14) at
+character × 8 and its odd rows (1, 3 … 15) at 2048 + character × 8. A 16-row font fits as it is: the PC's VGA
+console fonts (PSF, 8x16), TrueType at `--size 16`, BDF. In screen-code order 128–255 are 0–127 inverted, all
+16 rows.
+
+The set goes in the character ROM (`$FF7E000`), the only place CHARY16 reads it from: `<font.h>`'s
+`font_install`, `font_select(0x1000)` and `font_tall(1)`
+([stdlib.md](../architecture/stdlib.md#fonts-fonth)). A charset input read with `--tall` is taken as this
+layout (4096 bytes), so a `--tall` set can be listed, previewed or converted again.
+
+```bash
+font45 convert Lat15-VGA16.psf --charset screencode --tall --name vga -o vga.c
+```
+
+```c
+#include <font.h>
+#include "vga.h"
+static unsigned char saved[FONT_TALL_BYTES];
+
+font_install(FONT_CHARROM, FONT_TALL_BYTES, (unsigned long)(unsigned int)saved);   /* the machine's font kept */
+font_install((unsigned long)(unsigned int)vga, FONT_TALL_BYTES, FONT_CHARROM);
+font_select(0x1000);                    /* the character ROM, as the KERNAL's screen has it */
+font_tall(1);
+/* ... the screen in 8x16 characters ... */
+font_tall(0);
+font_install((unsigned long)(unsigned int)saved, FONT_TALL_BYTES, FONT_CHARROM);
+```
 
 ## The font format (format 1)
 

@@ -69,6 +69,9 @@ void usage() {
         "  --charset ORDER    an 8x8 1 bpp charset (VIC-IV text mode) in this order: ascii,\n"
         "                     screencode (the C64's lower/upper case set; 128-255 inverse)\n"
         "                     or petscii; --count 256 (default) or 512\n"
+        "  --tall             --charset: 8x16 characters (256, 4096 bytes) for CHARY16, the\n"
+        "                     even rows first, the odd rows 2048 bytes later; a charset\n"
+        "                     input: read as 8x16 (4096 bytes)\n"
         "  --bpp 1|2|4        a <font.h> font, 1, 2 or 4 bits a pixel (coverage levels)\n"
         "  --vfn              a TGI vector font (.vfn, tgi_load_vectorfont): a Hershey font's\n"
         "                     strokes; any other font (TrueType: --size) filled with strokes,\n"
@@ -135,7 +138,7 @@ int main(int argc, char** argv) {
 
     std::string input, output, name, format, form, charset, encoding = "petscii", from = "screencode", text = "The quick brown fox";
     int size = 16, scale = 4, segments = 0;
-    bool sizeSet = false, vfn = false;
+    bool sizeSet = false, vfn = false, tall = false;
     bool ghost = true;
     long packAt = -1;
     font45::CellOptions cells;
@@ -158,6 +161,7 @@ int main(int argc, char** argv) {
         else if (a == "--c" || a == "--asm" || a == "--bin") form = a.substr(2);
         else if (a == "--size") { long v; if (!parseNum(need("pixels"), v) || v < 4 || v > 255) { std::cerr << "font45: --size is 4-255 pixels\n"; return 1; } size = (int)v; sizeSet = true; }
         else if (a == "--vfn") vfn = true;
+        else if (a == "--tall") tall = true;
         else if (a == "--grid") {
             std::string g = need("WxH");
             auto x = g.find_first_of("xX");
@@ -259,7 +263,7 @@ int main(int argc, char** argv) {
     else if (format == "font45bin") ok = font45::readFont45(data, f, err);
     else if (format == "font45") ok = font45::readFont45Source(std::string(data.begin(), data.end()), f, err);
     else if (format == "psf") ok = font45::readPSF(data, f, err);
-    else if (format == "charset") ok = font45::readCharset(data, f, err);
+    else if (format == "charset") ok = font45::readCharset(data, f, err, tall);
     else if (format == "text") ok = font45::readGlyphText(std::string(data.begin(), data.end()), f, err);
     else { std::cerr << "font45: " << input << ": an unknown format (--format bdf, psf, charset, text, truetype, hershey, vfn, image, rom, font45)\n"; return 1; }
     if (!ok) { std::cerr << "font45: " << input << ": " << err << "\n"; return 1; }
@@ -346,9 +350,16 @@ int main(int argc, char** argv) {
         else if (charset == "screencode") order = font45::Order::ScreenCode;
         else if (charset == "petscii") order = font45::Order::Petscii;
         else { std::cerr << "font45: --charset is ascii, screencode or petscii\n"; return 1; }
-        if (f.height > 8) std::cerr << "font45: warning: glyphs " << f.height << " rows high: the top 8 used\n";
-        out = font45::charset8x8(f, order, count, center);
-        what = "an 8x8 charset, " + std::to_string(count) + " characters, " + charset + " order";
+        if (tall) {
+            if (count != 256) { std::cerr << "font45: --tall: 256 characters (CHARY16 shows the character ROM's 4 KB)\n"; return 1; }
+            if (f.height > 16) std::cerr << "font45: warning: glyphs " << f.height << " rows high: the top 16 used\n";
+            out = font45::charset8x16(f, order, center);
+            what = "an 8x16 charset (CHARY16), 256 characters, " + charset + " order";
+        } else {
+            if (f.height > 8) std::cerr << "font45: warning: glyphs " << f.height << " rows high: the top 8 used (--tall: 8x16)\n";
+            out = font45::charset8x8(f, order, count, center);
+            what = "an 8x8 charset, " + std::to_string(count) + " characters, " + charset + " order";
+        }
     } else {
         if (!bpp) bpp = 1;
         int first = lo >= 0 ? (int)lo : f.glyphs.begin()->first, last = hi >= 0 ? (int)hi : f.glyphs.rbegin()->first;

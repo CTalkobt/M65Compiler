@@ -147,12 +147,26 @@ bool readPSF(const std::vector<uint8_t>& d, Font& f, std::string& err) {
 
 // --- C64 / C65 charsets ------------------------------------------------
 
-bool readCharset(const std::vector<uint8_t>& d, Font& f, std::string& err) {
+bool readCharset(const std::vector<uint8_t>& d, Font& f, std::string& err, bool tall) {
     size_t off = 0, n = d.size();
     if (n == 2048 + 2 || n == 4096 + 2) { off = 2; n -= 2; }
     if (n != 2048 && n != 4096) {
         err = "a charset is 2048 or 4096 bytes (with or without a load address), not " + std::to_string(d.size());
         return false;
+    }
+    if (tall) {
+        // 8x16 (CHARY16): character c's even rows at c * 8, its odd rows 2048 later
+        if (n != 4096) { err = "an 8x16 charset is 4096 bytes, not " + std::to_string(n); return false; }
+        f.height = 16;
+        f.baseline = 14;
+        for (size_t c = 0; c < 256; c++) {
+            Glyph g = blank(8, 16);
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 8; x++)
+                    if (d[off + (y & 1) * 2048 + c * 8 + y / 2] & (0x80 >> x)) g.px[(size_t)y * 8 + x] = 255;
+            f.glyphs[(int)c] = g;
+        }
+        return true;
     }
     f.height = 8;
     f.baseline = 7;
@@ -431,8 +445,10 @@ void decodeCharset(Font& f, Order order) {
     f.glyphs = std::move(out);
 }
 
-std::vector<uint8_t> charset8x8(const Font& f, Order order, int count, bool center) {
-    std::vector<uint8_t> out((size_t)count * 8, 0);
+namespace {
+// count characters of rows rows each, a byte a row (bit 7 the leftmost pixel), one after another
+std::vector<uint8_t> charsetCells(const Font& f, Order order, int count, bool center, int rows) {
+    std::vector<uint8_t> out((size_t)count * rows, 0);
     for (int i = 0; i < count; i++) {
         int idx = i;
         bool inverse = false;
@@ -444,19 +460,32 @@ std::vector<uint8_t> charset8x8(const Font& f, Order order, int count, bool cent
         int shift = 0;
         if (g && center) {
             int lo = 8, hi = -1;
-            for (int y = 0; y < 8; y++)
+            for (int y = 0; y < rows; y++)
                 for (int x = 0; x < g->w && x < 8; x++)
                     if (g->at(x, y) >= 128) { lo = std::min(lo, x); hi = std::max(hi, x); }
             if (hi >= lo) shift = (8 - (hi - lo + 1)) / 2 - lo;
         }
-        for (int y = 0; y < 8; y++) {
+        for (int y = 0; y < rows; y++) {
             uint8_t b = 0;
             if (g)
                 for (int x = 0; x < 8; x++)
                     if (g->at(x - shift, y) >= 128) b |= (uint8_t)(0x80 >> x);
-            out[(size_t)i * 8 + y] = inverse ? (uint8_t)~b : b;
+            out[(size_t)i * rows + y] = inverse ? (uint8_t)~b : b;
         }
     }
+    return out;
+}
+}  // namespace
+
+std::vector<uint8_t> charset8x8(const Font& f, Order order, int count, bool center) {
+    return charsetCells(f, order, count, center, 8);
+}
+
+std::vector<uint8_t> charset8x16(const Font& f, Order order, bool center) {
+    const std::vector<uint8_t> cells = charsetCells(f, order, 256, center, 16);
+    std::vector<uint8_t> out(4096, 0);
+    for (int c = 0; c < 256; c++)
+        for (int y = 0; y < 16; y++) out[(size_t)(y & 1) * 2048 + (size_t)c * 8 + y / 2] = cells[(size_t)c * 16 + y];
     return out;
 }
 

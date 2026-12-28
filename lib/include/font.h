@@ -2,7 +2,7 @@
 /* font.h — fonts font45 makes, drawn on the MEGA65 (#466)
  *
  * font45 convert ... --bpp N [--proportional] writes a font (format 1, as C,
- * assembly or a binary file); font45 convert ... --charset ORDER an 8x8
+ * assembly or a binary file); font45 convert ... --charset ORDER an 8x8 (--tall: 8x16)
  * charset for the VIC-IV's text mode.
  *
  *   font_from     a font_t for font45's data at a 28-bit address (a C array:
@@ -10,6 +10,7 @@
  *                 loaded anywhere); NULL if it is not one
  *   font_install  a charset's bytes copied to chip RAM at lin (DMA)
  *   font_select   the VIC-IV's character set: lin ($D068-$D06A)
+ *   font_tall     8x16 characters from the character ROM (CHARY16)
  *   font_glyph_width / font_width   a code's / a string's width in pixels
  *   font_ramp     the palette entries a glyph's coverage levels are drawn
  *                 in: level n (1..) is first + n - 1 (default: 1 bpp level
@@ -63,6 +64,21 @@ __fastcall__ const font_t *font_from(font_t *f, unsigned long data);
 
 __fastcall__ void font_install(unsigned long charset, unsigned int bytes, unsigned long lin);
 __fastcall__ void font_select(unsigned long lin);
+
+/* 8x16 characters (CHARY16, $D07A bit 4): font45 --charset ORDER --tall's
+ * 4096 bytes in the character ROM (FONT_CHARROM: its even rows first, the odd
+ * rows 2 KB later), shown in V200 text (V400 off) when the charset is the
+ * character ROM (font_select(0x1000)); characters from RAM stay 8x8:
+ *   font_install(FONT_CHARROM, FONT_TALL_BYTES, saved);    the machine's font kept
+ *   font_install((unsigned long)tall, FONT_TALL_BYTES, FONT_CHARROM);
+ *   font_select(0x1000);
+ *   font_tall(1);
+ *   ...   font_tall(0); font_install(saved, FONT_TALL_BYTES, FONT_CHARROM);
+ * $D07A is read and written back: its bit 6 (EXTIRQS) reads 0, so set it again
+ * after font_tall if the program uses it. */
+#define FONT_CHARROM    0xFF7E000UL
+#define FONT_TALL_BYTES 4096
+__fastcall__ void font_tall(unsigned char on);
 
 __fastcall__ unsigned char font_glyph_width(const font_t *f, unsigned char c);
 __fastcall__ unsigned int font_width(const font_t *f, const char *s);

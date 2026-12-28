@@ -34,7 +34,8 @@ bool readBDF(const std::vector<uint8_t>& data, Font& f, std::string& err);
 bool readPSF(const std::vector<uint8_t>& data, Font& f, std::string& err);
 // a C64 / C65 charset: 8x8 characters, 2048 or 4096 bytes (with or without
 // a two-byte load address); codes are the character numbers (screen codes)
-bool readCharset(const std::vector<uint8_t>& data, Font& f, std::string& err);
+// (tall: a 4096-byte 8x16 charset, as charset8x16 writes them: 256 characters)
+bool readCharset(const std::vector<uint8_t>& data, Font& f, std::string& err, bool tall = false);
 // hand-drawn glyphs: lines "<code or 'c'>: 01110 10001 ..." (rows of 0/1
 // or ./#, separated by spaces), as xmas/tools/font5x7.py writes them
 bool readGlyphText(const std::string& text, Font& f, std::string& err);
@@ -94,6 +95,11 @@ enum class Order { Ascii, ScreenCode, Petscii };
 // leftmost pixel): each glyph's top-left 8x8, set where coverage >= 128
 // (center: a glyph narrower than 8 centred across its cell, not at its left)
 std::vector<uint8_t> charset8x8(const Font& f, Order order, int count, bool center = false);
+// the 8x16 1 bpp charset the VIC-IV shows with CHARY16 ($D07A bit 4, V200
+// text from the character ROM at $FF7E000): 256 characters, each glyph's
+// top-left 8x16, its even rows (0, 2 .. 14) at character * 8 and its odd
+// rows (1, 3 .. 15) 2048 bytes later, 4096 bytes in all
+std::vector<uint8_t> charset8x16(const Font& f, Order order, bool center = false);
 // a font's glyphs moved from character codes (ASCII, Unicode) to the codes of
 // an encoding: a C program's PETSCII literals ('A' is 193), screen codes
 void reencode(Font& f, Order order);
