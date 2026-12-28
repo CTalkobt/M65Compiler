@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45 / ca45: the startup code a program uses (#1264)
+
+- ca45 `.linkif name` … `.endlinkif`: a section ln45 keeps only when another object of the link defines `name`; dropped,
+  the code after it moves up (a label at its start is the code after it). Relative branches over one are refused.
+  New option record `OPT_SECTCOND` ($1C); nm45 `-S` / objdump45 `-h` show `[linkif name]`.
+- crt0 (both conventions): the calls of `___mainargs`, `___atexit_run`, `_init_features`, `__ovl_init`, `__zp_init`,
+  `___exit_hook`, `__ovl_exit`, `__romram_exit`, `__irqhook_exit` and `__basic_call`'s tests are `.linkif` pieces; the
+  weak `rts` defaults and `__abort` are sections linked when called. `int main(void) { return 0; }`: 280 → 213 bytes.
+- Tests: test_assembler.sh (`.linkif` kept/dropped, a label at its start, the errors), test_crt0.sh (the size; atexit's
+  call and `__abort` kept when used).
+
 ### 8x16 characters (CHARY16): font45 `--tall`, `<font.h>`'s `font_tall`
 
 - `font45 convert <font> --charset ORDER --tall` writes 256 characters 8 wide and 16 high in the 4096-byte layout the

@@ -104,6 +104,7 @@ constexpr uint8_t  OPT_DEBUG_VARS    = 0x18; // debug info: variables, their typ
 constexpr uint8_t  OPT_IR            = 0x19; // the module's IR for link-time code generation (#1026, see below)
 constexpr uint8_t  OPT_BUDGET        = 0x1A; // __budget limits ln45 checks: their paths leave the object (#773, BudgetCheck.hpp)
 constexpr uint8_t  OPT_CALLTIME      = 0x1B; // the time of each exported routine, for exact budgets elsewhere (#1185, BudgetCheck.hpp)
+constexpr uint8_t  OPT_SECTCOND      = 0x1C; // sections kept only when a symbol is defined elsewhere (ca45 .linkif, #1264; see below)
 
 // OS identifier for MEGA65
 constexpr uint8_t  OPT_OS_MEGA65     = 0x05;
@@ -199,6 +200,49 @@ inline bool o45DecodeSections(const std::vector<uint8_t>& d, std::vector<O45Sect
 }
 
 // The OPT_SECTREF payloads for a list of references
+// OPT_SECTCOND payload: entries of section(2 LE) name (NUL-terminated):
+// the section (ca45 .linkif name ... .endlinkif) is kept only when another
+// object of the link defines name -- not this object's own (weak) default
+// -- and dropped otherwise, the code after it moving up. Such a section
+// is never merged with another; code may run into it and on out of it.
+// A linker that does not know the record keeps the section.
+struct O45SectCond {
+    uint16_t section = 0;
+    std::string name;
+};
+
+inline std::vector<std::vector<uint8_t>> o45EncodeSectConds(const std::vector<O45SectCond>& conds) {
+    std::vector<std::vector<uint8_t>> out;
+    std::vector<uint8_t> cur;
+    for (const auto& c : conds) {
+        std::string name = c.name.substr(0, 200);
+        std::vector<uint8_t> e{(uint8_t)c.section, (uint8_t)(c.section >> 8)};
+        e.insert(e.end(), name.begin(), name.end());
+        e.push_back(0);
+        if (cur.size() + e.size() > O45_OPT_PAYLOAD_MAX) { out.push_back(cur); cur.clear(); }
+        cur.insert(cur.end(), e.begin(), e.end());
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+inline bool o45DecodeSectConds(const std::vector<uint8_t>& d, std::vector<O45SectCond>& out) {
+    size_t p = 0;
+    while (p < d.size()) {
+        if (p + 3 > d.size()) return false;
+        O45SectCond c;
+        c.section = (uint16_t)(d[p] | (d[p + 1] << 8));
+        p += 2;
+        size_t e = p;
+        while (e < d.size() && d[e]) e++;
+        if (e >= d.size() || e == p) return false;
+        c.name.assign(d.begin() + p, d.begin() + e);
+        p = e + 1;
+        out.push_back(c);
+    }
+    return true;
+}
+
 inline std::vector<std::vector<uint8_t>> o45EncodeSectRefs(const std::vector<O45SectRef>& refs) {
     std::vector<std::vector<uint8_t>> out;
     std::vector<uint8_t> cur;

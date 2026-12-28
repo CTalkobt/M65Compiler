@@ -189,7 +189,8 @@ void buildFile(int parent, const Json& m) {
         int s = add(f, "Link sections (" + std::to_string(arr(m, "sections").size()) + ")");
         for (const auto& g : arr(m, "sections"))
             add(s, pad(g.strAt("seg"), 6) + hx(g.numAt("offset")) + "  " + pad(std::to_string((long)g.numAt("size")), 6) +
-                   "align " + pad(std::to_string((long)g.numAt("align")), 4) + g.strAt("name") + (g.boolAt("keep") ? " [keep]" : ""));
+                   "align " + pad(std::to_string((long)g.numAt("align")), 4) + g.strAt("name") + (g.boolAt("keep") ? " [keep]" : "") +
+                   (g.strAt("linkif").empty() ? std::string() : " [linkif " + g.strAt("linkif") + "]"));
     }
     if (!arr(m, "overlays").empty()) {
         int s = add(f, "Overlays (" + std::to_string(arr(m, "overlays").size()) + ")");

@@ -81,6 +81,9 @@ public:
     void addSectRefs(const std::vector<O45SectRef>& refs) {
         for (auto& rec : o45EncodeSectRefs(refs)) addOptionRaw(OPT_SECTREF, rec);
     }
+    void addSectConds(const std::vector<O45SectCond>& conds) {
+        for (auto& rec : o45EncodeSectConds(conds)) addOptionRaw(OPT_SECTCOND, rec);
+    }
 
     // Add the recommended default .o45 options (OPT_OS=MEGA65, OPT_ASM=ca45).
     void addDefaultOptions(const std::string& asmVersion = "ca45");

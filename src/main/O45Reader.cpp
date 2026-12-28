@@ -133,6 +133,10 @@ bool O45Reader::read(const std::vector<uint8_t>& data, O45File& out, std::string
             errorMsg = "malformed section reference record (OPT_SECTREF)";
             return false;
         }
+        if (opt.type == OPT_SECTCOND && !o45DecodeSectConds(opt.data, out.sectConds)) {
+            errorMsg = "malformed conditional section record (OPT_SECTCOND)";
+            return false;
+        }
 
         // Parse OPT_SEGATTR into structured segAttrs
         if (opt.type == OPT_SEGATTR && opt.data.size() >= 10) {
@@ -339,7 +343,13 @@ bool O45Reader::read(const std::vector<uint8_t>& data, O45File& out, std::string
                 return false;
             }
         }
-    } else if (!out.sectRefs.empty()) {
+        for (const auto& c : out.sectConds) {
+            if (c.section >= out.sections.size()) {
+                errorMsg = "conditional section record names a missing section";
+                return false;
+            }
+        }
+    } else if (!out.sectRefs.empty() || !out.sectConds.empty()) {
         errorMsg = "section references without a section table";
         return false;
     }

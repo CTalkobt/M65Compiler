@@ -2027,8 +2027,8 @@ bool AssemblerOptimizer::optimizeInternal(
                 auto* x = st[k].get();
                 const std::string& seg = x->segmentName;
                 if (x->type == AssemblerParser::Statement::DIRECTIVE) {
-                    if (x->dir.name == "split") open[seg] = nextSec++;
-                    else if (x->dir.name == "nosplit") open.erase(seg);
+                    if (x->dir.name == "split" || x->dir.name == "linkif") open[seg] = nextSec++;
+                    else if (x->dir.name == "nosplit" || x->dir.name == "endlinkif") open.erase(seg);
                 } else if (x->type == AssemblerParser::Statement::INSTRUCTION && x->instr.mnemonic == "proc") {
                     open[seg] = nextSec++;
                 }
@@ -2647,8 +2647,8 @@ bool AssemblerOptimizer::optimizeInternal(
             auto* st = parser->statements[i].get();
             const std::string& seg = st->segmentName;
             if (st->type == AssemblerParser::Statement::DIRECTIVE) {
-                if (st->dir.name == "split") open[seg] = next++;
-                else if (st->dir.name == "nosplit") open.erase(seg);
+                if (st->dir.name == "split" || st->dir.name == "linkif") open[seg] = next++;
+                else if (st->dir.name == "nosplit" || st->dir.name == "endlinkif") open.erase(seg);
             } else if (st->type == AssemblerParser::Statement::INSTRUCTION) {
                 if (st->instr.mnemonic == "proc") open[seg] = next++;
             }

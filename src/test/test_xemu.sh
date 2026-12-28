@@ -4886,7 +4886,7 @@ else
 fi
 # a program ending inside a stack share chosen (cc45 -fstack-size, ln45
 # --stack-size) is an error (#467); one ending below it links
-printf 'char big[43500];\nint main(void){ big[0]=1; return big[0]; }\n' > build/test/test_stack_share_in.c
+printf 'char big[43567];\nint main(void){ big[0]=1; return big[0]; }\n' > build/test/test_stack_share_in.c
 printf 'char big[30000];\nint main(void){ big[0]=1; return big[0]; }\n' > build/test/test_stack_share_ok.c
 if ! $CC -fstack-size=1024 build/test/test_stack_share_in.c -o build/test/test_stack_share_in.prg > build/test/test_stack_share_in.log 2>&1 &&
    grep -q "ln45: error: program ends at \$CD00, inside the 1024-byte stack share (\$CC00-\$CFFF)" build/test/test_stack_share_in.log &&

@@ -43,6 +43,7 @@ struct O45File {
     // Sections (OPT_SECTIONS / OPT_SECTREF): empty for an unsectioned object
     std::vector<O45Section> sections;
     std::vector<O45SectRef> sectRefs;
+    std::vector<O45SectCond> sectConds;   // (OPT_SECTCOND: .linkif sections)
 
     // Symbol tables
     struct Import {

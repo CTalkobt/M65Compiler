@@ -1185,6 +1185,23 @@ void AssemblerParser::pass1() {
                 functionSections = true;
                 stmt->size = 0;
             }
+            else if (stmt->dir.name == "linkif") {
+                // .linkif name — a section ln45 keeps only when another object
+                // defines name (not this file's weak default); dropped, the
+                // code after it moves up (#1264: crt0's calls of hooks a
+                // program does not have). Ended by .endlinkif
+                functionSections = true;
+                if (peek().type == AssemblerTokenType::IDENTIFIER)
+                    stmt->dir.arguments.push_back(advance().value);
+                else
+                    errors.push_back(formatDiagnostic(tokenFile(peek()), peek().line, peek().column, Severity::Error,
+                                                      "Expected symbol name after .linkif"));
+                stmt->size = 0;
+            }
+            else if (stmt->dir.name == "endlinkif") {
+                functionSections = true;   // (the section table checks it ends a .linkif)
+                stmt->size = 0;
+            }
             else if (stmt->dir.name == "split") {
                 // .split ["name"] — start a section in the current segment
                 if (peek().type == AssemblerTokenType::STRING_LITERAL || peek().type == AssemblerTokenType::IDENTIFIER)
@@ -2881,7 +2898,7 @@ void AssemblerParser::warnUnknownDirective(const AssemblerToken& tok) {
         "align", "array", "array_dims", "ascii", "assert", "balign", "basicUpstart", "bpbyte", "bpindex", "bpreserve", "bptop", "bss", "byte", "cleanup", "code", "const",
         "cpu", "data", "div1_fix", "dword", "endrepeat", "extern", "field_class", "field_count", "fill", "fillto",
         "fixed_prefix_size", "flag_clobbers", "float", "frame_size", "zar", "frameptr_zp", "func_flags", "function_sections",
-        "keep", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split", "budget", "endbudget", "loopbound",
+        "keep", "linkif", "endlinkif", "loop", "loop_vars", "nosplit", "opt", "overlay", "ref", "split", "budget", "endbudget", "loopbound",
         "dbg_type", "dbg_var", "global", "import", "incbin", "init", "loc", "local", "long", "noopt_start", "noopt_end", "org",
         "param_const", "param_sizes", "reg_clobbers", "repeat", "res", "sac", "screencode", "segment",
         "segmentOrder", "space", "text", "var", "var_field_array", "vtable_entry", "weak", "word", "zp", "zp_clobbers", "zpsym",

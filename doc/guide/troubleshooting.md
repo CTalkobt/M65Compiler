@@ -203,7 +203,7 @@ at `$C000`. ln45 checks what is left when it links (cc45 runs it in a one-step b
 #include <stdlib.h>
 
 #ifndef N
-#define N 40000
+#define N 40067
 #endif
 char table[N];
 
@@ -220,7 +220,7 @@ int main(void)
 ```console
 $ cc45 -O2 heap.c -o heap.prg
 ln45: warning: no heap: the program ends at $C900, at or above the heap's end $C000 (4096 bytes below the CPU stack top for the stack); malloc returns NULL. A smaller stack share (--stack-size, cc45 -fstack-size) or a heap elsewhere (__heap_start/__heap_end) makes room
-$ cc45 -O2 -DN=37000 heap.c -o heap.prg
+$ cc45 -O2 -DN=37067 heap.c -o heap.prg
 ln45: warning: only 768 bytes for the heap between the program end ($BD00) and $C000
 ```
 
@@ -239,7 +239,7 @@ With a stack share chosen, a program that reaches into it is an error:
 
 <!-- guide: fails -->
 ```console
-$ cc45 -O2 -DN=41000 -fstack-size=1024 heap.c -o heap.prg
+$ cc45 -O2 -DN=41067 -fstack-size=1024 heap.c -o heap.prg
 ln45: error: program ends at $CD00, inside the 1024-byte stack share ($CC00-$CFFF): make the program smaller, or the share smaller (--stack-size, cc45 -fstack-size)
 ```
 
@@ -251,7 +251,7 @@ reaches it.
 ```c
 #include <stdio.h>
 
-char table[43866];
+char table[43933];
 
 int main(void)
 {
