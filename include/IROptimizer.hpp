@@ -70,6 +70,8 @@ void leafPointerParamsToZp(Module& mod);
 // A ZP-convention leaf function keeps its parameters in the ZP parameter
 // block where the caller put them (nothing it runs can overwrite it)
 bool paramsStayInZp(const Function& fn);
+// inline asm of only sei / cli / clc / sec / cld / sed / clv: no block overwritten
+bool asmIsInert(const std::string& text);
 void removeDeadTemps(Module& mod);
 // a[x + c] with a global base: element x of the base + c*stride (after the passes)
 void foldElemIndexOffset(Module& mod);

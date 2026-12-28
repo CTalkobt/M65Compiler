@@ -323,6 +323,10 @@ private:
     std::map<uint32_t, AddCarry> addCarry_;
     std::map<uint32_t, uint32_t> addCarrySkip_;   // the add's dest -> its compare's
     std::string addCarryByte(const ir::Operand& op, int k);
+    // (u8)(x >> 8k), x a variable read where it is kept (its shift's one use
+    // the TRUNC just after): lda x+k, the shift not emitted
+    std::map<uint32_t, std::pair<ir::Operand, int>> varByte_;   // TRUNC dest -> (x, k)
+    std::map<uint32_t, uint32_t> varByteSkip_;                  // shift dest -> TRUNC dest
     // A byte ZEXT used once by a 16-bit add/sub, and/xor or compare: not
     // emitted; the use reads the byte where it lives and 0 above it
     std::map<uint32_t, ir::Operand> zextAlias_;

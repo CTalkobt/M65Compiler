@@ -2245,6 +2245,43 @@ else
     failed=$((failed + 1))
 fi
 
+# cc45 (dispatch's size): g's sei / cli asm leaves its parameters in the
+# parameter block (no entry thunk: g starts with sei); h's (u8)(x >> 8) of
+# a long parameter is lda $11; k's call through a pointer sets the jsr's
+# operand before the arguments are copied into $10-$13; n's long set to a
+# constant is lda #b / sta per byte, not the constant in A/X/Y/Z first
+cat > build/test/test_dsz.c << 'EOF2'
+typedef unsigned int (*op_t)(unsigned int, unsigned int);
+extern op_t tab[4];
+volatile unsigned char out[8];
+unsigned int g(unsigned int a, unsigned int b) { __asm__("sei"); a = a * 3u + b; __asm__("cli"); return a + b; }
+void h(unsigned long x) { unsigned long y = x ^ 0x01020304UL; out[0] = (unsigned char)(x >> 8); out[1] = (unsigned char)(y >> 24); }
+unsigned int k(unsigned int v, unsigned int i) { return tab[i & 3](v, i); }
+extern unsigned int ext(unsigned char);
+unsigned long n(unsigned char c) { unsigned long s = 0x12345678UL; while (c--) s += ext(c); return s; }
+EOF2
+dz_ok=1; dz_why=""
+for o in -O2 -Os; do
+    if ./bin/cc45 $o -fno-lto -c build/test/test_dsz.c -o build/test/test_dsz.o45 >/dev/null 2>&1 &&
+       ./bin/objdump45 -d build/test/test_dsz.o45 > build/test/test_dsz.txt &&
+       ./bin/cc45 $o -fno-lto -S build/test/test_dsz.c -o build/test/test_dsz.s45 >/dev/null 2>&1; then
+        awk '/<_g>:/{p=1;next} p && /^ +[0-9a-f]+:/{print; exit}' build/test/test_dsz.txt | grep -qP '\tsei' || { dz_ok=0; dz_why+=" $o:g"; }
+        awk '/<_h>:/{p=1} /<_k>:/{p=0} p' build/test/test_dsz.txt | grep -qP 'lda\t\$11' || { dz_ok=0; dz_why+=" $o:h"; }
+        K=$(awk '/proc _k/{p=1} /endproc/{p=0} p' build/test/test_dsz.s45)
+        cs=$(grep -n 'sta @__call_site' <<< "$K" | head -1 | cut -d: -f1); a0=$(grep -n 'sta \$10' <<< "$K" | head -1 | cut -d: -f1)
+        [ -n "$cs" ] && [ -n "$a0" ] && [ "$cs" -lt "$a0" ] || { dz_ok=0; dz_why+=" $o:k"; }
+        N=$(awk '/proc _n/{p=1} /endproc/{p=0} p' build/test/test_dsz.s45 | awk '/^@entry/{p=1} p && /bra /{exit} p')
+        { grep -q 'lda #18' <<< "$N" && grep -q 'sta _n__local_1+3' <<< "$N" && ! grep -q 'ldz' <<< "$N"; } || { dz_ok=0; dz_why+=" $o:n"; }
+    else dz_ok=0; dz_why+=" $o:build"; fi
+done
+if [ $dz_ok -eq 1 ]; then
+    echo "SUCCESS: sei / cli keep parameters in place; a long's byte read in place; a pointer call's jsr set first; a long constant byte by byte"
+    passed=$((passed + 1))
+else
+    echo "FAIL: dispatch size cases:$dz_why: $(tr '\n' ';' < build/test/test_dsz.txt | cut -c1-900)"
+    failed=$((failed + 1))
+fi
+
 if [ $failed -eq 0 ]; then
     echo "All tests passed!"
     exit 0
