@@ -2595,6 +2595,15 @@ for pbmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_loop_ptr_bound_xemu.c $pbname (compilation/linking failed)" "src/test-resources/test_loop_ptr_bound_xemu.c" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "$pbconv $pbopt" -- "test_loop_ptr_bound_$pbname" "build/test/test_loop_ptr_bound_${pbname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: a pointer a loop steps, read only as p[j] with j invariant: j's
+# offset added to p before the loop; a byte's doubling below 128; j past a
+# byte, changed in the loop, stepped before it; p read after it (#1272)
+for ifmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_nolto||-O2 -fno-lto"; do
+    IFS='|' read -r ifname ifconv ifopt <<< "$ifmode"
+    echo "Testing test_loop_index_fold_xemu.c ($ifname; #1272)..."
+    xemu_case "FAIL: test_loop_index_fold_xemu.c $ifname (compilation/linking failed)" "src/test-resources/test_loop_index_fold_xemu.c" "build/test/test_loop_index_fold_${ifname}_xemu.prg" "$ifconv $ifopt" -- "test_loop_index_fold_$ifname" "build/test/test_loop_index_fold_${ifname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: matmul's size: an element of a row through a pointer by a for-loop
 # counter as Y = k * size / lda (p),y; a preheader's counter just set to a
 # constant; a long built from bytes read back byte by byte; a byte value

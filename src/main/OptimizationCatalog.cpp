@@ -184,6 +184,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "LoopIndexFold", "Loop Index Fold",
+        "A pointer a loop steps by a constant, read in it only as p[i] with one i the loop does not change: i's offset added to p before the loop, the reads p itself (off at -Os)",
+        OptimizationCategory::SPEED, 2, -1, "-floop-index-fold", true, 3
+    });
+
+    catalog_.push_back({
         "LoopFill", "Loop Fill",
         "A counted loop filling a global byte array of more than 256 bytes with a constant (16 bytes or more) is one memset, a DMA fill job (off at -Os)",
         OptimizationCategory::SPEED, 1, -1, "-floop-fill", true, 3
@@ -378,6 +384,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"LoopFill",             OptimizationImpl::IR_PASS,   "", 1},
         {"LoopPointerBound",     OptimizationImpl::IR_PASS,   "", 1},
         {"LoopCountDown",        OptimizationImpl::IR_PASS,   "", 1},
+        {"LoopIndexFold",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
         {"PostIncrementSink",    OptimizationImpl::IR_PASS,   "", 1},

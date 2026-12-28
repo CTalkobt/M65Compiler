@@ -125,4 +125,6 @@ std::map<size_t, std::set<size_t>> naturalLoops(const Function& fn);
     void optimizeLoopCountDown(Module& mod);
     // a byte array's index stepped by a loop-invariant amount: a pointer stepped, tested against &a[K] (#1244)
     void optimizeLoopPointerBound(Module& mod);
+    // p[i] in a loop stepping p, i invariant: i's offset added to p before it (#1272)
+    void optimizeLoopIndexFold(Module& mod);
 }

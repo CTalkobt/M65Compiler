@@ -598,6 +598,8 @@ int main(int argc, char** argv) {
                 std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
                 std::cout << "  -floop-pointer-bound  A byte array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
+                std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
+                std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;
                 std::cout << "                 at the bottom (dec / bne; on from -O1)" << std::endl;
                 std::cout << "  -Roptir        Report IR optimizer actions to stderr" << std::endl;
@@ -815,6 +817,8 @@ int main(int argc, char** argv) {
                 config.optOverrides.emplace("LoopFill", false);
                 // (the loop twice: its pointer form and as written, #1244)
                 config.optOverrides.emplace("LoopPointerBound", false);
+                // (the offset's add before the loop: larger, #1272)
+                config.optOverrides.emplace("LoopIndexFold", false);
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;
