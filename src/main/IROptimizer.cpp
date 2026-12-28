@@ -6762,6 +6762,101 @@ void markLoopBounds(Module& mod) {
     }
 }
 
+// Whether a loop's first test is known to pass (#1272): the variable the
+// test (block h) compares with a constant was set to a constant on the way
+// in -- in block pred, the one the loop is entered from, or in the blocks
+// only falling into it. A rotated loop's entry then goes to the body, not
+// to the test (optimizeLoopRotation; forCounterMax takes that entry).
+static bool loopEntryTestHolds(const Function& fn, size_t h, size_t pred, const std::string& bodyLabel) {
+    const Block& H = fn.blocks[h];
+    const Inst* cmp = nullptr;
+    for (size_t k = 0; k + 1 < H.insts.size(); k++) {
+        const Inst& in = H.insts[k];
+        if (in.op == Op::NOP || in.op == Op::MARK) continue;
+        if (cmp) return false;          // (one instruction: the compare)
+        cmp = &in;
+    }
+    const Inst& bc = H.insts.back();
+    if (!cmp || !bc.src1.isVreg() || !cmp->dest.isVreg() || cmp->dest.vregId != bc.src1.vregId) return false;
+    switch (cmp->op) {
+        case Op::CMP_EQ: case Op::CMP_NE: case Op::CMP_LT: case Op::CMP_LE: case Op::CMP_GT: case Op::CMP_GE:
+        case Op::CMP_LTU: case Op::CMP_LEU: case Op::CMP_GTU: case Op::CMP_GEU:
+            break;
+        default:
+            return false;
+    }
+    if (!cmp->src1.isVreg() || !cmp->src2.isImm()) return false;
+    const uint32_t v = cmp->src1.vregId;
+    int bytes = typeSize(cmp->resultType);
+    if (bytes != 1 && bytes != 2 && bytes != 4) return false;
+    // the blocks' entries: one from a block that falls or branches into
+    // the next is the only one (labels taken, switches: no)
+    std::map<std::string, int> refs;
+    for (const auto& b : fn.blocks)
+        for (const auto& in : b.insts) {
+            if (in.op == Op::SWITCH || in.op == Op::BR_INDIRECT || in.op == Op::ADDR_LABEL) return false;
+            for (const Operand* o : {&in.dest, &in.src1, &in.src2})
+                if (o->kind == OperandKind::LABEL) refs[o->name]++;
+        }
+    auto terminates = [](const Block& b) {
+        if (b.insts.empty()) return false;
+        switch (b.insts.back().op) {
+            case Op::BR: case Op::BR_COND: case Op::RET: case Op::RET_VOID: return true;
+            default: return false;
+        }
+    };
+    // the variable's value at the end of the block before H: its last store
+    // there, or (none) at the end of the one block leading into it
+    bool known = false;
+    int64_t val = 0;
+    for (size_t j = pred + 1; j-- > 0;) {
+        const Block& P = fn.blocks[j];
+        std::map<uint32_t, int64_t> consts;   // (a CONST's value, for a store of it)
+        bool stored = false;
+        for (const auto& in : P.insts) {
+            if (in.op == Op::ASM_INLINE || in.op == Op::CALL_INDIRECT) return false;
+            if (in.op == Op::CONST && in.dest.isVreg()) consts[in.dest.vregId] = in.src1.immVal;
+            if (in.op == Op::STORE && in.src2.isVreg() && in.src2.vregId == v) {
+                stored = true;
+                if (in.src1.isImm()) val = in.src1.immVal;
+                else if (in.src1.isVreg() && consts.count(in.src1.vregId)) val = consts[in.src1.vregId];
+                else return false;          // (set to what is not known)
+            } else if (in.dest.isVreg() && in.dest.vregId == v) {
+                return false;
+            }
+        }
+        if (stored) { known = true; break; }
+        if (j == 0 || pred - j > 4) return false;
+        const Block& Q = fn.blocks[j - 1];
+        bool qBranches = !Q.insts.empty() && Q.insts.back().op == Op::BR && Q.insts.back().src1.name == P.label;
+        if (terminates(Q) && !qBranches) return false;
+        auto r = refs.find(P.label);
+        if ((r == refs.end() ? 0 : r->second) != (qBranches ? 1 : 0)) return false;   // (entered from elsewhere too)
+    }
+    if (!known) return false;
+    uint64_t mask = bytes == 4 ? 0xFFFFFFFFull : (1ull << (8 * bytes)) - 1;
+    uint64_t a = (uint64_t)val & mask, b = (uint64_t)cmp->src2.immVal & mask;
+    int64_t sa = (int64_t)a, sb = (int64_t)b;
+    uint64_t sign = 1ull << (8 * bytes - 1);
+    if (a & sign) sa = (int64_t)(a | ~mask);
+    if (b & sign) sb = (int64_t)(b | ~mask);
+    bool r;
+    switch (cmp->op) {
+        case Op::CMP_EQ: r = a == b; break;
+        case Op::CMP_NE: r = a != b; break;
+        case Op::CMP_LT: r = sa < sb; break;
+        case Op::CMP_LE: r = sa <= sb; break;
+        case Op::CMP_GT: r = sa > sb; break;
+        case Op::CMP_GE: r = sa >= sb; break;
+        case Op::CMP_LTU: r = a < b; break;
+        case Op::CMP_LEU: r = a <= b; break;
+        case Op::CMP_GTU: r = a > b; break;
+        default: r = a >= b; break;
+    }
+    // (the branch's true arm the body, or its false one)
+    return bc.dest.name == bodyLabel ? r : (bc.src2.name == bodyLabel && !r);
+}
+
 // The largest value of each for-loop counter in each block of the loop's
 // body: the test (k < K, k <= K, unsigned, K a constant) has just passed
 // there, and the body does not write k, take its address or let anything
@@ -6833,15 +6928,23 @@ std::map<size_t, std::map<uint32_t, int64_t>> forCounterMax(const Function& fn) 
                 if (rd && !wrote) readFirst = true;
                 if (writes(i)) wrote = true;
             }
+            // (back to the test: a branch, or rotated, #138, falling into it)
             const Inst& ib = fn.blocks[inc].insts.empty() ? br : fn.blocks[inc].insts.back();
-            if ((wrote && !readFirst) || ib.op != Op::BR || ib.src1.name != cl) ok = false;
+            bool back = ib.op == Op::BR && ib.src1.name == cl;
+            bool falls = c == inc + 1 && (fn.blocks[inc].insts.empty() ||
+                                          (ib.op != Op::BR && ib.op != Op::BR_COND && ib.op != Op::RET &&
+                                           ib.op != Op::RET_VOID && ib.op != Op::BR_INDIRECT && ib.op != Op::SWITCH));
+            if ((wrote && !readFirst) || !(back || falls)) ok = false;
         }
         if (!ok) continue;
         if (body != c + 1) {
+            // the block before the body ends in a jump, or falls in with the
+            // first test known to pass (a rotated loop's entry, #1272)
             const Block& pb = fn.blocks[body - 1];
-            if (pb.insts.empty()) continue;
-            Op last = pb.insts.back().op;
-            if (last != Op::BR && last != Op::RET && last != Op::RET_VOID && last != Op::BR_INDIRECT) continue;
+            Op last = pb.insts.empty() ? Op::NOP : pb.insts.back().op;
+            if (last != Op::BR && last != Op::RET && last != Op::RET_VOID && last != Op::BR_INDIRECT &&
+                (last == Op::BR_COND || last == Op::SWITCH || !loopEntryTestHolds(fn, c, body - 1, br.dest.name)))
+                continue;
         }
         if (br.src2.kind == OperandKind::LABEL && br.src2.name == br.dest.name) continue;
         for (size_t b = body; b < inc; b++) {
@@ -8166,6 +8269,36 @@ std::set<std::string> speedBudgetBlocks(const Function& fn) {
     return in;
 }
 
+// Whether the loop at head (its test) ends its latch by adding a byte
+// constant (2-255; +1 is inw) to a 16-bit value in place (a pointer
+// stepped by its row, #548: lda / clc / adc #k / sta / bcc / inc). Unrotated, that bcc goes to the
+// test at the top, which falls into the body: one branch a pass. Rotated,
+// it skips the inc into the test, whose branch goes back: two, both taken
+// (matmul's inner loop: 944 CIA ticks more, #1272). -O2 leaves such a loop
+// as it is; the rotation saves only its bra's 2 bytes there.
+bool loopLatchStepsByCarry(const Function& fn, const std::string& head) {
+    size_t latch = SIZE_MAX;
+    for (size_t b = 0; b < fn.blocks.size(); b++) {
+        const Block& B = fn.blocks[b];
+        if (!B.insts.empty() && B.insts.back().op == Op::BR && B.insts.back().src1.name == head) latch = b;
+    }
+    if (latch == SIZE_MAX) return false;
+    const auto& ins = fn.blocks[latch].insts;
+    // the last instruction before the branch: store %x, %v
+    size_t k = ins.size() - 1;
+    while (k-- > 0 && (ins[k].op == Op::NOP || ins[k].op == Op::MARK)) {}
+    if (k >= ins.size()) return false;
+    const Inst& st = ins[k];
+    if (st.op != Op::STORE || !st.src1.isVreg() || !st.src2.isVreg() || typeSize(st.resultType) != 2) return false;
+    for (size_t j = k; j-- > 0;) {
+        const Inst& a = ins[j];
+        if (!a.dest.isVreg() || a.dest.vregId != st.src1.vregId) continue;
+        return a.op == Op::ADD && a.src1.isVreg() && a.src1.vregId == st.src2.vregId && a.src2.isImm() &&
+               a.src2.immVal > 1 && a.src2.immVal < 256;   // (+1: inw, no branch)
+    }
+    return false;
+}
+
 std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool(const Function&)>& on,
                                            const std::function<bool(const Function&, const std::string&)>& loop) {
     std::set<std::string> rotated;
@@ -8204,9 +8337,33 @@ std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool
             // (the exit after the latch, or before the loop: an outer loop's
             // test the inner one's end was merged into, #1251)
             if (in != h + 1 || (out <= latch && out >= h)) continue;
-            // the block before falls into H: it branches there now
+            // the block before falls into H: it branches there now -- or,
+            // the first test known to pass, falls into the body (#1272)
             Block& P = fn.blocks[h - 1];
-            if (!ends(P)) {
+            const bool skip = loopEntryTestHolds(fn, h, h - 1, fn.blocks[in].label);
+            const bool brH = !P.insts.empty() && P.insts.back().op == Op::BR && P.insts.back().src1.name == H.label;
+            if (skip && (brH || !ends(P))) {
+                if (brH) P.insts.pop_back();
+                // (the loop's head is the body now: its bound goes there,
+                // where the cycle budget looks for it -- one less: the test
+                // ran once more than the body, the last time failing; now
+                // each run of the body is one of the test's)
+                Block& body = fn.blocks[in];
+                for (size_t k = 0; k < H.insts.size();) {
+                    if (H.insts[k].op == Op::MARK && H.insts[k].asmText.compare(0, 11, ".loopbound ") == 0) {
+                        Inst m = H.insts[k];
+                        long n = std::strtol(m.asmText.c_str() + 11, nullptr, 10);
+                        size_t e = m.asmText.find_first_not_of("0123456789", 11);
+                        std::string rest = e == std::string::npos ? std::string() : m.asmText.substr(e);
+                        if (n > 1) m.asmText = ".loopbound " + std::to_string(n - 1) + rest;
+                        body.insts.insert(body.insts.begin(), m);
+                        H.insts.erase(H.insts.begin() + k);
+                    } else {
+                        k++;
+                    }
+                }
+                trace("rotate", fn.name, "@" + H.label + ": the first test passes, into @" + fn.blocks[in].label, bc.loc);
+            } else if (!ends(P)) {
                 Inst br;
                 br.op = Op::BR;
                 br.src1 = Operand::label(H.label);

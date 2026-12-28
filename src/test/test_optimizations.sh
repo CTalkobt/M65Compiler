@@ -230,6 +230,17 @@ TCC -O2 -Roptir -c rot2.c -o rot2.o45 2>&1 | grep -q "^\[rotate\] _count: kept" 
 TCC -Os -Roptir -c rot2.c -o rot2.o45 2>&1 | grep -q "^\[rotate\]" && fail "-Os rotates loops" || pass
 TCC -Os -frotate-loops -Roptir -c rot2.c -o rot2.o45 2>&1 | grep -q "^\[rotate\] _count .*@while_cond0 after" && pass || fail "-Os -frotate-loops does not rotate"
 ls $T/temp_*_trial* >/dev/null 2>&1 && fail "trial files left behind" || pass
+# ... entered at the body when its first test is known to pass (#1272): the
+# counter set to a constant before it, i = 0 < 4: no bra, one bcc back
+printf 'unsigned char buf[100];\nvoid fill4(void) { unsigned char i; for (i = 0; i < 4; i++) buf[i] = i; }\n' > $T/rot3.c
+TCC -O2 -Roptir -c rot3.c -o rot3.o45 2>&1 | grep -q "^\[rotate\] _fill4: kept (14 -> 12 bytes)" && pass || fail "fill4's rotation not kept at 12 bytes"
+dis=$(./bin/objdump45 -d $T/rot3.o45 | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | awk '{print $1}' | tr '\n' ' ')
+[ "$dis" = "ldy tya sta iny cpy bcc rts " ] && pass || fail "fill4's loop entered by a branch: $dis"
+# ... and not at -O2 where its latch steps a pointer by a row (#1272: the
+# step's bcc is the way round unrotated, one branch a pass; rotated, two)
+printf 'unsigned int m[10][20];\nunsigned int col(unsigned char j) { unsigned int s = 0; unsigned char i; for (i = 0; i < 10; i++) s += m[i][j]; return s; }\n' > $T/rot4.c
+TCC -O2 -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\]" && fail "col's loop rotated at -O2" || pass
+TCC -O2 -frotate-loops -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\] _col" && pass || fail "-frotate-loops does not rotate col's loop"
 
 # ca45: a label reached only by a backward branch (a reset label between)
 # starts with the registers at the branch: f's body does not reload A; g's
