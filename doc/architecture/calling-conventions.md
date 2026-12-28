@@ -264,8 +264,13 @@ A function uses SAC unless one of these applies:
 
   A function that calls itself without any of these keeps static allocation
   (#1013). Before each call of itself it pushes the bytes of its static block
-  that are still needed after the call: the parameters and locals live across
-  it, a run of three or more bytes side by side by a loop. It pushes them
+  that are still needed after the call: the parameters and locals live after
+  it on some path through the function's blocks (#1253: a result variable set
+  on the other branch and written after the call before it is read is not
+  pushed), a run of three or more bytes side by side by a loop. A ZP-convention
+  function then copies the arguments from the parameter block into its slots
+  itself and calls `_f__sac`, past its entry thunk (in an object, `__zp_args`'
+  copy loop, which would run on every call: fib 155,445 → 62,863 CIA ticks). It pushes them
   before the call's arguments are stored into its own parameter slots, and
   pulls them back after the result is stored. The slot a call of another
   function returns a float to (its address the call's first argument, read

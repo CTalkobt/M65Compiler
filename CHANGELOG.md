@@ -4,6 +4,25 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: fib and sieve ahead of Oscar64 (#1253)
+
+- cc45: a function in static allocation that calls itself (#1013) pushes before each self-call only the bytes live
+  after it over the function's blocks (fib: 2, not 4: the result set on the other branch is not); a ZP-convention one
+  copies its arguments from the parameter block into its slots itself and calls `_f__sac`, past the entry thunk (in
+  an object `__zp_args`' copy loop, run on every call).
+- ca45's base-page dead-store pass: `jsr` to the proc itself (its name or a label in it) reads every byte. It took
+  the self-call's argument stores as dead.
+- ca45 SeqExtract: a proc that calls itself is left inline, as a loop is (fib -O3 had its argument copy in a `bsr`
+  routine).
+- ca45 (LoopRegs): a loop-invariant `lda #<_a` / `sta __zp_scratch` (cc45's element store with the index's low byte in
+  Y) moves to the loop's way in, in a register not read there.
+- ca45 RedundantLoad: `lda zp` after `ldy zp` (and the like), the byte unchanged, is `tya`, once LoopRegs is done; a
+  store through a pointer in a cc45 proc keeps what is known of its pool and its `.zar` block.
+- CIA ticks: fib 155,445 → 62,863 at -O2 (75,348 → 62,863 at -O3; Oscar64 133,967), sieve 344,665 → 317,934 at -O2
+  and -O3 (Oscar64 341,458); the others unchanged.
+- Tests: `test_self_call_xemu.c` (-O2 both conventions, -O3, -Os, -O0), test_compiler.sh, test_assembler.sh
+  (`inq` / `deq` on memory: the `ldx` after `lda` of the same byte may be `tax`).
+
 ### cc45 / ca45: crc32 and sort ahead of Oscar64 (#1251)
 
 - cc45 `-floop-count-down` (from -O1, also at -Os): a counted loop whose variable only counts (read nowhere but its

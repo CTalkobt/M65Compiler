@@ -8015,6 +8015,95 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
             }
         }
     }
+    // (live after the call over the blocks, #1253: a range that spans the
+    // call only as a line, a value set on another path and next read after
+    // a write past the call, is not saved. A store to a local's slot writes
+    // it; a value made before the call from one and live after it keeps it)
+    std::set<uint32_t> liveAfter;
+    bool cfgKnown = true;
+    {
+        const auto& F = *currentFn_;
+        const int nb = (int)F.blocks.size();
+        std::map<std::string, int> labelIdx;
+        for (int b = 0; b < nb; b++) labelIdx[F.blocks[b].label] = b;
+        std::vector<std::vector<int>> succ(nb);
+        int cb = -1, cpos = -1;
+        for (int b = 0; b < nb && cfgKnown; b++) {
+            const auto& insts = F.blocks[b].insts;
+            auto edge = [&](const std::string& l) {
+                auto it = labelIdx.find(l);
+                if (it == labelIdx.end()) cfgKnown = false; else succ[b].push_back(it->second);
+            };
+            for (size_t i = 0; i < insts.size(); i++) {
+                const auto& in = insts[i];
+                if (&in == &inst) { cb = b; cpos = (int)i; }
+                if (in.op == ir::Op::BR_INDIRECT || in.op == ir::Op::ASM_INLINE || in.op == ir::Op::PHI ||
+                    in.op == ir::Op::ADDR_LABEL)
+                    cfgKnown = false;
+                if (in.op == ir::Op::BR || in.op == ir::Op::BR_COND || in.op == ir::Op::SWITCH) {
+                    for (const ir::Operand* o : {&in.dest, &in.src1, &in.src2})
+                        if (o->kind == ir::OperandKind::LABEL) edge(o->name);
+                    for (const auto& a : in.args) if (a.kind == ir::OperandKind::LABEL) edge(a.name);
+                }
+                for (const auto& c : in.switchCases) edge(c.second);
+            }
+            bool falls = true;
+            if (!insts.empty()) {
+                ir::Op last = insts.back().op;
+                if (last == ir::Op::BR || last == ir::Op::RET || last == ir::Op::RET_VOID || last == ir::Op::SWITCH)
+                    falls = false;
+            }
+            if (falls && b + 1 < nb) succ[b].push_back(b + 1);
+        }
+        if (cb < 0) cfgKnown = false;
+        auto writesSlot = [&](const ir::Inst& in, uint32_t& v) {
+            if (in.op == ir::Op::STORE && in.args.empty() && in.src2.isVreg() &&
+                F.localSlotVregs.count(in.src2.vregId) && !F.memoryVregs.count(in.src2.vregId)) {
+                v = in.src2.vregId;
+                return true;
+            }
+            return false;
+        };
+        // (one instruction backwards: its definition out, its reads in)
+        auto step = [&](const ir::Inst& in, std::set<uint32_t>& l) {
+            uint32_t w;
+            bool ws = writesSlot(in, w);
+            if (ws) l.erase(w);
+            else if (in.dest.isVreg() && in.op != ir::Op::STORE) l.erase(in.dest.vregId);
+            for (const ir::Operand* o : {&in.src1, &in.src2})
+                if (o->isVreg() && !(ws && o == &in.src2)) l.insert(o->vregId);
+            if (in.op == ir::Op::STORE && in.dest.isVreg()) l.insert(in.dest.vregId);
+            for (const auto& a : in.args) if (a.isVreg()) l.insert(a.vregId);
+            for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) l.insert(ph.first.vregId);
+        };
+        if (cfgKnown) {
+            std::vector<std::set<uint32_t>> in(nb), out(nb);
+            for (bool ch = true; ch;) {
+                ch = false;
+                for (int b = nb - 1; b >= 0; b--) {
+                    std::set<uint32_t> o;
+                    for (int s2 : succ[b]) o.insert(in[s2].begin(), in[s2].end());
+                    std::set<uint32_t> l = o;
+                    const auto& insts = F.blocks[b].insts;
+                    for (int i = (int)insts.size() - 1; i >= 0; i--) step(insts[i], l);
+                    if (o != out[b] || l != in[b]) { out[b] = std::move(o); in[b] = std::move(l); ch = true; }
+                }
+            }
+            liveAfter = out[cb];
+            const auto& insts = F.blocks[cb].insts;
+            for (int i = (int)insts.size() - 1; i > cpos; i--) step(insts[i], liveAfter);
+            // (a value made from another, live after the call: the other kept,
+            // its slot may be read at the use)
+            for (bool ch = true; ch;) {
+                ch = false;
+                for (const auto& b : F.blocks)
+                    for (const auto& i2 : b.insts)
+                        if (i2.dest.isVreg() && i2.op != ir::Op::STORE && liveAfter.count(i2.dest.vregId))
+                            for (const ir::Operand* o : {&i2.src1, &i2.src2})
+                                if (o->isVreg() && liveAfter.insert(o->vregId).second) ch = true;
+            }
+        }
+    }
     std::vector<std::pair<int, int>> slots;   // (offset in <fn>__ar, size)
     std::vector<std::string> zp;              // (a byte elsewhere: the base page)
     // (every buffer: what an outer call was given may be one, read and
@@ -8027,6 +8116,7 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
         if (!(r.firstDef <= ci && r.lastUse > ci)) continue;
         if (inst.dest.isVreg() && r.vregId == inst.dest.vregId) continue;
         if (copied.count(r.vregId)) continue;   // (its value after the call: the buffer's)
+        if (cfgKnown && !liveAfter.count(r.vregId)) continue;   // (dead after the call)
         if (!alloc_.hasAlloc(r.vregId)) continue;
         auto a = alloc_.getAlloc(r.vregId);
         if (a.loc == VRegAllocator::IN_FRAME) {
@@ -12685,6 +12775,30 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     auto cm = functionClobberMasks_.find(inst.src1.name);
                     bool clobbersX = cm == functionClobberMasks_.end() || (cm->second & (1 << REG_X));
                     if (!inst.isRegparm && clobbersX) emitComment(kXFreeCall);
+                    // (a self-call of a function in static allocation, its
+                    // live slots pushed: the entry thunk's copy of the
+                    // parameter block into its slots here, inline, and the
+                    // call past the thunk; the thunk may be __zp_args' loop,
+                    // run on every call, #1253)
+                    const ir::Function* sf = currentFn_;
+                    if (inSelfCall_ && currentFunctionUseSAC_ && sf && inst.src1.name == sf->name &&
+                        sf->conv == ir::CallConv::ZP && !sf->isVariadic && !sf->isRegparm &&
+                        !isZeroAllocLeaf(sf->name, *sf)) {
+                        int zo = (int)zeroPageStart_ + 8;
+                        for (size_t i = 0; i < sf->paramTypes.size(); i++) {
+                            std::string pName = (i < sf->paramNames.size() && !sf->paramNames[i].empty())
+                                ? sf->paramNames[i] : std::to_string(i);
+                            int pSize = ir::typeSize(sf->paramTypes[i]);
+                            auto zv = zarVregs_.find((uint32_t)i);
+                            for (int b = 0; b < pSize && !zpParams_.count((uint32_t)i); b++) {
+                                emit("lda $" + hex8((uint8_t)(zo + b)));
+                                if (zv != zarVregs_.end()) emit("sta $" + hex8((uint8_t)(zv->second + b)));
+                                else emit("sta " + sf->name + "__param_" + pName + (b ? "+" + std::to_string(b) : std::string()));
+                            }
+                            zo += (pSize < 2) ? 2 : pSize;
+                        }
+                        emitJsr(sf->name + "__sac", sf->name);
+                    } else
                     emitJsr(inst.src1.name, inst.src1.name);
                     // (a call's data after the jsr, which the routine returns past:
                     // basic45's array accesses, #486)
