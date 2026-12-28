@@ -4362,6 +4362,258 @@ void optimizeLoopStrengthReduction(Module& mod) {
     }
 }
 
+// A pointer variable the loop steps by a constant (p = p + c, as
+// LoopStrengthReduction's &b[k][0]) whose every read in it is p[i], one i
+// the loop does not change (b[k][j] in the k loop): i's offset added to p
+// once before the loop, the reads p itself (#1272: no doubling of j on
+// every pass). p read nowhere else.
+static void foldInvariantIndex(Function& fn);
+void optimizeLoopIndexFold(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "LoopIndexFold") || fn.staticLinkVreg >= 0) continue;
+        foldInvariantIndex(fn);
+    }
+}
+
+static void foldInvariantIndex(Function& fn) {
+    if (fn.blocks.size() < 2) return;
+    std::set<uint32_t> addrTaken;
+    for (const auto& blk : fn.blocks)
+        for (const auto& in : blk.insts)
+            if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
+    auto plainSlot = [&](uint32_t v) {
+        return fn.localSlotVregs.count(v) && !fn.memoryVregs.count(v) && !fn.volatileVregs.count(v) &&
+               !addrTaken.count(v);
+    };
+    for (bool again = true; again;) {
+        again = false;
+        auto loops = naturalLoops(fn);
+        std::vector<std::pair<size_t, std::set<size_t>>> order(loops.begin(), loops.end());
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.second.size() < b.second.size(); });
+        std::vector<std::vector<size_t>> succs, preds;
+        blockGraph(fn, succs, preds);
+        std::map<uint32_t, int> defCount;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) if (in.dest.isVreg()) defCount[in.dest.vregId]++;
+        for (const auto& [header, L] : order) {
+            bool asmIn = false;
+            std::map<uint32_t, int> storedIn;   // the slots the loop stores
+            for (size_t bi : L)
+                for (const auto& in : fn.blocks[bi].insts) {
+                    if (in.op == Op::ASM_INLINE) asmIn = true;
+                    if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.src2.isVreg()) storedIn[in.src2.vregId]++;
+                }
+            if (asmIn) continue;
+            for (auto [p, nStores] : storedIn) {
+                if (nStores != 1 || !plainSlot(p)) continue;
+                auto pt = fn.vregTypes.find(p);
+                if (pt == fn.vregTypes.end() || pt->second != Type::PTR) continue;
+                // every appearance of p: its step and p[i] in the loop, stores outside it
+                bool ok = true;
+                uint32_t stepTmp = 0;
+                const Inst* elem = nullptr;
+                std::vector<std::pair<size_t, size_t>> elems;
+                auto isP = [&](const Operand& o) { return o.isVreg() && o.vregId == p; };
+                for (size_t bi = 0; bi < fn.blocks.size() && ok; bi++) {
+                    bool in = L.count(bi);
+                    const auto& insts = fn.blocks[bi].insts;
+                    for (size_t ii = 0; ii < insts.size() && ok; ii++) {
+                        const auto& x = insts[ii];
+                        bool any = isP(x.src1) || isP(x.src2) || isP(x.dest);
+                        for (const auto& a : x.args) any = any || isP(a);
+                        for (const auto& ph : x.phiIncoming) any = any || isP(ph.first);
+                        if (!any) continue;
+                        if (x.op == Op::STORE && isP(x.src2) && !isP(x.src1) && !isP(x.dest) && x.args.empty()) {
+                            if (in) {
+                                if (!x.src1.isVreg()) ok = false;
+                                else stepTmp = x.src1.vregId;
+                            }
+                            continue;
+                        }
+                        bool extra = isP(x.dest) || !x.phiIncoming.empty() || isP(x.src2);
+                        for (const auto& a : x.args) extra = extra || isP(a);
+                        if (!in || extra) { ok = false; break; }
+                        if (x.op == Op::ADD && x.src2.isImm() && x.dest.isVreg()) continue;   // (the step: below)
+                        if (x.op == Op::ADDR_ELEM && x.args.size() == 1 && x.args[0].isImm() && x.dest.isVreg() &&
+                            x.src2.isVreg()) {
+                            if (elem && (elem->src2.vregId != x.src2.vregId || elem->args[0].immVal != x.args[0].immVal ||
+                                         elem->elemOffset != x.elemOffset)) { ok = false; break; }
+                            elem = &x;
+                            elems.push_back({bi, ii});
+                            continue;
+                        }
+                        ok = false;
+                    }
+                }
+                if (!ok || !elem || !stepTmp || defCount[stepTmp] != 1) continue;
+                // the step: stepTmp = p + c, p's store its only reader
+                bool stepOk = false;
+                int stepReads = 0;
+                for (const auto& blk : fn.blocks)
+                    for (const auto& x : blk.insts) {
+                        if (x.dest.isVreg() && x.dest.vregId == stepTmp)
+                            stepOk = L.count(&blk - &fn.blocks[0]) && x.op == Op::ADD && isP(x.src1) && x.src2.isImm();
+                        auto r = [&](const Operand& o) { return o.isVreg() && o.vregId == stepTmp; };
+                        if (r(x.src1) || r(x.src2) || (x.dest.isVreg() && x.op == Op::STORE && r(x.dest))) stepReads++;
+                        for (const auto& a : x.args) if (r(a)) stepReads++;
+                        for (const auto& ph : x.phiIncoming) if (r(ph.first)) stepReads++;
+                    }
+                if (!stepOk || stepReads != 1) continue;
+                // the index: a local the loop does not set
+                uint32_t iv = elem->src2.vregId;
+                if (!plainSlot(iv) || storedIn.count(iv)) continue;
+                auto it = fn.vregTypes.find(iv);
+                if (it == fn.vregTypes.end() || (it->second != Type::I8 && it->second != Type::I16)) continue;
+                // the ways in from outside: each adds the offset in
+                std::vector<size_t> ins;
+                for (size_t pb : preds[header]) if (!L.count(pb)) ins.push_back(pb);
+                if (ins.empty()) continue;
+                Inst proto = *elem;
+                // i below N where p's start is set (pb): an enclosing loop
+                // entered only while i < N (an unsigned compare with a
+                // constant in its header), i set in it nowhere a path to pb
+                // takes without passing that test. Then i * size fits a byte
+                // (no carry into a high byte to add)
+                auto boundAt = [&](size_t pb) -> int64_t {
+                    const std::set<size_t>* L2 = nullptr;
+                    size_t h2 = 0;
+                    for (const auto& [h, LL] : loops)
+                        if (h != header && LL.count(pb) && LL.count(header) && h != pb &&
+                            (!L2 || LL.size() < L2->size())) { L2 = &LL; h2 = h; }
+                    if (!L2) return -1;
+                    const auto& hi = fn.blocks[h2].insts;
+                    if (hi.empty() || hi.back().op != Op::BR_COND || !hi.back().src1.isVreg()) return -1;
+                    const auto& br = hi.back();
+                    auto bi1 = std::find_if(fn.blocks.begin(), fn.blocks.end(), [&](const Block& b) { return b.label == br.dest.name; });
+                    auto bi2 = std::find_if(fn.blocks.begin(), fn.blocks.end(), [&](const Block& b) { return b.label == br.src2.name; });
+                    if (bi1 == fn.blocks.end() || bi2 == fn.blocks.end()) return -1;
+                    if (!L2->count(bi1 - fn.blocks.begin()) || L2->count(bi2 - fn.blocks.begin())) return -1;
+                    int64_t n = -1;
+                    for (const auto& c : hi)
+                        if (c.dest.isVreg() && c.dest.vregId == br.src1.vregId) {
+                            if (defCount[c.dest.vregId] == 1 && c.op == Op::CMP_LTU && c.src1.isVreg() &&
+                                c.src1.vregId == iv && c.src2.isImm() && c.src2.immVal > 0 && c.src2.immVal <= 0xFFFF)
+                                n = c.src2.immVal;
+                            else return -1;
+                        }
+                    if (n < 0) return -1;
+                    // (the header's own stores of i before its test, and every store's way to pb)
+                    for (size_t bi : *L2)
+                        for (const auto& x : fn.blocks[bi].insts) {
+                            if (!((x.op == Op::STORE || x.op == Op::STORE_ZP) && x.src2.isVreg() && x.src2.vregId == iv) &&
+                                !(x.dest.isVreg() && x.dest.vregId == iv))
+                                continue;
+                            if (bi == pb || bi == h2) return -1;
+                            std::set<size_t> seen;
+                            std::vector<size_t> w;
+                            for (size_t y : succs[bi]) if (y != h2 && seen.insert(y).second) w.push_back(y);
+                            while (!w.empty()) {
+                                size_t y = w.back();
+                                w.pop_back();
+                                if (y == pb) return -1;
+                                for (size_t z : succs[y]) if (z != h2 && seen.insert(z).second) w.push_back(z);
+                            }
+                        }
+                    return n - 1;
+                };
+                for (size_t pb : ins) {
+                    auto& insts = fn.blocks[pb].insts;
+                    size_t at = insts.size();
+                    if (at && (insts[at - 1].op == Op::BR || insts[at - 1].op == Op::BR_COND ||
+                               insts[at - 1].op == Op::SWITCH || insts[at - 1].op == Op::BR_INDIRECT)) {
+                        at--;
+                        const auto& br = insts[at];
+                        if (br.op == Op::BR_COND && at && br.src1.isVreg() && insts[at - 1].dest.isVreg() &&
+                            insts[at - 1].dest.vregId == br.src1.vregId) at--;
+                    }
+                    uint32_t t = fn.allocVreg();
+                    fn.vregTypes[t] = Type::PTR;
+                    Inst a = proto;
+                    a.dest = Operand::vreg(t, Type::PTR);
+                    a.src1 = Operand::vreg(p, Type::PTR);
+                    // p just set here to a global's address (p = &b[0][0]): its
+                    // element, that store gone (p set again before any read)
+                    size_t deadStore = SIZE_MAX;
+                    for (size_t k = at; k-- > 0;) {
+                        const auto& x = insts[k];
+                        if (x.op == Op::STORE && isP(x.src2)) {
+                            deadStore = k;
+                            if (x.src1.isVreg() && defCount[x.src1.vregId] == 1)
+                                for (size_t j = 0; j < k; j++)
+                                    if (insts[j].dest.isVreg() && insts[j].dest.vregId == x.src1.vregId &&
+                                        insts[j].src1.kind == OperandKind::GLOBAL) {
+                                        const auto& d = insts[j];
+                                        if (d.op == Op::COPY && proto.elemOffset == 0) {
+                                            a.src1 = d.src1;
+                                        } else if (d.op == Op::ADDR_ELEM && d.src2.isImm() && d.args.size() == 1 &&
+                                                   d.args[0].isImm() && proto.elemOffset == 0) {
+                                            // (&g[c]: g, c's bytes its offset)
+                                            int64_t off = d.elemOffset + d.src2.immVal * d.args[0].immVal;
+                                            if (off >= 0 && off <= 0x7FFF) { a.src1 = d.src1; a.elemOffset = (int)off; }
+                                        }
+                                    }
+                            break;
+                        }
+                        if (x.op == Op::CALL || x.op == Op::CALL_VOID || x.op == Op::CALL_INDIRECT ||
+                            x.op == Op::ASM_INLINE || isP(x.src1) || isP(x.src2)) break;
+                    }
+                    if (a.src1.kind == OperandKind::GLOBAL && deadStore != SIZE_MAX) {
+                        insts[deadStore].op = Op::NOP;
+                        insts[deadStore].src1 = Operand::none();
+                        insts[deadStore].src2 = Operand::none();
+                    }
+                    // a byte's offset in a byte (i * size below 256): shifted
+                    // there, the element of that byte
+                    int64_t sz = proto.args[0].immVal;
+                    int64_t mx = fn.vregTypes[iv] == Type::I8 && sz > 1 && !(sz & (sz - 1)) ? boundAt(pb) : -1;
+                    std::vector<Inst> pre;
+                    if (mx >= 0 && mx * sz <= 255) {
+                        int sh = 0;
+                        while ((1LL << sh) < sz) sh++;
+                        uint32_t b = fn.allocVreg();
+                        fn.vregTypes[b] = Type::I8;
+                        Inst shl;
+                        shl.op = Op::SHL;
+                        shl.resultType = Type::I8;
+                        shl.dest = Operand::vreg(b, Type::I8);
+                        shl.src1 = Operand::vreg(iv, Type::I8);
+                        shl.src2 = Operand::imm(sh, Type::I8);
+                        shl.loc = a.loc;
+                        pre.push_back(shl);
+                        a.src2 = shl.dest;
+                        a.args[0] = Operand::imm(1, Type::I16);
+                    }
+                    if (!pre.empty()) {
+                        insts.insert(insts.begin() + at, pre.begin(), pre.end());
+                        at += pre.size();
+                    }
+                    Inst s;
+                    s.op = Op::STORE;
+                    s.resultType = Type::PTR;
+                    s.src1 = Operand::vreg(t, Type::PTR);
+                    s.src2 = Operand::vreg(p, Type::PTR);
+                    s.loc = a.loc;
+                    insts.insert(insts.begin() + at, {a, s});
+                }
+                for (auto [bi, ii] : elems) {
+                    auto& x = fn.blocks[bi].insts[ii];
+                    x.op = Op::COPY;
+                    x.resultType = Type::PTR;
+                    x.src1 = Operand::vreg(p, Type::PTR);
+                    x.src2 = Operand::none();
+                    x.args.clear();
+                    x.elemOffset = 0;
+                }
+                trace("loop-index-fold", fn.name, "v" + std::to_string(p) + "[v" + std::to_string(iv) +
+                      "]: the index added before the loop, read as v" + std::to_string(p), proto.loc);
+                again = true;
+                break;
+            }
+            if (again) break;   // (the blocks changed: the loops again)
+        }
+    }
+}
+
 // A loop's preheader (LICM's, LoopStrengthReduction's: the starting
 // pointer &a[k][0]) reading a local that the one block before it has just
 // set to a constant (k = 0 for an inner loop): the constant read instead,
@@ -8836,6 +9088,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // for the test)
         {"LoopPointerBound",  optimizeLoopPointerBound},
         {"LoopStrengthReduction", optimizeLoopStrengthReduction},
+        // after it: its pointers' invariant indices into their starts (#1272)
+        {"LoopIndexFold",     optimizeLoopIndexFold},
         {"CopyPropagation",   optimizeCopyChains},
         // again: copies merged (a ?: result's definitions are one vreg now),
         // and the copies its narrowing leaves

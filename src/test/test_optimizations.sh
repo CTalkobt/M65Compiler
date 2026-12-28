@@ -620,5 +620,23 @@ vm=$(./bin/cc45 -O2 -Roptir -c $T/vmem.c -o $T/vmem.o45 2>&1 | grep 'is the valu
 echo "$vm" | grep -q '_v1 ' && echo "$vm" | grep -q '_v2 ' && pass || fail "#840: a struct with a volatile T * member taken as volatile"
 echo "$vm" | grep -qE '_w[12] ' && fail "#840: forwarded in a struct with a volatile member: $(echo "$vm" | grep -E '_w[12] ')" || pass
 
+# #1272: b[k][j] in the k loop: j's offset added to the stepped row
+# pointer before the loop (a byte's doubling: j < 20), no doubling in it;
+# not at -Os, not with -fno-loop-index-fold
+cat > $T/ifold.c <<'EOF'
+unsigned int B[20][20], S[20];
+void f(void) {
+    unsigned char j, k; unsigned int s;
+    for (j = 0; j < 20; j++) { s = 0; for (k = 0; k < 20; k++) s += B[k][j]; S[j] = s; }
+}
+EOF
+ifc() { ./bin/cc45 "$@" -Roptir -c $T/ifold.c -o $T/ifold.o45 2>&1 | grep -c '\[loop-index-fold\]'; }
+[ "$(ifc -O2)" -eq 1 ] && [ "$(ifc -Os)" -eq 0 ] && [ "$(ifc -O2 -fno-loop-index-fold)" -eq 0 ] && pass ||
+    fail "#1272: loop-index-fold at -O2 / -Os / -fno-loop-index-fold: $(ifc -O2) / $(ifc -Os) / $(ifc -O2 -fno-loop-index-fold) (1 / 0 / 0 expected)"
+./bin/cc45 -O2 -S $T/ifold.c -o $T/ifold.s 2>/dev/null
+[ "$(sed -n '/^@for_body5/,/^@for_end/p' $T/ifold.s | grep -c asl)" -eq 0 ] &&
+    ! sed -n '/proc _f/,/endproc/p' $T/ifold.s | grep -qE 'inx|__mulc' && pass ||
+    fail "#1272: j doubled in the k loop, or as 16 bits before it"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
