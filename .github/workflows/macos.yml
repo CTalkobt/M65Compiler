@@ -1,0 +1,63 @@
+name: macOS
+
+# Kept out of the pull-request checks: GitHub's macOS runners are often not
+# free, and a pull request's macOS job was cancelled before it began ("not
+# acquired by Runner ... capacity constraints") in 13 of 40 runs. It runs on
+# each push to main, nightly (a new runner image or Homebrew can break the
+# build with no change here), by hand (workflow_dispatch), and on a pull
+# request that changes this file. A run cancelled before a runner took it is
+# run again by macos-rerun.yml.
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/macos.yml'
+
+jobs:
+  # macOS (Apple clang, the macOS SDK; #501-#503): the tools and the library
+  # build, install, and an installed cc45 started from PATH finds its headers
+  # and library from any directory. GNU make from Homebrew (gmake): macOS's
+  # own make is 3.81. FUSE is not installed: disk45 is built without mount.
+  macos:
+    runs-on: macos-15    # pinned: macos-latest is the busiest label while an image moves
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: true    # third_party/zlib, the bundled zlib (#620), and examples/ (#934)
+
+      - name: Install GNU make
+        run: brew install make
+
+      - name: What the build needs (make check-deps)
+        run: gmake check-deps
+
+      - name: Build the tools
+        run: gmake -j"$(sysctl -n hw.ncpu)" all
+
+      - name: disk45 has the bundled zlib (no libz linked), and uses it
+        run: |
+          if otool -L bin/disk45 | grep libz; then echo "disk45 is linked with the system's libz"; exit 1; fi
+          printf 'ab' > "$RUNNER_TEMP/p.prg"
+          for i in "$RUNNER_TEMP/t.d81.gz" "$RUNNER_TEMP/t.d81.zip"; do
+            bin/disk45 create "$i" -n T && bin/disk45 add "$i" "$RUNNER_TEMP/p.prg" P && bin/disk45 list "$i" | grep '"P"'
+          done
+          gzip -t "$RUNNER_TEMP/t.d81.gz" && unzip -tq "$RUNNER_TEMP/t.d81.zip"
+
+      - name: Build the library
+        run: gmake lib
+
+      - name: Install and compile from another directory
+        run: |
+          gmake install PREFIX="$RUNNER_TEMP/m65"
+          cd "$RUNNER_TEMP"
+          printf '#include <stdio.h>\nint main(void) { puts("hello"); return 0; }\n' > hello.c
+          PATH="$RUNNER_TEMP/m65/bin:$PATH" cc45 -O2 hello.c -o hello.prg
+          test -s hello.prg
+          echo "an installed cc45 from PATH built hello.prg ($(wc -c < hello.prg) bytes)"

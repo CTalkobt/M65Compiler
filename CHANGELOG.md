@@ -21,6 +21,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   read after the loop or reused, longs and 3-byte structs, insertion sort, the doubling with Y live),
   `test_optimizations.sh`, `test_assembler.sh` (`test_pha_tay.s45`).
 
+### CI: macOS out of the pull-request checks, on a pinned runner, run again when no runner was free
+
+- The macOS build (`.github/workflows/macos.yml`, from `compile-check.yml`) runs on each push to main, nightly and
+  by `workflow_dispatch`, not on pull requests: 13 of the last 40 pull-request runs had it cancelled before it
+  began, no macOS runner free. `runs-on: macos-15` in place of `macos-latest` (also the release's macOS job).
+  `macos-rerun.yml` runs a macOS run again, after 5 minutes and up to two times, when a job of it was cancelled
+  with no runner; a job cancelled after it began is left alone.
+
 ### `<font.h>`'s `font_draw_tall`: text drawn into 8x16 / 16x16 full-colour characters
 
 - `font_draw_tall(1)` makes `font_draw_fcm` / `font_draw_ncm` draw into 16-row cells of two characters (the even
