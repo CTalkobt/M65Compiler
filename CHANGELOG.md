@@ -28,6 +28,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   began, no macOS runner free. `runs-on: macos-15` in place of `macos-latest` (also the release's macOS job).
   `macos-rerun.yml` runs a macOS run again, after 5 minutes and up to two times, when a job of it was cancelled
   with no runner; a job cancelled after it began is left alone.
+- Fixed: `macos-rerun.yml` acted only on a run whose conclusion was `cancelled`, but GitHub ends a run whose job
+  no runner took as a `failure`, so it never ran again. It now looks at failed runs too; the job check is unchanged.
 
 ### `<font.h>`'s `font_draw_tall`: text drawn into 8x16 / 16x16 full-colour characters
 
