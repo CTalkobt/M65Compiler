@@ -10,6 +10,7 @@
 ; its words. A, X, Y clobbered; $F6/$F7 (library temps).
 
     .cpu 45gs02
+#include "libtemp.inc"
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
@@ -22,10 +23,10 @@ cc45.icallinfo = 1
 .global __bas_setn
 __bas_setn:
     jsr __bas_argptr
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_n
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_n+1
     jmp __bas_argret
 
@@ -33,10 +34,10 @@ __bas_setn:
 .global __bas_setm
 __bas_setm:
     jsr __bas_argptr
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_m
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_m+1
     jmp __bas_argret
 
@@ -44,16 +45,16 @@ __bas_setm:
 .global __bas_setnm
 __bas_setnm:
     jsr __bas_argptr
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_n
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_n+1
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_m
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_m+1
     jmp __bas_argret
 
@@ -63,16 +64,16 @@ __bas_setnm:
 .global __bas_argptr
 __bas_argptr:
     pla
-    sta $F8
+    sta LIBTEMP+2
     pla
-    sta $F9
+    sta LIBTEMP+3
     pla
-    sta $F6
+    sta LIBTEMP
     pla
-    sta $F7
-    lda $F9
+    sta LIBTEMP+1
+    lda LIBTEMP+3
     pha
-    lda $F8
+    lda LIBTEMP+2
     pha
     ldy #1
     rts
@@ -83,9 +84,9 @@ __bas_argptr:
 __bas_argret:
     tya                     ; (the last byte's address: rts adds 1)
     clc
-    adc $F6
+    adc LIBTEMP
     tax
-    lda $F7
+    lda LIBTEMP+1
     adc #0
     pha
     txa

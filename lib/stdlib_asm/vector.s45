@@ -16,6 +16,8 @@
 ; cap * esize must stay below 64 KB. The state kept across the calls of
 ; realloc / free / memmove is in BSS (not reentrant).
 
+#include "libtemp.inc"
+
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
@@ -28,8 +30,8 @@ CT_BASE = $08
 CT_ES   = $0A
 CT_P    = $0C
 CT_Q    = $0E
-V_SIZE  = $F6
-V_CAP   = $F8
+V_SIZE  = LIBTEMP
+V_CAP   = LIBTEMP+2
 
 .segment "bss"
 __vec_v:    .res 2          ; the vector, across calls

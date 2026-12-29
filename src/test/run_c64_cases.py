@@ -71,8 +71,6 @@ def cases(path):
                 why = "not one C file"
             elif extra.strip():
                 why = "more files: " + extra
-            elif "-fno-zpcall" in flags:
-                why = "the stack convention (not on the C64 yet)"
             if why:
                 out.append((name, None, why))
                 continue

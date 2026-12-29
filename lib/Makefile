@@ -64,7 +64,7 @@ HERSHEY_DIR = ../third_party/hershey-fonts
 VFN_FONTS = $(patsubst $(HERSHEY_DIR)/%.jhf,$(BUILD)/fonts/%.vfn,$(sort $(wildcard $(HERSHEY_DIR)/*.jhf)))
 
 all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tuneplay.o45 $(VFN_FONTS) $(BUILD)/fonts/COPYING \
-     $(BUILD)/c64/c64.lib
+     $(BUILD)/c64/c64.lib $(BUILD)/c64/c64_stack.lib
 
 # --- The C64's library (cc45 --target=c64): build/c64/c64.lib ---
 # crt0_c64.s45, the C64's own routines (c64/: no hardware multiplier, the
@@ -81,9 +81,14 @@ C64_OBJECTS = $(C64_BUILD)/crt0_c64.o45 \
               $(patsubst c64/%.s45,$(C64_BUILD)/c64_%.o45,$(C64_OWN)) \
               $(patsubst %,$(C64_BUILD)/asm_%.o45,$(C64_ASM)) \
               $(patsubst %,$(C64_BUILD)/%.o45,$(C64_C))
+# c64_stack.lib (-fno-zpcall): the C files compiled for the stack convention,
+# the rest shared (as c45_stack.lib's: a pointer to a library function is then
+# one of the stack convention, which ln45's thunks do not bridge)
+C64_STACK_OBJECTS = $(filter-out $(patsubst %,$(C64_BUILD)/%.o45,$(C64_C)),$(C64_OBJECTS)) \
+                    $(patsubst %,$(C64_BUILD)/stack_%.o45,$(C64_C))
 
 .PHONY: c64
-c64: $(C64_BUILD)/c64.lib
+c64: $(C64_BUILD)/c64.lib $(C64_BUILD)/c64_stack.lib
 
 $(C64_BUILD)/crt0_c64.o45: crt0_c64.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
 	$(CA45) --target=c64 -c -MD $< -o $@
@@ -97,9 +102,16 @@ $(C64_BUILD)/asm_%.o45: stdlib_asm/%.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
 $(C64_BUILD)/%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(C64_BUILD)
 	$(CC45) --target=c64 -c -MD -fzpcall $(LIB_CFLAGS) $< -o $@
 
+$(C64_BUILD)/stack_%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(C64_BUILD)
+	$(CC45) --target=c64 -c -MD -fno-zpcall $(LIB_CFLAGS) $< -o $@
+
 $(C64_BUILD)/c64.lib: $(C64_OBJECTS) | $(C64_BUILD)
 	rm -f $@
 	$(AR45) c $@ $(C64_OBJECTS)
+
+$(C64_BUILD)/c64_stack.lib: $(C64_STACK_OBJECTS) | $(C64_BUILD)
+	rm -f $@
+	$(AR45) c $@ $(C64_STACK_OBJECTS)
 
 $(C64_BUILD):
 	mkdir -p $(C64_BUILD)

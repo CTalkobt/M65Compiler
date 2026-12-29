@@ -266,6 +266,10 @@ private:
     void emitF32VregToAbs(uint32_t vregId, const std::string& dst);
     void emitF32AbsToVreg(const std::string& src, uint32_t vregId);
     bool savedCallerFP_ = false;  // prologue pushed the caller's $FD/$FE
+    // the software stack (softStack) and arguments on page 1 (a variadic
+    // function with a frame): the frame offset of 2 bytes past the frame
+    // holding the first argument's address (-1: none)
+    int softArgSlot_ = -1;
     std::map<uint32_t, int> vregSizes_; // override sizes for array vRegs
 
     // Register allocator
@@ -744,6 +748,14 @@ private:
     int budgetPref() const { return budgetPrefs_.empty() ? fnBudgetPref_ : budgetPrefs_.back(); }
     // multiplies as calls here (CodegenOptions::mulCall's values): a size
     // preference calls (unless -fno-mul-call), a speed one leaves -Os's
+    // --target=c64: frames on the software stack (its pointer __csp at
+    // $8E/$8F, from $A000 down: crt0_c64), not the 6502's 256-byte page 1;
+    // -fhw-stack-frames (CC45_HW_STACK_FRAMES=1) keeps them on page 1
+    bool softStack() const {
+        if (opts_.target != "c64") return false;
+        const char* e = std::getenv("CC45_HW_STACK_FRAMES");
+        return !(e && *e == '1');
+    }
     int mulCallNow() const {
         if (opts_.target == "c64") return 1;   // (the 6502: no hardware multiplier, the library's __mul16 always)
         int m = opts_.mulCall, p = budgetPref();

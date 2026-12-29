@@ -1,0 +1,746 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; float_rom.s45 — CBM 40-bit floats through the C64's BASIC ROM (cc45
+; --target=c64), the interface of stdlib_asm/float_rom.s45: operands in
+; __float_a / __float_b, the result in __float_a (5 bytes: exponent, then
+; the mantissa MSB first with the sign in bit 7 of its first byte).
+;
+; The ROM routines are called directly (BASIC stays mapped in: crt0_c64.s45).
+; - The zero page they use ($07-$2A, $4E-$72: FAC, ARG, their temporaries
+;   and pointers) is the program's there (registers, parameters, blocks):
+;   each entry saves it first (__fr_enter) and puts it back (__fr_leave).
+; - BASIC's error vector (IERROR, $0300) points here while a routine runs
+;   (__fr_rom): an error (?OVERFLOW, ?ILLEGAL QUANTITY, ?DIVISION BY ZERO)
+;   comes back with C set instead of ending the program at READY; the result
+;   is then the largest float (sign kept), or 0 for an illegal quantity.
+; Add, subtract, multiply and divide scale the exponents first, as the
+; MEGA65's do, so they do not overflow; a division by zero gives the largest
+; float (0 / 0: 0). Each entry is a .split section (-ffunction-sections).
+; Not reentrant (the ROM's FAC is not).
+
+.cpu 45gs02
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+; the C64 BASIC ROM (V2)
+MOVFM   = $BBA2         ; FAC := (A/Y)
+MOVMF   = $BBD4         ; (X/Y) := FAC, rounded
+FADD    = $B867         ; FAC := (A/Y) + FAC
+FSUB    = $B850         ; FAC := (A/Y) - FAC
+FMULT   = $BA28         ; FAC := (A/Y) * FAC
+FDIV    = $BB0F         ; FAC := (A/Y) / FAC
+FCOMP   = $BC5B         ; A := sgn(FAC - (A/Y)): 0, 1, $FF
+FOUT    = $BDDD         ; FAC -> text at $0100, zero-terminated
+R_SIN   = $E26B
+R_COS   = $E264
+R_TAN   = $E2B4
+R_ATN   = $E30E
+R_LOG   = $B9EA
+R_EXP   = $BFED
+R_SQR   = $BF71
+R_ABS   = $BC58
+IERROR  = $0300         ; BASIC's error vector (X: the error number)
+ERR_ILLQ = 14           ; ?ILLEGAL QUANTITY
+
+; the zero page the ROM's float code uses
+ZA      = $07
+ZA_N    = $2B - $07
+ZB      = $4E
+ZB_N    = $73 - $4E
+
+; ===========================================================================
+; __fr_enter: the zero page saved (A, X, Y kept). __fr_leave: put back
+; (A, X, Y and C kept). __fr_rom: the ROM routine at __fr_vec with A/X/Y;
+; C set after a ROM error (__float_a then set).
+; ===========================================================================
+    .split "__fr_enter"
+.global __fr_enter, __fr_leave, __fr_rom, __fr_vec
+__fr_enter:
+    pha
+    txa
+    pha
+    ldx #ZA_N - 1
+@sa:
+    lda ZA,x
+    sta __fr_shadow,x
+    dex
+    bpl @sa
+    ldx #ZB_N - 1
+@sb:
+    lda ZB,x
+    sta __fr_shadow + ZA_N,x
+    dex
+    bpl @sb
+    pla
+    tax
+    pla
+    rts
+
+__fr_leave:
+    php
+    pha
+    txa
+    pha
+    ldx #ZA_N - 1
+@ra:
+    lda __fr_shadow,x
+    sta ZA,x
+    dex
+    bpl @ra
+    ldx #ZB_N - 1
+@rb:
+    lda __fr_shadow + ZA_N,x
+    sta ZB,x
+    dex
+    bpl @rb
+    pla
+    tax
+    pla
+    plp
+    rts
+
+__fr_rom:
+    sta __fr_ra
+    lda IERROR
+    sta __fr_ierr
+    lda IERROR + 1
+    sta __fr_ierr + 1
+    lda #<@err
+    sta IERROR
+    lda #>@err
+    sta IERROR + 1
+    lda __fr_vec            ; (a jmp patched with it: an NMOS jmp (ind)
+    sta @go+1               ; at a page's last byte reads the wrong high byte)
+    lda __fr_vec + 1
+    sta @go+2
+    stx __fr_rx
+    tsx
+    stx __fr_sp
+    ldx __fr_rx
+    lda __fr_ra
+    jsr @go
+    jsr @vec
+    clc
+    rts
+@go:
+    jmp $FFFF
+@err:                       ; (the ROM's JMP (IERROR), X: the error)
+    stx __fr_ra
+    ldx __fr_sp
+    txs
+    jsr @vec
+    lda __fr_ra
+    cmp #ERR_ILLQ
+    bne @sat
+    lda #0
+    ldx #4
+@z:
+    sta __float_a,x
+    dex
+    bpl @z
+    sec
+    rts
+@sat:
+    lda __float_a + 1
+    jsr __float_saturate
+    sec
+    rts
+@vec:
+    lda __fr_ierr
+    sta IERROR
+    lda __fr_ierr + 1
+    sta IERROR + 1
+    rts
+
+; ===========================================================================
+; __fr_bin: __float_a := __float_a op __float_b, op the ROM routine at A/X
+; (FADD ... FDIV: FAC := (A/Y) op FAC). __fr_un: __float_a := f(__float_a),
+; f the routine at A/X.
+; ===========================================================================
+    .split "__fr_bin"
+.global __fr_bin
+__fr_bin:
+    sta __fr_vec
+    stx __fr_vec + 1
+    jsr __fr_enter
+    lda #<__float_b
+    ldy #>__float_b
+    jsr MOVFM
+    lda #<__float_a
+    ldy #>__float_a
+    jsr __fr_rom
+    bcs @out
+    ldx #<__float_a
+    ldy #>__float_a
+    jsr MOVMF
+@out:
+    jmp __fr_leave
+
+    .split "__fr_un"
+.global __fr_un
+__fr_un:
+    sta __fr_vec
+    stx __fr_vec + 1
+    jsr __fr_enter
+    lda #<__float_a
+    ldy #>__float_a
+    jsr MOVFM
+    jsr __fr_rom
+    bcs @out
+    ldx #<__float_a
+    ldy #>__float_a
+    jsr MOVMF
+@out:
+    jmp __fr_leave
+
+; ===========================================================================
+; Overflow: the ROM reports a result >= 2^127 as ?OVERFLOW ERROR. Before an
+; add/sub/mul/div, __float_scale_* lowers the exponent of __float_a (and for
+; add/sub __float_b) by __float_k so the result stays in range;
+; __float_unscale adds it back and saturates to the largest float (sign
+; kept) if it no longer fits. (stdlib_asm/float_rom.s45's.)
+; ===========================================================================
+
+; Largest float with the sign in bit 7 of A, into __float_a
+    .split "__float_saturate"
+__float_saturate:
+    and #$80
+    ora #$7F
+    sta __float_a+1
+    lda #$FF
+    sta __float_a
+    sta __float_a+2
+    sta __float_a+3
+    sta __float_a+4
+    rts
+
+; a * b: exponent ea + eb - 128 (or -129) must stay <= 254
+    .split "__float_scale_mul"
+__float_scale_mul:
+    lda #0
+    sta __float_k
+    lda __float_a
+    beq @sm_done
+    ldx __float_b
+    beq @sm_done
+    clc
+    adc __float_b
+    tax                     ; X = low byte of ea + eb
+    lda #0
+    adc #0                  ; A = high byte
+    beq @sm_done            ; ea + eb <= 255
+    cpx #$7F                ; ea + eb > 382 ($17E)?
+    bcc @sm_done
+    txa
+    sec
+    sbc #$7E                ; k = ea + eb - 382
+    sta __float_k
+    lda __float_a
+    sec
+    sbc __float_k
+    sta __float_a
+@sm_done:
+    rts
+
+; a / b: exponent ea - eb + 129 (or +128) must stay <= 254. C set when b
+; is 0 and the result has been stored.
+    .split "__float_scale_div"
+__float_scale_div:
+    lda #0
+    sta __float_k
+    lda __float_b
+    bne @sd_nonzero
+    lda __float_a
+    beq @sd_by_zero         ; 0 / 0: 0
+    lda __float_a+1
+    eor __float_b+1
+    jsr __float_saturate
+@sd_by_zero:
+    sec
+    rts
+@sd_nonzero:
+    lda __float_a
+    beq @sd_ok
+    sec
+    sbc __float_b           ; ea - eb
+    bcc @sd_ok              ; negative: in range
+    cmp #126
+    bcc @sd_ok              ; ea - eb <= 125
+    sbc #125                ; k = ea - eb - 125 (C is set)
+    sta __float_k
+    lda __float_a
+    sec
+    sbc __float_k
+    sta __float_a
+@sd_ok:
+    clc
+    rts
+
+; a +/- b: only an exponent of 254 or 255 can carry out; halve both
+    .split "__float_scale_add"
+__float_scale_add:
+    lda #0
+    sta __float_k
+    lda __float_a
+    cmp __float_b
+    bcs @sa_max
+    lda __float_b
+@sa_max:
+    cmp #254
+    bcc @sa_done
+    lda #1
+    sta __float_k
+    lda __float_a
+    beq @sa_b
+    dec __float_a
+@sa_b:
+    lda __float_b
+    beq @sa_done
+    dec __float_b
+@sa_done:
+    rts
+
+; Add __float_k back to the result's exponent, saturating on overflow
+    .split "__float_unscale"
+__float_unscale:
+    lda __float_k
+    beq @us_done
+    lda __float_a
+    beq @us_done            ; zero stays zero
+    clc
+    adc __float_k
+    bcs @us_sat
+    sta __float_a
+    rts
+@us_sat:
+    lda __float_a+1
+    jmp __float_saturate
+@us_done:
+    rts
+
+; ===========================================================================
+; Binary operations
+; ===========================================================================
+    .split "__float_add"
+.global __float_add
+__float_add:
+    jsr __float_scale_add
+    lda #<FADD
+    ldx #>FADD
+    jsr __fr_bin
+    jmp __float_unscale
+
+    .split "__float_sub"
+.global __float_sub
+__float_sub:
+    jsr __float_scale_add
+    lda #<FSUB
+    ldx #>FSUB
+    jsr __fr_bin
+    jmp __float_unscale
+
+    .split "__float_mul"
+.global __float_mul
+__float_mul:
+    jsr __float_scale_mul
+    lda #<FMULT
+    ldx #>FMULT
+    jsr __fr_bin
+    jmp __float_unscale
+
+    .split "__float_div"
+.global __float_div
+__float_div:
+    jsr __float_scale_div
+    bcs @done               ; divisor 0: the result is set
+    lda #<FDIV
+    ldx #>FDIV
+    jsr __fr_bin
+    jmp __float_unscale
+@done:
+    rts
+
+; ===========================================================================
+; Unary: __float_neg (result = -a): the sign bit flipped (exact; -0.0 too)
+; ===========================================================================
+    .split "__float_neg"
+.global __float_neg
+__float_neg:
+    lda __float_a+1
+    eor #$80
+    sta __float_a+1
+    rts
+
+; ===========================================================================
+; Compare: __float_cmp (a vs b -> A = $FF, $00, $01): FCOMP, exact (no
+; subtraction to overflow)
+; ===========================================================================
+    .split "__float_cmp"
+.global __float_cmp
+__float_cmp:
+    jsr __fr_enter
+    lda #<__float_a
+    ldy #>__float_a
+    jsr MOVFM
+    lda #<__float_b
+    ldy #>__float_b
+    jsr FCOMP
+    jsr __fr_leave
+    ora #0                  ; (N and Z from the result, as the MEGA65's)
+    rts
+
+; ===========================================================================
+; __float_eq ... __float_ge: __float_cmp's result as a boolean, A = 1 if the comparison
+; holds, else 0 (X = 0); what cc45 calls for a comparison's value
+; ($FF / 0 / 1 from cmp: asl puts bit 7 in C; cmp #1: C = A <> 0)
+; ===========================================================================
+    .split "__float_eq"
+.global __float_eq
+__float_eq:                 ; a = b
+    jsr __float_cmp
+    cmp #1
+    lda #0
+    rol a
+    eor #1
+    ldx #0
+    rts
+
+    .split "__float_ne"
+.global __float_ne
+__float_ne:                 ; a <> b
+    jsr __float_cmp
+    cmp #1
+    lda #0
+    rol a
+    ldx #0
+    rts
+
+    .split "__float_lt"
+.global __float_lt
+__float_lt:                 ; a < b
+    jsr __float_cmp
+    asl a
+    lda #0
+    rol a
+    ldx #0
+    rts
+
+    .split "__float_ge"
+.global __float_ge
+__float_ge:                 ; a >= b
+    jsr __float_cmp
+    asl a
+    lda #0
+    rol a
+    eor #1
+    ldx #0
+    rts
+
+    .split "__float_gt"
+.global __float_gt
+__float_gt:                 ; a > b
+    jsr __float_cmp
+    dec a
+    cmp #1
+    lda #0
+    rol a
+    eor #1
+    ldx #0
+    rts
+
+    .split "__float_le"
+.global __float_le
+__float_le:                 ; a <= b
+    jsr __float_cmp
+    dec a
+    cmp #1
+    lda #0
+    rol a
+    ldx #0
+    rts
+
+; ===========================================================================
+; Conversions between integers and floats, done on the packed CBM format
+; (exponent byte, 32-bit mantissa with the sign in bit 7 of its top byte and
+; an implicit leading 1). No ROM calls: BASIC's AYINT floors and only takes
+; -32768..32767, GIVAYF only takes a signed 16-bit value.
+;   __float_ftol: float at __float_a -> 32-bit integer in A/X/Y/Z (low..high),
+;                 truncated toward zero (C conversion semantics)
+;   __float_ftoi: the same, low 16 bits in A/X
+;   __float_ltof: 32-bit signed integer in A/X/Y/Z -> float at __float_a
+;   __float_ultof: 32-bit unsigned integer in A/X/Y/Z -> float at __float_a
+;   __float_itof / __float_utof: signed / unsigned 16-bit A/X -> float
+; Temporaries: $88-$8C, the C64's library temps (Target.hpp).
+; ===========================================================================
+FT_M0 = $88
+FT_M1 = $89
+FT_M2 = $8A
+FT_M3 = $8B
+FT_SG = $8C
+
+    .split "__float_ftoi"
+.global __float_ftoi
+.global __float_ftol
+__float_ftoi:
+__float_ftol:
+    lda #0
+    sta FT_M0
+    sta FT_M1
+    sta FT_M2
+    sta FT_M3
+    lda __float_a           ; exponent: value = 0.M * 2^(exp-128)
+    cmp #$81
+    bcc @done               ; |value| < 1 (or 0): 0
+    ; mantissa with the implicit leading 1
+    lda __float_a+1
+    ora #$80
+    sta FT_M3
+    lda __float_a+2
+    sta FT_M2
+    lda __float_a+3
+    sta FT_M1
+    lda __float_a+4
+    sta FT_M0
+    ; shift right by 160 - exp (32 - integer bits); exp >= 160 overflows
+    lda #$A0
+    sec
+    sbc __float_a
+    bcc @sign               ; too large: keep the low 32 bits of 0.M * 2^32
+    tax
+    beq @sign
+@shift:
+    lsr FT_M3
+    ror FT_M2
+    ror FT_M1
+    ror FT_M0
+    dex
+    bne @shift
+@sign:
+    lda __float_a+1
+    bpl @done
+    ; negative: two's complement
+    sec
+    lda #0
+    sbc FT_M0
+    sta FT_M0
+    lda #0
+    sbc FT_M1
+    sta FT_M1
+    lda #0
+    sbc FT_M2
+    sta FT_M2
+    lda #0
+    sbc FT_M3
+    sta FT_M3
+@done:
+    lda FT_M3
+    taz
+    lda FT_M0
+    ldx FT_M1
+    ldy FT_M2
+    rts
+
+    .split "__float_itof"
+.global __float_itof
+__float_itof:
+    ; signed 16-bit A/X: sign-extend into Y/Z
+    ldy #0
+    ldz #0
+    cpx #$80
+    bcc __float_ltof
+    ldy #$FF
+    ldz #$FF
+    bra __float_ltof
+
+    .split "__float_utof"
+.global __float_utof
+__float_utof:
+    ldy #0
+    ldz #0
+    bra __float_ultof
+
+    .split "__float_ltof"
+.global __float_ltof
+.global __float_ultof
+__float_ltof:
+    sta FT_M0
+    stx FT_M1
+    sty FT_M2
+    tza
+    sta FT_M3
+    lda #0
+    sta FT_SG
+    bbr7 FT_M3, __float_ltof_mag
+    ; negative: magnitude = -value
+    lda #$80
+    sta FT_SG
+    sec
+    lda #0
+    sbc FT_M0
+    sta FT_M0
+    lda #0
+    sbc FT_M1
+    sta FT_M1
+    lda #0
+    sbc FT_M2
+    sta FT_M2
+    lda #0
+    sbc FT_M3
+    sta FT_M3
+    bra __float_ltof_mag
+    .split "__float_ultof"
+__float_ultof:
+    sta FT_M0
+    stx FT_M1
+    sty FT_M2
+    tza
+    sta FT_M3
+    lda #0
+    sta FT_SG
+    .split "__float_ltof_mag"
+__float_ltof_mag:
+    ; zero?
+    lda FT_M0
+    ora FT_M1
+    ora FT_M2
+    ora FT_M3
+    bne @norm
+    ldx #4
+@z:
+    sta __float_a,x         ; A = 0
+    dex
+    bpl @z
+    rts
+@norm:
+    ; normalize: shift left until bit 31 is set; exponent = 160 - shifts
+    ldx #$A0
+@nl:
+    bbs7 FT_M3, @pack
+    asl FT_M0
+    rol FT_M1
+    rol FT_M2
+    rol FT_M3
+    dex
+    bra @nl
+@pack:
+    stx __float_a
+    lda FT_M3
+    and #$7F                ; the implicit 1 makes way for the sign
+    ora FT_SG
+    sta __float_a+1
+    lda FT_M2
+    sta __float_a+2
+    lda FT_M1
+    sta __float_a+3
+    lda FT_M0
+    sta __float_a+4
+    rts
+
+; ===========================================================================
+; Math: unary float functions (the ROM's; math.c checks the arguments, and
+; an error gives the largest float or 0: __fr_rom)
+; ===========================================================================
+    .split "__float_sin"
+.global __float_sin
+__float_sin:
+    lda #<R_SIN
+    ldx #>R_SIN
+    jmp __fr_un
+
+    .split "__float_cos"
+.global __float_cos
+__float_cos:
+    lda #<R_COS
+    ldx #>R_COS
+    jmp __fr_un
+
+    .split "__float_tan"
+.global __float_tan
+__float_tan:
+    lda #<R_TAN
+    ldx #>R_TAN
+    jmp __fr_un
+
+    .split "__float_atn"
+.global __float_atn
+__float_atn:
+    lda #<R_ATN
+    ldx #>R_ATN
+    jmp __fr_un
+
+    .split "__float_log"
+.global __float_log
+__float_log:
+    lda #<R_LOG
+    ldx #>R_LOG
+    jmp __fr_un
+
+    .split "__float_exp"
+.global __float_exp
+__float_exp:
+    lda #<R_EXP
+    ldx #>R_EXP
+    jmp __fr_un
+
+    .split "__float_sqr"
+.global __float_sqr
+__float_sqr:
+    lda #<R_SQR
+    ldx #>R_SQR
+    jmp __fr_un
+
+    .split "__float_abs"
+.global __float_abs
+__float_abs:                ; (the sign bit cleared: exact)
+    lda __float_a+1
+    and #$7F
+    sta __float_a+1
+    rts
+
+; ===========================================================================
+; Float to text: BASIC's own formatting (FOUT, as PRINT / STR$):
+; __float_a -> __float_str, zero-terminated (" 3.25", "-1234567", " 1E30").
+; FOUT builds it at $0100 (the bottom of page 1, below the stack in use).
+; ===========================================================================
+    .split "__float_fout"
+.global __float_fout
+__float_fout:
+    jsr __fr_enter
+    lda #<__float_a
+    ldy #>__float_a
+    jsr MOVFM
+    jsr FOUT
+    ldx #0
+@copy:
+    lda $0100,x
+    sta __float_str,x
+    beq @done
+    inx
+    cpx #23
+    bne @copy
+    lda #0
+    sta __float_str,x
+@done:
+    jmp __fr_leave
+
+; ===========================================================================
+; Data
+; ===========================================================================
+.segment "bss"
+.global __float_a
+__float_a: .res 5
+
+.global __float_b
+__float_b: .res 5
+
+.global __float_str
+__float_str: .res 24        ; __float_fout's text
+
+__float_k: .res 1           ; exponent scale (see __float_scale_*)
+__fr_vec: .res 2            ; the ROM routine __fr_rom calls
+__fr_ierr: .res 2           ; IERROR's value during the call
+__fr_sp: .res 1
+__fr_ra: .res 1
+__fr_rx: .res 1
+__fr_shadow: .res ZA_N + ZB_N

@@ -243,8 +243,9 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
         // a fixed base-page byte where ln45 places the functions' blocks and
         // __zp variables ($80-$F1) with no .bpreserve keeping it clear (#1101;
         // the area ends below the lowest reserved byte); not on page 0 (B set
-        // to 0: tab, __bp_rom)
-        if (hasV && !bpRom && e.profile == "cc45" && v >= 0x80 && v <= 0xF1) {
+        // to 0: tab, __bp_rom); not in 6502 code (.cpu 6502, --cpu 6502: the
+        // C64's zero page, laid out otherwise: Target.hpp)
+        if (hasV && !bpRom && !p.cpu6502 && e.profile == "cc45" && v >= 0x80 && v <= 0xF1) {
             // (a symbol's operand is parsed as absolute and assembled in base-page
             // mode when its value fits; $0090, with leading zeros, stays absolute)
             AddressingMode md = s.instr.mode;

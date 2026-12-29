@@ -3845,6 +3845,10 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
         emit(symDir + " cc45.target." + opts_.target);
         emit("cc45.target." + opts_.target + " = 1");
     }
+    if (opts_.target == "c64") {   // the software stack's pointer (crt0_c64.s45)
+        emit(symDir + " __csp");
+        emit("__csp = $8E");
+    }
     // -fdiv1-fix (#795): the file's 32-bit div / mod check a divisor known only
     // at run time for 1 (the MEGA65's divider is one low then for a dividend
     // over $88000000, mega65-core #987); its calls of the library's routines
@@ -7455,11 +7459,11 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     localFrameSize_ = localFrameSize;  // save for RET cleanup
     // --target=c64: frames on the 6502's 8-bit stack for now (page 1, 256
     // bytes, the KERNAL's too): a large one warned (the soft stack: phase 2)
-    if (opts_.target == "c64" && localFrameSize > 64 && !lintMode_) {
+    if (opts_.target == "c64" && !softStack() && localFrameSize > 64 && !lintMode_) {
         std::string w = formatDiagnostic(fn.declFile, fn.declLine, 1, Severity::Warning,
             "'" + fn.name + "' has a " + std::to_string(localFrameSize) + "-byte stack frame: the C64's stack is "
-            "256 bytes (page 1, shared with the KERNAL); a large or deep one overflows it (--target=c64 has no "
-            "software stack yet)");
+            "256 bytes (page 1, shared with the KERNAL); a large or deep one overflows it (-fhw-stack-frames: "
+            "without it, frames are on the software stack)");
         if (asmWarned_.insert(w).second) asmWarnings_.push_back(w);
     }
 
@@ -7469,6 +7473,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // without this a caller that uses FP-relative locals reads the callee's
     // frame after any call (and recursion fails).
     savedCallerFP_ = !useSAC && localFrameSize > 0;
+    softArgSlot_ = -1;
     if (savedCallerFP_) frameSizes_[fn.name] = localFrameSize;
     // Push $FD then $FE through A: "phw $00FD" is absolute and would read the
     // ROM's page 0 rather than the program's relocated base page.
@@ -7481,7 +7486,59 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
 
     // Push stack frame only for non-SAC functions
     // SAC functions use static AR buffers instead of stack frames
-    if (!useSAC) {
+    if (!useSAC && localFrameSize > 0 && softStack()) {
+        // The C64's software stack: __csp -= size, FP = __csp. The high byte
+        // is stored first (both computed before): an interrupt between the
+        // stores finds __csp at or below the new frame, never above it
+        // (its frame overwrites only this one's bytes, not yet written)
+        // A function whose labels a nested function's goto reaches (or a
+        // label table's): one more byte, at FP - 1, its page-1 SP at a
+        // statement, which the goto restores (BR_INDIRECT)
+        bool keepSp = !fn.addressTakenLabels.empty();
+        bool stackArgs = fn.isVariadic;
+        for (size_t i = 0; !fnZp && i < fn.paramTypes.size(); i++)
+            if (!(fn.isRegparm && i == 0)) stackArgs = true;
+        softArgSlot_ = !fnZp && stackArgs ? localFrameSize : -1;
+        int alloc = localFrameSize + (keepSp ? 1 : 0) + (softArgSlot_ >= 0 ? 2 : 0);
+        emitComment("frame: " + std::to_string(localFrameSize) + " bytes on the software stack" +
+                    (keepSp ? " (+1: SP, for a non-local goto)" : ""));
+        emit("lda __csp");
+        emit("sec");
+        emit("sbc #" + std::to_string(alloc & 0xFF));
+        emit("sta $FD");
+        emit("lda __csp+1");
+        emit("sbc #" + std::to_string((alloc >> 8) & 0xFF));
+        emit("sta $FE");
+        emit("sta __csp+1");
+        emit("lda $FD");
+        emit("sta __csp");
+        if (keepSp) {
+            emit("tsx");
+            emit("txa");
+            emit("ldy #0");
+            emit("sta (__csp),y");
+            std::string l = "@__fpk_" + std::to_string(labelCounter_++);
+            emit("inc $FD");
+            emit("bne " + l);
+            emit("inc $FE");
+            emitLabel(l);
+        }
+        emit(".frameptr_zp $FD");   // (before the frame's first store below)
+        if (softArgSlot_ >= 0) {
+            // the arguments: page 1 at SP + 5 (past the caller's FP and the
+            // return address), for the parameters' loads and va_start
+            emit("tsx");
+            emit("txa");
+            emit("clc");
+            emit("adc #5");
+            emit("pha");
+            emit("lda #1");
+            emit("adc #0");
+            emit("tax");
+            emit("pla");
+            emit("stax.local " + std::to_string(softArgSlot_));
+        }
+    } else if (!useSAC) {
         // (frames over 255 bytes are addressed through $FB/$FC = FP + 256*n:
         // M65Emitter::framePtrFor; test_frame_large_xemu.c)
         if (localFrameSize > 0) {
@@ -7552,7 +7609,9 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         needsFP = true;
     }
 
-    if (!useSAC && needsFP) {
+    if (!useSAC && needsFP && softStack()) {
+        // (.frameptr_zp: with the frame, above)
+    } else if (!useSAC && needsFP) {
         // Stack convention only: Calculate frame pointer from SP: FP = __sp_base + SPL + 1
         emit("tsy");           // SPH → Y
         emit("tsx");           // SPL → X
@@ -7651,6 +7710,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         // In SAC mode, no frame is pushed, so offset is 2 (just return address)
         // In non-SAC mode, offset is 2 + frame size
         int pOff = useSAC ? 2 : (localFrameSize + 2 + (savedCallerFP_ ? 2 : 0));
+        if (softArgSlot_ >= 0) pOff = 0;   // (from the address at softArgSlot_)
         for (size_t i = 0; i < fn.paramTypes.size(); i++) {
             if (fn.isRegparm && i == 0) continue;  // in A/A:X, not on the stack
             int ps = ir::typeSize(fn.paramTypes[i]);
@@ -7709,6 +7769,43 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 }
                 std::string pName = (i < fn.paramNames.size() && !fn.paramNames[i].empty())
                     ? fn.paramNames[i] : std::to_string(i);
+                if (softArgSlot_ >= 0) {
+                    // (the software stack: through the arguments' address,
+                    // reloaded for each byte group: storing a vreg may use
+                    // the scratch bytes)
+                    int off = 0;
+                    for (size_t j = 0; j < i; j++) {
+                        if (fn.isRegparm && j == 0) continue;
+                        int s = ir::typeSize(fn.paramTypes[j]);
+                        off += s < 2 ? 2 : s;
+                    }
+                    auto ptr = [&]() {
+                        emit("ldax.local " + std::to_string(softArgSlot_));
+                        emit("sta __zp_scratch2");
+                        emit("stx __zp_scratch2+1");
+                    };
+                    auto byte = [&](int b) { emit("ldy #" + std::to_string(off + b)); emit("lda (__zp_scratch2),y"); };
+                    if (fn.paramTypes[i] == ir::Type::F32) {
+                        for (int bi = 0; bi < 5; bi++) { ptr(); byte(bi); emitF32Byte("sta", vid, bi); }
+                        continue;
+                    }
+                    ptr();
+                    if (fn.paramTypes[i] == ir::Type::I32) {
+                        byte(3); emit("taz");
+                        byte(1); emit("tax");
+                        byte(0); emit("pha");
+                        byte(2); emit("tay");
+                        emit("pla");
+                    } else if (fn.paramTypes[i] == ir::Type::I8) {
+                        byte(0);
+                    } else {
+                        byte(1); emit("tax");
+                        byte(0);
+                    }
+                    ms_.invalidateAll();
+                    storeVreg(vid);
+                    continue;
+                }
                 if (fn.paramTypes[i] == ir::Type::F32) {
                     // 5-byte float: copy from the caller's arguments into the vreg
                     for (int bi = 0; bi < 5; bi++) {
@@ -7806,7 +7903,18 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                 // Drop the frame and restore the caller's FP using only A (saved in
                 // scratch), so X/Y/Z of the return value are preserved
                 emit("sta __zp_scratch");
-                if (usesAlloca || localFrameSize >= 8) {
+                if (softStack()) {
+                    // __csp = FP + size (alloca's blocks go too): the low
+                    // byte first, so it is never above the caller's data
+                    int top = localFrameSize + (softArgSlot_ >= 0 ? 2 : 0);
+                    emit("lda $FD");
+                    emit("clc");
+                    emit("adc #" + std::to_string(top & 0xFF));
+                    emit("sta __csp");
+                    emit("lda $FE");
+                    emit("adc #" + std::to_string((top >> 8) & 0xFF));
+                    emit("sta __csp+1");
+                } else if (usesAlloca || localFrameSize >= 8) {
                     // alloca moved SP, or a large frame: set SP to just below the
                     // saved FP (FP + size - 1: the frame starts at FP) instead of
                     // pulling the frame byte by byte. SP rises, so SPL is written
@@ -12613,6 +12721,25 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
                 emit("sta $FD");
                 emit("stx $FE");
+                if (softStack()) {
+                    // (the target's page-1 SP at FP - 1, and __csp = FP - 1:
+                    // the low byte first, __csp rising; IRCodeGen's prologue)
+                    emit("sec");
+                    emit("sbc #1");
+                    emit("sta __csp");
+                    emit("sta $08");
+                    emit("txa");
+                    emit("sbc #0");
+                    emit("sta __csp+1");
+                    emit("sta $09");
+                    emit("ldy #0");
+                    emit("lda ($08),y");
+                    emit("tax");
+                    emit("txs");
+                    emitLabel(jmpLabel);
+                    emit("jmp $0000");
+                    break;
+                }
                 std::string nb = "@__nlg_" + std::to_string(labelCounter_++);
                 emit("sec");
                 emit("sbc #1");
@@ -13743,6 +13870,17 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 // static allocation: the entry thunk kept the address
                 emit("lda " + currentFunctionName_ + "__va");
                 emit("ldx " + currentFunctionName_ + "__va+1");
+            } else if (softArgSlot_ >= 0 && currentFn_) {
+                // the software stack: the arguments' address, past the named ones
+                int off = 0;
+                for (size_t i = 0; i < currentFn_->paramTypes.size(); i++) {
+                    if (currentFn_->isRegparm && i == 0) continue;
+                    int s = ir::typeSize(currentFn_->paramTypes[i]);
+                    off += s < 2 ? 2 : s;
+                    if (i < currentFn_->paramNames.size() && currentFn_->paramNames[i] == pName) break;
+                }
+                emit("ldax.local " + std::to_string(softArgSlot_));
+                if (off) emit("add.16 .AX, #" + std::to_string(off));
             } else {
                 emit("leax.param @_p_" + pName);
                 emit("add.16 .AX, #" + std::to_string(slot));
@@ -13757,6 +13895,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::CPU_REG_READ: {
             std::string reg = inst.asmText;
             std::transform(reg.begin(), reg.end(), reg.begin(), ::toupper);
+            if (reg == "CSP" && softStack()) {   // (a block's VLAs: the software stack)
+                emit("lda __csp"); emit("ldx __csp+1");
+                if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                break;
+            }
+            if (reg == "CSP") reg = "SP";
             if (reg == "A") ;
             else if (reg == "X") emit("txa");
             else if (reg == "Y") emit("tya");
@@ -13821,7 +13965,14 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             }
             std::string reg = inst.asmText;
             std::transform(reg.begin(), reg.end(), reg.begin(), ::toupper);
-            
+            if (reg == "CSP" && softStack()) {
+                // __csp rises (the VLAs released): its low byte first
+                if (inst.src1.isVreg()) loadVreg(inst.src1.vregId);
+                emit("sta __csp"); emit("stx __csp+1");
+                break;
+            }
+            if (reg == "CSP") reg = "SP";
+
             bool optimized = false;
             if (inst.src1.isImm()) {
                 uint32_t val = (uint32_t)inst.src1.immVal;

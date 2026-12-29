@@ -3,7 +3,6 @@ abs
 adler32
 aead
 aes256
-alloca
 assert_fail_abort
 basic_ael
 basic_args
@@ -32,6 +31,7 @@ errno
 exit
 f32cpy
 f32cpz
+f32scale
 far_heap
 far_heap_ext
 fe25519_ram
