@@ -104,6 +104,14 @@ The glyphs of BDF, PSF and hand-drawn fonts have character codes (ASCII, or Unic
 it. With `--bpp` the coverage is shown in that many levels, as the MEGA65 would draw it. A font45 font in PETSCII
 shows the sample text in PETSCII's letters.
 
+With `--fcm` / `--ncm` (and their options: `--palette`, `--gradient`, `--shadow`, `--edge`, `--tall`, `--range`)
+`preview` shows the **glyph set** as a program will: it makes the set as `convert` would and draws it back from its
+bytes as the VIC-IV reads them: a byte a pixel (FCM) or a nibble, the left pixel the low one (NCM); a `--tall`
+cell's odd rows from its second character. Each entry is in the colour a MEGA65 has at boot (0-15 the text colours,
+16-31 the hypervisor's sixteen, 32-255 black: a program that sets its ramp's entries shows them in its own colours;
+NCM's 0-15 as the first 16), entry 0 transparent (the cell's background). The glyphs are each their characters'
+block, and `--text` lays them out as `font_put_cells` puts them, in the codes `convert` gives the set (#1291).
+
 ### Charset orders
 
 | Order | Character *i* is the glyph of |
@@ -232,6 +240,13 @@ script (`scripts`, `scriptc`, `cursive`), gothic (`gothiceng`, `gothicger`, `got
 `gothitt`), Greek (`greek`, `greeks`, `greekc`, `timesg`), Cyrillic (`cyrillic`, `cyrilc_1`) and symbols
 (`astrology`, `markers`, `mathlow`, `mathupp`, `meteorology`, `music`, `symbolic`; the Greek, Cyrillic and symbol
 glyphs on the ASCII keys). About 25 units above the baseline and 7 below, drawn as they are at a text scale of 1.
+![The library's vector fonts](../examples/images/hershey-fonts.png)
+
+(Each line as `font45 preview` draws it, a pixel a unit; `python3 tools/fonts/hershey_sheet.py` makes the image again
+after `make lib`. `make test` checks every font against its `.jhf`: the strokes exactly, the widths, the top and the
+bottom, `src/test/check_hershey_fonts.py`, #1290. Italic and script glyphs reach a unit or two past their width, as
+Hershey drew them: the next character overlaps them a little.)
+
 The fonts' licence: any use, provided the acknowledgements in `fonts/COPYING` (Dr. A. V. Hershey, U.S. National
 Bureau of Standards; James Hurt, the data's format) go with them, so a program shipping one of the fonts ships that
 too, on its disk or in its documentation (`third_party/hershey-fonts/PROVENANCE.md`).
@@ -337,6 +352,14 @@ font45: RussoOne-Regular.ttf: 191 glyphs -> russo.png
 
 `seg7.png` (1224 x 224) is the ten digits on their cells, the dim unlit segments grey, then `0123` below; `russo.png`
 (774 x 714) the font's 191 glyphs from the space to `ÿ`, 16 to a row, and the sample line.
+
+```
+$ font45 preview --segments 7 --ncm --tall --palette 2,1 --text "12" -o seg.png
+font45: 7-segment: a glyph set, NCM (tall), 90 glyphs -> seg.png
+```
+
+draws a 16x16-cell 7-segment set as `font_put_cells` will show it: each digit's two characters, the segments in
+entry 2 (red).
 
 A font **packed** for loading from the disk (`--pack`: where it unpacks to; `--load-at`: a load address in front):
 

@@ -73,6 +73,14 @@ std::string formatOf(const std::string& path);
 // the preview: every glyph on a grid and a sample text below, scale pixels
 // a pixel, coverage shaded in levels steps (0: as it is), as PNG
 bool writePreview(const Font& f, int levels, int scale, const std::string& text, std::vector<uint8_t>& png, std::string& err);
+// a glyph set's preview (#1291): cellData's bytes read back as the VIC-IV shows them (FCM a byte a pixel, NCM a
+// nibble, the left pixel the low one; FONT_TALL cells' odd rows from the second character), in the palette a
+// MEGA65 has at boot (entry 0 transparent); each glyph's cols x rows characters, 16 a row, then text as
+// font_put_cells puts it (a glyph's characters, then the next glyph's)
+bool writeCellPreview(const std::vector<uint8_t>& set, int scale, const std::string& text, std::vector<uint8_t>& png,
+                      std::string& err);
+// the palette a MEGA65 has at boot, as 0xRRGGBB: 0-15 the text colours, 16-31 the hypervisor's, 32-255 black
+uint32_t bootPalette(int entry);
 
 // --- transforms ---
 // keep only codes lo..hi
@@ -103,6 +111,8 @@ std::vector<uint8_t> charset8x16(const Font& f, Order order, bool center = false
 // a font's glyphs moved from character codes (ASCII, Unicode) to the codes of
 // an encoding: a C program's PETSCII literals ('A' is 193), screen codes
 void reencode(Font& f, Order order);
+// the code a character (ASCII / Unicode) has in order (reencode's), -1 when none
+int encodeChar(int ch, Order order);
 // a charset read in position order (readCharset) to character codes: its
 // position i is the character `order` puts at i (screen codes: 0-127)
 void decodeCharset(Font& f, Order order);

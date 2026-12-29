@@ -15,6 +15,9 @@
 //
 //   node scripts/gen-data.mjs [repository root]   (npm run gen-data)
 //
+// GEN_DATA_OUT=dir writes the tables there in place of data/ (make test's
+// src/test/test_lsp_data.sh: the committed tables against the sources).
+//
 // data/c-keywords.json is written by hand.
 import fs from 'fs';
 import path from 'path';
@@ -23,7 +26,7 @@ import { fileURLToPath } from 'url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.argv[2] || path.join(HERE, '..', '..', '..', '..'));
-const DATA = path.join(HERE, '..', 'data');
+const DATA = process.env.GEN_DATA_OUT ? path.resolve(process.env.GEN_DATA_OUT) : path.join(HERE, '..', 'data');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf-8');
 const write = (name, obj) => {
   fs.writeFileSync(path.join(DATA, name), JSON.stringify(obj, null, 1) + '\n');
