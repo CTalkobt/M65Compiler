@@ -12,7 +12,9 @@ conventions are in [CLAUDE.md](CLAUDE.md) (the codebase guide); the reference pa
 - Open a pull request against `main` that names the issue. Before it: `make test` passes (and `make test-xemu`
   for a change to the compiler, the library or anything else that changes what programs do), and the docs say
   what the change does (below). CI (`.github/workflows/compile-check.yml`) builds the tree on several Linux
-  distributions and macOS; `ide-tooling.yml` builds and tests `tools/ide`.
+  distributions; `ide-tooling.yml` builds and tests `tools/ide`. macOS (`macos.yml`) is not a pull-request check:
+  it builds each push to main, nightly, a pull request that changes `macos.yml`, and by hand (`gh workflow run macos.yml --ref <branch>` for a change
+  that may break it), and `macos-rerun.yml` runs it again when no macOS runner was free.
 - Judge a run by its exit status and its `0 failed` line, not by a result line being there.
 
 ## Building
