@@ -23,6 +23,7 @@ a file.
 font45 convert <font> [options] -o <output>
 font45 list <font> [options]
 font45 preview <font> [options] -o <image.png>
+font45 path [NAME]                     # the library's vector font NAME, or their directory
 font45 -V | --version
 font45 -h | --help
 ```
@@ -239,12 +240,24 @@ script (`scripts`, `scriptc`, `cursive`), gothic (`gothiceng`, `gothicger`, `got
 `gothitt`), Greek (`greek`, `greeks`, `greekc`, `timesg`), Cyrillic (`cyrillic`, `cyrilc_1`) and symbols
 (`astrology`, `markers`, `mathlow`, `mathupp`, `meteorology`, `music`, `symbolic`; the Greek, Cyrillic and symbol
 glyphs on the ASCII keys). About 25 units above the baseline and 7 below, drawn as they are at a text scale of 1.
+![The library's vector fonts](../examples/images/hershey-fonts.png)
+
+(Each line as `font45 preview` draws it, a pixel a unit; `python3 tools/fonts/hershey_sheet.py` makes the image again
+after `make lib`. `make test` checks every font against its `.jhf`: the strokes exactly, the widths, the top and the
+bottom, `src/test/check_hershey_fonts.py`, #1290. Italic and script glyphs reach a unit or two past their width, as
+Hershey drew them: the next character overlaps them a little.)
+
 The fonts' licence: any use, provided the acknowledgements in `fonts/COPYING` (Dr. A. V. Hershey, U.S. National
 Bureau of Standards; James Hurt, the data's format) go with them, so a program shipping one of the fonts ships that
 too, on its disk or in its documentation (`third_party/hershey-fonts/PROVENANCE.md`).
 
+`font45 path NAME` prints a font's path, found as the other tools find the library (beside the binary: the build
+tree's `lib/build/fonts`, else an installed `lib/cc45/fonts`); `font45 path` alone, the directory (with `COPYING`).
+A name it does not have is an error that lists the fonts (#1289).
+
 ```bash
-disk45 add game.d81 "$(dirname "$(command -v cc45)")/../lib/cc45/fonts/futural.vfn" FUTURAL.VFN -t usr
+disk45 add game.d81 "$(font45 path futural)" FUTURAL.VFN -t usr
+ls "$(font45 path)"                                  # the fonts, and COPYING
 ```
 
 **On the disk, a `.vfn` is a USR file.** `tgi_load_vectorfont` opens it with `fopen(name, "rb")`, and the library's

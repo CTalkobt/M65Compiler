@@ -271,6 +271,15 @@ for v in lib/build/fonts/*.vfn; do $F list "$v" | grep -q 'glyphs:   95 (codes 3
 [ "$nj" -gt 0 ] && [ "$nv" = "$nj" ] && [ -z "$bad" ] && cmp -s lib/build/fonts/COPYING third_party/hershey-fonts/COPYING &&
     pass "lib/build/fonts: $nv Hershey vector fonts, each 95 characters, with the fonts' COPYING" ||
     fail "lib/build/fonts: $nv .vfn for $nj .jhf; not read back:$bad"
+# every shipped font drawn as its .jhf draws it (#1290): the strokes exactly, the widths, top and bottom
+python3 src/test/check_hershey_fonts.py >$D/hf 2>&1 && pass "$(tail -1 $D/hf)" || fail "the shipped fonts: $(cat $D/hf)"
+# font45 path (#1289): the fonts' directory, a font by name (with or without .vfn), an unknown one refused with the list
+fd=$(cd lib/build/fonts && pwd -P)
+[ "$($F path)" = "$fd" ] && [ "$($F path futural)" = "$fd/futural.vfn" ] && [ "$($F path timesr.vfn)" = "$fd/timesr.vfn" ] &&
+    ! $F path nosuch >/dev/null 2>$D/p1 && grep -q 'no font nosuch' $D/p1 && grep -q ' futural ' $D/p1 &&
+    ! $F path ../fonts/futural >/dev/null 2>&1 &&
+    pass "font45 path: the directory, a font by name, an unknown one refused naming the fonts" ||
+    fail "font45 path: $($F path futural 2>&1) $(cat $D/p1)"
 # preview of a glyph set (#1291): drawn back from the bytes convert writes, as the VIC-IV reads them, in the boot
 # palette: a tall NCM 7-segment 8 (16x16, entry 2 red) and an FCM A from a 4-entry ramp (16-19), pixel for pixel
 $F convert --segments 7 --ncm --tall --palette 2,1 --range 56-56 -o $D/seg8.bin >/dev/null &&
