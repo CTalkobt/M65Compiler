@@ -273,6 +273,13 @@ for v in lib/build/fonts/*.vfn; do $F list "$v" | grep -q 'glyphs:   95 (codes 3
     fail "lib/build/fonts: $nv .vfn for $nj .jhf; not read back:$bad"
 # every shipped font drawn as its .jhf draws it (#1290): the strokes exactly, the widths, top and bottom
 python3 src/test/check_hershey_fonts.py >$D/hf 2>&1 && pass "$(tail -1 $D/hf)" || fail "the shipped fonts: $(cat $D/hf)"
+# font45 path (#1289): the fonts' directory, a font by name (with or without .vfn), an unknown one refused with the list
+fd=$(cd lib/build/fonts && pwd -P)
+[ "$($F path)" = "$fd" ] && [ "$($F path futural)" = "$fd/futural.vfn" ] && [ "$($F path timesr.vfn)" = "$fd/timesr.vfn" ] &&
+    ! $F path nosuch >/dev/null 2>$D/p1 && grep -q 'no font nosuch' $D/p1 && grep -q ' futural ' $D/p1 &&
+    ! $F path ../fonts/futural >/dev/null 2>&1 &&
+    pass "font45 path: the directory, a font by name, an unknown one refused naming the fonts" ||
+    fail "font45 path: $($F path futural 2>&1) $(cat $D/p1)"
 
 echo "font45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

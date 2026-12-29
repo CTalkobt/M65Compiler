@@ -26,6 +26,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `font45.md` shows a sample line of every font (`doc/examples/images/hershey-fonts.png`, made by
   `tools/fonts/hershey_sheet.py`).
 
+### `font45 path`: where the library's vector fonts are (#1289)
+
+- `font45 path NAME` prints the path of the shipped vector font NAME (`futural` or `futural.vfn`), found beside the
+  binary as the library is (the build tree's `lib/build/fonts`, else an installed `lib/cc45/fonts`); `font45 path`,
+  the directory. An unknown name is an error listing the fonts. A Makefile puts a font on its disk with
+  `disk45 add game.d81 "$(font45 path futural)" FUTURAL.VFN -t usr`.
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,
