@@ -184,6 +184,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "AutoStriped", "Auto Striped",
+        "A static array of 2 to 256 elements of 2 bytes or more, used only as a[i] (a[i].m) and sizeof, with a run-time index: kept as if declared __striped, one plane per byte (no index doubling)",
+        OptimizationCategory::BOTH, 2, -1, "-fauto-striped", true, 3
+    });
+
+    catalog_.push_back({
         "LoopIndexFold", "Loop Index Fold",
         "A pointer a loop steps by a constant, read in it only as p[i] with one i the loop does not change: i's offset added to p before the loop, the reads p itself (off at -Os)",
         OptimizationCategory::SPEED, 2, -1, "-floop-index-fold", true, 3
@@ -371,6 +377,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"InlineVars",           OptimizationImpl::BUILDER,   "", 1},
         {"FloatCopyCall",        OptimizationImpl::BUILDER,   "", 1},
         {"LoopIdioms",           OptimizationImpl::BUILDER,   "", 10},   // (only with -floop-idioms)
+        {"AutoStriped",          OptimizationImpl::BUILDER,   "", 2},
         {"StrengthReduction",    OptimizationImpl::IR_PASS,   "", 1},
         {"AlgebraicSimplify",    OptimizationImpl::IR_PASS,   "", 1},
         {"ConstArgs",            OptimizationImpl::IR_PASS,   "", 1},

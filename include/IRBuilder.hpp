@@ -58,6 +58,11 @@ public:
     // segment (ir::Inst::inSeg)
     bool farSpan = false;
     bool foldStringBuiltins = true;          // -fno-builtin: strlen("..") etc. from the library
+    // -f[no-]auto-striped (#1272; on at -O2 / -O3 / -Os): a static array
+    // used only as a[i] (a[i].m) and sizeof, with a run-time index, kept as
+    // if declared __striped (IRBuilderStriped.cpp: scanAutoStriped)
+    bool autoStriped = false;
+    std::ostream* autoStripedTrace = nullptr;   // -Roptir: "[auto-striped] ..." lines
     int stringCompareInlineBytes = 1;        // strcmp(x, "lit") == 0 inline up to this many bytes compared (-O3: 8)
     bool strcpyLiteralAsMemcpy = false;      // strcpy(d, "lit") as memcpy (-O3: faster, 8 bytes more a call)
 
@@ -688,14 +693,25 @@ private:
         int n = 0;
         int off = 0;            // the byte of the element the object starts at
         FarElem el;             // its type (near: unused)
+        int ixOff = 0;          // a[i + c] / a[i - c]: c added to each plane's address, i the index (#1272)
     };
     void declareStriped(VariableDeclaration& node, ir::Module::GlobalVar* gv, const std::string& sym);
+    // -fauto-striped: the declarations whose every use allows striping
+    // (scanAutoStriped), and those striped (for the errors' hint)
+    std::set<const VariableDeclaration*> autoStripeOk_;
+    std::set<const VariableDeclaration*> autoStripeWhole_;
+    std::map<const VariableDeclaration*, std::string> autoStripeWhy_;   // why the scan left one out (-Roptir)   // an element used whole (a[i], not a[i].m)
+    std::set<std::string> autoStripedNames_;
+    void scanAutoStriped(TranslationUnit& unit);
+    bool autoStripeFits(VariableDeclaration& node, const ir::Module::GlobalVar* gv, std::string& why);
+    void autoStripe(VariableDeclaration& node, const ir::Module::GlobalVar* gv);
     std::string stripedSym(Expression* e);
     bool stripedLvalue(Expression* e, StripedRef& r, ir::Operand* index);
     bool stripedAggregate(const FarElem& el);
     int stripedSize(const FarElem& el);
     ir::Type stripedMoveType(const FarElem& el);
     ir::Operand stripedLoad(const StripedRef& r, const ir::Operand& index, int off, ir::Type t, ASTNode& at);
+    bool surelyIntExpr(Expression* e, bool& isSigned);   // an integer of known signedness (stripedUpdate's direct form, #1272)
     void stripedStore(const StripedRef& r, const ir::Operand& index, int off, ir::Type t, const ir::Operand& v, ASTNode& at);
     std::string stripedCopyIn(const StripedRef& r, const ir::Operand& index, ASTNode& at);
     void stripedCopyOut(const StripedRef& r, const ir::Operand& index, const ir::Operand& from, ASTNode& at);

@@ -4100,7 +4100,16 @@ done
 for stmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r stname stflags <<< "$stmode"
     echo "Testing test_striped_xemu.c ($stname)..."
-    xemu_case "FAIL: test_striped_xemu.c $stname (compilation/linking failed)" "src/test-resources/test_striped_xemu.c" "build/test/test_striped_${stname}_xemu.prg" "$stflags" -- "test_striped_$stname" "build/test/test_striped_${stname}_xemu.prg" "C0C0" 11 "01 01 01 01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_striped_xemu.c $stname (compilation/linking failed)" "src/test-resources/test_striped_xemu.c" "build/test/test_striped_${stname}_xemu.prg" "$stflags" -- "test_striped_$stname" "build/test/test_striped_${stname}_xemu.prg" "C0C0" 14 "01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
+# Test: -fauto-striped (#1272): static arrays used only as a[i] / a[i].m /
+# sizeof kept as __striped at -O2 / -O3 / -Os, the others as written; the
+# same results at -O0 and with -fno-auto-striped
+for asmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_nolto||-O2 -fno-lto" "zp_O0||-O0" "zp_off||-O2 -fno-auto-striped"; do
+    IFS='|' read -r asname asconv asopt <<< "$asmode"
+    echo "Testing test_auto_striped_xemu.c ($asname; #1272)..."
+    xemu_case "FAIL: test_auto_striped_xemu.c $asname (compilation/linking failed)" "src/test-resources/test_auto_striped_xemu.c" "build/test/test_auto_striped_${asname}_xemu.prg" "$asconv $asopt" -- "test_auto_striped_$asname" "build/test/test_auto_striped_${asname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
 # Test: <crypto.h>'s crypto_random (the hardware RNG through SHA-256; #877)

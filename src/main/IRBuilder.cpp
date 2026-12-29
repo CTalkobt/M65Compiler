@@ -1886,6 +1886,7 @@ void IRBuilder::visit(TranslationUnit& node) {
     }
     checkGlobalRedeclarations(node);
     checkFunctionRedeclarations(node);
+    if (autoStriped) scanAutoStriped(node);   // (#1272)
     declareBuiltinPrototypes();
     // Now visit all declarations. A function defined after a function
     // that calls it is built first (#822), so that it is an inline candidate
@@ -5395,6 +5396,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
             gv.hasInitValue = gv.hasImage = true;
             gv.initBytes.assign(gv.size, 0);
         }
+        autoStripe(node, &gv);   // (-fauto-striped, #1272)
         if (node.isStriped) declareStriped(node, &gv, gv.name);   // (#767)
         module_.globals.push_back(gv);
         module_.debugGlobals.push_back({node.name, gv.name,
@@ -5488,6 +5490,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
 
         addMemberDefaults(gv, node.type, node.pointerLevel, node.arrayDims);
         addVtableWords(gv, node.type, node.pointerLevel, node.arrayDims);
+        autoStripe(node, &gv);   // (-fauto-striped, #1272)
         if (node.isStriped) declareStriped(node, &gv, globalName);   // (#767)
         module_.globals.push_back(gv);
         module_.debugGlobals.push_back({node.name, globalName,

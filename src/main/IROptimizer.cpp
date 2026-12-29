@@ -490,9 +490,93 @@ static bool hoistArmAddresses(const Module& mod, Function& fn) {
     return false;
 }
 
+// A __striped array's element read again with nothing between that could
+// change it (#1272): while (j > 0 && a[j - 1] > v) { a[j] = a[j - 1]; ... }
+// reads a[j - 1] for the test and again for the copy. A STRIPED_LOAD is the
+// earlier one's value (a COPY) when it has the same array, offset, type and
+// index, in the same block or along blocks of one predecessor each, with no
+// STRIPED_STORE to that array, call or asm between, the index not written
+// (a variable whose address is not taken), the earlier result defined once.
+// A striped array has no address: only a STRIPED_STORE (or a call, asm)
+// writes it.
+static void blockGraph(const Function& fn, std::vector<std::vector<size_t>>& succs,
+                       std::vector<std::vector<size_t>>& preds);
+static void reuseStripedLoads(Function& fn) {
+    for (const auto& b : fn.blocks)
+        for (const auto& in : b.insts)
+            if (in.op == Op::BR_INDIRECT) return;   // (a computed goto: blocks of unknown predecessors)
+    std::vector<std::vector<size_t>> succs, preds;
+    blockGraph(fn, succs, preds);
+    // the one predecessor of a block, -1 if none or several
+    std::vector<int> onlyPred(fn.blocks.size(), -1);
+    for (size_t b = 1; b < fn.blocks.size(); b++) {
+        std::set<size_t> ps(preds[b].begin(), preds[b].end());
+        if (ps.size() == 1) onlyPred[b] = (int)*ps.begin();
+    }
+    std::set<uint32_t> addrTaken(fn.memoryVregs.begin(), fn.memoryVregs.end());
+    std::map<uint32_t, int> nDefs;
+    for (const auto& b : fn.blocks)
+        for (const auto& in : b.insts) {
+            if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
+            if (in.dest.isVreg()) nDefs[in.dest.vregId]++;
+        }
+    struct Avail { std::string sym; int off; Type t; Operand ix; uint32_t v; };
+    std::vector<std::vector<Avail>> out(fn.blocks.size());
+    auto sameIx = [](const Operand& a, const Operand& b) {
+        if (a.kind != b.kind) return false;
+        if (a.isImm()) return a.immVal == b.immVal;
+        return a.isVreg() && a.vregId == b.vregId;
+    };
+    for (size_t b = 0; b < fn.blocks.size(); b++) {
+        std::vector<Avail> av;
+        if (onlyPred[b] >= 0 && (size_t)onlyPred[b] < b) av = out[onlyPred[b]];
+        for (auto& in : fn.blocks[b].insts) {
+            if (in.op == Op::STRIPED_LOAD && in.dest.isVreg()) {
+                bool done = false;
+                for (const auto& a : av)
+                    if (a.sym == in.asmText && a.off == in.elemOffset && a.t == in.resultType && sameIx(a.ix, in.src1)) {
+                        trace("cse", fn.name, "v" + std::to_string(in.dest.vregId) + " = v" + std::to_string(a.v) +
+                              ": " + in.asmText + "'s element read again", in.loc);
+                        Operand d = in.dest;
+                        Type t = in.resultType;
+                        SourceLoc l = in.loc;
+                        in = Inst();
+                        in.op = Op::COPY;
+                        in.dest = d;
+                        in.resultType = t;
+                        in.src1 = Operand::vreg(a.v, t);
+                        in.loc = l;
+                        done = true;
+                        break;
+                    }
+                if (done) continue;
+                if (nDefs[in.dest.vregId] == 1 && (in.src1.isImm() || (in.src1.isVreg() && !addrTaken.count(in.src1.vregId))))
+                    av.push_back({in.asmText, in.elemOffset, in.resultType, in.src1, in.dest.vregId});
+                continue;
+            }
+            if (in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT || in.op == Op::ASM_INLINE ||
+                in.op == Op::TRAMPOLINE || in.op == Op::VEC_BIN) { av.clear(); continue; }
+            if (in.op == Op::STRIPED_STORE) {
+                av.erase(std::remove_if(av.begin(), av.end(), [&](const Avail& a) { return a.sym == in.asmText; }), av.end());
+                continue;
+            }
+            // the index written (or the value's vreg)
+            auto writes = [&](uint32_t v) {
+                return (in.dest.isVreg() && in.dest.vregId == v) ||
+                       ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.src2.isVreg() && in.src2.vregId == v);
+            };
+            av.erase(std::remove_if(av.begin(), av.end(), [&](const Avail& a) {
+                return (a.ix.isVreg() && writes(a.ix.vregId)) || writes(a.v);
+            }), av.end());
+        }
+        out[b] = av;
+    }
+}
+
 void optimizeCSE(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "CommonSubexprElim")) continue;
+        reuseStripedLoads(fn);
         for (int round = 0; round < 64 && hoistArmAddresses(mod, fn); round++) {}
         const auto& slots = fn.localSlotVregs;
         // The global an address is in (#320): @g, addr_global @g, addr_elem

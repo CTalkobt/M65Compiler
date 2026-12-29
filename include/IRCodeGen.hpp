@@ -792,6 +792,15 @@ private:
     // (.loop / .loop_vars); empty when no loop has candidates
     std::map<size_t, int> blockLoop_;
     void planLoopRegisters(const ir::Function& fn);
+    // a striped element updated in place (#1272): a[i] = a[i] op v, the
+    // element's read used only by the op, the op's value only by the store
+    // to the same element: op -> its read and store (emitted at the op),
+    // the read and the store skipped
+    struct StripedRmw { const ir::Inst* load; const ir::Inst* store; };
+    std::map<const ir::Inst*, StripedRmw> stripedRmw_;
+    std::set<const ir::Inst*> stripedSkip_;
+    void planStripedRmw(const ir::Function& fn);
+    void emitStripedRmw(const ir::Inst& op, const StripedRmw& r);
     // #1052: a function's base-page candidates (zpCandidatesOf), with their
     // uses and loads/stores through them; and each function's, as found
     // (zpCandidates(): cc45cg::zpCandidates gives them to ln45)
