@@ -271,6 +271,17 @@ for v in lib/build/fonts/*.vfn; do $F list "$v" | grep -q 'glyphs:   95 (codes 3
 [ "$nj" -gt 0 ] && [ "$nv" = "$nj" ] && [ -z "$bad" ] && cmp -s lib/build/fonts/COPYING third_party/hershey-fonts/COPYING &&
     pass "lib/build/fonts: $nv Hershey vector fonts, each 95 characters, with the fonts' COPYING" ||
     fail "lib/build/fonts: $nv .vfn for $nj .jhf; not read back:$bad"
+# preview of a glyph set (#1291): drawn back from the bytes convert writes, as the VIC-IV reads them, in the boot
+# palette: a tall NCM 7-segment 8 (16x16, entry 2 red) and an FCM A from a 4-entry ramp (16-19), pixel for pixel
+$F convert --segments 7 --ncm --tall --palette 2,1 --range 56-56 -o $D/seg8.bin >/dev/null &&
+    $F preview --segments 7 --ncm --tall --palette 2,1 --range 56-56 --scale 1 --text "" -o $D/seg8.png >/dev/null &&
+    python3 src/test/check_cell_preview.py $D/seg8.bin $D/seg8.png 2:f00000 >$D/cp1 &&
+    $F convert $T/tiny.txt --fcm --palette 16,4 --range 193-193 -o $D/fa.bin >/dev/null &&
+    $F preview $T/tiny.txt --fcm --palette 16,4 --range 193-193 --scale 1 --text "" -o $D/fa.png >/dev/null &&
+    python3 src/test/check_cell_preview.py $D/fa.bin $D/fa.png 16:e00000 17:f05000 18:f0b000 19:e0e000 >$D/cp2 &&
+    ! $F preview $T/tiny.txt --fcm --bpp 2 -o $D/x.png 2>/dev/null &&
+    pass "preview --fcm / --ncm (--tall): the glyph set's bytes as the VIC-IV shows them, in the boot palette" ||
+    fail "preview of a glyph set: $(cat $D/cp1 $D/cp2 2>/dev/null)"
 
 echo "font45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

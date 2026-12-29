@@ -433,6 +433,15 @@ void reencode(Font& f, Order order) {
     f.glyphs = std::move(out);
 }
 
+int encodeChar(int ch, Order order) {
+    if (order == Order::Ascii) return ch;
+    int n = order == Order::ScreenCode ? 128 : 256;
+    for (int i = 0; i < n; i++)
+        for (int c : sourceCodes(i, order))
+            if (c == ch) return i;
+    return -1;
+}
+
 void decodeCharset(Font& f, Order order) {
     if (order == Order::Ascii) return;
     std::map<int, Glyph> out;

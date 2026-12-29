@@ -104,7 +104,8 @@ void usage() {
         "  --segments 7|14|16 no input: a segment display's font, --size pixels high; unlit\n"
         "                     segments dim (coverage a third: --bpp 2's level 1; --no-ghost)\n"
         "  --pack ADDR        the output a pack45 stream that unpacks to ADDR (font_load)\n"
-        "  --scale N          preview: pixels a pixel (default 4); --text \"...\": a sample line\n"
+        "  --scale N          preview: pixels a pixel (default 4); --text \"...\": a sample line;\n"
+        "                     with --fcm / --ncm the glyph set's bytes as the VIC-IV shows them\n"
         "  -V, --version      the version\n";
 }
 
@@ -277,7 +278,8 @@ int main(int argc, char** argv) {
     // (font45's own fonts are in their codes already)
     bool own = format == "font45" || format == "font45bin";
     // (a .vfn's characters are ASCII, as the font's codes)
-    if (charset.empty() && cmd == "convert" && !own && !vfn) font45::reencode(f, encOrder);
+    // (a glyph set's preview too: in the codes convert gives it, #1291)
+    if (charset.empty() && (cmd == "convert" || (cmd == "preview" && cellSet)) && !own && !vfn) font45::reencode(f, encOrder);
 
     for (auto [from, to] : maps) {
         font45::remap(f, from, to);
@@ -310,6 +312,29 @@ int main(int argc, char** argv) {
                 }
         }
         std::vector<uint8_t> png;
+        if (cellSet) {
+            // a glyph set (#1291): made as convert makes it, then drawn back from its bytes as the VIC-IV shows them
+            if (bpp || !charset.empty()) { std::cerr << "font45: preview --fcm / --ncm: not with --bpp or --charset\n"; return 1; }
+            int first = lo >= 0 ? (int)lo : f.glyphs.begin()->first, last = hi >= 0 ? (int)hi : f.glyphs.rbegin()->first;
+            if (first > 255 || last > 255) { std::cerr << "font45: codes above 255 (" << last << "): --range to choose 256 of them\n"; return 1; }
+            cells.tall = tall;
+            if (!own) {                          // (the sample in the set's codes, as a program's string would be)
+                std::string enc;
+                for (unsigned char ch : sample) {
+                    int code = font45::encodeChar(ch, encOrder);
+                    if (code >= 0) enc += (char)code;
+                }
+                sample = enc;
+            }
+            if (!font45::writeCellPreview(font45::cellData(f, cells, proportional, first, last), scale, sample, png, err)) {
+                std::cerr << "font45: " << err << "\n";
+                return 1;
+            }
+            if (!writeBytes(output, png)) { std::cerr << "font45: cannot write " << output << "\n"; return 1; }
+            std::cout << "font45: " << input << ": a glyph set, " << (cells.ncm ? "NCM" : "FCM") << (tall ? " (tall)" : "") << ", "
+                      << (last - first + 1) << " glyphs -> " << output << std::endl;
+            return 0;
+        }
         if (!font45::writePreview(f, bpp ? (1 << bpp) - 1 : 0, scale, sample, png, err)) { std::cerr << "font45: " << err << "\n"; return 1; }
         if (!writeBytes(output, png)) { std::cerr << "font45: cannot write " << output << "\n"; return 1; }
         std::cout << "font45: " << input << ": " << f.glyphs.size() << " glyphs -> " << output << std::endl;
