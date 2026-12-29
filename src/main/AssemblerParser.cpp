@@ -1706,8 +1706,10 @@ void AssemblerParser::pass1() {
                     // name ca45 doesn't know (65c02, 65816) is accepted, unchecked
                     stmt->size = 0;
                     bool is6502;
+                    // (--target=c64: a source's .cpu 45gs02 stays the 6502,
+                    // its 45GS02 instructions lowered)
                     if (!stmt->dir.arguments.empty() && cpuByName(stmt->dir.arguments[0], is6502))
-                        cpu6502 = is6502;
+                        cpu6502 = is6502 || lower6502_;
                 }
                 else if (stmt->dir.name == "opt") {
                     // .opt NoSeqExtract / .opt SeqExtract: the region between
@@ -3123,6 +3125,13 @@ int AssemblerParser::calculateDirectiveSize(const Directive& dir, uint32_t curre
 
 std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
     isPass1_ = false;
+    // --target=c64: the simulated instructions' expansions in the 6502's
+    // instructions (M65Emitter), for this pass and the output
+    struct Lower6502Scope {
+        bool saved;
+        explicit Lower6502Scope(bool on) : saved(M65Emitter::lower6502) { M65Emitter::lower6502 = on; }
+        ~Lower6502Scope() { M65Emitter::lower6502 = saved; }
+    } lowerScope(cpu6502 && lower6502_);
     // .cpu 6502: none of the optimizer's rewrites to 45GS02 instructions (#384):
     // JSR -> BSR, JMP -> BRA, SeqExtract's BSR routines, quad moves
     if (cpu6502) {
@@ -3149,6 +3158,8 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
         std::vector<std::pair<std::string, int>> pendingLocs;   // .loc lines not yet at an instruction
         bool optimizerMadeChanges = skipOptimize ? false : optimize();
         if (optimizerMadeChanges) overallChanged = true;
+        // --target=c64: what is 45GS02 code lowered (also what the optimizer made)
+        if (lower6502()) overallChanged = true;
         std::deque<std::unique_ptr<Statement>> newStatements;
         for (auto& s : statements) {
             if (!s->deleted) newStatements.push_back(std::move(s));
@@ -3385,6 +3396,9 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
         if (variablesChanged) overallChanged = true;
 
         if (addressRecalculationMadeChanges) overallChanged = true;
+        // (a branch still 16-bit when all else has settled is out of range:
+        // the 6502's form, once the layout is final)
+        if (!overallChanged && relaxBranches6502()) overallChanged = true;
     } while (overallChanged);
     finalizeAddresses();
     if (cpu6502) {
@@ -3394,7 +3408,15 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
             throw AsmDiagnostics(cpuErrors);
         }
     }
-    return AssemblerGenerator::generate(this, isPrg);
+    std::vector<uint8_t> out = AssemblerGenerator::generate(this, isPrg);
+    if (cpu6502 && lower6502_) {
+        std::vector<std::string> cpuErrors = check6502Expansions();
+        if (!cpuErrors.empty()) {
+            for (const auto& e : cpuErrors) errors.push_back(e);
+            throw AsmDiagnostics(cpuErrors);
+        }
+    }
+    return out;
 }
 
 bool AssemblerParser::cpuByName(const std::string& name, bool& is6502) {
@@ -3418,7 +3440,8 @@ std::vector<std::string> AssemblerParser::check6502() {
         if (st.type == Statement::NONE || st.type == Statement::DIRECTIVE || st.type == Statement::BASIC_UPSTART)
             continue;
         if (st.type != Statement::INSTRUCTION) {
-            err(st, "a simulated instruction is 45GS02 code, not the 6502's (.cpu 6502)");
+            // (--target=c64: its expansion is checked after the output, check6502Expansions)
+            if (!lower6502_) err(st, "a simulated instruction is 45GS02 code, not the 6502's (.cpu 6502)");
             continue;
         }
         std::string mn = st.instr.mnemonic;
@@ -3449,6 +3472,11 @@ std::vector<std::string> AssemblerParser::check6502() {
         if (AssemblerOpcodeDatabase::isOn6502(mn, m) || AssemblerOpcodeDatabase::isOn6502(mn, absOf(m)) ||
             (st.size == 2 && AssemblerOpcodeDatabase::isOn6502(mn, bpOf(m))))
             continue;
+        if (lower6502_ && m == AddressingMode::FLAT_INDIRECT_Z) {
+            err(st, "'" + mn + " [zp],z' is far memory (a 32-bit address), the MEGA65's: the C64 (--target=c64) "
+                    "has 64 KB (__far pointers, far/attic/DMA functions are not available)");
+            continue;
+        }
         bool known = false;
         for (AddressingMode a : {AddressingMode::IMPLIED, AddressingMode::IMMEDIATE, AddressingMode::ABSOLUTE,
                                  AddressingMode::RELATIVE, AddressingMode::BASE_PAGE})
@@ -3456,6 +3484,49 @@ std::vector<std::string> AssemblerParser::check6502() {
         err(st, known ? "the 6502 has no '" + mn + "' with this addressing mode (" +
                             AssemblerOpcodeDatabase::AddressingModeToString(m) + ") (.cpu 6502)"
                       : "'" + mn + "' is not a 6502 instruction (.cpu 6502)");
+    }
+    return out;
+}
+
+// --target=c64: each simulated instruction's bytes are the 6502's
+// instructions (decoded: an opcode the 6502 does not have, or one in a mode
+// it has not, is an error naming the line)
+std::vector<std::string> AssemblerParser::check6502Expansions() {
+    std::vector<std::string> out;
+    static std::map<uint8_t, std::vector<std::pair<std::string, AddressingMode>>> byOpcode;
+    if (byOpcode.empty())
+        for (const auto& [k, op] : AssemblerOpcodeDatabase::getOpcodeMap()) byOpcode[op].push_back(k);
+    auto length = [](AddressingMode m) {
+        switch (m) {
+            case AddressingMode::IMPLIED: case AddressingMode::ACCUMULATOR: return 1;
+            case AddressingMode::ABSOLUTE: case AddressingMode::ABSOLUTE_X: case AddressingMode::ABSOLUTE_Y:
+            case AddressingMode::INDIRECT: case AddressingMode::ABSOLUTE_INDIRECT:
+                return 3;
+            default: return 2;
+        }
+    };
+    for (const auto& sp : statements) {
+        const Statement& st = *sp;
+        if (st.deleted || !st.isSimulatedOp() || st.bytes.empty()) continue;
+        for (size_t i = 0; i < st.bytes.size();) {
+            uint8_t op = st.bytes[i];
+            int len = 0;
+            std::string what;
+            auto it = byOpcode.find(op);
+            if (it != byOpcode.end())
+                for (const auto& [mn, m] : it->second) {
+                    if (AssemblerOpcodeDatabase::isOn6502(mn, m)) { len = length(m); break; }
+                    what = mn;
+                }
+            if (!len) {
+                char buf[160];
+                snprintf(buf, sizeof buf, "the expansion of '%s' has the 45GS02's '%s' (opcode $%02X), not the 6502's "
+                         "(--target=c64: not lowered yet)", st.instr.mnemonic.c_str(), what.empty() ? "?" : what.c_str(), op);
+                out.push_back(formatDiagnostic(stmtFile(st), st.line, 1, Severity::Error, buf));
+                break;
+            }
+            i += len;
+        }
     }
     return out;
 }

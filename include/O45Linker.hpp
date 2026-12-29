@@ -726,7 +726,15 @@ private:
     // cc45.bptop; an object without one uses all of it) to $F1 ($F2-$FC:
     // cc45's 32-bit temp and the library's temps)
     static constexpr uint32_t ZAR_HI = 0xF2;
-    uint32_t zarHi_ = ZAR_HI;   // the area's end: below the lowest .bpreserve range in it (#1075)
+    uint32_t zarHi_ = ZAR_HI;
+    uint32_t zarHiMax_ = ZAR_HI;   // the target's (the C64: $84, its KERNAL's base page above $8F)
+    uint32_t poolEndMax_ = 0x80;   // the target's register pool end (the C64: $70)
+public:
+    void setBasePageLayout(uint32_t poolEnd, uint32_t zarHi) { poolEndMax_ = poolEnd; zarHiMax_ = zarHi; }
+    // --target=c64: the code ln45 writes itself is the 6502's (no TSY, no DMA)
+    void setCpu6502(bool on) { cpu6502_ = on; }
+    bool cpu6502_ = false;
+private:   // the area's end: below the lowest .bpreserve range in it (#1075)
     std::string bpReserveError_;   // (a .bpreserve range over the compiler's own bytes)
     uint32_t zarLo_ = 0x80;
     void computeZarLo();

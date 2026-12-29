@@ -37,6 +37,8 @@ public:
     void setBudgetNotes(bool on) { budgetNotes_ = on; }
     // -Wl,... / -Xlinker: options of ln45's own (--section NAME=ADDR, -m, ...)
     void setLinkerArgs(const std::vector<std::string>& a) { linkerArgs_ = a; }
+    // the target (cc45 --target): the C64's library, c64/c64.lib
+    void setTarget(const std::string& t) { target_ = t; }
 private:
     std::vector<std::string> linkerArgs_;
     bool gcInputs_ = false;
@@ -50,6 +52,7 @@ private:
     std::vector<std::string> libraryPaths_;
     std::string toolDir_;
     bool zpCallMode_;
+    std::string target_ = "mega65";
 
     std::string standardLibrary() const;
 

@@ -158,6 +158,7 @@ private:
     template<typename FnImm, typename FnZP, typename FnAbs>
     void addrReadHelper(uint16_t a, FnImm emitImm, FnZP emitZP, FnAbs emitAbs) {
         if (takeRelocNext()) { emitAbs(a); return; }
+        if (a < 256 && quadPending_) { emitZP((uint8_t)a); return; }   // (a Q instruction reads 4 bytes: no byte forwarded)
         if (a < 256) {
             const auto& zv = ms_.getZP((uint8_t)a);
             if (zv.isConst()) { emitImm((uint8_t)(zv.constVal & 0xFF)); return; }
@@ -311,6 +312,17 @@ public:
     // patchBranchTarget() patches the offset to jump to the current position.
     size_t pos() const { return binary ? binary->size() : 0; }
     size_t emitBranchPlaceholder(uint8_t opcode);
+
+    // ca45 --target=c64 (set for a pass 2 and its output): the 45GS02
+    // instructions a simulated instruction's expansion emits are written as
+    // the 6502's ($02 the Z register, $03/$04 saved bytes; bra as clv / bvc)
+    static thread_local bool lower6502;
+    // the Q prefix (NEG NEG) of the next instruction; with lower6502 that
+    // instruction is written as the 6502's (A/X/Y/$02 the 32-bit value)
+    void quadPrefix() {
+        if (lower6502 && mode == Mode::BINARY) { quadPending_ = true; return; }
+        emitByte(0x42); emitByte(0x42);
+    }
     void patchBranchTarget(size_t branchPos);
     std::vector<uint8_t>* getBinary() { return binary; }
 
@@ -413,6 +425,12 @@ public:
     void recordImmediateReloc(const std::string& symbolName, bool isSixteenBit = false);
 
 private:
+    bool lowering_ = false;
+    bool quadPending_ = false;
+    bool emitQuad6502(const std::string& mn, AddressingMode m, uint32_t value, bool hasValue,
+                      const std::vector<std::string>& rel);
+    uint32_t operandAt_ = 0;
+    bool emit6502(const std::string& mn, AddressingMode m, uint32_t value, bool hasValue);
     std::vector<SpBaseReloc> spBaseRelocs_;
     bool operandRelocated_ = false;
     std::vector<SymbolReloc> symbolRelocs_;

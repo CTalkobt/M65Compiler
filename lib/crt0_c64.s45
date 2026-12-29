@@ -1,0 +1,170 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; crt0_c64.s45 — C runtime startup for the C64 (cc45 --target=c64, the ZP
+; calling convention; 6502 code)
+;
+; Started by the BASIC stub's SYS (ln45 --target=c64 -basic). BASIC and the
+; KERNAL stay in ($01 as the caller left it, normally $37): the KERNAL for
+; I/O, BASIC's ROM for floats. The KERNAL and its interrupt keep $90-$FA of
+; the zero page, so the program has $02-$8F and $FB-$FE (Target.hpp). $02-$8F
+; is BASIC's: saved at the start and put back at the exit, so BASIC goes on
+; (READY.) after the program. The stack is the 6502's page 1.
+
+.cpu 6502
+
+; ln45's call graph: no calls through pointers
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global __init
+.global __start
+.global __exit
+.global __abort
+.global __sp_base
+.global __bp_rom
+.global __bp_prog
+.global __isr_depth
+.global __exit_status
+.extern __bss_start
+.extern __bss_size
+.extern __bss_fill
+.weak _init_features
+.weak __zp_init
+.weak ___exit_hook          ; (a test run's)
+.weak ___mainargs
+.weak ___atexit_run
+.extern _main
+
+.segment "init"
+
+__sp_base = $0101
+
+; Exit status: main's return value / exit()'s argument, $FFFE after abort(),
+; $FFFF if the program never reached __exit. In page 3's unused bytes
+; ($03FC-$03FD): a BASIC caller can PEEK(1020)+256*PEEK(1021), a test reads it
+; from a memory dump. (Not the MEGA65's $FD/$FE: the frame pointer here.)
+__exit_status = $03FC
+
+; the zero page the program uses: $02-$8F (BASIC's, saved)
+ZP_FIRST = $02
+ZP_COUNT = $8E
+
+__init:
+__start:
+    tsx
+    stx __saved_sp + 1
+    lda $01
+    sta __saved_01 + 1
+
+    lda #$FF                ; "never reached __exit"
+    sta __exit_status
+    sta __exit_status + 1
+
+    ldx #ZP_COUNT - 1       ; BASIC's zero page, put back at the exit
+@save:
+    lda ZP_FIRST,x
+    sta __zp_shadow,x
+    dex
+    cpx #$FF
+    bne @save
+
+    lda #0
+    sta $02                 ; the Z register (__zr) starts at 0
+
+    ; BSS: __bss_size bytes of __bss_fill from __bss_start
+    lda #<__bss_start
+    sta $08
+    lda #>__bss_start
+    sta $09
+    ldx #>__bss_size        ; whole pages
+    lda #<__bss_fill
+    ldy #0
+    cpx #0
+    beq @part
+@page:
+    sta ($08),y
+    iny
+    bne @page
+    inc $09
+    dex
+    bne @page
+@part:
+    ldy #<__bss_size        ; the last part page
+    beq @bss_done
+@last:
+    dey
+    sta ($08),y
+    cpy #0
+    bne @last
+@bss_done:
+
+.linkif __zp_init
+    jsr __zp_init           ; __zp variables' initial values (ln45 generates it)
+.endlinkif
+.linkif _init_features
+    jsr _init_features
+.endlinkif
+.linkif ___mainargs
+    jsr ___mainargs
+.endlinkif
+    jsr _main
+.linkif ___atexit_run
+    sta __exit_a + 1
+    stx __exit_x + 1
+    jsr ___atexit_run
+__exit_x:
+    ldx #0
+__exit_a:
+    lda #0
+.endlinkif
+__exit:
+.linkif ___exit_hook
+    jsr ___exit_hook        ; (weak: nothing; A:X the status, kept)
+.endlinkif
+    sta __exit_status
+    stx __exit_status + 1
+    ldx #ZP_COUNT - 1       ; BASIC's zero page back
+@restore:
+    lda __zp_shadow,x
+    sta ZP_FIRST,x
+    dex
+    cpx #$FF
+    bne @restore
+__saved_01:
+    lda #$37
+    sta $01
+__saved_sp:
+    ldx #$FF
+    txs
+    rts
+
+.split "init_features"
+_init_features:
+    rts
+.split "zp_init"
+__zp_init:
+    rts
+.split "hooks"
+___exit_hook:
+    rts
+.split "args_exit"
+___mainargs:
+___atexit_run:
+    rts
+.split "abort"
+__abort:
+    lda #$FE                ; exit status $FFFE
+    ldx #$FF
+    jmp __exit
+.nosplit
+
+; ROM calls: the base page is page 0 already (no B register)
+__bp_rom:
+__bp_prog:
+    rts
+__isr_depth:
+    .byte 0
+
+; (in the data, not the BSS: saved before the BSS is filled)
+.segment "data"
+__zp_shadow:
+    .res ZP_COUNT

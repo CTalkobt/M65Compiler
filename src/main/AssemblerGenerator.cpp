@@ -151,6 +151,13 @@ std::vector<uint8_t> AssemblerGenerator::generate(AssemblerParser* parser, bool 
 
 void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const std::string& singleSegment,
                                   std::vector<Piece>* pieces) {
+    // --target=c64: the 45GS02's instructions in expansions written as the
+    // 6502's, as pass 2 sized them (the object writer's and ca45's calls too)
+    struct Lower6502Scope {
+        bool saved;
+        explicit Lower6502Scope(bool on) : saved(M65Emitter::lower6502) { M65Emitter::lower6502 = on; }
+        ~Lower6502Scope() { M65Emitter::lower6502 = saved; }
+    } lowerScope(parser->cpu6502 && parser->lower6502_);
     std::shared_ptr<AssemblerParser::ProcContext> currentPass2Proc;
     std::vector<std::shared_ptr<AssemblerParser::ProcContext>> pass2ProcStack;
 
@@ -338,8 +345,10 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                                 if (tok.type == AssemblerTokenType::NEWLINE || tok.type == AssemblerTokenType::END_OF_FILE) break;
                                 // (bbs / bbr: "$84, label": the branch target
                                 // is no part of the byte's operand, #935)
+                                // (a 6502 instruction lowered from one of
+                                // them reads its operand's tokens as well)
                                 if (tok.type == AssemblerTokenType::COMMA &&
-                                    stmt->instr.mode == AddressingMode::BASE_PAGE_RELATIVE) break;
+                                    (stmt->instr.mode == AddressingMode::BASE_PAGE_RELATIVE || stmt->lowered6502)) break;
                                 if (tok.type == AssemblerTokenType::IDENTIFIER &&
                                     parser->isRelocatableSymbolIn(tok.value, stmt->scopePrefix) &&
                                     !parser->isZpSegmentSymbolIn(tok.value, stmt->scopePrefix))

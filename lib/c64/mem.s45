@@ -1,0 +1,150 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/mem.s45 — memcpy, memset, memmove for cc45 --target=c64: CPU loops (the
+; MEGA65's are DMA jobs). The ZP convention: s / dst $10/$11, c / src
+; $12/$13, n $14/$15; the destination back in A/X. A page at a time
+; ((zp),y), then the part page.
+
+    .cpu 6502
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _memcpy, _memset, _memmove
+
+.segment "code"
+
+; void *memcpy(void *dst, const void *src, size_t n): upwards
+proc _memcpy
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .zp_release $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z
+    lda $10
+    pha
+    lda $11
+    pha
+    ldy #0
+    ldx $15                 ; whole pages
+    beq @part
+@page:
+    lda ($12),y
+    sta ($10),y
+    iny
+    bne @page
+    inc $13
+    inc $11
+    dex
+    bne @page
+@part:
+    ldx $14                 ; the part page
+    beq @done
+@byte:
+    lda ($12),y
+    sta ($10),y
+    iny
+    dex
+    bne @byte
+@done:
+    pla
+    tax
+    pla
+    rts
+    .func_flags zp_call
+    endproc
+
+; void *memset(void *s, int c, size_t n)
+proc _memset
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .zp_release $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z
+    lda $10
+    pha
+    lda $11
+    pha
+    lda $12
+    ldy #0
+    ldx $15
+    beq @part
+@page:
+    sta ($10),y
+    iny
+    bne @page
+    inc $11
+    dex
+    bne @page
+@part:
+    ldx $14
+    beq @done
+@byte:
+    sta ($10),y
+    iny
+    dex
+    bne @byte
+@done:
+    pla
+    tax
+    pla
+    rts
+    .func_flags zp_call
+    endproc
+
+; void *memmove(void *dst, const void *src, size_t n): upwards when dst is
+; below src, else from the end down
+proc _memmove
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .zp_clobbers $10, $11, $12, $13, $14, $15
+    .zp_release $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z
+    lda $10
+    cmp $12
+    lda $11
+    sbc $13
+    bcs @down
+    jmp _memcpy
+@down:
+    lda $10
+    pha
+    lda $11
+    pha
+    clc                     ; both pointers to the last part page
+    lda $13
+    adc $15
+    sta $13
+    lda $11
+    adc $15
+    sta $11
+    ldy $14                 ; the part page's bytes, from the top
+    beq @pages
+@byte:
+    dey
+    lda ($12),y
+    sta ($10),y
+    cpy #0
+    bne @byte
+@pages:
+    ldx $15
+    beq @done
+@page:
+    dec $13
+    dec $11
+    ldy #$FF
+@pbyte:
+    lda ($12),y
+    sta ($10),y
+    dey
+    bne @pbyte
+    lda ($12),y             ; (Y 0)
+    sta ($10),y
+    dex
+    bne @page
+@done:
+    pla
+    tax
+    pla
+    rts
+    .func_flags zp_call
+    endproc

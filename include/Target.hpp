@@ -24,17 +24,25 @@ struct Target {
                                // the C64's BASIC ROM, kept in for its floats)
     const char* ramTopWhy;     // why the RAM ends there (ln45's messages)
     bool relocatableBasePage;  // the B register (MEGA65 only)
+    // the base page (the C64's KERNAL and its interrupt keep $90-$FA: the
+    // program has $02-$8F and $FB-$FE)
+    uint32_t poolEnd;          // the register pool's end ($30 up); the functions' blocks (.zar) start here
+    uint32_t zarHi;            // the blocks' and __zp variables' area ends below this
+    uint32_t temp32;           // cc45's 4-byte temp
+    uint32_t libTemp;          // the library's temps (5 bytes)
 };
 
 inline const Target& mega65() {
     static const Target t{"mega65", Cpu::M45GS02, "45gs02", "__MEGA65__", 0x2001, 0x2000, 0xC000,
-                          "$C000-$CFFF reads as ROM in C65 mode", true};
+                          "$C000-$CFFF reads as ROM in C65 mode", true,
+                          0x80, 0xF2, 0xF2, 0xF6};
     return t;
 }
 
 inline const Target& c64() {
     static const Target t{"c64", Cpu::M6502, "6502", "__C64__", 0x0801, 0x0801, 0xA000,
-                          "$A000-$BFFF is the BASIC ROM", false};
+                          "$A000-$BFFF is the BASIC ROM", false,
+                          0x70, 0x84, 0x84, 0x88};
     return t;
 }
 

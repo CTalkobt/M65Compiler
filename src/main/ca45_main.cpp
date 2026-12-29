@@ -636,18 +636,13 @@ int main(int argc, char** argv) {
                 return 1;
             }
         } else if ((arg == "--target" && i + 1 < (int)allArgs.size()) || arg.rfind("--target=", 0) == 0) {
-            // the machine (Target.hpp): its CPU (as --cpu) and its predefine
-            // (__C64__ = 1, for .if; the MEGA65's none, as before)
-            std::string name = arg == "--target" ? allArgs[++i] : arg.substr(9);
-            const cc45target::Target* t = cc45target::byName(name);
-            if (!t) {
-                std::cerr << "ca45: error: unknown target '" << name << "' (" << cc45target::names() << ")" << std::endl;
+            // the machine (Target.hpp; ca45obj::applyOption, as ln45 reads it
+            // from an IR record): its CPU, the 45GS02 code lowered to the
+            // 6502's, its predefine (__C64__ = 1; the MEGA65's none, as before)
+            std::string name = arg == "--target" ? allArgs[++i] : arg.substr(9), err;
+            if (ca45obj::applyOption("--target=" + name, S, err) != ca45obj::Option::APPLIED) {
+                std::cerr << "ca45: error: " << err << std::endl;
                 return 1;
-            }
-            AssemblerParser::cpuByName(t->cpuName, cpu6502);
-            if (t != &cc45target::mega65()) {
-                S.initialSymbols[t->predefine] = "1";
-                S.predefinedSymbols[t->predefine] = 1;
             }
         } else if (arg == "--watch") {
             watchMode = true;  // Phase 3.4: watch file for changes

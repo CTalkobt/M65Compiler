@@ -2450,7 +2450,7 @@ std::vector<uint8_t> O45Linker::linkOnce(std::string& errorMsg, bool isPrg) {
     // Generate thunks for convention mismatches (appends to mergedText_)
     generateThunks();
     // Copies of the __zp variables' initial values (appended to mergedText_)
-    generateZpInit();
+    try { generateZpInit(); } catch (const std::runtime_error& e) { errorMsg = e.what(); return {}; }
     // (crt0's call of it is a .linkif section: kept when the walk saw a
     // reason for one, #1264)
     if (zpInitAt_ && droppedLinkIfs_.count("__zp_init")) {
@@ -3770,9 +3770,9 @@ void O45Linker::buildZpPlan(std::map<std::string, std::set<std::string>>& reach,
 void O45Linker::computeZarLo() {
     zarLo_ = std::max<uint32_t>(0x30, zarLoFloor_);
     for (const auto& input : objects_) {
-        uint32_t top = 0x80;
+        uint32_t top = poolEndMax_;
         for (const auto& exp : input.obj.exports)
-            if (exp.name == "cc45.bptop") { top = std::min<uint32_t>(std::max<uint32_t>(exp.offset, 0x30), 0x80); break; }
+            if (exp.name == "cc45.bptop") { top = std::min<uint32_t>(std::max<uint32_t>(exp.offset, 0x30), poolEndMax_); break; }
         zarLo_ = std::max(zarLo_, top);
     }
     // .bpreserve (#1075): bytes an object keeps at fixed addresses. The area
@@ -3780,17 +3780,17 @@ void O45Linker::computeZarLo() {
     // segments stay under it); a range over the register pool the program
     // uses, the parameters and scratch below it or the temps from $F2 is an
     // error (those are the compiled code's own)
-    zarHi_ = ZAR_HI;
+    zarHi_ = zarHiMax_;
     bpReserveError_.clear();
     for (const auto& input : objects_)
         for (const auto& exp : input.obj.exports) {
             if (exp.name.rfind("cc45.bpreserve.", 0) != 0) continue;
             uint32_t lo = (uint32_t)std::stoul(exp.name.substr(15), nullptr, 16), end = exp.offset;
-            if (lo < zarLo_ || end > ZAR_HI) {
+            if (lo < zarLo_ || end > zarHiMax_) {
                 char m[400];
                 snprintf(m, sizeof(m), "%s: .bpreserve $%02X-$%02X is outside the base-page area the program leaves free "
                          "($%02X-$%02X: below it the register pool, parameters and scratch, from $F2 the temps)",
-                         input.filename.c_str(), lo, end - 1, zarLo_, ZAR_HI - 1);
+                         input.filename.c_str(), lo, end - 1, zarLo_, zarHiMax_ - 1);
                 if (bpReserveError_.empty()) bpReserveError_ = m;
                 continue;
             }
@@ -4074,6 +4074,9 @@ void O45Linker::generateZpInit() {
         t.push_back(0xCA);                                                // DEX
         t.push_back(0x10); t.push_back(0xF7);                             // BPL (to the LDA)
     }
+    if (cpu6502_ && !sectInits.empty())
+        throw std::runtime_error("section variables with initial values are copied by the MEGA65's DMA; "
+                                 "--target=c64 has no DMA (initialize them in code)");
     // section variables' initial values: a DMA copy job each (as crt0's
     // BSS fill: the list's bank, high byte, then its low byte starts it)
     std::vector<uint32_t> jobRefs;   // text offsets of each job's LDA #< / LDA #> operands
@@ -4146,7 +4149,8 @@ void O45Linker::generateZarWrappers() {
             int fOvl = symOvl_.count(entry) ? symOvl_[entry] : 0;
             bool stubbed = ovlStubs_.count(entry) > 0;
             // code size: 5L (save) + 8 + 3 + 12 + 8 + 5L (restore) + 12 + 1
-            uint32_t save = wrap + 10 * len + 44;
+            // (--target=c64: Z is the byte $02, moved through A: 4 more)
+            uint32_t save = wrap + 10 * len + 44 + (cpu6502_ ? 4 : 0);
             uint32_t ret = save + len, regs = ret + 2;
             auto& t = mergedText_;
             auto abs = [&](uint8_t op, uint32_t a) { t.push_back(op); t.push_back(a & 0xFF); t.push_back((a >> 8) & 0xFF); };
@@ -4155,11 +4159,15 @@ void O45Linker::generateZarWrappers() {
             t.push_back(0x68); abs(0x8D, ret + 1);       // PLA; STA ret+1
             abs(0x20, it->second);                       // JSR entry
             abs(0x8D, regs); abs(0x8E, regs + 1);        // STA/STX/STY/STZ regs
-            abs(0x8C, regs + 2); abs(0x9C, regs + 3);
+            abs(0x8C, regs + 2);
+            if (cpu6502_) { t.push_back(0xA5); t.push_back(0x02); abs(0x8D, regs + 3); }   // LDA $02; STA regs+3
+            else abs(0x9C, regs + 3);
             abs(0xAD, ret + 1); t.push_back(0x48);       // LDA ret+1; PHA
             abs(0xAD, ret); t.push_back(0x48);           // LDA ret; PHA
             for (uint32_t k = 0; k < len; k++) { abs(0xAD, save + k); t.push_back(0x85); t.push_back((uint8_t)(base + k)); }
-            abs(0xAB, regs + 3); abs(0xAC, regs + 2);    // LDZ/LDY/LDX/LDA regs
+            if (cpu6502_) { abs(0xAD, regs + 3); t.push_back(0x85); t.push_back(0x02); }   // LDA regs+3; STA $02
+            else abs(0xAB, regs + 3);
+            abs(0xAC, regs + 2);                         // LDZ/LDY/LDX/LDA regs
             abs(0xAE, regs + 1); abs(0xAD, regs);
             t.push_back(0x60);                           // RTS
             if (textBase_ + t.size() != save) {
@@ -5058,7 +5066,8 @@ void O45Linker::generateThunks() {
                     }
             }
             mergedText_.push_back(0xBA);                           // TSX
-            mergedText_.push_back(0x0B);                           // TSY
+            if (cpu6502_) { mergedText_.push_back(0xA0); mergedText_.push_back(0x01); }   // LDY #1 (the 6502's stack page)
+            else mergedText_.push_back(0x0B);                      // TSY
             mergedText_.push_back(0x86); mergedText_.push_back(0x08);  // STX $08
             mergedText_.push_back(0x84); mergedText_.push_back(0x09);  // STY $09
             for (int i = 0; i < copy; i++) {

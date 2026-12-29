@@ -169,8 +169,8 @@ CompilationResult CompilationPipeline::compile() {
         }
         config_.target = target->name;
         if (target->cpu == cc45target::Cpu::M6502)
-            std::cerr << "cc45: warning: --target=" << target->name << " is work in progress: the code generator still "
-                      << "emits 45GS02 code, which ca45 --cpu 6502 rejects" << std::endl;
+            std::cerr << "cc45: warning: --target=" << target->name << " is work in progress: ca45 lowers the 45GS02 "
+                      << "code to the 6502's (larger and slower); no floats, far memory or software stack yet" << std::endl;
 
         // Add config-dependent predefined macros
         auto symbols = config_.symbols;
@@ -325,9 +325,10 @@ CompilationResult CompilationPipeline::compile() {
         // option, not the environment, so the IR record carries it to ln45's
         // assembly of the code made at the link (#1206)
         if (config_.optSize) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-Os";
-        // the target's CPU (ca45 --cpu; in the IR record, for ln45's assembly too)
+        // the target (ca45 --target: its CPU, the 45GS02 code lowered to the
+        // 6502's; in the IR record, for ln45's assembly too)
         if (config_.target != "mega65")
-            asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--cpu " + cc45target::byName(config_.target)->cpuName;
+            asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--target=" + config_.target;
         codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
         // __budget (#773): with link-time code generation the code that runs is
         // made at the link, so ln45 checks every budget there, once
@@ -541,6 +542,7 @@ CompilationResult CompilationPipeline::compile() {
             auto la = config_.linkerArgs;
             if (config_.target != "mega65") la.insert(la.begin(), "--target=" + config_.target);
             linkStage.setLinkerArgs(la);
+            linkStage.setTarget(config_.target);
         }
         linkStage.setNoLto(config_.noLtoLink);
         linkStage.setBudgetNotes(config_.budgetReport);

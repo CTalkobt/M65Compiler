@@ -81,9 +81,10 @@ int LinkingStage::invokeLinker() {
 
 // The standard library for the calling convention: c45.lib (ZP) or
 // c45_stack.lib, from the build tree (bin/../lib/build) or an installed
-// tree (bin/../lib/cc45); else by name, which ln45 looks up in CC45_LIB
+// tree (bin/../lib/cc45); else by name, which ln45 looks up in CC45_LIB.
+// The C64's: c64/c64.lib (the ZP convention)
 std::string LinkingStage::standardLibrary() const {
-    std::string name = zpCallMode_ ? "c45.lib" : "c45_stack.lib";
+    std::string name = target_ == "c64" ? "c64/c64.lib" : zpCallMode_ ? "c45.lib" : "c45_stack.lib";
     for (const char* dir : {"../lib/build/", "../lib/cc45/"}) {
         std::string path = toolDir_ + dir + name;
         if (access(path.c_str(), R_OK) == 0) return path;

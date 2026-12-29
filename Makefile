@@ -249,7 +249,7 @@ $(LIB_DIR)/lib45-opt.a: $(addprefix $(OBJ_DIR)/, \
 $(LIB_DIR)/lib45-codegen.a: $(addprefix $(OBJ_DIR)/, \
     Preprocessor.o M65Emitter.o \
     AsmMacro.o AssemblerLexer.o AssemblerParser.o AssemblerExpression.o SymbolSuggester.o \
-    AssemblerOptimizer.o AssemblerSimulatedOps.o AssemblerGenerator.o OpEffect.o Ca45Object.o)
+    AssemblerOptimizer.o AssemblerSimulatedOps.o Assembler6502Lower.o AssemblerGenerator.o OpEffect.o Ca45Object.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
 	$(AR) rcs $@ $^
@@ -260,7 +260,7 @@ $(LIB_DIR)/lib45-codegen.a: $(addprefix $(OBJ_DIR)/, \
 LIBCA45 = $(LIB_DIR)/libca45.a
 LIBCA45_OBJS = $(addprefix $(OBJ_DIR)/, \
     Ca45Lib.o AsmMacro.o AssemblerLexer.o AssemblerParser.o AssemblerExpression.o \
-    AssemblerOptimizer.o AssemblerSimulatedOps.o AssemblerGenerator.o AssemblerOpcodeDatabase.o \
+    AssemblerOptimizer.o AssemblerSimulatedOps.o Assembler6502Lower.o AssemblerGenerator.o AssemblerOpcodeDatabase.o \
     OpEffect.o SymbolSuggester.o M65Emitter.o Logger.o O45Reader.o)
 # Position-independent, so a shared object (mmsim's 45GS02 plugin) can link it
 $(LIBCA45_OBJS): CXXFLAGS += -fPIC

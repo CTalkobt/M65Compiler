@@ -2,6 +2,7 @@
 #include "CompilerLog.hpp"
 #include "Diagnostic.hpp"
 #include "IRCodeGen.hpp"
+#include "Target.hpp"
 #include "OpEffect.hpp"
 #include "IROptimizer.hpp"
 #include "UnpackFormats.hpp"
@@ -91,7 +92,27 @@ void IRCodeGen::pushWordConst(int v) {
     emit("phw #$" + hex16((uint16_t)(((v & 0xFF) << 8) | ((v >> 8) & 0xFF))));
 }
 
+// the 32-bit temporary's value into __zp_scratch2-+3, A/X/Y/Z kept (A on
+// the stack): a library call's second operand after a frame load
+void IRCodeGen::copyTemp32ToScratch2() {
+    emit("pha");
+    for (int k = 0; k < 4; k++) {
+        emit("lda $" + hex8((uint8_t)(ZP_TEMP32 + k)));
+        emit("sta __zp_scratch2" + (k ? "+" + std::to_string(k) : std::string()));
+    }
+    emit("pla");
+}
+
 void IRCodeGen::pushWordAddr(const std::string& sym) {
+    if (opts_.target == "c64") {   // (the 6502: no phw; A kept in $03, N/Z changed)
+        emit("sta $03");
+        emit("lda #>" + sym);
+        emit("pha");
+        emit("lda #<" + sym);
+        emit("pha", "the address of " + sym + " pushed, little-endian on the stack");
+        emit("lda $03");
+        return;
+    }
     emit(".byte $F4, >" + sym + ", <" + sym, "phw #" + sym + " (little-endian on the stack)");
 }
 
@@ -3076,7 +3097,22 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
         if (byteIndex && mulcUse_.count(stride) && baseStr.find("__zp_scratch") == std::string::npos) {
             emit("jsr __mulc_" + std::to_string(stride), why + ": a routine (#552)");   // (Y kept)
             ms_.invalidateAll();
-        } else if (emitMulAXConst(stride, byteIndex, why, call ? (byteFactor ? 5 : 11) : 22)) {
+        } else if (emitMulAXConst(stride, byteIndex, why, call || opts_.target == "c64" ? (byteFactor ? 5 : 11) : 22)) {
+        } else if (opts_.target == "c64" && !call) {
+            // (the 6502: no multiplier; __zp_scratch2 kept, the base there)
+            if (byteFactor) {
+                emit("ldy #" + std::to_string(stride), why);
+                emit(".extern __mul16yk");
+                emit("jsr __mul16yk");
+            } else {
+                emit("ldy #" + std::to_string(stride & 0xFF), why);
+                emit("sty __mdDV");
+                emit("ldy #" + std::to_string((stride >> 8) & 0xFF));
+                emit("sty __mdDV+1");
+                emit(".extern __mul16k, __mdDV");
+                emit("jsr __mul16k");
+            }
+            ms_.invalidateAll();
         } else if (call && byteFactor) {
             emit("ldy #" + std::to_string(stride), why);
             emit(".extern __mul16y");
@@ -3147,6 +3183,13 @@ void IRCodeGen::emitStackCleanup(int frameSize) {
 
 void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     opts_ = opts;
+    if (const cc45target::Target* t = cc45target::byName(opts_.target)) {   // (the target's base page)
+        ZAR_START = (int)t->poolEnd;
+        ZAR_END = (int)t->zarHi;
+        ZP_POOL_SLOTS = (ZAR_START - ZP_POOL_START) / 2;
+        ZP_TEMP32 = (int)t->temp32;
+        ZP_LIBTEMP = (int)t->libTemp;
+    }
     const uint32_t zpStart = opts.zpStart, prgBase = opts.prgBase;
     const bool relocMode = opts.relocMode, zpCallMode = opts.zpCall, emitReasons = opts.emitReasons,
                staticAllocMode = opts.staticAlloc, sacDebugMode = opts.sacDebug;
@@ -4823,7 +4866,7 @@ void IRCodeGen::emitFunctionPruned(const ir::Function& fn, bool relocMode, bool 
         throw;
     }
     out_.rdbuf(old);
-    out_ << pruneDeadFlagRestores(pruneDeadLdx(pruneDeadPoolStores(buf.str())));
+    out_ << pruneDeadFlagRestores(pruneDeadLdx(pruneDeadPoolStores(buf.str(), ZAR_START)));
 }
 
 // The N/Z flags of a dropped load restored on the fall-through into a label
@@ -4936,7 +4979,7 @@ std::string IRCodeGen::pruneDeadLdx(const std::string& text) {
     return out;
 }
 
-std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
+std::string IRCodeGen::pruneDeadPoolStores(const std::string& text, int poolEnd) {
     struct Line { std::string text, mn, operand; };
     std::vector<Line> lines;
     {
@@ -4967,7 +5010,7 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
         }
     }
     // a pool address $HH or $HH+k at s[i]: its value, or -1
-    auto poolAddr = [](const std::string& s, size_t i, size_t* end) -> int {
+    auto poolAddr = [poolEnd](const std::string& s, size_t i, size_t* end) -> int {
         if (s[i] != '$' || i + 2 >= s.size() + 0 || !isxdigit((unsigned char)s[i + 1]) ||
             !isxdigit((unsigned char)s[i + 2]) || (i + 3 < s.size() && isxdigit((unsigned char)s[i + 3])))
             return -1;
@@ -4980,7 +5023,7 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
             j = k;
         }
         if (end) *end = j;
-        return v >= ZP_POOL_START && v < ZAR_START ? v : -1;
+        return v >= ZP_POOL_START && v < poolEnd ? v : -1;
     };
     static const std::set<std::string> byteOps = {
         "lda", "ldx", "ldy", "ldz", "adc", "sbc", "cmp", "cpx", "cpy", "cpz", "and", "ora", "eor",
@@ -7410,6 +7453,15 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             for (const auto& in : blk.insts)
                 if (in.op == ir::Op::GET_FP) localFrameSize = 1;
     localFrameSize_ = localFrameSize;  // save for RET cleanup
+    // --target=c64: frames on the 6502's 8-bit stack for now (page 1, 256
+    // bytes, the KERNAL's too): a large one warned (the soft stack: phase 2)
+    if (opts_.target == "c64" && localFrameSize > 64 && !lintMode_) {
+        std::string w = formatDiagnostic(fn.declFile, fn.declLine, 1, Severity::Warning,
+            "'" + fn.name + "' has a " + std::to_string(localFrameSize) + "-byte stack frame: the C64's stack is "
+            "256 bytes (page 1, shared with the KERNAL); a large or deep one overflows it (--target=c64 has no "
+            "software stack yet)");
+        if (asmWarned_.insert(w).second) asmWarnings_.push_back(w);
+    }
 
     // SAC storage is now emitted BEFORE proc directive for correct memory placement
 
@@ -10139,8 +10191,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR || inst.resultType == ir::Type::I32) &&
                 !(inst.resultType == ir::Type::I32 && mi.src1.isVreg() &&
                   alloc_.getAlloc(mi.src1.vregId).loc == VRegAllocator::IN_FRAME && !currentFunctionUseSAC_);
-            bool mulCallHere = mulCallOk && mulCall < 0 && !loopBlocks_.count(currentBlockIdx_);
             bool constFactor = inst.resultType != ir::Type::I32 && (mi.src2.isImm() || mi.src1.isImm());
+            // (the 6502: no multiplier, the library always; a constant
+            // factor still shifts and adds when they are no bigger)
+            const bool noMul = opts_.target == "c64";
+            if (noMul && constFactor) mulCallForced = false;
+            bool mulCallHere = mulCallOk && (noMul || (mulCall < 0 && !loopBlocks_.count(currentBlockIdx_)));
             // A value that fits 16 bits (a 16-bit index widened) times a
             // byte constant (a far array's element size, #585): the
             // 24-bit product by __mul16y32, the factor in Y, instead of
@@ -10284,7 +10340,37 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     break;
                 }
             }
+            if (noMul && relocMode_ && inst.resultType == ir::Type::I32) {
+                // (a 32-bit multiplicand in a stack frame: its load uses
+                // __zp_scratch2, the multiplier waits in the 32-bit temporary)
+                loadOperand(mi.src2);
+                emit("stq $" + hex8((uint8_t)ZP_TEMP32), "multiplier (frame multiplicand)");
+                loadOperand(mi.src1);
+                copyTemp32ToScratch2();
+                emit(".extern __mul32");
+                emit("jsr __mul32");
+                ms_.invalidateAll();
+                if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                break;
+            }
             std::string src2 = widenMemOperand(mi.src2, src2MemOperand(mi.src2), inst.resultType == ir::Type::I32 ? 4 : 2);
+            if (noMul && relocMode_) {   // (a byte product too: __mul16, its low byte)
+                if (src2 != "__zp_scratch2") {
+                    bool imm = src2[0] == '#';
+                    long long iv = imm ? std::stoll(src2.substr(1)) : 0;
+                    for (int k = 0; k < 2; k++) {
+                        emit(imm ? "lda #" + std::to_string((int)((iv >> (8 * k)) & 0xFF))
+                                 : "lda " + src2 + (k ? "+1" : ""));
+                        emit("sta __zp_scratch2" + std::string(k ? "+1" : ""));
+                    }
+                }
+                loadOperand(mi.src1);
+                emit(".extern __mul16");
+                emit("jsr __mul16");
+                ms_.invalidateAll();
+                if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                break;
+            }
             loadOperand(mi.src1);
             if (inst.resultType == ir::Type::I32) {
                 emit("mul.32 .AXYZ, " + src2);
@@ -10310,6 +10396,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 loadOperand(inst.src2);
                 emit("stq $" + hex8((uint8_t)ZP_TEMP32), "divisor (frame dividend)");
                 loadOperand(inst.src1);
+                if (opts_.target == "c64" && relocMode_) {   // (the 6502: no divider, the library's)
+                    copyTemp32ToScratch2();
+                    std::string fn = std::string("__") + (div ? "div" : "mod") + (sg ? "s" : "u") + "32";
+                    emit(".extern " + fn);
+                    emit("jsr " + fn);
+                    ms_.invalidateAll();
+                    if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                    break;
+                }
                 std::string mn = std::string(div ? "div" : "mod") + (sg ? ".s32" : ".32") + " .AXYZ, $" + hex8((uint8_t)ZP_TEMP32);
                 emit(mn);
                 ms_.invalidateAll();
@@ -10359,7 +10454,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 loadOperand(inst.src1);
                 if (!is32 && inst.src1.isVreg() && alloc_.getAlloc(inst.src1.vregId).type == ir::Type::I8) emit("ldx #0");
                 std::string fnName = std::string("__") + (div ? "div" : "mod") + (sg ? "s" : "u") + (is32 ? "32" : "16");
-                if (is32 && div1Fix_) fnName += "_fix";   // (the library's with the check for 1, #795)
+                if (is32 && div1Fix_ && opts_.target != "c64") fnName += "_fix";   // (the library's with the check for 1, #795: the MEGA65's divider)
                 emit(".extern " + fnName);
                 emit("jsr " + fnName);
                 ms_.invalidateAll();
@@ -11894,8 +11989,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             if (bp.empty()) {
                 if (addr.isImm()) loadOperand(ir::Operand::imm(addr.immVal, ir::Type::I32));
                 else loadOperand(addr);
-                emit("stq $F2", "far address");
-                bp = "$F2";
+                emit("stq $" + hex8((uint8_t)ZP_TEMP32), "far address");
+                bp = "$" + hex8((uint8_t)ZP_TEMP32);
             }
             int size = inst.resultType == ir::Type::I8 ? 1 : inst.resultType == ir::Type::I32 ? 4 : 2;
             // (p[c]: Z starts at the byte offset, foldFarOffset, #348)
@@ -12002,7 +12097,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 } else {
                     loadOperand(val);
                     emit("stq $F6");
-                    for (int k = 0; k < 4; k++) bytes.push_back("$" + hex8((uint8_t)(0xF6 + k)));
+                    for (int k = 0; k < 4; k++) bytes.push_back("$" + hex8((uint8_t)(ZP_LIBTEMP + k)));
                 }
             }
             // (right after a far store through the same pointer: A and Z as
@@ -12082,7 +12177,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 if (size == 1) { loadOperandA(val); emit("sta $F6"); }
                 else if (size == 2) { loadOperand(val); emit("sta $F6"); emit("stx $F7"); }
                 else { loadOperand(val); emit("stq $F6"); }
-                for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(0xF6 + k)));
+                for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(ZP_LIBTEMP + k)));
             }
             loadX();
             for (int k = 0; k < size; k++) {
@@ -12180,7 +12275,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 if (size == 1) { loadOperandA(val); emit("sta $F6"); }
                 else if (size == 2) { loadOperand(val); emit("sta $F6"); emit("stx $F7"); }
                 else { loadOperand(val); emit("stq $F6"); }
-                for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(0xF6 + k)));
+                for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(ZP_LIBTEMP + k)));
             }
             loadX();
             for (int k = 0; k < size; k++) {

@@ -51,9 +51,18 @@ D=$(CC45_TARGET=c64 ./bin/cc45 -E $T/p.c -o - 2>/dev/null | grep -E '^[a-z0-9]+$
 D=$(./bin/cc45 -DC64U -E $T/p.c -o - 2>/dev/null | grep -E '^[a-z0-9]+$' | tr '\n' ' ')
 [ "$D" = "mega65 gs02 fam6502 " ] && pass || fail "-DC64U alone (mega65): '$D'"
 
-# ca45 --target=c64: the 6502 only (a 45GS02 instruction an error), __C64__ for #ifdef
-printf '    ldz #0\n    rts\n' > $T/z.s
-./bin/ca45 --target=c64 -c $T/z.s -o $T/z.o45 > /dev/null 2>&1 && fail "ca45 --target=c64 took ldz" || pass
+# ca45 --cpu 6502: the 6502's instructions only (ldz an error); --target=c64:
+# 45GS02 code lowered (ldz #5: through a free register into __zr, $02);
+# __C64__ for #ifdef
+printf '    ldz #5\n    rts\n' > $T/z.s
+./bin/ca45 --cpu 6502 -c $T/z.s -o $T/z.o45 > /dev/null 2>&1 && fail "ca45 --cpu 6502 took ldz" || pass
+if ./bin/ca45 --target=c64 -c $T/z.s -o $T/z.o45 > /dev/null 2>&1; then
+    Z=$(./bin/objdump45 -d --cpu 6502 $T/z.o45 | grep -E '^ +[0-9a-f]+:' | awk -F'\t' '{print $2}' | tr -d ' ' | tr -d '\n')
+    # (ld? #5 / st? $02, the register saved in $03 around it when it may be read)
+    echo "$Z" | grep -qE '(a9|a2|a0)05(85|86|84)02' && pass || fail "ca45 --target=c64: ldz #5 lowered as '$Z'"
+else
+    fail "ca45 --target=c64 did not lower ldz"
+fi
 cat > $T/c.s <<'EOF'
 #ifdef __C64__
     lda #$AA

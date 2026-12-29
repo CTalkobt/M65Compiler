@@ -1,0 +1,422 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/divmod.s45 — division, remainder and multiplication for cc45
+;                  --target=c64 (the 6502: no hardware multiplier or divider)
+;
+; The entry points and registers of stdlib_asm/divmod.s45: the dividend /
+; multiplicand in A/X (16 bits) or A/X/Y/__zr (32 bits; __zr, $02, is the Z
+; register), the divisor / multiplier in __zp_scratch2 ($0A, 2 or 4 bytes,
+; left as it is), the result in the same registers. A 16-bit routine keeps Y
+; and __zr. Shift and subtract (add): about 16 / 32 rounds. A divisor of 0
+; gives a quotient of all ones and the dividend as the remainder.
+
+    .cpu 6502
+
+__zp_scratch2 = $0A
+__zr = $02
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+    .split "__divmodu8"
+.global __divmodu8
+; a byte by a byte: A the dividend, __zp_scratch2 the divisor; the quotient
+; in A, the remainder in X (Y kept)
+__divmodu8:
+    sta __zp_scratch2+1
+    lda #0
+    ldx #8
+@loop:
+    asl __zp_scratch2+1
+    rol a
+    bcs @sub
+    cmp __zp_scratch2
+    bcc @skip
+@sub:
+    sbc __zp_scratch2
+    inc __zp_scratch2+1
+@skip:
+    dex
+    bne @loop
+    tax
+    lda __zp_scratch2+1
+    rts
+
+    .split "__udiv16"
+; DQ / DV (16 bits): the quotient in DQ, the remainder in RM (X used)
+.global __udiv16
+__udiv16:
+    lda #0
+    sta __mdRM
+    sta __mdRM+1
+    ldx #16
+@l:
+    asl __mdDQ
+    rol __mdDQ+1
+    rol __mdRM
+    rol __mdRM+1
+    lda __mdRM
+    cmp __mdDV
+    lda __mdRM+1
+    sbc __mdDV+1
+    bcc @s
+    lda __mdRM
+    sbc __mdDV
+    sta __mdRM
+    lda __mdRM+1
+    sbc __mdDV+1
+    sta __mdRM+1
+    inc __mdDQ
+@s:
+    dex
+    bne @l
+    rts
+
+; A/X and __zp_scratch2 into DQ and DV
+__ld16:
+    sta __mdDQ
+    stx __mdDQ+1
+    lda __zp_scratch2
+    sta __mdDV
+    lda __zp_scratch2+1
+    sta __mdDV+1
+    rts
+
+; the same, both made positive: SG's bit 7 the quotient's sign, SY's the
+; remainder's (the dividend's)
+__ld16s:
+    jsr __ld16
+    lda __mdDQ+1
+    sta __mdSY
+    eor __mdDV+1
+    sta __mdSG
+    bit __mdSY
+    bpl @a
+    sec
+    lda #0
+    sbc __mdDQ
+    sta __mdDQ
+    lda #0
+    sbc __mdDQ+1
+    sta __mdDQ+1
+@a:
+    lda __mdDV+1
+    bpl @b
+    sec
+    lda #0
+    sbc __mdDV
+    sta __mdDV
+    lda #0
+    sbc __mdDV+1
+    sta __mdDV+1
+@b:
+    rts
+
+    .split "__divu16"
+.global __divu16
+__divu16:
+    jsr __ld16
+    jsr __udiv16
+    lda __mdDQ
+    ldx __mdDQ+1
+    rts
+
+    .split "__modu16"
+.global __modu16
+__modu16:
+    jsr __ld16
+    jsr __udiv16
+    lda __mdRM
+    ldx __mdRM+1
+    rts
+
+    .split "__divs16"
+.global __divs16
+__divs16:
+    jsr __ld16s
+    jsr __udiv16
+    lda __mdDQ
+    ldx __mdDQ+1
+    bit __mdSG
+    jmp __neg16if
+
+    .split "__mods16"
+.global __mods16
+__mods16:
+    jsr __ld16s
+    jsr __udiv16
+    lda __mdRM
+    ldx __mdRM+1
+    bit __mdSY
+; A/X negated when N is set
+__neg16if:
+    bpl @r
+    eor #$FF
+    clc
+    adc #1
+    pha
+    txa
+    eor #$FF
+    adc #0
+    tax
+    pla
+@r:
+    rts
+
+    .split "__udiv32"
+; DQ / DV (32 bits): the quotient in DQ, the remainder in RM (A, X used)
+.global __udiv32
+__udiv32:
+    lda #0
+    sta __mdRM
+    sta __mdRM+1
+    sta __mdRM+2
+    sta __mdRM+3
+    ldx #32
+@l:
+    asl __mdDQ
+    rol __mdDQ+1
+    rol __mdDQ+2
+    rol __mdDQ+3
+    rol __mdRM
+    rol __mdRM+1
+    rol __mdRM+2
+    rol __mdRM+3
+    lda __mdRM
+    cmp __mdDV
+    lda __mdRM+1
+    sbc __mdDV+1
+    lda __mdRM+2
+    sbc __mdDV+2
+    lda __mdRM+3
+    sbc __mdDV+3
+    bcc @s
+    lda __mdRM
+    sbc __mdDV
+    sta __mdRM
+    lda __mdRM+1
+    sbc __mdDV+1
+    sta __mdRM+1
+    lda __mdRM+2
+    sbc __mdDV+2
+    sta __mdRM+2
+    lda __mdRM+3
+    sbc __mdDV+3
+    sta __mdRM+3
+    inc __mdDQ
+@s:
+    dex
+    bne @l
+    rts
+
+; A/X/Y/__zr and __zp_scratch2 (4 bytes) into DQ and DV
+__ld32:
+    sta __mdDQ
+    stx __mdDQ+1
+    sty __mdDQ+2
+    lda __zr
+    sta __mdDQ+3
+    ldx #3
+@c:
+    lda __zp_scratch2,x
+    sta __mdDV,x
+    dex
+    bpl @c
+    rts
+
+; the same, both made positive (SG, SY as __ld16s)
+__ld32s:
+    jsr __ld32
+    lda __mdDQ+3
+    sta __mdSY
+    eor __mdDV+3
+    sta __mdSG
+    bit __mdSY
+    bpl @a
+    ldx #0
+    jsr __neg32x
+@a:
+    lda __mdDV+3
+    bpl @b
+    ldx #__mdDV - __mdDQ
+    jsr __neg32x
+@b:
+    rts
+
+; the 4 bytes at DQ+X negated
+__neg32x:
+    sec
+    ldy #4
+@n:
+    lda #0
+    sbc __mdDQ,x
+    sta __mdDQ,x
+    inx
+    dey
+    bne @n
+    rts
+
+; the 4 bytes at DQ+X into A/X/Y/__zr, negated when N (of A on entry to
+; __ret32if: bit 7 of the sign byte) is set
+__ret32:
+    lda __mdDQ+3,x
+    sta __zr
+    ldy __mdDQ+2,x
+    lda __mdDQ,x
+    pha
+    lda __mdDQ+1,x
+    tax
+    pla
+    rts
+
+    .split "__divu32"
+.global __divu32
+__divu32:
+    jsr __ld32
+    jsr __udiv32
+    ldx #0
+    jmp __ret32
+
+    .split "__modu32"
+.global __modu32
+__modu32:
+    jsr __ld32
+    jsr __udiv32
+    ldx #__mdRM - __mdDQ
+    jmp __ret32
+
+    .split "__divs32"
+.global __divs32
+__divs32:
+    jsr __ld32s
+    jsr __udiv32
+    ldx #0
+    bit __mdSG
+    bpl @p
+    jsr __neg32x
+    ldx #0
+@p:
+    jmp __ret32
+
+    .split "__mods32"
+.global __mods32
+__mods32:
+    jsr __ld32s
+    jsr __udiv32
+    ldx #__mdRM - __mdDQ
+    bit __mdSY
+    bpl @p
+    jsr __neg32x
+    ldx #__mdRM - __mdDQ
+@p:
+    jmp __ret32
+
+    .split "__mul16"
+; __mul16y: A/X times the byte in Y (Y is 0 after it)
+.global __mul16y
+__mul16y:
+    sty __zp_scratch2
+    ldy #0
+    sty __zp_scratch2+1
+; __mul16: A/X times __zp_scratch2 (16 bits), the low 16 bits in A/X (Y kept)
+.global __mul16
+__mul16:
+    jsr __ld16              ; DQ the multiplicand, DV the multiplier
+    jmp __mul16core
+
+; __mul16yk: A/X times the byte in Y; __mul16k: A/X times __mdDV (the
+; caller's 16-bit factor): __zp_scratch2 not used (cc45 --target=c64 scales
+; an index by a constant with a base there). Y kept
+.global __mul16yk, __mul16k, __mdDV
+__mul16yk:
+    sty __mdDV
+    pha
+    lda #0
+    sta __mdDV+1
+    pla
+__mul16k:
+    sta __mdDQ
+    stx __mdDQ+1
+__mul16core:
+    lda #0
+    sta __mdRM
+    sta __mdRM+1
+    ldx #16
+@l:
+    lsr __mdDV+1
+    ror __mdDV
+    bcc @n
+    clc
+    lda __mdRM
+    adc __mdDQ
+    sta __mdRM
+    lda __mdRM+1
+    adc __mdDQ+1
+    sta __mdRM+1
+@n:
+    asl __mdDQ
+    rol __mdDQ+1
+    dex
+    bne @l
+    lda __mdRM
+    ldx __mdRM+1
+    rts
+
+    .split "__mul32"
+; __mul16y32: A/X times the byte in Y, the product (24 bits) in A/X/Y, __zr 0
+.global __mul16y32
+__mul16y32:
+    sty __zp_scratch2
+    ldy #0
+    sty __zp_scratch2+1
+    sty __zp_scratch2+2
+    sty __zp_scratch2+3
+    sty __zr
+; __mul32: A/X/Y/__zr times __zp_scratch2 (32 bits), the low 32 bits in A/X/Y/__zr
+.global __mul32
+__mul32:
+    jsr __ld32
+    lda #0
+    sta __mdRM
+    sta __mdRM+1
+    sta __mdRM+2
+    sta __mdRM+3
+    ldx #32
+@l:
+    lsr __mdDV+3
+    ror __mdDV+2
+    ror __mdDV+1
+    ror __mdDV
+    bcc @n
+    clc
+    lda __mdRM
+    adc __mdDQ
+    sta __mdRM
+    lda __mdRM+1
+    adc __mdDQ+1
+    sta __mdRM+1
+    lda __mdRM+2
+    adc __mdDQ+2
+    sta __mdRM+2
+    lda __mdRM+3
+    adc __mdDQ+3
+    sta __mdRM+3
+@n:
+    asl __mdDQ
+    rol __mdDQ+1
+    rol __mdDQ+2
+    rol __mdDQ+3
+    dex
+    bne @l
+    ldx #__mdRM - __mdDQ
+    jmp __ret32
+
+    .nosplit
+; the work area: DQ the dividend / quotient / multiplicand, RM the
+; remainder / product, DV the divisor / multiplier (in this order: the
+; routines index RM and DV from DQ)
+    .segment "bss"
+__mdDQ: .res 4
+__mdRM: .res 4
+__mdDV: .res 4
+__mdSG: .res 1
+__mdSY: .res 1

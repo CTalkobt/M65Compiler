@@ -109,7 +109,7 @@ private:
     // emitFunction, then the stores to vreg pool registers the function never
     // reads removed (pruneDeadPoolStores)
     void emitFunctionPruned(const ir::Function& fn, bool relocMode, bool nestedInModule);
-    static std::string pruneDeadPoolStores(const std::string& text);
+    static std::string pruneDeadPoolStores(const std::string& text, int poolEnd = 0x80);
     // a load of X right before a ZP-convention call (X is not an argument):
     // removed (Issue #296); the calls are marked by a comment line
     static constexpr const char* kXFreeCall = "(X is not an argument of the next call)";
@@ -150,9 +150,12 @@ private:
     static constexpr int ZP_POOL_START = 0x30;
     // functions' own base-page blocks (.zar): written at $80, placed by ln45
     // above the part of the pool the program uses
-    static constexpr int ZAR_START = 0x80, ZAR_END = 0xF2, ZAR_MAX = 16;
-    static constexpr int ZP_POOL_SLOTS = (ZAR_START - 0x30) / 2;
-    static constexpr int ZP_TEMP32 = 0xF2;
+    // (the target's: include/Target.hpp, set by generate)
+    int ZAR_START = 0x80, ZAR_END = 0xF2;
+    static constexpr int ZAR_MAX = 16;
+    int ZP_POOL_SLOTS = (0x80 - 0x30) / 2;
+    int ZP_TEMP32 = 0xF2;
+    int ZP_LIBTEMP = 0xF6;
     uint32_t zeroPageAvail_ = 248;  // Available ZP space (usually $08-$FF)
     int frameAddrZPIndex_ = -1;  // allocated ZP index for frame address (2 bytes), -1 if not allocated
     bool frameAddrCacheValid_ = true;  // Frame pointer cache valid flag (invalidated after function calls)
@@ -224,6 +227,7 @@ private:
     // A global array's address as an immediate operand, plus a constant
     // offset (an element access folded by foldElemIndexOffset)
     std::string globalBase(const ir::Operand& base, int offset);
+    void copyTemp32ToScratch2();
     void pushWordAddr(const std::string& sym);
     std::set<uint32_t> regVregs_;   // the function's register variables (declared, and a leaf's pointer locals)
     // -ffunction-sections: each variable, string and SAC block is a .split
@@ -741,6 +745,7 @@ private:
     // multiplies as calls here (CodegenOptions::mulCall's values): a size
     // preference calls (unless -fno-mul-call), a speed one leaves -Os's
     int mulCallNow() const {
+        if (opts_.target == "c64") return 1;   // (the 6502: no hardware multiplier, the library's __mul16 always)
         int m = opts_.mulCall, p = budgetPref();
         if (p == 1) return m == 0 ? 0 : 1;
         if (p == 2) return m == 2 ? -1 : m;

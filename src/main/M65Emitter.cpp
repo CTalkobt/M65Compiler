@@ -1,3 +1,4 @@
+#include <functional>
 #include "M65Emitter.hpp"
 #include "AssemblerOpcodeDatabase.hpp"
 #include <iomanip>
@@ -111,7 +112,50 @@ void M65Emitter::emitComment(const std::string& comment) {
     if (mode == Mode::TEXT) *out << "    ; " << comment << std::endl;
 }
 
+thread_local bool M65Emitter::lower6502 = false;
+
 void M65Emitter::emitInstruction(const std::string& mnemonic, AddressingMode amode, uint32_t value, bool hasValue) {
+    if (mode == Mode::BINARY && quadPending_ && !lowering_) {
+        // a Q instruction (quadPrefix): the operand's relocations, recorded
+        // for its one access, are recorded again for each of its 4 bytes
+        quadPending_ = false;
+        std::string mn = mnemonic;
+        std::transform(mn.begin(), mn.end(), mn.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::vector<std::string> rel;
+        for (size_t k = 0; k < symbolRelocs_.size();)
+            if (symbolRelocs_[k].address == currentAddress + 1) { rel.push_back(symbolRelocs_[k].symbolName); symbolRelocs_.erase(symbolRelocs_.begin() + k); }
+            else ++k;
+        lowering_ = true;
+        bool done = false;
+        try { done = emitQuad6502(mn, amode, value, hasValue, rel); } catch (...) { lowering_ = false; throw; }
+        lowering_ = false;
+        if (!done) throw std::runtime_error("'" + mn + "q' (a 45GS02 Q instruction) has no 6502 form here yet (--target=c64)");
+        return;
+    }
+    if (mode == Mode::BINARY && lower6502 && !lowering_) {
+        std::string mn = mnemonic;
+        std::transform(mn.begin(), mn.end(), mn.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (!AssemblerOpcodeDatabase::isOn6502(mn, amode)) {
+            // relocations recorded for the operand (at the next byte but one)
+            // move with it
+            uint32_t start = currentAddress;
+            size_t symN = symbolRelocs_.size(), immN = immediateRelocs_.size(), spN = spBaseRelocs_.size();
+            lowering_ = true;
+            operandAt_ = 0;
+            bool done = false;
+            try { done = emit6502(mn, amode, value, hasValue); } catch (...) { lowering_ = false; throw; }
+            lowering_ = false;
+            if (done) {
+                if (operandAt_) {
+                    for (size_t k = 0; k < symN; ++k) if (symbolRelocs_[k].address == start + 1) symbolRelocs_[k].address = operandAt_;
+                    for (size_t k = 0; k < immN; ++k) if (immediateRelocs_[k].address == start + 1) immediateRelocs_[k].address = operandAt_;
+                    for (size_t k = 0; k < spN; ++k) if (spBaseRelocs_[k].address == start + 1) spBaseRelocs_[k].address = operandAt_;
+                }
+                return;
+            }
+            // (not lowered: written as it is, check6502 reports it)
+        }
+    }
     if (mode == Mode::TEXT) {
         std::string operand = "";
         if (hasValue) {
@@ -901,6 +945,11 @@ void M65Emitter::sxt_16() {
 
 size_t M65Emitter::emitBranchPlaceholder(uint8_t opcode) {
     if (!binary) return 0;
+    if (lower6502 && opcode == 0x80) {   // (bra on the 6502: clv / bvc)
+        binary->push_back(0xB8);
+        currentAddress += 1;
+        opcode = 0x50;
+    }
     size_t branchPos = binary->size();
     binary->push_back(opcode);
     binary->push_back(0x00);  // placeholder offset
@@ -917,4 +966,259 @@ void M65Emitter::patchBranchTarget(size_t branchPos) {
     // Relative branch: offset from byte AFTER the branch instruction (branchPos + 2)
     int offset = (int)binary->size() - (int)(branchPos + 2);
     (*binary)[branchPos + 1] = (uint8_t)offset;
+}
+
+// The 6502's form of a 45GS02 instruction (lower6502): A, X, Y and the
+// flags as the instruction leaves them; $02 is the Z register, $03 / $04
+// hold a register / the flags meanwhile. operandAt_: where the instruction's
+// operand went (its relocations are moved there). false: no 6502 form here
+bool M65Emitter::emit6502(const std::string& mn, AddressingMode m, uint32_t v, bool hasValue) {
+    using AM = AddressingMode;
+    const uint32_t ZR = 0x02, SV = 0x03, SV2 = 0x04;
+    auto I = [&](const char* mnem, AM mode = AM::IMPLIED, uint32_t val = 0) {
+        emitInstruction(mnem, mode, val, mode != AM::IMPLIED && mode != AM::ACCUMULATOR);
+    };
+    auto withOperand = [&](const char* mnem, AM mode) {   // the original operand
+        operandAt_ = currentAddress + 1;
+        emitInstruction(mnem, mode, v, hasValue);
+    };
+    auto zp = AM::BASE_PAGE;
+    // a byte pushed: its load into A between the saves of A and the flags
+    auto push = [&](const std::function<void()>& load) {
+        I("php"); I("sta", zp, SV); I("pla"); I("sta", zp, SV2);
+        load();
+        I("pha"); I("lda", zp, SV2); I("pha"); I("lda", zp, SV); I("plp");
+    };
+    // a byte pulled into A, stored by `store` (setting N/Z from it), A back
+    auto pull = [&](const std::function<void()>& store) {
+        I("sta", zp, SV); I("pla");
+        store();
+        I("php"); I("lda", zp, SV); I("plp");
+    };
+    const bool imp = m == AM::IMPLIED || m == AM::ACCUMULATOR;
+    if (mn == "ldz") {
+        I("sta", zp, SV); withOperand("lda", m); I("sta", zp, ZR); I("php"); I("lda", zp, SV); I("plp");
+    } else if (mn == "stz") {
+        I("php"); I("sta", zp, SV); I("lda", zp, ZR); withOperand("sta", m); I("lda", zp, SV); I("plp");
+    } else if (mn == "taz") {
+        I("sta", zp, ZR); I("ora", AM::IMMEDIATE, 0);
+    } else if (mn == "tza") {
+        I("lda", zp, ZR);
+    } else if (mn == "inz" || mn == "dez") {
+        I(mn == "inz" ? "inc" : "dec", zp, ZR);
+    } else if (mn == "cpz") {
+        I("sta", zp, SV); I("lda", zp, ZR); withOperand("cmp", m); I("php"); I("lda", zp, SV); I("plp");
+    } else if (mn == "phz") {
+        push([&] { I("lda", zp, ZR); });
+    } else if (mn == "phx" || mn == "phy") {
+        push([&] { I(mn == "phx" ? "txa" : "tya"); });
+    } else if (mn == "plz") {
+        pull([&] { I("sta", zp, ZR); I("ora", AM::IMMEDIATE, 0); });
+    } else if (mn == "plx" || mn == "ply") {
+        pull([&] { I(mn == "plx" ? "tax" : "tay"); });
+    } else if ((mn == "inc" || mn == "dec") && imp) {
+        I("sta", zp, SV); I(mn.c_str(), zp, SV); I("lda", zp, SV);
+    } else if (mn == "neg" && imp) {
+        I("eor", AM::IMMEDIATE, 0xFF); I("sta", zp, SV); I("inc", zp, SV); I("lda", zp, SV);
+    } else if (mn == "asr" && imp) {
+        I("cmp", AM::IMMEDIATE, 0x80); I("ror", AM::ACCUMULATOR);
+    } else if ((mn == "cla" || mn == "clx" || mn == "cly") && imp) {
+        I(mn == "cla" ? "lda" : mn == "clx" ? "ldx" : "ldy", AM::IMMEDIATE, 0);
+    } else if (mn == "clz" && imp) {
+        I("php"); I("sta", zp, SV); I("lda", AM::IMMEDIATE, 0); I("sta", zp, ZR); I("lda", zp, SV); I("plp");
+    } else if (mn == "tsy") {
+        I("ldy", AM::IMMEDIATE, 1);   // (the stack's page)
+    } else if (mn == "tys" || mn == "cle") {
+        // (an 8-bit stack in page 1)
+    } else if (mn == "tba") {
+        I("lda", AM::IMMEDIATE, 0);
+    } else if (mn == "tab") {
+        // (the base page is page 0)
+    } else if (mn == "bra" && m == AM::RELATIVE) {
+        // clv / bvc: a byte more, before the branch (a backward offset is a
+        // byte longer; a forward one, from the branch's end, the same)
+        int8_t off = (int8_t)v;
+        if (off < 0 && off == -128) return false;
+        I("clv");
+        emitInstruction("bvc", AM::RELATIVE, (uint32_t)(uint8_t)(off < 0 ? off - 1 : off), true);
+    } else if ((mn == "lda" || mn == "sta" || mn == "adc" || mn == "sbc" || mn == "and" || mn == "ora" ||
+                mn == "eor" || mn == "cmp") && m == AM::BASE_PAGE_INDIRECT_Z) {
+        // (zp),z: (zp),y with Y = Z (Y saved; the flags as the operation leaves them)
+        I("sty", zp, SV); I("ldy", zp, ZR);
+        withOperand(mn.c_str(), AM::BASE_PAGE_INDIRECT_Y);
+        I("php"); I("ldy", zp, SV); I("plp");
+    } else if ((mn == "stx" && m == AM::ABSOLUTE_Y) || (mn == "sty" && m == AM::ABSOLUTE_X)) {
+        I("php"); I("sta", zp, SV); I(mn == "stx" ? "txa" : "tya"); withOperand("sta", m); I("lda", zp, SV); I("plp");
+    } else if ((mn == "inw" || mn == "dew") && m == AM::BASE_PAGE) {
+        // (N, Z from the word: Z right, N from the high byte only when it changed)
+        size_t br;
+        if (mn == "inw") {
+            withOperand("inc", zp);
+            br = emitBranchPlaceholder(0xD0);
+            I("inc", zp, (v + 1) & 0xFF);
+            patchBranchTarget(br);
+        } else {
+            I("php"); I("sta", zp, SV); I("plp");   // (A kept)
+            withOperand("lda", zp);
+            br = emitBranchPlaceholder(0xD0);
+            I("dec", zp, (v + 1) & 0xFF);
+            patchBranchTarget(br);
+            I("dec", zp, v & 0xFF);
+            I("lda", zp, v & 0xFF); I("ora", zp, (v + 1) & 0xFF);   // (Z from the word)
+            I("php"); I("lda", zp, SV); I("plp");
+        }
+    } else if ((mn == "asw" || mn == "row") && (m == AM::ABSOLUTE || m == AM::BASE_PAGE)) {
+        withOperand(mn == "asw" ? "asl" : "rol", m);
+        I("rol", m, v + 1);
+    } else if (mn == "phw" && (m == AM::IMMEDIATE16 || m == AM::IMMEDIATE)) {
+        // (the low byte first: the high one at SP+1)
+        push([&] { I("lda", AM::IMMEDIATE, v & 0xFF); I("pha"); I("lda", AM::IMMEDIATE, (v >> 8) & 0xFF); });
+    } else {
+        return false;
+    }
+    ms_.invalidateAll();
+    return true;
+}
+
+// A Q instruction (the 32-bit value in A/X/Y/Z) as the 6502's: Z is $02,
+// $03-$05 hold bytes meanwhile. N and Z as the Q instruction leaves them
+// (N bit 31, Z all 32 bits), the carry and V too (cpq: V changed). rel: the
+// operand's relocations, recorded for each byte read or written
+bool M65Emitter::emitQuad6502(const std::string& mn, AddressingMode m, uint32_t v, bool hasValue,
+                              const std::vector<std::string>& rel) {
+    using AM = AddressingMode;
+    const uint32_t ZR = 0x02, S1 = 0x03, S2 = 0x04;
+    const AM zp = AM::BASE_PAGE;
+    auto I = [&](const char* mnem, AM mode = AM::IMPLIED, uint32_t val = 0) {
+        emitInstruction(mnem, mode, val, mode != AM::IMPLIED && mode != AM::ACCUMULATOR);
+    };
+    const bool mem = hasValue && (m == AM::ABSOLUTE || m == AM::BASE_PAGE);
+    auto M = [&](const char* mnem, int k) {   // the operand's byte k
+        for (const auto& r : rel) recordSymbolReloc(r);
+        emitInstruction(mnem, m, v + k, true);
+    };
+    // N, Z from the value in A/X/Y/$02 (A kept; C, V kept)
+    auto qflags = [&] {
+        I("sta", zp, S1);
+        I("lda", zp, ZR);
+        size_t b1 = emitBranchPlaceholder(0xD0);   // (the top byte not 0: its N, Z)
+        I("tya"); I("ora", zp, S1); I("stx", zp, S2); I("ora", zp, S2);
+        size_t b2 = emitBranchPlaceholder(0xF0);
+        I("lda", AM::IMMEDIATE, 1);
+        patchBranchTarget(b1); patchBranchTarget(b2);
+        I("php"); I("lda", zp, S1); I("plp");
+    };
+    // N, Z from the 4 bytes at the operand (A, C, V kept)
+    auto qflagsMem = [&] {
+        I("sta", zp, S1);
+        M("lda", 3);
+        size_t b1 = emitBranchPlaceholder(0xD0);
+        M("lda", 0); M("ora", 1); M("ora", 2);
+        size_t b2 = emitBranchPlaceholder(0xF0);
+        I("lda", AM::IMMEDIATE, 1);
+        patchBranchTarget(b1); patchBranchTarget(b2);
+        I("php"); I("lda", zp, S1); I("plp");
+    };
+    const bool acc = m == AM::ACCUMULATOR || m == AM::IMPLIED;
+    if (mn == "lda" && mem) {                       // ldq
+        M("ldy", 2); M("ldx", 1); M("lda", 3); I("sta", zp, ZR); M("lda", 0);
+        qflags();
+    } else if (mn == "sta" && mem) {                // stq (A, the flags kept)
+        M("sta", 0); M("stx", 1); M("sty", 2);
+        I("php"); I("lda", zp, ZR); M("sta", 3); M("lda", 0); I("plp");
+    } else if ((mn == "adc" || mn == "sbc" || mn == "and" || mn == "ora" || mn == "eor") && mem) {
+        const char* op = mn.c_str();
+        M(op, 0); I("sta", zp, S1);
+        I("txa"); M(op, 1); I("tax");
+        I("tya"); M(op, 2); I("tay");
+        I("lda", zp, ZR); M(op, 3); I("sta", zp, ZR);
+        I("lda", zp, S1);
+        qflags();
+    } else if (mn == "cmp" && mem) {                // cpq: C, Z, N of Q - operand
+        I("sta", zp, S1);
+        I("sec"); M("sbc", 0); I("sta", zp, S2);
+        I("txa"); M("sbc", 1); I("ora", zp, S2); I("sta", zp, S2);
+        I("tya"); M("sbc", 2); I("ora", zp, S2); I("sta", zp, S2);
+        I("lda", zp, ZR); M("sbc", 3);
+        size_t b1 = emitBranchPlaceholder(0xD0);
+        I("lda", zp, S2);
+        size_t b2 = emitBranchPlaceholder(0xF0);
+        I("lda", AM::IMMEDIATE, 1);
+        patchBranchTarget(b1); patchBranchTarget(b2);
+        I("php"); I("lda", zp, S1); I("plp");
+    } else if ((mn == "asl" || mn == "rol") && acc) {
+        I(mn.c_str(), AM::ACCUMULATOR); I("sta", zp, S1);
+        I("txa"); I("rol", AM::ACCUMULATOR); I("tax");
+        I("tya"); I("rol", AM::ACCUMULATOR); I("tay");
+        I("rol", zp, ZR);
+        I("lda", zp, S1);
+        qflags();
+    } else if ((mn == "lsr" || mn == "ror" || mn == "asr") && acc) {
+        I("sta", zp, S1);
+        if (mn == "asr") { I("lda", zp, ZR); I("cmp", AM::IMMEDIATE, 0x80); I("ror", zp, ZR); }
+        else I(mn.c_str(), zp, ZR);
+        I("tya"); I("ror", AM::ACCUMULATOR); I("tay");
+        I("txa"); I("ror", AM::ACCUMULATOR); I("tax");
+        I("ror", zp, S1);
+        I("lda", zp, S1);
+        qflags();
+    } else if ((mn == "asl" || mn == "rol") && mem) {
+        M(mn.c_str(), 0); M("rol", 1); M("rol", 2); M("rol", 3);
+        qflagsMem();
+    } else if ((mn == "lsr" || mn == "ror") && mem) {
+        M(mn.c_str(), 3); M("ror", 2); M("ror", 1); M("ror", 0);
+        qflagsMem();
+    } else if (mn == "inc" && mem) {                // inq
+        M("inc", 0);
+        size_t b1 = emitBranchPlaceholder(0xD0);
+        M("inc", 1);
+        size_t b2 = emitBranchPlaceholder(0xD0);
+        M("inc", 2);
+        size_t b3 = emitBranchPlaceholder(0xD0);
+        M("inc", 3);
+        patchBranchTarget(b1); patchBranchTarget(b2); patchBranchTarget(b3);
+        qflagsMem();
+    } else if (mn == "dec" && mem) {                // deq
+        I("sta", zp, S1);
+        M("lda", 0);
+        size_t b1 = emitBranchPlaceholder(0xD0);
+        M("lda", 1);
+        size_t b2 = emitBranchPlaceholder(0xD0);
+        M("lda", 2);
+        size_t b3 = emitBranchPlaceholder(0xD0);
+        M("dec", 3);
+        patchBranchTarget(b3); M("dec", 2);
+        patchBranchTarget(b2); M("dec", 1);
+        patchBranchTarget(b1); M("dec", 0);
+        I("lda", zp, S1);
+        qflagsMem();
+    } else if (mn == "inc" && acc) {                // inq (Q)
+        I("sta", zp, S1); I("inc", zp, S1);
+        size_t b1 = emitBranchPlaceholder(0xD0);
+        I("inx");
+        size_t b2 = emitBranchPlaceholder(0xD0);
+        I("iny");
+        size_t b3 = emitBranchPlaceholder(0xD0);
+        I("inc", zp, ZR);
+        patchBranchTarget(b1); patchBranchTarget(b2); patchBranchTarget(b3);
+        I("lda", zp, S1);
+        qflags();
+    } else if (mn == "dec" && acc) {                // deq (Q)
+        I("sta", zp, S1);
+        size_t b1 = emitBranchPlaceholder(0xD0);   // (A not 0: only it)
+        I("txa");
+        size_t b2 = emitBranchPlaceholder(0xD0);
+        I("tya");
+        size_t b3 = emitBranchPlaceholder(0xD0);
+        I("dec", zp, ZR);
+        patchBranchTarget(b3); I("dey");
+        patchBranchTarget(b2); I("dex");
+        patchBranchTarget(b1); I("dec", zp, S1);
+        I("lda", zp, S1);
+        qflags();
+    } else {
+        return false;
+    }
+    ms_.invalidateAll();
+    return true;
 }

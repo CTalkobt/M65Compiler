@@ -438,6 +438,8 @@ int main(int argc, char** argv) {
     // Load all input objects
     O45Linker linker;
     linker.setTextBase(textBase);
+    linker.setBasePageLayout(target->poolEnd, target->zarHi);
+    linker.setCpu6502(target->cpu == cc45target::Cpu::M6502);   // (the C64's KERNAL keeps $90-$FA)
     if (dataBaseSet) linker.setDataBase(dataBase);
     if (bssBaseSet)  linker.setBssBase(bssBase);
     if (zpBaseSet)   linker.setZpBase(zpBase);

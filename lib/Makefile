@@ -5,6 +5,8 @@
 #   build/c45_zp.lib     — same archive under its earlier name
 #   build/c45_stack.lib  — combined CRT + stdlib archive (stack calling, -fno-zpcall)
 #   build/fonts/*.vfn    — TGI vector fonts from the Hershey fonts (#1286)
+#   build/c64/c64.lib    — the C64's (cc45 --target=c64, the ZP convention; phase 1:
+#                          a part of the library)
 
 CC45 = ../bin/cc45
 CA45 = ../bin/ca45
@@ -61,7 +63,46 @@ $(BUILD)/%.sum: ../bin/% | $(BUILD)
 HERSHEY_DIR = ../third_party/hershey-fonts
 VFN_FONTS = $(patsubst $(HERSHEY_DIR)/%.jhf,$(BUILD)/fonts/%.vfn,$(sort $(wildcard $(HERSHEY_DIR)/*.jhf)))
 
-all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tuneplay.o45 $(VFN_FONTS) $(BUILD)/fonts/COPYING
+all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tuneplay.o45 $(VFN_FONTS) $(BUILD)/fonts/COPYING \
+     $(BUILD)/c64/c64.lib
+
+# --- The C64's library (cc45 --target=c64): build/c64/c64.lib ---
+# crt0_c64.s45, the C64's own routines (c64/: no hardware multiplier, the
+# KERNAL's CHROUT ...) and the library's files that build for the 6502 (ca45
+# --target=c64 lowers their 45GS02 instructions); the list grows as the C64
+# work goes on (C64_PLAN.md)
+C64_BUILD = $(BUILD)/c64
+C64_OWN = $(sort $(wildcard c64/*.s45))
+# (c64/asm.list: stdlib_asm files with no MEGA65 hardware; c64/c.list: stdlib C
+# files that compile for the 6502)
+C64_ASM = $(shell cat c64/asm.list)
+C64_C = $(shell cat c64/c.list)
+C64_OBJECTS = $(C64_BUILD)/crt0_c64.o45 \
+              $(patsubst c64/%.s45,$(C64_BUILD)/c64_%.o45,$(C64_OWN)) \
+              $(patsubst %,$(C64_BUILD)/asm_%.o45,$(C64_ASM)) \
+              $(patsubst %,$(C64_BUILD)/%.o45,$(C64_C))
+
+.PHONY: c64
+c64: $(C64_BUILD)/c64.lib
+
+$(C64_BUILD)/crt0_c64.o45: crt0_c64.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
+	$(CA45) --target=c64 -c -MD $< -o $@
+
+$(C64_BUILD)/c64_%.o45: c64/%.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
+	$(CA45) --target=c64 -c -MD -ffunction-sections $< -o $@
+
+$(C64_BUILD)/asm_%.o45: stdlib_asm/%.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
+	$(CA45) --target=c64 -c -MD -ffunction-sections $< -o $@
+
+$(C64_BUILD)/%.o45: stdlib/%.c $(C_TOOL_DEPS) | $(C64_BUILD)
+	$(CC45) --target=c64 -c -MD -fzpcall $(LIB_CFLAGS) $< -o $@
+
+$(C64_BUILD)/c64.lib: $(C64_OBJECTS) | $(C64_BUILD)
+	rm -f $@
+	$(AR45) c $@ $(C64_OBJECTS)
+
+$(C64_BUILD):
+	mkdir -p $(C64_BUILD)
 
 # --- Rules ---
 
@@ -123,4 +164,4 @@ clean:
 	rm -rf $(BUILD)
 
 # each object's dependency file (cc45 / ca45 -MD): the headers and includes it read
--include $(wildcard $(BUILD)/*.d)
+-include $(wildcard $(BUILD)/*.d) $(wildcard $(C64_BUILD)/*.d)
