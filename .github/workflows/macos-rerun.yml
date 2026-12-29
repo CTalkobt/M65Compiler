@@ -1,12 +1,16 @@
 name: macOS re-run
 
-# A macOS run (macos.yml) whose job was cancelled before any runner took it
-# (GitHub's "not acquired by Runner ... capacity constraints") is run again,
-# after a pause, up to two more times. A job cancelled after it began (by
-# hand, or by its timeout) has a runner and is left alone.
+# A macOS run (macos.yml), or a release run (release.yml, its macOS job),
+# with a job cancelled before any runner took it (GitHub's "not acquired by
+# Runner ... capacity constraints") is run again, up to two more times: its
+# failed jobs and those after them (a release's publish job). At once: the
+# new attempt waits in GitHub's queue for a runner, as the first did, and
+# this job costs no minutes waiting (#1292). A job cancelled after it began
+# (by hand, or by its timeout) has a runner, and one that failed is left
+# alone.
 on:
   workflow_run:
-    workflows: [macOS]
+    workflows: [macOS, Release]
     types: [completed]
 
 permissions:
@@ -18,7 +22,7 @@ jobs:
     # script below looks at the jobs themselves)
     if: (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure') && github.event.workflow_run.run_attempt < 3
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - name: Re-run the jobs no runner took
         env:
@@ -33,6 +37,5 @@ jobs:
             echo "no job of run $RUN (attempt $ATTEMPT) was cancelled before a runner took it"
             exit 0
           fi
-          echo "$n job(s) of run $RUN (attempt $ATTEMPT) got no runner: re-run in 5 minutes"
-          sleep 300
+          echo "$n job(s) of run $RUN (attempt $ATTEMPT) got no runner: run again"
           gh run rerun "$RUN" --failed

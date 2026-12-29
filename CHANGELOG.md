@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### CI: macOS re-runs at once, and for the release too (#1292)
+
+- `macos-rerun.yml` runs a macOS run whose job no runner took again at once, not after 5 minutes asleep on an Ubuntu
+  runner (the new attempt queues for a runner as the first did), and does the same for the release workflow
+  (`release.yml`): its failed jobs and those after them (publishing) again, up to two more attempts.
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,

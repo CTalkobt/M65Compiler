@@ -14,7 +14,7 @@ conventions are in [CLAUDE.md](CLAUDE.md) (the codebase guide); the reference pa
   what the change does (below). CI (`.github/workflows/compile-check.yml`) builds the tree on several Linux
   distributions; `ide-tooling.yml` builds and tests `tools/ide`. macOS (`macos.yml`) is not a pull-request check:
   it builds each push to main, nightly, a pull request that changes `macos.yml`, and by hand (`gh workflow run macos.yml --ref <branch>` for a change
-  that may break it), and `macos-rerun.yml` runs it again when no macOS runner was free.
+  that may break it), and `macos-rerun.yml` runs it (and the release's macOS job) again at once when no macOS runner was free.
 - Judge a run by its exit status and its `0 failed` line, not by a result line being there.
 
 ## Building
