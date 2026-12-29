@@ -245,6 +245,10 @@ The compiler's tag starts the Release workflow, which:
 4. creates the tag's GitHub release as a **draft** when there is none yet (title: the tag; a placeholder
    note), and uploads the archives and `SHA256SUMS` to it (replacing files of the same name).
 
+When no macOS runner takes the macOS job (GitHub's "not acquired by Runner"), `macos-rerun.yml` runs the
+workflow's failed jobs again, publishing included, up to two more times (#1292); after that, `gh run rerun <run>
+--failed` by hand.
+
 Finish by hand: write the release notes from `CHANGELOG.md` into the draft and publish it.
 
 ```bash
