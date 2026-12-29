@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### CI: macOS re-runs at once, and for the release too (#1292)
+
+- `macos-rerun.yml` runs a macOS run whose job no runner took again at once, not after 5 minutes asleep on an Ubuntu
+  runner (the new attempt queues for a runner as the first did), and does the same for the release workflow
+  (`release.yml`): its failed jobs and those after them (publishing) again, up to two more attempts.
+
+### `make test` checks the language server's tables
+
+- `src/test/test_lsp_data.sh`, a `make test` step: `gen-data.mjs` writes the tables into `build/test/lsp_data`
+  (its new `GEN_DATA_OUT`), and they must match the committed `tools/ide/lsp-server/data/`, which must match
+  `dist/data/`: IDE Tooling's "LSP Server Data Up to Date" check, before a push. A function added to a header
+  without the tables made again (#1282 turned main red) fails there, naming it. Skipped, saying so, without
+  Node.js.
+
 ### Every shipped vector font checked, and shown (#1290)
 
 - `src/test/check_hershey_fonts.py` (in `test_font45.sh`): each `lib/build/fonts/*.vfn` draws exactly its `.jhf`'s
