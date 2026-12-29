@@ -28,7 +28,7 @@ cc45.icallinfo = 1
 
 .global _font_from, _font_install, _font_select, _font_glyph_width, _font_width
 .global _font_ramp, _font_clip, _font_draw_bitmap, _font_draw_fcm, _font_draw_ncm
-.global _font_put_cells
+.global _font_put_cells, _font_draw_tall
 .global __font_rampv, __font_clipv      ; (font_tgi.c reads them: _font_rampv, _font_clipv)
 .extern ___font_glyph, ___dma_copy_far
 
@@ -51,6 +51,7 @@ F_GLYPHS = 14
 
 .segment "data"
 __font_rampv:   .byte 1     ; font_ramp's first entry
+__font_tallv:   .byte 0     ; font_draw_tall: 1, 16-row cells of two characters
 __font_clipv:               ; font_clip's x0, y0, x1, y1 (nothing left of or above the buffer)
     .word 0
     .word 0
@@ -449,6 +450,22 @@ proc _font_ramp
     .func_flags zp_call
 endproc
 
+; void font_draw_tall(unsigned char on): font_draw_fcm / font_draw_ncm draw
+; into 16-row cells of two characters (the even rows, then the odd), as
+; CHARY16 shows full-colour characters (font_tall)
+proc _font_draw_tall
+    .zp_uses $10
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda $10
+    beq @set
+    lda #1
+@set:
+    sta __font_tallv
+    rts
+    .func_flags zp_call
+endproc
+
 ; void font_clip(signed int x0, signed int y0, signed int x1, signed int y1)
 proc _font_clip
     .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
@@ -681,7 +698,8 @@ proc __font_draw
     bmi @neg
     ora __fd_pitch
     beq @neg
-    lda #1
+    lda __font_tallv        ; a row of characters down: + 1 (tall cells: + 2)
+    inc a
     sta __fd_pos
     sta __fd_stepq
     lda #0
@@ -706,7 +724,8 @@ proc __font_draw
     sta __fd_stepq+1
     lda __fd_mp
     sta __fd_stepq
-    lda #1
+    lda __font_tallv        ; the next cell: + 1 (tall cells: + 2)
+    inc a
     sta __fd_step
 @konst:
 
@@ -971,8 +990,11 @@ proc __font_draw
     adc #0
     sta __fd_py+1
     sta __fd_qq+1
+    lda __font_tallv        ; (a character row 8 pixels high, tall cells 16)
+    clc
+    adc #3
+    tax
     lda __fd_py
-    ldx #3
 @q:
     pha
     lda __fd_qq+1
@@ -1035,6 +1057,11 @@ proc __font_draw
     lda __fd_pp+1
     sta __fd_ad+1
 @mul:
+    lda __font_tallv        ; tall cells: two characters each
+    beq @mul1
+    asl __fd_ad
+    rol __fd_ad+1
+@mul1:
     lda #0
     sta $D772
     sta $D773
@@ -1086,13 +1113,21 @@ proc __font_draw
     sbc __fd_c0
     sta $17                 ; the span's pixels left
 @cell:
-    ; WP = lin + cn * 64 + (py & 7) * 8
+    ; WP = lin + cn * 64 + (py & 7) * 8 (tall cells: (cn + (py & 1)) * 64
+    ; + ((py >> 1) & 7) * 8, the odd rows in the cell's second character)
     lda #0
     sta WP+3
     lda __fd_cn
     sta WP+1
     lda __fd_cn+1
     sta WP+2
+    lda __font_tallv
+    beq @wp1
+    lda __fd_py
+    and #1
+    beq @wp1
+    inw WP+1
+@wp1:
     lda #0
     lsr WP+2
     ror WP+1
@@ -1102,6 +1137,10 @@ proc __font_draw
     ror
     sta WP
     lda __fd_py
+    ldx __font_tallv
+    beq @wp2
+    lsr
+@wp2:
     and #7
     asl
     asl
@@ -1316,8 +1355,12 @@ proc __font_draw
     bne @pyl
     inc __fd_py+1
 @pyl:
-    lda __fd_py
-    and #7
+    lda #7                  ; (tall cells: every 16 rows)
+    ldx __font_tallv
+    beq @pym
+    lda #15
+@pym:
+    and __fd_py
     bne @samech
     clc                     ; the next row of characters
     lda __fd_cn0

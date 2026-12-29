@@ -4794,11 +4794,12 @@ mkdir -p $FTC
 if ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --fcm --name segf -o $FTC/segf.c >/dev/null 2>&1 &&
    ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --fcm --tall --name segft -o $FTC/segft.c >/dev/null 2>&1 &&
    ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --ncm --name segn -o $FTC/segn.c >/dev/null 2>&1 &&
-   ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --ncm --tall --name segnt -o $FTC/segnt.c >/dev/null 2>&1; then
+   ./bin/font45 convert --segments 7 --size 16 --bpp 2 --palette 1,3 --range 48-57 --ncm --tall --name segnt -o $FTC/segnt.c >/dev/null 2>&1 &&
+   ./bin/font45 convert --segments 7 --size 16 --bpp 2 --range 48-57 --name segb -o $FTC/segb.c >/dev/null 2>&1; then
     for ftcmode in "zp|" "stack|-fno-zpcall"; do
         IFS='|' read -r ftcname ftcflags <<< "$ftcmode"
         echo "Testing test_font_tall_cells_xemu.c ($ftcname)..."
-        xemu_case "FAIL: test_font_tall_cells_xemu.c $ftcname (compilation/linking failed)" "src/test-resources/test_font_tall_cells_xemu.c" "build/test/test_font_tall_cells_${ftcname}_xemu.prg" "$ftcflags -I$FTC" "$FTC/segf.c $FTC/segft.c $FTC/segn.c $FTC/segnt.c" -- "test_font_tall_cells_$ftcname" "build/test/test_font_tall_cells_${ftcname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+        xemu_case "FAIL: test_font_tall_cells_xemu.c $ftcname (compilation/linking failed)" "src/test-resources/test_font_tall_cells_xemu.c" "build/test/test_font_tall_cells_${ftcname}_xemu.prg" "$ftcflags -I$FTC" "$FTC/segf.c $FTC/segft.c $FTC/segn.c $FTC/segnt.c $FTC/segb.c" -- "test_font_tall_cells_$ftcname" "build/test/test_font_tall_cells_${ftcname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
     done
 else
     echo "FAIL: test_font_tall_cells_xemu.c: font45 failed"

@@ -25,6 +25,10 @@
  *                 the low nibble) characters at chars: numbered down the
  *                 columns, strip characters a column (strip > 0), or along
  *                 the rows, -strip a row (strip < 0); x, y in pixels
+ *   font_draw_tall  font_draw_fcm / font_draw_ncm into 16-row cells for
+ *                 CHARY16 (font_tall): each cell two characters, its even
+ *                 rows then its odd; strip counts characters (two a cell:
+ *                 down the columns 2 x the cells, along the rows likewise)
  *   font_put_cells  a glyph set's (font45 --fcm / --ncm) characters put on a
  *                 16-bit character screen (2 bytes a character, CHR16) at
  *                 screen, row_bytes a row, from column col, row row: each
@@ -91,6 +95,7 @@ __fastcall__ unsigned int font_width(const font_t *f, const char *s);
 
 __fastcall__ void font_ramp(unsigned char first, unsigned char levels);
 __fastcall__ void font_clip(signed int x0, signed int y0, signed int x1, signed int y1);
+__fastcall__ void font_draw_tall(unsigned char on);
 __fastcall__ signed int font_draw_bitmap(const font_t *f, unsigned long lin, unsigned int pitch, signed int x, signed int y, const char *s);
 __fastcall__ signed int font_draw_fcm(const font_t *f, unsigned long chars, signed int strip, signed int x, signed int y, const char *s);
 __fastcall__ signed int font_draw_ncm(const font_t *f, unsigned long chars, signed int strip, signed int x, signed int y, const char *s);

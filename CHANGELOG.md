@@ -21,6 +21,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   read after the loop or reused, longs and 3-byte structs, insertion sort, the doubling with Y live),
   `test_optimizations.sh`, `test_assembler.sh` (`test_pha_tay.s45`).
 
+### `<font.h>`'s `font_draw_tall`: text drawn into 8x16 / 16x16 full-colour characters
+
+- `font_draw_tall(1)` makes `font_draw_fcm` / `font_draw_ncm` draw into 16-row cells of two characters (the even
+  rows, then the odd), the layout CHARY16 shows (`font_tall`) and font45 `--fcm` / `--ncm --tall` writes; `strip`
+  counts characters, two a cell. Off by default. Test: `test_font_tall_cells_xemu.c` (every pixel against the
+  8-row drawing, numbered down the columns and along the rows).
+
 ### cc45: an invariant index added to a stepped pointer before its loop (#1272)
 
 - `-floop-index-fold` (from -O2, not at -Os): a pointer a loop steps by a constant and reads only as `p[j]`, with `j`
