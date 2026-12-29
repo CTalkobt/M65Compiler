@@ -65,15 +65,15 @@ static uint32_t quadAddr(AssemblerParser* parser, const std::string& src, const 
     try { return parseNumericLiteral(src); } catch(...) { return 0; }
 }
 static void quadLoadMem(AssemblerParser* parser, M65Emitter& e, const std::string& src, const std::string& scopePrefix) {
-    e.emitByte(0x42); e.emitByte(0x42);
+    e.quadPrefix();
     e.relocNext(relOf(parser, src, scopePrefix)).lda_addr(quadAddr(parser, src, scopePrefix));
 }
 static void quadStoreMem(AssemblerParser* parser, M65Emitter& e, const std::string& dst, const std::string& scopePrefix) {
-    e.emitByte(0x42); e.emitByte(0x42);
+    e.quadPrefix();
     e.relocNext(relOf(parser, dst, scopePrefix)).sta_addr(quadAddr(parser, dst, scopePrefix));
 }
-static void quadStoreAbs(M65Emitter& e, uint16_t a) { e.emitByte(0x42); e.emitByte(0x42); e.sta_addr(a); }
-static void quadLoadAbs(M65Emitter& e, uint16_t a) { e.emitByte(0x42); e.emitByte(0x42); e.lda_addr(a); }
+static void quadStoreAbs(M65Emitter& e, uint16_t a) { e.quadPrefix(); e.sta_addr(a); }
+static void quadLoadAbs(M65Emitter& e, uint16_t a) { e.quadPrefix(); e.lda_addr(a); }
 
 // The 32-bit quotient into Q, after the divider has finished. The MEGA65's
 // divider (Goldschmidt iterations, mega65-core fast_divide.vhdl; xemu models
@@ -91,11 +91,11 @@ static void quadLoadQuotient(M65Emitter& e, int64_t divisor, bool fix) {
     auto notOne1 = e.emitBranchPlaceholder(0xD0);          // BNE
     e.lda_abs(m65::DIV_ARG2); e.cmp_imm(1);
     auto notOne2 = e.emitBranchPlaceholder(0xD0);          // BNE
-    e.emitByte(0x42); e.emitByte(0x42); e.lda_abs(m65::DIV_ARG1);
+    e.quadPrefix(); e.lda_abs(m65::DIV_ARG1);
     auto done = e.emitBranchPlaceholder(0x80);             // BRA
     e.patchBranchTarget(notOne1);
     e.patchBranchTarget(notOne2);
-    e.emitByte(0x42); e.emitByte(0x42); e.lda_abs(m65::DIV_RES);
+    e.quadPrefix(); e.lda_abs(m65::DIV_RES);
     e.patchBranchTarget(done);
 }
 
@@ -2547,7 +2547,7 @@ void AssemblerSimulatedOps::emitCMP32Code(AssemblerParser* parser, M65Emitter& e
             }
             // CPQ: C and Z as the byte compares from the top would leave
             // them (N from bit 31 of the difference), A-Z kept
-            e.emitByte(0x42); e.emitByte(0x42);
+            e.quadPrefix();
             e.relocNext(relOf(parser, parser->tokens[tokenIndex].value, scopePrefix)).cmp_addr(addr);
             return;
         }
@@ -2687,12 +2687,12 @@ void AssemblerSimulatedOps::emitLSL32Code(AssemblerParser* parser, M65Emitter& e
     std::string DEST = dest; if (!DEST.empty() && DEST[0] != '.') DEST = "." + DEST;
     std::transform(DEST.begin(), DEST.end(), DEST.begin(), ::toupper);
     if (DEST == ".AXYZ" || DEST == ".Q") {
-        e.emitByte(0x42); e.emitByte(0x42); e.asl_a();     // ASLQ
+        e.quadPrefix(); e.asl_a();     // ASLQ
     } else {
         uint32_t addr = 0;
         try { addr = parser->evaluateExpressionAt(tokenIndex, scopePrefix); }
         catch(...) { Symbol* sym = parser->resolveSymbol(dest, scopePrefix); if (sym) addr = sym->value; else { try { addr = parseNumericLiteral(dest); } catch(...) { addr = 0; } } }
-        e.emitByte(0x42); e.emitByte(0x42); e.asl_addr(addr);     // ASLQ addr
+        e.quadPrefix(); e.asl_addr(addr);     // ASLQ addr
     }
 }
 
@@ -2702,12 +2702,12 @@ void AssemblerSimulatedOps::emitLSR32Code(AssemblerParser* parser, M65Emitter& e
     std::string DEST = dest; if (!DEST.empty() && DEST[0] != '.') DEST = "." + DEST;
     std::transform(DEST.begin(), DEST.end(), DEST.begin(), ::toupper);
     if (DEST == ".AXYZ" || DEST == ".Q") {
-        e.emitByte(0x42); e.emitByte(0x42); e.lsr_a();     // LSRQ
+        e.quadPrefix(); e.lsr_a();     // LSRQ
     } else {
         uint32_t addr = 0;
         try { addr = parser->evaluateExpressionAt(tokenIndex, scopePrefix); }
         catch(...) { Symbol* sym = parser->resolveSymbol(dest, scopePrefix); if (sym) addr = sym->value; else { try { addr = parseNumericLiteral(dest); } catch(...) { addr = 0; } } }
-        e.emitByte(0x42); e.emitByte(0x42); e.lsr_addr(addr);     // LSRQ addr
+        e.quadPrefix(); e.lsr_addr(addr);     // LSRQ addr
     }
 }
 
@@ -2717,12 +2717,12 @@ void AssemblerSimulatedOps::emitROL32Code(AssemblerParser* parser, M65Emitter& e
     std::string DEST = dest; if (!DEST.empty() && DEST[0] != '.') DEST = "." + DEST;
     std::transform(DEST.begin(), DEST.end(), DEST.begin(), ::toupper);
     if (DEST == ".AXYZ" || DEST == ".Q") {
-        e.emitByte(0x42); e.emitByte(0x42); e.rol_a();     // ROLQ
+        e.quadPrefix(); e.rol_a();     // ROLQ
     } else {
         uint32_t addr = 0;
         try { addr = parser->evaluateExpressionAt(tokenIndex, scopePrefix); }
         catch(...) { Symbol* sym = parser->resolveSymbol(dest, scopePrefix); if (sym) addr = sym->value; else { try { addr = parseNumericLiteral(dest); } catch(...) { addr = 0; } } }
-        e.emitByte(0x42); e.emitByte(0x42); e.rol_addr(addr);     // ROLQ addr
+        e.quadPrefix(); e.rol_addr(addr);     // ROLQ addr
     }
 }
 
@@ -2732,12 +2732,12 @@ void AssemblerSimulatedOps::emitROR32Code(AssemblerParser* parser, M65Emitter& e
     std::string DEST = dest; if (!DEST.empty() && DEST[0] != '.') DEST = "." + DEST;
     std::transform(DEST.begin(), DEST.end(), DEST.begin(), ::toupper);
     if (DEST == ".AXYZ" || DEST == ".Q") {
-        e.emitByte(0x42); e.emitByte(0x42); e.ror_a();     // RORQ
+        e.quadPrefix(); e.ror_a();     // RORQ
     } else {
         uint32_t addr = 0;
         try { addr = parser->evaluateExpressionAt(tokenIndex, scopePrefix); }
         catch(...) { Symbol* sym = parser->resolveSymbol(dest, scopePrefix); if (sym) addr = sym->value; else { try { addr = parseNumericLiteral(dest); } catch(...) { addr = 0; } } }
-        e.emitByte(0x42); e.emitByte(0x42); e.ror_addr(addr);     // RORQ addr
+        e.quadPrefix(); e.ror_addr(addr);     // RORQ addr
     }
 }
 
@@ -2747,7 +2747,7 @@ void AssemblerSimulatedOps::emitASR32Code(AssemblerParser* parser, M65Emitter& e
     std::string DEST = dest; if (!DEST.empty() && DEST[0] != '.') DEST = "." + DEST;
     std::transform(DEST.begin(), DEST.end(), DEST.begin(), ::toupper);
     if (DEST == ".AXYZ" || DEST == ".Q") {
-        e.emitByte(0x42); e.emitByte(0x42); e.emitByte(0x43);     // ASRQ
+        e.quadPrefix(); e.emitInstruction("asr", AddressingMode::ACCUMULATOR, 0, false);     // ASRQ
     } else {
         uint32_t addr = 0;
         try { addr = parser->evaluateExpressionAt(tokenIndex, scopePrefix); }
@@ -2768,6 +2768,9 @@ void AssemblerSimulatedOps::dispatch_Expr(AssemblerParser* p, M65Emitter& e, Stm
     emitExpressionCode(p, e, s->exprTarget, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_Mul(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     if (s->mulArg2Set) {   // (A:X to the first argument, the product back: 12 bytes)
         e.sta_addr(m65::MULT_ARG1);
         e.stx_addr(m65::MULT_ARG1 + 1);
@@ -2778,6 +2781,9 @@ void AssemblerSimulatedOps::dispatch_Mul(AssemblerParser* p, M65Emitter& e, Stmt
     emitMulCode(p, e, s->mulWidth, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_Div(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitDivCode(p, e, s->mulWidth, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_StackIncDec(AssemblerParser* p, M65Emitter& e, Stmt* s) {
@@ -3018,22 +3024,40 @@ void AssemblerSimulatedOps::dispatch_BFIns(AssemblerParser* p, M65Emitter& e, St
     emitBFInsCode(p, e, is32 ? 32 : is16 ? 16 : 8, mode, s->instr.operandTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_MulS16(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitMulS16Code(p, e, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_DivS16(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitDivS16Code(p, e, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_Mod16(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitMod16Code(p, e, s->type == Stmt::MOD_S16, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 
 void AssemblerSimulatedOps::dispatch_MulS32(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitSignedMathOp32(p, e, 0, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_DivS32(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitSignedMathOp32(p, e, 1, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 void AssemblerSimulatedOps::dispatch_Mod32(AssemblerParser* p, M65Emitter& e, Stmt* s) {
+    if (M65Emitter::lower6502)   // (--target=c64: no multiplier or divider; not silently the MEGA65's $D770)
+        throw std::runtime_error("'" + s->instr.mnemonic + "': the 6502 has no hardware multiplier or divider (--target=c64): "
+                                 "call __mul16 / __mul32 / __divu16 ... (lib/c64/divmod.s45) instead");
     emitMod32Code(p, e, s->type == Stmt::MOD_S32, s->instr.operand, s->exprTokenIndex, s->scopePrefix);
 }
 

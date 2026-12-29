@@ -279,6 +279,7 @@ void CodegenStage::generateAssembly() {
     opts.emitReasons = emitReasons_;    // (-Rcodegen: why each instruction)
     opts.staticAlloc = staticAlloc_;
     opts.prgBase = prgBase_;
+    opts.target = target_;
     opts.functionSections = functionSections_;
     opts.div1Fix = div1Fix_;
     opts.f32PtrCall = objectOnly_ && optOn("FloatCopyCall");

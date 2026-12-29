@@ -46,6 +46,7 @@
 #include "AdaptiveLearnerIntegration.hpp"
 #include "TemplateOptimizationSystem.hpp"
 #include "DepFile.hpp"
+#include "Target.hpp"
 
 class ASTPrinter : public ASTVisitor {
 public:
@@ -612,6 +613,9 @@ int main(int argc, char** argv) {
                 std::cout << "  -Ralloc        Where each parameter, local and temporary is placed, and why (stderr; with -S also as comments)" << std::endl;
                 std::cout << "  --pragma <p>   Accepted, no effect (as --emit-ir)" << std::endl;
                 std::cout << "  --prg-base <a> PRG load address (hex)" << std::endl;
+                std::cout << "  --target=NAME  The machine: mega65 (default) or c64 (CC45_TARGET when not given;\n"
+                             "                 -DC64U: the C64 Ultimate's features in the library). c64: work in\n"
+                             "                 progress, its code generation is not done" << std::endl;
                 std::cout << "  --save-temps   Keep the assembly given to ca45 (temp_<pid>.s45) and the loop-rotation trials' (temp_<pid>.trialN.s45)" << std::endl;
             }
             std::cout << "Configuration: See ~/.config/m65/" << programName << ".conf or doc/bin/CONFIGURATION.md" << std::endl;
@@ -736,6 +740,18 @@ int main(int argc, char** argv) {
             // bytes of a function's base-page block (default 16)
             setenv("CC45_ZP_LOCALS_MAX", arg.substr(16).c_str(), 1);
             zpBlockOption = "-fzp-locals-max";
+        } else if (arg == "--target" || arg.rfind("--target=", 0) == 0) {
+            // the machine (Target.hpp): mega65 or c64 (C64 target, phase 0)
+            if (arg == "--target" && i + 1 >= allArgs.size()) {
+                std::cerr << programName << ": error: --target needs a name (" << cc45target::names() << ")" << std::endl;
+                return 1;
+            }
+            std::string n = arg == "--target" ? allArgs[++i] : arg.substr(9);
+            if (!cc45target::byName(n)) {
+                std::cerr << programName << ": error: unknown target '" << n << "' (" << cc45target::names() << ")" << std::endl;
+                return 1;
+            }
+            config.target = cc45target::byName(n)->name;
         } else if (arg == "--prg-base" && i + 1 < allArgs.size()) {
             // hex: 3000, 0x3000 or $3000 (an uncaught std::stoul exception
             // ended cc45 on $3000, #722)

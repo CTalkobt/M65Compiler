@@ -122,6 +122,14 @@ public:
     static bool cpuByName(const std::string& name, bool& is6502);
     // .cpu 6502: the lines whose instructions the 6502 does not have (diagnostics)
     std::vector<std::string> check6502();
+    // ca45 --target=c64: 45GS02 instructions lowered to the 6502's (the Z
+    // register a base-page byte, $02), out-of-range branches as the opposite
+    // branch over a jmp (Assembler6502Lower.cpp). Plain --cpu 6502 / .cpu 6502
+    // assemble 6502 code as written.
+    bool lower6502_ = false;
+    bool lower6502();
+    bool relaxBranches6502();
+    std::vector<std::string> check6502Expansions();
     int optimizationLevel = 2;  // 0=none, 1=basic, 2=default, 3=aggressive
     OptimizationFlags optFlags = OptimizationFlags::fromLevel(2);  // Named optimization flags
     std::vector<uint8_t> pass2(bool isPrg = false);
@@ -454,6 +462,7 @@ public:
         bool noOpt = false;        // between .noopt_start and .noopt_end: no pass changes it
         bool hyperTrap = false;    // a hypervisor trap ($D640-$D67F write) or the instruction after it (#1245)
         bool selfModified = false; // a store writes into it (sta lbl+1): left as written, #394
+        bool lowered6502 = false;  // --target=c64: a 6502 sequence lower6502() wrote (noOpt each pass)
         bool noSeqExtract = false; // between .opt NoSeqExtract and .opt SeqExtract (#394)
         bool reportedLoopInline = false; // -Roptimizer said SeqExtract left its loop inline
         bool reportedDead = false; // -Roptimizer has reported it left out after a return (#365)

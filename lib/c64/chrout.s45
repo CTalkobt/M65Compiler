@@ -1,0 +1,16 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/chrout.s45 — __chrout for cc45 --target=c64: the KERNAL's CHROUT
+; (A the PETSCII character; X and Y kept). The MEGA65's maps the ROM at
+; $C000 in for the bell; the C64's KERNAL is always there.
+
+    .cpu 6502
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global __chrout
+
+.segment "code"
+
+__chrout:
+    jmp $FFD2

@@ -4,6 +4,44 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 1: C programs built for and run on a C64 (`cc45 --target=c64`)
+
+- ca45 `--target=c64` lowers the 45GS02 code to the 6502's (plain `--cpu 6502` stays strict). Statements
+  (`src/main/Assembler6502Lower.cpp`): Z is the byte `$02`, `$03`-`$04` scratch; `bra`, `bbr`/`bbs`, `ldz`/`stz`/`taz`
+  ..., `phx`/`phy`/`phz`/`plx`/`ply`/`plz`, `phw`, `inw`/`dew`/`asw`/`row`, `neg`/`asr`, `tsb`/`trb`, `(zp),z`, and the
+  Q instructions (`ldq`, `stq`, `adcq` ..., `cpq`, shifts, `inq`/`deq`, `(zp),z` too), each with the flags the 45GS02
+  leaves when they are read (a liveness scan picks free registers, else saves them). Simulated instructions'
+  expansions (M65Emitter's 6502 mode, checked after assembly), `.cpu 45gs02` in a library source, long branches
+  (the opposite branch over a `jmp`, once the layout has settled). A lowered sequence keeps `noOpt` through every
+  optimizer pass. `[zp],z` (far memory) and the hardware multiplier/divider are errors.
+- cc45 `--target=c64`: multiplication and division always call the library (constant factors still shifts and
+  adds when smaller); a symbol's address pushed with `lda`/`pha`; the base page laid out for the KERNAL (`$70`-`$83`
+  the functions' blocks, `$84` the 32-bit temporary, `$88` the library's); a warning for a stack frame over 64
+  bytes (the 6502's 256-byte stack: the software stack is phase 2). cc45 links `lib/build/c64/c64.lib`.
+- ln45 `--target=c64`: its own code is the 6502's (the base-page save/restore wrappers move Z through `$02`, the
+  stack-call thunks `ldy #1` for `tsy`); section variables with initial values (DMA) are an error.
+- `lib/crt0_c64.s45` (KERNAL mode: saves and restores `$02`-`$8F`, `$01` and SP; the exit status at `$03FC`) and
+  `c64.lib` (`make -C lib c64`): software multiply/divide (`lib/c64/divmod.s45`), CPU-loop `memcpy`/`memset`/
+  `memmove`, `__chrout`, and the library sources that use no MEGA65 hardware (`lib/c64/asm.list`, `c.list`).
+- ca45's object writer (`-c`) writes a simulated instruction's expansion in the 6502's instructions too, as pass 2
+  sized it.
+- Tests: `test_c64.sh` builds the xemu suite's programs with `--target=c64` and runs them on mmemu's C64
+  (`run_c64_cases.py`): 420 pass; `c64_known_failures.txt` names the rest with their reasons (floats, MEGA65
+  hardware, far memory, networking, library still missing).
+
+### C64 target, phase 0: `--target=mega65|c64` on cc45, ca45 and ln45
+
+- `include/Target.hpp`: the machine's CPU, predefine, BASIC start, `-prg` address and RAM end. `mega65` stays the
+  default (also from `CC45_TARGET`), so nothing changes without the option.
+- cc45 `--target=c64`: `__C64__` in place of `__MEGA65__` / `__45GS02__`, `__C64U__` with `-DC64U` (the C64
+  Ultimate's features in the library: one library and one target for both); the target in `CodegenOptions` and the
+  IR record (format 12, for ln45's code generation), in the object (`cc45.target.c64`), in ca45's arguments
+  (`--cpu 6502`) and ln45's. The code generator still emits 45GS02 code: work in progress, and a warning says so.
+- ca45 `--target=c64`: `--cpu 6502` with `__C64__` defined.
+- ln45 `--target=c64`: `10 SYS2061` at `$0801`, the code at `$080D`; `-prg` at `$0801`; RAM to `$9FFF`; an object of
+  another target refused.
+- Tests: `test_target.sh` (17 checks; a hand-written 6502 object linked for the C64 and run on mmemu's C64).
+
 ### CI: macOS re-runs at once, and for the release too (#1292)
 
 - `macos-rerun.yml` runs a macOS run whose job no runner took again at once, not after 5 minutes asleep on an Ubuntu

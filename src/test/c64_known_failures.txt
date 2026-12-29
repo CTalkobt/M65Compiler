@@ -1,0 +1,305 @@
+# C64 cases (src/test/run_c64_cases.py) that fail because they test the
+# MEGA65 itself, not cc45's 6502 code. One case name per line; # comments.
+
+# far memory ($10000 and up: __far pointers, attic RAM) — the C64 has 64 KB
+test_far_index_mul_O0
+test_far_index_mul_O1
+test_far_index_mul_O3
+test_far_index_mul_nocall
+test_far_index_mul_zp
+test_far_offsets_zp
+test_far_ptr_zp
+test_far_seg_pragma_zp
+test_far_seg_span_zp
+test_far_seg_zp
+test_known_bits_zp          # [4]: a __far pointer at $40000
+test_loop_globals_zp        # a __far pointer at $400F0 (wraps into the base page)
+
+# RAM under the C64's BASIC ROM ($A000-$BFFF reads the ROM)
+test_cast_ptrptr_zp         # [1]: a pointer stored at $A000
+test_ptr_const_store_O0     # stores at $A0D0-$A0D9 read back
+test_ptr_const_store_O1
+test_ptr_const_store_O3
+test_ptr_const_store_noinl
+test_ptr_const_store_zp
+
+# the MEGA65's hardware: DMA, VIC-IV, the audio mixer, its screen at $0800
+test_dma
+test_dma_builtin_zp
+test_vic4_xemu_zp
+test_hw_audio_mixer_zp
+test_long_strings_zp        # [9]: puts checked in the MEGA65's screen memory
+
+# frames over 256 bytes: the 6502's stack (the software stack is phase 2)
+test_frame_large_zp
+
+# ---- not yet done for the C64 (phase 1): each a reason this case fails ----
+
+# the MEGA65's hardware, far memory or overlays (no C64 version yet)
+test_audio_zp
+test_bob_zp
+test_cbm_zp
+test_clock_us_zp
+test_conio_cc65_zp
+test_conio_fcm_zp
+test_conio_zp
+test_crypto_random_zp
+test_dma_far_zp
+test_dma_mem_zp
+test_ed25519_sign_zp
+test_ed25519_zp
+test_far2_zp
+test_far_attic_hook_zp
+test_far_attic_zp
+test_far_malloc_zp
+test_far_ops_zp
+test_far_string_zp
+test_hw_peripherals_zp
+test_hw_raster_zp
+test_hw_scroll_zp
+test_hyppo_zp
+test_hyppo_zp_O0
+test_input_zp
+test_isr_jsr_zp
+test_isr_math_zp
+test_isr_page_zp
+test_jsr_zp
+test_libcall_conv_zp
+test_list_zp
+test_misc
+test_mouse
+test_net_irq_zp
+test_palette_zp
+test_particle
+test_particle_drv
+test_path
+test_romram_zp
+test_rrb_zp
+test_seam2_zp
+test_seam_zp
+test_sha256_zp
+test_sha512_zp
+test_sprites_zp
+test_ssh_ex_low
+test_ssh_low_zp
+test_ssh_pk_low
+test_ssh_pk_zp
+test_ssh_zp
+test_std_attributes
+test_tgi3d_zp
+test_tgi_pattern_zp
+test_tgi_polygon_zp
+test_tls_zp
+test_tune_zp
+test_videomode_zp
+test_vspr_zp
+test_x25519_zp
+
+# floats and __fixed: the BASIC ROM's (planned)
+test_bool_zp@test_bool_xemu.c
+test_arg_target_zp
+test_arith_misc_zp
+test_auto
+test_basic_fin_zp
+test_c23_syntax_zp
+test_complex_zp
+test_compound_once
+test_compound_once_O0
+test_const_eval_zp
+test_constexpr
+test_f32cpz
+test_f32cpz_always
+test_f32cpz_loop
+test_f32scale
+test_fixed_any_zp
+test_fixed_zp
+test_float
+test_float_cmpbool
+test_float_cmpbool_fast
+test_float_conv_fast
+test_float_conv_zp
+test_float_copy
+test_float_copy_always
+test_float_copy_loop
+test_float_fast_zp
+test_float_fastf
+test_float_fold
+test_float_func
+test_float_func_fastf
+test_float_limits_fast
+test_float_limits_zp
+test_float_literal_zp
+test_float_ptr
+test_float_ptr_loop
+test_float_range_fast
+test_float_range_zp
+test_frame_nofsac_zp
+test_local_init_zp
+test_math2_zp
+test_member_defaults
+test_printf_float_zp
+test_scanf_zp
+test_selfrec_zp
+test_signext_zp
+test_stack16_zp
+test_stack16_zp8
+test_static_local_zp
+test_striped_zp
+test_struct_init_zp
+test_varargs_struct_zp
+test_zp_args_zp
+test_zp_args_zp_inline
+test_zp_args_zp_nolocals
+
+# __far pointers: refused on the C64 (64 KB)
+test_bob_rrb_zp
+test_far_any_zp
+test_far_cast_store_zp
+test_far_float_zp
+test_far_ptrptr_zp
+test_redundant_ldy_O0
+test_redundant_ldy_O1
+test_redundant_ldy_O3
+test_redundant_ldy_zp
+test_tgi_bitplane
+test_tgi_image_zp
+test_tgi_layout_zp
+test_tgi_modes_zp
+test_tgi_ncm_zp
+test_tgi_zp
+test_unpack2_zp
+test_unpack2only_zp
+test_unpack_zp
+test_using_alias
+test_vt100_rec_zp
+test_vt100_zp
+
+# networking (the MEGA65's Ethernet)
+test_hashmap_zp
+test_http_zp
+test_map_zp
+test_net
+test_net12
+test_net6
+test_net6b
+test_net6c
+test_net_dns
+test_net_frag
+test_net_mcast
+test_net_select
+test_pqueue_zp
+test_set_zp
+test_tcp
+test_tcp6
+test_tcp_ka
+test_tcp_listen
+test_vec_zp
+
+# __budget: limits set for the MEGA65's code (ca45's check of them)
+test_budget_exact_o0
+test_budget_exact_os
+test_budget_exact_zp
+test_budget_steps_os
+test_budget_steps_zp
+test_budget_uloop_os
+test_budget_uloop_zp
+
+# C64 library still missing: _free
+stdlib_test_malloc_zp
+stdlib_test_realloc_zp
+stdlib_test_strdup_zp
+test_heap_layout_zp
+test_mem_pool_zp
+
+# 45GS02 code not lowered yet
+test_bit_type_zp
+test_bitfield_update_zp
+test_bool_ops_zp
+test_static_init_zp
+
+# C64 library still missing: _atoi
+stdlib_test_atoi_zp
+test_lib_regress_zp
+test_stdlib
+test_stdlib_signed
+
+# C64 library still missing: _calloc
+stdlib_test_calloc_zp
+test_builtin_nodecl_zp
+test_event_system_zp
+test_malloc_zp
+
+# C64 library still missing: _ltoa
+test_stdlib2_assert
+test_stdlib2_assert_msg
+test_stdlib2_zp
+test_stdlib2_zp_exit
+
+# __budget: limits set for the MEGA65's code
+test_budget_pref_o0
+test_budget_pref_os
+test_budget_pref_zp
+test_budget_steps_o0
+
+# C64 library still missing: _gmtime
+test_mega65_version_zp
+test_time2_zp
+test_time_asm_zp
+
+# C64 library still missing: _itoa
+stdlib_test_itoa_zp
+test_math
+
+# C64 library still missing: ___bcd2bin16
+test_bcd_zp
+
+# C64 library still missing: ___bf_hash
+test_bcrypt_zp
+
+# C64 library still missing: ___bs_clear
+test_bitset_zp
+
+# C64 library still missing: ___bsearch_core
+test_qsort_zp
+
+# C64 library still missing: ___builtin_clz
+test_builtins_zp
+
+# C64 library still missing: __heapadd
+test_cc65_gaps_zp
+
+# C64 library still missing: _chacha20
+test_chacha20_poly1305_zp
+
+# C64 library still missing: _rand
+stdlib_test_rand_zp
+
+# C64 library still missing: _rb_at
+test_ringbuf_zp
+
+# C64 library still missing: _sha256_final
+test_ssh_ex_zp
+
+# C64 library still missing: _time
+stdlib_test_time_zp
+
+# C64 library still missing: sc_n
+test_stdin_scanf_zp
+
+# other (cc45 output): /home/duck/m65/inpg/wt-c64/src/test-resources/test_math_erro
+test_math_errors_zp
+
+# other (cc45 output): 32 | static void ref_raise(int n) { _bas_n = n; _bas_error()
+test_basic_fns_zp
+
+# other (cc45 output): 42 | static void ref_raise(int n) { _bas_n = n; _bas_error()
+test_basic_items_zp
+
+# other (cc45 output): 94 | static void ref_raise(int n) { _bas_n = n; _bas_error()
+test_basic_ti_zp
+
+# other (cc45 output): __zp variables: 'zb' does not fit; one file can use 4 bytes 
+test_near_ptr_zp
+
+# section variables: the MEGA65's DMA copies them
+test_section_zp

@@ -1832,7 +1832,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     else if (a == "seqextract") noSeqx = false;
                 }
             }
-            st->noOpt = inNo || st->selfModified;
+            st->noOpt = inNo || st->selfModified || st->lowered6502;
             st->noSeqExtract = noSeqx;
         }
         // A write to the hypervisor's trap registers ($D640-$D67F, #1245)

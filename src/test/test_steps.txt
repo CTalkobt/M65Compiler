@@ -16,6 +16,8 @@ Running the tutorials in doc/guide (their commands and programs)...|python3 src/
 Running compiler tests...|bash src/test/test_compiler.sh
 Replaying the fuzz regression files (src/test-resources/fuzz/)...|bash src/test/fuzz/fuzz.sh replay
 Running assembler feature tests...|bash src/test/test_assembler.sh
+Running the --target tests (C64 target)...|bash src/test/test_target.sh
+Running the xemu suite's programs on a C64 (mmemu)...|bash src/test/test_c64.sh
 Running const keyword tests...|bash src/test/test_const_compiler.sh
 bash src/test/test_const_assembler.sh|bash src/test/test_const_assembler.sh
 Running restrict qualifier tests...|bash src/test/test_restrict.sh

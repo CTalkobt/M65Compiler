@@ -30,6 +30,7 @@
 #include "Lint.hpp"
 #include "DepFile.hpp"
 #include "Ca45Object.hpp"
+#include "Target.hpp"
 
 // Phase 4.1: Load configuration from config file
 static std::vector<std::string> loadConfigFile(const std::string& configPath) {
@@ -159,6 +160,7 @@ static void printHelpInputOutput() {
     std::cout << "                     Shows address, source location, and original source code\n";
     std::cout << "                     Example: ca45 --source-map map.txt input.s45\n\n";
     std::cout << "  --cpu <name>       The CPU the code is for: 45gs02 (default; 4510) or 6502 (6510)\n";
+    std::cout << "  --target=NAME      The machine: mega65 (default) or c64 (--cpu 6502, __C64__ = 1)\n";
     std::cout << "                     6502: only its instructions (others are errors), and none of the\n";
     std::cout << "                     optimizer's 45GS02 rewrites (JSR -> BSR, JMP -> BRA, 16-bit branches)\n";
     std::cout << "                     A .cpu directive in the source overrides it\n";
@@ -631,6 +633,15 @@ int main(int argc, char** argv) {
             std::string name = arg == "--cpu" ? allArgs[++i] : arg.substr(6);
             if (!AssemblerParser::cpuByName(name, cpu6502)) {
                 std::cerr << "ca45: error: unknown CPU '" << name << "' (6502, 6510, 45gs02, 4510)" << std::endl;
+                return 1;
+            }
+        } else if ((arg == "--target" && i + 1 < (int)allArgs.size()) || arg.rfind("--target=", 0) == 0) {
+            // the machine (Target.hpp; ca45obj::applyOption, as ln45 reads it
+            // from an IR record): its CPU, the 45GS02 code lowered to the
+            // 6502's, its predefine (__C64__ = 1; the MEGA65's none, as before)
+            std::string name = arg == "--target" ? allArgs[++i] : arg.substr(9), err;
+            if (ca45obj::applyOption("--target=" + name, S, err) != ca45obj::Option::APPLIED) {
+                std::cerr << "ca45: error: " << err << std::endl;
                 return 1;
             }
         } else if (arg == "--watch") {

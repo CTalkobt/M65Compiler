@@ -285,7 +285,7 @@ void put(Out& o, const ir::Module& m) {
 
 void put(Out& o, const CodegenOptions& c) {
     o.b(c.relocMode); o.b(c.zpCall); o.b(c.staticAlloc); o.b(c.emitReasons); o.b(c.sacDebug);
-    o.u(c.zpStart); o.u(c.prgBase);
+    o.u(c.zpStart); o.u(c.prgBase); o.str(c.target);
     o.b(c.functionSections); o.b(c.div1Fix); o.b(c.f32PtrCall);
     o.s(c.mulCall);
     o.b(c.zpLocals); o.s(c.zpLocalsMax);
@@ -507,7 +507,7 @@ void get(In& i, ir::Module& m) {
 
 void get(In& i, CodegenOptions& c) {
     c.relocMode = i.b(); c.zpCall = i.b(); c.staticAlloc = i.b(); c.emitReasons = i.b(); c.sacDebug = i.b();
-    c.zpStart = (uint32_t)i.u(); c.prgBase = (uint32_t)i.u();
+    c.zpStart = (uint32_t)i.u(); c.prgBase = (uint32_t)i.u(); c.target = i.str();
     c.functionSections = i.b(); c.div1Fix = i.b(); c.f32PtrCall = i.b();
     c.mulCall = i.i();
     c.zpLocals = i.b(); c.zpLocalsMax = i.i();

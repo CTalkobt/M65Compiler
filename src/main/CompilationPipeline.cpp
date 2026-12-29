@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <stdexcept>
+#include "Target.hpp"
 
 // from to to (rename, or a copy across file systems)
 static bool moveFile(const std::string& from, const std::string& to) {
@@ -156,8 +157,29 @@ CompilationResult CompilationPipeline::compile() {
                      << config_.optimizationLevel << ")..." << std::endl;
         }
 
+        // the machine (--target, else CC45_TARGET, else mega65; Target.hpp)
+        const cc45target::Target* target = config_.target.empty() ? cc45target::fromEnvironment()
+                                                                  : cc45target::byName(config_.target);
+        if (!target) {
+            result.success = false;
+            result.exitCode = 1;
+            result.error = std::string("CC45_TARGET: unknown target '") + (getenv("CC45_TARGET") ? getenv("CC45_TARGET") : "") +
+                           "' (" + cc45target::names() + ")";
+            return result;
+        }
+        config_.target = target->name;
+        if (target->cpu == cc45target::Cpu::M6502)
+            std::cerr << "cc45: warning: --target=" << target->name << " is work in progress: ca45 lowers the 45GS02 "
+                      << "code to the 6502's (larger and slower); no floats, far memory or software stack yet" << std::endl;
+
         // Add config-dependent predefined macros
         auto symbols = config_.symbols;
+        // (the target's: __C64__ in place of __MEGA65__ / __45GS02__, which
+        // the preprocessor then leaves out; -DC64U: __C64U__ too)
+        if (target != &cc45target::mega65()) {
+            symbols[target->predefine] = "1";
+            if (target == &cc45target::c64() && symbols.count("C64U")) symbols["__C64U__"] = "1";
+        }
         if (config_.staticAllocMode) {
             symbols["__CC45_STATIC_ALLOC__"] = "1";
         }
@@ -273,6 +295,7 @@ CompilationResult CompilationPipeline::compile() {
         codegenStage.setFarSpan(config_.farSpan);
         codegenStage.setFloatCopyCallAlways(config_.floatCopyCallAlways);
         codegenStage.setOsNoRotate(config_.osNoRotate);
+        codegenStage.setTarget(config_.target);
         codegenStage.setOsNoInlineVars(config_.osNoInlineVars);
         codegenStage.setAssumeCheck(config_.assumeCheck);
         codegenStage.setBssFill(config_.bssFill);
@@ -302,6 +325,10 @@ CompilationResult CompilationPipeline::compile() {
         // option, not the environment, so the IR record carries it to ln45's
         // assembly of the code made at the link (#1206)
         if (config_.optSize) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-Os";
+        // the target (ca45 --target: its CPU, the 45GS02 code lowered to the
+        // 6502's; in the IR record, for ln45's assembly too)
+        if (config_.target != "mega65")
+            asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--target=" + config_.target;
         codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
         // __budget (#773): with link-time code generation the code that runs is
         // made at the link, so ln45 checks every budget there, once
@@ -510,7 +537,13 @@ CompilationResult CompilationPipeline::compile() {
                               config_.libraryPaths, config_.toolDir, config_.zpCallMode);
         linkStage.setGcInputs(config_.functionSections);
         linkStage.setDebugFile(config_.debugFile);
-        linkStage.setLinkerArgs(config_.linkerArgs);
+        {
+            // (the target: ln45's stub, memory map and object check)
+            auto la = config_.linkerArgs;
+            if (config_.target != "mega65") la.insert(la.begin(), "--target=" + config_.target);
+            linkStage.setLinkerArgs(la);
+            linkStage.setTarget(config_.target);
+        }
         linkStage.setNoLto(config_.noLtoLink);
         linkStage.setBudgetNotes(config_.budgetReport);
         auto linkResult = runStage(linkStage);

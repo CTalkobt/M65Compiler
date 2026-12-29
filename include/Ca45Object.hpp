@@ -21,6 +21,7 @@ struct Settings {
     OptimizationFlags optFlags = OptimizationFlags::fromLevel(2);
     bool functionSections = false;
     bool cpu6502 = false;
+    bool lower6502 = false;   // --target=c64: 45GS02 code lowered to the 6502's
     bool warnOverflow = false;
     bool warnUnderflow = false;
     bool verboseOptimizer = false;

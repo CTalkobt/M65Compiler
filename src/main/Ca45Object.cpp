@@ -1,5 +1,6 @@
 // ca45's assembly to an object, as a function (#1051): see Ca45Object.hpp
 #include "Ca45Object.hpp"
+#include "Target.hpp"
 #include "AsmMacro.hpp"
 #include "AssemblerLexer.hpp"
 #include "Diagnostic.hpp"
@@ -10,7 +11,21 @@
 namespace ca45obj {
 
 Option applyOption(const std::string& arg, Settings& s, std::string& error) {
-    if (arg == "-ffunction-sections") {
+    if (arg.rfind("--target=", 0) == 0) {
+        // the machine (Target.hpp): its CPU, the 45GS02 code lowered to the
+        // 6502's, its macro (__C64__ = 1; the MEGA65's none, as before)
+        const cc45target::Target* t = cc45target::byName(arg.substr(9));
+        if (!t) {
+            error = "unknown target '" + arg.substr(9) + "' (" + cc45target::names() + ")";
+            return Option::BAD;
+        }
+        s.cpu6502 = t->cpu == cc45target::Cpu::M6502;
+        s.lower6502 = s.cpu6502;
+        if (t != &cc45target::mega65()) {
+            s.initialSymbols[t->predefine] = "1";
+            s.predefinedSymbols[t->predefine] = 1;
+        }
+    } else if (arg == "-ffunction-sections") {
         s.functionSections = true;
     } else if (arg == "-Roptimizer") {
         s.verboseOptimizer = true;
@@ -153,6 +168,7 @@ bool parse(Unit& unit, const std::string& sourceRaw, const std::string& inputFil
     AssemblerParser& parser = *unit.parser;
     if (s.functionSections) parser.functionSections = true;
     parser.cpu6502 = s.cpu6502;
+    parser.lower6502_ = s.lower6502;
     parser.setSourceFile(inputFile);
     parser.setTokenFiles(lexer.files());   // (the files of #include'd lines, for messages)
     parser.setBadNumbers(lexer.badNumbers());
