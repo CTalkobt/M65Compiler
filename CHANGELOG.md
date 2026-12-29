@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: 16-bit arrays through stepped pointers; the index's doubling without the stack (#1272)
+
+- `-floop-pointer-bound` takes wider elements (16-bit and up, in an array of more than 256 bytes, with a constant step)
+  and loops whose variable the next loop reuses (it is set again before it is read). A counted loop, its variable
+  set to a constant just before it, tests the pointer `!=` its end and is not kept a second time for a wrap: sort's
+  fill loop `a[i] = x` (`u16 a[400]`) is `sta (p),y` and the step, no `a + i * 2` each pass. It also no longer
+  missed every counted loop (their `.loopbound` mark in the header).
+- Loop strength reduction takes 16-bit elements where the loop reaches the array by its variable alone (sort's
+  `sum += a[i] ^ i`); not beside `a[j - 1]`, which shares one address with `a[j]`. A pointer in the base page stepped
+  by ±2 is `inw` / `dew` twice (4 bytes, not 9), and loop rotation treats it like ±1.
+- ca45: `pha` ... `pla` around a few statements that leave Y and the stack alone, Y not read after, is `tay` ...
+  `tya` (`pha-to-tay`): the index's doubling `asl / pha / txa / rol / tax / pla`, 5 cycles less.
+- sort: -O2 712 → 689 bytes and 99,846 → 95,411 CIA ticks (−4.4 %); -Os 737 → 720 bytes and 101,827 → 96,575 ticks.
+  The other benchmarks unchanged. Tests: `test_loop_ptr_wide_xemu.c` (a counted loop, a start not known, the variable
+  read after the loop or reused, longs and 3-byte structs, insertion sort, the doubling with Y live),
+  `test_optimizations.sh`, `test_assembler.sh` (`test_pha_tay.s45`).
+
 ### CI: macOS out of the pull-request checks, on a pinned runner, run again when no runner was free
 
 - The macOS build (`.github/workflows/macos.yml`, from `compile-check.yml`) runs on each push to main, nightly and

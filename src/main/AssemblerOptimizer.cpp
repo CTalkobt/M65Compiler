@@ -5688,6 +5688,36 @@ bool AssemblerOptimizer::optimizeInternal(
                     continue;
                 }
             }
+            // pha ... pla around a few statements that leave Y and the stack
+            // alone (the doubling of A:X, asl / pha / txa / rol / tax / pla),
+            // Y not read after: tay ... tya, the same size, 5 cycles less
+            // (#1272)
+            if (reg == 'Y' && m == "pla" && !(liveOut(i) & 1)) {
+                static const std::set<std::string> between = {"txa", "tax", "clc", "sec", "inx", "dex",
+                                                              "asl", "lsr", "rol", "ror", "and", "ora", "eor",
+                                                              "adc", "sbc", "cmp", "cpx"};
+                long k = prevCode(i);
+                int steps = 0;
+                while (k >= 0 && steps < 6) {
+                    auto* t = st[k].get();
+                    std::string tm = lower(t->instr.mnemonic);
+                    if (tm == "pha") break;
+                    AddressingMode md = t->instr.mode;
+                    bool regOnly = md == AddressingMode::IMPLIED || md == AddressingMode::ACCUMULATOR ||
+                                   md == AddressingMode::IMMEDIATE || md == AddressingMode::BASE_PAGE ||
+                                   md == AddressingMode::ABSOLUTE;
+                    if (!between.count(tm) || !regOnly || !cc45At[k]) { k = -1; break; }
+                    k = prevCode(k);
+                    steps++;
+                }
+                if (k >= 0 && steps < 6 && cc45At[k] && lower(st[k]->instr.mnemonic) == "pha") {
+                    report("pha-to-tay", s, "PHA / PLA as TAY / TYA (Y not read after)");
+                    st[k]->instr.mnemonic = "tay";
+                    s->instr.mnemonic = "tya";
+                    changed = true;
+                    continue;
+                }
+            }
             if (m == ld && (s->instr.mode == AddressingMode::IMMEDIATE ||
                             (reg != 'X' && reg != 'Z' && s->instr.mode == AddressingMode::BASE_PAGE))) {
                 // lda zp after dec / inc / a shift of the same byte, A not read

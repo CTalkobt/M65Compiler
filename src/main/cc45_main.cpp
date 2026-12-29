@@ -596,7 +596,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -floop-idioms  Copy and fill loops of arrays as memmove / memset calls (off by default)" << std::endl;
                 std::cout << "  -floop-fill    A counted loop filling a byte array with a constant as one memset" << std::endl;
                 std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
-                std::cout << "  -floop-pointer-bound  A byte array's index stepped by an invariant: a pointer and its bound" << std::endl;
+                std::cout << "  -floop-pointer-bound  An array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;

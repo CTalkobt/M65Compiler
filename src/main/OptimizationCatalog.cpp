@@ -179,7 +179,7 @@ void OptimizationCatalog::initializeCatalog() {
 
     catalog_.push_back({
         "LoopPointerBound", "Loop Pointer Bound",
-        "A byte array's index stepped by a loop-invariant amount and tested against a constant: a pointer stepped and tested against the element's address (the loop as written kept for a step past $FFFF; off at -Os)",
+        "An array's index stepped by a loop-invariant amount and tested against a constant: a pointer stepped and tested against the element's address (a counted loop's against its end with !=; else the loop as written kept for a step past $FFFF; off at -Os)",
         OptimizationCategory::SPEED, 2, -1, "-floop-pointer-bound", true, 3
     });
 

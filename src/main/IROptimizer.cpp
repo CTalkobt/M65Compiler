@@ -4129,14 +4129,27 @@ void optimizeLoopStrengthReduction(Module& mod) {
                         // base + index into a pointer on every pass; only for a 16-bit
                         // index into a global of more than 256 bytes: a smaller one, or
                         // a byte index, is read as abs,X / abs,Y)
-                        if (k < 1 || (k > 1 && isPow2(k)) || !invariant(in.src1) || !varOf(in.src2, v, widened)) continue;
-                        if (k == 1) {
+                        // (16-bit elements too, #1272: the index's doubling
+                        // and add each pass, 15 bytes, for a step of 2)
+                        if (k < 1 || (k > 2 && isPow2(k)) || !invariant(in.src1) || !varOf(in.src2, v, widened)) continue;
+                        if (k <= 2) {
                             auto vt1 = fn.vregTypes.find(v);
                             if (widened || vt1 == fn.vregTypes.end() || vt1->second != Type::I16 ||
                                 in.src1.kind != OperandKind::GLOBAL) continue;
                             auto gv = std::find_if(mod.globals.begin(), mod.globals.end(),
                                                    [&](const Module::GlobalVar& g) { return g.name == in.src1.name; });
                             if (gv == mod.globals.end() || gv->size <= 256) continue;
+                            // (16-bit elements: only where the loop reaches the
+                            // array by v alone; a[j - 1] beside a[j] shares
+                            // one address computed each pass, a[j] at +2)
+                            bool other = false;
+                            for (size_t b2 : L)
+                                for (const auto& o : fn.blocks[b2].insts)
+                                    if (o.op == Op::ADDR_ELEM && o.src1.kind == OperandKind::GLOBAL &&
+                                        o.src1.name == in.src1.name && !(o.src2.isVreg() && o.src2.vregId == in.src2.vregId) &&
+                                        !(o.src2.isVreg() && o.src2.vregId == v))
+                                        other = true;
+                            if (k == 2 && other) continue;
                         }
                         key = "e " + (in.src1.kind == OperandKind::GLOBAL ? in.src1.name : "%" + std::to_string(in.src1.vregId)) +
                               " " + std::to_string(in.elemOffset) + " " + std::to_string(k);
@@ -5509,10 +5522,15 @@ void optimizeLoopPointerBound(Module& mod) {
             // I: ... br H
             if (I.insts.empty() || I.insts.back().op != Op::BR || I.insts.back().src1.name != H.label) continue;
             // H: (nops) c = cmp k, K; br_cond c, B, X
-            // (a loop __budget counts, .loopbound in its header: left as written)
+            // (its .loopbound, a counted loop's: the new loop's too, #1272)
             std::vector<size_t> hReal, hConst;
+            const Inst* hMark = nullptr;
             for (size_t i = 0; i < H.insts.size(); i++) {
                 if (H.insts[i].op == Op::NOP) continue;
+                if (H.insts[i].op == Op::MARK && H.insts[i].asmText.compare(0, 11, ".loopbound ") == 0 && !hMark) {
+                    hMark = &H.insts[i];
+                    continue;
+                }
                 if (H.insts[i].op == Op::CONST && H.insts[i].dest.isVreg()) { hConst.push_back(i); continue; }
                 hReal.push_back(i);
             }
@@ -5536,8 +5554,10 @@ void optimizeLoopPointerBound(Module& mod) {
                 for (const auto& in : blk.insts)
                     if (in.op == Op::ADDR_LOCAL && in.src1.isVreg() && in.src1.vregId == k) bad = true;
             if (bad) continue;
-            // B: no branch, no call; k only as addr_elem @a, k, 1 (one array)
+            // B: no branch, no call; k only as addr_elem @a, k, sz (one array,
+            // one size: 16-bit elements too, #1272)
             std::string arr;
+            int64_t sz = 0;
             std::set<uint32_t> bDefs;
             for (const auto& in : B.insts) {
                 if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH || in.op == Op::RET ||
@@ -5549,11 +5569,13 @@ void optimizeLoopPointerBound(Module& mod) {
                     bDefs.insert(in.dest.vregId);
                 }
                 bool asIndex = in.op == Op::ADDR_ELEM && in.src1.kind == OperandKind::GLOBAL && in.src2.isVreg() &&
-                               in.src2.vregId == k && in.args.size() == 1 && in.args[0].isImm() && in.args[0].immVal == 1;
+                               in.src2.vregId == k && in.args.size() == 1 && in.args[0].isImm() &&
+                               in.args[0].immVal >= 1 && in.args[0].immVal <= 255;
                 if (asIndex) {
                     if (in.elemOffset != 0) bad = true;   // (g[k + c]: not &g[k])
-                    if (!arr.empty() && arr != in.src1.name) bad = true;
+                    if (!arr.empty() && (arr != in.src1.name || sz != in.args[0].immVal)) bad = true;
                     arr = in.src1.name;
+                    sz = in.args[0].immVal;
                     continue;
                 }
                 auto uses = [&](const Operand& o) { return o.isVreg() && o.vregId == k; };
@@ -5567,8 +5589,16 @@ void optimizeLoopPointerBound(Module& mod) {
                 if (B.insts.size() > 12) bad = true;
             }
             if (bad || arr.empty()) continue;
+            // (wider elements: an array of more than 256 bytes, a smaller
+            // one read as abs,Y with the index doubled into Y)
             auto al = arrayLen.find(arr);
-            if (al == arrayLen.end() || K >= al->second) continue;
+            if (al == arrayLen.end() || (sz > 1 && al->second <= 256)) continue;
+            // the pointer's bound, &a[KB]: k < K as k <= K - 1 when &a[K]
+            // is past the array's end (it might be $10000)
+            int64_t KB = K;
+            Op cmpB = cmp.op;
+            if (cmp.op == Op::CMP_LTU && K * sz >= al->second && K >= 1) { KB = K - 1; cmpB = Op::CMP_LEU; }
+            if (KB * sz >= al->second) continue;
             // B's values only in B
             for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++) {
                 if (ob == h + 1) continue;
@@ -5601,11 +5631,34 @@ void optimizeLoopPointerBound(Module& mod) {
                 if (x.op == Op::CONST && x.dest.isVreg() && x.src1.isImm()) { iConst[x.dest.vregId] = x.src1.immVal; continue; }
                 iReal.push_back(i);
             }
+            // (k++ reading k first: t = k; t2 = add t, s, t read by the add
+            // alone)
+            uint32_t kRead = k;
+            if (iReal.size() == 4) {
+                const Inst& rd = I.insts[iReal[0]];
+                const Inst& a2 = I.insts[iReal[1]];
+                if ((rd.op != Op::COPY && rd.op != Op::DEREF) || !rd.dest.isVreg() || !rd.src1.isVreg() ||
+                    rd.src1.vregId != k || rd.resultType != Type::I16 || a2.op != Op::ADD || !a2.src1.isVreg() ||
+                    a2.src1.vregId != rd.dest.vregId)
+                    continue;
+                kRead = rd.dest.vregId;
+                int reads = 0, defs = 0;
+                for (const auto& blk : fn.blocks)
+                    for (const auto& in : blk.insts) {
+                        if (in.dest.isVreg() && in.dest.vregId == kRead && in.op != Op::STORE) defs++;
+                        for (const Operand* o : {&in.src1, &in.src2}) if (o->isVreg() && o->vregId == kRead) reads++;
+                        if (in.op == Op::STORE && in.dest.isVreg() && in.dest.vregId == kRead) reads++;
+                        for (const auto& a : in.args) if (a.isVreg() && a.vregId == kRead) reads++;
+                        for (const auto& ph : in.phiIncoming) if (ph.first.isVreg() && ph.first.vregId == kRead) reads++;
+                    }
+                if (defs != 1 || reads != 1) continue;
+                iReal.erase(iReal.begin());
+            }
             if (iReal.size() != 3) continue;
             const Inst& ad = I.insts[iReal[0]];
             const Inst& sto = I.insts[iReal[1]];
             if (ad.op != Op::ADD || !ad.dest.isVreg() || ad.resultType != Type::I16 || !ad.src1.isVreg() ||
-                ad.src1.vregId != k || sto.op != Op::STORE || !sto.src1.isVreg() || sto.src1.vregId != ad.dest.vregId ||
+                ad.src1.vregId != kRead || sto.op != Op::STORE || !sto.src1.isVreg() || sto.src1.vregId != ad.dest.vregId ||
                 !sto.src2.isVreg() || sto.src2.vregId != k || !sto.args.empty())
                 continue;
             Operand step = ad.src2;
@@ -5623,7 +5676,10 @@ void optimizeLoopPointerBound(Module& mod) {
             } else if (!step.isImm()) {
                 continue;
             }
-            if (bad) continue;
+            if (bad || (sz > 1 && !step.isImm())) continue;   // (a variable step times sz: a multiply)
+            // the pointer's step
+            const Operand pstep = step.isImm() ? Operand::imm((step.immVal * sz) & 0xFFFF, Type::I16)
+                                               : Operand::vreg(step.vregId, Type::I16);
             // the add's value only stored
             for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++)
                 for (size_t ii = 0; ii < fn.blocks[ob].insts.size(); ii++) {
@@ -5633,17 +5689,45 @@ void optimizeLoopPointerBound(Module& mod) {
                     if (usesT(in.src1) || usesT(in.src2) || (ob != h + 2 && usesT(in.dest))) bad = true;
                     for (const auto& a : in.args) if (usesT(a)) bad = true;
                 }
-            // k elsewhere: only written (stored); the cmp's value only the branch's
+            // k elsewhere: only stored; the cmp's value only the branch's
+            auto readsK = [&](const Inst& in) {
+                auto uses = [&](const Operand& o) { return o.isVreg() && o.vregId == k; };
+                if (uses(in.src1) || (in.op != Op::STORE && uses(in.src2))) return true;
+                for (const auto& a : in.args) if (uses(a)) return true;
+                for (const auto& ph : in.phiIncoming) if (uses(ph.first)) return true;
+                return false;
+            };
             for (size_t ob = 0; ob < fn.blocks.size() && !bad; ob++) {
                 if (ob >= h && ob <= h + 2) continue;
                 for (const auto& in : fn.blocks[ob].insts) {
-                    auto uses = [&](const Operand& o) { return o.isVreg() && o.vregId == k; };
-                    if (uses(in.src1) || (in.op != Op::STORE && uses(in.src2)) || (in.op != Op::STORE && uses(in.dest)))
-                        bad = true;
-                    for (const auto& a : in.args) if (uses(a)) bad = true;
-                    for (const auto& ph : in.phiIncoming) if (uses(ph.first)) bad = true;
+                    if (in.op != Op::STORE && in.dest.isVreg() && in.dest.vregId == k) bad = true;
                     if (in.dest.isVreg() && in.dest.vregId == cmp.dest.vregId) bad = true;
                     if (in.src1.isVreg() && in.src1.vregId == cmp.dest.vregId) bad = true;
+                }
+            }
+            if (bad) continue;
+            // and read after the loop only once stored again (the variable
+            // of the next loop too, #1272): on no path from X before a store
+            {
+                std::map<std::string, size_t> bix;
+                for (size_t ob = 0; ob < fn.blocks.size(); ob++) bix[fn.blocks[ob].label] = ob;
+                std::vector<std::vector<size_t>> sc, pr;
+                blockGraph(fn, sc, pr);
+                auto xi = bix.find(X);
+                if (xi == bix.end()) continue;
+                std::vector<size_t> todo{xi->second};
+                std::set<size_t> seen;
+                while (!todo.empty() && !bad) {
+                    size_t b = todo.back();
+                    todo.pop_back();
+                    if (!seen.insert(b).second) continue;
+                    bool stored = false;
+                    for (const auto& in : fn.blocks[b].insts) {
+                        if (readsK(in) || in.op == Op::ASM_INLINE) { bad = true; break; }
+                        if (in.op == Op::STORE && in.src2.isVreg() && in.src2.vregId == k) { stored = true; break; }
+                    }
+                    if (bad) break;
+                    if (!stored) for (size_t x : sc[b]) todo.push_back(x);
                 }
             }
             if (bad) continue;
@@ -5681,6 +5765,31 @@ void optimizeLoopPointerBound(Module& mod) {
                 if (bad) continue;
             }
             // (nothing in the loop branches into it but I, nothing but H leaves it)
+            // A counted loop (k set to a constant in the block before, the
+            // only way in from outside; a constant step; its trips known):
+            // p stepped from &a[first] and tested != &a[after the last],
+            // exact as the pointer wraps, the loop not kept (#1272)
+            bool known = false;
+            int64_t kFirst = 0, kAfter = 0;
+            if (step.isImm()) {
+                std::map<uint32_t, int> dc;
+                for (const auto& b2 : fn.blocks)
+                    for (const auto& i2 : b2.insts) {
+                        if (i2.dest.isVreg()) dc[i2.dest.vregId]++;
+                        if ((i2.op == Op::STORE || i2.op == Op::STORE_ZP) && i2.src2.isVreg()) dc[i2.src2.vregId] += 2;
+                    }
+                ForLoop FL;
+                std::vector<std::vector<size_t>> sc, pr;
+                blockGraph(fn, sc, pr);
+                bool onlyPb = !pr[h].empty();
+                for (size_t q : pr[h]) if (q != h - 1 && q != h + 2) onlyPb = false;
+                if (onlyPb && matchForLoop(fn, h, dc, FL, 65536, false, true, nullptr, true) && FL.var == k &&
+                    FL.body == h + 1 && FL.inc == h + 2 && !FL.values.empty()) {
+                    known = true;
+                    kFirst = FL.values.front();
+                    kAfter = FL.finalValue;
+                }
+            }
             // the new blocks
             const SourceLoc loc = cmp.loc;
             const std::string tag = "__lpb" + std::to_string(fn.allocVreg());
@@ -5699,7 +5808,7 @@ void optimizeLoopPointerBound(Module& mod) {
                 x.dest = Operand::vreg(d, Type::PTR);
                 x.src1 = Operand::global(arr);
                 x.src2 = idx;
-                x.args.push_back(Operand::imm(1, Type::I16));
+                x.args.push_back(Operand::imm(sz, Type::I16));
                 return x;
             };
             auto brc2 = [&](uint32_t c, const std::string& t, const std::string& f) {
@@ -5725,23 +5834,25 @@ void optimizeLoopPointerBound(Module& mod) {
             // G2: p = &a[k]; &a[K] + s carrying -> H (as written), else the body
             Block G2; G2.label = g2;
             uint32_t p0 = nv(Type::PTR), e = nv(Type::PTR), es = nv(Type::PTR), w1 = nv(Type::I8);
-            G2.insts.push_back(elem(p0, Operand::vreg(k, Type::I16)));
+            G2.insts.push_back(elem(p0, known ? Operand::imm(kFirst & 0xFFFF, Type::I16) : Operand::vreg(k, Type::I16)));
             {
                 Inst st = mk(Op::STORE, Type::PTR);
                 st.src1 = Operand::vreg(p0, Type::PTR);
                 st.src2 = Operand::vreg(pv, Type::PTR);
                 G2.insts.push_back(st);
             }
-            G2.insts.push_back(elem(e, Operand::imm(K, Type::I16)));
-            {
+            G2.insts.push_back(elem(e, Operand::imm((known ? kAfter : KB) & 0xFFFF, Type::I16)));
+            if (!known) {
                 Inst a = mk(Op::ADD, Type::PTR);
                 a.dest = Operand::vreg(es, Type::PTR);
                 a.src1 = Operand::vreg(e, Type::PTR);
-                a.src2 = step.isImm() ? Operand::imm(step.immVal & 0xFFFF, Type::I16) : Operand::vreg(step.vregId, Type::I16);
+                a.src2 = pstep;
                 G2.insts.push_back(a);
             }
-            G2.insts.push_back(cmpI(Op::CMP_LTU, w1, Operand::vreg(es, Type::PTR), Operand::vreg(e, Type::PTR)));
-            G2.insts.push_back(brc2(w1, H.label, nbL));
+            if (!known) {
+                G2.insts.push_back(cmpI(Op::CMP_LTU, w1, Operand::vreg(es, Type::PTR), Operand::vreg(e, Type::PTR)));
+                G2.insts.push_back(brc2(w1, H.label, nbL));
+            }
             std::map<uint32_t, Operand> ren;
             for (size_t ci : hConst) {   // (H's constants, under names of the new loop's own)
                 Inst x = H.insts[ci];
@@ -5749,10 +5860,20 @@ void optimizeLoopPointerBound(Module& mod) {
                 uint32_t d = nv(t);
                 ren[x.dest.vregId] = Operand::vreg(d, x.dest.type);
                 x.dest = Operand::vreg(d, x.dest.type);
-                G2.insts.insert(G2.insts.end() - 2, x);
+                G2.insts.insert(known ? G2.insts.end() : G2.insts.end() - 2, x);
             }
             // NB: B with its values renamed, &a[k] as p
             Block NB; NB.label = nbL;
+            if (hMark) {
+                // (the new loop's header the body: it runs n times, H n + 1)
+                Inst m = *hMark;
+                size_t sp = m.asmText.find_first_of(", ", 11);
+                long hn = std::strtol(m.asmText.c_str() + 11, nullptr, 10);
+                if (hn > 1) {
+                    m.asmText = ".loopbound " + std::to_string(hn - 1) + (sp == std::string::npos ? "" : m.asmText.substr(sp));
+                    NB.insts.push_back(m);
+                }
+            }
             for (const auto& in : B.insts) {
                 bool asIndex = in.op == Op::ADDR_ELEM && in.src1.kind == OperandKind::GLOBAL && in.src2.isVreg() &&
                                in.src2.vregId == k;
@@ -5791,18 +5912,46 @@ void optimizeLoopPointerBound(Module& mod) {
                 Inst a = mk(Op::ADD, Type::PTR);
                 a.dest = Operand::vreg(t2, Type::PTR);
                 a.src1 = Operand::vreg(pv, Type::PTR);
-                a.src2 = step.isImm() ? Operand::imm(step.immVal & 0xFFFF, Type::I16) : Operand::vreg(step.vregId, Type::I16);
+                a.src2 = pstep;
                 NI.insts.push_back(a);
                 Inst st = mk(Op::STORE, Type::PTR);
                 st.src1 = Operand::vreg(t2, Type::PTR);
                 st.src2 = Operand::vreg(pv, Type::PTR);
                 NI.insts.push_back(st);
                 // (p itself after the store: the add computed in its place; &a[K] from G2, in a register)
-                NI.insts.push_back(cmpI(cmp.op, c2, Operand::vreg(pv, Type::PTR), Operand::vreg(e, Type::PTR)));
+                NI.insts.push_back(cmpI(known ? Op::CMP_NE : cmpB, c2, Operand::vreg(pv, Type::PTR), Operand::vreg(e, Type::PTR)));
                 NI.insts.push_back(brc2(c2, nbL, X));
             }
-            // the ways into H from outside the loop: to G1 (falling in: G1 sits before H)
+            // the ways into H from outside the loop: to G1 (falling in: G1
+            // sits before H); a counted loop's to G2, H, B and I dropped
             const std::string hl = H.label;
+            if (known) {
+                std::vector<Block> blocks;
+                for (size_t ob = 0; ob < fn.blocks.size(); ob++) {
+                    if (ob == h) {
+                        blocks.push_back(std::move(G2));
+                        blocks.push_back(std::move(NB));
+                        blocks.push_back(std::move(NI));
+                    }
+                    if (ob >= h && ob <= h + 2) continue;
+                    for (auto& in : fn.blocks[ob].insts) {
+                        auto re = [&](Operand& o) { if (o.kind == OperandKind::LABEL && o.name == hl) o.name = g2; };
+                        if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH) {
+                            re(in.dest); re(in.src1); re(in.src2);
+                            for (auto& a : in.args) re(a);
+                        }
+                        for (auto& c : in.switchCases) if (c.second == hl) c.second = g2;
+                    }
+                    blocks.push_back(std::move(fn.blocks[ob]));
+                }
+                fn.blocks = std::move(blocks);
+                trace("loop-pointer-bound", fn.name, "@" + hl + ": " + arr + "[k], k from " + std::to_string(kFirst) +
+                      " stepped and tested against " + std::to_string(K) + ": a pointer from &" + arr + "[" +
+                      std::to_string(kFirst) + "] tested != &" + arr + "[" + std::to_string(kAfter) + "]", loc);
+                made++;
+                h += 2;
+                continue;
+            }
             for (size_t ob = 0; ob < fn.blocks.size(); ob++) {
                 if (ob == h + 2) continue;   // (I's branch back stays)
                 for (auto& in : fn.blocks[ob].insts) {
@@ -5826,7 +5975,7 @@ void optimizeLoopPointerBound(Module& mod) {
             }
             fn.blocks = std::move(blocks);
             trace("loop-pointer-bound", fn.name, "@" + hl + ": " + arr + "[k], k stepped and tested against " +
-                  std::to_string(K) + ": a pointer stepped and tested against &" + arr + "[" + std::to_string(K) +
+                  std::to_string(K) + ": a pointer stepped and tested against &" + arr + "[" + std::to_string(KB) +
                   "] (the loop as written kept for a step past $FFFF)", loc);
             made++;
             h += 6;   // (past the new blocks)
@@ -8522,7 +8671,7 @@ std::set<std::string> speedBudgetBlocks(const Function& fn) {
 }
 
 // Whether the loop at head (its test) ends its latch by adding a byte
-// constant (2-255; +1 is inw) to a 16-bit value in place (a pointer
+// constant (3-255; +1 is inw, +2 two) to a 16-bit value in place (a pointer
 // stepped by its row, #548: lda / clc / adc #k / sta / bcc / inc). Unrotated, that bcc goes to the
 // test at the top, which falls into the body: one branch a pass. Rotated,
 // it skips the inc into the test, whose branch goes back: two, both taken
@@ -8546,7 +8695,7 @@ bool loopLatchStepsByCarry(const Function& fn, const std::string& head) {
         const Inst& a = ins[j];
         if (!a.dest.isVreg() || a.dest.vregId != st.src1.vregId) continue;
         return a.op == Op::ADD && a.src1.isVreg() && a.src1.vregId == st.src2.vregId && a.src2.isImm() &&
-               a.src2.immVal > 1 && a.src2.immVal < 256;   // (+1: inw, no branch)
+               a.src2.immVal > 2 && a.src2.immVal < 256;   // (+1, +2: inw, no branch, #1272)
     }
     return false;
 }

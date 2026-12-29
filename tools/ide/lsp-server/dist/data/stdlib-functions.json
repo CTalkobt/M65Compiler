@@ -2294,6 +2294,12 @@
    "doc": ""
   },
   {
+   "name": "font_draw_tall",
+   "header": "font.h",
+   "signature": "__fastcall__ void font_draw_tall(unsigned char on)",
+   "doc": ""
+  },
+  {
    "name": "font_draw_tgi",
    "header": "font.h",
    "signature": "signed int font_draw_tgi(const font_t *f, signed int x, signed int y, const char *s)",
