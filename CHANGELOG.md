@@ -18,6 +18,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   without the tables made again (#1282 turned main red) fails there, naming it. Skipped, saying so, without
   Node.js.
 
+### Every shipped vector font checked, and shown (#1290)
+
+- `src/test/check_hershey_fonts.py` (in `test_font45.sh`): each `lib/build/fonts/*.vfn` draws exactly its `.jhf`'s
+  strokes (a move to where the pen already is left out: font45 joins strokes), with its widths, top and bottom. All
+  31 pass; before, only `futural` was drawn.
+- `font45.md` shows a sample line of every font (`doc/examples/images/hershey-fonts.png`, made by
+  `tools/fonts/hershey_sheet.py`).
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,
