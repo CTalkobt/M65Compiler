@@ -372,6 +372,13 @@ make -C "$EXAMPLES/c/tgi_demo" check >/dev/null 2>&1
 test_text "tgi_demo" "$EXAMPLES/c/tgi_demo/tgicheck.prg" "TGI CHECK OK, 50 FRAMES" 20
 
 }
+unit_48() {   # vector_fonts
+build_example "$EXAMPLES/c/vector_fonts"
+# the test build: four of the toolchain's vector fonts loaded from the disk and drawn, then the count reported
+make -C "$EXAMPLES/c/vector_fonts" check >/dev/null 2>&1
+test_text_disk "vector_fonts" "$EXAMPLES/c/vector_fonts/vfcheck.prg" "$EXAMPLES/c/vector_fonts/vfcheck.d81" "4/4 VECTOR FONTS DRAWN" 30
+
+}
 unit_30() {   # drums
 build_example "$EXAMPLES/c/drums"
 # the test build: 240 frames; the drum channels programmed (their samples'
