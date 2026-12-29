@@ -9,7 +9,7 @@ if ! command -v mmemu-cli >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mmemu-cli"
     echo "SKIP: the C64 cases (mmemu-cli not installed)"
     exit 0
 fi
-make -s -C lib c64 >/dev/null || { echo "FAIL: lib/build/c64/c64.lib did not build"; exit 1; }
+make -s -C lib c64 >/dev/null || { echo "FAIL: the C64 libraries (lib/build/c64) did not build"; exit 1; }
 mkdir -p build/test/c64
 L=build/test/c64/cases.txt
 XEMU_CASE_LIST=$L bash src/test/test_xemu.sh >/dev/null 2>&1

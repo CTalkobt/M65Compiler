@@ -22,14 +22,15 @@
 ; (library temps).
 
     .cpu 45gs02
+#include "libtemp.inc"
 
 ; no calls through pointers here (ln45's call graph, see O45Linker)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-list    = $F6               ; the return address (the list - 1)
-src     = $F8               ; the source's address
-dst     = $FA               ; the destination's (src + 2: X-indexed)
+list    = LIBTEMP           ; the return address (the list - 1)
+src     = LIBTEMP+2         ; the source's address
+dst     = LIBTEMP+4         ; the destination's (src + 2: X-indexed)
 
 .extern __float_a
 .extern __float_b

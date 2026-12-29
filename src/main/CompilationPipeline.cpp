@@ -170,7 +170,7 @@ CompilationResult CompilationPipeline::compile() {
         config_.target = target->name;
         if (target->cpu == cc45target::Cpu::M6502)
             std::cerr << "cc45: warning: --target=" << target->name << " is work in progress: ca45 lowers the 45GS02 "
-                      << "code to the 6502's (larger and slower); no floats or far memory yet" << std::endl;
+                      << "code to the 6502's (larger and slower); no far memory" << std::endl;
 
         // Add config-dependent predefined macros
         auto symbols = config_.symbols;

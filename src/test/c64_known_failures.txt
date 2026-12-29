@@ -42,8 +42,6 @@ test_hw_audio_mixer_zp
 test_long_strings_zp        # [9]: puts checked in the MEGA65's screen memory
 test_long_strings_stack     # (the same)
 
-# frames over 256 bytes: the 6502's stack (the software stack is phase 2)
-
 # ---- not yet done for the C64 (phase 1): each a reason this case fails ----
 
 # the MEGA65's hardware, far memory or overlays (no C64 version yet)
@@ -159,101 +157,6 @@ test_tune_zp
 test_videomode_zp
 test_vspr_zp
 test_x25519_zp
-
-# floats and __fixed: the BASIC ROM's (planned)
-test_arg_target_stack
-test_arith_misc_stack
-test_auto_stack
-test_basic_fin_stack
-test_bool_stack@test_bool_xemu.c
-test_c23_syntax_stack
-test_complex_stack
-test_compound_once_stack
-test_const_eval_stack
-test_constexpr_stack
-test_f32cpz_stack
-test_f32scale_stack
-test_fixed_any_stack
-test_fixed_stack
-test_float_cmpbool_stack
-test_float_conv_stack
-test_float_copy_stack
-test_float_fast_stack
-test_float_fold_stack
-test_float_limits_stack
-test_float_literal_stack
-test_float_ptr_stack
-test_float_range_stack
-test_frame_nofsac_stack
-test_local_init_stack
-test_math2_stack
-test_member_defaults_stack
-test_printf_float_stack
-test_scanf_stack
-test_selfrec_stack
-test_signext_stack
-test_stack16_stack
-test_stack16_stack8
-test_static_local_stack
-test_striped_stack
-test_struct_init_stack
-test_varargs_struct_stack
-test_zp_args_stack
-test_zp_args_stack_inline
-test_bool_zp@test_bool_xemu.c
-test_arg_target_zp
-test_arith_misc_zp
-test_auto
-test_basic_fin_zp
-test_c23_syntax_zp
-test_complex_zp
-test_compound_once
-test_compound_once_O0
-test_const_eval_zp
-test_constexpr
-test_f32cpz
-test_f32cpz_always
-test_f32cpz_loop
-test_f32scale
-test_fixed_any_zp
-test_fixed_zp
-test_float
-test_float_cmpbool
-test_float_cmpbool_fast
-test_float_conv_fast
-test_float_conv_zp
-test_float_copy
-test_float_copy_always
-test_float_copy_loop
-test_float_fast_zp
-test_float_fastf
-test_float_fold
-test_float_func
-test_float_func_fastf
-test_float_limits_fast
-test_float_limits_zp
-test_float_literal_zp
-test_float_ptr
-test_float_ptr_loop
-test_float_range_fast
-test_float_range_zp
-test_frame_nofsac_zp
-test_local_init_zp
-test_math2_zp
-test_member_defaults
-test_printf_float_zp
-test_scanf_zp
-test_selfrec_zp
-test_signext_zp
-test_stack16_zp
-test_stack16_zp8
-test_static_local_zp
-test_striped_zp
-test_struct_init_zp
-test_varargs_struct_zp
-test_zp_args_zp
-test_zp_args_zp_inline
-test_zp_args_zp_nolocals
 
 # __far pointers: refused on the C64 (64 KB)
 test_bob_rrb_stack
@@ -466,10 +369,6 @@ stdlib_test_time_zp
 test_stdin_scanf_stack
 test_stdin_scanf_zp
 
-# other (cc45 output): /home/duck/m65/inpg/wt-c64/src/test-resources/test_math_erro
-test_math_errors_stack
-test_math_errors_zp
-
 # other (cc45 output): 32 | static void ref_raise(int n) { _bas_n = n; _bas_error()
 test_basic_fns_stack
 test_basic_fns_zp
@@ -489,3 +388,27 @@ test_near_ptr_zp
 # section variables: the MEGA65's DMA copies them
 test_section_stack
 test_section_zp
+
+# -ffast-float: the MEGA65's math unit (no C64 version yet)
+test_float_cmpbool_fast
+test_float_conv_fast
+test_float_fast_stack
+test_float_fast_zp
+test_float_fastf
+test_float_func_fastf
+test_float_limits_fast
+test_float_range_fast
+
+# [5], [7]: the C64's BASIC ROM formats one digit more than BASIC 65's (1.70141183E+38), which these check
+test_printf_float_stack
+test_printf_float_zp
+
+# C64 library still missing: scanf's %n (sc_n)
+test_scanf_stack
+test_scanf_zp
+
+# overlays (__ovl_rsp): the MEGA65's
+test_stack16_stack
+test_stack16_stack8
+test_stack16_zp
+test_stack16_zp8

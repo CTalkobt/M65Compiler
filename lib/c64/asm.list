@@ -31,6 +31,7 @@ errno
 exit
 f32cpy
 f32cpz
+f32scale
 far_heap
 far_heap_ext
 fe25519_ram

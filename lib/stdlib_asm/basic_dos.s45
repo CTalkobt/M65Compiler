@@ -10,6 +10,7 @@
 ; four stores of 5. A and Y clobbered, X kept; $F6/$F7 (library temps).
 
     .cpu 45gs02
+#include "libtemp.inc"
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
@@ -24,28 +25,28 @@ cc45.icallinfo = 1
 .global __bas_dpars
 __bas_dpars:
     pla
-    sta $F6
+    sta LIBTEMP
     pla
-    sta $F7                 ; ($F6): the jsr's last byte
+    sta LIBTEMP+1           ; ($F6): the jsr's last byte
     ldy #1
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_dpar
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_dflx
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_derr
     iny
-    lda ($F6),y
+    lda (LIBTEMP),y
     sta __bas_daux
     tya                     ; back past the bytes: ($F6) + 4
     clc
-    adc $F6
-    sta $F6
-    lda $F7
+    adc LIBTEMP
+    sta LIBTEMP
+    lda LIBTEMP+1
     adc #0
     pha
-    lda $F6
+    lda LIBTEMP
     pha
     rts

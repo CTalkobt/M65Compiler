@@ -12,13 +12,14 @@
 ; Y and Z kept; $F6-$F9 used (library temps).
 
     .cpu 45gs02
+#include "libtemp.inc"
 
 ; no calls through pointers here (ln45's call graph, see O45Linker)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
-list    = $F6               ; the list - 1 (the return address), then src
-dst     = $F8
+list    = LIBTEMP           ; the list - 1 (the return address), then src
+dst     = LIBTEMP+2
 
     .split "__f32cpy"
 .global __f32cpy
@@ -68,7 +69,7 @@ __f32cpy:
 ;
 ; Each returns after its list; A and X clobbered, Y and Z kept; $F6-$FA used.
 
-mode    = $FA               ; 0 lda, 2 ldb, 4 sta, 6 ldab's first
+mode    = LIBTEMP+4         ; 0 lda, 2 ldb, 4 sta, 6 ldab's first
 
 .extern __float_a
 .extern __float_b

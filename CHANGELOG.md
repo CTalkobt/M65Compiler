@@ -4,7 +4,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
-### C64 target, phase 2: a software stack; the stack convention on the C64
+### C64 target, phase 2: a software stack, the stack convention and floats on the C64
 
 - cc45 `--target=c64` puts functions' stack frames on a software stack: `__csp` at `$8E`/`$8F`, from
   `__soft_stack_top` (`$A000`, crt0_c64.s45; a program may define it) down. The prologue lowers `__csp` by the frame
@@ -16,11 +16,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   arrays save and restore the software stack's pointer (the register `CSP`, SP elsewhere). `alloca` for the C64
   (`lib/c64/alloca.s45`) takes its blocks from it. `-fhw-stack-frames` keeps the frames on page 1 (with the warning
   over 64 bytes).
-- The stack calling convention (`-fno-zpcall`) works on the C64, with `c64.lib` (ln45's thunks bridge the calls).
+- The stack calling convention (`-fno-zpcall`) works on the C64, with `lib/build/c64/c64_stack.lib` (the C library
+  compiled for it, the assembly shared, as `c45_stack.lib`: a pointer to a library function is then a stack-convention
+  one).
+- Floats on the C64 through its BASIC ROM (`lib/c64/float_rom.s45`, stdlib_asm/float_rom.s45's interface): MOVFM,
+  FADD/FSUB/FMULT/FDIV, FCOMP (an exact compare), SIN ... SQR, FOUT. The ROM's zero page ($07-$2A, $4E-$72) is the
+  program's there: each routine saves it and puts it back; BASIC's error vector points at the routine while the ROM
+  runs, so an error gives the largest float (or 0) instead of ending the program. The MEGA65's exponent scaling
+  keeps add/sub/mul/div from overflowing. `f32scale` joins the C64 library; `__fixed` multiply and divide in software
+  (`lib/c64/fixed.s45`: 32 x 32 -> 64 bits and 64 / 32 bits).
+- The library's assembly takes its 5 temporary base-page bytes from `LIBTEMP` (`lib/stdlib_asm/libtemp.inc`: `$F6`
+  on the MEGA65, unchanged; `$88` on the C64, where `$F5`-`$FA` are the KERNAL's and its interrupt rewrites `$F5`/`$F6`):
+  `vector`, `f32cpy`, `f32cpz`, `hashmap`, `basic_dos`, `basic_args`.
 - al45 / cl45: `mega65-bp-unreserved` (the MEGA65's base-page layout) is not checked in 6502 code (`.cpu 6502`,
   `--cpu 6502`).
-- Tests: `test_c64.sh` runs the stack-convention cases too: 737 pass (316 of them `-fno-zpcall`);
-  `c64_known_failures.txt` lists the rest by reason.
+- Tests: `test_c64.sh` runs the stack-convention cases too: 816 pass; `c64_known_failures.txt` lists the rest by
+  reason.
 
 ### C64 target, phase 1: C programs built for and run on a C64 (`cc45 --target=c64`)
 

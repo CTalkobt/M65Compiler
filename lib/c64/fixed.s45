@@ -1,0 +1,280 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; fixed.s45 — 32-bit fixed-point multiply and divide for the C64 (cc45
+; --target=c64, __fixed(I, F) with I + F = 32): stdlib_asm/fixed.s45's
+; interface, in software (no multiplier or divider)
+;
+; signed long __fx32_mul(signed long a, signed long b, unsigned char f);
+;   (a * b) >> f
+; signed long __fx32_div(signed long a, signed long b, unsigned char f);
+;   (a << f) / b
+;   a in $10-$13, b in $14-$17, f in $18; the result in A X Y Z. The
+;   magnitudes are multiplied (32 x 32 -> 64 bits, shift and add) or divided
+;   (64 / 32 bits, restoring), the result negated when the signs differ.
+;   Truncated toward 0; a result that does not fit wraps; a division by 0
+;   gives all ones (as the MEGA65's divider).
+
+.cpu 45gs02
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___fx32_mul, ___fx32_div
+
+FX_SIGN = $88
+FX_CNT  = $89
+
+.segment "code"
+
+; the magnitudes of a and b in place, the result's sign
+proc __fxc_operands
+    lda $13
+    eor $17
+    sta FX_SIGN
+    lda $13
+    bpl @apos
+    ldx #0
+    jsr __fxc_neg4
+@apos:
+    lda $17
+    bpl @bpos
+    ldx #4
+    jsr __fxc_neg4
+@bpos:
+    rts
+endproc
+
+; the 4 bytes at $10 + X negated
+proc __fxc_neg4
+    ldy #4
+    sec
+@n:
+    lda #0
+    sbc $10,x
+    sta $10,x
+    inx
+    dey
+    bne @n
+    rts
+endproc
+
+; the result: __fxc_p's low 4 bytes, negated when the signs differed, to A X Y Z
+proc __fxc_result
+    bit FX_SIGN
+    bpl @load
+    sec
+    ldx #0
+    ldy #4                  ; (dey keeps C: cpx would not)
+@n:
+    lda #0
+    sbc __fxc_p,x
+    sta __fxc_p,x
+    inx
+    dey
+    bne @n
+@load:
+    lda __fxc_p+3
+    taz
+    ldy __fxc_p+2
+    ldx __fxc_p+1
+    lda __fxc_p
+    rts
+endproc
+
+; __fxc_p shifted down $18 bits
+proc __fxc_down
+    lda $18
+    and #$3F
+    sta FX_CNT
+    lsr
+    lsr
+    lsr
+    beq @bits
+    tax
+@byte:
+    ldy #0
+@mv:
+    lda __fxc_p+1,y
+    sta __fxc_p,y
+    iny
+    cpy #7
+    bne @mv
+    lda #0
+    sta __fxc_p+7
+    dex
+    bne @byte
+@bits:
+    lda FX_CNT
+    and #7
+    beq @done
+    tax
+@sh:
+    lsr __fxc_p+7
+    ror __fxc_p+6
+    ror __fxc_p+5
+    ror __fxc_p+4
+    ror __fxc_p+3
+    ror __fxc_p+2
+    ror __fxc_p+1
+    ror __fxc_p
+    dex
+    bne @sh
+@done:
+    rts
+endproc
+
+proc ___fx32_mul
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18
+    .zp_release $10, $11, $12, $13, $14, $15, $16, $17, $18
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __fxc_operands
+    lda #0
+    ldx #7
+@clr:
+    sta __fxc_p,x
+    dex
+    bpl @clr
+    ldx #32
+@loop:                      ; a's low bit: add b to the top half
+    lsr $13
+    ror $12
+    ror $11
+    ror $10
+    bcc @noadd
+    clc
+    lda __fxc_p+4
+    adc $14
+    sta __fxc_p+4
+    lda __fxc_p+5
+    adc $15
+    sta __fxc_p+5
+    lda __fxc_p+6
+    adc $16
+    sta __fxc_p+6
+    lda __fxc_p+7
+    adc $17
+    sta __fxc_p+7
+@noadd:                     ; the 64 bits down one, the carry in at the top
+    ror __fxc_p+7
+    ror __fxc_p+6
+    ror __fxc_p+5
+    ror __fxc_p+4
+    ror __fxc_p+3
+    ror __fxc_p+2
+    ror __fxc_p+1
+    ror __fxc_p
+    dex
+    bne @loop
+    jsr __fxc_down
+    jmp __fxc_result
+    .func_flags zp_call
+endproc
+
+; (a << f) / b: the 64-bit dividend a << f in __fxc_p, 64 steps of a
+; restoring division into a 32-bit remainder (__fxc_r, a 33rd bit in C); the
+; quotient's bits go in at __fxc_p's bottom as the dividend's go out
+proc ___fx32_div
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18
+    .zp_release $10, $11, $12, $13, $14, $15, $16, $17, $18
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __fxc_operands
+    lda $14
+    ora $15
+    ora $16
+    ora $17
+    bne @nz
+    lda #$FF                ; / 0: all ones
+    tax
+    tay
+    taz
+    rts
+@nz:
+    ldx #7
+    lda #0
+@clr:
+    sta __fxc_p,x
+    dex
+    bpl @clr
+    ldx #3
+@cp:
+    lda $10,x
+    sta __fxc_p,x
+    dex
+    bpl @cp
+    lda $18                 ; << f
+    and #$3F
+    beq @shifted
+    tax
+@shl:
+    asl __fxc_p
+    rol __fxc_p+1
+    rol __fxc_p+2
+    rol __fxc_p+3
+    rol __fxc_p+4
+    rol __fxc_p+5
+    rol __fxc_p+6
+    rol __fxc_p+7
+    dex
+    bne @shl
+@shifted:
+    lda #0
+    sta __fxc_r
+    sta __fxc_r+1
+    sta __fxc_r+2
+    sta __fxc_r+3
+    lda #64
+    sta FX_CNT
+@step:
+    asl __fxc_p
+    rol __fxc_p+1
+    rol __fxc_p+2
+    rol __fxc_p+3
+    rol __fxc_p+4
+    rol __fxc_p+5
+    rol __fxc_p+6
+    rol __fxc_p+7
+    rol __fxc_r
+    rol __fxc_r+1
+    rol __fxc_r+2
+    rol __fxc_r+3
+    php                     ; (the remainder's 33rd bit)
+    sec
+    lda __fxc_r
+    sbc $14
+    sta __fxc_t
+    lda __fxc_r+1
+    sbc $15
+    sta __fxc_t+1
+    lda __fxc_r+2
+    sbc $16
+    sta __fxc_t+2
+    lda __fxc_r+3
+    sbc $17
+    tay                     ; (C: no borrow)
+    pla
+    and #1                  ; the 33rd bit set: it fits too
+    bne @fits
+    bcc @next
+@fits:
+    sty __fxc_r+3
+    lda __fxc_t
+    sta __fxc_r
+    lda __fxc_t+1
+    sta __fxc_r+1
+    lda __fxc_t+2
+    sta __fxc_r+2
+    inc __fxc_p             ; the quotient bit
+@next:
+    dec FX_CNT
+    bne @step
+    jmp __fxc_result
+    .func_flags zp_call
+endproc
+
+.segment "bss"
+__fxc_p: .res 8
+__fxc_r: .res 4
+__fxc_t: .res 3

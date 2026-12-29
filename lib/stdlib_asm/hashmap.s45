@@ -32,6 +32,8 @@
 ; slot, the hash. The program's hash and cmp, calloc and free may change it:
 ; around them it is kept in BSS (__hm_save / __hm_restore; not reentrant).
 
+#include "libtemp.inc"
+
 .global _hashmap__init, _hashmap__put, _hashmap__get, _hashmap__find, _hashmap__erase
 .global _hashmap__first, _hashmap__next, _hashmap__size, _hashmap__rehash
 .global _hashmap__clear, _hashmap__free
@@ -51,8 +53,8 @@ CT_BASE = $08
 CT_ES   = $0A
 CT_P    = $0C
 CT_Q    = $0E
-HH      = $F6               ; the hash being computed
-HT      = $F8               ; a temp
+HH      = LIBTEMP           ; the hash being computed
+HT      = LIBTEMP+2         ; a temp
 T       = $10               ; the table
 K       = $12               ; the key (next: the element; rehash: n)
 VAL     = $14               ; the value
@@ -91,7 +93,7 @@ F_CMP   = 14
 .macro clobbers
     .zp_clobbers $08, $09, $0A, $0B, $0C, $0D, $0E, $0F, $10, $11, $12, $13, $14, $15, $16, $17
     .zp_clobbers $18, $19, $1A, $1B, $1C, $1D, $1E, $1F, $20, $21, $22, $23, $24, $25, $26, $27
-    .zp_clobbers $28, $29, $2A, $2B, $2C, $2D, $2E, $2F, $F6, $F7, $F8, $F9
+    .zp_clobbers $28, $29, $2A, $2B, $2C, $2D, $2E, $2F, LIBTEMP, LIBTEMP+1, LIBTEMP+2, LIBTEMP+3
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
 .endmacro
@@ -186,7 +188,7 @@ endproc
 ; unsigned hash_bytes(const void *p, size_t n)
 proc _hash_bytes
     .zp_uses $10, $11, $12, $13
-    .zp_clobbers $0A, $0B, $0C, $0D, $F6, $F7, $F8, $F9
+    .zp_clobbers $0A, $0B, $0C, $0D, LIBTEMP, LIBTEMP+1, LIBTEMP+2, LIBTEMP+3
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
     mov CT_P, $10
@@ -198,7 +200,7 @@ endproc
 ; unsigned hash_str(const char *s)
 proc _hash_str
     .zp_uses $10, $11
-    .zp_clobbers $0C, $0D, $F6, $F7, $F8, $F9
+    .zp_clobbers $0C, $0D, LIBTEMP, LIBTEMP+1, LIBTEMP+2, LIBTEMP+3
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
     mov CT_P, $10
