@@ -33,6 +33,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the directory. An unknown name is an error listing the fonts. A Makefile puts a font on its disk with
   `disk45 add game.d81 "$(font45 path futural)" FUTURAL.VFN -t usr`.
 
+### `font45 preview` of a glyph set (#1291)
+
+- `font45 preview --fcm` / `--ncm` (with `--palette`, `--gradient`, `--shadow`, `--edge`, `--tall`) shows the glyph
+  set as a program will: made as `convert` makes it, then drawn back from its bytes as the VIC-IV reads them (a byte
+  or a nibble a pixel, a `--tall` cell's odd rows from its second character), each entry in the MEGA65's boot
+  palette, entry 0 transparent; `--text` laid out as `font_put_cells` puts it. Before, `preview` ignored `--fcm` /
+  `--ncm` and drew the source font. Test: `check_cell_preview.py` (the preview's pixels against the bytes, decoded
+  on its own).
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,

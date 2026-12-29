@@ -251,4 +251,70 @@ bool writePreview(const Font& f, int levels, int scale, const std::string& text,
     return true;
 }
 
+// --- a glyph set's preview (#1291) --------------------------------------------------
+
+uint32_t bootPalette(int entry) {
+    // $D100-$D3FF read after boot (xemu, the MEGA65 ROM and hypervisor), nibbles put back in order
+    static const uint32_t P[32] = {
+        0x000000, 0xf0f0f0, 0xf00000, 0x00f0f0, 0xf000f0, 0x00f000, 0x0000f0, 0xf0f000,
+        0xf06000, 0xa04000, 0xf07070, 0x505050, 0x808080, 0x90f090, 0x9090f0, 0xb0b0b0,
+        0xe00000, 0xf05000, 0xf0b000, 0xe0e000, 0x70f000, 0x60e060, 0x00e030, 0x00f090,
+        0x00d0d0, 0x0090f0, 0x0030f0, 0x0000e0, 0x7000f0, 0xc000f0, 0xf000b0, 0xf03060};
+    return entry >= 0 && entry < 32 ? P[entry] : 0;
+}
+
+bool writeCellPreview(const std::vector<uint8_t>& s, int scale, const std::string& text, std::vector<uint8_t>& png,
+                      std::string& err) {
+    if (scale < 1 || scale > 16) { err = "--scale is 1-16"; return false; }
+    if (s.size() < 12 || s[0] != 'F' || s[1] != '4' || !(s[8] & 6)) { err = "not a glyph set"; return false; }
+    const bool ncm = s[8] & 4, tall = s[8] & 8, prop = s[8] & 1;
+    const int first = s[5], last = s[6], cols = s[10], rows = s[11];
+    const int charW = ncm ? 16 : 8, charH = tall ? 16 : 8, charBytes = tall ? 128 : 64;
+    const int gw = cols * charW, gh = rows * charH, n = last - first + 1;
+    size_t start = 12 + (prop ? (size_t)n : 0);
+    start = (start + 63) & ~(size_t)63;
+    const size_t glyphBytes = (size_t)cols * rows * charBytes;
+    if (s.size() < start + glyphBytes * n) { err = "the glyph set is cut short"; return false; }
+    // a glyph's pixel (gx, gy) as the VIC-IV reads it: its character down the columns (cols x rows), the row in it
+    // (a tall cell: even rows from its first character, odd from the second), a byte or a nibble
+    auto entry = [&](int c, int gx, int gy) {
+        const int cx = gx / charW, cy = gy / charH, x = gx % charW, y = gy % charH;
+        size_t p = start + glyphBytes * (c - first) + ((size_t)cx * rows + cy) * charBytes;
+        p += tall ? (size_t)((y & 1) * 64 + (y >> 1) * 8) : (size_t)y * 8;
+        return ncm ? (s[p + x / 2] >> ((x & 1) * 4)) & 15 : s[p + x];
+    };
+    const int perRow = 16, pad = 2;
+    int gridRows = (n + perRow - 1) / perRow, textN = 0;
+    for (unsigned char c : text) textN += c >= first && c <= last ? 1 : 0;
+    int W = std::max(perRow * (gw + pad) + pad, textN * gw + 2 * pad);
+    int H = gridRows * (gh + pad) + pad + (textN ? gh + 2 * pad : 0);
+    std::vector<uint8_t> rgb((size_t)W * H * 3);
+    for (size_t i = 0; i < rgb.size(); i += 3) { rgb[i] = 16; rgb[i + 1] = 24; rgb[i + 2] = 64; }
+    auto drawGlyph = [&](int c, int ox, int oy, bool cell) {
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++) {
+                int v = entry(c, x, y);
+                uint32_t col = v ? bootPalette(v) : cell ? 0x202c60 : 0x101840;   // (0: transparent)
+                uint8_t* p = &rgb[((size_t)(oy + y) * W + ox + x) * 3];
+                p[0] = (uint8_t)(col >> 16); p[1] = (uint8_t)(col >> 8); p[2] = (uint8_t)col;
+            }
+    };
+    for (int c = first; c <= last; c++)
+        drawGlyph(c, pad + ((c - first) % perRow) * (gw + pad), pad + ((c - first) / perRow) * (gh + pad), true);
+    int x = pad, y = gridRows * (gh + pad) + 2 * pad;
+    for (unsigned char c : text)
+        if (c >= first && c <= last) { drawGlyph(c, x, y, false); x += gw; }
+    std::vector<uint8_t> big((size_t)W * scale * H * scale * 3);
+    for (int yy = 0; yy < H * scale; yy++)
+        for (int xx = 0; xx < W * scale; xx++)
+            std::memcpy(&big[((size_t)yy * W * scale + xx) * 3], &rgb[((size_t)(yy / scale) * W + xx / scale) * 3], 3);
+    png.clear();
+    auto sink = [](void* ctx, void* d, int size) {
+        auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+        v->insert(v->end(), (uint8_t*)d, (uint8_t*)d + size);
+    };
+    if (!stbi_write_png_to_func(sink, &png, W * scale, H * scale, 3, big.data(), W * scale * 3)) { err = "the PNG was not written"; return false; }
+    return true;
+}
+
 }  // namespace font45
