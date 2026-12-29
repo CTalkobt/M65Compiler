@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `make test` checks the language server's tables
+
+- `src/test/test_lsp_data.sh`, a `make test` step: `gen-data.mjs` writes the tables into `build/test/lsp_data`
+  (its new `GEN_DATA_OUT`), and they must match the committed `tools/ide/lsp-server/data/`, which must match
+  `dist/data/`: IDE Tooling's "LSP Server Data Up to Date" check, before a push. A function added to a header
+  without the tables made again (#1282 turned main red) fails there, naming it. Skipped, saying so, without
+  Node.js.
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,
