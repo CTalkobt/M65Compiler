@@ -1229,7 +1229,7 @@
    "name": "clock",
    "header": "time.h",
    "signature": "__fastcall__ clock_t clock(void)",
-   "doc": "Frames since power-on (wraps after 2^24, about 3.9 days at 50 Hz)"
+   "doc": "Frames since power-on (wraps after 2^24, about 3.9 days at 50 Hz; on the C64 the jiffies at $A0-$A2, reset at midnight by the KERNAL)"
   },
   {
    "name": "clock_getres",

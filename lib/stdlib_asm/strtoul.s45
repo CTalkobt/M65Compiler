@@ -17,6 +17,8 @@
 ; (32 x 32 bits: anything above the low 32 is an overflow).
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -179,9 +181,9 @@ proc _strtoul
     sta __strto_d+1
     sta __strto_d+2
     sta __strto_d+3
-    sta $D775               ; the multiplier's B: the base (32 bits)
-    sta $D776
-    sta $D777
+    sta MU_B+1              ; the multiplier's B: the base (32 bits)
+    sta MU_B+2
+    sta MU_B+3
 @digit:
     ldy #0
     lda ($08),y
@@ -194,18 +196,23 @@ proc _strtoul
     lda __strto_ovf
     bne @skip               ; (past an overflow: only the digits are read)
     ldq __strto_r
-    stq $D770
+    stq MU_A
     lda __strto_base
-    sta $D774
+    sta MU_B
 @busy:
-    bit $D70F
+    bit MU_BUSY
     bvs @busy
-    lda $D77C               ; above 32 bits: too large
-    ora $D77D
-    ora $D77E
-    ora $D77F
+    MU_MUL
+    lda MU_P+4              ; above 32 bits: too large
+    MU_MUL
+    ora MU_P+5
+    MU_MUL
+    ora MU_P+6
+    MU_MUL
+    ora MU_P+7
     bne @over
-    ldq $D778
+    MU_MUL
+    ldq MU_P
     clc
     adcq __strto_d
     bcs @over

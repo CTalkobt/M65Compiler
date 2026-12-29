@@ -20,13 +20,19 @@
 typedef signed long time_t;
 typedef unsigned long clock_t;
 
+#ifdef __C64__
+/* The KERNAL's jiffy clock: 60 Hz on PAL and NTSC */
+#define CLOCKS_PER_SEC ((clock_t)60)
+#else
 /* The frame rate: $D06F bit 7 is set in NTSC mode */
 static inline clock_t __clocks_per_sec(void) {
     return (*(volatile unsigned char *)0xD06F & 0x80) ? 60 : 50;
 }
 #define CLOCKS_PER_SEC (__clocks_per_sec())
+#endif
 
-/* Frames since power-on (wraps after 2^24, about 3.9 days at 50 Hz) */
+/* Frames since power-on (wraps after 2^24, about 3.9 days at 50 Hz; on the
+ * C64 the jiffies at $A0-$A2, reset at midnight by the KERNAL) */
 __fastcall__ clock_t clock(void);
 
 /* Microseconds since power-on (wraps after about 71 minutes): clock()'s

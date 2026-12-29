@@ -24,6 +24,8 @@
 ; BSS. Not reentrant.
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -408,27 +410,31 @@ proc ___vscanf_core
     bcs @dend
     pha                     ; v = v * base + digit (the hardware multiplier)
     ldq sc_val
-    stq $D770
+    stq MU_A
     lda sc_base
-    sta $D774
+    sta MU_B
     lda #0
-    sta $D775
-    sta $D776
-    sta $D777
+    sta MU_B+1
+    sta MU_B+2
+    sta MU_B+3
 @mbusy:
-    bit $D70F
+    bit MU_BUSY
     bvs @mbusy
     pla
     clc
-    adc $D778
+    MU_MUL
+    adc MU_P
     sta sc_val
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     adc #0
     sta sc_val+1
-    lda $D77A
+    MU_MUL
+    lda MU_P+2
     adc #0
     sta sc_val+2
-    lda $D77B
+    MU_MUL
+    lda MU_P+3
     adc #0
     sta sc_val+3
     jsr ___sc_next

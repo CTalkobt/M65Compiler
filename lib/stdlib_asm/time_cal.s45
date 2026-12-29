@@ -8,6 +8,10 @@
 ;   time_t time(time_t *tp)                 $10    the RTC's time (tp may be NULL)
 ;   void rtc_read(struct tm *tm)            $10    the RTC's registers only
 ;
+; The C64 has no real-time clock: its rtc_read gives the time of day of CIA
+; 1's TOD clock (0:00:00 at power-on unless a program sets it) on
+; 2000-01-01.
+;
 ; time_t counts seconds from 2000-01-01 00:00:00, signed: 1931-12-13 to
 ; 2068-01-19. In that range every fourth year is a leap year and no other
 ; (2000 is one; 1900 and 2100 are outside it), so a date is found in
@@ -21,12 +25,16 @@
 ; them in: the weekday register's numbering differs between boards).
 ; The ZP convention in either library (__fastcall__ in <time.h>).
 
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
 .global _gmtime, _localtime, _mktime, _time, _rtc_read
 .global __tc_div16, __tc_q, __tc_r     ; (strftime.s45's)
+#ifndef __C64__
 .extern ___dma_copy_far
+#endif
 
 P = $08                     ; the struct tm being written or read
 
@@ -68,18 +76,20 @@ proc __tc_div
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldq __tc_n
-    stq $D770
+    stq MU_A
     ldq __tc_d
-    stq $D774
+    stq MU_B
 @busy:
-    bit $D70F
+    bit MU_BUSY
     bmi @busy
-    ldq $D76C
+    MU_DIVI
+    ldq MU_Q
     stq __tc_q
-    stq $D770               ; q * d (the multiplier: $D778 at once)
+    stq MU_A                ; q * d (the multiplier: $D778 at once)
     ldq __tc_n
     sec
-    sbcq $D778
+    MU_MUL
+    sbcq MU_P
     stq __tc_r
     rts
 endproc
@@ -89,10 +99,11 @@ proc __tc_mul
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
     ldq __tc_n
-    stq $D770
+    stq MU_A
     ldq __tc_d
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     rts
 endproc
 
@@ -554,6 +565,36 @@ proc _rtc_read
     sta P
     lda $11
     sta P+1
+#ifdef __C64__
+    lda $DC0B               ; (reading the hours latches the clock)
+    pha
+    and #$1F                ; 12-hour BCD (12 is 0) and the PM bit: 24-hour
+    cmp #$12
+    bne @h12
+    lda #0
+@h12:
+    tay
+    pla
+    bpl @am
+    tya
+    sed
+    clc
+    adc #$12
+    cld
+    tay
+@am:
+    sty __tc_raw+2
+    lda $DC0A
+    sta __tc_raw+1
+    lda $DC09
+    sta __tc_raw
+    lda $DC08               ; (the tenths: the latch released)
+    lda #1                  ; 2000-01-01
+    sta __tc_raw+3
+    sta __tc_raw+4
+    lda #0
+    sta __tc_raw+5
+#else
     lda #<__tc_raw          ; the 7 bytes at $FFD7110 by DMA (a 28-bit
     sta $10                 ; address: no 16-bit pointer reaches it)
     lda #>__tc_raw
@@ -573,6 +614,7 @@ proc _rtc_read
     lda #7
     sta $18
     jsr ___dma_copy_far
+#endif
     ldx #0                  ; seconds, minutes, hours, day, month, year
 @field:
     lda __tc_raw,x

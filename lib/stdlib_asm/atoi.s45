@@ -6,6 +6,8 @@
 ;   Returns the 16-bit integer value in .AX.
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -71,21 +73,23 @@ proc _atoi
 
     ; result = result * 10 using hardware multiplier
     lda $12
-    sta $d770
+    sta MU_A
     lda $13
-    sta $d771
+    sta MU_A+1
     lda #0
-    sta $d772
-    sta $d773
+    sta MU_A+2
+    sta MU_A+3
     lda #10
-    sta $d774
+    sta MU_B
     lda #0
-    sta $d775
-    sta $d776
-    sta $d777
-    lda $d778
+    sta MU_B+1
+    sta MU_B+2
+    sta MU_B+3
+    MU_MUL
+    lda MU_P
     sta $12
-    lda $d779
+    MU_MUL
+    lda MU_P+1
     sta $13
 
     ; result += digit

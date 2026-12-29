@@ -11,6 +11,8 @@
 ;   Internal: $02=digit count, value modified in-place at $10-$13
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -118,50 +120,55 @@ proc __ltoa
     pha
 
     ; Dividend ($D770-$D773)
-    sta $d770
+    sta MU_A
     lda $11
-    sta $d771
+    sta MU_A+1
     lda $12
-    sta $d772
+    sta MU_A+2
     lda $13
-    sta $d773
+    sta MU_A+3
     ; Divisor ($D774-$D777) — base, 16-bit zero-extended
     lda $16
-    sta $d774
+    sta MU_B
     lda $17
-    sta $d775
+    sta MU_B+1
     lda #0
-    sta $d776
-    sta $d777
+    sta MU_B+2
+    sta MU_B+3
 
 @waitdiv:
-    bit $D70F
+    bit MU_BUSY
     bmi @waitdiv
 
     ; Quotient becomes the new value — saved before writing $D770 below,
     ; which starts a new division and changes $D76C-$D76F
-    lda $d76c
+    MU_DIVI
+    lda MU_Q
     sta $10
-    lda $d76d
+    MU_DIVI
+    lda MU_Q+1
     sta $11
-    lda $d76e
+    MU_DIVI
+    lda MU_Q+2
     sta $12
-    lda $d76f
+    MU_DIVI
+    lda MU_Q+3
     sta $13
     ; Compute remainder = value - quotient * base
     ; Write quotient to $D770, base still in $D774
     lda $10
-    sta $d770
+    sta MU_A
     lda $11
-    sta $d771
+    sta MU_A+1
     lda $12
-    sta $d772
+    sta MU_A+2
     lda $13
-    sta $d773
+    sta MU_A+3
     ; Product lo at $D778 (combinational)
     pla                     ; saved value lo
     sec
-    sbc $d778               ; A = remainder (0-35)
+    MU_MUL
+    sbc MU_P                ; A = remainder (0-35)
     cmp #10
     bcs @hexdig
     clc

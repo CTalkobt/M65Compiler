@@ -104,9 +104,12 @@ def run_case(c, outdir):
                 msg = l.strip()
                 break
         return name, "compile", msg or ("cc45 exit %d" % r.returncode)
+    # (500M steps, about 80 s: the 6502's software multiplies and divisions
+    # make the longest cases 5-6 times the MEGA65's instruction count; mmemu
+    # stops when the program returns)
     try:
-        subprocess.run([MMEMU, "-m", "c64", "-i", prg, "--run", "--speed", "max", "--steps", "60000000",
-                        "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        subprocess.run([MMEMU, "-m", "c64", "-i", prg, "--run", "--speed", "max", "--steps", "500000000",
+                        "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
     except subprocess.TimeoutExpired:
         return name, "run", "mmemu timed out"
     if not os.path.exists(dump):

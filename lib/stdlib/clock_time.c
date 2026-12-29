@@ -5,12 +5,15 @@
  * CLOCK_REALTIME is the RTC (time(): whole seconds since 2000-01-01);
  * CLOCK_MONOTONIC the KERNAL's frame counter (clock()). clock_settime
  * writes the RTC's registers at $FFD7110 (BCD; the hours with bit 7, the
- * 24-hour mode) by DMA.
+ * 24-hour mode) by DMA; on the C64, which has no real-time clock, the time
+ * of day into CIA 1's TOD clock (the date stays 2000-01-01: time_cal.s45).
  */
 
 #include <time.h>
 #include <errno.h>
+#ifndef __C64__
 #include <dma.h>
+#endif
 
 int clock_gettime(clockid_t clock_id, struct timespec *tp) {
     clock_t f;
@@ -64,6 +67,19 @@ int clock_settime(clockid_t clock_id, const struct timespec *tp) {
         errno = EINVAL;
         return -1;
     }
+#ifdef __C64__
+    {
+        /* hours (12-hour BCD, bit 7 PM) first: the clock stops until the
+         * tenths are written; CRB bit 7 clear: the time, not the alarm */
+        signed int h = tm->tm_hour % 12;
+        (void)r;
+        *(volatile unsigned char *)0xDC0F &= 0x7F;
+        *(volatile unsigned char *)0xDC0B = to_bcd(h ? h : 12) | (tm->tm_hour >= 12 ? 0x80 : 0);
+        *(volatile unsigned char *)0xDC0A = to_bcd(tm->tm_min);
+        *(volatile unsigned char *)0xDC09 = to_bcd(tm->tm_sec);
+        *(volatile unsigned char *)0xDC08 = 0;
+    }
+#else
     r[0] = to_bcd(tm->tm_sec);
     r[1] = to_bcd(tm->tm_min);
     r[2] = to_bcd(tm->tm_hour) | 0x80;
@@ -71,6 +87,7 @@ int clock_settime(clockid_t clock_id, const struct timespec *tp) {
     r[4] = to_bcd(tm->tm_mon + 1);
     r[5] = to_bcd(tm->tm_year - 100);
     __dma_copy_far(0xFFD7110UL, (unsigned long)(unsigned int)r, 6);
+#endif
     return 0;
 }
 

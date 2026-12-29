@@ -161,7 +161,10 @@ bool AssemblerParser::lower6502() {
                     continue;
                 }
                 std::string mn = lower(s.instr.mnemonic);
-                if (mn == "proc") return true;
+                if (mn == "proc") {   // (a jump to a function: a tail call)
+                    if (r & (REGS | FC)) return true;
+                    break;
+                }
                 if (mn == "endproc" || mn == "rts" || mn == "rtn") {
                     if (r & REGS) return true;   // (a return value)
                     break;
@@ -172,9 +175,13 @@ bool AssemblerParser::lower6502() {
                     break;                              // (the flags: the callee's)
                 }
                 if (mn == "jmp" || mn == "bra") {
-                    if (s.instr.mode == AM::ABSOLUTE_INDIRECT || s.instr.mode == AM::ABSOLUTE_X_INDIRECT ||
-                        !jumpTo(s, s.instr.operand, r))
+                    if (s.instr.mode == AM::ABSOLUTE_INDIRECT || s.instr.mode == AM::ABSOLUTE_X_INDIRECT)
                         return true;
+                    if (!jumpTo(s, s.instr.operand, r)) {
+                        // a jmp out of the file: a tail call (as jsr: the
+                        // registers and the carry may be its arguments)
+                        if (mn == "bra" || (r & (REGS | FC))) return true;
+                    }
                     break;
                 }
                 uint16_t flag;
@@ -590,7 +597,7 @@ bool AssemblerParser::lower6502() {
                 pushes({{I("lda", orig(m))}, {I("lda", plus(m, 1))}});
         } else if (mn == "tsy") {
             replace({I("ldy", imm("1"))});   // (the stack's page)
-        } else if (mn == "tys" || mn == "cle" || mn == "tab") {
+        } else if (mn == "tys" || mn == "cle" || mn == "see" || mn == "tab") {
             replace({});                     // (an 8-bit stack in page 1; the base page is page 0)
         } else if (mn == "tba") {
             replace({I("lda", imm("0"))});
@@ -599,12 +606,41 @@ bool AssemblerParser::lower6502() {
             withTemp("a", false, [&](char) {
                 return std::vector<Op>{I(mn == "stx" ? "txa" : "tya"), I("sta", orig(m))};
             });
+        } else if (mn.size() == 4 && (mn.rfind("smb", 0) == 0 || mn.rfind("rmb", 0) == 0) && mn[3] >= '0' &&
+                   mn[3] <= '7' && m == AM::BASE_PAGE) {
+            // (A and the flags kept)
+            int bit = 1 << (mn[3] - '0');
+            std::string mask = "$" + std::string(1, "0123456789ABCDEF"[(mn[0] == 's' ? bit : ~bit & 0xFF) >> 4]) +
+                               std::string(1, "0123456789ABCDEF"[(mn[0] == 's' ? bit : ~bit & 0xFF) & 15]);
+            replace({I("php"), I("sta", zp(SV)), I("lda", orig(m)), I(mn[0] == 's' ? "ora" : "and", imm(mask)),
+                     I("sta", orig(m)), I("lda", zp(SV)), I("plp")});
+        } else if (mn == "bit" && m == AM::IMMEDIATE) {
+            // Z from A AND the value; N and V kept (here: N from the AND)
+            if (live(i, FN)) continue;
+            if (!live(i, RA)) replace({I("and", orig(m))});
+            else replace({I("sta", zp(SV)), I("and", orig(m)), I("php"), I("lda", zp(SV)), I("plp")});
+        } else if (mn == "jmp" && m == AM::ABSOLUTE_X_INDIRECT) {
+            // through a vector at $03/$04 (not across a page: the NMOS
+            // jmp (abs)'s), A and the flags kept
+            Op vec = zp(SV);
+            vec.mode = AM::ABSOLUTE_INDIRECT;
+            replace({I("php"), I("pha"), I("lda", orig(AM::ABSOLUTE_X)), I("sta", zp(SV)),
+                     I("lda", plus(AM::ABSOLUTE_X, 1)), I("sta", zp(SV2)), I("pla"), I("plp"), I("jmp", vec)});
         } else if ((mn == "tsb" || mn == "trb") && !live(i, FN | FZ)) {
             std::vector<Op> ops{I("pha")};
             if (mn == "trb") ops.push_back(I("eor", imm("$FF")));
             ops.push_back(I(mn == "tsb" ? "ora" : "and", orig(m)));
             ops.push_back(I("sta", orig(m)));
             ops.push_back(I("pla"));
+            replace(ops);
+        } else if ((mn == "tsb" || mn == "trb") && !live(i, FN)) {
+            // Z from A AND the old value (N from it too, V kept), A kept
+            std::vector<Op> ops{I("sta", zp(SV)), I("and", orig(m)), I("php"), I("lda", zp(SV))};
+            if (mn == "trb") ops.push_back(I("eor", imm("$FF")));
+            ops.push_back(I(mn == "tsb" ? "ora" : "and", orig(m)));
+            ops.push_back(I("sta", orig(m)));
+            ops.push_back(I("lda", zp(SV)));
+            ops.push_back(I("plp"));
             replace(ops);
         } else if (m == AM::BASE_PAGE_INDIRECT_Z && isQuad(mn)) {
             lowerQ();
@@ -664,7 +700,10 @@ bool AssemblerParser::lower6502() {
                 s->instr.operand = o.text;
                 s->instr.operandTokenIndex = o.tok;
                 s->size = o.mode == AM::IMPLIED || o.mode == AM::ACCUMULATOR ? 1
-                          : (o.mode == AM::ABSOLUTE || o.mode == AM::ABSOLUTE_X || o.mode == AM::ABSOLUTE_Y) ? 3 : 2;
+                          : (o.mode == AM::ABSOLUTE || o.mode == AM::ABSOLUTE_X || o.mode == AM::ABSOLUTE_Y ||
+                             o.mode == AM::ABSOLUTE_INDIRECT)
+                                ? 3
+                                : 2;
             }
             made.push_back(std::move(s));
         }

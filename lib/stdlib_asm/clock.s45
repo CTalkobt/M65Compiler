@@ -6,7 +6,8 @@
 ; counter at $110C-$110E once per frame, starting from 0 at reset, so the
 ; frames elapsed are 2^24 minus its value (the 24 bits negated by hand: the
 ; 45GS02 has no 32-bit negate, and NEGQ's $42 $42 $42 negates A alone). CLOCKS_PER_SEC is the frame
-; rate: 50 (PAL) or 60 (NTSC).
+; rate: 50 (PAL) or 60 (NTSC). On the C64 (__C64__) clock() is the KERNAL's
+; jiffy clock at $A0-$A2 (60 Hz, CLOCKS_PER_SEC 60).
 ;
 ;   clock_t clock(void)      the frames, in A/X/Y (Z = 0)
 
@@ -23,6 +24,20 @@ proc _clock
     .flag_clobbers C, N, Z, V
     ; the interrupt may change it between the byte reads: read until no
     ; byte has changed since
+#ifdef __C64__
+@read:                      ; the jiffies, big-endian at $A0-$A2
+    lda $A2
+    ldx $A1
+    ldy $A0
+    cmp $A2
+    bne @read
+    cpx $A1
+    bne @read
+    cpy $A0
+    bne @read
+    ldz #0
+    rts
+#else
 @read:
     lda $110C
     ldx $110D
@@ -48,5 +63,6 @@ proc _clock
     pla
     ldz #0
     rts
+#endif
     .func_flags zp_call
 endproc
