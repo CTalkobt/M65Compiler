@@ -1,8 +1,10 @@
 // font45 — fonts for the MEGA65 (#466): bitmap fonts (BDF, PSF, C64
 // charsets, hand-drawn glyphs) as 8x8 text-mode charsets or the library's
 // proportional fonts (<font.h>), written as C, ca45 assembly or binary.
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -11,6 +13,7 @@
 #include "Font45.hpp"
 #include "Pack45.hpp"
 #include "Logger.hpp"
+#include "SelfPath.hpp"
 #include "Version.hpp"
 
 namespace {
@@ -55,6 +58,8 @@ void usage() {
         "Usage: font45 convert <font> [options] -o <output>\n"
         "       font45 list <font> [options]\n"
         "       font45 preview <font> [options] -o <image.png>\n"
+        "       font45 path [NAME]   the library's vector font NAME (futural, ...): its path;\n"
+        "                            without NAME, the fonts' directory (#1289)\n"
         "Fonts for the MEGA65 (#466): a bitmap font as an 8x8 text-mode charset, or as\n"
         "<font.h>'s proportional font (font_from, font_draw_bitmap).\n"
         "Inputs (by extension, or --format): .bdf (X11), .psf / .psfu (PSF1 / PSF2),\n"
@@ -127,6 +132,35 @@ std::string extOf(const std::string& path) {
     return e;
 }
 
+// font45 path [NAME] (#1289): the library's vector fonts (the Hershey fonts, #1286) are found as the other tools
+// find the library: beside the binary, the build tree's bin/../lib/build/fonts, else an installed bin/../lib/cc45/fonts
+int fontPath(int argc, char** argv) {
+    namespace fs = std::filesystem;
+    if (argc > 3) { std::cerr << "font45: path takes one font name\n"; return 1; }
+    std::string bin = selfpath::exeDir(argv[0]);
+    fs::path dir;
+    std::error_code ec;
+    for (const char* d : {"../lib/build/fonts", "../lib/cc45/fonts"})
+        if (!bin.empty() && fs::exists(fs::path(bin + d) / "COPYING", ec)) { dir = fs::weakly_canonical(fs::path(bin + d), ec); break; }
+    if (dir.empty()) {
+        std::cerr << "font45: the library's fonts are not beside " << (bin.empty() ? "font45" : bin) << " (../lib/build/fonts: make lib; ../lib/cc45/fonts: installed)\n";
+        return 1;
+    }
+    if (argc == 2) { std::cout << dir.string() << "\n"; return 0; }
+    std::string want = argv[2];
+    if (want.size() > 4 && extOf(want) == "vfn") want.resize(want.size() - 4);
+    fs::path f = dir / (want + ".vfn");
+    if (want.find('/') == std::string::npos && fs::is_regular_file(f, ec)) { std::cout << f.string() << "\n"; return 0; }
+    std::vector<std::string> names;
+    for (auto& e : fs::directory_iterator(dir, ec))
+        if (e.path().extension() == ".vfn") names.push_back(e.path().stem().string());
+    std::sort(names.begin(), names.end());
+    std::cerr << "font45: no font " << argv[2] << " in " << dir.string() << "; the fonts:";
+    for (auto& n : names) std::cerr << " " << n;
+    std::cerr << "\n";
+    return 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -135,7 +169,8 @@ int main(int argc, char** argv) {
     if (answerStandardFlags(argc, argv, "font45", [] { usage(); })) return 0;
     if (argc < 2) { usage(); return 1; }
     std::string cmd = argv[1];
-    if (cmd != "convert" && cmd != "list" && cmd != "preview") { std::cerr << "font45: unknown command " << cmd << " (convert, list, preview)\n"; return 1; }
+    if (cmd == "path") return fontPath(argc, argv);
+    if (cmd != "convert" && cmd != "list" && cmd != "preview") { std::cerr << "font45: unknown command " << cmd << " (convert, list, preview, path)\n"; return 1; }
 
     std::string input, output, name, format, form, charset, encoding = "petscii", from = "screencode", text = "The quick brown fox";
     int size = 16, scale = 4, segments = 0;
