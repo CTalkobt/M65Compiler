@@ -7,7 +7,9 @@
 ; I/O, BASIC's ROM for floats. The KERNAL and its interrupt keep $90-$FA of
 ; the zero page, so the program has $02-$8F and $FB-$FE (Target.hpp). $02-$8F
 ; is BASIC's: saved at the start and put back at the exit, so BASIC goes on
-; (READY.) after the program. The stack is the 6502's page 1.
+; (READY.) after the program. The 6502's page 1 holds return addresses and
+; saved registers; C functions' frames are on the software stack, its pointer
+; __csp at $8E/$8F, from __soft_stack_top ($A000, below BASIC's ROM) down.
 
 .cpu 6502
 
@@ -24,6 +26,8 @@ cc45.icallinfo = 1
 .global __bp_prog
 .global __isr_depth
 .global __exit_status
+.global __csp
+.weak __soft_stack_top
 .extern __bss_start
 .extern __bss_size
 .extern __bss_fill
@@ -43,6 +47,11 @@ __sp_base = $0101
 ; ($03FC-$03FD): a BASIC caller can PEEK(1020)+256*PEEK(1021), a test reads it
 ; from a memory dump. (Not the MEGA65's $FD/$FE: the frame pointer here.)
 __exit_status = $03FC
+
+; the software stack (cc45 --target=c64 puts frames there: IRCodeGen::
+; softStack); grows down from __soft_stack_top, which a program may set
+__csp = $8E
+__soft_stack_top = $A000
 
 ; the zero page the program uses: $02-$8F (BASIC's, saved)
 ZP_FIRST = $02
@@ -69,6 +78,10 @@ __start:
 
     lda #0
     sta $02                 ; the Z register (__zr) starts at 0
+    lda #<__soft_stack_top
+    sta __csp
+    lda #>__soft_stack_top
+    sta __csp + 1
 
     ; BSS: __bss_size bytes of __bss_fill from __bss_start
     lda #<__bss_start

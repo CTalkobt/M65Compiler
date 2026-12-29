@@ -4737,11 +4737,13 @@ void IRBuilder::visit(CompoundStatement& node) {
     ir::Operand spSlot;
     if (vla) {
         // Save the stack pointer: the arrays' space is released at the end
+        // ("CSP": the stack the arrays are on, the software stack's pointer
+        // on the C64, else SP; IRCodeGen)
         spSlot = allocVreg(ir::Type::I16);
         currentFunc_->localSlotVregs.insert(spSlot.vregId);
         auto sp = allocVreg(ir::Type::I16);
         ir::Inst rd;
-        rd.op = ir::Op::CPU_REG_READ; rd.dest = sp; rd.resultType = ir::Type::I16; rd.asmText = "SP";
+        rd.op = ir::Op::CPU_REG_READ; rd.dest = sp; rd.resultType = ir::Type::I16; rd.asmText = "CSP";
         emit(rd);
         ir::Inst st;
         st.op = ir::Op::STORE; st.resultType = ir::Type::I16; st.src1 = sp; st.src2 = spSlot;
@@ -4786,7 +4788,7 @@ void IRBuilder::visit(CompoundStatement& node) {
 // SP = the value saved when a block with variable-length arrays began
 void IRBuilder::restoreVlaStack(const ir::Operand& spSlot) {
     ir::Inst wr;
-    wr.op = ir::Op::CPU_REG_WRITE; wr.resultType = ir::Type::I16; wr.asmText = "SP"; wr.src1 = spSlot;
+    wr.op = ir::Op::CPU_REG_WRITE; wr.resultType = ir::Type::I16; wr.asmText = "CSP"; wr.src1 = spSlot;
     emit(wr);
 }
 

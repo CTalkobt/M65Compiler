@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 2: a software stack; the stack convention on the C64
+
+- cc45 `--target=c64` puts functions' stack frames on a software stack: `__csp` at `$8E`/`$8F`, from
+  `__soft_stack_top` (`$A000`, crt0_c64.s45; a program may define it) down. The prologue lowers `__csp` by the frame
+  and sets FP (`$FD`/`$FE`) to it; the epilogue sets `__csp` from FP (alloca's blocks go too). The high byte is
+  stored first going down and the low byte first going up, so an interrupt never finds `__csp` above live data.
+  Page 1 keeps return addresses, the caller's FP and the stack convention's arguments: a function taking arguments
+  there (variadic, `-fno-zpcall`) keeps their address in its frame for its parameters and `va_start`; a function
+  whose labels a nested function's `goto` reaches keeps its page-1 SP at FP - 1 for that `goto`. Variable-length
+  arrays save and restore the software stack's pointer (the register `CSP`, SP elsewhere). `alloca` for the C64
+  (`lib/c64/alloca.s45`) takes its blocks from it. `-fhw-stack-frames` keeps the frames on page 1 (with the warning
+  over 64 bytes).
+- The stack calling convention (`-fno-zpcall`) works on the C64, with `c64.lib` (ln45's thunks bridge the calls).
+- al45 / cl45: `mega65-bp-unreserved` (the MEGA65's base-page layout) is not checked in 6502 code (`.cpu 6502`,
+  `--cpu 6502`).
+- Tests: `test_c64.sh` runs the stack-convention cases too: 737 pass (316 of them `-fno-zpcall`);
+  `c64_known_failures.txt` lists the rest by reason.
+
 ### C64 target, phase 1: C programs built for and run on a C64 (`cc45 --target=c64`)
 
 - ca45 `--target=c64` lowers the 45GS02 code to the 6502's (plain `--cpu 6502` stays strict). Statements

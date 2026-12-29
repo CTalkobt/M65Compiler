@@ -3,7 +3,6 @@ abs
 adler32
 aead
 aes256
-alloca
 assert_fail_abort
 basic_ael
 basic_args

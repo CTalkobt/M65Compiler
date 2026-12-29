@@ -1,0 +1,42 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; alloca.s45 — alloca for the C64 (cc45 --target=c64): a block on the
+; software stack
+;
+; void *alloca(size_t size);
+;   size in $10/$11. __csp -= size, down to even; the result, the new
+;   __csp, in A:X. The caller has a frame (alloca forces one): its epilogue
+;   sets __csp back from its frame pointer, the blocks going with it.
+;   The high byte is stored first: an interrupt between the stores finds
+;   __csp below the new block.
+
+.cpu 6502
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _alloca
+.global ___builtin_alloca
+.extern __csp
+
+.segment "code"
+
+proc _alloca
+    .zp_uses $10, $11
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    lda __csp
+    sec
+    sbc $10
+    and #$FE                ; (down to even: the borrow, in C, stays)
+    tax
+    lda __csp + 1
+    sbc $11
+    sta __csp + 1
+    stx __csp
+    txa
+    ldx __csp + 1
+    rts
+    .func_flags zp_call
+    endproc
+
+___builtin_alloca = _alloca

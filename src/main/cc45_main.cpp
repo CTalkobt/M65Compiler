@@ -561,6 +561,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -fbss-fill=V   Byte crt0 fills BSS with at startup (default $00; e.g. $FF to find" << std::endl;
                 std::cout << "                 code that relies on uninitialized data)" << std::endl;
                 std::cout << "  -fstaticalloc  Use static allocation (default)" << std::endl;
+                std::cout << "  -fhw-stack-frames  --target=c64: frames on the 6502's 256-byte stack, not the software stack" << std::endl;
                 std::cout << "  -fno-staticalloc  Parameters and locals of every function in a stack frame" << std::endl;
                 std::cout << "  -foverlay=NAME Code of this file in the overlay NAME (#pragma cc45 overlay(NAME))" << std::endl;
                 std::cout << "  -ffunction-sections  A section per function and variable, so ln45 drops what is not reached" << std::endl;
@@ -694,6 +695,10 @@ int main(int argc, char** argv) {
             try { size_t used = 0; fv = std::stoul(v, &used, base); if (used != v.size() || fv > 255) throw 0; }
             catch (...) { std::cerr << "cc45: error: invalid -fbss-fill value '" << arg.substr(11) << "' (a byte: 0-255, $FF, 0xFF)" << std::endl; return 1; }
             config.bssFill = (int)fv;
+        } else if (arg == "-fhw-stack-frames" || arg == "-fno-hw-stack-frames") {
+            // --target=c64: functions' frames on the 6502's page 1 (256
+            // bytes, with the KERNAL's) instead of the software stack
+            setenv("CC45_HW_STACK_FRAMES", arg[2] == 'h' ? "1" : "0", 1);
         } else if (arg == "-fstaticalloc") {
             config.staticAllocMode = true;
         } else if (arg == "-fno-staticalloc") {
