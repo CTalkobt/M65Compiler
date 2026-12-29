@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### The Hershey fonts as TGI vector fonts, shipped with the library (#1286)
+
+- `make lib` converts the Hershey fonts (`third_party/hershey-fonts`: kamalmostafa/hershey-fonts' `.jhf` files at a
+  pinned commit, `PROVENANCE.md`) with `font45 --vfn` into `lib/build/fonts/*.vfn`, 31 fonts: sans serif, roman,
+  Times-like, script, gothic, Greek, Cyrillic and symbols; `make install` puts them in `<prefix>/lib/cc45/fonts/`.
+  `<tgi.h>`'s `tgi_load_vectorfont` reads them from the disk as USR files. Their licence wants its acknowledgements
+  with the font data: `fonts/COPYING`, beside them.
+- Tests: `test_font45.sh` (each read back whole), `test_vfn_font45_xemu.c` [5] (`futural.vfn` drawn).
+
 ### cc45: 16-bit arrays through stepped pointers; the index's doubling without the stack (#1272)
 
 - `-floop-pointer-bound` takes wider elements (16-bit and up, in an array of more than 256 bytes, with a constant step)

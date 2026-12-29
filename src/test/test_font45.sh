@@ -265,6 +265,12 @@ printf '12345  3NVR!R[\n' > $D/tall.jhf
     printf '12345 10MW\n' > $D/short.jhf && ! $F convert $D/short.jhf --vfn -o $D/x.vfn 2>$D/v4 && grep -q 'end early' $D/v4 &&
     pass "--vfn errors: a point out of range, --charset, a C output, a glyph cut short" ||
     fail "--vfn errors: $(cat $D/v1 $D/v2 $D/v3 $D/v4)"
+# the library's vector fonts (#1286): one for each vendored Hershey font, each read back whole, the licence beside
+nj=$(ls third_party/hershey-fonts/*.jhf | wc -l); nv=$(ls lib/build/fonts/*.vfn 2>/dev/null | wc -l); bad=""
+for v in lib/build/fonts/*.vfn; do $F list "$v" | grep -q 'glyphs:   95 (codes 32-126)' || bad="$bad $v"; done
+[ "$nj" -gt 0 ] && [ "$nv" = "$nj" ] && [ -z "$bad" ] && cmp -s lib/build/fonts/COPYING third_party/hershey-fonts/COPYING &&
+    pass "lib/build/fonts: $nv Hershey vector fonts, each 95 characters, with the fonts' COPYING" ||
+    fail "lib/build/fonts: $nv .vfn for $nj .jhf; not read back:$bad"
 
 echo "font45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

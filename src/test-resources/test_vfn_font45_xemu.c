@@ -5,6 +5,7 @@
  *   TINY.VFN  tiny.txt filled with strokes (A, B, I)
  *   BDF.VFN   tiny.bdf filled (A, and j below the baseline)
  *   HER.VFN   tiny.jhf's strokes (H, I, J from code 72; --first 72)
+ *   FUTURAL.VFN  the library's futural.vfn (lib/build/fonts, from the Hershey fonts; #1286)
  * and the same two bitmap fonts as <font.h> fonts (1 bpp, fixed, ASCII), the
  * pixels to compare with: tinyf, bdff.
  * Results at $C0C0 (01 = pass):
@@ -15,8 +16,10 @@
  *   [3] HER.VFN: "HIJ" — H's two uprights and bar, I and J's upright, the
  *       pixels between them clear; the cursor after the three widths
  *   [4] HER.VFN at text scale 2: H's points twice as far from the cursor
- *   [5] 01
- *   [6] $AA sentinel
+ *   [5] FUTURAL.VFN: loaded, its top 25; "I" — one upright 4 in from the cursor, 21 high
+ *       from the baseline, nothing beside it; the cursor after its width, 8
+ *   [6] 01
+ *   [7] $AA sentinel
  */
 #include <tgi.h>
 #include <tgi/tgi-kernel.h>
@@ -111,10 +114,24 @@ static unsigned char t_scale(void) {
            !on(50, 140) && tgi_curx == 60;
 }
 
+static unsigned char t_shipped(void) {
+    unsigned char i;
+    const tgi_vectorfont *fut = tgi_load_vectorfont("futural.vfn");
+    if (!fut || fut->top != 25) return 0;
+    tgi_clear();
+    tgi_install_vectorfont(fut);
+    tgi_settextstyle(0x100, 0x100, TGI_TEXT_HORIZONTAL, TGI_FONT_VECTOR);
+    tgi_outtextxy(40, 100, "I");
+    for (i = 0; i <= 21; i++)
+        if (!on(44, 100 - i)) return 0;
+    if (on(44, 101) || on(44, 78) || on(43, 90) || on(45, 90)) return 0;
+    return tgi_curx == 48;
+}
+
 int main(void) {
     unsigned char i;
-    for (i = 0; i < 6; i++) OUT[i] = 0;
-    OUT[6] = 0xAA;
+    for (i = 0; i < 7; i++) OUT[i] = 0;
+    OUT[7] = 0xAA;
     OUT[0] = t_load();
     if (OUT[0] && tgi_install(tgi_static_stddrv) == TGI_ERR_OK) {
         tgi_init();
@@ -122,8 +139,9 @@ int main(void) {
         OUT[2] = t_bdf();
         OUT[3] = t_hershey();
         OUT[4] = t_scale();
+        OUT[5] = t_shipped();
         tgi_uninstall();
     }
-    OUT[5] = 1;
+    OUT[6] = 1;
     return 0;
 }
