@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15    # the label macos.yml builds on; macos-latest is the busiest while an image moves
     timeout-minutes: 30
     steps:
       - name: Checkout code

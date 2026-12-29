@@ -1,0 +1,36 @@
+name: macOS re-run
+
+# A macOS run (macos.yml) whose job was cancelled before any runner took it
+# (GitHub's "not acquired by Runner ... capacity constraints") is run again,
+# after a pause, up to two more times. A job cancelled after it began (by
+# hand, or by its timeout) has a runner and is left alone.
+on:
+  workflow_run:
+    workflows: [macOS]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Re-run the jobs no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          n=$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+                -q '[.jobs[] | select(.conclusion == "cancelled" and ((.runner_name // "") == ""))] | length')
+          if [ "$n" = 0 ]; then
+            echo "no job of run $RUN (attempt $ATTEMPT) was cancelled before a runner took it"
+            exit 0
+          fi
+          echo "$n job(s) of run $RUN (attempt $ATTEMPT) got no runner: re-run in 5 minutes"
+          sleep 300
+          gh run rerun "$RUN" --failed
