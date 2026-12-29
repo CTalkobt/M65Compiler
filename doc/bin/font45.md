@@ -224,6 +224,21 @@ font45 preview futura.vfn -o futura.png                    # what a .vfn holds
 disk45 add game.d81 dj.vfn DJ.VFN -t usr                  # on the disk as a USR file
 ```
 
+**The library's vector fonts.** `make lib` converts the Hershey fonts in `third_party/hershey-fonts` this way into
+`lib/build/fonts/<name>.vfn`, and `make install` puts them in `<prefix>/lib/cc45/fonts/` (#1286): sans serif
+(`futural`, `futuram`), roman (`rowmans`, `rowmand`, `rowmant`), Times-like (`timesr`, `timesrb`, `timesi`, `timesib`),
+script (`scripts`, `scriptc`, `cursive`), gothic (`gothiceng`, `gothicger`, `gothicita`, `gothgbt`, `gothgrt`,
+`gothitt`), Greek (`greek`, `greeks`, `greekc`, `timesg`), Cyrillic (`cyrillic`, `cyrilc_1`) and symbols
+(`astrology`, `markers`, `mathlow`, `mathupp`, `meteorology`, `music`, `symbolic`; the Greek, Cyrillic and symbol
+glyphs on the ASCII keys). About 25 units above the baseline and 7 below, drawn as they are at a text scale of 1.
+The fonts' licence: any use, provided the acknowledgements in `fonts/COPYING` (Dr. A. V. Hershey, U.S. National
+Bureau of Standards; James Hurt, the data's format) go with them, so a program shipping one of the fonts ships that
+too, on its disk or in its documentation (`third_party/hershey-fonts/PROVENANCE.md`).
+
+```bash
+disk45 add game.d81 "$(dirname "$(command -v cc45)")/../lib/cc45/fonts/futural.vfn" FUTURAL.VFN -t usr
+```
+
 **On the disk, a `.vfn` is a USR file.** `tgi_load_vectorfont` opens it with `fopen(name, "rb")`, and the library's
 `fopen` takes a `b` mode as a USR file (`",U,R"`): add it with `disk45 add … -t usr` (or from a host file named
 `name.usr`).

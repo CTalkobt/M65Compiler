@@ -4,10 +4,12 @@
 #   build/c45.lib        — combined CRT + stdlib archive (ZP calling, cc45's default)
 #   build/c45_zp.lib     — same archive under its earlier name
 #   build/c45_stack.lib  — combined CRT + stdlib archive (stack calling, -fno-zpcall)
+#   build/fonts/*.vfn    — TGI vector fonts from the Hershey fonts (#1286)
 
 CC45 = ../bin/cc45
 CA45 = ../bin/ca45
 AR45 = ../bin/ar45
+FONT45 = ../bin/font45
 BUILD = build
 
 # CRT0 modules (stack convention)
@@ -55,7 +57,11 @@ $(BUILD)/%.sum: ../bin/% | $(BUILD)
 .PHONY: lint
 .PHONY: all clean
 
-all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tuneplay.o45
+# <tgi.h>'s vector fonts: the Hershey fonts (third_party/hershey-fonts) as .vfn files (#1286)
+HERSHEY_DIR = ../third_party/hershey-fonts
+VFN_FONTS = $(patsubst $(HERSHEY_DIR)/%.jhf,$(BUILD)/fonts/%.vfn,$(sort $(wildcard $(HERSHEY_DIR)/*.jhf)))
+
+all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tuneplay.o45 $(VFN_FONTS) $(BUILD)/fonts/COPYING
 
 # --- Rules ---
 
@@ -86,6 +92,15 @@ $(BUILD)/c45_zp.lib: $(BUILD)/c45.lib
 # tune45 play --emulator / --send: the player program (linked with the tunes)
 $(BUILD)/tuneplay.o45: tools/tuneplay.c $(C_TOOL_DEPS) | $(BUILD)
 	$(CC45) -c -MD -O2 -fno-lto $< -o $@
+
+$(BUILD)/fonts/%.vfn: $(HERSHEY_DIR)/%.jhf $(FONT45)
+	@mkdir -p $(BUILD)/fonts
+	$(FONT45) convert $< --vfn -o $@
+
+# (the acknowledgements the fonts' licence wants beside them)
+$(BUILD)/fonts/COPYING: $(HERSHEY_DIR)/COPYING
+	@mkdir -p $(BUILD)/fonts
+	cp $< $@
 
 $(BUILD):
 	mkdir -p $(BUILD)
