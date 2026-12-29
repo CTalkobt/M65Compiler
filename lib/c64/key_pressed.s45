@@ -1,0 +1,63 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/key_pressed.s45 — is a key held down? (cc45 --target=c64)
+;
+; __regparm unsigned char key_pressed(unsigned char keycode);
+;   keycode = (column << 3) | row (the KEY_* constants in <mega65.h>, the
+;   C64's matrix); 1 if the key is down, else 0
+;
+; Scans CIA 1: the row's line low on port A ($DC00), the column's bit read
+; on port B ($DC01: 0 = down). Interrupts are off meanwhile (the KERNAL's
+; scan uses the same lines) and port A is put back. A joystick in port 1
+; or 2 shares the lines: one pushed can look like keys.
+
+    .cpu 6502
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _key_pressed
+
+.segment "code"
+
+proc _key_pressed
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z
+
+    tay                     ; the keycode
+    lsr
+    lsr
+    lsr
+    and #$07
+    tax                     ; X: the column's bit
+    tya
+    and #$07
+    tay                     ; Y: the row's line
+    php
+    sei
+    lda $DC00
+    pha
+    lda #$FF                ; port A out, port B in (the KERNAL's)
+    sta $DC02
+    lda #0
+    sta $DC03
+    lda @bits,y
+    eor #$FF
+    sta $DC00
+    lda $DC01
+    eor #$FF
+    and @bits,x
+    tay
+    pla
+    sta $DC00
+    plp
+    tya
+    beq @up
+    lda #1
+@up:
+    rts
+
+@bits:
+    .byte $01, $02, $04, $08, $10, $20, $40, $80
+
+    .func_flags zp_call, leaf
+    endproc

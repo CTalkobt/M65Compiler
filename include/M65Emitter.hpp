@@ -430,6 +430,7 @@ private:
     bool emitQuad6502(const std::string& mn, AddressingMode m, uint32_t value, bool hasValue,
                       const std::vector<std::string>& rel);
     uint32_t operandAt_ = 0;
+    std::vector<uint32_t> operandMore_;   // (further uses of the operand: its relocations copied)
     bool emit6502(const std::string& mn, AddressingMode m, uint32_t value, bool hasValue);
     std::vector<SpBaseReloc> spBaseRelocs_;
     bool operandRelocated_ = false;

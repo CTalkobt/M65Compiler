@@ -14,6 +14,8 @@
 ; Each routine its own section.
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -48,24 +50,26 @@ proc __ct_addr
     bra @shift
 @mul:
     lda CT_P
-    sta $D770
+    sta MU_A
     lda CT_P+1
-    sta $D771
+    sta MU_A+1
     lda #0
-    sta $D772
-    sta $D773
-    sta $D776
-    sta $D777
+    sta MU_A+2
+    sta MU_A+3
+    sta MU_B+2
+    sta MU_B+3
     lda CT_ES
-    sta $D774
+    sta MU_B
     lda CT_ES+1
-    sta $D775
+    sta MU_B+1
 @busy:
-    bit $D70F
+    bit MU_BUSY
     bvs @busy
-    lda $D778
+    MU_MUL
+    lda MU_P
     sta CT_P
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     sta CT_P+1
 @add:
     clc

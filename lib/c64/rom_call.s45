@@ -1,0 +1,112 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/rom_call.s45 — rom_call.s45's interface for cc45 --target=c64: the
+; KERNAL is always mapped in and the stack is the 6502's, so a ROM call is
+; a jump to the routine (A, X, Y, the Z register at $02 and the flags go
+; in and come back out as for a direct JSR)
+;
+;   __rom_call    the routine at ___cbm_target
+;   __rom_calli   the routine whose address is the word after the JSR
+;                 (returns past the word)
+;   __rc_kgate    the routine at __rc_ktgt
+;   __rc_isr_save / __rc_isr_restore   the 6 bytes of state below, for an
+;                 interrupt handler that makes ROM calls
+
+    .cpu 6502
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+.weak cc45.icall.__rom_call
+cc45.icall.__rom_call = 1
+
+.global __rom_call, __rom_calli, __rc_isr_save, __rc_isr_restore
+.global __rc_kgate, __romc_gate, __rc_ktgt
+.extern ___cbm_target
+
+.segment "code"
+
+__rom_calli:
+    php
+    sta __re_a
+    stx __re_x
+    pla
+    sta __re_p
+    pla                     ; the return address - 1: the JSR's last byte
+    sta __rci_lo+1
+    sta __rci_hi+1
+    clc
+    adc #2
+    tax
+    pla
+    sta __rci_lo+2
+    sta __rci_hi+2
+    adc #0
+    pha                     ; the return address past the word
+    txa
+    pha
+    sty __re_y
+    ldy #1
+__rci_lo:
+    lda $FFFF,y             ; (patched above: the word's low byte)
+    sta __rc_vec
+    iny
+__rci_hi:
+    lda $FFFF,y             ; (its high byte)
+    sta __rc_vec+1
+    ldy __re_y
+    lda __re_p
+    pha
+    lda __re_a
+    ldx __re_x
+    plp
+    jmp (__rc_vec)          ; its RTS returns past the word
+
+__rom_call:
+    php
+    pha
+    lda ___cbm_target
+    sta __rc_vec
+    lda ___cbm_target+1
+    sta __rc_vec+1
+    pla
+    plp
+    jmp (__rc_vec)
+
+__romc_gate:
+__rc_kgate:
+    php
+    pha
+    lda __rc_ktgt
+    sta __rc_vec
+    lda __rc_ktgt+1
+    sta __rc_vec+1
+    pla
+    plp
+    jmp (__rc_vec)
+
+__rc_isr_save:
+    ldx #5
+@l:
+    lda __rc_vec,x
+    sta __rc_isr_area,x
+    dex
+    bpl @l
+    rts
+
+__rc_isr_restore:
+    ldx #5
+@l:
+    lda __rc_isr_area,x
+    sta __rc_vec,x
+    dex
+    bpl @l
+    rts
+
+.segment "bss"
+    .align 2
+__rc_vec:   .res 2          ; (even: jmp (abs) never reads across a page)
+__re_a:     .res 1
+__re_x:     .res 1
+__re_y:     .res 1
+__re_p:     .res 1
+__rc_ktgt:  .res 2
+__rc_isr_area: .res 6

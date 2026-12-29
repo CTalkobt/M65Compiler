@@ -18,6 +18,8 @@
 ;       pad added. One message at a time.
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -25,9 +27,9 @@ cc45.icallinfo = 1
 .global _poly1305_init, _poly1305_update, _poly1305_finish, _poly1305
 .extern _memcpy
 
-MULA = $D770
-MULB = $D774
-MULO = $D778
+#define MULA MU_A
+#define MULB MU_B
+#define MULO MU_P
 
 .segment "data"
 ZERO:       .dword 0
@@ -68,9 +70,11 @@ G:          .res 17         ; h + 5
     ldq y
     stq MULB
     clc
+    MU_MUL
     ldq MULO
     adcq R0
     stq R0
+    MU_MUL
     ldq MULO+4
     adcq R1
     stq R1

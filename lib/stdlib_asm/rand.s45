@@ -2,7 +2,9 @@
 ; rand.s45 — rand / srand (<stdlib.h>)
 ;
 ; Until srand is called, rand reads the MEGA65's hardware random number
-; generator (every run differs). srand(seed) switches to C's reference
+; generator (every run differs; on the C64, which has none, the first rand
+; seeds the generator below from CIA 1's timers, the raster line and the
+; jiffy clock). srand(seed) switches to C's reference
 ; generator (next = next * 1103515245 + 12345, by the hardware multiplier),
 ; so a seed repeats its sequence. Results are 0 to RAND_MAX (32767).
 ;
@@ -12,6 +14,8 @@
 ;                                      generator (cc65's)
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -29,6 +33,10 @@ proc _rand
     .flag_clobbers C, N, Z, V
     lda __rand_seeded
     bne @lcg
+#ifdef __C64__
+    jsr __randomize
+    bra @lcg
+#else
     ; $D7EF: the next random byte, ready when bit 7 of $D7FE is clear
 @w1:
     bit $D7FE
@@ -43,21 +51,23 @@ proc _rand
     tax
     pla
     rts
+#endif
 @lcg:
     ldq __rand_next
-    stq $D770
+    stq MU_A
     lda #$6D                ; 1103515245 = $41C64E6D
-    sta $D774
+    sta MU_B
     lda #$4E
-    sta $D775
+    sta MU_B+1
     lda #$C6
-    sta $D776
+    sta MU_B+2
     lda #$41
-    sta $D777
+    sta MU_B+3
 @busy:
-    bit $D70F               ; bit 6 -> V: the multiplier is busy
+    bit MU_BUSY             ; bit 6 -> V: the multiplier is busy
     bvs @busy
-    ldq $D778               ; the product's low 32 bits
+    MU_MUL
+    ldq MU_P                ; the product's low 32 bits
     clc
     adcq __rand_inc
     stq __rand_next
@@ -93,9 +103,17 @@ proc __randomize
     .flag_clobbers C, N, Z, V
     ldx #0
 @byte:
+#ifdef __C64__
+    lda $DC04               ; CIA 1's timers, the raster line, the jiffy clock
+    eor $DC06
+    eor $D012
+    eor $A2
+    eor __rand_next,x
+#else
     bit $D7FE               ; the next random byte, ready when bit 7 is clear
     bmi @byte
     lda $D7EF
+#endif
     sta __rand_next,x
     inx
     cpx #4

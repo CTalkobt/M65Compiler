@@ -142,14 +142,22 @@ void M65Emitter::emitInstruction(const std::string& mnemonic, AddressingMode amo
             size_t symN = symbolRelocs_.size(), immN = immediateRelocs_.size(), spN = spBaseRelocs_.size();
             lowering_ = true;
             operandAt_ = 0;
+            operandMore_.clear();
             bool done = false;
             try { done = emit6502(mn, amode, value, hasValue); } catch (...) { lowering_ = false; throw; }
             lowering_ = false;
             if (done) {
                 if (operandAt_) {
-                    for (size_t k = 0; k < symN; ++k) if (symbolRelocs_[k].address == start + 1) symbolRelocs_[k].address = operandAt_;
-                    for (size_t k = 0; k < immN; ++k) if (immediateRelocs_[k].address == start + 1) immediateRelocs_[k].address = operandAt_;
-                    for (size_t k = 0; k < spN; ++k) if (spBaseRelocs_[k].address == start + 1) spBaseRelocs_[k].address = operandAt_;
+                    auto move = [&](auto& v, size_t n) {
+                        for (size_t k = 0; k < n; ++k)
+                            if (v[k].address == start + 1) {
+                                v[k].address = operandAt_;
+                                for (uint32_t at : operandMore_) { auto c = v[k]; c.address = at; v.push_back(c); }
+                            }
+                    };
+                    move(symbolRelocs_, symN);
+                    move(immediateRelocs_, immN);
+                    move(spBaseRelocs_, spN);
                 }
                 return;
             }
@@ -979,7 +987,7 @@ bool M65Emitter::emit6502(const std::string& mn, AddressingMode m, uint32_t v, b
         emitInstruction(mnem, mode, val, mode != AM::IMPLIED && mode != AM::ACCUMULATOR);
     };
     auto withOperand = [&](const char* mnem, AM mode) {   // the original operand
-        operandAt_ = currentAddress + 1;
+        (operandAt_ ? operandMore_.push_back(currentAddress + 1) : (void)(operandAt_ = currentAddress + 1));
         emitInstruction(mnem, mode, v, hasValue);
     };
     auto zp = AM::BASE_PAGE;
@@ -1070,6 +1078,19 @@ bool M65Emitter::emit6502(const std::string& mn, AddressingMode m, uint32_t v, b
     } else if ((mn == "asw" || mn == "row") && (m == AM::ABSOLUTE || m == AM::BASE_PAGE)) {
         withOperand(mn == "asw" ? "asl" : "rol", m);
         I("rol", m, v + 1);
+    } else if ((mn == "tsb" || mn == "trb") && (m == AM::ABSOLUTE || m == AM::BASE_PAGE)) {
+        // Z from A AND the old value (N from it too, V kept), A kept
+        I("sta", zp, SV); withOperand("and", m); I("php"); I("lda", zp, SV);
+        if (mn == "trb") I("eor", AM::IMMEDIATE, 0xFF);
+        withOperand(mn == "tsb" ? "ora" : "and", m); withOperand("sta", m);
+        I("lda", zp, SV); I("plp");
+    } else if (mn.size() == 4 && (mn.rfind("smb", 0) == 0 || mn.rfind("rmb", 0) == 0) && mn[3] >= '0' &&
+               mn[3] <= '7' && m == AM::BASE_PAGE) {
+        // (A and the flags kept)
+        uint32_t bit = 1u << (mn[3] - '0');
+        I("php"); I("sta", zp, SV); withOperand("lda", zp);
+        if (mn[0] == 's') I("ora", AM::IMMEDIATE, bit); else I("and", AM::IMMEDIATE, ~bit & 0xFF);
+        withOperand("sta", zp); I("lda", zp, SV); I("plp");
     } else if (mn == "phw" && (m == AM::IMMEDIATE16 || m == AM::IMMEDIATE)) {
         // (the low byte first: the high one at SP+1)
         push([&] { I("lda", AM::IMMEDIATE, v & 0xFF); I("pha"); I("lda", AM::IMMEDIATE, (v >> 8) & 0xFF); });

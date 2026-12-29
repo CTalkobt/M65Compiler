@@ -439,7 +439,7 @@ Codes 10-29 are the network's (`EAGAIN`/`EWOULDBLOCK` 10 … `EOPNOTSUPP` 25 for
 ## 11. Timing (`time.h`)
 
 - `clock_t` is `unsigned long`; `time_t` is `signed long`; `struct tm`'s fields are `signed int`.
-- **`clock_t clock(void)`**: video frames since power-on. The C65 KERNAL has no C64-style jiffy clock (its `RDTIM`, `$FFDE`, returns the CIA1 time of day in BCD); its raster interrupt decrements a 24-bit counter at `$110C`–`$110E` once per frame from 0 at reset, and `clock` returns 2^24 minus it (read until two reads agree). Wraps after 2^24 frames (about 3.9 days at 50 Hz).
+- **`clock_t clock(void)`**: video frames since power-on. The C65 KERNAL has no C64-style jiffy clock (its `RDTIM`, `$FFDE`, returns the CIA1 time of day in BCD); its raster interrupt decrements a 24-bit counter at `$110C`–`$110E` once per frame from 0 at reset, and `clock` returns 2^24 minus it (read until two reads agree). Wraps after 2^24 frames (about 3.9 days at 50 Hz). On the C64 (`--target=c64`) it is the KERNAL's jiffy clock at `$A0`-`$A2` (60 Hz on PAL and NTSC: `CLOCKS_PER_SEC` is 60), and the C64's `rtc_read`/`time` give CIA 1's time of day on 2000-01-01 (it has no real-time clock).
 - **`CLOCKS_PER_SEC`**: the frame rate, `(__clocks_per_sec())`: 50 on PAL, 60 on NTSC (`$D06F` bit 7).
 - **`time_t time(time_t *tp)`**: the RTC as seconds since 2000-01-01 00:00:00 (`rtc_read` + `mktime`); stored in `*tp` when `tp` is not `NULL`.
 - **`signed long difftime(time_t t2, time_t t1)`**: `t2 - t1` (C returns `double`; here seconds as a `long`).

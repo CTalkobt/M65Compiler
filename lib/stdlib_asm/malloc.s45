@@ -9,6 +9,8 @@
 ; Internal ZP usage: $10-$0B (after reading params from ZP block)
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -456,23 +458,27 @@ proc _calloc
     ; total = nmemb * size (malloc clobbers $12-$17: keep it on the stack)
     ; (the full 32-bit product: a total over 64 KB is NULL, not a short block)
     lda $10
-    sta $D770
+    sta MU_A
     lda $11
-    sta $D771
+    sta MU_A+1
     lda $12
-    sta $D774
+    sta MU_B
     lda $13
-    sta $D775
+    sta MU_B+1
     lda #0
-    sta $D772
-    sta $D773
-    sta $D776
-    sta $D777
-    lda $D77A
-    ora $D77B
+    sta MU_A+2
+    sta MU_A+3
+    sta MU_B+2
+    sta MU_B+3
+    MU_MUL
+    lda MU_P+2
+    MU_MUL
+    ora MU_P+3
     bne @overflow
-    lda $D778
-    ldx $D779
+    MU_MUL
+    lda MU_P
+    MU_MUL
+    ldx MU_P+1
     sta $10                 ; malloc(total)
     stx $11
     pha                     ; total lo

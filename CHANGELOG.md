@@ -4,6 +4,30 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 3: the libraries
+
+- The library's assembly reaches the MEGA65's multiplier and divider through `lib/stdlib_asm/mathu.inc`'s names
+  (`MU_A`, `MU_B`, `MU_P`, `MU_Q`, `MU_FRAC`; `MU_MUL` / `MU_DIV` / `MU_DIVI` before a result is read, nothing on the
+  MEGA65, whose objects are unchanged byte for byte). On the C64 they are a block of RAM and `lib/c64/mathu.s45`
+  computes the product or quotient in software when asked, keeping the last inputs and result (a second read costs
+  a compare). Converted: `itoa`, `utoa`, `ltoa`, `atoi`, `strtoul`, `scanf_core`, `malloc` (`calloc`, `free`,
+  `heapinfo`), `sort` (`qsort`, `bsearch`), `container`, `rand`, `time_cal` (`gmtime`, `mktime`, `strftime`),
+  `poly_core`, `fe25519`, `ed25519_sign`.
+- New in the C64 library (`lib/build/c64/`): those, `bitset`, `ringbuf`, `list`, `chacha_core`, `sha_core`,
+  `sha512_core`, `crc32`, `crypto_random`, `cbm_dos_name`, and the C files `bcd`, `__builtin_bits`,
+  `__builtin_overflow`, `clock_time`, `stdio_io`, `stdio_seek`, `stdio_update`, `cbm_seek`, `path`. C64 versions of
+  hardware routines: `rom_call` (a jump to the KERNAL, always mapped in), `key_pressed` (CIA 1's matrix: the
+  `KEY_*` codes are the C64's), `clock_us` (the jiffies and CIA 1's timer A). `clock()` is the jiffy clock
+  (`CLOCKS_PER_SEC` 60); `rtc_read`, `time` and `clock_settime` use CIA 1's time of day (the date 2000-01-01);
+  `rand` before `srand` and `crypto_random` take their entropy from the CIA timers, the raster line and SID voice 3.
+- ca45 `--target=c64` lowers `see` (nothing), `bit #imm`, `jmp (abs,x)` (through `$03`/`$04`), `smb`/`rmb`, and
+  `tsb`/`trb` whose Z flag is read; a `jmp` out of the file or into another procedure counts as a tail call (the
+  flags not live), and a simulated instruction's lowered operand may be used more than once (its relocation
+  copied: `bfins` on an absolute address). No base-page warnings for 6502 code (it has no base page register).
+- Tests: `run_c64_cases.py` allows 500M steps (the software divisions make the longest cases 5-6 times the MEGA65's
+  instruction count); `test_c64.sh`: 888 pass, `c64_known_failures.txt` lists the rest by reason (no "library
+  missing" left).
+
 ### C64 target, phase 2: a software stack, the stack convention and floats on the C64
 
 - cc45 `--target=c64` puts functions' stack frames on a software stack: `__csp` at `$8E`/`$8F`, from

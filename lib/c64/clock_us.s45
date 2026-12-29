@@ -1,0 +1,91 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/clock_us.s45 — clock_us() for cc45 --target=c64: microseconds since
+; power-on (wraps after about 71 minutes)
+;
+; The jiffies (clock(): the KERNAL's interrupt, 60 a second) times 16667,
+; plus the cycles CIA 1's timer A has counted since the last one (the
+; KERNAL's latch: $4025 on PAL, $4295 on NTSC, $02A6 telling which; a
+; cycle is about a microsecond: 1.015 on PAL, 0.978 on NTSC). Good to a
+; few hundred microseconds; with interrupts off the jiffies stand still.
+;
+;   unsigned long clock_us(void)     A X Y Z
+
+    .cpu 45gs02
+#include "../stdlib_asm/mathu.inc"
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _clock_us
+.extern _clock
+
+.segment "bss"
+J:      .res 3
+T:      .res 2
+
+.segment "code"
+
+proc _clock_us
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+@again:
+    jsr _clock
+    sta J
+    stx J+1
+    sty J+2
+@timer:
+    ldx $DC05               ; the timer's high byte, low, high again
+    lda $DC04
+    cpx $DC05
+    bne @timer
+    sta T
+    stx T+1
+    jsr _clock              ; a jiffy meanwhile: again
+    cmp J
+    bne @again
+    lda J                   ; J * 16667
+    sta MU_A
+    lda J+1
+    sta MU_A+1
+    lda J+2
+    sta MU_A+2
+    lda #0
+    sta MU_A+3
+    sta MU_B+2
+    sta MU_B+3
+    lda #<16667
+    sta MU_B
+    lda #>16667
+    sta MU_B+1
+    ldx #<$4025             ; the latch - the timer: the cycles since
+    ldy #>$4025
+    lda $02A6
+    bne @pal
+    ldx #<$4295
+    ldy #>$4295
+@pal:
+    txa
+    sec
+    sbc T
+    sta T
+    tya
+    sbc T+1
+    sta T+1
+    MU_MUL
+    clc
+    lda MU_P
+    adc T
+    pha
+    lda MU_P+1
+    adc T+1
+    tax
+    lda MU_P+2
+    adc #0
+    tay
+    lda MU_P+3
+    adc #0
+    taz
+    pla
+    rts
+    .func_flags zp_call
+endproc

@@ -10,6 +10,8 @@
 ;   Internal scratch: $02 (digit count), $16/$17 (working value)
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -89,44 +91,47 @@ proc _itoa
     pha
 
     ; Divide value by base using hardware divider
-    sta $d770
+    sta MU_A
     lda $17
-    sta $d771
+    sta MU_A+1
     lda #0
-    sta $d772
-    sta $d773
+    sta MU_A+2
+    sta MU_A+3
     lda $14
-    sta $d774
+    sta MU_B
     lda $15
-    sta $d775
+    sta MU_B+1
     lda #0
-    sta $d776
-    sta $d777
+    sta MU_B+2
+    sta MU_B+3
 
 @waitdiv:
-    bit $D70F
+    bit MU_BUSY
     bmi @waitdiv
 
     ; Save quotient BEFORE writing to $D770 for multiplication
     ; (writing $D770 triggers new division, corrupts $D76C)
-    lda $d76c
+    MU_DIVI
+    lda MU_Q
     sta $16                 ; quotient lo → new value lo
-    lda $d76d
+    MU_DIVI
+    lda MU_Q+1
     sta $17                 ; quotient hi → new value hi
 
     ; Compute remainder = value - quotient * base
     ; Write quotient to $D770 (MultA), base still in $D774 (MultB)
     lda $16
-    sta $d770
+    sta MU_A
     lda $17
-    sta $d771
+    sta MU_A+1
     lda #0
-    sta $d772
-    sta $d773
+    sta MU_A+2
+    sta MU_A+3
     ; Product lo at $D778 (combinational)
     pla                     ; saved value lo
     sec
-    sbc $d778               ; A = remainder (0-35)
+    MU_MUL
+    sbc MU_P                ; A = remainder (0-35)
     cmp #10
     bcs @hexdig
     clc

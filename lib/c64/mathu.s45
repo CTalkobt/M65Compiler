@@ -1,0 +1,291 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; mathu.s45 — the MEGA65's math unit in software, for the C64's library
+; (stdlib_asm/mathu.inc)
+;
+; __mu: 25 bytes laid out as $D768-$D77F, then a busy flag that stays 0:
+;   +0 the quotient's fraction, +4 the quotient, +8 A, +12 B, +16 the
+;   product (64 bits), +24 busy.
+; __mu_mul:  P = A * B (32 x 32 -> 64 bits, shift and add)
+; __mu_div:  Q.FRAC = A / B (A << 32 divided by B: 64 restoring steps)
+; __mu_divi: Q = A / B (32 steps; FRAC is 0)
+;   A division by 0 gives all ones, as the MEGA65's. Each keeps the A and B
+;   it last worked on and returns at once when they are unchanged (cc45's
+;   library calls one before each read of the result). A, X, Y and the
+;   flags are kept; the stack holds 4 bytes more.
+
+.cpu 45gs02
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global __mu, __mu_mul, __mu_div, __mu_divi
+
+.segment "code"
+
+__mu_mul:
+    php
+    pha
+    txa
+    pha
+    tya
+    pha
+    ldx #7                  ; A and B as last time: P holds their product
+@same:
+    lda __mu+8,x
+    cmp __mu_cm,x
+    bne @new
+    dex
+    bpl @same
+    lda __mu_cm+8
+    bne __mu_ret
+@new:
+    ldx #7
+@keep:
+    lda __mu+8,x
+    sta __mu_cm,x
+    dex
+    bpl @keep
+    stx __mu_cm+8           ; (X = $FF: valid)
+    ldx #3                  ; P = B (low), 0 (high)
+@init:
+    lda __mu+12,x
+    sta __mu+16,x
+    lda #0
+    sta __mu+20,x
+    dex
+    bpl @init
+    ldy #32
+    clc
+@step:
+    lda __mu+16             ; the next multiplier bit: P bit 0
+    lsr
+    bcc @shift
+    clc                     ; P high += A
+    lda __mu+20
+    adc __mu+8
+    sta __mu+20
+    lda __mu+21
+    adc __mu+9
+    sta __mu+21
+    lda __mu+22
+    adc __mu+10
+    sta __mu+22
+    lda __mu+23
+    adc __mu+11
+    sta __mu+23
+@shift:
+    ror __mu+23             ; (the add's carry in)
+    ror __mu+22
+    ror __mu+21
+    ror __mu+20
+    ror __mu+19
+    ror __mu+18
+    ror __mu+17
+    ror __mu+16
+    clc
+    dey
+    bne @step
+    jmp __mu_ret
+
+; Restoring division: the dividend (A << 32 in __mu+0..7, or A in +4..7 for
+; 32 steps) rotates left into the remainder __mu_r, each step's quotient bit
+; rotating in at its bottom; after the last step the dividend's bytes hold
+; the quotient
+__mu_div:
+    php
+    pha
+    txa
+    pha
+    tya
+    pha
+    lda #2                  ; (the quotient and its fraction)
+    jsr __mu_cached
+    beq __mu_ret
+    ldx #3
+@init:
+    lda __mu+8,x
+    sta __mu+4,x
+    lda #0
+    sta __mu,x
+    dex
+    bpl @init
+    jsr __mu_r0
+    bcs __mu_ret            ; (a division by 0)
+    ldy #64
+@step:
+    rol __mu                ; (C: the last quotient bit)
+    rol __mu+1
+    rol __mu+2
+    rol __mu+3
+    rol __mu+4
+    rol __mu+5
+    rol __mu+6
+    rol __mu+7
+    jsr __mu_rstep
+    dey
+    bne @step
+    rol __mu
+    rol __mu+1
+    rol __mu+2
+    rol __mu+3
+    rol __mu+4
+    rol __mu+5
+    rol __mu+6
+    rol __mu+7
+    jmp __mu_ret
+
+__mu_divi:
+    php
+    pha
+    txa
+    pha
+    tya
+    pha
+    lda #1                  ; (the quotient)
+    jsr __mu_cached
+    beq __mu_ret
+    ldx #3
+@init:
+    lda __mu+8,x
+    sta __mu+4,x
+    lda #0
+    sta __mu,x
+    dex
+    bpl @init
+    jsr __mu_r0
+    bcs __mu_ret
+    ldy #32
+@step:
+    rol __mu+4
+    rol __mu+5
+    rol __mu+6
+    rol __mu+7
+    jsr __mu_rstep
+    dey
+    bne @step
+    rol __mu+4
+    rol __mu+5
+    rol __mu+6
+    rol __mu+7
+    ; fall through
+
+__mu_ret:
+    pla
+    tay
+    pla
+    tax
+    pla
+    plp
+    rts
+
+; the remainder 0, C clear; a division by 0: the quotient all ones, C set
+__mu_r0:
+    lda #0
+    sta __mu_r
+    sta __mu_r+1
+    sta __mu_r+2
+    sta __mu_r+3
+    lda __mu+12
+    ora __mu+13
+    ora __mu+14
+    ora __mu+15
+    clc
+    bne @ok
+    lda #$FF
+    ldx #7
+@ones:
+    sta __mu,x
+    dex
+    bpl @ones
+    sec
+@ok:
+    rts
+
+; the dividend's top bit (C) into the remainder; B taken away when it fits:
+; C the quotient bit
+__mu_rstep:
+    rol __mu_r
+    rol __mu_r+1
+    rol __mu_r+2
+    rol __mu_r+3
+    bcs @big                ; 33 bits: more than B
+    sec
+    lda __mu_r
+    sbc __mu+12
+    sta __mu_t
+    lda __mu_r+1
+    sbc __mu+13
+    sta __mu_t+1
+    lda __mu_r+2
+    sbc __mu+14
+    sta __mu_t+2
+    lda __mu_r+3
+    sbc __mu+15
+    bcc @out                ; (C clear: B does not fit)
+    sta __mu_r+3
+    lda __mu_t
+    sta __mu_r
+    lda __mu_t+1
+    sta __mu_r+1
+    lda __mu_t+2
+    sta __mu_r+2
+@out:
+    rts
+@big:
+    lda __mu_r
+    sbc __mu+12             ; (C set)
+    sta __mu_r
+    lda __mu_r+1
+    sbc __mu+13
+    sta __mu_r+1
+    lda __mu_r+2
+    sbc __mu+14
+    sta __mu_r+2
+    lda __mu_r+3
+    sbc __mu+15
+    sta __mu_r+3
+    sec
+    rts
+
+; Z=1 when A and B are those of the last division and it computed as much
+; as A asks (1: the quotient, 2: the fraction too); else the division
+; about to run is recorded (A, B and the level)
+__mu_cached:
+    sta __mu_x
+    ldx #7
+@same:
+    lda __mu+8,x
+    cmp __mu_cd,x
+    bne @new
+    dex
+    bpl @same
+    lda __mu_cd+8
+    cmp __mu_x
+    bcc @new
+    lda #0
+    rts
+@new:
+    ldx #7
+@keep:
+    lda __mu+8,x
+    sta __mu_cd,x
+    dex
+    bpl @keep
+    lda __mu_x
+    sta __mu_cd+8           ; (not 0: Z=0)
+    rts
+
+.segment "data"
+__mu:                       ; (data, not bss: the busy byte and the levels start at 0)
+    .fill 25, 0
+__mu_cm:                    ; the last product's A and B, then 0 or valid
+    .fill 9, 0
+__mu_cd:                    ; the last division's A and B, then its level
+    .fill 9, 0
+.segment "bss"
+__mu_r:
+    .res 4
+__mu_x:
+    .res 1
+__mu_t:
+    .res 3

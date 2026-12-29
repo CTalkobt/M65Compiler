@@ -24,6 +24,8 @@
 ; variables) are cleared at the end: nothing of the key is left.
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -75,9 +77,9 @@ SRC = $0C                   ; copies' source and destination (__zp_scratch)
 DST = $0E
 WCNT = $08                  ; __eds_wipe's count (in the area it clears: not CNT)
 
-MULA = $D770
-MULB = $D774
-MULO = $D778
+#define MULA MU_A
+#define MULB MU_B
+#define MULO MU_P
 
 .segment "code"
 
@@ -382,9 +384,11 @@ proc _ed25519_sign
     lda A_SC,y
     sta MULB
     clc                     ; HH[i + j] + k[i] a[j] + the carry: 16 bits
+    MU_MUL
     lda MULO
     adc (DST),y
     sta T1
+    MU_MUL
     lda MULO+1
     adc #0
     tax

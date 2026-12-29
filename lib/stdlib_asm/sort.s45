@@ -18,6 +18,8 @@
 ; base + index * size by the hardware multiplier.
 
 ; no calls through pointers here (ln45's call graph)
+
+#include "mathu.inc"
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -49,25 +51,27 @@ __qs_sn:    .res QS_DEPTH * 2
 
 ; A/X = __qs_arr + (A/X) * __qs_size
 proc __qs_at
-    sta $D770
-    stx $D771
+    sta MU_A
+    stx MU_A+1
     lda #0
-    sta $D772
-    sta $D773
-    sta $D776
-    sta $D777
+    sta MU_A+2
+    sta MU_A+3
+    sta MU_B+2
+    sta MU_B+3
     lda __qs_size
-    sta $D774
+    sta MU_B
     lda __qs_size+1
-    sta $D775
+    sta MU_B+1
 @busy:
-    bit $D70F
+    bit MU_BUSY
     bvs @busy
-    lda $D778
+    MU_MUL
+    lda MU_P
     clc
     adc __qs_arr
     pha
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     adc __qs_arr+1
     tax
     pla

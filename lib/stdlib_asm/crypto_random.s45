@@ -9,6 +9,9 @@
 ; so a weak or stuck source alone does not make the output predictable,
 ; and the pool carries what earlier calls gathered. The wait for a byte is
 ; bounded (an emulator that never sets the generator ready still gets bytes).
+; The C64 (__C64__) has no such generator: its bytes are CIA 1's timer A,
+; the raster line and SID voice 3's oscillator mixed (weak entropy: the
+; hashing above is all that stands between them and the output).
 ;
 ;   void crypto_random(unsigned char *buf, unsigned int n)   $10, $12
 
@@ -125,6 +128,12 @@ proc _crypto_random
 @gather:
     ldx #0                  ; 32 bytes of the generator
 @byte:
+#ifdef __C64__
+    lda $DC04
+    eor $D012
+    eor $D41B
+    eor $DC05
+#else
     lda #<2000              ; (the wait bounded)
     sta G2
     lda #>2000
@@ -142,6 +151,7 @@ proc _crypto_random
     bne @wait
 @ready:
     lda HWRNG
+#endif
     sta HW,x
     inx
     cpx #32

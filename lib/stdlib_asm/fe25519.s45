@@ -26,6 +26,8 @@
 ; only loop counts, the bit position and the tables decide branches.
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -33,9 +35,9 @@ cc45.icallinfo = 1
 .extern ___fe_ram
 .global ___fe_mul, ___fe_add, ___fe_sub, ___fe_mul121665, ___fe_run, _x25519, _x25519_base
 
-MULA = $D770
-MULB = $D774
-MULO = $D778
+#define MULA MU_A
+#define MULB MU_B
+#define MULO MU_P
 PTR = $0A                   ; ___fe_run's table pointer (the base page's $0A/$0B:
                             ; __zp_scratch)
 
@@ -338,15 +340,19 @@ endproc
 ; FR's low word += the product (MULO's low word), C in and out
 .macro add_lo
     lda FR
+    MU_MUL
     adc MULO
     sta FR
     lda FR+1
+    MU_MUL
     adc MULO+1
     sta FR+1
     lda FR+2
+    MU_MUL
     adc MULO+2
     sta FR+2
     lda FR+3
+    MU_MUL
     adc MULO+3
     sta FR+3
 .endmacro
@@ -354,15 +360,19 @@ endproc
 ; FR's low word -= the product's low word, C (not borrow) in and out
 .macro sub_lo
     lda FR
+    MU_MUL
     sbc MULO
     sta FR
     lda FR+1
+    MU_MUL
     sbc MULO+1
     sta FR+1
     lda FR+2
+    MU_MUL
     sbc MULO+2
     sta FR+2
     lda FR+3
+    MU_MUL
     sbc MULO+3
     sta FR+3
 .endmacro
@@ -469,9 +479,11 @@ proc ___fe_mul
     lda V_FB+3,y
     sta MULB+3
     clc
+    MU_MUL
     ldq MULO
     adcq R0
     stq R0
+    MU_MUL
     ldq MULO+4
     adcq R1
     stq R1
@@ -540,9 +552,11 @@ proc ___fe_mul
     adc #0
     sta R1
     clc
+    MU_MUL
     ldq MULO
     adcq R0
     stq R0
+    MU_MUL
     ldq MULO+4
     adcq R1
     stq R1
@@ -665,9 +679,11 @@ proc ___fe_mul121665
     lda V_FA+3,x
     sta MULB+3
     clc
+    MU_MUL
     ldq MULO
     adcq R0
     stq R0
+    MU_MUL
     ldq MULO+4
     adcq R1
     stq R1

@@ -2744,7 +2744,9 @@ int AssemblerParser::calculateInstructionSize(const Instruction& instr, uint32_t
             auto warnNoBP = [&](const char* idx) {
                 // (a forward reference evaluates to 0 until it is defined)
                 // (a .zpsym variable's operand is relocated to its full address)
-                if (!fitsIn8 || forceAbs || zpSymAt(val) || !exprSymbolsDefined(instr.operandTokenIndex, scopePrefix) ||
+                // (the 6502 has no base page register)
+                if (cpu6502 || !fitsIn8 || forceAbs || zpSymAt(val) ||
+                    !exprSymbolsDefined(instr.operandTokenIndex, scopePrefix) ||
                     !zpYWarned_.insert(instr.operandTokenIndex).second) return;
                 const auto& tok = tokens[instr.operandTokenIndex];
                 char buf[192];
@@ -2796,7 +2798,7 @@ int AssemblerParser::calculateInstructionSize(const Instruction& instr, uint32_t
                     if (!symbolTable.count(symName)) symName = tokens[ti].value;
                     reloc = isRelocatableSymbol(symName) || isRelocatableSymbolIn(tokens[ti].value, scopePrefix);
                 }
-                if (val <= 0xFF && !reloc && !zpSymAt(val) && exprSymbolsDefined(ti, scopePrefix)) {
+                if (!cpu6502 && val <= 0xFF && !reloc && !zpSymAt(val) && exprSymbolsDefined(ti, scopePrefix)) {
                     zpYWarned_.insert(ti);
                     const auto& tok = tokens[ti];
                     char buf[192];
