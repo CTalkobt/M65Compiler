@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a `__striped` array's 16-bit element read with the index in Y (#1272)
+
+- `a[i]` of a `__striped` 16-bit array (or a 16-bit member) is `ldy i` / `lda a+N,y` / `tax` / `lda a,y`, not
+  `ldx i` / `lda a+N,x` / `pha` / `lda a,x` / `plx`: a byte and 6 cycles less a read, and X is left for the loop. A
+  200-element `unsigned int` array's sum, fill and insertion sort (-O2): 187 → 171 bytes (276 as a plain array); the
+  sum's loop keeps its index in Y (`iny` / `cpy`). Test: `test_striped_xemu.c` case 11 (a computed index, a sum, a
+  reversal, two elements in one expression).
+
 ### cc45: 16-bit arrays through stepped pointers; the index's doubling without the stack (#1272)
 
 - `-floop-pointer-bound` takes wider elements (16-bit and up, in an array of more than 256 bytes, with a constant step)

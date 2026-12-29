@@ -1679,7 +1679,7 @@ else
 fi
 
 # __striped arrays (#767): an element has no address; only one-dimensional
-# arrays of static storage, at most 256 elements; the planes indexed with X
+# arrays of static storage, at most 256 elements; the planes indexed with X (a 16-bit read: Y, #1272)
 st_ok=1
 st_pre='#include <string.h>
 struct M { unsigned char x; unsigned int hp; }; struct F { unsigned int b : 3; };
@@ -1697,7 +1697,7 @@ st_err '__striped const char *names[2] = {"a", "b"};' | grep -qF "an initializer
 # an extern one: the planes, and sizeof unchanged
 printf 'struct M { unsigned char x; unsigned int hp; };\nextern __striped struct M mob[4];\nunsigned int g(unsigned char i) { return mob[i].hp; }\nunsigned int s(void) { return sizeof mob + sizeof mob[0]; }\n' > build/test/test_striped_ext.c
 ./bin/cc45 -O2 -S build/test/test_striped_ext.c -o build/test/test_striped_ext.s45 &&
-    grep -q 'lda _mob+4,x' build/test/test_striped_ext.s45 && grep -q 'lda _mob+8,x' build/test/test_striped_ext.s45 &&
+    grep -q 'lda _mob+4,y' build/test/test_striped_ext.s45 && grep -q 'lda _mob+8,y' build/test/test_striped_ext.s45 && ! grep -q plx build/test/test_striped_ext.s45 &&
     grep -qE '#15|#\$0F|#<15' build/test/test_striped_ext.s45 || { echo "  extern: planes or sizeof"; st_ok=0; }
 if [ $st_ok = 1 ]; then
     echo "SUCCESS: __striped arrays: planes, errors (#767)"

@@ -43,7 +43,7 @@ run time).
 
 | Code | What it becomes |
 |------|-----------------|
-| `a[i]`, `a[i].m`, `a[i].m.n`, `a[i].arr[2]` (a constant index into a member array) | `STRIPED_LOAD`: `ldx i` and `lda a+off,x` for each byte (a constant `i`: absolute addresses) |
+| `a[i]`, `a[i].m`, `a[i].m.n`, `a[i].arr[2]` (a constant index into a member array) | `STRIPED_LOAD`: `ldx i` and `lda a+off,x` for each byte (a constant `i`: absolute addresses); a 16-bit value `ldy i` / `lda a+N,y` / `tax` / `lda a,y` (#1272) |
 | `a[i] = v`, `a[i].m = v` | `STRIPED_STORE`, the same per byte |
 | `a[i].m += v` (every compound assignment), `++` / `--` before and after | the element (or member) read into a hidden local, the operation done there, the local written back |
 | a whole struct element: `t = a[i]`, `a[i] = t`, `f(a[i])`, `a[i].pos = p` | copied byte by byte (two at a time) to or from a hidden local |
@@ -67,9 +67,9 @@ The loop-idiom pass (fill and copy loops made `memset` / `memmove`) leaves strip
 | Lexer / parser | `__striped` / `__striped__` → `VariableDeclaration::isStriped` (`Parser.cpp`) |
 | Declarations, initializer layout, element access | `src/main/IRBuilderStriped.cpp`: `declareStriped` (checks, the symbol registered, the constant initializer laid out in planes), `stripedLvalue` (`a[i]`, members, member arrays at constant indexes: the plane offset and the element type), `emitStripedRead` / `emitStripedAssign` / `emitStripedIncDec` (hooked in `IRBuilder::visit` of `ArrayAccess`, `MemberAccess`, `VariableReference`, `UnaryOperation`, `Assignment`) |
 | IR | `STRIPED_LOAD` / `STRIPED_STORE` (`IR.hpp`): the index in `src1` / `src2`, the symbol in `asmText`, the first plane's offset in `elemOffset`, the plane size in `stride` |
-| Code generation | `IRCodeGen.cpp`: the index in X (`ldx`), each byte `lda` / `sta sym+off,x` (`NEAR_LOAD`'s shape) |
+| Code generation | `IRCodeGen.cpp`: the index in X (`ldx`), each byte `lda` / `sta sym+off,x` (`NEAR_LOAD`'s shape); a 16-bit read with the index in Y, its high byte through `tax` (no `pha` / `plx`) |
 
 Test: `src/test-resources/test_striped_xemu.c` (`test_xemu.sh`, both conventions): the initializer read back and
 its planes in memory, writes, compound assignments, `++` / `--`, `long` / float / pointer members, nested members, a
-member array, whole elements in and out and by value, a static local array, loops, 200 elements. The errors are in
+member array, whole elements in and out and by value, a static local array, loops, 200 elements, 16-bit elements read through Y (a computed index, a sum, a reversal). The errors are in
 `src/test/test_compiler.sh`.

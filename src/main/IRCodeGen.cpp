@@ -12017,13 +12017,26 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 storeCache_.vreg = UINT32_MAX;
                 break;
             }
+            // a 16-bit element read into A/X with the index in Y:
+            // lda hi,y / tax / lda lo,y, not lda hi,x / pha / lda lo,x / plx
+            auto atY = [&](int k) {
+                long o = inst.elemOffset + (long)k * inst.stride;
+                return inst.asmText + (o ? "+" + std::to_string(o) : "") + ",y";
+            };
             if (inst.op == ir::Op::STRIPED_LOAD) {
+                if (size == 2 && !idx.isImm()) {
+                    std::string b = directByte(idx, 0);
+                    if (!b.empty()) emit("ldy " + b);
+                    else { loadOperandA(idx); emit("tay"); }
+                    emit("lda " + atY(1)); emit("tax"); emit("lda " + atY(0));
+                    ms_.invalidateAll();
+                    if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                    break;
+                }
                 loadX();
                 if (size == 1) { emit("lda " + at(0)); emit("ldx #0"); }
-                else if (size == 2) {
-                    if (idx.isImm()) { emit("ldx " + at(1)); emit("lda " + at(0)); }
-                    else { emit("lda " + at(1)); emit("pha"); emit("lda " + at(0)); emit("plx"); }
-                } else {
+                else if (size == 2) { emit("ldx " + at(1)); emit("lda " + at(0)); }
+                else {
                     emit("lda " + at(3)); emit("taz"); emit("lda " + at(2)); emit("tay");
                     emit("lda " + at(1)); emit("pha"); emit("lda " + at(0)); emit("plx");
                 }

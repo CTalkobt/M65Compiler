@@ -11,6 +11,9 @@
  *   8  a static local striped array (kept between calls)
  *   9  loops (no memset / memmove of the planes), 200 ints, i+1, an int index
  *  10  a signed char member sign-extended, <<=, |=, *=
+ *  11  16-bit elements through Y (#1272): a computed index, a computed
+ *      value stored, two arrays read in one expression, a sum loop, a
+ *      reversal (the index live across the store), a function's result
  */
 #include <string.h>
 
@@ -26,6 +29,7 @@ struct N { struct P pos; unsigned char tag[3]; };
 __striped struct N nodes[6];
 
 __striped unsigned int many[200];
+__striped unsigned int ya[50], yb[50];
 __striped unsigned char bytes[10] = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
 
 unsigned char raw[4];
@@ -37,6 +41,26 @@ static unsigned char counter(void) {
     static __striped unsigned int seen[2];
     seen[1] += 3;
     return seen[1] == 9;
+}
+
+static unsigned char ix(unsigned char n) { return (unsigned char)((n * 7u + 3) % 50); }   /* a permutation of 0..49 */
+
+static unsigned char t11(void) {
+    unsigned char i, j, ok = 1;
+    unsigned int s = 0, t;
+    for (i = 0; i < 50; i++) ya[i] = i * 300u + 11;            /* the value computed into A/X */
+    for (i = 0; i < 50; i++) yb[ix(i)] = ya[i] ^ 0x5A5Au;      /* a computed index */
+    for (i = 0; i < 50; i++) s += ya[i];                       /* sum: index in Y */
+    if (s != 50u * 11 + 300u * 1225) ok = 0;
+    for (i = 0; i < 50; i++)
+        if (yb[ix(i)] != (ya[i] ^ 0x5A5Au)) ok = 0;
+    for (i = 0, j = 49; i < j; i++, j--) { t = ya[i]; ya[i] = ya[j]; ya[j] = t; }
+    for (i = 0; i < 50; i++)
+        if (ya[i] != (49 - i) * 300u + 11 || ya[i] + yb[i] != yb[i] + ya[i]) ok = 0;
+    i = 7;
+    yb[ix(i)] = ya[i] + ya[i + 1];
+    if (yb[ix(7)] != ya[7] + ya[8]) ok = 0;
+    return ok;
 }
 
 int main(void) {
@@ -150,6 +174,9 @@ int main(void) {
     if (w[1] != 147) ok = 0;
     res[9] = ok;
 
-    res[10] = 0xAA;
+    /* 11 */
+    res[10] = t11();
+
+    res[11] = 0xAA;
     return 0;
 }
