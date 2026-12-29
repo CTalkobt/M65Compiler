@@ -42,6 +42,44 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   another target refused.
 - Tests: `test_target.sh` (17 checks; a hand-written 6502 object linked for the C64 and run on mmemu's C64).
 
+### CI: macOS re-runs at once, and for the release too (#1292)
+
+- `macos-rerun.yml` runs a macOS run whose job no runner took again at once, not after 5 minutes asleep on an Ubuntu
+  runner (the new attempt queues for a runner as the first did), and does the same for the release workflow
+  (`release.yml`): its failed jobs and those after them (publishing) again, up to two more attempts.
+
+### `make test` checks the language server's tables
+
+- `src/test/test_lsp_data.sh`, a `make test` step: `gen-data.mjs` writes the tables into `build/test/lsp_data`
+  (its new `GEN_DATA_OUT`), and they must match the committed `tools/ide/lsp-server/data/`, which must match
+  `dist/data/`: IDE Tooling's "LSP Server Data Up to Date" check, before a push. A function added to a header
+  without the tables made again (#1282 turned main red) fails there, naming it. Skipped, saying so, without
+  Node.js.
+
+### Every shipped vector font checked, and shown (#1290)
+
+- `src/test/check_hershey_fonts.py` (in `test_font45.sh`): each `lib/build/fonts/*.vfn` draws exactly its `.jhf`'s
+  strokes (a move to where the pen already is left out: font45 joins strokes), with its widths, top and bottom. All
+  31 pass; before, only `futural` was drawn.
+- `font45.md` shows a sample line of every font (`doc/examples/images/hershey-fonts.png`, made by
+  `tools/fonts/hershey_sheet.py`).
+
+### `font45 path`: where the library's vector fonts are (#1289)
+
+- `font45 path NAME` prints the path of the shipped vector font NAME (`futural` or `futural.vfn`), found beside the
+  binary as the library is (the build tree's `lib/build/fonts`, else an installed `lib/cc45/fonts`); `font45 path`,
+  the directory. An unknown name is an error listing the fonts. A Makefile puts a font on its disk with
+  `disk45 add game.d81 "$(font45 path futural)" FUTURAL.VFN -t usr`.
+
+### `font45 preview` of a glyph set (#1291)
+
+- `font45 preview --fcm` / `--ncm` (with `--palette`, `--gradient`, `--shadow`, `--edge`, `--tall`) shows the glyph
+  set as a program will: made as `convert` makes it, then drawn back from its bytes as the VIC-IV reads them (a byte
+  or a nibble a pixel, a `--tall` cell's odd rows from its second character), each entry in the MEGA65's boot
+  palette, entry 0 transparent; `--text` laid out as `font_put_cells` puts it. Before, `preview` ignored `--fcm` /
+  `--ncm` and drew the source font. Test: `check_cell_preview.py` (the preview's pixels against the bytes, decoded
+  on its own).
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,

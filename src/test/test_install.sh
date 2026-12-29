@@ -31,7 +31,7 @@ for f in bin/cc45 bin/cp45 bin/ln45 bin/ca45 include/cc45/stdio.h include/cc45/s
          lib/cc45/c45.lib lib/cc45/c45_stack.lib lib/cc45/crt0.o45 lib/cc45/crt0_zp.o45 \
          lib/cc45/symbols/c64.sym lib/cc45/symbols/mega65.sym share/cc45/lsp-server/server.js \
          share/cc45/lsp-server/data/opcodes.json share/doc/m65compiler/LICENSE \
-         share/doc/m65compiler/COPYING.RUNTIME; do
+         share/doc/m65compiler/COPYING.RUNTIME lib/cc45/fonts/futural.vfn lib/cc45/fonts/COPYING; do
     if [ -e "$PREFIX/$f" ]; then pass "installed $f"; else fail "missing $f"; fi
 done
 # the runtime library exception (#1213): the installed headers say they are under it
@@ -67,6 +67,13 @@ if "$PREFIX/bin/cp45" -O2 hello.c -o hello.i >cp45.log 2>&1 && grep -q 'printf' 
     pass "cp45 finds <stdio.h>"
 else
     fail "cp45 finds <stdio.h> (see $WORK/src/cp45.log)"
+fi
+
+# font45 path (#1289): an installed font45 finds the installed fonts
+if [ "$("$PREFIX/bin/font45" path futural 2>&1)" = "$(cd "$PREFIX/lib/cc45/fonts" && pwd -P)/futural.vfn" ]; then
+    pass "font45 path futural: the installed lib/cc45/fonts"
+else
+    fail "font45 path futural: $("$PREFIX/bin/font45" path futural 2>&1)"
 fi
 
 if build zp; then pass "cc45 -O2 hello.c (ZP)"; else fail "cc45 -O2 hello.c (ZP): $(head -3 zp.log)"; fi

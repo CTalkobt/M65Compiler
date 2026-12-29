@@ -278,6 +278,18 @@ frames each, then reports on the text screen; `tgi_demo640.prg` is the
 
 ![tgi_demo's fill patterns at 640x200](images/tgi_patterns_640.png)
 
+### vector_fonts
+
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/vector_fonts) —
+the toolchain's Hershey vector fonts drawn by `<tgi.h>`. Four of the fonts it ships (`futural`, `timesr`,
+`scripts`, `gothiceng`; `font45 path` finds them) go on the program's disk as USR files, with the fonts' `COPYING`
+(their licence wants its acknowledgements with the font data). Each is loaded with `tgi_load_vectorfont`, a line
+drawn in it at text scale 1 and freed (`tgi_free_vectorfont`); the last line is futural at scale 2, in yellow. A
+key goes back to the text screen. `make check` builds a test that draws them without waiting and prints how many
+loaded.
+
+![vector_fonts](images/vector_fonts.png)
+
 ### tgi_images
 
 [Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c/tgi_images) —
