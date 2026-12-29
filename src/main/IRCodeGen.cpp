@@ -12002,7 +12002,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             };
             auto at = [&](int k) {
                 long o = inst.elemOffset + (long)k * inst.stride + (idx.isImm() ? (long)(idx.immVal & 0xFF) : 0);
-                std::string a = inst.asmText + (o ? "+" + std::to_string(o) : "");
+                std::string a = inst.asmText + (o > 0 ? "+" + std::to_string(o) : o < 0 ? std::to_string(o) : "");
                 return idx.isImm() ? a : a + ",x";
             };
             if (inst.resultType == ir::Type::F32) {
@@ -12019,16 +12019,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             }
             // a 16-bit element read into A/X with the index in Y:
             // lda hi,y / tax / lda lo,y, not lda hi,x / pha / lda lo,x / plx
+            // (and written from A/X: sta lo,y / stx hi,y)
             auto atY = [&](int k) {
                 long o = inst.elemOffset + (long)k * inst.stride;
-                return inst.asmText + (o ? "+" + std::to_string(o) : "") + ",y";
+                return inst.asmText + (o > 0 ? "+" + std::to_string(o) : o < 0 ? std::to_string(o) : "") + ",y";
             };
             if (inst.op == ir::Op::STRIPED_LOAD) {
-                if (size == 2 && !idx.isImm()) {
+                if (size <= 2 && !idx.isImm()) {
                     std::string b = directByte(idx, 0);
                     if (!b.empty()) emit("ldy " + b);
                     else { loadOperandA(idx); emit("tay"); }
-                    emit("lda " + atY(1)); emit("tax"); emit("lda " + atY(0));
+                    // (a byte too: the index in Y, as the 16-bit members of
+                    // the same element have it)
+                    if (size == 2) { emit("lda " + atY(1)); emit("tax"); emit("lda " + atY(0)); }
+                    else { emit("lda " + atY(0)); emit("ldx #0"); }
                     ms_.invalidateAll();
                     if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
                     break;
@@ -12045,6 +12049,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 break;
             }
             const ir::Operand& val = inst.src1;
+            // a 16-bit value: into A/X (free when it is there already), the
+            // index in Y, sta lo,y / stx hi,y (never larger than lda / sta
+            // byte by byte with the index in X, #1272)
+            if (size <= 2 && (idx.isImm() || !directByte(idx, 0).empty())) {
+                if (size == 2) loadOperand(val); else loadOperandA(val);
+                if (idx.isImm()) { emit("sta " + at(0)); if (size == 2) emit("stx " + at(1)); }
+                else {
+                    emit("ldy " + directByte(idx, 0));
+                    emit("sta " + atY(0));
+                    if (size == 2) emit("stx " + atY(1));
+                }
+                ms_.invalidateAll();
+                break;
+            }
             std::vector<std::string> bytes;
             for (int k = 0; k < size; k++) {
                 std::string b = val.isImm() ? "#" + std::to_string((int)((val.immVal >> (8 * k)) & 0xFF))

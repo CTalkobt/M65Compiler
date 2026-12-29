@@ -14,6 +14,11 @@
  *  11  16-bit elements through Y (#1272): a computed index, a computed
  *      value stored, two arrays read in one expression, a sum loop, a
  *      reversal (the index live across the store), a function's result
+ *  12  a[i + c] / a[c + i] / a[i - c] (c in the address, #1272); an element
+ *      read again reused only with nothing between: not across a store to
+ *      the array, a call, or the index changed; bytes through Y too; a
+ *      signed char -3 + 4 and an int 0xFFFD + 5 as the index (not -3 in Y
+ *      with +4 in the address, #1173)
  */
 #include <string.h>
 
@@ -60,6 +65,44 @@ static unsigned char t11(void) {
     i = 7;
     yb[ix(i)] = ya[i] + ya[i + 1];
     if (yb[ix(7)] != ya[7] + ya[8]) ok = 0;
+    return ok;
+}
+
+static unsigned char touched;
+static void touch(void) { ya[3] = 999; touched++; }
+
+static volatile signed char g_neg = -3;
+static volatile unsigned int g_wrap = 0xFFFDu;
+
+static unsigned char t12(void) {
+    unsigned char i, ok = 1;
+    signed char d;
+    unsigned int wi;
+    unsigned int x, y;
+    unsigned char b;
+    for (i = 0; i < 50; i++) { ya[i] = i * 11u; yb[i] = 0; }
+    for (i = 1; i < 49; i++) yb[i] = ya[i + 1] - ya[i - 1] + ya[1 + i];   /* 22 + (i + 1) * 11 */
+    for (i = 1; i < 49; i++)
+        if (yb[i] != 22 + (i + 1) * 11u) ok = 0;
+    i = 3;
+    x = ya[i]; ya[i] = 5; y = ya[i];          /* a store between: 5 */
+    if (x != 33 || y != 5) ok = 0;
+    x = ya[i]; touch(); y = ya[i];            /* a call between: 999 */
+    if (x != 5 || y != 999 || touched != 1) ok = 0;
+    x = ya[i]; i++; y = ya[i];                /* the index changed */
+    if (x != 999 || y != 44) ok = 0;
+    x = ya[i]; y = ya[i];                     /* the same: one read */
+    if (x != y || x != 44) ok = 0;
+    for (i = 0; i < 9; i++) bytes[i] = (unsigned char)(i * 3);
+    for (i = 8; i > 0; i--) bytes[i] = bytes[i - 1] + 1;
+    b = bytes[0];
+    for (i = 1; i < 9; i++) if (bytes[i] != (unsigned char)((i - 1) * 3 + 1)) ok = 0;
+    if (b != 0) ok = 0;
+    d = g_neg;
+    wi = g_wrap;
+    if (ya[d + 4] != 11 || ya[d + 3] != 0 || ya[wi + 5] != 22 || ya[4 + d] != 11) ok = 0;
+    ya[d + 5] = 777;
+    if (ya[2] != 777) ok = 0;
     return ok;
 }
 
@@ -177,6 +220,9 @@ int main(void) {
     /* 11 */
     res[10] = t11();
 
-    res[11] = 0xAA;
+    /* 12 */
+    res[11] = t12();
+
+    res[12] = 0xAA;
     return 0;
 }
