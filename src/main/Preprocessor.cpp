@@ -1020,6 +1020,12 @@ std::string Preprocessor::process(const std::string& source,
     this->macros.clear();
     // Restore predefined macros
     for (auto& [k, v] : saved) this->macros[k] = std::move(v);
+    // (another target's predefine, __C64__ (cc45 --target=c64): the MEGA65's
+    // left out, Target.hpp)
+    if (initialSymbols.count("__C64__")) {
+        this->macros.erase("__MEGA65__");
+        this->macros.erase("__45GS02__");
+    }
     // Add/override with initialSymbols
     for (const auto& pair : initialSymbols) {
         Macro m{false, false, {}, pair.second};

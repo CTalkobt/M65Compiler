@@ -20,6 +20,7 @@ struct CodegenOptions {
     bool sacDebug = false;
     uint32_t zpStart = 0x08;
     uint32_t prgBase = 0x2000;
+    std::string target = "mega65";  // --target (Target.hpp): the machine, for ln45's code generation too
     bool functionSections = false;  // -ffunction-sections
     bool div1Fix = false;           // -fdiv1-fix (#795)
     bool f32PtrCall = false;        // floats through a pointer as calls (float-copy-call)

@@ -3796,6 +3796,12 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     emit("__zp_scratch3 = " + hex8(zeroPageStart_ + 4));
     emit("__zp_scratch4 = " + hex8(zeroPageStart_ + 6));
     emit("cc45.zeroPageStart = " + hex8(zeroPageStart_));
+    // the target, when not the MEGA65 (Target.hpp): ln45 --target links only
+    // its own (weak: every object of the program has it)
+    if (!opts_.target.empty() && opts_.target != "mega65") {
+        emit(symDir + " cc45.target." + opts_.target);
+        emit("cc45.target." + opts_.target + " = 1");
+    }
     // -fdiv1-fix (#795): the file's 32-bit div / mod check a divisor known only
     // at run time for 1 (the MEGA65's divider is one low then for a dividend
     // over $88000000, mega65-core #987); its calls of the library's routines

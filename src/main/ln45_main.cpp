@@ -21,6 +21,7 @@
 #include "O45Archive.hpp"
 #include "Version.hpp"
 #include "SelfPath.hpp"
+#include "Target.hpp"
 
 // An ifstream opens a directory but throws on the first read.
 static bool isDirectory(const std::string& path) {
@@ -33,7 +34,10 @@ static void printUsage(const char* progName) {
     std::cout << "Options:" << std::endl;
     std::cout << "  -o <file>      Output filename (default: a.out, or a.prg if -prg)" << std::endl;
     std::cout << "  -prg           Output as PRG with 2-byte load address header" << std::endl;
-    std::cout << "  -basic         Output as PRG with BASIC SYS stub (loads at $2001, code at $200D)" << std::endl;
+    std::cout << "  -basic         Output as PRG with BASIC SYS stub (loads at $2001, code at $200D;" << std::endl;
+    std::cout << "                 --target=c64: $0801, code at $080D)" << std::endl;
+    std::cout << "  --target=NAME  The machine: mega65 (default) or c64 (CC45_TARGET when not given): the" << std::endl;
+    std::cout << "                 BASIC stub, -prg's address, the RAM's end; objects of another target refused" << std::endl;
     std::cout << "  -t <addr>      Set text segment base address (hex: 2000, $2000 or 0x2000)" << std::endl;
     std::cout << "  -d <addr>      Set data segment base address (hex; default: after text)" << std::endl;
     std::cout << "  -b <addr>      Set BSS segment base address (hex; default: after data)" << std::endl;
@@ -148,7 +152,9 @@ int main(int argc, char** argv) {
     int stackSize = -1;
     int stackPage = O45Linker::STACK_PAGE_NONE;   // --stack-page
     std::map<std::string, uint32_t> sectionAddrs;   // --section NAME=ADDR
-    uint32_t ramTop = 0xC000;   // bank 0 reads as RAM below $C000 in C65 mode
+    uint32_t ramTop = 0xC000;   // bank 0 reads as RAM below $C000 in C65 mode (the target's, Target.hpp)
+    bool ramTopSet = false;
+    const cc45target::Target* target = cc45target::fromEnvironment();   // --target (CC45_TARGET, else mega65)
     bool gcObjects = true, printGc = false, gcInputs = false, budgetNotes = false;
     std::vector<std::string> keepSyms;
     std::string mapFile;
@@ -257,6 +263,15 @@ int main(int argc, char** argv) {
             try { size_t used = 0; rv = std::stoul(v, &used, base); if (used != v.size() || rv == 0 || rv > 0x10000) throw 0; }
             catch (...) { std::cerr << "ln45: error: invalid --ram-top value '" << arg.substr(10) << "' (1-65536, $C000, 0xC000)" << std::endl; return 1; }
             ramTop = (uint32_t)rv;
+            ramTopSet = true;
+        }
+        else if ((arg == "--target" && i + 1 < argc) || arg.rfind("--target=", 0) == 0) {
+            std::string n = arg == "--target" ? std::string(argv[++i]) : arg.substr(9);
+            target = cc45target::byName(n);
+            if (!target) {
+                std::cerr << "ln45: error: unknown target '" << n << "' (" << cc45target::names() << ")" << std::endl;
+                return 1;
+            }
         }
         else if (arg.rfind("--overlay-store=", 0) == 0) {
             // ADDR (to its bank's end) or ADDR-END, then (a second file) the
@@ -406,11 +421,18 @@ int main(int argc, char** argv) {
         outputFile = isPrg ? "a.prg" : "a.out";
     }
 
-    // If -basic, code starts at $200D (after 12-byte BASIC stub at $2001 on MEGA65)
+    if (!target) {
+        std::cerr << "ln45: error: CC45_TARGET: unknown target '" << getenv("CC45_TARGET") << "' ("
+                  << cc45target::names() << ")" << std::endl;
+        return 1;
+    }
+    if (!ramTopSet) ramTop = target->ramTop;
+    // If -basic, code starts after the 12-byte BASIC stub (10 SYS nnnn): $200D
+    // after $2001 on the MEGA65, $080D after $0801 on the C64
     if (isBasic && !textBaseSet) {
-        textBase = 0x200D;
+        textBase = target->basicStart + 12;
     } else if (isPrg && !textBaseSet) {
-        textBase = 0x2000;
+        textBase = target->prgBase;
     }
 
     // Load all input objects
@@ -855,7 +877,16 @@ int main(int argc, char** argv) {
     // base page): make sure there is room
     {
         const auto& syms = linker.getSymbolMap();
-        if (linker.ramC000()) ramTop = std::max<uint32_t>(ramTop, 0xD000);   // (crt0 maps the ROM at $C000 out, #1020, #1090)
+        if (linker.ramC000() && target == &cc45target::mega65())
+            ramTop = std::max<uint32_t>(ramTop, 0xD000);   // (crt0 maps the ROM at $C000 out, #1020, #1090)
+        // (an object of another target: cc45 --target exports cc45.target.NAME)
+        for (const cc45target::Target* t : {&cc45target::mega65(), &cc45target::c64()}) {
+            if (t == target || !syms.count(std::string("cc45.target.") + t->name)) continue;
+            std::cerr << "ln45: error: an object was compiled for --target=" << t->name << ", the program is linked for "
+                      << target->name << " (ln45 --target=" << t->name << ", or compile it for " << target->name << ")"
+                      << std::endl;
+            return 1;
+        }
         auto st = syms.find("__stack_top");
         auto zp = syms.find("__zp_page");
         uint32_t end = 0;
@@ -867,7 +898,8 @@ int main(int argc, char** argv) {
         auto hex = [](uint32_t v) { std::ostringstream o; o << "$" << std::hex << std::uppercase << v; return o.str(); };
         // (why bank 0's RAM ends there: crt0 maps the ROM at $C000 out, so
         // the I/O at $D000 is next; without crt0 that ROM)
-        const std::string whyTop = ramTop >= 0xD000 ? "$D000-$DFFF is I/O" : "$C000-$CFFF reads as ROM in C65 mode";
+        const std::string whyTop = target != &cc45target::mega65() ? std::string(target->ramTopWhy)
+                                 : ramTop >= 0xD000 ? "$D000-$DFFF is I/O" : "$C000-$CFFF reads as ROM in C65 mode";
         if (zp != syms.end()) {
             if (stackPage < 0 && st != syms.end() && st->second != 0 && st->second >= ramTop) {
                 std::cerr << "ln45: error: the CPU stack top " << hex(st->second) << " is above the end of bank 0's RAM "
@@ -889,7 +921,7 @@ int main(int argc, char** argv) {
             // -t / -d) or its base page is an error, and there is no
             // warning about the room left (that is the default stack's)
             uint32_t lo = st->second & ~0xFFu, hi = st->second;
-            uint32_t start = std::min<uint32_t>(textBase, 0x2001);
+            uint32_t start = std::min<uint32_t>(textBase, target->basicStart);
             if (dataBaseSet) start = std::min(start, dataBase);
             if (hi >= ramTop) {
                 std::cerr << "ln45: error: the CPU stack page " << hex(lo) << "-" << hex(hi) << " (--stack-page) is above the end "
@@ -971,8 +1003,8 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> prgData;
 
         if (isBasic) {
-            // MEGA65 BASIC starts at $2001 (C64 uses $0801)
-            uint16_t basicBase = 0x2001;
+            // BASIC's program text: $2001 on the MEGA65, $0801 on the C64
+            uint16_t basicBase = (uint16_t)target->basicStart;
 
             // 2-byte PRG load address for BASIC
             prgData.push_back((uint8_t)(basicBase & 0xFF));
@@ -1001,7 +1033,7 @@ int main(int argc, char** argv) {
             if (imageBase < stubEnd) {
                 std::cerr << "ln45: error: " << (imageBase < textBase ? "-d $" : "-t $")
                           << std::hex << std::uppercase << imageBase
-                          << " overlaps the BASIC stub at $2001-$" << (stubEnd - 1) << std::dec
+                          << " overlaps the BASIC stub at $" << basicBase << "-$" << (stubEnd - 1) << std::dec
                           << " (with -basic the program must start at or after $" << std::hex << stubEnd
                           << std::dec << ")" << std::endl;
                 return 1;

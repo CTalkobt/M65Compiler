@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 0: `--target=mega65|c64` on cc45, ca45 and ln45
+
+- `include/Target.hpp`: the machine's CPU, predefine, BASIC start, `-prg` address and RAM end. `mega65` stays the
+  default (also from `CC45_TARGET`), so nothing changes without the option.
+- cc45 `--target=c64`: `__C64__` in place of `__MEGA65__` / `__45GS02__`, `__C64U__` with `-DC64U` (the C64
+  Ultimate's features in the library: one library and one target for both); the target in `CodegenOptions` and the
+  IR record (format 12, for ln45's code generation), in the object (`cc45.target.c64`), in ca45's arguments
+  (`--cpu 6502`) and ln45's. The code generator still emits 45GS02 code: work in progress, and a warning says so.
+- ca45 `--target=c64`: `--cpu 6502` with `__C64__` defined.
+- ln45 `--target=c64`: `10 SYS2061` at `$0801`, the code at `$080D`; `-prg` at `$0801`; RAM to `$9FFF`; an object of
+  another target refused.
+- Tests: `test_target.sh` (17 checks; a hand-written 6502 object linked for the C64 and run on mmemu's C64).
+
 ### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
 
 - `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,

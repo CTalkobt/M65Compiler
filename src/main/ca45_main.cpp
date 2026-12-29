@@ -30,6 +30,7 @@
 #include "Lint.hpp"
 #include "DepFile.hpp"
 #include "Ca45Object.hpp"
+#include "Target.hpp"
 
 // Phase 4.1: Load configuration from config file
 static std::vector<std::string> loadConfigFile(const std::string& configPath) {
@@ -159,6 +160,7 @@ static void printHelpInputOutput() {
     std::cout << "                     Shows address, source location, and original source code\n";
     std::cout << "                     Example: ca45 --source-map map.txt input.s45\n\n";
     std::cout << "  --cpu <name>       The CPU the code is for: 45gs02 (default; 4510) or 6502 (6510)\n";
+    std::cout << "  --target=NAME      The machine: mega65 (default) or c64 (--cpu 6502, __C64__ = 1)\n";
     std::cout << "                     6502: only its instructions (others are errors), and none of the\n";
     std::cout << "                     optimizer's 45GS02 rewrites (JSR -> BSR, JMP -> BRA, 16-bit branches)\n";
     std::cout << "                     A .cpu directive in the source overrides it\n";
@@ -632,6 +634,20 @@ int main(int argc, char** argv) {
             if (!AssemblerParser::cpuByName(name, cpu6502)) {
                 std::cerr << "ca45: error: unknown CPU '" << name << "' (6502, 6510, 45gs02, 4510)" << std::endl;
                 return 1;
+            }
+        } else if ((arg == "--target" && i + 1 < (int)allArgs.size()) || arg.rfind("--target=", 0) == 0) {
+            // the machine (Target.hpp): its CPU (as --cpu) and its predefine
+            // (__C64__ = 1, for .if; the MEGA65's none, as before)
+            std::string name = arg == "--target" ? allArgs[++i] : arg.substr(9);
+            const cc45target::Target* t = cc45target::byName(name);
+            if (!t) {
+                std::cerr << "ca45: error: unknown target '" << name << "' (" << cc45target::names() << ")" << std::endl;
+                return 1;
+            }
+            AssemblerParser::cpuByName(t->cpuName, cpu6502);
+            if (t != &cc45target::mega65()) {
+                S.initialSymbols[t->predefine] = "1";
+                S.predefinedSymbols[t->predefine] = 1;
             }
         } else if (arg == "--watch") {
             watchMode = true;  // Phase 3.4: watch file for changes

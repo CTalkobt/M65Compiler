@@ -75,6 +75,7 @@ struct CompilationConfig {
     // Linking
     std::vector<std::string> libraryPaths;
     uint32_t prgBase = 0x2000;
+    std::string target;         // --target (Target.hpp); "": CC45_TARGET's, else mega65
     bool prgBaseSet = false;    // --prg-base: a plain PRG at prgBase (else a BASIC-startable PRG)
 
     // Pragmas from CLI

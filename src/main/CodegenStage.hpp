@@ -72,6 +72,7 @@ public:
     void setFarSpan(bool on) { farSpan_ = on; }
     void setFloatCopyCallAlways(bool on) { floatCopyCallAlways_ = on; }   // -ffloat-copy-call=always (#1008)
     void setOsNoRotate(bool v) { osNoRotate_ = v; }
+    void setTarget(const std::string& t) { target_ = t; }
     void setOsNoInlineVars(bool v) { osNoInlineVars_ = v; }
     void setAssumeCheck(bool v) { assumeCheck_ = v; }   // -fassume-check (#768)
     bool errorsPrinted() const { return errorsPrinted_; }
@@ -116,6 +117,7 @@ private:
     bool farSpan_ = false;
     bool floatCopyCallAlways_ = false;
     bool osNoRotate_ = false;
+    std::string target_ = "mega65";   // --target (Target.hpp)
     bool osNoInlineVars_ = false;
     bool assumeCheck_ = false;
     bool errorsPrinted_ = false;
