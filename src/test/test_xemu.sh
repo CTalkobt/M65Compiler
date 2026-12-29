@@ -4100,7 +4100,7 @@ done
 for stmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r stname stflags <<< "$stmode"
     echo "Testing test_striped_xemu.c ($stname)..."
-    xemu_case "FAIL: test_striped_xemu.c $stname (compilation/linking failed)" "src/test-resources/test_striped_xemu.c" "build/test/test_striped_${stname}_xemu.prg" "$stflags" -- "test_striped_$stname" "build/test/test_striped_${stname}_xemu.prg" "C0C0" 13 "01 01 01 01 01 01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_striped_xemu.c $stname (compilation/linking failed)" "src/test-resources/test_striped_xemu.c" "build/test/test_striped_${stname}_xemu.prg" "$stflags" -- "test_striped_$stname" "build/test/test_striped_${stname}_xemu.prg" "C0C0" 14 "01 01 01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
 # Test: -fauto-striped (#1272): static arrays used only as a[i] / a[i].m /

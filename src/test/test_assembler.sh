@@ -1311,8 +1311,9 @@ fi
 # Loop registers (#827): cc45's .loop / .loop_vars name a loop's byte values;
 # ca45 keeps each in a register the loop's code leaves alone. _p1: a counter
 # in X (entered by a branch, read after the loop: stored there, which the
-# register tracking then drops); _p2: X used by the loop, the counter in Y and
-# a value only written there in Z (not loaded at the entry); _p3: X read after
+# register tracking then drops); _p2: X used by the loop, the counter in Y; a
+# value only written there gets no register (#1272: no taz; A holds it after
+# the loop, where its store and load go); _p3: X read after
 # the loop, the counter in Y; _p4: a byte read by adc stays in memory, another
 # goes to X; _p5: a loop with a call left as it is; _p6: an index loaded with
 # ldy and read by lda tab,y kept in Y (the ldy goes; the store after the loop
@@ -1551,7 +1552,7 @@ D=$($AS -c build/test_loopregs.s45 -o build/test_loopregs.o45 2>&1 >/dev/null &&
 proc_of() { awk -v p="<_$1>:" 'index($0, p){on=1;next} /^[0-9a-f]+ </{on=0} on' <<< "$D"; }
 lr_ok=1; lr_why=""
 P=$(proc_of p1); grep -q '^ldx #\$08' <<< "$P" && grep -q '^dex' <<< "$P" && ! grep -q '\$36' <<< "$P" || { lr_ok=0; lr_why+=" p1"; }
-P=$(proc_of p2); grep -q '^iny' <<< "$P" && grep -q '^taz' <<< "$P" && ! grep -q 'lda \$37' <<< "$P" && ! grep -q 'pha' <<< "$P" || { lr_ok=0; lr_why+=" p2"; }
+P=$(proc_of p2); grep -q '^iny' <<< "$P" && ! grep -q '^taz' <<< "$P" && ! grep -q 'lda \$37' <<< "$P" && ! grep -q 'pha' <<< "$P" || { lr_ok=0; lr_why+=" p2"; }
 P=$(proc_of p3); grep -q '^tya' <<< "$P" && grep -q '^tay' <<< "$P" && grep -q 'stx \$0403' <<< "$P" || { lr_ok=0; lr_why+=" p3"; }
 P=$(proc_of p4); grep -q 'adc \$36' <<< "$P" && grep -q 'inc \$36' <<< "$P" && ! grep -q 'lda \$38' <<< "$P" || { lr_ok=0; lr_why+=" p4"; }
 P=$(proc_of p5); grep -q 'inc \$36' <<< "$P" || { lr_ok=0; lr_why+=" p5"; }

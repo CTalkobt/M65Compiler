@@ -739,5 +739,34 @@ grep -q 'lda _a-1,y' $T/stsort.s && grep -q 'lda _a+199,y' $T/stsort.s && [ "$(g
     [ "$(grep -c "_a's element read again" <<< "$SR")" -eq 1 ] && pass ||
     fail "#1272: a striped a[j - 1]: offset in the address, read once, stored through Y"
 
+# #1272: the insertion sort's j kept in Y across its inner loop (ca45's loop
+# registers: a loop with cmp.16 .AX, mem; j in the function's base-page
+# block offered by cc45): dey, not dec / lda of a byte
+./bin/objdump45 -d $T/stsort.o45 > $T/stsort.dis 2>/dev/null
+grep -qE '\sdey' $T/stsort.dis && ! grep -qE '\sdec\s+\$' $T/stsort.dis && pass ||
+    fail "#1272: a loop comparing 16-bit values keeps its byte index in Y"
+
+# #1272: a striped element updated in place: m[i].x += m[i].dx (a signed
+# char) is adc _m,y / sta _m,y with the sign-extended byte in A/X, no hidden
+# local; m[i].x ^= 3 eor _m,y
+cat > $T/stmob.c <<'EOF'
+struct Mob { unsigned int x; signed char dx; unsigned char hp; };
+static struct Mob m[64];
+void step(void) {
+    unsigned char i;
+    for (i = 0; i < 64; i++) {
+        m[i].x += m[i].dx;
+        m[i].x ^= 3;
+        if (m[i].hp) m[i].hp--;
+    }
+}
+unsigned int get(unsigned char i) { return m[i].x + m[i].hp; }
+void put(unsigned char i, signed char d) { m[i].dx = d; m[i].hp = 9; }
+EOF
+./bin/cc45 -O2 -S $T/stmob.c -o $T/stmob.s 2>/dev/null
+grep -q 'adc _m,y' $T/stmob.s && grep -q 'adc _m+64,y' $T/stmob.s && grep -q 'eor _m,y' $T/stmob.s &&
+    grep -q 'sta _m+64,y' $T/stmob.s && ! grep -q '__local' $T/stmob.s && pass ||
+    fail "#1272: a striped element updated in place (adc / eor a,y; sta a,y)"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

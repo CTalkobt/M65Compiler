@@ -67,8 +67,9 @@ static bool isLocDirective(const AssemblerParser::Statement* s) {
 // unconditional branch from outside), and stored back before each way out,
 // or once at a place only the loop's exits reach (stx / sty / stz change no
 // flag; a store the byte does not need is left out by the dead-store pass).
-// Only a loop with no call, no simulated instruction and no statement the
-// pass does not follow; the byte one of the proc's own (cc45's register
+// Only a loop with no call, no simulated instruction (but sxt.8 and cmp.16
+// .AX, a byte or #imm: A and X only, #1272) and no statement the pass does
+// not follow; the byte one of the proc's own (cc45's register
 // pool, $30-$7F, or its .zar block); the register not read after the loop
 // before it is written again. Z: on the 45GS02 only, loaded as pha / lda b /
 // taz / pla (ldz has no base-page form). A dead ld<R> #imm in the loop (a
@@ -108,11 +109,28 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
     };
     auto isBranch = [&](const std::string& tm) { return tm.size() == 3 && tm[0] == 'B' && tm != "BIT" && tm != "BRK"; };
     auto isLongBranch = [&](const std::string& tm) { return tm.size() == 4 && tm[0] == 'L' && tm[1] == 'B'; };
+    // a simulated op that only reads A and X and, at most, two base-page
+    // bytes, changing nothing but the flags or A / X: sxt.8, and cmp.16 .AX,
+    // a byte or an immediate (cpx / bne / cmp; ssort's inner loop compared
+    // so and kept j in memory, #1272). Its bytes: lo (-1: none)
+    auto regOnlySim = [&](const S* t, int& lo) -> bool {
+        lo = -1;
+        if (!t->isSimulatedOp() || t->noOpt || !t->label.empty()) return false;
+        std::string sm = t->instr.mnemonic;
+        std::transform(sm.begin(), sm.end(), sm.begin(), ::tolower);
+        if (t->type == S::SXT8 && sm == "sxt.8") return true;
+        if (t->type != S::CMP16 || sm != "cmp.16") return false;
+        uint32_t v;   // (opAddr: the operand's address; $10000, an immediate)
+        if (t->instr.operand != ".AX" || !opAddr(t, v)) return false;
+        if (v < 256) lo = (int)v;
+        return true;
+    };
     // does the statement use register R (X / Y / Z) at all (read or write;
     // anything not understood: yes)
     auto touchesReg = [&](const S* t, char R) -> bool {
         if (t->type == S::NONE) return false;
         if (t->type == S::DIRECTIVE) return t->size > 0;
+        if (int lo; regOnlySim(t, lo)) return R == 'X';
         if (t->type != S::INSTRUCTION || t->isSimulatedOp()) return true;
         std::string tm = upper(t->instr.mnemonic);
         AddressingMode md = t->instr.mode;
@@ -148,6 +166,7 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
     auto touchesByte = [&](const S* t, int b) -> int {
         if (t->type == S::NONE) return 0;
         if (t->type == S::DIRECTIVE) return t->size > 0 ? 2 : 0;
+        if (int lo; regOnlySim(t, lo)) return lo >= 0 && b >= lo && b <= lo + 1 ? 2 : 0;
         if (t->type != S::INSTRUCTION || t->isSimulatedOp()) return 2;
         std::string tm = upper(t->instr.mnemonic);
         AddressingMode md = t->instr.mode;
@@ -582,8 +601,9 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                 // rewrites only base-page accesses and dead ld<R> #imm)
                 if ((t->noOpt && !t->selfModified) || succ[i].unknown) ok = false;
                 std::string tm = t->type == S::INSTRUCTION ? upper(t->instr.mnemonic) : "";
-                if (tm == "JSR" || tm == "BSR" || tm == "RTI" || t->isSimulatedOp() ||
-                    (t->type != S::INSTRUCTION)) ok = false;
+                int simLo;
+                if (tm == "JSR" || tm == "BSR" || tm == "RTI" || (t->isSimulatedOp() && !regOnlySim(t, simLo)) ||
+                    (t->type != S::INSTRUCTION && !t->isSimulatedOp())) ok = false;
             }
             const S* loopAt = nullptr;   // (its first statement: where a warning points)
             for (size_t i = 0; i < n && !loopAt; ++i) if (in[i]) loopAt = st[at[i]].get();
@@ -667,6 +687,35 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
                     else if (k == 1) acc.push_back(i);
                 }
                 if (!plain || acc.empty()) { keep(acc.empty() ? "not used in the loop" : "used other than by lda / sta / inc / dec"); continue; }
+                // (a byte the loop only stores, or a temporary whose every
+                // read in it is an lda just after its sta, only stx / sty /
+                // stz between: A holds it there, the load is dropped and the
+                // store left dead; a register for it only adds a taz. mobs'
+                // sign-extended signed char, #1272)
+                {
+                    auto plainOn = [&](size_t i, const char* m) {
+                        const S* t = st[at[i]].get();
+                        uint32_t a;
+                        return t->type == S::INSTRUCTION && !t->isSimulatedOp() && upper(t->instr.mnemonic) == m &&
+                               t->instr.mode == AddressingMode::BASE_PAGE && opAddr(t, a) && (int)a == b;
+                    };
+                    bool temp = true, anyRead = false;
+                    for (size_t i : acc) {
+                        if (plainOn(i, "STA")) continue;
+                        if (!plainOn(i, "LDA") || !st[at[i]]->label.empty()) { temp = false; break; }
+                        anyRead = true;
+                        size_t j = i;
+                        bool found = false;
+                        while (j-- > 0 && in[j]) {
+                            const S* t = st[at[j]].get();
+                            if (plainOn(j, "STA")) { found = true; break; }
+                            std::string m = t->type == S::INSTRUCTION && !t->isSimulatedOp() ? upper(t->instr.mnemonic) : "";
+                            if ((m != "STX" && m != "STY" && m != "STZ") || !t->label.empty() || touchesByte(t, b) != 0) break;
+                        }
+                        if (!found) { temp = false; break; }
+                    }
+                    if (temp) { keep(anyRead ? "each read just after its store: A holds it" : "only stored in the loop"); continue; }
+                }
                 // only read in the loop (lda / ldx / ldy / ldz b): a loop-invariant
                 // byte; with -Os kept in a register only where that is no
                 // larger (each lda b one byte less, each load where the loop
@@ -3147,6 +3196,10 @@ bool AssemblerOptimizer::optimizeInternal(
                 // the bytes it multiplies and the product live before it: their
                 // stores kept, #1272)
                 if (t->type == ST::MUL && t->mulArg2Set) { succ[i].push_back(i + 1); continue; }
+                // (sxt.8 / sxt.16: A and X only, no byte. cc45's sign
+                // extension of a signed char made every byte of the pool
+                // live before it: the homes stored ahead of it kept, #1272)
+                if (t->type == ST::SXT8 || t->type == ST::SXT16) { succ[i].push_back(i + 1); continue; }
                 if (t->type == ST::MUL) {
                     const std::string& d = t->instr.operand;
                     if (d == ".A" || d == ".AX" || d == ".AXY" || d == ".AXYZ" || d == ".Q") {
@@ -6002,6 +6055,15 @@ bool AssemblerOptimizer::optimizeInternal(
     // leaves alone (promoteLoopRegisters, above); the tags removed either way ---
     if (parser->optFlags.loopRegs && !getenv("CA45_NO_LOOP_REGS")) {
         auto evalOp = [&](const AssemblerParser::Statement* t, uint32_t& v) {
+            // (cmp.16 .AX, mem: mem's address; an immediate: $10000, no byte)
+            if (t->type == AssemblerParser::Statement::CMP16 && t->instr.operand == ".AX") {
+                int k = t->exprTokenIndex;
+                if (k < 0 || k >= (int)parser->tokens.size()) return false;
+                if (parser->tokens[k].type == AssemblerTokenType::HASH) { v = 0x10000; return true; }
+                try { v = parser->evaluateExpressionAt(k, t->scopePrefix); }
+                catch (...) { return false; }
+                return true;
+            }
             if (t->instr.operandTokenIndex < 0) return false;
             try { v = parser->evaluateExpressionAt(t->instr.operandTokenIndex, t->scopePrefix); }
             catch (...) { return false; }

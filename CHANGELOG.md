@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45 / ca45: a striped element updated in place; loop indexes in Y across 16-bit compares (#1272)
+
+- `a[i].m += v` (also `-=`, `&=`, `|=`, `^=`, `++`, `--`) on an integer element or member of a `__striped` array,
+  with `v` a literal, an integer variable, a striped integer element or a cast: the element's bytes op `v`'s in the
+  element's width, with no hidden local in memory. `+`, `&`, `|`, `^` with the element read used only there and the
+  value only stored back: `v` into A / X, then `clc` / `adc a,y` / `sta a,y` / `txa` / `adc a+N,y` / `sta a+N,y`.
+  `m[i].hp--` is `dec a`.
+- ca45's loop registers take a loop with `cmp.16 .AX, mem` or `sxt.8` (A and X only); cc45 offers the bytes of the
+  function's own base-page block (`.zar`) too. An insertion sort's `j` stays in Y (`dey`, not `dec` / `lda` of a
+  byte). A byte the loop only stores, or reads only just after storing it, gets no register.
+- ca45's base-page liveness: `sxt.8` / `sxt.16` read no byte, so the stores before a sign extension can go.
+- A striped byte only compared, masked, stored or sign-extended is loaded without `ldx #0`.
+- Against Oscar64 1.32 (-O2): `mobs` 18,743 → 10,252 CIA ticks and 819 → 745 bytes (Oscar64: 15,315; with its
+  opt-in `__striped`, 11,510); `ssort` 12,327 → 10,032 ticks and 571 → 563 bytes (Oscar64: 22,453; `__striped`,
+  10,126). The seven other benchmarks are unchanged (`matmul` 6 bytes larger, same ticks).
+- Tests: `test_striped_xemu.c` case 13 (seven modes), `test_optimizations.sh`.
+
 ### cc45: `-fauto-striped`, a static array striped by itself at -O2 / -O3 / -Os (#1272)
 
 - A `static` array (file scope or a `static` local) of 2 to 256 elements of 2 bytes or more is kept as if declared

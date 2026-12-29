@@ -344,11 +344,94 @@ bool IRBuilder::emitStripedRead(Expression& e) {
     return true;
 }
 
+// Is e an integer for certain (no float, no pointer, no _Bool) whose
+// signedness is known: a literal, -literal, an integer variable, a striped
+// integer element, a cast to an integer type. false: not known (the hidden
+// local's path then, whose operators work signedness out)
+bool IRBuilder::surelyIntExpr(Expression* e, bool& isSigned) {
+    auto intType = [](ir::Type t) { return t == ir::Type::I8 || t == ir::Type::I16 || t == ir::Type::I32; };
+    auto aggName = [](const std::string& t) { return t.rfind("struct ", 0) == 0 || t.rfind("union ", 0) == 0; };
+    isSigned = false;
+    if (!e) return false;
+    if (auto* l = dynamic_cast<IntegerLiteral*>(e)) { isSigned = l->value < 0; return l->castType.empty(); }
+    if (auto* u = dynamic_cast<UnaryOperation*>(e); u && u->op == "-") {
+        auto* l = dynamic_cast<IntegerLiteral*>(u->operand.get());
+        isSigned = true;
+        return l && l->castType.empty();
+    }
+    if (auto* v = dynamic_cast<VariableReference*>(e)) {
+        auto t = localTypes_.find(v->name);
+        auto tn = localTypeNames_.find(v->name);
+        auto pl = localPtrLevel_.find(v->name);
+        auto sg = localSigned_.find(v->name);
+        if (t == localTypes_.end() || !intType(t->second) || localArrayDims_.count(v->name) ||
+            (pl != localPtrLevel_.end() && pl->second != 0) || tn == localTypeNames_.end() ||
+            isBoolType(tn->second) || aggName(tn->second) || sg == localSigned_.end())
+            return false;
+        isSigned = sg->second;
+        return true;
+    }
+    if (dynamic_cast<ArrayAccess*>(e) || dynamic_cast<MemberAccess*>(e)) {
+        StripedRef r;
+        if (!stripedLvalue(e, r, nullptr) || r.el.ptrLevel || !r.el.dims.empty() || r.el.bitWidth ||
+            stripedAggregate(r.el) || isBoolType(r.el.type) || !intType(mapType(r.el.type, 0)))
+            return false;
+        isSigned = r.el.isSigned;
+        return true;
+    }
+    if (auto* c = dynamic_cast<CastExpression*>(e)) {
+        if (c->pointerLevel != 0 || isBoolType(c->targetType) || aggName(c->targetType) || !intType(mapType(c->targetType, 0)))
+            return false;
+        isSigned = c->isSigned;
+        return true;
+    }
+    return false;
+}
+
 // An update of a striped element through a hidden local: its value read (but
-// for '='), the assignment or ++ / -- done on the local, the local written back
+// for '='), the assignment or ++ / -- done on the local, the local written back.
+// An integer element's += -= &= |= ^= ++ -- with an integer value: the
+// element's bytes op the value's, in the element's width, straight to the
+// store (the low bytes of a sum, a difference or a bitwise result depend only
+// on the operands' low bytes): no hidden local, which lived in memory, the
+// sum computed into it there (mobs' m[i].x += m[i].dx, #1272)
 void IRBuilder::stripedUpdate(const StripedRef& r, const ir::Operand& index, const std::string& op,
                               std::unique_ptr<Expression>& value, ASTNode& at) {
     bool agg = stripedAggregate(r.el);
+    static const std::map<std::string, ir::Op> direct = {
+        {"+=", ir::Op::ADD}, {"-=", ir::Op::SUB}, {"&=", ir::Op::AND}, {"|=", ir::Op::OR}, {"^=", ir::Op::XOR},
+        {"++", ir::Op::ADD}, {"--", ir::Op::SUB}, {"++_POST", ir::Op::ADD}, {"--_POST", ir::Op::SUB}};
+    ir::Type et = agg ? ir::Type::VOID : stripedMoveType(r.el);
+    auto dop = direct.find(op);
+    bool rhsSigned = false;
+    if (!agg && dop != direct.end() && !r.el.ptrLevel && !r.el.bitWidth && r.el.dims.empty() &&
+        !isBoolType(r.el.type) && (et == ir::Type::I8 || et == ir::Type::I16 || et == ir::Type::I32) &&
+        (value ? surelyIntExpr(value.get(), rhsSigned) : true)) {
+        ir::Operand old = stripedLoad(r, index, 0, et, at);
+        ir::Operand rhs;
+        if (value) {
+            bool saved = computeAddressOnly_;
+            computeAddressOnly_ = false;
+            value->accept(*this);
+            computeAddressOnly_ = saved;
+            rhs = emitCast(lastValue_, et, rhsSigned);
+        } else {
+            rhs = ir::Operand::imm(1, et);
+        }
+        auto nv = allocVreg(et);
+        ir::Inst in;
+        in.op = dop->second;
+        in.dest = nv;
+        in.resultType = et;
+        in.src1 = old;
+        in.src2 = rhs;
+        in.loc = loc(at);
+        emit(in);
+        stripedStore(r, index, 0, et, nv, at);
+        lastValue_ = (op == "++_POST" || op == "--_POST") ? old : nv;
+        lastValueSigned_ = r.el.isSigned;
+        return;
+    }
     std::string tmp;
     if (agg) {
         if (op != "=") tmp = stripedCopyIn(r, index, at);

@@ -5094,7 +5094,8 @@ std::string IRCodeGen::pruneDeadPoolStores(const std::string& text) {
 // (.loop N before each block, 0 outside a loop) and the candidates listed
 // (.loop_vars N $36 $30): which register is free is known only once the
 // loop's code exists, so ca45 picks it (or keeps the byte in memory).
-// Candidates: byte values in the register pool ($30-$7F), not in memory
+// Candidates: byte values in the register pool ($30-$7F) or the function's
+// own base-page block (.zar), not in memory
 // (volatile, address taken), in a loop with no call or inline asm; counters
 // (stepped by a constant and compared) first, then by uses in the loop
 void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
@@ -5180,8 +5181,12 @@ void IRCodeGen::planLoopRegisters(const ir::Function& fn) {
                 continue;
             }
             auto a = alloc_.getAlloc(v);
+            // (a byte of the function's own base-page block, .zar: ca45
+            // takes it as the proc's too; ssort's j, $80, was left in
+            // memory across its inner loop, #1272)
+            const bool zarByte = zarVregs_.count(v) > 0;
             if (a.loc != VRegAllocator::IN_ZP ||
-                (!(a.offset >= 0x30 && a.offset < 0x80) && !(zpParam && a.offset >= 0x10 && a.offset < 0x30))) {
+                (!(a.offset >= 0x30 && a.offset < 0x80) && !(zpParam && a.offset >= 0x10 && a.offset < 0x30) && !zarByte)) {
                 // (an __inline_var in the function's static block: a
                 // stack-convention parameter, a local the pool has no room
                 // for; named by its symbol, ca45 keeps it in immediates too)
@@ -7700,6 +7705,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     fnBudgetPref_ = budgetPrefOf(fn.budgetCycles, fn.budgetBytes, 0);
     loopBlocks_ = ir::loopBlocks(fn);
     planLoopRegisters(fn);
+    planStripedRmw(fn);
     // how often each label is a jump target (inline asm may name any: none
     // counts as single then)
     labelRefs_.clear();
@@ -8453,9 +8459,103 @@ bool IRCodeGen::emitSelfCall(const ir::Inst& inst) {
     return true;
 }
 
+// #1272: a[i] = a[i] op v on a __striped array's 8- or 16-bit element (op +,
+// &, |, ^): v into A (X), then clc / adc a,y / sta a,y / txa / adc a+n,y /
+// sta a+n,y, the index in Y: not the element read into A/X, kept in its
+// home, and the sum stored there and loaded back (mobs' m[i].x += m[i].dx).
+// The read, the op and the store in one block, the op's operand the read's
+// only use and the op's value the store's only one, the same element (array,
+// offset, index); between the read and the op no call, inline asm or store to
+// the array, and the index not changed; the index a byte with a base-page
+// home or a constant
+void IRCodeGen::planStripedRmw(const ir::Function& fn) {
+    stripedRmw_.clear();
+    stripedSkip_.clear();
+    if (fn.noOptimize) return;
+    auto sameOp = [](const ir::Operand& a, const ir::Operand& b) {
+        if (a.kind != b.kind) return false;
+        if (a.isImm()) return a.immVal == b.immVal;
+        return a.isVreg() && a.vregId == b.vregId;
+    };
+    for (const auto& blk : fn.blocks) {
+        const auto& in = blk.insts;
+        for (size_t i = 0; i < in.size(); i++) {
+            const ir::Inst& L = in[i];
+            if (L.op != ir::Op::STRIPED_LOAD || !L.dest.isVreg() ||
+                (L.resultType != ir::Type::I8 && L.resultType != ir::Type::I16))
+                continue;
+            const ir::Operand& ix = L.src1;
+            if (!ix.isImm() && !(ix.isVreg() && !directByte(ix, 0).empty())) continue;
+            uint32_t vl = L.dest.vregId;
+            for (size_t j = i + 1; j + 1 < in.size(); j++) {
+                const ir::Inst& U = in[j];
+                bool useL = (U.src1.isVreg() && U.src1.vregId == vl) || (U.src2.isVreg() && U.src2.vregId == vl);
+                if (useL) {
+                    bool opOk = U.op == ir::Op::ADD || U.op == ir::Op::AND || U.op == ir::Op::OR || U.op == ir::Op::XOR;
+                    bool both = U.src1.isVreg() && U.src2.isVreg() && U.src1.vregId == vl && U.src2.vregId == vl;
+                    const ir::Inst& S = in[j + 1];
+                    // (once: a[i] += a[i] without CSE has two reads of the
+                    // element, the other the op's operand, loaded as usual)
+                    if (opOk && !both && !stripedRmw_.count(&U) && U.resultType == L.resultType && U.dest.isVreg() &&
+                        U.args.empty() && S.op == ir::Op::STRIPED_STORE && S.src1.isVreg() &&
+                        S.src1.vregId == U.dest.vregId && S.asmText == L.asmText && S.elemOffset == L.elemOffset &&
+                        S.stride == L.stride && S.resultType == L.resultType && sameOp(S.src2, ix) &&
+                        !vregUsedOutside(vl, &L, &U) && !vregUsedOutside(U.dest.vregId, &U, &S)) {
+                        stripedRmw_[&U] = {&L, &S};
+                        stripedSkip_.insert(&L);
+                        stripedSkip_.insert(&S);
+                    }
+                    break;
+                }
+                // (between: nothing that writes the array or the index)
+                if (U.op == ir::Op::CALL || U.op == ir::Op::CALL_VOID || U.op == ir::Op::CALL_INDIRECT ||
+                    U.op == ir::Op::ASM_INLINE || U.op == ir::Op::TRAMPOLINE || U.op == ir::Op::VEC_BIN ||
+                    (U.op == ir::Op::STRIPED_STORE && U.asmText == L.asmText))
+                    break;
+                if (ix.isVreg() && ((U.dest.isVreg() && U.dest.vregId == ix.vregId) ||
+                                    ((U.op == ir::Op::STORE || U.op == ir::Op::STORE_ZP) && U.src2.isVreg() &&
+                                     U.src2.vregId == ix.vregId)))
+                    break;
+            }
+        }
+    }
+}
+
+void IRCodeGen::emitStripedRmw(const ir::Inst& op, const StripedRmw& r) {
+    const ir::Inst& L = *r.load;
+    const ir::Operand& ix = L.src1;
+    const ir::Operand& v = op.src1.isVreg() && op.src1.vregId == L.dest.vregId ? op.src2 : op.src1;
+    bool word = L.resultType == ir::Type::I16;
+    auto at = [&](int k) {
+        long o = L.elemOffset + (long)k * L.stride + (ix.isImm() ? (long)(ix.immVal & 0xFF) : 0);
+        std::string a = L.asmText + (o > 0 ? "+" + std::to_string(o) : o < 0 ? std::to_string(o) : "");
+        return ix.isImm() ? a : a + ",y";
+    };
+    const char* mn = op.op == ir::Op::ADD ? "adc" : op.op == ir::Op::AND ? "and" : op.op == ir::Op::OR ? "ora" : "eor";
+    std::string why = std::string(ir::opName(op.op)) + " into " + L.asmText + "'s element in place";
+    if (word) loadOperand(v); else loadOperandA(v);
+    if (!ix.isImm()) emit("ldy " + directByte(ix, 0));
+    if (op.op == ir::Op::ADD) emit("clc", why);
+    emit(std::string(mn) + " " + at(0), why);
+    emit("sta " + at(0));
+    if (word) {
+        emit("txa");
+        emit(std::string(mn) + " " + at(1));
+        emit("sta " + at(1));
+    }
+    ms_.invalidateAll();
+    storeCache_.vreg = UINT32_MAX;
+}
+
 void IRCodeGen::emitInst(const ir::Inst& inst) {
     // a float constant, load or store done in place (planF32Aliases)
     if (!f32Skip_.empty() && f32Skip_.count(&inst)) return;
+    // a striped element's update in place (planStripedRmw)
+    if (!stripedSkip_.empty() && stripedSkip_.count(&inst)) return;
+    if (!stripedRmw_.empty()) {
+        auto rm = stripedRmw_.find(&inst);
+        if (rm != stripedRmw_.end()) { emitStripedRmw(inst, rm->second); return; }
+    }
     if (emitSelfCall(inst)) return;
     // (measure/opsize: CC45_OPMARK=1 marks each instruction's code, for
     // ca45 --source-map to attribute bytes to IR operations)
@@ -12032,13 +12132,13 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     // (a byte too: the index in Y, as the 16-bit members of
                     // the same element have it)
                     if (size == 2) { emit("lda " + atY(1)); emit("tax"); emit("lda " + atY(0)); }
-                    else { emit("lda " + atY(0)); emit("ldx #0"); }
+                    else { emit("lda " + atY(0)); if (!byteOnlyUses(inst)) emit("ldx #0"); }
                     ms_.invalidateAll();
                     if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
                     break;
                 }
                 loadX();
-                if (size == 1) { emit("lda " + at(0)); emit("ldx #0"); }
+                if (size == 1) { emit("lda " + at(0)); if (!byteOnlyUses(inst)) emit("ldx #0"); }
                 else if (size == 2) { emit("ldx " + at(1)); emit("lda " + at(0)); }
                 else {
                     emit("lda " + at(3)); emit("taz"); emit("lda " + at(2)); emit("tay");

@@ -19,6 +19,10 @@
  *      the array, a call, or the index changed; bytes through Y too; a
  *      signed char -3 + 4 and an int 0xFFFD + 5 as the index (not -3 in Y
  *      with +4 in the address, #1173)
+ *  13  updates in place (#1272): += -= &= |= ^= ++ -- (values before and
+ *      after) on 16-bit and byte members, by a signed char member (-3), a
+ *      local, a cast, -2, the element itself; constant and run-time
+ *      indexes; a sign-extended byte member's value
  */
 #include <string.h>
 
@@ -103,6 +107,53 @@ static unsigned char t12(void) {
     if (ya[d + 4] != 11 || ya[d + 3] != 0 || ya[wi + 5] != 22 || ya[4 + d] != 11) ok = 0;
     ya[d + 5] = 777;
     if (ya[2] != 777) ok = 0;
+    return ok;
+}
+
+struct PQ { unsigned int x; signed char d; unsigned char h; signed int s; };
+static __striped struct PQ pq[10];
+static volatile unsigned char g_k = 7;
+
+static unsigned char t13(void) {
+    unsigned char i, ok = 1, r, k = g_k;
+    unsigned int u = 1000;
+    signed char sd = -5;
+    signed int v;
+    for (i = 0; i < 10; i++) {
+        pq[i].x = 100 + i; pq[i].d = (signed char)(i - 3); pq[i].h = (unsigned char)(250 + i); pq[i].s = -100;
+    }
+    for (i = 0; i < 10; i++) pq[i].x += pq[i].d;          /* 100 + i + i - 3 */
+    for (i = 0; i < 10; i++) if (pq[i].x != 97 + 2 * i) ok = 0;
+    i = 2;
+    pq[i].x -= 5;                                        /* 96 */
+    pq[i].x &= 0xFFF0;                                   /* 96 */
+    pq[i].x |= 0x0101;                                   /* 0x161 */
+    pq[i].x ^= u;                                        /* 0x161 ^ 1000 */
+    if (pq[2].x != (0x161u ^ 1000u)) ok = 0;
+    pq[i].x += sd;                                       /* - 5 */
+    if (pq[2].x != (0x161u ^ 1000u) - 5) ok = 0;
+    pq[i].x += (signed char)k;                           /* + 7 */
+    pq[i].x += pq[i].x;                                  /* doubled */
+    if (pq[2].x != 2 * ((0x161u ^ 1000u) + 2)) ok = 0;
+    pq[3].x += 1000;                                     /* constant index: 103 + 1000 */
+    if (pq[3].x != 1103) ok = 0;
+    pq[i].h += 10;                                       /* 252 + 10 = 6 (wraps) */
+    if (pq[2].h != 6) ok = 0;
+    r = pq[i].h--;                                       /* 6, then 5 */
+    if (r != 6 || pq[2].h != 5) ok = 0;
+    r = ++pq[i].h;                                       /* 6 */
+    if (r != 6 || pq[2].h != 6) ok = 0;
+    v = pq[4].s++;
+    if (v != -100 || pq[4].s != -99) ok = 0;
+    pq[4].s += -2;
+    if (pq[4].s != -101) ok = 0;
+    pq[4].s ^= 0x0F0F;
+    if (pq[4].s != (-101 ^ 0x0F0F)) ok = 0;
+    v = pq[0].d;                                         /* -3 sign-extended */
+    if (v != -3) ok = 0;
+    v = 0;
+    for (i = 0; i < 10; i++) v += pq[i].d;               /* -3 .. 6: 15 */
+    if (v != 15) ok = 0;
     return ok;
 }
 
@@ -223,6 +274,9 @@ int main(void) {
     /* 12 */
     res[11] = t12();
 
-    res[12] = 0xAA;
+    /* 13 */
+    res[12] = t13();
+
+    res[13] = 0xAA;
     return 0;
 }

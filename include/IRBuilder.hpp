@@ -711,6 +711,7 @@ private:
     int stripedSize(const FarElem& el);
     ir::Type stripedMoveType(const FarElem& el);
     ir::Operand stripedLoad(const StripedRef& r, const ir::Operand& index, int off, ir::Type t, ASTNode& at);
+    bool surelyIntExpr(Expression* e, bool& isSigned);   // an integer of known signedness (stripedUpdate's direct form, #1272)
     void stripedStore(const StripedRef& r, const ir::Operand& index, int off, ir::Type t, const ir::Operand& v, ASTNode& at);
     std::string stripedCopyIn(const StripedRef& r, const ir::Operand& index, ASTNode& at);
     void stripedCopyOut(const StripedRef& r, const ir::Operand& index, const ir::Operand& from, ASTNode& at);
