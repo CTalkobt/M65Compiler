@@ -668,5 +668,76 @@ WR=$(./bin/cc45 -O2 -Roptir -c $T/wide.c -o $T/wide.o45 2>&1)
 [ "$(./bin/cc45 -Os -Roptir -c $T/wide.c -o $T/wide.o45 2>&1 | grep -c loop-pointer-bound)" -eq 0 ] && pass ||
     fail "#1272: loop-pointer-bound at -Os"
 
+# #1272 item 6: -fauto-striped (-O2 / -O3 / -Os): a static array used only
+# as a[i] / a[i].m / sizeof with run-time indexes kept as __striped; not a
+# global one, nor one whose address is taken, passed, named in asm, with
+# more constant indexes, of bytes, of over 256 elements, of two dimensions,
+# whose name another declaration has, or whose struct element is copied
+cat > $T/autost.c <<'EOF'
+struct M { unsigned char x; unsigned int hp; };
+struct A { unsigned char n[2]; };
+static unsigned int ok1[50];
+static struct M ok2[8];
+unsigned int global_arr[50];
+static unsigned int taken[8];
+static unsigned int passed_arr[8];
+static unsigned int in_asm[8];
+static unsigned int consts[8];
+static unsigned char bytes_arr[8];
+static unsigned int big[300];
+static unsigned int two[4][4];
+static unsigned int dup_name[8];
+static struct M whole[4];
+static struct A member_arr[4];
+extern unsigned int use(const unsigned int *p);
+unsigned int f(unsigned char i, unsigned int k) {
+    unsigned int s = ok1[i] + ok2[i].hp + global_arr[i] + taken[i] + passed_arr[i] + in_asm[i];
+    unsigned int *p = &taken[1];
+    struct M m = whole[i];
+    { unsigned char dup_name = 3; s += dup_name; }
+    s += consts[0] + consts[1] + consts[i] + bytes_arr[i] + big[k] + two[i][i] + dup_name[i] + m.hp;
+    s += member_arr[i].n[0];
+    __asm__("lda _in_asm");
+    return s + *p + use(passed_arr) + sizeof ok1;
+}
+EOF
+AS=$(./bin/cc45 -O2 -Roptir -c $T/autost.c -o $T/autost.o45 2>&1)
+[ "$(grep -c 'kept as one plane per byte' <<< "$AS")" -eq 2 ] &&
+    grep -q '\[auto-striped\] ok1: 2-byte' <<< "$AS" && grep -q '\[auto-striped\] ok2: 3-byte' <<< "$AS" &&
+    grep -q 'taken: not striped, used other' <<< "$AS" && grep -q 'passed_arr: not striped, used other' <<< "$AS" &&
+    grep -q 'in_asm: not striped, named in asm' <<< "$AS" && grep -q 'consts: not striped, more constant' <<< "$AS" &&
+    grep -q 'dup_name: not striped, its name' <<< "$AS" && grep -q 'whole: not striped, an element of it used whole' <<< "$AS" &&
+    grep -q 'big: not striped, 300 elements' <<< "$AS" && grep -q 'member_arr: not striped, its struct' <<< "$AS" &&
+    ! grep -qE 'global_arr|bytes_arr|two:' <<< "$AS" && pass ||
+    fail "#1272: -fauto-striped decisions: $(tr '\n' ';' <<< "$AS")"
+asc() { ./bin/cc45 "$@" -Roptir -c $T/autost.c -o $T/autost.o45 2>&1 | grep -c 'kept as one plane per byte'; }
+[ "$(asc -O3)" -eq 2 ] && [ "$(asc -Os)" -eq 2 ] && [ "$(asc -O1)" -eq 0 ] && [ "$(asc -O0)" -eq 0 ] &&
+    [ "$(asc -O2 -fno-auto-striped)" -eq 0 ] && [ "$(asc -O1 -fauto-striped)" -eq 2 ] && pass ||
+    fail "#1272: -fauto-striped at -O3 / -Os / -O1 / -O0 / -fno / -O1 -fauto-striped: $(asc -O3) / $(asc -Os) / $(asc -O1) / $(asc -O0) / $(asc -O2 -fno-auto-striped) / $(asc -O1 -fauto-striped) (2 2 0 0 0 2 expected)"
+./bin/cc45 -O2 -S $T/autost.c -o $T/autost.s 2>/dev/null
+grep -qE 'lda _ok1\+50,y' $T/autost.s && grep -qE 'lda _ok2\+(8|16),[xy]' $T/autost.s && pass ||
+    fail "#1272: an auto-striped array read by plane"
+
+# #1272: a striped array's a[j - 1] read with j as the index and the -1 in
+# the address (no 16-bit sum), read once for the test and the copy (the
+# second read the first's value), stored from A/X with the index in Y
+cat > $T/stsort.c <<'EOF'
+static unsigned int a[200];
+void ins(void) {
+    unsigned char i, j; unsigned int v;
+    for (i = 1; i < 200; i++) {
+        v = a[i]; j = i;
+        while (j > 0 && a[j - 1] > v) { a[j] = a[j - 1]; j--; }
+        a[j] = v;
+    }
+}
+EOF
+./bin/cc45 -O2 -S $T/stsort.c -o $T/stsort.s 2>/dev/null
+SR=$(./bin/cc45 -O2 -Roptir -c $T/stsort.c -o $T/stsort.o45 2>&1)
+grep -q 'lda _a-1,y' $T/stsort.s && grep -q 'lda _a+199,y' $T/stsort.s && [ "$(grep -c 'lda _a-1,y' $T/stsort.s)" -eq 1 ] &&
+    ! grep -qE 'sbc|pha|plx' $T/stsort.s && [ "$(grep -c 'stx _a+200,y' $T/stsort.s)" -eq 2 ] &&
+    [ "$(grep -c "_a's element read again" <<< "$SR")" -eq 1 ] && pass ||
+    fail "#1272: a striped a[j - 1]: offset in the address, read once, stored through Y"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

@@ -4,13 +4,36 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
-### cc45: a `__striped` array's 16-bit element read with the index in Y (#1272)
+### cc45: `-fauto-striped`, a static array striped by itself at -O2 / -O3 / -Os (#1272)
 
-- `a[i]` of a `__striped` 16-bit array (or a 16-bit member) is `ldy i` / `lda a+N,y` / `tax` / `lda a,y`, not
-  `ldx i` / `lda a+N,x` / `pha` / `lda a,x` / `plx`: a byte and 6 cycles less a read, and X is left for the loop. A
-  200-element `unsigned int` array's sum, fill and insertion sort (-O2): 187 → 171 bytes (276 as a plain array); the
-  sum's loop keeps its index in Y (`iny` / `cpy`). Test: `test_striped_xemu.c` case 11 (a computed index, a sum, a
-  reversal, two elements in one expression).
+- A `static` array (file scope or a `static` local) of 2 to 256 elements of 2 bytes or more is kept as if declared
+  `__striped` when every use in the file is `a[i]`, `a[i].m` or `sizeof`, no other declaration has its name, no `asm`
+  names it, and its run-time indexes are at least as many as its constant ones (a struct: no bit-field, member array
+  or union, no element copied whole; no address in its initializer). Global arrays are never striped. On from -O2 and
+  at -Os; `-fno-auto-striped` keeps arrays as written; `-Roptir` lists the decisions.
+- A 200-element `static unsigned int` array's sum, fill and insertion sort (-O2): 276 → 141 bytes. The library
+  (objects with a striped array): 19,544 → 19,326 bytes (`hw_raster_cb` 694 → 576, `tgi_polygon` 4,105 → 4,031,
+  `strtof` 1,384 → 1,366). Against Oscar64 1.32 (-O2), two new benchmarks: `ssort` (a 200-element `static unsigned
+  int` insertion sort) 34,183 → 12,327 CIA ticks and 699 → 571 bytes (Oscar64: 22,453 ticks, 998 bytes; with its
+  opt-in `__striped`, 10,126 and 903); `mobs` (64 structs updated 50 frames) 22,390 → 18,743 ticks (Oscar64: 15,315;
+  `__striped` 11,510). The seven benchmarks are unchanged (their arrays are global, over 256 elements or
+  two-dimensional).
+- Tests: `test_auto_striped_xemu.c` (seven modes, `-fno-auto-striped` among them), the decisions in
+  `test_optimizations.sh`.
+
+### cc45: a `__striped` array's element through Y, `a[j - 1]` with the -1 in the address, read once (#1272)
+
+- A byte or 16-bit element (or member) of a `__striped` array is read and written with the index in Y: `ldy i` /
+  `lda a+N,y` / `tax` / `lda a,y` (not `ldx i` / `lda a+N,x` / `pha` / `lda a,x` / `plx`), `sta a,y` / `stx a+N,y`
+  from A / X (not by way of a temporary); the 16-bit and byte members of one element share the index register.
+- `a[i + c]`, `a[c + i]`, `a[i - c]` with an 8-bit unsigned `i` index with `i` and put `c` in each plane's address
+  (`lda a-1,y`): no 16-bit sum, no widening of `i`. A signed or wider `i` is indexed by the low byte of `i + c`, added
+  in 8 bits (a `signed char` -3 in Y would be 253, #1173).
+- An element read again with nothing between that can change it (no store to the array, call, asm, or write of the
+  index; one block or blocks of one predecessor each) is the earlier read's value (`-fcse`).
+- A 200-element `__striped unsigned int` array's sum, fill and insertion sort (-O2): 187 → 141 bytes; the sort's
+  inner loop keeps `a[j - 1]` in A / X from the test to the copy. Tests: `test_striped_xemu.c` cases 11 and 12,
+  `test_optimizations.sh`.
 
 ### cc45: 16-bit arrays through stepped pointers; the index's doubling without the stack (#1272)
 

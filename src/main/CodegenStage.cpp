@@ -92,6 +92,8 @@ void CodegenStage::generateIR() {
     builder.stringCompareInlineBytes = optimizationLevel_ >= 3 ? 8 : 1;
     builder.strcpyLiteralAsMemcpy = optimizationLevel_ >= 3;
     builder.loopIdioms = optOn("LoopIdioms");
+    builder.autoStriped = optOn("AutoStriped");
+    builder.autoStripedTrace = traceIROpt_ ? &std::cerr : nullptr;
     builder.futureWarnings = futureWarnings_;
     builder.maxInlineIRSize = maxInlineIRSize_;
     builder.maxUnrollBytes = maxUnrollBytes_;
