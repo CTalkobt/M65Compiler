@@ -650,7 +650,21 @@ int AssemblerParser::addNameToken(const std::string& name) {
     return at;
 }
 
-bool AssemblerParser::optimize() { return AssemblerOptimizer::optimize(this, verboseOptimizer, traceMachState); }
+bool AssemblerParser::optimize() {
+    // (a file with undocumented instructions, #1241: its rewrites are not
+    // checked against what those read and write; left as written)
+    if (AssemblerOpcodeDatabase::undocumented()) {
+        for (const auto& s : statements)
+            if (!s->deleted && s->type == Statement::INSTRUCTION &&
+                (AssemblerOpcodeDatabase::isUndocumentedMnemonic(s->instr.mnemonic) ||
+                 (s->instr.mnemonic == "nop" && s->instr.mode != AddressingMode::IMPLIED))) {
+                if (!undocNoted_ && verboseOptimizer) std::cerr << currentSourceFile_ << ": undocumented instructions: the optimizer leaves the file as written" << std::endl;
+                undocNoted_ = true;
+                return false;
+            }
+    }
+    return AssemblerOptimizer::optimize(this, verboseOptimizer, traceMachState);
+}
 
 void AssemblerParser::emitExpressionCode(std::vector<uint8_t>& binary, const std::string& target, int tokenIndex, const std::string& scopePrefix) {
     M65Emitter e(binary, getZPStart()); e.setSpBase(getSpBase());
@@ -2081,7 +2095,8 @@ void AssemblerParser::pass1() {
                 // ($EA is the 6502's NOP, the 45GS02's EOM: nop only on the 6502, #384)
                 if (stmt->instr.mnemonic == "nop") {
                     if (!cpu6502) throwAt(stmt->line, 1, "nop disallowed (it is eom on the 45GS02; .cpu 6502 allows it)");
-                    stmt->instr.mnemonic = "eom";
+                    // (6502x / 6510x: kept, for the NOPs with an operand, #1241)
+                    if (!AssemblerOpcodeDatabase::undocumented()) stmt->instr.mnemonic = "eom";
                 }
                 // ($42 $42 $42: a 32-bit negate only on newer cores (mega65-core #645,
                 // as xemu emulates it); older ones run it as three NEGs, A alone
@@ -3426,6 +3441,8 @@ bool AssemblerParser::cpuByName(const std::string& name, bool& is6502) {
     std::transform(n.begin(), n.end(), n.begin(), ::tolower);
     if (!n.empty() && n[0] == '_') n.erase(0, 1);   // (KickAssembler's _6502, _45gs02)
     if (n == "6502" || n == "6510") { is6502 = true; return true; }
+    // the undocumented instructions too (#1241: AssemblerOpcodeDatabase::setUndocumented)
+    if (n == "6502x" || n == "6510x") { is6502 = true; AssemblerOpcodeDatabase::setUndocumented(true); return true; }
     if (n == "45gs02" || n == "4510" || n == "m65") { is6502 = false; return true; }
     return false;
 }

@@ -711,8 +711,8 @@ for t in test_cmpvalue_xemu test_bss_fill_xemu; do
             fail "--source of $n.prg: $(cmp $C/$n.prg $C/$n.rt.prg 2>&1 | head -1)"
     done
 done
-# a C64 program: its BASIC stub and a table as .byte (--data), lax as .byte
-# with its name, the KERNAL's names as equates, a routine only a pointer
+# a C64 program: its BASIC stub and a table as .byte (--data), lax by name
+# (.cpu 6510x, #1241), the KERNAL's names as equates, a routine only a pointer
 # reaches (--entry), labels; a 16-bit branch an 8-bit one would do as .byte
 printf '        .cpu 6502\n        * = $0801\n        .byte $0b, $08, $0a, $00, $9e, $32, $30, $36, $31, $00, $00, $00\nstart:  ldx #0\nloop:   lda msg,x\n        beq done\n        jsr $ffd2\n        inx\n        bne loop\ndone:   .byte $a7, $10\n        rts\nmsg:    .byte $48, $49, $00\nother:  inc $d020\n        rts\n' > $C/c64.s
 $AS -O0 $C/c64.s -o $C/c64.prg >/dev/null 2>&1
@@ -720,11 +720,19 @@ out=$($OD --source --data '$081d-$081f' --entry '$0820' $C/c64.prg)
 echo "$out" > $C/c64.s45
 CA45_OPTIMIZE=0 $AS $C/c64.s45 -o $C/c64.rt.prg >/dev/null 2>&1 && cmp -s $C/c64.prg $C/c64.rt.prg &&
     pass "--source of a C64 program assembles back" || fail "--source c64: $(cmp $C/c64.prg $C/c64.rt.prg 2>&1)"
-assert_contains "--source: .cpu 6502 for 6510 code" "$out" "        .cpu 6502"
+assert_contains "--source: .cpu 6510x for 6510 code" "$out" "        .cpu 6510x"
 assert_contains "--source: a name outside as an equate" "$out" "CHROUT = \$FFD2"
 assert_contains "--source: the name in the operand" "$out" "jsr CHROUT"
 assert_contains "--source: the BASIC stub as .byte" "$out" ".byte \$0b, \$08, \$0a, \$00, \$9e, \$32, \$30, \$36"
-assert_contains "--source: an undocumented opcode as .byte, named" "$out" "; lax \$10 (undocumented)"
+assert_contains "--source: an undocumented opcode ca45 assembles, by name" "$out" "        lax \$10"
+# one ca45 does not assemble (ane, unstable) or not to that byte (anc #: $2B) as .byte, named
+printf '        * = $2000\n        .byte $8b, $01, $2b, $0f\n        rts\n' > $C/un.s
+$AS -O0 $C/un.s -o $C/un.bin >/dev/null 2>&1
+out2=$($OD --source -S none --cpu 6510 -b '$2000' $C/un.bin)
+echo "$out2" > $C/un.s45
+CA45_OPTIMIZE=0 $AS $C/un.s45 -o $C/un.rt.bin >/dev/null 2>&1 && cmp -s $C/un.bin $C/un.rt.bin &&
+    echo "$out2" | grep -q "; ane #\$01 (undocumented)" && echo "$out2" | grep -q "; anc #\$0f (undocumented)" &&
+    pass "--source: undocumented opcodes ca45 does not assemble as .byte" || fail "--source ane/anc: $out2"
 assert_contains "--source: a label at a target" "$out" "L_080F:"
 assert_contains "--source: an operand naming it" "$out" "bne L_080F"
 assert_contains "--source: --data as .byte" "$out" ".byte \$48, \$49, \$00"

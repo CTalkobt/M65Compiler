@@ -5,6 +5,7 @@
 #include "AssemblerLexer.hpp"
 #include "AssemblerOptimizer.hpp"
 #include "AssemblerParser.hpp"
+#include "AssemblerOpcodeDatabase.hpp"
 #include "Version.hpp"
 
 #include <cstring>
@@ -64,14 +65,15 @@ AssembleResult assemble(const std::string& source, const AssembleOptions& option
             result.errors.push_back(macroError);
             return result;
         }
+        AssemblerOpcodeDatabase::setUndocumented(false);   // (this source's .cpu 6502x and options.cpu turn it on)
+        bool is6502 = false;
+        if (!AssemblerParser::cpuByName(options.cpu, is6502)) {
+            result.errors.push_back("error: unknown CPU '" + options.cpu + "' (6502, 6510, 6502x, 6510x, 45gs02, 4510)");
+            return result;
+        }
         AssemblerLexer lexer(expanded);
         std::vector<AssemblerToken> sourceTokens = lexer.tokenize();
         tokens.insert(tokens.end(), sourceTokens.begin(), sourceTokens.end());
-        bool is6502 = false;
-        if (!AssemblerParser::cpuByName(options.cpu, is6502)) {
-            result.errors.push_back("error: unknown CPU '" + options.cpu + "' (6502, 6510, 45gs02, 4510)");
-            return result;
-        }
         AssemblerParser parser(tokens, options.symbols);
         parser.cpu6502 = is6502;
         parser.setSourceFile(kSourceName);

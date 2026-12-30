@@ -632,7 +632,7 @@ int main(int argc, char** argv) {
         } else if ((arg == "--cpu" && i + 1 < (int)allArgs.size()) || arg.rfind("--cpu=", 0) == 0) {
             std::string name = arg == "--cpu" ? allArgs[++i] : arg.substr(6);
             if (!AssemblerParser::cpuByName(name, cpu6502)) {
-                std::cerr << "ca45: error: unknown CPU '" << name << "' (6502, 6510, 45gs02, 4510)" << std::endl;
+                std::cerr << "ca45: error: unknown CPU '" << name << "' (6502, 6510, 6502x, 6510x, 45gs02, 4510)" << std::endl;
                 return 1;
             }
         } else if ((arg == "--target" && i + 1 < (int)allArgs.size()) || arg.rfind("--target=", 0) == 0) {

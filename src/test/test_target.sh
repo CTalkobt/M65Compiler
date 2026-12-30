@@ -123,5 +123,64 @@ else
     echo "SKIP: the C64 PRG on mmemu (mmemu-cli not installed)"
 fi
 
+# the 6502's stable undocumented instructions (#1241): .cpu 6510x / --cpu 6502x
+cat > $T/u.s <<'EOF2'
+    .cpu 6510x
+    * = $1000
+    lax $12
+    lax $12,y
+    lax $1234
+    lax $1234,y
+    lax ($12,x)
+    lax ($12),y
+    sax $12
+    sax $12,y
+    sax $1234
+    sax ($12,x)
+    dcp $12
+    dcp $1234,x
+    dcp ($12),y
+    isc $12,x
+    isc $1234,y
+    slo $12
+    rla $1234
+    sre ($12,x)
+    rra $12,x
+    anc #$0f
+    alr #$fe
+    arr #$80
+    sbx #3
+    nop #1
+    nop $12
+    nop $12,x
+    nop $1234
+    nop $1234,x
+    nop
+EOF2
+want="a712b712af3412bf3412a312b312871297128f34128312c712df3412d312f712fb341207122f341243127712"
+want="${want}0b0f4bfe6b80cb03800104121412"
+want="${want}0c34121c3412ea"
+./bin/ca45 -O2 $T/u.s -o $T/u.bin > $T/u.log 2>&1 && [ "$(xxd -p $T/u.bin | tr -d '\n')" = "$want" ] && pass ||
+    fail ".cpu 6510x: $(xxd -p $T/u.bin | tr -d '\n') (want $want) $(head -3 $T/u.log)"
+# objdump45 --source --cpu 6510 writes them by name (.cpu 6510x): assembled back the same
+./bin/objdump45 --source --cpu 6510 $T/u.bin > $T/u_src.s 2>&1 && ./bin/ca45 $T/u_src.s -o $T/u_rt.bin > /dev/null 2>&1 &&
+    cmp -s $T/u.bin $T/u_rt.bin && grep -q '^ *lax \$12$' $T/u_src.s && pass || fail "objdump45 --source of 6510x code ($T/u_src.s)"
+# under --target=c64 too (the lowering leaves them alone)
+printf '    .cpu 6510x\n    * = $1000\n    lax $12\n    ldx #0\n    rts\n' > $T/u6.s
+./bin/ca45 --target=c64 $T/u6.s -o $T/u6.bin > $T/u6.log 2>&1 && [ "$(xxd -p $T/u6.bin)" = "a712a20060" ] && pass ||
+    fail "--target=c64 with .cpu 6510x: $(xxd -p $T/u6.bin) $(head -3 $T/u6.log)"
+# --cpu 6502x without the directive; the optimizer leaves the file as written
+printf '    * = $1000\n    lda #1\n    lda #2\n    sax $10\n    rts\n' > $T/u2.s
+./bin/ca45 -O2 --cpu 6502x $T/u2.s -o $T/u2.bin > $T/u2.log 2>&1 && [ "$(xxd -p $T/u2.bin)" = "a901a902871060" ] && pass ||
+    fail "--cpu 6502x: $(xxd -p $T/u2.bin) $(head -3 $T/u2.log)"
+# without 6510x the names are plain names (a label), and on the 45GS02 too
+printf '    * = $1000\nlax:\n    .word lax\n' > $T/u3.s
+./bin/ca45 $T/u3.s -o $T/u3.bin > /dev/null 2>&1 && [ "$(xxd -p $T/u3.bin)" = "0010" ] && pass || fail "lax as a label: $(xxd -p $T/u3.bin)"
+printf '    .cpu 6502\n    * = $1000\n    lax $12\n' > $T/u4.s
+! ./bin/ca45 $T/u4.s -o $T/u4.bin > /dev/null 2>&1 && pass || fail ".cpu 6502 took lax"
+# the unstable ones are not there; 45GS02 instructions still refused
+printf '    .cpu 6510x\n    * = $1000\n    ldz #1\n' > $T/u5.s
+! ./bin/ca45 $T/u5.s -o $T/u5.bin > /dev/null 2>&1 && pass || fail ".cpu 6510x took ldz"
+
 echo "Target tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

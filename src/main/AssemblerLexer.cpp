@@ -1,10 +1,18 @@
 #include <cstring>
 #include "AssemblerLexer.hpp"
+#include "AssemblerOpcodeDatabase.hpp"
+#include <regex>
 #include <cctype>
 #include <set>
 #include <algorithm>
 
-AssemblerLexer::AssemblerLexer(const std::string& source) : source(source), pos(0), line(1), column(1) {}
+AssemblerLexer::AssemblerLexer(const std::string& source) : source(source), pos(0), line(1), column(1) {
+    // .cpu 6502x / 6510x: the undocumented instructions are mnemonics (#1241)
+    static const std::regex undoc(R"((^|\n)[ \t]*(?:[A-Za-z_@][\w.]*:)?[ \t]*\.cpu[ \t]+"?_?(6502|6510)[xX]\b)",
+                                  std::regex::icase);
+    if (source.find("cpu") != std::string::npos || source.find("CPU") != std::string::npos)
+        if (std::regex_search(source, undoc)) AssemblerOpcodeDatabase::setUndocumented(true);
+}
 
 std::vector<AssemblerToken> AssemblerLexer::tokenize() {
     std::vector<AssemblerToken> tokens;
@@ -298,7 +306,8 @@ AssemblerToken AssemblerLexer::lexIdentifierOrInstruction() {
     else if (upperValue == "DEQ") upperValue = "DECQ";
     else if (upperValue == "ORQ") upperValue = "ORAQ";   // the MEGA65 Book's name
 
-    if (instructions.count(upperValue)) {
+    if (instructions.count(upperValue) ||
+        (AssemblerOpcodeDatabase::undocumented() && AssemblerOpcodeDatabase::isUndocumentedMnemonic(upperValue))) {
         lastRaw_ = value;
         return {AssemblerTokenType::INSTRUCTION, upperValue, startLine, startCol};
     }
@@ -308,7 +317,9 @@ AssemblerToken AssemblerLexer::lexIdentifierOrInstruction() {
         size_t dot = upperValue.rfind('.');
         static const std::set<std::string> suffixes = {"IMM", "ZP", "ABS", "IND", "XIND", "INDY", "INDZ", "ACCUM", "A"};
         if (dot != std::string::npos && dot > 0 && suffixes.count(upperValue.substr(dot + 1)) &&
-            upperValue.find('.') == dot && instructions.count(upperValue.substr(0, dot))) {
+            upperValue.find('.') == dot && (instructions.count(upperValue.substr(0, dot)) ||
+                (AssemblerOpcodeDatabase::undocumented() &&
+                 AssemblerOpcodeDatabase::isUndocumentedMnemonic(upperValue.substr(0, dot))))) {
             lastRaw_ = value;
             return {AssemblerTokenType::INSTRUCTION, upperValue, startLine, startCol};
         }
