@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an array cast to a struct pointer, indexed, steps by the struct's size (#1328)
+
+- `((struct S *)buf)[i]`, a cast to a pointer to a struct, union or fixed-point type, indexed: the
+  element size came from the pointee's IR type, which for an aggregate is no scalar, so the index
+  stepped by 2 instead of `sizeof(struct S)` (and `((struct S *)buf)[3]` was `buf + 6`), silently, at
+  every optimization level. It now comes from the cast's type name, as for `struct S *p = ...; p[i]`
+  and `(struct S *)buf + i`. Casts to scalar pointers (`(unsigned char *)`, `(long *)`) were right.
+- Test: `test_cast_struct_index_xemu.c` (ZP, stack, -O0, -O1; fails with v1.8.5).
+
 ### deploy45 u64, dbg45 --u64: uploads deleted from the Ultimate's /Temp
 - The C64 Ultimate (firmware 3.14) keeps every POST body as `/Temp/tempNNNN` and never deletes it; with some 300 there
   every upload is refused (the cause of the refusals the DMA fallback works around). deploy45 u64 (a PRG) and dbg45's
