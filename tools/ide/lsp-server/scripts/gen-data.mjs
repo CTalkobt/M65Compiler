@@ -3,6 +3,7 @@
 // the suite's own sources so they say what the tools do (#198):
 //
 //   data/opcodes.json          ca45's instructions and addressing modes
+//   data/machine-symbols.json  the MEGA65's and the C64's ROM and I/O names
 //                              (src/main/AssemblerOpcodeDatabase.cpp), the
 //                              quad ones in the MEGA65 Book's modes, the
 //                              40 MHz cycles (src/main/CpuCycles.cpp), and
@@ -30,7 +31,9 @@ const DATA = process.env.GEN_DATA_OUT ? path.resolve(process.env.GEN_DATA_OUT) :
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf-8');
 const write = (name, obj) => {
   fs.writeFileSync(path.join(DATA, name), JSON.stringify(obj, null, 1) + '\n');
-  console.log(`${name}: ${Object.values(obj)[1]?.length ?? ''} entries`);
+  const v = Object.values(obj)[1];
+  const count = Array.isArray(v) ? v.length : Object.values(v || {}).reduce((a, x) => a + (x.length || 0), 0);
+  console.log(`${name}: ${count} entries`);
 };
 
 // ---------------------------------------------------------------- opcodes
@@ -95,7 +98,18 @@ function parseArray(src, name) {
 
 function opcodes() {
   const db = read('src/main/AssemblerOpcodeDatabase.cpp');
-  const fast = parseArray(read('src/main/CpuCycles.cpp'), 'k45Fast');
+  const cyc = read('src/main/CpuCycles.cpp');
+  const fast = parseArray(cyc, 'k45Fast');
+  // the 6502's (6510's) documented opcodes and their cycles (#1309: a C64
+  // source's completion and hover)
+  const nmos = parseArray(cyc, 'kNmos6502');
+  const docm = /kDocumented\s*=\s*\{([^}]*)\}/.exec(cyc);
+  if (!docm) throw new Error('kDocumented not found');
+  // (the 6502's 56 mnemonics, NOP as ca45's EOM: RTN's implied form is RTS's opcode)
+  const NMOS_MN = new Set(('adc and asl bcc bcs beq bit bmi bne bpl brk bvc bvs clc cld cli clv cmp cpx cpy dec dex dey ' +
+    'eor eom inc inx iny jmp jsr lda ldx ldy lsr ora pha php pla plp rol ror rti rts sbc sec sed sei sta stx sty tax ' +
+    'tay tsx txa txs tya').split(' '));
+  const documented = new Set(docm[1].split(',').map((x) => x.trim()).filter(Boolean).map(Number));
   const byM = new Map();
   for (const m of db.matchAll(/\{\{"([a-z0-9]+)",\s*AddressingMode::([A-Z0-9_]+)\},\s*0x([0-9A-Fa-f]{2})\}/g)) {
     const [, mn, mode, hex] = m;
@@ -122,8 +136,11 @@ function opcodes() {
       const text = MODE_TEXT[e.mode] ?? e.mode;
       if (seen.has(text)) continue;
       seen.add(text);
-      modes.push({ mode: text, opcode: e.opcode, bytes: prefix + e.opcode.toString(16).toUpperCase().padStart(2, '0'),
-        cycles40: fast[e.opcode] || null });
+      const m = { mode: text, opcode: e.opcode, bytes: prefix + e.opcode.toString(16).toUpperCase().padStart(2, '0'),
+        cycles40: fast[e.opcode] || null };
+      // ((zp),Z and [zp],Z share (zp)'s opcode on the 6502 only by number)
+      if (!prefix && documented.has(e.opcode) && NMOS_MN.has(mn) && !/Z$|SP/.test(text)) { m.on6502 = true; m.cycles6502 = nmos[e.opcode]; }
+      modes.push(m);
     }
     const order = Object.values(MODE_TEXT);
     modes.sort((a, b) => order.indexOf(a.mode) - order.indexOf(b.mode));
@@ -259,7 +276,24 @@ function pragmas() {
   return { generatedFrom: 'doc/bin/cc45.md', pragmas: out };
 }
 
+// ---------------------------------------------------------------- machine symbols
+// lib/symbols/<machine>.sym ($addr NAME comment): the KERNAL's, BASIC's and the
+// I/O registers' names, offered by machine (#1309)
+function machineSymbols() {
+  const out = {};
+  for (const machine of ['mega65', 'c64']) {
+    const list = [];
+    for (const line of read(`lib/symbols/${machine}.sym`).split('\n')) {
+      const m = /^\$([0-9A-Fa-f]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(.*)$/.exec(line);
+      if (m) list.push({ name: m[2], address: parseInt(m[1], 16), description: m[3].trim() });
+    }
+    out[machine] = list;
+  }
+  return { generatedFrom: 'lib/symbols/mega65.sym, lib/symbols/c64.sym', machines: out };
+}
+
 fs.mkdirSync(DATA, { recursive: true });
+write('machine-symbols.json', machineSymbols());
 write('pragmas.json', pragmas());
 write('opcodes.json', opcodes());
 write('directives.json', directives());

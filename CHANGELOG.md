@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Language server: completion and hover by CPU (#1309)
+
+- An assembly file's CPU comes from its `.cpu`, else `--cpu` / `--target` in `m65.asflags` (`m65.target`). For the
+  6502 completion and hover offer only its 56 documented instructions, with 6510 cycle counts; with
+  `--target=c64` the 45GS02's instructions stay (ca45 lowers them), marked "(lowered)".
+- The machine's ROM and I/O names (`lib/symbols/c64.sym`, `mega65.sym`) in operand completion and hover
+  (`data/machine-symbols.json`, made by `gen-data`).
 ### C64 target: the tune player, and a C64 Ultimate's SIDs (#1302)
 
 - `<audio_tune.h>` on the C64: tune45's tunes play as on the MEGA65 (the same data, plain or coded; PAL or NTSC

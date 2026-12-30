@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { parseDiagnostics } from './diagnostics/parseDiagnostics';
 import { WorkspaceIndex } from './indexer/workspaceIndex';
 import { includeDirs, resolveFlags, resolveSettings, resolveTool, withTarget } from './config';
-import { identAt, loadReferenceData, wordAt } from './providers/data';
+import { cpuOf, identAt, loadReferenceData, opcodeFor, wordAt } from './providers/data';
+import { CompletionProvider } from './providers/completion';
 import { CSymbolScanner } from './indexer/cSymbolScanner';
 import { AsmSymbolScanner } from './indexer/asmSymbolScanner';
 import { SymbolKind } from './indexer/symbolTypes';
@@ -164,6 +165,62 @@ describe('reference data', () => {
     assert.ok(data.directives.has('byte') && data.directives.has('segment'));
     assert.ok(data.pragmas.some((p) => p.name === 'cc45 overlay'));
     assert.match(data.keywords.get('int')!.description, /Unsigned unless/);
+  });
+  test('the 6502\'s instructions and cycles; the CPU of a source (#1309)', () => {
+    let modes = 0;
+    const mn: string[] = [];
+    for (const o of data.opcodes.values()) {
+      const f = opcodeFor(o, '6502');
+      if (!f) continue;
+      mn.push(f.mnemonic);
+      modes += new Set(f.modes.map((m) => m.opcode)).size;
+    }
+    assert.equal(mn.length, 56);
+    assert.equal(modes, 151);
+    assert.ok(mn.includes('NOP') && !mn.includes('LDZ') && !mn.includes('BRA') && !mn.includes('MAP'));
+    const lda = opcodeFor(data.opcodes.get('lda')!, '6502')!;
+    assert.ok(!lda.modes.some((m) => m.mode.endsWith('Z')));
+    assert.equal(lda.modes.find((m) => m.mode === '(zp),Y')!.cycles6502, 5);
+    assert.equal(cpuOf('  .cpu 6510\n lda #1', []), '6502');
+    assert.equal(cpuOf('  .cpu _45gs02\n', ['--cpu', '6502']), '45gs02');
+    assert.equal(cpuOf('', ['--cpu=6502']), '6502');
+    assert.equal(cpuOf('', ['--target=c64']), 'c64');
+    assert.equal(cpuOf('; .cpu 6502 in a comment\n', []), '45gs02');
+    assert.equal(data.machineSymbols.get('c64')!.find((x) => x.name === 'CHROUT')!.address, 0xFFD2);
+  });
+  test('completion and hover by CPU (#1309)', () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'lsp-cpu-'));
+    try {
+      const index = new WorkspaceIndex(ws);
+      let flags: string[] = [];
+      const comp = new CompletionProvider(data, index, () => flags);
+      const hov = new HoverProvider(data, index, () => undefined, () => flags);
+      const doc = (text: string) => TextDocument.create(pathToFileURL(path.join(ws, 'a.s45')).toString(), 'm65-asm', 1, text);
+      const labels = (text: string, line: number, ch: number) =>
+        comp.onCompletion({ textDocument: { uri: '' }, position: { line, character: ch } }, doc(text)).map((i) => i.label);
+      assert.ok(labels(' ld', 0, 3).includes('ldz'));
+      assert.ok(!labels(' .cpu 6502\n ld', 1, 3).includes('ldz'));
+      assert.ok(labels(' .cpu 6502\n ld', 1, 3).includes('ldy'));
+      flags = ['--cpu', '6502'];
+      assert.ok(!labels(' br', 0, 3).includes('bra'));
+      flags = ['--target=c64'];
+      assert.ok(labels(' br', 0, 3).includes('bra'));
+      assert.ok(labels(' jsr CHR', 0, 8).includes('CHROUT'));
+      flags = [];
+      assert.ok(labels(' jsr CHR', 0, 8).includes('CHROUT'));     // (the MEGA65's KERNAL too)
+      const h = (text: string, line: number, ch: number) =>
+        (hov.onHover({ textDocument: { uri: '' }, position: { line, character: ch } }, doc(text))?.contents as { value: string })?.value ?? '';
+      assert.match(h(' .cpu 6502\n lda #1', 1, 2), /cycles \(6510\)/);
+      assert.doesNotMatch(h(' .cpu 6502\n lda #1', 1, 2), /\(zp\),Z/);
+      assert.match(h(' .cpu 6502\n ldz #1', 1, 2), /not a 6502 instruction/);
+      assert.match(h(' .cpu 6502\n nop', 1, 2), /\*\*NOP\*\*/);
+      assert.match(h(' lda #1', 0, 2), /40 MHz/);
+      flags = ['--target=c64'];
+      assert.match(h(' ldz #1', 0, 2), /lowered/);
+      assert.match(h(' jsr CHROUT', 0, 7), /\$FFD2/);
+    } finally {
+      fs.rmSync(ws, { recursive: true, force: true });
+    }
   });
   test('words', () => {
     assert.equal(wordAt('    lda.abs $12', 6)!.word, 'lda.abs');
