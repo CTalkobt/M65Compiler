@@ -48,6 +48,8 @@ static void printUsage(const char* progName) {
     std::cout << "  -M <file>      Write detailed linker map file (segments, objects, symbols)" << std::endl;
     std::cout << "  -g             Write the debug information to <output>.dbg (JSON: lines, functions," << std::endl;
     std::cout << "                 variables, types; for a debugger)" << std::endl;
+    std::cout << "  --no-dbgmon    With -g and --target=c64: leave out dbg45's monitor (c64/dbgmon.s45, which" << std::endl;
+    std::cout << "                 debugging on a C64 Ultimate needs: dbg45 --u64)" << std::endl;
     std::cout << "  --no-thunks    Error on calling convention mismatches (no thunk generation)" << std::endl;
     std::cout << "  --no-sac-overlay  Give every static-allocation function its own storage" << std::endl;
     std::cout << "  --no-gc        Keep every library member pulled in, also those only dropped code" << std::endl;
@@ -159,6 +161,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> keepSyms;
     std::string mapFile;
     bool debugFile = false;   // -g: <output>.dbg
+    bool noDbgmon = false;    // --no-dbgmon: no dbg45 monitor in a -g C64 program
     uint32_t textBase = 0x2000; // sensible MEGA65 default
     bool textBaseSet = false;
     uint32_t dataBase = 0; bool dataBaseSet = false;
@@ -201,6 +204,7 @@ int main(int argc, char** argv) {
         else if (arg == "-b" && i + 1 < argc) { bssBase = parseAddr(arg, argv[++i]); bssBaseSet = true; }
         else if (arg == "-z" && i + 1 < argc) { zpBase = parseAddr(arg, argv[++i]); zpBaseSet = true; }
         else if (arg == "--no-thunks") { thunkMode = O45Linker::THUNK_ERROR; }
+        else if (arg == "--no-dbgmon") { noDbgmon = true; }
         else if (arg == "--no-lto") { lto = false; }
         else if (arg.rfind("--lto-report=", 0) == 0) { ltoReport = arg.substr(13); }
         else if (arg == "--no-sac-overlay") { sacOverlay = false; }
@@ -440,6 +444,9 @@ int main(int argc, char** argv) {
     linker.setTextBase(textBase);
     linker.setBasePageLayout(target->poolEnd, target->zarHi);
     linker.setCpu6502(target->cpu == cc45target::Cpu::M6502);   // (the C64's KERNAL keeps $90-$FA)
+    // a C64 program with -g: dbg45's monitor (#1308), which a C64 Ultimate's
+    // debugging needs (its REST API has no CPU monitor)
+    if (debugFile && !noDbgmon && target->cpu == cc45target::Cpu::M6502) linker.addRequired("___dbgmon_init");
     if (dataBaseSet) linker.setDataBase(dataBase);
     if (bssBaseSet)  linker.setBssBase(bssBase);
     if (zpBaseSet)   linker.setZpBase(zpBase);

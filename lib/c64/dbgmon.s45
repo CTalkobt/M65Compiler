@@ -1,0 +1,156 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/dbgmon.s45 — dbg45's monitor on a C64 (#1308): what lets dbg45 debug a
+; program on a C64 Ultimate, whose REST API reads and writes memory (by DMA,
+; the CPU running on) but has no CPU monitor. ln45 links it into a C64
+; program linked with -g (unless --no-dbgmon); crt0_c64 calls
+; ___dbgmon_init before main.
+;
+; The mailbox, __dbgmon (its address in the .dbg file's symbols), laid out as
+; m65ide's C64 Ultimate monitor's (m65ide #60, its C64Monitor.h), so one
+; debugger can drive either:
+;   +0  state: 0 running; 1 stopped at a BRK (a breakpoint dbg45 wrote: the
+;       PC is the BRK's own address); 2 stopped by the break request (the PC
+;       is the next instruction's)
+;   +1  command: dbg45 writes 1 to resume (the monitor clears it)
+;   +2  request: dbg45 writes 1 to stop the program (the IRQ wedge clears it)
+;   +3  A, +4 X, +5 Y, +6 P, +7 SP, +8/+9 PC: where it stopped (dbg45 may
+;       change A, X, Y, P and the PC before it resumes)
+;   +10/+11 the IRQ vector the wedge replaced (CINV as it was)
+;   +12 stops: one more each stop (a new stop told from the last, however
+;       soon it comes)
+;   +13 $44 +14 $4D ("DM" in ASCII): dbg45 checks them
+;
+; A breakpoint is a BRK ($00) that dbg45 writes over the instruction (and
+; puts back); the KERNAL's IRQ entry ($FF48) finds the B flag and jumps
+; through CBINV ($0316), here. The break request is checked by a wedge on
+; CINV ($0314), every 1/60 s; the KERNAL's handler runs after it. While
+; stopped the program waits here with interrupts off.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___dbgmon_init, __dbgmon
+
+CINV  = $0314
+CBINV = $0316
+
+.segment "data"
+__dbgmon:
+__dm_state: .byte 0
+__dm_go:    .byte 0
+__dm_break: .byte 0
+__dm_a:     .byte 0
+__dm_x:     .byte 0
+__dm_y:     .byte 0
+__dm_p:     .byte 0
+__dm_sp:    .byte 0
+__dm_pc:    .word 0
+__dm_irq:   .word 0         ; CINV as it was (the KERNAL's $EA31)
+__dm_stops: .byte 0
+            .byte $44, $4D     ; "DM" in ASCII (a quoted letter is PETSCII)
+__dm_why:   .byte 0         ; (the state to come: 1 a BRK, 2 the request)
+
+.segment "code"
+
+proc ___dbgmon_init
+    php
+    sei
+    lda CINV
+    sta __dm_irq
+    lda CINV+1
+    sta __dm_irq+1
+    lda #<__dm_irqin
+    sta CINV
+    lda #>__dm_irqin
+    sta CINV+1
+    lda #<__dm_brkin
+    sta CBINV
+    lda #>__dm_brkin
+    sta CBINV+1
+    plp
+    rts
+endproc
+
+; CINV: the break request, then the KERNAL's handler
+proc __dm_irqin
+    lda __dm_break
+    beq @on
+    lda #0
+    sta __dm_break
+    lda #2
+    sta __dm_why
+    jsr __dm_stop
+@on:
+    jmp (__dm_irq)
+endproc
+
+; CBINV: a breakpoint's BRK
+proc __dm_brkin
+    lda #1
+    sta __dm_why
+    jsr __dm_stop
+    pla                     ; (the KERNAL's frame: Y, X, A, then RTI's)
+    tay
+    pla
+    tax
+    pla
+    rti
+endproc
+
+; The stop: the registers from the stack's frame into the mailbox, wait for
+; go, back into the frame. The frame (after this call's return address):
+; $0103,x Y, $0104 X, $0105 A, $0106 P, $0107/$0108 the PC RTI goes to
+proc __dm_stop
+    tsx
+    lda $0103,x
+    sta __dm_y
+    lda $0104,x
+    sta __dm_x
+    lda $0105,x
+    sta __dm_a
+    lda $0106,x
+    sta __dm_p
+    txa                     ; the program's SP: before the interrupt
+    clc
+    adc #8
+    sta __dm_sp
+    lda $0107,x
+    sta __dm_pc
+    lda $0108,x
+    sta __dm_pc+1
+    lda __dm_why            ; a BRK: its PC + 2 pushed, the BRK's own address
+    cmp #1
+    bne @pcok
+    sec
+    lda __dm_pc
+    sbc #2
+    sta __dm_pc
+    bcs @pcok
+    dec __dm_pc+1
+@pcok:
+    inc __dm_stops
+    lda __dm_why
+    sta __dm_state
+@wait:
+    lda __dm_go
+    beq @wait
+    lda #0
+    sta __dm_go
+    tsx
+    lda __dm_y
+    sta $0103,x
+    lda __dm_x
+    sta $0104,x
+    lda __dm_a
+    sta $0105,x
+    lda __dm_p
+    sta $0106,x
+    lda __dm_pc
+    sta $0107,x
+    lda __dm_pc+1
+    sta $0108,x
+    lda #0
+    sta __dm_state
+    rts
+endproc

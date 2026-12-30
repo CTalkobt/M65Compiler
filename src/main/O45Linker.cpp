@@ -127,6 +127,7 @@ bool O45Linker::resolveLibraries(std::string& errorMsg) {
         }
     }
     for (const auto& n : forcedUndefined_) undefined.insert(n);   // (the overlay runtime)
+    for (const auto& n : required_) undefined.insert(n);          // (addRequired)
 
     // Track which library members have been pulled in
     std::set<std::string> pulledMembers; // "libname:membername"
@@ -155,10 +156,11 @@ bool O45Linker::resolveLibraries(std::string& errorMsg) {
                 pulledMembers.insert(key);
                 changed = true;
 
-                // Update defined/undefined sets
+                // Update defined/undefined sets (a required name, addRequired:
+                // only by a strong definition, not crt0's weak default)
                 for (const auto& exp : obj.exports) {
                     defined.insert(exp.name);
-                    undefined.erase(exp.name);
+                    if (!(exp.isWeak() && required_.count(exp.name))) undefined.erase(exp.name);
                 }
                 for (const auto& imp : obj.imports) {
                     if (!defined.count(imp.name)) undefined.insert(imp.name);
@@ -408,7 +410,12 @@ void O45Linker::gcSections(size_t numRoots) {
     work.clear();
     for (const auto& name : keepSymbols_) {   // -u
         std::pair<size_t, size_t> d;
-        if (definer(name, d)) mark(d.first, exportUnit(d.first, d.second));
+        // (a required name, addRequired: its strong definition, over a weak
+        // default the live code would otherwise bind to)
+        auto sd = strongDef.find(name);
+        if (required_.count(name) && sd != strongDef.end()) d = sd->second;
+        else if (!definer(name, d)) continue;
+        mark(d.first, exportUnit(d.first, d.second));
     }
     // the initial values of __section variables are copied at startup,
     // used or not (a section can hold data for the hardware: a character set)

@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### dbg45 on a C64 Ultimate (#1308)
+
+- `dbg45 --u64 HOST [--u64-password P]` debugs a C64 program on a C64 Ultimate (or an Ultimate 64) over its REST
+  API: breakpoints, stepping, the call stack, variables, pause, the Debug Adapter Protocol, as in xemu.
+- The API has no CPU monitor, so the program brings one: `lib/c64/dbgmon.s45` (BRK on `CBINV`, a pause wedge on
+  `CINV`, a mailbox laid out as m65ide's #60 monitor's), which `ln45 -g --target=c64` links (`--no-dbgmon`: not)
+  and `crt0_c64` starts. Breakpoints are BRKs dbg45 writes; steps put temporary BRKs where the instruction can go.
+- dbg45's machine is an interface (`include/DbgTarget.hpp`): xemu's monitor or `U64Target`. deploy45's HTTP
+  client moved to `U64Http` for both.
+- `src/test/test_dbg45_u64.sh`, against `src/test/u64_mock.py` (the REST API answered by mmemu's `c64u`).
 ### C64 target: unpack() by 6502 code (#1307)
 
 - `<unpack.h>` on the C64: 6502 decoders of pack45's formats 1 and 2 (`lib/c64/unpack.s45`, `unpack1.s45`,
