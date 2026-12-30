@@ -22,6 +22,7 @@ struct Settings {
     bool functionSections = false;
     bool cpu6502 = false;
     bool lower6502 = false;   // --target=c64: 45GS02 code lowered to the 6502's
+    bool undocumented = false;   // -fundocumented: the lowered code may use the stable undocumented opcodes (#1241)
     bool warnOverflow = false;
     bool warnUnderflow = false;
     bool verboseOptimizer = false;

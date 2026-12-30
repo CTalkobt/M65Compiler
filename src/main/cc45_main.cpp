@@ -664,6 +664,10 @@ int main(int argc, char** argv) {
             config.functionSections = true;
         } else if (arg == "-fno-function-sections") {
             config.functionSections = false;
+        } else if (arg == "-fundocumented") {
+            config.undocumented = true;   // (#1241: --target=c64's peepholes may use LAX, DCP, SBX, ...)
+        } else if (arg == "-fno-undocumented") {
+            config.undocumented = false;
         } else if (arg == "-fdiv1-fix") {
             config.div1Fix = true;       // (#795: the core's divider and a divisor of 1)
         } else if (arg == "-fno-div1-fix") {

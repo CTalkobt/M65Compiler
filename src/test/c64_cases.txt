@@ -36,3 +36,7 @@ test_c64u_off_zp          | src/test-resources/test_c64u.c | -DC64U             
 test_c64u_turbo_uci_zp    | src/test-resources/test_c64u.c | -DC64U -DTURBO -DUCI             | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA | c64u; turbo control registers; uci on
 test_c64u_turbo_uci_stack | src/test-resources/test_c64u.c | -DC64U -DTURBO -DUCI -fno-zpcall | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA | c64u; expansion port reu 2M; turbo control registers; uci on
 test_c64u_turbo_eb_zp     | src/test-resources/test_c64u.c | -DC64U -DTURBO                  | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA | c64u; turbo control enable-bit
+# -fundocumented (#1241): the 6502 peepholes with LAX, DCP, ISC, SLO, RLA, SRE, RRA and SBX
+test_flag_reload_undoc        | src/test-resources/test_flag_reload_xemu.c       | -fundocumented              | C0C0 | 8 | 01 02 03 04 05 06 07 AA
+test_switch_continue_undoc    | src/test-resources/test_switch_continue_xemu.c   | -fundocumented              | C0C0 | 7 | 01 01 01 01 01 01 AA
+test_switch_continue_undoc_st | src/test-resources/test_switch_continue_xemu.c   | -fundocumented -fno-zpcall  | C0C0 | 7 | 01 01 01 01 01 01 AA

@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target: peepholes with the undocumented instructions (#1241)
+
+- `cc45 --target=c64 -fundocumented` (ca45 `-fundocumented`): once the layout settles, `lda`/`tax` and
+  `ldx`/`txa` become `lax`, `dec`/`cmp` `dcp`, `inc`/`sbc` `isc`, `asl`/`ora`, `rol`/`and`, `lsr`/`eor`,
+  `ror`/`adc` `slo`, `rla`, `sre`, `rra`, and `txa`/`sec`/`sbc #n`/`tax` `txa`/`sbx #n`/`txa` where V is not
+  read after it. Never across a branch target.
+- The lowering's liveness scan is a function both passes use.
+- Measured: 73 bytes saved over 100 of the xemu suite's programs for the C64 (216 KB); the C64 suite passes with it
+  (914 cases). Tests: test_target.sh (each pattern, a label kept, V read), c64_cases.txt (three programs).
+
 ### basic45: BASIC V2 programs for the C64 (#1312)
 
 - `basic45 --c64` (`--machine c64`): the C64's BASIC V2 tokens only (`$80`-`$CB`), loaded at `$0801`; a BASIC 65

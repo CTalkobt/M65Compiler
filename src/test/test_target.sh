@@ -181,6 +181,18 @@ printf '    .cpu 6502\n    * = $1000\n    lax $12\n' > $T/u4.s
 # the unstable ones are not there; 45GS02 instructions still refused
 printf '    .cpu 6510x\n    * = $1000\n    ldz #1\n' > $T/u5.s
 ! ./bin/ca45 $T/u5.s -o $T/u5.bin > /dev/null 2>&1 && pass || fail ".cpu 6510x took ldz"
+# -fundocumented (#1241): --target=c64's peepholes with the stable undocumented instructions
+printf '    * = $c000\n    lda $12\n    tax\n    ldx $1234,y\n    txa\n    dec $40\n    cmp $40\n    inc $4000,x\n    sbc $4000,x\n    asl $41\n    ora $41\n    rol $42\n    and $42\n    lsr $43\n    eor $43\n    ror $44\n    adc $44\n    txa\n    sec\n    sbc #3\n    tax\n    lda $20,x\n    tax\n    ldx $13\nloop:\n    txa\n    dex\n    bne loop\n    rts\n' > $T/pu.s
+want=a712bf3412c740ff004007412742474367448acb038ab520aaa6138acad0fc60
+./bin/ca45 --target=c64 -fundocumented $T/pu.s -o $T/pu.bin > $T/pu.log 2>&1 && [ "$(xxd -p $T/pu.bin | tr -d '\n')" = "$want" ] && pass ||
+    fail "-fundocumented peepholes: $(xxd -p $T/pu.bin | tr -d '\n') (want $want) $(head -3 $T/pu.log)"
+# without it: as written
+./bin/ca45 --target=c64 $T/pu.s -o $T/pu0.bin > /dev/null 2>&1 && [ "$(stat -c %s $T/pu0.bin)" = 48 ] && pass ||
+    fail "--target=c64 without -fundocumented changed the code ($(stat -c %s $T/pu0.bin) bytes, want 48)"
+# sbx only where V is not read after it
+printf '    * = $c000\n    txa\n    sec\n    sbc #3\n    tax\n    bvs out\n    rts\nout:\n    rts\n' > $T/pv.s
+./bin/ca45 --target=c64 -fundocumented $T/pv.s -o $T/pv.bin > /dev/null 2>&1 && [ "$(xxd -p $T/pv.bin | tr -d '\n')" = "8a38e903aa70016060" ] && pass ||
+    fail "-fundocumented: sbx where V is read: $(xxd -p $T/pv.bin | tr -d '\n')"
 # test_c64_unpack.c's streams (#1307): the committed header is what pack45 makes now
 if src/test/gen_c64_unpack_stream.sh ./bin/pack45 $T/cu.h 2> $T/cu.err && cmp -s $T/cu.h src/test-resources/c64_unpack_stream.h; then
     pass
