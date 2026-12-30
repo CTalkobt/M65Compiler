@@ -470,6 +470,9 @@ proc ___tgi_pbar
     tax
     rts
 @on:
+#ifdef __C64__
+    jmp __tp_gbar           ; (the C64's drivers are all generic)
+#else
     bit ___tgi_mode         ; a generic driver: a pixel at a time
     bvc @vic
     jmp __tp_gbar
@@ -589,6 +592,7 @@ proc ___tgi_pbar
     lda #1
     jsr __tp_adv
     jmp @ncm
+#endif
     .func_flags zp_call
 endproc
 

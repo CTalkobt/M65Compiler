@@ -26,6 +26,15 @@
 ; reads it as 0).
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
+; (the C64: 16-bit addresses; its drivers are all generic, a pixel at a time)
+#ifdef __C64__
+#define AT(p) (p),z
+#else
+#define AT(p) [p],z
+#endif
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -198,17 +207,17 @@ endproc
 ; The product of A/X and Y/Z (16 bits each) on the hardware multiplier:
 ; $D778-$D77B
 proc __ti_mul
-    sta $D770
-    stx $D771
-    sty $D774
-    stz $D775
+    sta MU_A
+    stx MU_A+1
+    sty MU_B
+    stz MU_B+1
     lda #0
-    sta $D772
-    sta $D773
-    sta $D776
-    sta $D777
+    sta MU_A+2
+    sta MU_A+3
+    sta MU_B+2
+    sta MU_B+3
 @busy:
-    bit $D70F
+    bit MU_BUSY
     bvs @busy
     rts
 endproc
@@ -220,16 +229,20 @@ proc __ti_cbase
     ldz __ti_h+1
     jsr __ti_mul
     clc
-    lda $D778
+    MU_MUL
+    lda MU_P
     adc __ti_r0
     sta __ti_base
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     adc __ti_r0+1
     sta __ti_base+1
-    lda $D77A
+    MU_MUL
+    lda MU_P+2
     adc #0
     sta __ti_base+2
-    lda $D77B
+    MU_MUL
+    lda MU_P+3
     adc #0
     sta __ti_base+3
     clc
@@ -492,13 +505,13 @@ proc __ti_cpucol
     sta __ti_r+1
 @row:
     ldz #0
-    lda [IP],z
+    lda AT(IP)
     ldx __ti_tron
     beq @w
     cmp __ti_t
     beq @nw
 @w:
-    sta [$10],z
+    sta AT($10)
 @nw:
     clc                     ; the screen: the next row
     lda $10
@@ -537,11 +550,14 @@ proc __ti_acc0
     ldy __ti_ss
     ldz __ti_ss+1
     jsr __ti_mul
-    lda $D778
+    MU_MUL
+    lda MU_P
     sta __ti_acc
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     sta __ti_acc+1
-    lda $D77A
+    MU_MUL
+    lda MU_P+2
     sta __ti_acc+2
     rts
 endproc
@@ -616,7 +632,7 @@ proc __ti_pix
     bit __ti_get
     bmi @get
     ldz #0                  ; the image's pixel
-    lda [IP],z
+    lda AT(IP)
     ldx __ti_bpp
     cpx #4
     bne @have
@@ -641,7 +657,7 @@ proc __ti_pix
     ldz #0
     lda __ti_v
     lsr a
-    lda [IP],z
+    lda AT(IP)
     bcs @high
     and #$F0
     ora __ti_n
@@ -655,7 +671,7 @@ proc __ti_pix
     ora __ti_n
 @store:
     ldz #0
-    sta [IP],z
+    sta AT(IP)
 @skip:
     inc IP                  ; the next row
     bne @ipd
@@ -753,11 +769,14 @@ proc __ti_fcm
     ldy __ti_sy
     ldz __ti_sy+1
     jsr __ti_mul
-    lda $D778
+    MU_MUL
+    lda MU_P
     sta __ti_ph
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     sta __ti_r0
-    lda $D77A
+    MU_MUL
+    lda MU_P+2
     sta __ti_r0+1
     lda __ti_ic0
     ldx __ti_ic0+1
@@ -1111,7 +1130,8 @@ proc _tgi_getimage
     jsr __ti_mul
     ldx #3
 @sz:
-    lda $D778,x
+    MU_MUL
+    lda MU_P,x
     sta __ti_size,x
     dex
     bpl @sz

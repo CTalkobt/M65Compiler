@@ -90,3 +90,4 @@ Set breakpoints in the extension or LSP server code. The debugger will pause and
 - The project's include folders and defines: `m65.cflags` (cc45, cl45, the assembly view) and
   `m65.asflags` (ca45, al45), lists of arguments; `${workspaceFolder}` and `~` expanded, a relative `-I`
   folder taken from the workspace (the tools run in the file's folder); `-c`, `-S`, `-E`, `-o` ignored
+- The machine: `m65.target` (`"mega65"`, the default, or `"c64"`: `--target=c64` for all four tools)

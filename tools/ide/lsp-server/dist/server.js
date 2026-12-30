@@ -10181,6 +10181,8 @@ var path = __toESM(require("path"));
 var DIAGNOSTIC_REGEX = /^(?:Compilation error:\s*)?(.+?):(\d+):(\d+):\s*(error|warning|note):\s*(.*)$/;
 var LINE_REGEX = /^(?:Compilation error:\s*)?(.+?): line (\d+):\s*(?:(error|warning|note):\s*)?(.*)$/;
 var BARE_REGEX = /^(\d+):\s*(error|warning|note):\s*(.*)$/;
+var TOOL_REGEX = /^([a-z]+45):\s*(error|warning|note):\s*(.*)$/;
+var DROPPED_TOOL_NOTE = /is work in progress/;
 var CONTEXT_REGEX = /^\s*(\d+\s*)?\|(\s|$)|^Suggestions:\s*$|^\s*[•*-]\s|^\[[A-Za-z0-9_]+:[A-Z]+\]|^(Assembled to|Object file:|Linked \d+|Map file:)/;
 function parseDiagnosticLine(line) {
   let match = line.match(DIAGNOSTIC_REGEX);
@@ -10231,6 +10233,10 @@ function parseDiagnostics(stderr) {
       diagnostics.push(parsed);
     } else if (isContextLine(line)) {
       continue;
+    } else if (TOOL_REGEX.test(line)) {
+      const [, tool, severity, message] = line.match(TOOL_REGEX);
+      if (severity !== "error" && DROPPED_TOOL_NOTE.test(message)) continue;
+      diagnostics.push({ file: tool, line: 1, column: 1, severity, message });
     } else {
       const fileMatch = line.match(/^([^\s:]+)/);
       diagnostics.push({
@@ -12217,9 +12223,14 @@ function resolveSettings(s, workspace) {
     lint: s?.lint?.enabled !== false,
     debounceMs: typeof d === "number" && d >= 0 ? d : 500,
     exclude: Array.isArray(s?.indexer?.exclude) ? s.indexer.exclude : DEFAULT_EXCLUDE,
-    cflags: resolveFlags(s?.cflags, workspace),
-    asflags: resolveFlags(s?.asflags, workspace)
+    cflags: withTarget(s?.target, resolveFlags(s?.cflags, workspace)),
+    asflags: withTarget(s?.target, resolveFlags(s?.asflags, workspace))
   };
+}
+function withTarget(target, flags) {
+  const t = typeof target === "string" ? target.trim() : "";
+  if (!t || t === "mega65" || flags.some((a) => a.startsWith("--target"))) return flags;
+  return ["--target=" + t, ...flags];
 }
 
 // src/server.ts

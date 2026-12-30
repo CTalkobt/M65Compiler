@@ -6,6 +6,7 @@ Tutorials for someone new to the suite. Each takes you through the tools step by
 | Page | For |
 |------|-----|
 | [getting-started-c.md](getting-started-c.md) | Writing C for the MEGA65 with cc45: a first program, running it in xemu, on a disk and on a MEGA65, a program in several files, what differs from other C compilers, the hardware, debugging with dbg45 |
+| [getting-started-c64.md](getting-started-c64.md) | C for the Commodore 64 (`cc45 --target=c64`): a first program, running it in VICE, from a disk image or on an Ultimate 64, what differs from the MEGA65, the C64's hardware in the library (`<c64.h>`, conio, sprites, SID, TGI) |
 | [getting-started-basic45.md](getting-started-basic45.md) | BASIC 65 programs with basic45: labels instead of line numbers, structured blocks, disks, converting old programs, compiling to machine code, calling C |
 | [getting-started-tools.md](getting-started-tools.md) | The other tools: ca45, ln45 and ar45; nm45 and objdump45; the linters and the formatter; disk45; pack45, font45, tune45; asmCvt45; dbg45 and deploy45 |
 | [networking.md](networking.md) | TCP/IP over the Ethernet port with `<net.h>`: an echo server (one client, then several with `net_select`, and UDP), a client, the memory the stack uses, the network examples (ping, ntptime, wget, sshterm...) |

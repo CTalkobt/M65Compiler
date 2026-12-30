@@ -8,6 +8,12 @@ const LINE_REGEX = /^(?:Compilation error:\s*)?(.+?): line (\d+):\s*(?:(error|wa
 // cc45's warnings without a file: "12: warning: message"
 const BARE_REGEX = /^(\d+):\s*(error|warning|note):\s*(.*)$/;
 
+// a tool's message about the run, not a place in the file: "cc45: warning: ..."
+// (shown at line 1 with its own severity; --target=c64's "work in progress"
+// note dropped: it would be on every file)
+const TOOL_REGEX = /^([a-z]+45):\s*(error|warning|note):\s*(.*)$/;
+const DROPPED_TOOL_NOTE = /is work in progress/;
+
 // what the tools print around a diagnostic, not one itself: the source
 // excerpt (" 2 | text", "   |   ^"), cc45's "Suggestions:" and its bullets,
 // -v log lines ("[cc45:INFO] ..."), ca45's "Assembled to ..." / "Object file: ..."
@@ -66,6 +72,10 @@ export function parseDiagnostics(stderr: string): ParsedDiagnostic[] {
       diagnostics.push(parsed);
     } else if (isContextLine(line)) {
       continue;
+    } else if (TOOL_REGEX.test(line)) {
+      const [, tool, severity, message] = line.match(TOOL_REGEX)!;
+      if (severity !== 'error' && DROPPED_TOOL_NOTE.test(message)) continue;
+      diagnostics.push({ file: tool, line: 1, column: 1, severity: severity as 'error' | 'warning' | 'note', message });
     } else {
       // Catch-all for unparseable lines (raw crashes, asserts, etc.)
       // Extract filename from line if possible, else use generic source

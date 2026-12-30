@@ -134,7 +134,9 @@ swap
 tgi_arc
 tgi_bmp
 tgi_gen
+tgi_image
 tgi_ncm2
+tgi_pattern
 tgi_pixel
 tgi_text
 tgi_vars

@@ -13,6 +13,8 @@ export interface M65Settings {
   /** the project's own arguments for cc45 / cl45 and ca45 / al45 (#1209): -I, -D, ... */
   cflags?: string[] | string;
   asflags?: string[] | string;
+  /** the machine (cc45 --target): "mega65" (the default) or "c64" */
+  target?: string;
 }
 
 export interface ResolvedSettings {
@@ -125,7 +127,14 @@ export function resolveSettings(s: M65Settings | undefined | null, workspace: st
     lint: s?.lint?.enabled !== false,
     debounceMs: typeof d === 'number' && d >= 0 ? d : 500,
     exclude: Array.isArray(s?.indexer?.exclude) ? s!.indexer!.exclude! : DEFAULT_EXCLUDE,
-    cflags: resolveFlags(s?.cflags, workspace),
-    asflags: resolveFlags(s?.asflags, workspace),
+    cflags: withTarget(s?.target, resolveFlags(s?.cflags, workspace)),
+    asflags: withTarget(s?.target, resolveFlags(s?.asflags, workspace)),
   };
+}
+
+/** m65.target: --target=<name> first, unless the flags name a target themselves */
+export function withTarget(target: string | undefined, flags: string[]): string[] {
+  const t = typeof target === 'string' ? target.trim() : '';
+  if (!t || t === 'mega65' || flags.some((a) => a.startsWith('--target'))) return flags;
+  return ['--target=' + t, ...flags];
 }

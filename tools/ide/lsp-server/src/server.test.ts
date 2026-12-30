@@ -7,7 +7,7 @@ import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { parseDiagnostics } from './diagnostics/parseDiagnostics';
 import { WorkspaceIndex } from './indexer/workspaceIndex';
-import { includeDirs, resolveFlags, resolveSettings, resolveTool } from './config';
+import { includeDirs, resolveFlags, resolveSettings, resolveTool, withTarget } from './config';
 import { identAt, loadReferenceData, wordAt } from './providers/data';
 import { CSymbolScanner } from './indexer/cSymbolScanner';
 import { AsmSymbolScanner } from './indexer/asmSymbolScanner';
@@ -108,6 +108,16 @@ describe('settings', () => {
     const r = resolveSettings({ cflags: ['-Iinc'], asflags: ['-DY'] }, ws);
     assert.deepEqual([r.cflags, r.asflags], [['-I/w/proj/inc'], ['-DY']]);
     assert.deepEqual(resolveSettings({}, ws).cflags, []);
+  });
+
+  // m65.target: the C64 (cc45 --target=c64)
+  test('target: --target=c64 first in both flag lists; mega65 or a flag of its own unchanged', () => {
+    const ws = '/w/proj';
+    const r = resolveSettings({ target: 'c64', cflags: ['-DX'], asflags: [] }, ws);
+    assert.deepEqual([r.cflags, r.asflags], [['--target=c64', '-DX'], ['--target=c64']]);
+    assert.deepEqual(resolveSettings({ target: 'mega65', cflags: ['-DX'] }, ws).cflags, ['-DX']);
+    assert.deepEqual(withTarget('c64', ['--target=mega65']), ['--target=mega65']);
+    assert.deepEqual(withTarget(undefined, ['-O2']), ['-O2']);
   });
 
   const cc45 = path.join(ROOT, 'bin', 'cc45');

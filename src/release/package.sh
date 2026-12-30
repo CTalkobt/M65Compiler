@@ -111,6 +111,11 @@ check() {   # check ARCHIVE NAME
     printf '#include <stdio.h>\nint main(void) { puts("hello"); return 0; }\n' > "$t/elsewhere/hello.c"
     ( cd "$t/elsewhere" && "$t/unpacked/$2/bin/cc45" -O2 hello.c -o hello.prg ) && [ -s "$t/elsewhere/hello.prg" ] ||
         { echo "package.sh: the unpacked cc45 did not build hello.prg" >&2; exit 1; }
+    # the C64's library (lib/cc45/c64): a C64 program, both conventions
+    ( cd "$t/elsewhere" && "$t/unpacked/$2/bin/cc45" --target=c64 -O2 hello.c -o hello64.prg 2>/dev/null &&
+        "$t/unpacked/$2/bin/cc45" --target=c64 -fno-zpcall -O2 hello.c -o hello64s.prg 2>/dev/null ) &&
+        [ -s "$t/elsewhere/hello64.prg" ] && [ -s "$t/elsewhere/hello64s.prg" ] ||
+        { echo "package.sh: the unpacked cc45 did not build a C64 hello.prg (lib/cc45/c64)" >&2; exit 1; }
     "$t/unpacked/$2/bin/disk45" create "$t/elsewhere/t.d81" -n TEST > /dev/null &&
         "$t/unpacked/$2/bin/disk45" add "$t/elsewhere/t.d81" "$t/elsewhere/hello.prg" hello > /dev/null ||
         { echo "package.sh: the unpacked disk45 did not make a disk image" >&2; exit 1; }

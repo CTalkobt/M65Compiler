@@ -65,6 +65,7 @@ for each editor are in [IDE-SETUP.md](../../tools/ide/IDE-SETUP.md).
 | `m65.ca45Path` | `${workspaceFolder}/bin/ca45` | ca45, found the same way |
 | `m65.cflags` | `[]` | The project's arguments for cc45 and cl45 (live checking, the assembly view), after the file's own `-I`: `["-Iinclude", "-DBOARD=3"]`. `${workspaceFolder}` and `~` are expanded; a relative `-I` folder is taken from the workspace folder (the tools run in the file's folder); headers in the `-I` folders are found by go to definition; `-c`, `-S`, `-E` and `-o` are ignored (#1209) |
 | `m65.asflags` | `[]` | The same for ca45 and al45 (`-I`, `-D`, `--cpu`) |
+| `m65.target` | `"mega65"` | The machine: `"c64"` gives cc45, ca45, cl45 and al45 `--target=c64` (the C64's headers, `__C64__`, the 6502); unless `m65.cflags` / `m65.asflags` name a target ([getting-started-c64.md](getting-started-c64.md)) |
 | `m65.lint.enabled` | `true` | Run cl45 and al45 with the compiler |
 | `m65.cl45Path` | (empty: beside cc45) | cl45 (a link to cc45) |
 | `m65.al45Path` | (empty: beside ca45) | al45 (a link to ca45) |
