@@ -273,7 +273,7 @@ hold the bottom there, and the library reads only the top.)
 
 ## Example
 
-`examples/c/fonts` ([doc/examples](../examples/README.md#fonts)) uses every form: a TrueType title as a glyph set, a
+`examples/mega65/c/fonts` ([doc/examples](../examples/README.md#fonts)) uses every form: a TrueType title as a glyph set, a
 2 bpp paragraph, a 16-segment counter and an 8x8 charset, built by its Makefile with font45.
 
 ```bash
@@ -339,7 +339,7 @@ font45: 7-segment: a fixed glyph set, NCM characters 1 x 2 a glyph, codes 48-57,
 extern const unsigned char score[5824];
 ```
 
-The program sets palette entries 16-18 and puts digits on a 16-bit character screen with `font_put_cells(&f, screen, row_bytes, col, row, "0042")` (`examples/c/fonts` does this with exactly this font).
+The program sets palette entries 16-18 and puts digits on a 16-bit character screen with `font_put_cells(&f, screen, row_bytes, col, row, "0042")` (`examples/mega65/c/fonts` does this with exactly this font).
 
 **`preview`** draws a font as the MEGA65 would, to look at before converting:
 

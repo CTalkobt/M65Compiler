@@ -312,7 +312,7 @@ $ font45 preview arrows.txt -o arrows.png
 font45: arrows.txt: 2 glyphs -> arrows.png
 ```
 
-`preview` draws the glyphs into a PNG, to look at them on the PC. `examples/c/fonts` shows `<font.h>` at work.
+`preview` draws the glyphs into a PNG, to look at them on the PC. `examples/mega65/c/fonts` shows `<font.h>` at work.
 
 ## Music: tune45
 
@@ -346,7 +346,7 @@ playing ditty: 5.3 s (via tune.wav)
 
 `convert` writes `tune.c` and `tune.h` (`tunes[TUNE_DITTY]`) to compile with the program; `play` without
 `--wav` plays through the PC's speakers. The player runs once a frame, usually from a raster interrupt:
-`examples/c/tunes` is a complete program.
+`examples/mega65/c/tunes` is a complete program.
 
 ## Converting assembly: asmCvt45
 
