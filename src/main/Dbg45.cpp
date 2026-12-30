@@ -10,6 +10,7 @@
 // mapped there before the program runs) resumes.
 #include "Logger.hpp"
 #include "Dbg45.hpp"
+#include "U64Target.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -22,6 +23,33 @@
 #include <iterator>
 
 static bool isCall(uint8_t op) { return op == 0x20 || op == 0x22 || op == 0x23 || op == 0x63; }
+
+// xemu's monitor as a DbgTarget (the MEGA65: the default)
+namespace {
+class XemuTarget : public DbgTarget {
+public:
+    explicit XemuTarget(const Dbg45Options& o) : o_(o) {}
+    std::string name() const override { return "xemu's monitor"; }
+    bool launch(const std::string& prg, std::string& err) override {
+        return m_.launch(o_.xemu, prg, 0, o_.headless, o_.fast, o_.xemuArgs, err);
+    }
+    void stop() override { m_.stop(); }
+    bool running() const override { return m_.running(); }
+    bool regs(CpuRegs& r) override { return m_.regs(r); }
+    bool read(uint32_t a, size_t n, std::vector<uint8_t>& out) override { return m_.read(a, n, out); }
+    bool write(uint32_t a, const std::vector<uint8_t>& b) override { return m_.write(a, b); }
+    bool hasBreakpointList() override { return m_.hasBreakpointList(); }
+    bool addBreak(uint16_t pc) override { return m_.addBreak(pc); }
+    bool removeBreak(uint16_t pc) override { return m_.removeBreak(pc); }
+    bool pause() override { return m_.pause(); }
+    bool resume() override { return m_.resume(); }
+    bool step(CpuRegs& r) override { return m_.step(r); }
+    bool waitStop(CpuRegs& r, int ms) override { return m_.waitStop(r, ms); }
+private:
+    const Dbg45Options& o_;
+    XemuMonitor m_;
+};
+}  // namespace
 
 bool Dbg45::open(const std::string& prg, std::string& err) {
     prg_ = prg;
@@ -142,8 +170,8 @@ void Dbg45::syncBreakpoints(const std::set<uint16_t>& temp) {
     std::set<uint16_t> want(temp);
     for (const auto& [id, b] : breakpoints) want.insert(b.addrs.begin(), b.addrs.end());
     if (exitAddr_ >= 0) want.insert((uint16_t)exitAddr_);
-    for (uint16_t a : active_) if (!want.count(a)) mon.removeBreak(a);
-    for (uint16_t a : want) if (!active_.count(a)) mon.addBreak(a);
+    for (uint16_t a : active_) if (!want.count(a)) mon->removeBreak(a);
+    for (uint16_t a : want) if (!active_.count(a)) mon->addBreak(a);
     active_ = want;
 }
 
@@ -152,7 +180,7 @@ uint8_t Dbg45::byteAt(uint32_t addr) {
     auto it = cache_.find(line);
     if (it == cache_.end()) {
         std::vector<uint8_t> b;
-        if (!mon.read(line, 16, b)) b.assign(16, 0);
+        if (!mon->read(line, 16, b)) b.assign(16, 0);
         it = cache_.emplace(line, b).first;
     }
     return it->second[addr - line];
@@ -168,20 +196,20 @@ bool Dbg45::genuine(uint16_t pc) {
 Dbg45::Stop Dbg45::runUntilStop(const std::set<uint16_t>& temp, std::string& err) {
     syncBreakpoints(temp);
     for (;;) {
-        if (!mon.resume()) { err = "xemu's monitor does not answer"; return ERROR; }
+        if (!mon->resume()) { err = mon->name() + " does not answer"; return ERROR; }
         CpuRegs r;
         // (waits of a quarter second: the timeout, and an interrupt between)
         auto t0 = std::chrono::steady_clock::now();
         bool stopped = false, interrupted = false;
         for (;;) {
-            if (mon.waitStop(r, 250)) { stopped = true; break; }
-            if (!mon.running()) { err = "xemu ended"; started_ = false; return ERROR; }
+            if (mon->waitStop(r, 250)) { stopped = true; break; }
+            if (!mon->running()) { err = mon->name() + ": the machine is gone"; started_ = false; return ERROR; }
             if (opt.interrupt && opt.interrupt()) { interrupted = true; break; }
             if (opt.timeoutMs >= 0 && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(opt.timeoutMs)) break;
         }
         if (!stopped) {
-            mon.pause();
-            mon.regs(regs);
+            mon->pause();
+            mon->regs(regs);
             cache_.clear();
             return interrupted ? PAUSED : TIMEOUT;
         }
@@ -202,8 +230,22 @@ Dbg45::Stop Dbg45::runUntilStop(const std::set<uint16_t>& temp, std::string& err
 
 Dbg45::Stop Dbg45::run(bool toMain, std::string& err) {
     kill();
-    if (!mon.launch(opt.xemu, prg_, 0, opt.headless, opt.fast, opt.xemuArgs, err)) return ERROR;
-    if (!mon.hasBreakpointList()) {
+    if (!opt.u64Host.empty()) {
+        // a C64 Ultimate (#1308): the program's monitor's mailbox
+        auto u = std::make_unique<U64Target>();
+        u->host = opt.u64Host;
+        u->password = opt.u64Password;
+        long box = dbg.symbol("__dbgmon");
+        u->mailbox = box > 0 && box < 0x10000 ? (uint16_t)box : 0;
+        mon = std::move(u);
+    } else if (!mon) {
+        mon = std::make_unique<XemuTarget>(opt);
+    }
+    if (!mon->launch(prg_, err)) {
+        if (auto* u = dynamic_cast<U64Target*>(mon.get()); u && err.empty()) err = u->lastError;
+        return ERROR;
+    }
+    if (!mon->hasBreakpointList()) {
         err = "this xemu (" + opt.xemu + ") has no breakpoint list (its monitor's 'k' command): dbg45 needs "
               "CTalkobt/xemu's (branch cc45-dev)";
         kill();
@@ -229,7 +271,7 @@ Dbg45::Stop Dbg45::cont(std::string& err) {
 }
 
 void Dbg45::kill() {
-    mon.stop();
+    if (mon) mon->stop();
     started_ = false;
     active_.clear();
     cache_.clear();
@@ -237,15 +279,15 @@ void Dbg45::kill() {
 
 Dbg45::Stop Dbg45::pause(std::string& err) {
     if (!started_) { err = "the program is not running"; return ERROR; }
-    mon.pause();
-    if (!mon.regs(regs)) { err = "no registers"; return ERROR; }
+    mon->pause();
+    if (!mon->regs(regs)) { err = "no registers"; return ERROR; }
     cache_.clear();
     return STEP;
 }
 
 Dbg45::Stop Dbg45::stepInstruction(std::string& err) {
     if (!started_ || exited_) { err = "the program is not running"; return ERROR; }
-    if (!mon.step(regs)) { err = "xemu's monitor does not answer"; return ERROR; }
+    if (!mon->step(regs)) { err = mon->name() + " does not answer"; return ERROR; }
     cache_.clear();
     if (exitAddr_ >= 0 && regs.pc == (uint16_t)exitAddr_) { exited_ = true; exitStatus_ = regs.a | (regs.x << 8); return EXITED; }
     return STEP;
@@ -258,7 +300,7 @@ long Dbg45::returnAddressOf(const DbgFunction* f, uint16_t sp, size_t* at) {
     long top = dbg.symbol("__stack_top");
     uint32_t end = std::min<uint32_t>(top > 0 ? (uint32_t)top : 0xBFFF, sp + 0x400);
     std::vector<uint8_t> st;
-    if (end <= sp || !mon.read(sp + 1u, end - sp, st)) return -1;
+    if (end <= sp || !mon->read(sp + 1u, end - sp, st)) return -1;
     long loose = -1;
     size_t looseAt = 0;
     for (size_t k = 0; k + 1 < st.size(); k++) {
@@ -393,7 +435,7 @@ Dbg45::Stop Dbg45::stepLine(bool over, std::string& err) {
             long ret = returnAddressOf(dbg.functionAt(regs.pc), regs.sp);
             if (!l && regs.sp + 2 < 0x10000) {
                 std::vector<uint8_t> w;
-                if (mon.read(regs.sp + 1u, 2, w)) ret = (w[0] | (w[1] << 8)) + 1;
+                if (mon->read(regs.sp + 1u, 2, w)) ret = (w[0] | (w[1] << 8)) + 1;
             }
             if (ret >= 0) {
                 Stop r = runUntilStop({(uint16_t)ret}, err);
@@ -470,7 +512,7 @@ bool Dbg45::readVar(const DbgVar& v, size_t frame, Dbg45Value& out, std::string&
         case DbgVar::FRAME: {
             if (frame) { err = "<not available in a caller's frame>"; return false; }
             std::vector<uint8_t> fp;
-            if (!mon.read((uint32_t)(regs.b << 8) + 0xFD, 2, fp)) { err = "<unreadable>"; return false; }
+            if (!mon->read((uint32_t)(regs.b << 8) + 0xFD, 2, fp)) { err = "<unreadable>"; return false; }
             addr = (uint32_t)((fp[0] | (fp[1] << 8)) + v.value) & 0xFFFF;
             break;
         }
@@ -486,7 +528,7 @@ bool Dbg45::readVar(const DbgVar& v, size_t frame, Dbg45Value& out, std::string&
         }
     }
     out.addr = addr;
-    if (!mon.read(addr, (size_t)size, out.bytes)) { err = "<unreadable>"; return false; }
+    if (!mon->read(addr, (size_t)size, out.bytes)) { err = "<unreadable>"; return false; }
     return true;
 }
 
@@ -544,9 +586,9 @@ bool Dbg45::basicArray(const Dbg45Value& v, uint32_t& base, std::vector<int>& si
     if (v.type.rfind("barr", 0) != 0 || colon == std::string::npos || !basicTarget(v.type, v.bytes, base)) return false;
     elem = v.type.substr(colon + 1);
     std::vector<uint8_t> h;
-    if (!mon.read(base, 1, h) || h[0] == 0 || h[0] > 16) return false;
+    if (!mon->read(base, 1, h) || h[0] == 0 || h[0] > 16) return false;
     std::vector<uint8_t> d;
-    if (!mon.read(base + 1, 2u * h[0], d)) return false;
+    if (!mon->read(base + 1, 2u * h[0], d)) return false;
     sizes.clear();
     for (size_t k = 0; k < h[0]; k++) sizes.push_back(d[2 * k] | (d[2 * k + 1] << 8));
     return true;
@@ -571,7 +613,7 @@ bool Dbg45::basicElement(Dbg45Value& v, const std::vector<long>& subs, std::stri
     }
     v.type = elem;
     v.addr = (long)(base + 1 + 2 * sizes.size() + (size_t)index * (size_t)dbg.sizeOf(elem));
-    if (!mon.read((uint32_t)v.addr, (size_t)dbg.sizeOf(elem), v.bytes)) { err = "unreadable memory"; return false; }
+    if (!mon->read((uint32_t)v.addr, (size_t)dbg.sizeOf(elem), v.bytes)) { err = "unreadable memory"; return false; }
     return true;
 }
 
@@ -583,7 +625,7 @@ std::vector<uint16_t> Dbg45::gosubReturns() {
     long stk = dbg.symbol("__bas_stk"), spAt = dbg.symbol("__bas_sp");
     if (stk < 0 || spAt < 0) return out;
     std::vector<uint8_t> sp, w;
-    if (!mon.read((uint32_t)spAt, 1, sp) || !sp[0] || !mon.read((uint32_t)stk, 2u * sp[0], w)) return out;
+    if (!mon->read((uint32_t)spAt, 1, sp) || !sp[0] || !mon->read((uint32_t)stk, 2u * sp[0], w)) return out;
     for (int k = sp[0] - 1; k >= 0; k--) {
         uint16_t e = (uint16_t)(w[2 * k] | (w[2 * k + 1] << 8));
         if (e < 256) k--;
@@ -600,7 +642,7 @@ std::string Dbg45::format(const Dbg45Value& v, int depth) {
         uint32_t a;
         if (!basicTarget(t, v.bytes, a)) return "\"\"";
         std::vector<uint8_t> len, chars;
-        if (!mon.read(a, 1, len) || (len[0] && !mon.read(a + 1, len[0], chars))) return "<unreadable>";
+        if (!mon->read(a, 1, len) || (len[0] && !mon->read(a + 1, len[0], chars))) return "<unreadable>";
         std::string q;
         for (uint8_t c : chars) q += petscii(c);
         return "\"" + q + "\"";
@@ -626,7 +668,7 @@ std::string Dbg45::format(const Dbg45Value& v, int depth) {
         Dbg45Value d;
         d.type = t.substr(1);
         d.addr = (long)intOf(v.bytes, false);
-        if (!mon.read((uint32_t)d.addr, (size_t)dbg.sizeOf(d.type), d.bytes)) return "<unreadable>";
+        if (!mon->read((uint32_t)d.addr, (size_t)dbg.sizeOf(d.type), d.bytes)) return "<unreadable>";
         return format(d, depth);
     }
     if (t[0] == '*') {
@@ -635,7 +677,7 @@ std::string Dbg45::format(const Dbg45Value& v, int depth) {
         std::string s = buf;
         if ((t == "*char" || t == "*u8" || t == "*s8") && a) {
             std::vector<uint8_t> str;
-            if (mon.read(a, 48, str)) {
+            if (mon->read(a, 48, str)) {
                 std::string q;
                 for (uint8_t c : str) { if (!c) break; q += petscii(c); }
                 s += " \"" + q + "\"";
@@ -700,7 +742,7 @@ std::vector<std::pair<std::string, Dbg45Value>> Dbg45::children(const Dbg45Value
     if (!t.empty() && t[0] == '&') {
         base.type = t.substr(1);
         base.addr = (long)intOf(v.bytes, false);
-        if (!mon.read((uint32_t)base.addr, (size_t)dbg.sizeOf(base.type), base.bytes)) return out;
+        if (!mon->read((uint32_t)base.addr, (size_t)dbg.sizeOf(base.type), base.bytes)) return out;
         t = base.type;
     }
     if (t.rfind("barr", 0) == 0) {           // (its elements: the first 256)
@@ -713,7 +755,7 @@ std::vector<std::pair<std::string, Dbg45Value>> Dbg45::children(const Dbg45Value
         int es = dbg.sizeOf(et);
         std::vector<uint8_t> all;
         long shown = std::min(n, 256L);
-        if (!mon.read(ab + 1 + 2 * (uint32_t)sizes.size(), (size_t)(shown * es), all)) return out;
+        if (!mon->read(ab + 1 + 2 * (uint32_t)sizes.size(), (size_t)(shown * es), all)) return out;
         for (long i = 0; i < shown; i++) {
             Dbg45Value e;
             e.type = et;

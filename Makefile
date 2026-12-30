@@ -488,9 +488,9 @@ $(NM_TARGET): $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-comm
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/nm45_main.o $(LIB_DIR)/libcc45cg.a $(LIB_DIR)/lib45-ir.a $(LIB_DIR)/lib45-common.a
 
 # deploy45: a program or disk image to a MEGA65 or an Ultimate 64 (#145)
-$(DEPLOY_TARGET): $(OBJ_DIR)/deploy45_main.o $(OBJ_DIR)/Logger.o
+$(DEPLOY_TARGET): $(OBJ_DIR)/deploy45_main.o $(OBJ_DIR)/U64Http.o $(OBJ_DIR)/Logger.o
 	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/deploy45_main.o $(OBJ_DIR)/Logger.o
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJ_DIR)/deploy45_main.o $(OBJ_DIR)/U64Http.o $(OBJ_DIR)/Logger.o
 
 # Packer (pack45, #345) - uses common; --image reads images with font45's
 # stb_image (Font45Stb.o, #666)
@@ -536,7 +536,8 @@ $(TUNE_TARGET): $(TUNE_OBJS) $(LIB_DIR)/lib45-residfp.a
 	$(CXX) $(CXXFLAGS) -pthread -o $@ $(TUNE_OBJS) $(LIB_DIR)/lib45-residfp.a
 
 # dbg45, the source-level debugger on xemu's monitor (#202)
-DBG45_OBJS = $(OBJ_DIR)/dbg45_main.o $(OBJ_DIR)/Dbg45.o $(OBJ_DIR)/Dbg45Dap.o $(OBJ_DIR)/DbgFile.o $(OBJ_DIR)/XemuMonitor.o $(OBJ_DIR)/Logger.o
+DBG45_OBJS = $(OBJ_DIR)/dbg45_main.o $(OBJ_DIR)/Dbg45.o $(OBJ_DIR)/Dbg45Dap.o $(OBJ_DIR)/DbgFile.o $(OBJ_DIR)/XemuMonitor.o \
+             $(OBJ_DIR)/U64Target.o $(OBJ_DIR)/U64Http.o $(OBJ_DIR)/Logger.o
 $(DBG45_TARGET): $(DBG45_OBJS)
 	@mkdir -p $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $(DBG45_OBJS)
