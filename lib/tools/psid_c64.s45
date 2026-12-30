@@ -1,0 +1,94 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; psid_c64.s45 — the driver of tune45 convert --sid (#1323): a PSID file's
+; init and play routines around the C64 library's tune player
+;
+; tune45 links it first at the load address (ln45 -prg -t <addr>, the
+; "init" sub-segment first), then the tunes (tune45 convert --asm's data)
+; and c64.lib, without crt0:
+;   load+0  jmp init      A: the song, 0-based (the PSID player's song - 1)
+;   load+3  jmp play      once a frame: tune_update
+; init does what crt0 and sid_init would: BSS cleared, $02A6 set from
+; ___psid_ntsc (the player takes PAL or NTSC from it; a PSID player sets it
+; too, as sidplayfp does), every SID register 0 and the volume 15 (the
+; shadow sid_core.s45 keeps: the tune's filter writes keep the volume), the
+; coded data's reader set up when the tunes need it (___psid_codec, in the
+; tunes' file: jmp _tune_codec or rts), then tune_play(tunes[A]).
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.extern _tunes
+.extern _tune_play
+.extern _tune_update
+.extern ___sid_put
+.extern ___psid_ntsc
+.extern ___psid_codec
+.extern __bss_start
+.extern __bss_size
+
+.segment "init"
+.global ___psid_init, ___psid_play
+
+___psid_init:
+    jmp psid_start
+___psid_play:
+    jmp _tune_update
+
+psid_start:
+    pha
+    ; BSS: __bss_size bytes of 0 from __bss_start
+    lda #<__bss_start
+    sta $08
+    lda #>__bss_start
+    sta $09
+    ldx #>__bss_size
+    lda #0
+    tay
+    cpx #0
+    beq @part
+@page:
+    sta ($08),y
+    iny
+    bne @page
+    inc $09
+    dex
+    bne @page
+@part:
+    ldy #<__bss_size
+    beq @bss_done
+@last:
+    dey
+    sta ($08),y
+    cpy #0
+    bne @last
+@bss_done:
+    lda ___psid_ntsc        ; the KERNAL's PAL flag: 1 PAL, 0 NTSC
+    eor #1
+    sta $02A6
+    ; sid_init: registers $00-$17 of the four chips 0, $18 15
+    ldx #$7F
+@sid:
+    txa
+    and #$1F
+    cmp #$18
+    beq @vol
+    bcs @next               ; ($19-$1F: read-only)
+    lda #0
+    beq @put
+@vol:
+    lda #15
+@put:
+    jsr ___sid_put          ; (A, X, Y kept)
+@next:
+    dex
+    bpl @sid
+    jsr ___psid_codec
+    pla
+    asl
+    tay
+    lda _tunes,y
+    sta $10
+    lda _tunes+1,y
+    sta $11
+    jmp _tune_play          ; (its rts returns to the PSID player)

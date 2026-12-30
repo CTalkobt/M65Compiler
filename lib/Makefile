@@ -64,7 +64,7 @@ HERSHEY_DIR = ../third_party/hershey-fonts
 VFN_FONTS = $(patsubst $(HERSHEY_DIR)/%.jhf,$(BUILD)/fonts/%.vfn,$(sort $(wildcard $(HERSHEY_DIR)/*.jhf)))
 
 all: $(BUILD)/c45.lib $(BUILD)/c45_zp.lib $(BUILD)/c45_stack.lib $(BUILD)/tuneplay.o45 $(VFN_FONTS) $(BUILD)/fonts/COPYING \
-     $(BUILD)/c64/c64.lib $(BUILD)/c64/c64_stack.lib
+     $(BUILD)/c64/c64.lib $(BUILD)/c64/c64_stack.lib $(BUILD)/c64/psid_c64.o45
 
 # --- The C64's library (cc45 --target=c64): build/c64/c64.lib ---
 # crt0_c64.s45, the C64's own routines (c64/: no hardware multiplier, the
@@ -88,7 +88,11 @@ C64_STACK_OBJECTS = $(filter-out $(patsubst %,$(C64_BUILD)/%.o45,$(C64_C)),$(C64
                     $(patsubst %,$(C64_BUILD)/stack_%.o45,$(C64_C))
 
 .PHONY: c64
-c64: $(C64_BUILD)/c64.lib $(C64_BUILD)/c64_stack.lib
+c64: $(C64_BUILD)/c64.lib $(C64_BUILD)/c64_stack.lib $(C64_BUILD)/psid_c64.o45
+
+# tune45 convert --sid: a PSID file's init and play around the tune player
+$(C64_BUILD)/psid_c64.o45: tools/psid_c64.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
+	$(CA45) --target=c64 -c $< -o $@
 
 $(C64_BUILD)/crt0_c64.o45: crt0_c64.s45 $(ASM_TOOL_DEPS) | $(C64_BUILD)
 	$(CA45) --target=c64 -c -MD $< -o $@

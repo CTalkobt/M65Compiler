@@ -54,14 +54,19 @@ void usage(std::ostream& o) {
          "            by pack45 or as they are (--rate), or a WAV, AU, MP3 (MP4 ... by ffmpeg)\n"
          "            made so first (as pack45 --sound)\n"
          "  trace     one tune through the PC's model of the player: its registers, a line a frame\n"
+         "            (a .sid: its own player run, after each call of its play routine)\n"
          "Options:\n"
          "  -o <file>          output file\n"
          "  --bin, --asm       convert: a binary blob / ca45 source instead of C\n"
+         "  --sid              convert: a PSID file for a C64's SID (the C64 library's player and the\n"
+         "                     tunes, song n the n-th tune; --load-at (default $1000), --ntsc, --6581 /\n"
+         "                     --8580, --tune (the start song), --name, --author, --released)\n"
          "  --coded            each tune's data coded where that is smaller (the player reads it as it\n"
          "                     plays, nothing unpacked; the program links its reader, tune_codec: about\n"
          "                     1.7 KB, and more time a frame); --coded-all: every tune's (default: plain)\n"
          "  --header <file>    convert: the header's name (default: the output's, .h)\n"
-         "  --load-at <addr>   convert --bin: a 2-byte load address first (a KERNAL LOAD skips it)\n"
+         "  --load-at <addr>   convert --bin: a 2-byte load address first (a KERNAL LOAD skips it);\n"
+         "                     convert --sid: where the player and the tunes go\n"
          "  --tune <name>      play: that tune (again for more; default: all, in order)\n"
          "  --loops <n>        play: times through a looping tune (default 1)\n"
          "  --wav <file>       play: into a WAV file instead of the speakers\n"
@@ -819,6 +824,139 @@ std::string buildPlayer(const TuneFile& f, const std::string& src, const PlayOpt
     return out;
 }
 
+// convert --sid (#1323): a PSID v2 file, the C64 library's tune player and
+// the tunes linked at load (lib/tools/psid_c64.s45: init, play), so a C64's
+// SID plays them (a .sid player, the C64 Ultimate's runners:sidplay)
+struct SidOptions {
+    long load = 0x1000;
+    std::string name, author, released;
+};
+
+static void psidText(std::vector<uint8_t>& h, size_t at, const std::string& s) {
+    for (size_t i = 0; i < 32 && i < s.size(); i++) h[at + i] = (uint8_t)s[i];   // (Latin-1; 31 shown, 32 kept)
+}
+
+int convertSid(const TuneFile& f, const std::string& src, const std::string& outPath, const PlayOptions& po, const SidOptions& so) {
+    std::string bin = toolDir(), lib;
+    for (const char* d : {"../lib/build/c64/", "../lib/cc45/c64/"})
+        if (exists(bin + d + "psid_c64.o45") && exists(bin + d + "c64.lib")) { lib = bin + d; break; }
+    if (lib.empty()) { std::cerr << "tune45: no psid_c64.o45 and c64.lib (lib/build/c64 or lib/cc45/c64 next to " << bin << ")\n"; return 1; }
+    if (so.load < 0x0400 || so.load > 0xC000) { std::cerr << "tune45: --load-at for --sid: $0400-$C000\n"; return 1; }
+    // what a PSID player cannot play: the digi voices (no audio DMA), voices past SID 1's three
+    TuneFile g = f;
+    g.bank.clear();
+    for (const auto& t : f.tunes) {
+        size_t digi = t.digi.size(), sid = t.voices.size();
+        if (digi) std::cerr << src << ":" << t.line << ": warning: tune " << t.name << ": its digi voices are left out (a C64 has no audio DMA)\n";
+        if (sid > 3) std::cerr << src << ":" << t.line << ": warning: tune " << t.name << ": voices 4-" << sid << " are left out (a PSID plays SID 1's three)\n";
+    }
+    std::vector<const Tune*> start;
+    if (!chosen(f, po, start)) return 1;
+    int startSong = 1;
+    if (!po.tunes.empty())
+        for (size_t k = 0; k < f.tunes.size(); k++) if (&f.tunes[k] == start[0]) startSong = (int)k + 1;
+    char tmpl[] = "/tmp/tune45-XXXXXX";
+    const char* tmp = mkdtemp(tmpl);
+    if (!tmp) { std::cerr << "tune45: no temporary directory\n"; return 1; }
+    std::string dir = tmp, s45 = dir + "/tunes.s45", hdr = dir + "/tunes.h", obj = dir + "/tunes.o45", prg = dir + "/psid.prg",
+                map = dir + "/psid.map";
+    auto clean = [&]() {
+        for (const auto& p : {s45, hdr, obj, prg, map}) remove(p.c_str());
+        rmdir(dir.c_str());
+    };
+    if (convert(g, src, s45, "asm", hdr, -1, "") != 0) { clean(); return 1; }
+    bool coded = false;
+    for (const auto& t : g.tunes) coded |= (TuneCompiler::blob(g, t)[0] & 0x20) != 0;
+    {
+        std::ofstream o(s45, std::ios::app);
+        o << "\n; (tune45 convert --sid: what psid_c64.s45 reads)\n.segment \"data\"\n.global ___psid_ntsc\n___psid_ntsc:\n    .byte "
+          << (po.ntsc ? 1 : 0) << "\n.segment \"code\"\n.global ___psid_codec\n";
+        if (coded) o << ".extern _tune_codec\n___psid_codec:\n    jmp _tune_codec\n";
+        else o << "___psid_codec:\n    rts\n";
+        if (!o) { std::cerr << "tune45: cannot write " << s45 << "\n"; clean(); return 1; }
+    }
+    char at[16];
+    snprintf(at, sizeof at, "0x%04lX", so.load);
+    std::string cmd = quote(bin + "ca45") + " --target=c64 -c " + quote(s45) + " -o " + quote(obj) + " >/dev/null && " +
+                      quote(bin + "ln45") + " -prg -t " + at + " -m -o " + quote(prg) + " " + quote(lib + "psid_c64.o45") + " " +
+                      quote(obj) + " " + quote(lib + "c64.lib") + " > " + quote(map);
+    LOG_DEBUG("tune45", "command: " << cmd);
+    if (system(cmd.c_str()) != 0) { std::cerr << "tune45: linking the PSID player failed\n"; clean(); return 1; }
+    std::string image, mapText;
+    readFile(prg, image);
+    readFile(map, mapText);
+    // the image (with its load address) and its BSS: below the I/O at $D000
+    unsigned long bssEnd = 0;
+    size_t b = mapText.find(" __bss_end");
+    if (b != std::string::npos) {
+        size_t s0 = mapText.rfind('\n', b);
+        bssEnd = strtoul(mapText.c_str() + (s0 == std::string::npos ? 0 : s0 + 1), nullptr, 16);
+    }
+    unsigned long end = (unsigned long)so.load + (image.size() >= 2 ? image.size() - 2 : 0);
+    if (image.size() < 8 || std::max(end, bssEnd) > 0xD000) {
+        char m[96];
+        snprintf(m, sizeof m, "$%04lX-$%04lX", (unsigned long)so.load, std::max(end, bssEnd) - 1);
+        std::cerr << "tune45: the player and the tunes (" << m << ") run past $CFFF: a lower --load-at, or fewer tunes\n";
+        clean();
+        return 1;
+    }
+    clean();
+    // the PSID v2 header (0x7C bytes), then the image with its load address
+    std::vector<uint8_t> h(0x7C, 0);
+    auto be16 = [&](size_t i, unsigned v) { h[i] = (uint8_t)(v >> 8); h[i + 1] = (uint8_t)v; };
+    h[0] = 'P'; h[1] = 'S'; h[2] = 'I'; h[3] = 'D';
+    be16(4, 2);                                    // version
+    be16(6, 0x7C);                                 // the data's offset
+    be16(8, 0);                                    // load: the data's first two bytes
+    be16(0x0A, (unsigned)so.load);                 // init (A: the song - 1)
+    be16(0x0C, (unsigned)so.load + 3);             // play, once a frame
+    be16(0x0E, (unsigned)f.tunes.size());
+    be16(0x10, (unsigned)startSong);
+    // speed 0: every song on the raster (the vertical blank: 50 / 60 Hz)
+    psidText(h, 0x16, so.name.empty() ? stem(baseName(src)) : so.name);
+    psidText(h, 0x36, so.author);
+    psidText(h, 0x56, so.released);
+    unsigned flags = (po.ntsc ? 2u : 1u) << 2;    // the clock: PAL or NTSC
+    flags |= (po.mos6581 ? 1u : 2u) << 4;         // the SID: the 8580 (as tune45 play has it), --6581
+    be16(0x76, flags);
+    std::ofstream o(outPath, std::ios::binary);
+    o.write((const char*)h.data(), (std::streamsize)h.size());
+    o.write(image.data(), (std::streamsize)image.size());
+    if (!o) { std::cerr << "tune45: cannot write " << outPath << "\n"; return 1; }
+    char m[160];
+    snprintf(m, sizeof m, "%s: %zu song(s), $%04lX-$%04lX (BSS to $%04lX), init $%04lX, play $%04lX, %s", baseName(outPath).c_str(),
+             f.tunes.size(), (unsigned long)so.load, end - 1, std::max(end, bssEnd) - 1, (unsigned long)so.load, (unsigned long)so.load + 3,
+             po.ntsc ? "NTSC" : "PAL");
+    LOG_INFO("tune45", m);
+    return 0;
+}
+
+// tune45 trace of a .sid (#1323): its player run as play runs it, the SID
+// registers after each call of its play routine, as trace prints the model's
+int traceSid(const std::string& path, const std::vector<uint8_t>& bytes, int song, const PlayOptions& o) {
+    PsidFile pf;
+    std::string err;
+    if (!readPsid(bytes, pf, err)) { std::cerr << "tune45: " << path << ": " << err << "\n"; return 1; }
+    if (o.ntsc) pf.flags = uint16_t((pf.flags & ~0x0C) | 0x08);
+    if (song == 0) song = pf.startSong;
+    PsidRunner run;
+    SidRun info;
+    if (!run.start(pf, song, info, err, true)) { std::cerr << "tune45: " << path << ": " << err << "\n"; return 1; }
+    uint8_t regs[128 + 0x50] = {};
+    auto apply = [&](const SidCall& c) {
+        for (const auto& w : c.writes) if (w.chip < 4 && w.reg < 0x20) regs[w.chip * 0x20 + w.reg] = w.value;
+    };
+    apply(info.init);                               // (init's writes: before the first frame)
+    SidCall call;
+    for (unsigned n = 0; n < (o.frames ? o.frames : 100); n++) {
+        if (!run.next(call, err)) { std::cerr << "tune45: " << path << ": " << err << "\n"; return 1; }
+        apply(call);
+        for (uint8_t v : regs) { char hx[4]; snprintf(hx, sizeof hx, "%02x", v); std::cout << hx; }
+        std::cout << "\n";
+    }
+    return 0;
+}
+
 // --emulator / --send: the player program to xemu or a MEGA65; with --watch
 // again whenever src changes
 int playOnMega65(const std::string& src, TuneFile f, const PlayOptions& o) {
@@ -1069,6 +1207,7 @@ int main(int argc, char** argv) {
     bool modReportFlag = false, modAll = false;   // import of a MOD: --report, --extract <dir>, --all, --audition [n]
     int modAudition = -1;
     SidImportOptions sio;   // import of a .sid: --song, --seconds
+    SidOptions sidOpts;     // convert --sid: --load-at, --name, --author, --released
     bool modAsk = false;
     std::string modChoices;
     std::string modExtract;
@@ -1138,6 +1277,9 @@ int main(int argc, char** argv) {
         else if (a == "--coded-all") TuneCompiler::dataMode = 2;
         else if (a == "--bin") mode = "bin";
         else if (a == "--asm") mode = "asm";
+        else if (a == "--sid") mode = "sid";
+        else if (a == "--author" && i + 1 < argc) sidOpts.author = argv[++i];
+        else if (a == "--released" && i + 1 < argc) sidOpts.released = argv[++i];
         else if (a == "--header" && i + 1 < argc) header = argv[++i];
         else if (a == "--load-at" && i + 1 < argc) loadAt = strtol(argv[++i], nullptr, 0) & 0xFFFF;
         else if (a == "-h" || a == "--help") { usage(std::cout); return 0; }
@@ -1299,6 +1441,11 @@ int main(int argc, char** argv) {
     }
     if (cmd != "convert" && cmd != "list" && cmd != "play" && cmd != "trace") { std::cerr << "tune45: unknown command " << cmd << "\n"; usage(std::cerr); return 1; }
     if (input.empty()) { std::cerr << "tune45: no input file\n"; return 1; }
+    if (cmd == "trace") {   // a C64 .sid: its player's registers a frame (#1323)
+        std::string raw;
+        if (readFile(input, raw) && (raw.compare(0, 4, "PSID") == 0 || raw.compare(0, 4, "RSID") == 0))
+            return traceSid(input, std::vector<uint8_t>(raw.begin(), raw.end()), sio.song, po);
+    }
     if (cmd == "play") {   // a C64 .sid: its own player run (#393)
         std::string raw;
         if (readFile(input, raw) && (raw.compare(0, 4, "PSID") == 0 || raw.compare(0, 4, "RSID") == 0)) {
@@ -1333,6 +1480,13 @@ int main(int argc, char** argv) {
     if (cmd == "list") return list(f);
     if (cmd == "play") return po.emulator || po.send ? playOnMega65(input, f, po) : play(input, f, po);
     if (cmd == "trace") return trace(f, po);
+    if (mode == "sid") {
+        if (out.empty()) out = stem(input) + ".sid";
+        sidOpts.name = cc.o.name;
+        if (loadAt >= 0) sidOpts.load = loadAt;
+        LOG_INFO("tune45", "writing " << out << " (PSID)");
+        return convertSid(f, input, out, po, sidOpts);
+    }
     if (out.empty()) out = stem(input) + (mode == "bin" ? ".bin" : mode == "asm" ? ".s45" : ".c");
     LOG_INFO("tune45", "writing " << out << " (" << (mode == "c" ? "C" : mode) << ")");
     return convert(f, input, out, mode, header, loadAt, samplesOut);

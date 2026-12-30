@@ -750,5 +750,57 @@ err $'sample a x.wav\nsample a y.wav' "defined twice"
 err $'sample a nothere.wav\ntune t 1 once\nd1: a:1' "cannot read"
 err $'instrument i pulse 00 f0 0800 0 0\nsample a x.wav\ntune t 1 once\nv1: c4:2\nd1: r:1' "d1 1"
 
+# convert --sid (#1323): a PSID file of the C64 library's player and the
+# tunes: its header; its player's SID 1 registers (tune45 trace of the .sid:
+# the file's own player run on the 6502) the model's, frame by frame, for
+# the four tunes the xemu test traces, the data plain and coded, PAL and
+# NTSC; the digi voices' warning; an image past $CFFF refused; sidplayfp
+# plays it (when installed)
+if [ -f lib/build/c64/psid_c64.o45 ] && [ -f lib/build/c64/c64.lib ]; then
+    TT=src/test-resources/tune/tunes.txt
+    if $TUNE convert $TT --sid --tune glides --6581 --name "Four tunes" --author "cc45" --released "2026 test" -o $T/four.sid >/dev/null 2>&1; then
+        hdr=$(head -c 22 $T/four.sid | od -An -tx1 | tr -d ' \n')
+        # PSID, v2, data at $7C, load 0 (the data's), init $1000, play $1003, 4 songs, the second first, speed 0
+        [ "$hdr" = "505349440002007c0000100010030004000200000000" ] && pass || fail "convert --sid: the header: $hdr"
+        txt() { dd if=$T/four.sid bs=1 skip=$1 count=32 2>/dev/null | tr -d '\0'; }
+        [ "$(txt 22)|$(txt 54)|$(txt 86)" = "Four tunes|cc45|2026 test" ] && pass || fail "convert --sid: name, author, released: $(txt 22)|$(txt 54)|$(txt 86)"
+        flags=$(dd if=$T/four.sid bs=1 skip=118 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+        [ "$flags" = "0014" ] && pass || fail "convert --sid: flags PAL, 6581: $flags"
+        loadat=$(dd if=$T/four.sid bs=1 skip=124 count=5 2>/dev/null | od -An -tx1 | tr -d ' \n')
+        [ "$loadat" = "00104c0610" ] && pass || fail "convert --sid: \$1000: jmp init: $loadat"
+    else
+        fail "convert --sid tunes.txt"
+    fi
+    for data in "" coded-all; do
+        for clk in "" ntsc; do
+            if $TUNE convert $TT --sid ${data:+--$data} ${clk:+--$clk} -o $T/t_sid.sid >/dev/null 2>&1; then
+                n=0
+                for tune in effects glides synth basic; do
+                    n=$((n + 1))
+                    $TUNE trace $TT ${data:+--$data} ${clk:+--$clk} --tune $tune --mono --frames 300 | cut -c1-50 > $T/t_model.txt
+                    $TUNE trace $T/t_sid.sid ${clk:+--$clk} --song $n --frames 300 | cut -c1-50 > $T/t_psid.txt
+                    if [ -s $T/t_psid.txt ] && cmp -s $T/t_model.txt $T/t_psid.txt; then pass
+                    else fail "convert --sid ${data:-plain} ${clk:-pal}: $tune's registers differ from the model's"; fi
+                done
+            else
+                fail "convert --sid ${data:-plain} ${clk:-pal}"
+            fi
+        done
+    done
+    $TUNE convert src/test-resources/tune/digi.txt --sid -o $T/d.sid 2>&1 | grep -q "its digi voices are left out" && pass ||
+        fail "convert --sid: the digi voices' warning"
+    if $TUNE convert $T/a.txt --sid --load-at 0xC000 -o $T/x.sid > $T/x.out 2>&1; then
+        fail "convert --sid --load-at 0xC000 went through"
+    else
+        grep -q 'run past \$CFFF' $T/x.out && pass || fail "convert --sid past \$CFFF: $(cat $T/x.out)"
+    fi
+    if command -v sidplayfp >/dev/null 2>&1; then
+        timeout 60 sidplayfp -t2 -w$T/fp.wav $T/four.sid >/dev/null 2>&1
+        [ "$(stat -c %s $T/fp.wav 2>/dev/null || echo 0)" -gt 100000 ] && pass || fail "convert --sid: sidplayfp did not play it"
+    fi
+else
+    echo "  (convert --sid skipped: no lib/build/c64: make -C lib c64)"
+fi
+
 echo "tune45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
