@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <arpa/inet.h>
@@ -139,4 +140,81 @@ HttpResult http(const std::string& hostIn, const std::string& method, const std:
         res.body = joined;
     }
     return res;
+}
+
+// Uploads when the Ultimate refuses them (U64Http.hpp)
+
+bool u64Refused(const HttpResult& r) {
+    if (!r.error.empty() || r.status < 200 || r.status >= 300) return true;
+    return r.body.find("Cannot open file") != std::string::npos ||
+           r.body.find("Could not read data from attachment") != std::string::npos;
+}
+
+static std::string hex4(unsigned v) {
+    char b[8];
+    snprintf(b, sizeof b, "%04X", v & 0xFFFF);
+    return b;
+}
+
+bool u64WriteMem(const std::string& host, const std::string& password, unsigned addr, const std::string& bytes,
+                 int timeoutSec, const std::string& agent, std::string& err) {
+    if (bytes.empty()) return true;
+    if (addr < 2 || addr + bytes.size() > 0x10000) { err = "the Ultimate writes $0002-$FFFF"; return false; }
+    std::string path = "v1/machine:writemem?address=" + hex4(addr);
+    HttpResult r = http(host, "POST", path, password, bytes, timeoutSec, agent);
+    if (u64Refused(r)) r = http(host, "POST", path, password, bytes, timeoutSec, agent);
+    if (r.status == 403) { err = "refused (403): wrong network password"; return false; }
+    if (!u64Refused(r)) return true;
+    // the bytes in the URL: no upload
+    for (size_t off = 0; off < bytes.size(); off += 128) {
+        std::string q = "v1/machine:writemem?address=" + hex4(addr + (unsigned)off) + "&data=";
+        for (size_t i = off; i < std::min(bytes.size(), off + 128); i++) {
+            char h[3];
+            snprintf(h, sizeof h, "%02X", (unsigned char)bytes[i]);
+            q += h;
+        }
+        HttpResult p = http(host, "PUT", q, password, "", timeoutSec, agent);
+        if (u64Refused(p)) p = http(host, "PUT", q, password, "", timeoutSec, agent);
+        if (u64Refused(p)) {
+            err = "writemem: " + (r.error.empty() ? "HTTP " + std::to_string(r.status) : r.error) + "; with the bytes in the URL: " +
+                  (p.error.empty() ? "HTTP " + std::to_string(p.status) + " " + p.body.substr(0, 120) : p.error);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool u64WaitReady(const std::string& host, const std::string& password, int timeoutSec, const std::string& agent,
+                  std::string& err) {
+    static const char ready[] = {18, 5, 1, 4, 25, 46};   // READY. (screen codes)
+    for (int i = 0; i < 100; i++) {
+        HttpResult r = http(host, "GET", "v1/machine:readmem?address=0400&length=1000", password, "", timeoutSec, agent);
+        if (r.status == 403) { err = "refused (403): wrong network password"; return false; }
+        if (r.error.empty() && r.status == 200 && r.body.find(std::string(ready, sizeof ready)) != std::string::npos) return true;
+        usleep(200000);
+    }
+    err = "the C64 did not come to READY. after the reset";
+    return false;
+}
+
+bool u64LoadByDma(const std::string& host, const std::string& password, const std::string& prg, bool run,
+                  int timeoutSec, const std::string& agent, std::string& err) {
+    if (prg.size() < 3) { err = "no program"; return false; }
+    const unsigned load = (unsigned char)prg[0] | (unsigned char)prg[1] << 8, end = load + (unsigned)prg.size() - 2;
+    if (load < 2 || end > 0x10000) { err = "the program does not fit $0002-$FFFF"; return false; }
+    HttpResult r = http(host, "PUT", "v1/machine:reset", password, "", timeoutSec, agent);
+    if (u64Refused(r)) { err = "reset: " + (r.error.empty() ? "HTTP " + std::to_string(r.status) : r.error); return false; }
+    usleep(500000);                                      // (the old screen's READY. is not the new one's)
+    if (!u64WaitReady(host, password, timeoutSec, agent, err)) return false;
+    if (!u64WriteMem(host, password, load, prg.substr(2), timeoutSec, agent, err)) return false;
+    if (load == 0x0801) {                                // as LOAD leaves them: the variables after the program
+        const char lo = (char)(end & 0xFF), hi = (char)(end >> 8);
+        if (!u64WriteMem(host, password, 0x2D, std::string{lo, hi, lo, hi, lo, hi}, timeoutSec, agent, err)) return false;   // VARTAB, ARYTAB, STREND
+        if (!u64WriteMem(host, password, 0xAE, std::string{lo, hi}, timeoutSec, agent, err)) return false;   // the end of the load
+    }
+    if (run) {                                           // RUN through the KERNAL's keyboard buffer
+        if (!u64WriteMem(host, password, 0x0277, std::string("RUN\r"), timeoutSec, agent, err)) return false;
+        if (!u64WriteMem(host, password, 0xC6, std::string(1, '\x04'), timeoutSec, agent, err)) return false;
+    }
+    return true;
 }
