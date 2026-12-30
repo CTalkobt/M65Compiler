@@ -184,17 +184,25 @@ bool u64WriteMem(const std::string& host, const std::string& password, unsigned 
     return true;
 }
 
-bool u64WaitReady(const std::string& host, const std::string& password, int timeoutSec, const std::string& agent,
-                  std::string& err) {
+// READY. on the screen (want) or gone from it (!want), polled every 200 ms up to tries times
+static int readyShown(const std::string& host, const std::string& password, int timeoutSec, const std::string& agent,
+                      bool want, int tries, std::string& err) {
     static const char ready[] = {18, 5, 1, 4, 25, 46};   // READY. (screen codes)
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < tries; i++) {
         HttpResult r = http(host, "GET", "v1/machine:readmem?address=0400&length=1000", password, "", timeoutSec, agent);
-        if (r.status == 403) { err = "refused (403): wrong network password"; return false; }
-        if (r.error.empty() && r.status == 200 && r.body.find(std::string(ready, sizeof ready)) != std::string::npos) return true;
+        if (r.status == 403) { err = "refused (403): wrong network password"; return -1; }
+        if (r.error.empty() && r.status == 200 && (r.body.find(std::string(ready, sizeof ready)) != std::string::npos) == want)
+            return 1;
         usleep(200000);
     }
-    err = "the C64 did not come to READY. after the reset";
-    return false;
+    return 0;
+}
+
+bool u64WaitReady(const std::string& host, const std::string& password, int timeoutSec, const std::string& agent,
+                  std::string& err) {
+    int r = readyShown(host, password, timeoutSec, agent, true, 100, err);
+    if (r == 0) err = "the C64 did not come to READY. after the reset";
+    return r == 1;
 }
 
 bool u64LoadByDma(const std::string& host, const std::string& password, const std::string& prg, bool run,
@@ -204,9 +212,20 @@ bool u64LoadByDma(const std::string& host, const std::string& password, const st
     if (load < 2 || end > 0x10000) { err = "the program does not fit $0002-$FFFF"; return false; }
     HttpResult r = http(host, "PUT", "v1/machine:reset", password, "", timeoutSec, agent);
     if (u64Refused(r)) { err = "reset: " + (r.error.empty() ? "HTTP " + std::to_string(r.status) : r.error); return false; }
-    usleep(500000);                                      // (the old screen's READY. is not the new one's)
+    // the old screen's READY. gone first (up to 5 s): written before BASIC's cold start, the
+    // program would lose $0801's link to it (m65ide #117)
+    if (readyShown(host, password, timeoutSec, agent, false, 25, err) < 0) return false;
     if (!u64WaitReady(host, password, timeoutSec, agent, err)) return false;
-    if (!u64WriteMem(host, password, load, prg.substr(2), timeoutSec, agent, err)) return false;
+    // the bytes, and the first 16 read back (once more if they are not there)
+    const std::string head = prg.substr(2, 16);
+    for (int attempt = 0;; attempt++) {
+        if (!u64WriteMem(host, password, load, prg.substr(2), timeoutSec, agent, err)) return false;
+        HttpResult b = http(host, "GET", "v1/machine:readmem?address=" + hex4(load) + "&length=" + std::to_string(head.size()),
+                            password, "", timeoutSec, agent);
+        if (b.error.empty() && b.status == 200 && b.body.compare(0, head.size(), head) == 0) break;
+        if (attempt == 1) { err = "the program's first bytes did not stay at $" + hex4(load) + " (read back)"; return false; }
+        usleep(500000);
+    }
     if (load == 0x0801) {                                // as LOAD leaves them: the variables after the program
         const char lo = (char)(end & 0xFF), hi = (char)(end >> 8);
         if (!u64WriteMem(host, password, 0x2D, std::string{lo, hi, lo, hi, lo, hi}, timeoutSec, agent, err)) return false;   // VARTAB, ARYTAB, STREND

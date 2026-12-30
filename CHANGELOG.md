@@ -9,8 +9,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - A C64 Ultimate (firmware 3.14) may refuse every POST body after many uploads in a session ("Cannot open file",
   "Could not read data from attachment") until it is power-cycled; `PUT machine:writemem` with the bytes in the URL
   still works (found by m65ide #116). U64Http.cpp: `u64WriteMem` falls back to it (128 bytes a request),
-  `u64LoadByDma` loads a PRG that way (reset to `READY.`, the bytes, BASIC's pointers for `$0801`, `RUN` in the
-  keyboard buffer). `deploy45 u64` runs or loads a PRG by DMA when the runner refuses it, and says to power-cycle for
+  `u64LoadByDma` loads a PRG that way (reset, the old screen's `READY.` gone, then `READY.`, the bytes, read back,
+  BASIC's pointers for `$0801`, `RUN` in the keyboard buffer). `deploy45 u64` runs or loads a PRG by DMA when the runner refuses it, and says to power-cycle for
   a CRT, SID or disk image; dbg45's Ultimate target loads by DMA and writes memory and breakpoints through the URL.
 - Tests: u64_mock.py `--refuse-uploads` (and `runners:run_prg`); test_dbg45_u64.sh's whole session with uploads
   refused; test_deploy45.sh: a PRG run and loaded by DMA (checked in the C64's memory), the SID's error.
