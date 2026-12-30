@@ -36,6 +36,12 @@ class BasicTokenizer {
 public:
     BasicTokenizer();
 
+    // The C64's BASIC V2 (basic45 --c64, #1312): only its tokens, $80-$CB
+    // (the same bytes as BASIC 65's for them); BASIC 65's other keywords
+    // are errors. Process-wide: every tokenizer made after it.
+    static void setBasicV2(bool on);
+    static bool basicV2();
+
     std::vector<BasicToken> tokenize(const std::string& source);
     uint8_t getKeywordToken(const std::string& keyword) const;
     bool isKeyword(const std::string& word) const;
@@ -50,6 +56,7 @@ private:
     std::unordered_map<std::string, uint8_t> keywords;
     std::unordered_map<std::string, uint8_t> escapeKeywords;
     std::unordered_map<std::string, uint8_t> ceKeywords;
+    std::unordered_map<std::string, uint8_t> b65Only;   // (BASIC V2: the keywords it does not have)
 
     void initializeKeywords();
     BasicToken parseString(const std::string& source, size_t& pos);

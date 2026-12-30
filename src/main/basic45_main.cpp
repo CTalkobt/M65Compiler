@@ -85,6 +85,8 @@ struct Options {
     std::string sendCmd;                  // --send-cmd: the command, {prg} = the program
     bool format = false;                  // --format: rewrite the source, do not build
     bool outputGiven = false;             // -o was given
+    bool c64 = false;                     // --c64: the C64's BASIC V2 (#1312)
+    bool loadGiven = false;               // --load was given
     bool dataLoader = false;              // --data-loader: machine code as a DATA loader (#370)
     DataLoaderOptions loader;             // its options
     int loaderStart = -1;                 // --start
@@ -241,6 +243,9 @@ static void printUsage(const char* progName) {
     std::cout << "  --pack-overlays, --overlay-fast-stubs, --overlay-no-load, --overlay-depth=N" << std::endl;
     std::cout << "                      The code overlays of a --link / --compile build (ln45's options): their" << std::endl;
     std::cout << "                      files next to the output (.ov1, ...), and with --disk on the disk" << std::endl;
+    std::cout << "  --c64               The C64's (and C64 Ultimate's) BASIC V2 (--machine c64): its tokens only," << std::endl;
+    std::cout << "                      $80-$CB (BASIC 65's other keywords are errors), loaded at $0801;" << std::endl;
+    std::cout << "                      with --decompile, a C64 program's V2 tokens" << std::endl;
     std::cout << "  --decompile         Turn a BASIC .prg into basic45 source (also for a .prg input)" << std::endl;
     std::cout << "  --compile           Compile the program to machine code (a .prg run with RUN); the" << std::endl;
     std::cout << "                      input can also be a tokenized BASIC 65 .prg. -O0 .. -O4 (default -O2)" << std::endl;
@@ -284,7 +289,7 @@ static Options parseArgs(int argc, char* argv[]) {
 
     // the options that take a value: one given last, with none, is an error (#636)
     static const char* const valued[] = {
-        "-o", "--symbols", "--load", "--load-at", "--per-line", "--start", "--label-table", "--increment",
+        "-o", "--symbols", "--load", "--machine", "--load-at", "--per-line", "--start", "--label-table", "--increment",
         "--docs", "-I", "-D", "--source-map", "--emulator-path", "--asm", "--import-map", "--convert", "--disk",
         "--disk-name", "--link", "--lib", "--map", "--send-cmd", "--encoding"};
     for (int i = 1; i < argc; i++) {
@@ -305,6 +310,10 @@ static Options parseArgs(int argc, char* argv[]) {
             int32_t a = parseHexAddress(argv[++i]);
             if (a < 0) { std::cerr << "basic45: --load takes a hex address (2001, $2001, 0x2001)" << std::endl; exit(1); }
             opts.loadAddress = (uint16_t)a;
+            opts.loadGiven = true;
+        } else if (arg == "--c64" || arg == "--machine=c64" || (arg == "--machine" && i + 1 < argc && std::string(argv[i + 1]) == "c64")) {
+            if (arg == "--machine") ++i;
+            opts.c64 = true;
         } else if (arg == "--data-loader") {
             opts.dataLoader = true;
         } else if (arg == "--load-at" && i + 1 < argc) {
@@ -565,7 +574,7 @@ static void printTokens() {
     }
     std::sort(sorted.begin(), sorted.end());
 
-    std::cout << "MEGA65 BASIC 65 Single-byte Keywords (total: " << sorted.size() << ")" << std::endl;
+    std::cout << (BasicTokenizer::basicV2() ? "C64 BASIC V2 Keywords (total: " : "MEGA65 BASIC 65 Single-byte Keywords (total: ") << sorted.size() << ")" << std::endl;
     std::cout << std::endl;
 
     int col = 0;
@@ -824,9 +833,30 @@ struct Build {
     bool ok = false;
 };
 
+static int basic45Main(int argc, char* argv[]);
+
+// (an error a tokenizer throws, e.g. a BASIC 65 keyword under --c64, #1312:
+// a message, not an abort)
 int main(int argc, char* argv[]) {
+    try {
+        return basic45Main(argc, argv);
+    } catch (const std::exception& e) {
+        std::string file;
+        for (int i = 1; i < argc; i++)
+            if (argv[i][0] != '-' && (i == 1 || std::string(argv[i - 1]) != "-o")) { file = argv[i]; break; }
+        std::cerr << (file.empty() ? "basic45" : file) << ": error: " << e.what() << std::endl;
+        return 1;
+    }
+}
+
+static int basic45Main(int argc, char* argv[]) {
     Logger::setTool("basic45");
     Options opts = parseArgs(argc, argv);
+    // --c64 (#1312): BASIC V2's tokens, loaded at $0801
+    if (opts.c64) {
+        BasicTokenizer::setBasicV2(true);
+        if (!opts.loadGiven) opts.loadAddress = 0x0801;
+    }
 
     if (opts.listTokens) {
         printTokens();
@@ -987,6 +1017,9 @@ int main(int argc, char* argv[]) {
         if (dopts.source != BasicSource::B65 && prg.size() >= 2 && (prg[0] | (prg[1] << 8)) != start)
             std::cerr << opts.inputFile << ": warning: loads at $" << std::hex << (prg[0] | (prg[1] << 8)) << ", not "
                       << dialectName << " $" << start << std::dec << std::endl;
+        if (opts.c64 && dopts.source == BasicSource::B65 && prg.size() >= 2 && (prg[0] | (prg[1] << 8)) != 0x0801)
+            std::cerr << opts.inputFile << ": warning: loads at $" << std::hex << (prg[0] | (prg[1] << 8))
+                      << ", not the C64's $801" << std::dec << std::endl;
         auto r = decompileBasic(prg, dopts);
         for (const auto& w : r.warnings) std::cerr << opts.inputFile << ": warning: " << w << std::endl;
         if (!r.ok) {

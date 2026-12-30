@@ -203,6 +203,9 @@ Assembled to z.bin
 
 `ca45 --cpu 6502` (without `--target=c64`) stays strict: only the 6502's own instructions.
 
+BASIC programs for the C64 come from `basic45 --c64`: BASIC V2's tokens, loaded at `$0801`, with basic45's labels,
+block `IF` and procedures lowered to plain V2 lines ([basic45](../bin/basic45.md#the-c64s-basic-v2---c64)).
+
 ## 7. Tests
 
 `make test` runs the library's test programs built for the C64 on mmemu's emulated C64 (`src/test/test_c64.sh`,

@@ -1,9 +1,25 @@
 #include "BasicTokenizer.hpp"
 #include <cctype>
 #include <algorithm>
+#include <stdexcept>
+
+namespace { bool g_basicV2 = false; }
+void BasicTokenizer::setBasicV2(bool on) { g_basicV2 = on; }
+bool BasicTokenizer::basicV2() { return g_basicV2; }
 
 BasicTokenizer::BasicTokenizer() {
     initializeKeywords();
+    if (g_basicV2) {
+        // (the V2 table: $80-$CB; the rest kept to name in an error)
+        for (auto it = keywords.begin(); it != keywords.end();) {
+            if (it->second > 0xCB) { b65Only.insert(*it); it = keywords.erase(it); }
+            else ++it;
+        }
+        for (const auto& k : escapeKeywords) b65Only.insert(k);
+        for (const auto& k : ceKeywords) b65Only.insert(k);
+        escapeKeywords.clear();
+        ceKeywords.clear();
+    }
 }
 
 void BasicTokenizer::initializeKeywords() {
@@ -525,6 +541,8 @@ BasicToken BasicTokenizer::parseIdentifier(const std::string& source, size_t& po
         token.value = upper;
         token.tokenByte = 0xCE;
         token.escapeByte = ceKeywords.at(upper);
+    } else if (b65Only.count(upper)) {
+        throw std::runtime_error("'" + upper + "' is BASIC 65's, not the C64's BASIC V2 (--c64)");
     } else {
         token.type = BasicToken::IDENTIFIER;
         token.value = word;

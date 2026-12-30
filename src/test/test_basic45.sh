@@ -713,5 +713,64 @@ $B -D 9x "$D/d1197.bas" -o "$D/d1197.prg" > "$D/d1197.err" 2>&1; d4=$?
     pass "-D NAME[=VALUE]: #ifdef taken, the value substituted (#1197)" ||
     fail "-D (#1197): '$d1' / '$d2' / '$d3' / exit $d4"
 
+# --c64 (#1312): BASIC V2's tokens, $0801; block IF and procs lowered to plain V2; BASIC 65's keywords refused
+cat > "$D/c64.bas" <<'EOF2'
+proc store(a, v)
+  poke 49152 + a, v
+endproc
+for i = 0 to 3
+  call store(i, i * 2 + 1)
+next
+if peek(49152) = 1 then
+  poke 49156, 170
+else
+  poke 49156, 85
+endif
+end
+EOF2
+$B --c64 "$D/c64.bas" -o "$D/c64.prg" > "$D/c64.log" 2>&1; c1=$?
+# (no token above $CB: each line's bytes after its link and number)
+hi=$(python3 - "$D/c64.prg" <<'PY'
+import sys
+d = open(sys.argv[1], 'rb').read(); load = d[0] | d[1] << 8; p = 2; bad = []
+while True:
+    link = d[p] | d[p + 1] << 8
+    if link == 0: break
+    q = p + 4; instr = False
+    while d[q]:
+        if d[q] == 0x22: instr = not instr
+        elif not instr and d[q] > 0xCB: bad.append(hex(d[q]))
+        q += 1
+    p = link - load + 2
+print(' '.join(bad))
+PY
+)
+[ $c1 = 0 ] && [ "$(xxd -p -l 2 "$D/c64.prg")" = "0108" ] && [ -z "$hi" ] &&
+    pass "--c64: loads at \$0801, BASIC V2's tokens only, block IF and procs lowered" ||
+    fail "--c64: exit $c1, $(xxd -p -l 2 "$D/c64.prg"), tokens above \$CB: '$hi' $(head -2 "$D/c64.log")"
+$B --machine c64 "$D/c64.bas" -o "$D/c64m.prg" > /dev/null 2>&1 && cmp -s "$D/c64.prg" "$D/c64m.prg" &&
+    pass "--machine c64 is --c64" || fail "--machine c64"
+printf 'bank 0\nprint 1\n' > "$D/c64bad.bas"
+$B --c64 "$D/c64bad.bas" -o "$D/c64bad.prg" > "$D/c64bad.err" 2>&1; c2=$?
+printf 'print mod(7,3)\n' > "$D/c64bad2.bas"
+$B --c64 "$D/c64bad2.bas" -o "$D/c64bad2.prg" > "$D/c64bad2.err" 2>&1; c3=$?
+[ $c2 = 1 ] && grep -q "'BANK' is BASIC 65's, not the C64's BASIC V2" "$D/c64bad.err" &&
+    [ $c3 = 1 ] && grep -q "'MOD' is BASIC 65's" "$D/c64bad2.err" &&
+    pass "--c64: a BASIC 65 statement or function is an error" || fail "--c64 errors: $c2 $(cat "$D/c64bad.err") / $c3 $(cat "$D/c64bad2.err")"
+# decompiled with V2's tokens: back to the same program; a token above $CB a warning
+$B --decompile --c64 "$D/c64.prg" -o "$D/c64d.bas" > /dev/null 2>&1 && $B --c64 "$D/c64d.bas" -o "$D/c64d.prg" > /dev/null 2>&1 &&
+    cmp -s "$D/c64.prg" "$D/c64d.prg" && pass "--decompile --c64: assembled back the same" || fail "--decompile --c64 round trip"
+printf '\x01\x08\x07\x08\x0a\x00\xfe\x00\x00\x00' > "$D/c64tok.prg"
+$B --decompile --c64 "$D/c64tok.prg" -o - > /dev/null 2> "$D/c64tok.err"
+grep -q 'unknown token \$FE' "$D/c64tok.err" && pass "--decompile --c64: a BASIC 65 token is unknown" || fail "--decompile --c64 \$FE: $(cat "$D/c64tok.err")"
+# run on a C64 (mmemu, when installed): the procs' pokes and the block IF's
+MMEMU=${MMEMU:-$(command -v mmemu-cli || ls ~/.local/bin/mmemu-cli 2>/dev/null)}
+if [ -n "$MMEMU" ]; then
+    out=$(printf 'ready\nload %s\ntype RUN\\n\nrun ready 5000000\nm $C000 5\nquit\n' "$D/c64.prg" | timeout 60 "$MMEMU" -m c64 2>&1 | grep -i 'C000:')
+    echo "$out" | grep -qi 'C000: 01 03 05 07 AA' && pass "--c64: the program runs on a C64 (mmemu)" || fail "--c64 on a C64: $out"
+else
+    echo "SKIP: --c64 on a C64 (no mmemu-cli)"
+fi
+
 echo "basic45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
