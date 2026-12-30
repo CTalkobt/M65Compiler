@@ -1076,7 +1076,7 @@ install: all lib $(if $(HAVE_LIBCA45),$(LIBCA45))
 	install -m 644 lib/build/c45.lib lib/build/c45_zp.lib lib/build/c45_stack.lib $(DESTDIR)$(LIBDIR)
 	install -m 644 lib/build/crt0*.o45 lib/build/tuneplay.o45 $(DESTDIR)$(LIBDIR)
 	install -d $(DESTDIR)$(LIBDIR)/c64
-	install -m 644 lib/build/c64/c64.lib lib/build/c64/c64_stack.lib $(DESTDIR)$(LIBDIR)/c64
+	install -m 644 lib/build/c64/c64.lib lib/build/c64/c64_stack.lib lib/build/c64/psid_c64.o45 $(DESTDIR)$(LIBDIR)/c64
 	install -d $(DESTDIR)$(LIBDIR)/fonts
 	install -m 644 lib/build/fonts/*.vfn lib/build/fonts/COPYING $(DESTDIR)$(LIBDIR)/fonts
 	install -d $(DESTDIR)$(LIBDIR)/symbols

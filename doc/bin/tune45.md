@@ -6,6 +6,7 @@
 
 ```bash
 tune45 convert music.txt -o music.c          # C source and music.h (--bin, --asm)
+tune45 convert music.txt --sid -o music.sid  # a PSID file: the tunes on a C64's SID
 tune45 list music.txt                        # each tune's size and length
 tune45 play music.txt [--tune march]         # on the PC (reSIDfp), --emulator, --send, --wav
 tune45 play tune.sid [--song 2] [--length 60] # a C64 tune as it is: its player run into reSIDfp
@@ -119,12 +120,31 @@ A voice plays instrument 0 (the file's first) until it names one. A duration ove
 | `--bin -o music.bin` | One blob to load into far memory: the number of tunes, a 16-bit offset each, then the tunes; the header gives `TUNE_<NAME>_AT` (its offset) and `TUNES_SIZE`. `tune_play_far(<where it was loaded> + TUNE_MARCH_AT)` |
 | `--load-at <addr>` | With `--bin`: the file starts with a 2-byte load address, as a KERNAL LOAD reads it (`cbm_load` skips it; offsets stay from the blob's start) |
 | `--asm -o music.s45` | ca45 source of the same data (`_tune_<name>`, `_tunes`) |
+| `--sid -o music.sid` | A PSID file for a C64's SID: the C64 library's player and the tunes (see below) |
 | `--coded`, `--coded-all` | Each tune's data coded where that is smaller (`--coded-all`: every tune's), not plain (as below): the player reads it as it plays, unpacking nothing. Also for `list`, `play`, `trace`. The program then links the player's reader of coded data (`tune_codec`, about 1.7 KB with its RAM): `music.h` has `tune_play`, `tune_play_far` and `tune_queue` call it first |
 | `--samples <file>` | With `--bin` and digi voices (needed then): the samples, one bank (with `--load-at`, its load address first too). In C and `--asm` they are `tune_sample_bank` (`TUNE_SAMPLES_SIZE` bytes). The program says where they are with `tune_samples(addr)`: chip RAM (the audio DMA reads nothing else), not across a 64 KB boundary; at most 64 KB |
 
 The data of a tune (`lib/stdlib_asm/tune.s45` reads it): a header (flags: bit 0 loops; voices; frames per tick, 8.8; the number of instruments, an instrument's bytes (17; 0 in data of before hard restart, filters and wave tables, whose instruments are 10 bytes and still play) and their table's offset; a 16-bit offset per voice's stream), the instruments it uses (17 bytes: waveform, AD, SR, pulse width, vibrato, gap, pulse-width sweep, vibrato delay, slide, hard restart, filter (mode bits 4-6, resonance 0-3), cutoff, cutoff sweep, the wave table's offset; renumbered), the wave tables they use (steps, the step to loop to or `$FF`, a waveform and semitones a step), with digi voices (their count in the flags' bits 1-3; their streams' offsets after the SID voices', then the sample table's) the sample table (9 bytes a hit, flags bit 4: its offset in the samples, its bytes, the audio DMA's rate value, its loop's start from it or `$FFFF`; 7 bytes, without the loop, in data of before loops), and a byte stream a voice (a digi voice's: `$00`-`$7F h d` hit h for d ticks, `$84 h d` any hit 0-255, `$80 d` / `$82 d` ringing on, `$81 d` stopped, `$83 v` its volume 0-255, `$8C`, `$FE`, `$FF`): `$00`-`$7F n d` note n for d ticks, `$80 d` a rest, `$81 i` instrument i, `$82 d` a tie, `$83 a b` an arpeggio, `$84 s k` the next note's glide, `$85 lo hi` the frames per tick from then (8.8), `$88 n d` a legato note, `$89 lo hi s` the pulse width and its sweep, `$8A lo hi s` the chip's cutoff and its sweep (`$83 a $80`: a two-note arpeggio), `$86 lo hi n` a pattern called n times, `$8B lo hi n t` called transposed t semitones (signed) (its offset in the tune; the voice's stream on after it), `$87` a pattern's end, `$8C` the loop point (the player keeps its place: `$FE` goes back there, and v1's has the tempo there after it in a tune with `tempo:`), `$FE` back to the start (a tune that loops), `$FF` the end.
 
 **Coded data** (`--coded`; `TunePack.hpp`; flags bit 5): the player plays it where it lies, unpacking nothing. Its streams' events are found again as patterns across all the voices (by their notes' intervals, transposed; nested two deep: a pattern's body may call another; called by number, `$86 n r`, `$8B n r t`), then each kind of field (22: the op or note, a duration, an instrument, a legato note, an arpeggio's two, a glide's two, a tempo's two, a pulse width's three, a cutoff's three, a pattern's number, times and transposition, a digi voice's op, hit and volume) is Huffman-coded in its own canonical code, bit by bit (MSB first). Each stream and pattern begins on a byte; the player keeps a voice's place as a byte's offset and a bit (a pattern's return, the loop point). The instruments: their fields in six groups (the envelope: waveform, AD, SR, gap, slide, hard restart; the pulse width and its sweep; the vibrato and its delay; the filter; the wave table; a cycle's limits), each group a dictionary of the values it takes, an instrument a byte a group (its entry): read in a few copies. The header as a plain tune's, then after the voices' offsets the code tables' offset and the pattern table's (2 bytes a pattern); byte 6-7 the instruments. The four .sid test tunes (each its whole song, looping): 6-10 KB coded against 14-24 KB plain, about as small as pack45 makes the plain data (from 5% larger to 14% smaller); a tune `create` made, 424 bytes against 2872. Its cost: the reader (`lib/stdlib_asm/tune_code.s45`, a library member of its own: 1448 bytes of code, 306 of RAM; a program with plain tunes alone links none of it: `music.h` names `tune_codec` only when a tune is coded, and a coded tune started without it plays nothing); a frame's update on those tunes 1.25-2.6 times the plain data's on average and at most 1.4 ms (40 MHz; plain at most 0.5 ms), `tune_play` 0.4 ms, `tune_seek` 1.6-3.2 times as long. So it suits long tunes where the memory they lie in is scarce; music in attic RAM is better plain. `--coded` leaves a small tune plain (the code tables cost about 100 bytes).
+
+### A PSID file for a C64: `--sid`
+
+`tune45 convert music.txt --sid -o music.sid` (#1323) writes a PSID v2 file, so the tunes play on a C64's own SID: in a `.sid` player (sidplayfp, VICE's VSID), on a C64 Ultimate (its `runners:sidplay`), or in `tune45 play music.sid`. Inside it is the C64 library's tune player (`<audio_tune.h>`, cc45 `--target=c64`'s: `lib/build/c64/c64.lib`) with the tunes, linked at the load address (`--load-at`, default `$1000`) behind a small driver (`lib/tools/psid_c64.s45`, `lib/build/c64/psid_c64.o45`):
+
+| Address | Routine |
+|---------|---------|
+| load | init (A: the song, 0-based): clears the player's BSS, sets `$02A6` from the clock (the player takes PAL or NTSC from it), sets every SID register to 0 and the volume to 15 as `sid_init` does, sets up `tune_codec` for coded tunes, then `tune_play(tunes[A])` |
+| load + 3 | play, once a frame: `tune_update` |
+
+| Header field | Value |
+|--------------|-------|
+| songs, start song | one song a tune, in the file's order; the start song is `--tune`'s, else the first |
+| speed | 0: every song on the raster (50 Hz PAL, 60 Hz with `--ntsc`; the player counts an NTSC frame as 213/256 of a PAL one, so a tune takes as long) |
+| name, author, released | `--name` (default: the file's name without its extension), `--author`, `--released`; 32 bytes each |
+| flags | the clock: PAL, or NTSC with `--ntsc`; the SID: the 8580 (as `tune45 play` has it), the 6581 with `--6581` |
+
+The player and the tunes, with the player's BSS, must end below `$D000` (else an error names the range). A PSID player drives SID 1 alone: a tune's digi voices (no audio DMA) and voices past the third are left out with a warning. Coded data (`--coded`) works as in a program. `tune45 trace music.sid` runs the file's own player on the 6502 and prints the SID registers after each call of its play routine, in `trace`'s format; `test_tune45.sh` compares SID 1's with the model's (`tune45 trace music.txt`) for 300 frames, for the four tunes that `test_xemu.sh` traces, plain and coded, PAL and NTSC: they are the same frame for frame. Played into a WAV, `tune45 play music.sid` against `tune45 play music.txt` correlates 0.83 in its envelope, and sidplayfp's rendering 0.88 (after its 2 s of silence).
 
 ### Music and samples loaded from the disk: `--bin --samples`
 
@@ -344,7 +364,7 @@ So a sound can be heard as it will be, its rate and 8 bits and all, before it go
 
 ## trace
 
-`tune45 trace music.txt` runs the PC's model of the player (`TunePlayer`, as `play` does) on one tune and prints its registers after each frame, a line a frame in hex: the four SIDs' 128 bytes, then the audio DMA's `$50` from `$D710`. `test_xemu.sh` compares these lines with the library's player in xemu.
+`tune45 trace music.txt` runs the PC's model of the player (`TunePlayer`, as `play` does) on one tune and prints its registers after each frame, a line a frame in hex: the four SIDs' 128 bytes, then the audio DMA's `$50` from `$D710`. `test_xemu.sh` compares these lines with the library's player in xemu. `tune45 trace tune.sid` runs a `.sid`'s own player (as `play` of a .sid does; `--song`, `--ntsc`) and prints the SIDs' registers after each call of its play routine in the same format (the audio DMA's bytes 0).
 
 | Option | Meaning |
 |--------|---------|

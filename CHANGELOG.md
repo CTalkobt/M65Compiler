@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### tune45 convert --sid: a PSID file for a C64's SID (#1323)
+
+- `tune45 convert music.txt --sid -o music.sid`: a PSID v2 file of the C64 library's tune player and the tunes
+  (a song a tune) at `--load-at` (default `$1000`), behind a driver (`lib/tools/psid_c64.s45`, built as
+  `lib/build/c64/psid_c64.o45` and installed beside `c64.lib`): init clears the player's BSS, sets `$02A6`,
+  does `sid_init`'s work and `tune_play(tunes[A])`; play is `tune_update`. The header: `--name`, `--author`,
+  `--released`, `--tune` the start song, PAL or `--ntsc`, the 8580 or `--6581`. Digi voices and voices past
+  the third are left out with a warning; an image past `$CFFF` is refused.
+- `tune45 trace tune.sid`: a .sid's own player run, its SID registers after each play call, as `trace` prints.
+- Tests (test_tune45.sh): the header; SID 1's registers of the .sid the model's for 300 frames, four tunes,
+  plain and coded, PAL and NTSC; the warning and the error; sidplayfp plays it (when installed).
+
 ### C64 target: `<net.h>` on a C64 Ultimate (#1241)
 
 - stdlib/net_u64.c (C64 library): `<net.h>`'s sockets over the Ultimate Command Interface's network target,
