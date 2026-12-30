@@ -1,0 +1,5369 @@
+{
+ "generatedFrom": "lib/symbols/mega65.sym, lib/symbols/c64.sym",
+ "machines": {
+  "mega65": [
+   {
+    "name": "VIC4_SPRITE0_X",
+    "address": 53248,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE0_Y",
+    "address": 53249,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE1_X",
+    "address": 53250,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE1_Y",
+    "address": 53251,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE2_X",
+    "address": 53252,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE2_Y",
+    "address": 53253,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE3_X",
+    "address": 53254,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE3_Y",
+    "address": 53255,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE4_X",
+    "address": 53256,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE4_Y",
+    "address": 53257,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE5_X",
+    "address": 53258,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE5_Y",
+    "address": 53259,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE6_X",
+    "address": 53260,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE6_Y",
+    "address": 53261,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE7_X",
+    "address": 53262,
+    "description": "X position (low 8 bits)"
+   },
+   {
+    "name": "VIC4_SPRITE7_Y",
+    "address": 53263,
+    "description": "Y position"
+   },
+   {
+    "name": "VIC4_SPRITE_X_MSB",
+    "address": 53264,
+    "description": "sprite X position bit 8"
+   },
+   {
+    "name": "VIC4_CTRL1",
+    "address": 53265,
+    "description": "RST8|ECM|BMM|DEN|RSEL|YSCROLL"
+   },
+   {
+    "name": "VIC4_RASTER",
+    "address": 53266,
+    "description": "raster counter (low 8 bits)"
+   },
+   {
+    "name": "VIC4_LIGHTPEN_X",
+    "address": 53267,
+    "description": "light pen X"
+   },
+   {
+    "name": "VIC4_LIGHTPEN_Y",
+    "address": 53268,
+    "description": "light pen Y"
+   },
+   {
+    "name": "VIC4_SPRITE_ENABLE",
+    "address": 53269,
+    "description": "sprite enable bits"
+   },
+   {
+    "name": "VIC4_CTRL2",
+    "address": 53270,
+    "description": "RES|MCM|CSEL|XSCROLL"
+   },
+   {
+    "name": "VIC4_SPRITE_Y_EXPAND",
+    "address": 53271,
+    "description": "sprite Y expansion"
+   },
+   {
+    "name": "VIC4_MEMPTR",
+    "address": 53272,
+    "description": "screen/char memory pointers"
+   },
+   {
+    "name": "VIC4_IRQ_STATUS",
+    "address": 53273,
+    "description": "interrupt status (write to ack)"
+   },
+   {
+    "name": "VIC4_IRQ_ENABLE",
+    "address": 53274,
+    "description": "interrupt enable mask"
+   },
+   {
+    "name": "VIC4_SPRITE_PRIORITY",
+    "address": 53275,
+    "description": "sprite-to-bg priority"
+   },
+   {
+    "name": "VIC4_SPRITE_MULTICOLOR",
+    "address": 53276,
+    "description": "sprite multicolor enable"
+   },
+   {
+    "name": "VIC4_SPRITE_X_EXPAND",
+    "address": 53277,
+    "description": "sprite X expansion"
+   },
+   {
+    "name": "VIC4_SPRITE_COLL",
+    "address": 53278,
+    "description": "sprite-sprite collision (read clears)"
+   },
+   {
+    "name": "VIC4_SPRITE_BG_COLL",
+    "address": 53279,
+    "description": "sprite-bg collision (read clears)"
+   },
+   {
+    "name": "VIC4_BORDER",
+    "address": 53280,
+    "description": "border colour"
+   },
+   {
+    "name": "VIC4_BG0",
+    "address": 53281,
+    "description": "background colour 0"
+   },
+   {
+    "name": "VIC4_BG1",
+    "address": 53282,
+    "description": "background colour 1"
+   },
+   {
+    "name": "VIC4_BG2",
+    "address": 53283,
+    "description": "background colour 2"
+   },
+   {
+    "name": "VIC4_BG3",
+    "address": 53284,
+    "description": "background colour 3"
+   },
+   {
+    "name": "VIC4_SPRITE_MCOL0",
+    "address": 53285,
+    "description": "sprite multicolour 0"
+   },
+   {
+    "name": "VIC4_SPRITE_MCOL1",
+    "address": 53286,
+    "description": "sprite multicolour 1"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR0",
+    "address": 53287,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR1",
+    "address": 53288,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR2",
+    "address": 53289,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR3",
+    "address": 53290,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR4",
+    "address": 53291,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR5",
+    "address": 53292,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR6",
+    "address": 53293,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_COLOR7",
+    "address": 53294,
+    "description": "sprite colours 0-7"
+   },
+   {
+    "name": "VIC4_KEY",
+    "address": 53295,
+    "description": "VIC-III key (write $A5 then $96)"
+   },
+   {
+    "name": "VIC4_CTRL_A",
+    "address": 53296,
+    "description": "VIC-III control A"
+   },
+   {
+    "name": "VIC4_CTRL_B",
+    "address": 53297,
+    "description": "VIC-III/IV control B"
+   },
+   {
+    "name": "VIC4_BITPLANE_ENABLE",
+    "address": 53298,
+    "description": "bitplane enable"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR0",
+    "address": 53299,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR1",
+    "address": 53300,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR2",
+    "address": 53301,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR3",
+    "address": 53302,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR4",
+    "address": 53303,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR5",
+    "address": 53304,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR6",
+    "address": 53305,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_ADDR7",
+    "address": 53306,
+    "description": "bitplane 0-7 addresses"
+   },
+   {
+    "name": "VIC4_BITPLANE_COMP",
+    "address": 53307,
+    "description": "bitplane companion bits"
+   },
+   {
+    "name": "VIC4_BITPLANE_X",
+    "address": 53308,
+    "description": "bitplane X offset"
+   },
+   {
+    "name": "VIC4_BITPLANE_Y",
+    "address": 53309,
+    "description": "bitplane Y offset"
+   },
+   {
+    "name": "VIC4_BITPLANES_X_START",
+    "address": 53310,
+    "description": "bitplanes X start screen offset"
+   },
+   {
+    "name": "VIC4_BITPLANES_Y_START",
+    "address": 53311,
+    "description": "bitplanes Y start screen offset"
+   },
+   {
+    "name": "VIC4_C65_DAC0",
+    "address": 53312,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC1",
+    "address": 53313,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC2",
+    "address": 53314,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC3",
+    "address": 53315,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC4",
+    "address": 53316,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC5",
+    "address": 53317,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC6",
+    "address": 53318,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_C65_DAC7",
+    "address": 53319,
+    "description": "Unimplemented C65 DACs (read $FF)"
+   },
+   {
+    "name": "VIC4_BORDER_Y_TOP_LO",
+    "address": 53320,
+    "description": "top border position LSB"
+   },
+   {
+    "name": "VIC4_BORDER_Y_TOP_HI",
+    "address": 53321,
+    "description": "top border MSB & sprite bitplane enables"
+   },
+   {
+    "name": "VIC4_BORDER_Y_BOT_LO",
+    "address": 53322,
+    "description": "bottom border position LSB"
+   },
+   {
+    "name": "VIC4_BORDER_Y_BOT_HI",
+    "address": 53323,
+    "description": "bottom border MSB & sprite bitplane enables"
+   },
+   {
+    "name": "VIC4_X_CHARGEN_LO",
+    "address": 53324,
+    "description": "char generator X offset LSB"
+   },
+   {
+    "name": "VIC4_X_CHARGEN_HI",
+    "address": 53325,
+    "description": "char generator X offset MSB & sprite tile enables"
+   },
+   {
+    "name": "VIC4_Y_CHARGEN_LO",
+    "address": 53326,
+    "description": "char generator Y offset LSB"
+   },
+   {
+    "name": "VIC4_Y_CHARGEN_HI",
+    "address": 53327,
+    "description": "char generator Y offset MSB & sprite tile enables"
+   },
+   {
+    "name": "VIC4_XPOS_LO",
+    "address": 53328,
+    "description": "physical scanline X position LSB (read)"
+   },
+   {
+    "name": "VIC4_XPOS_HI",
+    "address": 53329,
+    "description": "physical scanline X MSB & double raster flags"
+   },
+   {
+    "name": "VIC4_YPOS_LO",
+    "address": 53330,
+    "description": "physical scanline Y position LSB (read)"
+   },
+   {
+    "name": "VIC4_YPOS_HI",
+    "address": 53331,
+    "description": "physical scanline Y MSB & upscaler/bold flags"
+   },
+   {
+    "name": "VIC4_CTRL_C",
+    "address": 53332,
+    "description": "VIC-IV mode control C"
+   },
+   {
+    "name": "VIC4_SPRITE_EXTHEIGHT_EN",
+    "address": 53333,
+    "description": "sprite extended height enables"
+   },
+   {
+    "name": "VIC4_SPRITE_EXTHEIGHT_SZ",
+    "address": 53334,
+    "description": "sprite extended height size"
+   },
+   {
+    "name": "VIC4_SPRITE_EXTWIDTH_EN",
+    "address": 53335,
+    "description": "sprite extended width enables"
+   },
+   {
+    "name": "VIC4_VIRTUAL_ROW_WIDTH_LO",
+    "address": 53336,
+    "description": "memory row width/step LSB"
+   },
+   {
+    "name": "VIC4_VIRTUAL_ROW_WIDTH_HI",
+    "address": 53337,
+    "description": "memory row width/step MSB"
+   },
+   {
+    "name": "VIC4_CHARGEN_X_SCALE",
+    "address": 53338,
+    "description": "character generator X scale factor"
+   },
+   {
+    "name": "VIC4_CHARGEN_Y_SCALE",
+    "address": 53339,
+    "description": "character generator Y scale factor"
+   },
+   {
+    "name": "VIC4_SIDE_BORDER_LO",
+    "address": 53340,
+    "description": "left side border position LSB"
+   },
+   {
+    "name": "VIC4_SIDE_BORDER_HI",
+    "address": 53341,
+    "description": "left side border MSB & hot regs enable"
+   },
+   {
+    "name": "VIC4_DISPLAY_ROW_WIDTH_LO",
+    "address": 53342,
+    "description": "active display row width LSB"
+   },
+   {
+    "name": "VIC4_SPRITE_H640_MSBS",
+    "address": 53343,
+    "description": "sprite H640 position MSBs"
+   },
+   {
+    "name": "VIC4_SCREEN_RAM_BASE_LO",
+    "address": 53344,
+    "description": "screen RAM base bits 0-7"
+   },
+   {
+    "name": "VIC4_SCREEN_RAM_BASE_MID",
+    "address": 53345,
+    "description": "screen RAM base bits 8-15"
+   },
+   {
+    "name": "VIC4_SCREEN_RAM_BASE_HI",
+    "address": 53346,
+    "description": "screen RAM base bits 16-23"
+   },
+   {
+    "name": "VIC4_SCREEN_RAM_BASE_BANK",
+    "address": 53347,
+    "description": "screen RAM bank, row width MSB & FCM_MCM"
+   },
+   {
+    "name": "VIC4_COLOUR_RAM_BASE_LO",
+    "address": 53348,
+    "description": "colour RAM base bits 0-7"
+   },
+   {
+    "name": "VIC4_COLOUR_RAM_BASE_HI",
+    "address": 53349,
+    "description": "colour RAM base bits 8-15"
+   },
+   {
+    "name": "VIC4_XCOUNTER_DELAY",
+    "address": 53350,
+    "description": "xcounter pipeline delay / test pattern"
+   },
+   {
+    "name": "VIC4_SPRITE_FIRST_X",
+    "address": 53351,
+    "description": "sprite start X coordinate LSB"
+   },
+   {
+    "name": "VIC4_CHARSET_BASE_LO",
+    "address": 53352,
+    "description": "character generator base bits 0-7"
+   },
+   {
+    "name": "VIC4_CHARSET_BASE_MID",
+    "address": 53353,
+    "description": "character generator base bits 8-15"
+   },
+   {
+    "name": "VIC4_CHARSET_BASE_HI",
+    "address": 53354,
+    "description": "character generator base bits 16-23"
+   },
+   {
+    "name": "VIC4_SPRITE_16COL_EN",
+    "address": 53355,
+    "description": "sprite 16-colour mode enables"
+   },
+   {
+    "name": "VIC4_SPRITE_PTR_LO",
+    "address": 53356,
+    "description": "sprite pointer base bits 0-7"
+   },
+   {
+    "name": "VIC4_SPRITE_PTR_MID",
+    "address": 53357,
+    "description": "sprite pointer base bits 8-15"
+   },
+   {
+    "name": "VIC4_SPRITE_PTR_HI",
+    "address": 53358,
+    "description": "sprite pointer base bits 16-23"
+   },
+   {
+    "name": "VIC4_FIRST_RASTER_VGA60",
+    "address": 53359,
+    "description": "first raster line & VGA60/NTSC select"
+   },
+   {
+    "name": "VIC4_PALETTE_SEL",
+    "address": 53360,
+    "description": "palette bank select routing"
+   },
+   {
+    "name": "VIC4_BITPLANE_16COL_EN",
+    "address": 53361,
+    "description": "bitplane 16-colour mode flags"
+   },
+   {
+    "name": "VIC4_SPRITE_Y_ADJUST",
+    "address": 53362,
+    "description": "sprite Y adjust offset"
+   },
+   {
+    "name": "VIC4_ALPHA_DELAY_SCALE",
+    "address": 53363,
+    "description": "alpha delay (0-3) & ycounter scale (4-7)"
+   },
+   {
+    "name": "VIC4_SPRITE_ALPHA_BLEND",
+    "address": 53364,
+    "description": "sprite alpha blend enables"
+   },
+   {
+    "name": "VIC4_SPRITE_ALPHA_VAL",
+    "address": 53365,
+    "description": "sprite alpha blend global value"
+   },
+   {
+    "name": "VIC4_SPRITE_V400_EN",
+    "address": 53366,
+    "description": "sprite V400 enables"
+   },
+   {
+    "name": "VIC4_SPRITE_V400_Y_MSB",
+    "address": 53367,
+    "description": "sprite V400 Y position MSBs"
+   },
+   {
+    "name": "VIC4_SPRITE_V400_Y_SMSB",
+    "address": 53368,
+    "description": "sprite V400 Y position super MSBs"
+   },
+   {
+    "name": "VIC4_RASTER_COMPARE_LO",
+    "address": 53369,
+    "description": "raster compare LSB"
+   },
+   {
+    "name": "VIC4_RASTER_COMPARE_HI",
+    "address": 53370,
+    "description": "raster compare MSB & source select"
+   },
+   {
+    "name": "VIC4_DISPLAY_ROW_COUNT",
+    "address": 53371,
+    "description": "number of text rows to display"
+   },
+   {
+    "name": "VIC4_BITPLANE_BANK",
+    "address": 53372,
+    "description": "bitplane bank select & HSYNC/VSYNC polarity"
+   },
+   {
+    "name": "VIC4_DEBUG_X_LO",
+    "address": 53373,
+    "description": "debug X position LSB"
+   },
+   {
+    "name": "VIC4_DEBUG_Y_LO",
+    "address": 53374,
+    "description": "debug Y position LSB"
+   },
+   {
+    "name": "VIC4_DEBUG_HI",
+    "address": 53375,
+    "description": "debug X/Y MSB & out-of-frame"
+   },
+   {
+    "name": "FDC_CONTROL",
+    "address": 53376,
+    "description": "FDC control / status"
+   },
+   {
+    "name": "FDC_COMMAND",
+    "address": 53377,
+    "description": "FDC command register"
+   },
+   {
+    "name": "FDC_STAT2",
+    "address": 53378,
+    "description": "FDC status 2"
+   },
+   {
+    "name": "FDC_SWAP",
+    "address": 53379,
+    "description": "FDC swap (side/density)"
+   },
+   {
+    "name": "FDC_TRACK",
+    "address": 53380,
+    "description": "current track"
+   },
+   {
+    "name": "FDC_SECTOR",
+    "address": 53381,
+    "description": "current sector"
+   },
+   {
+    "name": "FDC_SIDE",
+    "address": 53382,
+    "description": "current side"
+   },
+   {
+    "name": "FDC_DATA",
+    "address": 53383,
+    "description": "data register"
+   },
+   {
+    "name": "FDC_CLOCK",
+    "address": 53384,
+    "description": "clock divider"
+   },
+   {
+    "name": "FDC_STEP",
+    "address": 53385,
+    "description": "step rate"
+   },
+   {
+    "name": "FDC__RESERVED0",
+    "address": 53386,
+    "description": "$D08A-$D08F"
+   },
+   {
+    "name": "FDC__RESERVED1",
+    "address": 53387,
+    "description": "$D08A-$D08F"
+   },
+   {
+    "name": "FDC__RESERVED2",
+    "address": 53388,
+    "description": "$D08A-$D08F"
+   },
+   {
+    "name": "FDC__RESERVED3",
+    "address": 53389,
+    "description": "$D08A-$D08F"
+   },
+   {
+    "name": "FDC__RESERVED4",
+    "address": 53390,
+    "description": "$D08A-$D08F"
+   },
+   {
+    "name": "FDC__RESERVED5",
+    "address": 53391,
+    "description": "$D08A-$D08F"
+   },
+   {
+    "name": "SID1_VOICE0_FREQ_LO",
+    "address": 54272,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID1_VOICE0_FREQ_HI",
+    "address": 54273,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID1_VOICE0_PW_LO",
+    "address": 54274,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID1_VOICE0_PW_HI",
+    "address": 54275,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID1_VOICE0_CTRL",
+    "address": 54276,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID1_VOICE0_ATTACK_DECAY",
+    "address": 54277,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID1_VOICE0_SUSTAIN_RELEASE",
+    "address": 54278,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID1_VOICE1_FREQ_LO",
+    "address": 54279,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID1_VOICE1_FREQ_HI",
+    "address": 54280,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID1_VOICE1_PW_LO",
+    "address": 54281,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID1_VOICE1_PW_HI",
+    "address": 54282,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID1_VOICE1_CTRL",
+    "address": 54283,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID1_VOICE1_ATTACK_DECAY",
+    "address": 54284,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID1_VOICE1_SUSTAIN_RELEASE",
+    "address": 54285,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID1_VOICE2_FREQ_LO",
+    "address": 54286,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID1_VOICE2_FREQ_HI",
+    "address": 54287,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID1_VOICE2_PW_LO",
+    "address": 54288,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID1_VOICE2_PW_HI",
+    "address": 54289,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID1_VOICE2_CTRL",
+    "address": 54290,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID1_VOICE2_ATTACK_DECAY",
+    "address": 54291,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID1_VOICE2_SUSTAIN_RELEASE",
+    "address": 54292,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID1_FILTER_LO",
+    "address": 54293,
+    "description": "filter cutoff low (bits 2:0)"
+   },
+   {
+    "name": "SID1_FILTER_HI",
+    "address": 54294,
+    "description": "filter cutoff high"
+   },
+   {
+    "name": "SID1_FILTER_CTRL",
+    "address": 54295,
+    "description": "filter routing / resonance"
+   },
+   {
+    "name": "SID1_VOLUME",
+    "address": 54296,
+    "description": "volume / filter mode"
+   },
+   {
+    "name": "SID1_POT_X",
+    "address": 54297,
+    "description": "paddle X (read only)"
+   },
+   {
+    "name": "SID1_POT_Y",
+    "address": 54298,
+    "description": "paddle Y (read only)"
+   },
+   {
+    "name": "SID1_OSC3",
+    "address": 54299,
+    "description": "oscillator 3 output (read only)"
+   },
+   {
+    "name": "SID1_ENV3",
+    "address": 54300,
+    "description": "envelope 3 output (read only)"
+   },
+   {
+    "name": "SID2_VOICE0_FREQ_LO",
+    "address": 54304,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID2_VOICE0_FREQ_HI",
+    "address": 54305,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID2_VOICE0_PW_LO",
+    "address": 54306,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID2_VOICE0_PW_HI",
+    "address": 54307,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID2_VOICE0_CTRL",
+    "address": 54308,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID2_VOICE0_ATTACK_DECAY",
+    "address": 54309,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID2_VOICE0_SUSTAIN_RELEASE",
+    "address": 54310,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID2_VOICE1_FREQ_LO",
+    "address": 54311,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID2_VOICE1_FREQ_HI",
+    "address": 54312,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID2_VOICE1_PW_LO",
+    "address": 54313,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID2_VOICE1_PW_HI",
+    "address": 54314,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID2_VOICE1_CTRL",
+    "address": 54315,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID2_VOICE1_ATTACK_DECAY",
+    "address": 54316,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID2_VOICE1_SUSTAIN_RELEASE",
+    "address": 54317,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID2_VOICE2_FREQ_LO",
+    "address": 54318,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID2_VOICE2_FREQ_HI",
+    "address": 54319,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID2_VOICE2_PW_LO",
+    "address": 54320,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID2_VOICE2_PW_HI",
+    "address": 54321,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID2_VOICE2_CTRL",
+    "address": 54322,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID2_VOICE2_ATTACK_DECAY",
+    "address": 54323,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID2_VOICE2_SUSTAIN_RELEASE",
+    "address": 54324,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID2_FILTER_LO",
+    "address": 54325,
+    "description": "filter cutoff low (bits 2:0)"
+   },
+   {
+    "name": "SID2_FILTER_HI",
+    "address": 54326,
+    "description": "filter cutoff high"
+   },
+   {
+    "name": "SID2_FILTER_CTRL",
+    "address": 54327,
+    "description": "filter routing / resonance"
+   },
+   {
+    "name": "SID2_VOLUME",
+    "address": 54328,
+    "description": "volume / filter mode"
+   },
+   {
+    "name": "SID2_POT_X",
+    "address": 54329,
+    "description": "paddle X (read only)"
+   },
+   {
+    "name": "SID2_POT_Y",
+    "address": 54330,
+    "description": "paddle Y (read only)"
+   },
+   {
+    "name": "SID2_OSC3",
+    "address": 54331,
+    "description": "oscillator 3 output (read only)"
+   },
+   {
+    "name": "SID2_ENV3",
+    "address": 54332,
+    "description": "envelope 3 output (read only)"
+   },
+   {
+    "name": "SID3_VOICE0_FREQ_LO",
+    "address": 54336,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID3_VOICE0_FREQ_HI",
+    "address": 54337,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID3_VOICE0_PW_LO",
+    "address": 54338,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID3_VOICE0_PW_HI",
+    "address": 54339,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID3_VOICE0_CTRL",
+    "address": 54340,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID3_VOICE0_ATTACK_DECAY",
+    "address": 54341,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID3_VOICE0_SUSTAIN_RELEASE",
+    "address": 54342,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID3_VOICE1_FREQ_LO",
+    "address": 54343,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID3_VOICE1_FREQ_HI",
+    "address": 54344,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID3_VOICE1_PW_LO",
+    "address": 54345,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID3_VOICE1_PW_HI",
+    "address": 54346,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID3_VOICE1_CTRL",
+    "address": 54347,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID3_VOICE1_ATTACK_DECAY",
+    "address": 54348,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID3_VOICE1_SUSTAIN_RELEASE",
+    "address": 54349,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID3_VOICE2_FREQ_LO",
+    "address": 54350,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID3_VOICE2_FREQ_HI",
+    "address": 54351,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID3_VOICE2_PW_LO",
+    "address": 54352,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID3_VOICE2_PW_HI",
+    "address": 54353,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID3_VOICE2_CTRL",
+    "address": 54354,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID3_VOICE2_ATTACK_DECAY",
+    "address": 54355,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID3_VOICE2_SUSTAIN_RELEASE",
+    "address": 54356,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID3_FILTER_LO",
+    "address": 54357,
+    "description": "filter cutoff low (bits 2:0)"
+   },
+   {
+    "name": "SID3_FILTER_HI",
+    "address": 54358,
+    "description": "filter cutoff high"
+   },
+   {
+    "name": "SID3_FILTER_CTRL",
+    "address": 54359,
+    "description": "filter routing / resonance"
+   },
+   {
+    "name": "SID3_VOLUME",
+    "address": 54360,
+    "description": "volume / filter mode"
+   },
+   {
+    "name": "SID3_POT_X",
+    "address": 54361,
+    "description": "paddle X (read only)"
+   },
+   {
+    "name": "SID3_POT_Y",
+    "address": 54362,
+    "description": "paddle Y (read only)"
+   },
+   {
+    "name": "SID3_OSC3",
+    "address": 54363,
+    "description": "oscillator 3 output (read only)"
+   },
+   {
+    "name": "SID3_ENV3",
+    "address": 54364,
+    "description": "envelope 3 output (read only)"
+   },
+   {
+    "name": "SID4_VOICE0_FREQ_LO",
+    "address": 54368,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID4_VOICE0_FREQ_HI",
+    "address": 54369,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID4_VOICE0_PW_LO",
+    "address": 54370,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID4_VOICE0_PW_HI",
+    "address": 54371,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID4_VOICE0_CTRL",
+    "address": 54372,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID4_VOICE0_ATTACK_DECAY",
+    "address": 54373,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID4_VOICE0_SUSTAIN_RELEASE",
+    "address": 54374,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID4_VOICE1_FREQ_LO",
+    "address": 54375,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID4_VOICE1_FREQ_HI",
+    "address": 54376,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID4_VOICE1_PW_LO",
+    "address": 54377,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID4_VOICE1_PW_HI",
+    "address": 54378,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID4_VOICE1_CTRL",
+    "address": 54379,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID4_VOICE1_ATTACK_DECAY",
+    "address": 54380,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID4_VOICE1_SUSTAIN_RELEASE",
+    "address": 54381,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID4_VOICE2_FREQ_LO",
+    "address": 54382,
+    "description": "frequency low"
+   },
+   {
+    "name": "SID4_VOICE2_FREQ_HI",
+    "address": 54383,
+    "description": "frequency high"
+   },
+   {
+    "name": "SID4_VOICE2_PW_LO",
+    "address": 54384,
+    "description": "pulse width low"
+   },
+   {
+    "name": "SID4_VOICE2_PW_HI",
+    "address": 54385,
+    "description": "pulse width high (bits 3:0)"
+   },
+   {
+    "name": "SID4_VOICE2_CTRL",
+    "address": 54386,
+    "description": "waveform/gate control"
+   },
+   {
+    "name": "SID4_VOICE2_ATTACK_DECAY",
+    "address": 54387,
+    "description": "attack (hi nybble) / decay (lo nybble)"
+   },
+   {
+    "name": "SID4_VOICE2_SUSTAIN_RELEASE",
+    "address": 54388,
+    "description": "sustain (hi nybble) / release (lo nybble)"
+   },
+   {
+    "name": "SID4_FILTER_LO",
+    "address": 54389,
+    "description": "filter cutoff low (bits 2:0)"
+   },
+   {
+    "name": "SID4_FILTER_HI",
+    "address": 54390,
+    "description": "filter cutoff high"
+   },
+   {
+    "name": "SID4_FILTER_CTRL",
+    "address": 54391,
+    "description": "filter routing / resonance"
+   },
+   {
+    "name": "SID4_VOLUME",
+    "address": 54392,
+    "description": "volume / filter mode"
+   },
+   {
+    "name": "SID4_POT_X",
+    "address": 54393,
+    "description": "paddle X (read only)"
+   },
+   {
+    "name": "SID4_POT_Y",
+    "address": 54394,
+    "description": "paddle Y (read only)"
+   },
+   {
+    "name": "SID4_OSC3",
+    "address": 54395,
+    "description": "oscillator 3 output (read only)"
+   },
+   {
+    "name": "SID4_ENV3",
+    "address": 54396,
+    "description": "envelope 3 output (read only)"
+   },
+   {
+    "name": "ASCII_KEY_QUEUE",
+    "address": 54800,
+    "description": "ASCII key (0=empty)"
+   },
+   {
+    "name": "KEY_MODIFIERS_REG",
+    "address": 54801,
+    "description": "Modifier key state"
+   },
+   {
+    "name": "PETSCII_KEY_QUEUE",
+    "address": 54809,
+    "description": "PETSCII key (0xFF=empty)"
+   },
+   {
+    "name": "HYPER_TRAP0",
+    "address": 54848,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP1",
+    "address": 54849,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP2",
+    "address": 54850,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP3",
+    "address": 54851,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP4",
+    "address": 54852,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP5",
+    "address": 54853,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP6",
+    "address": 54854,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP7",
+    "address": 54855,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP8",
+    "address": 54856,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP9",
+    "address": 54857,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP10",
+    "address": 54858,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP11",
+    "address": 54859,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP12",
+    "address": 54860,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP13",
+    "address": 54861,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP14",
+    "address": 54862,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP15",
+    "address": 54863,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP16",
+    "address": 54864,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP17",
+    "address": 54865,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP18",
+    "address": 54866,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP19",
+    "address": 54867,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP20",
+    "address": 54868,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP21",
+    "address": 54869,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP22",
+    "address": 54870,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP23",
+    "address": 54871,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP24",
+    "address": 54872,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP25",
+    "address": 54873,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP26",
+    "address": 54874,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP27",
+    "address": 54875,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP28",
+    "address": 54876,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP29",
+    "address": 54877,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP30",
+    "address": 54878,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP31",
+    "address": 54879,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP32",
+    "address": 54880,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP33",
+    "address": 54881,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP34",
+    "address": 54882,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP35",
+    "address": 54883,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP36",
+    "address": 54884,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP37",
+    "address": 54885,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP38",
+    "address": 54886,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP39",
+    "address": 54887,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP40",
+    "address": 54888,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP41",
+    "address": 54889,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP42",
+    "address": 54890,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP43",
+    "address": 54891,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP44",
+    "address": 54892,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP45",
+    "address": 54893,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP46",
+    "address": 54894,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP47",
+    "address": 54895,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP48",
+    "address": 54896,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP49",
+    "address": 54897,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP50",
+    "address": 54898,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP51",
+    "address": 54899,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP52",
+    "address": 54900,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP53",
+    "address": 54901,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP54",
+    "address": 54902,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP55",
+    "address": 54903,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP56",
+    "address": 54904,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP57",
+    "address": 54905,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP58",
+    "address": 54906,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP59",
+    "address": 54907,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP60",
+    "address": 54908,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP61",
+    "address": 54909,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP62",
+    "address": 54910,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "HYPER_TRAP63",
+    "address": 54911,
+    "description": "hypervisor trap registers"
+   },
+   {
+    "name": "SD_STATUS",
+    "address": 54912,
+    "description": "SD status / bus select"
+   },
+   {
+    "name": "SD_COMMAND",
+    "address": 54913,
+    "description": "SD command"
+   },
+   {
+    "name": "SD_ADDR0",
+    "address": 54914,
+    "description": "sector address byte 0 (LSB)"
+   },
+   {
+    "name": "SD_ADDR1",
+    "address": 54915,
+    "description": "sector address byte 1"
+   },
+   {
+    "name": "SD_ADDR2",
+    "address": 54916,
+    "description": "sector address byte 2"
+   },
+   {
+    "name": "SD_ADDR3",
+    "address": 54917,
+    "description": "sector address byte 3 (MSB)"
+   },
+   {
+    "name": "SD__RESERVED0",
+    "address": 54918,
+    "description": "$D686-$D687"
+   },
+   {
+    "name": "SD__RESERVED1",
+    "address": 54919,
+    "description": "$D686-$D687"
+   },
+   {
+    "name": "SD_BUF_ADDR_LO",
+    "address": 54920,
+    "description": "buffer address low (within SD sector buffer)"
+   },
+   {
+    "name": "SD_BUF_ADDR_HI",
+    "address": 54921,
+    "description": "buffer address high"
+   },
+   {
+    "name": "SD__RESERVED20",
+    "address": 54922,
+    "description": "$D68A-$D68F"
+   },
+   {
+    "name": "SD__RESERVED21",
+    "address": 54923,
+    "description": "$D68A-$D68F"
+   },
+   {
+    "name": "SD__RESERVED22",
+    "address": 54924,
+    "description": "$D68A-$D68F"
+   },
+   {
+    "name": "SD__RESERVED23",
+    "address": 54925,
+    "description": "$D68A-$D68F"
+   },
+   {
+    "name": "SD__RESERVED24",
+    "address": 54926,
+    "description": "$D68A-$D68F"
+   },
+   {
+    "name": "SD__RESERVED25",
+    "address": 54927,
+    "description": "$D68A-$D68F"
+   },
+   {
+    "name": "SD_RDATA",
+    "address": 54928,
+    "description": "read data (from sector buffer)"
+   },
+   {
+    "name": "ETH_CTRL",
+    "address": 55008,
+    "description": "control (bit 0=reset, 1=TX reset, 7=TX idle)"
+   },
+   {
+    "name": "ETH_IRQ_CTRL",
+    "address": 55009,
+    "description": "interrupt status/control & RX buffer count"
+   },
+   {
+    "name": "ETH_TXSZ_LO",
+    "address": 55010,
+    "description": "TX frame size LSB"
+   },
+   {
+    "name": "ETH_TXSZ_HI",
+    "address": 55011,
+    "description": "TX frame size MSB"
+   },
+   {
+    "name": "ETH_CMD",
+    "address": 55012,
+    "description": "command ($01 = trigger transmit)"
+   },
+   {
+    "name": "ETH_MODE",
+    "address": 55013,
+    "description": "promiscuous, CRC check, phase adjust"
+   },
+   {
+    "name": "ETH_MIIM_REG",
+    "address": 55014,
+    "description": "MIIM register & PHY select"
+   },
+   {
+    "name": "ETH_MIIM_VAL_LO",
+    "address": 55015,
+    "description": "MIIM value LSB"
+   },
+   {
+    "name": "ETH_MIIM_VAL_HI",
+    "address": 55016,
+    "description": "MIIM value MSB"
+   },
+   {
+    "name": "ETH_MAC0",
+    "address": 55017,
+    "description": "MAC address (6 bytes)"
+   },
+   {
+    "name": "ETH_MAC1",
+    "address": 55018,
+    "description": "MAC address (6 bytes)"
+   },
+   {
+    "name": "ETH_MAC2",
+    "address": 55019,
+    "description": "MAC address (6 bytes)"
+   },
+   {
+    "name": "ETH_MAC3",
+    "address": 55020,
+    "description": "MAC address (6 bytes)"
+   },
+   {
+    "name": "ETH_MAC4",
+    "address": 55021,
+    "description": "MAC address (6 bytes)"
+   },
+   {
+    "name": "ETH_MAC5",
+    "address": 55022,
+    "description": "MAC address (6 bytes)"
+   },
+   {
+    "name": "AUDIO_MIX_SEL",
+    "address": 55028,
+    "description": "Mixer register select"
+   },
+   {
+    "name": "AUDIO_MIX_DATA",
+    "address": 55029,
+    "description": "Mixer register data"
+   },
+   {
+    "name": "AUDIO_DIGI_LEFT",
+    "address": 55032,
+    "description": "16-bit PCM left channel"
+   },
+   {
+    "name": "AUDIO_DIGI_RIGHT",
+    "address": 55034,
+    "description": "16-bit PCM right channel"
+   },
+   {
+    "name": "AUDIO_READBACK",
+    "address": 55036,
+    "description": "Audio loopback read-back"
+   },
+   {
+    "name": "DMA_ADDR_LSB_TRIG",
+    "address": 55040,
+    "description": "DMA list addr bits 0-7 (write TRIGGERS DMA)"
+   },
+   {
+    "name": "DMA_ADDR_MSB",
+    "address": 55041,
+    "description": "DMA list addr bits 8-15"
+   },
+   {
+    "name": "DMA_ADDR_BANK",
+    "address": 55042,
+    "description": "DMA list addr bank bits 16-22"
+   },
+   {
+    "name": "DMA_MODE",
+    "address": 55043,
+    "description": "DMA mode/control (bit 0 = F018B mode)"
+   },
+   {
+    "name": "DMA_ADDR_MB",
+    "address": 55044,
+    "description": "DMA list addr megabyte bits 20-27"
+   },
+   {
+    "name": "DMA_ETRIG",
+    "address": 55045,
+    "description": "enhanced trigger (flat 28-bit addr LSB)"
+   },
+   {
+    "name": "DMA_ADDR_LSB_NOTRIG",
+    "address": 55054,
+    "description": "DMA command bytes (for DMA job lists)"
+   },
+   {
+    "name": "MATH_BUSY",
+    "address": 55055,
+    "description": ""
+   },
+   {
+    "name": "MATH_FRAC0",
+    "address": 55144,
+    "description": "fractional quotient (32-bit)"
+   },
+   {
+    "name": "MATH_FRAC1",
+    "address": 55145,
+    "description": "fractional quotient (32-bit)"
+   },
+   {
+    "name": "MATH_FRAC2",
+    "address": 55146,
+    "description": "fractional quotient (32-bit)"
+   },
+   {
+    "name": "MATH_FRAC3",
+    "address": 55147,
+    "description": "fractional quotient (32-bit)"
+   },
+   {
+    "name": "MATH_QUOTIENT0",
+    "address": 55148,
+    "description": "integer quotient (32-bit)"
+   },
+   {
+    "name": "MATH_QUOTIENT1",
+    "address": 55149,
+    "description": "integer quotient (32-bit)"
+   },
+   {
+    "name": "MATH_QUOTIENT2",
+    "address": 55150,
+    "description": "integer quotient (32-bit)"
+   },
+   {
+    "name": "MATH_QUOTIENT3",
+    "address": 55151,
+    "description": "integer quotient (32-bit)"
+   },
+   {
+    "name": "MATH_ARG10",
+    "address": 55152,
+    "description": "dividend / multiplicand (32-bit)"
+   },
+   {
+    "name": "MATH_ARG11",
+    "address": 55153,
+    "description": "dividend / multiplicand (32-bit)"
+   },
+   {
+    "name": "MATH_ARG12",
+    "address": 55154,
+    "description": "dividend / multiplicand (32-bit)"
+   },
+   {
+    "name": "MATH_ARG13",
+    "address": 55155,
+    "description": "dividend / multiplicand (32-bit)"
+   },
+   {
+    "name": "MATH_ARG20",
+    "address": 55156,
+    "description": "divisor / multiplier (32-bit)"
+   },
+   {
+    "name": "MATH_ARG21",
+    "address": 55157,
+    "description": "divisor / multiplier (32-bit)"
+   },
+   {
+    "name": "MATH_ARG22",
+    "address": 55158,
+    "description": "divisor / multiplier (32-bit)"
+   },
+   {
+    "name": "MATH_ARG23",
+    "address": 55159,
+    "description": "divisor / multiplier (32-bit)"
+   },
+   {
+    "name": "MATH_PRODUCT0",
+    "address": 55160,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT1",
+    "address": 55161,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT2",
+    "address": 55162,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT3",
+    "address": 55163,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT4",
+    "address": 55164,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT5",
+    "address": 55165,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT6",
+    "address": 55166,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "MATH_PRODUCT7",
+    "address": 55167,
+    "description": "64-bit product result"
+   },
+   {
+    "name": "HW_RANDOM",
+    "address": 55279,
+    "description": ""
+   },
+   {
+    "name": "HW_RNG_READY",
+    "address": 55294,
+    "description": "===== Audio Mixer & Digital Audio ($D6F4-$D6FD) — per MEGA65 VHDL ====="
+   },
+   {
+    "name": "CIA1_PRA",
+    "address": 56320,
+    "description": "port A data (keyboard col / joy 2)"
+   },
+   {
+    "name": "CIA1_PRB",
+    "address": 56321,
+    "description": "port B data (keyboard row / joy 1)"
+   },
+   {
+    "name": "CIA1_DDRA",
+    "address": 56322,
+    "description": "port A data direction"
+   },
+   {
+    "name": "CIA1_DDRB",
+    "address": 56323,
+    "description": "port B data direction"
+   },
+   {
+    "name": "CIA1_TIMER_A_LO",
+    "address": 56324,
+    "description": "timer A low byte"
+   },
+   {
+    "name": "CIA1_TIMER_A_HI",
+    "address": 56325,
+    "description": "timer A high byte"
+   },
+   {
+    "name": "CIA1_TIMER_B_LO",
+    "address": 56326,
+    "description": "timer B low byte"
+   },
+   {
+    "name": "CIA1_TIMER_B_HI",
+    "address": 56327,
+    "description": "timer B high byte"
+   },
+   {
+    "name": "CIA1_TOD_10THS",
+    "address": 56328,
+    "description": "TOD tenths of seconds"
+   },
+   {
+    "name": "CIA1_TOD_SEC",
+    "address": 56329,
+    "description": "TOD seconds"
+   },
+   {
+    "name": "CIA1_TOD_MIN",
+    "address": 56330,
+    "description": "TOD minutes"
+   },
+   {
+    "name": "CIA1_TOD_HR",
+    "address": 56331,
+    "description": "TOD hours"
+   },
+   {
+    "name": "CIA1_SDR",
+    "address": 56332,
+    "description": "serial data register"
+   },
+   {
+    "name": "CIA1_ICR",
+    "address": 56333,
+    "description": "interrupt control (read: status, write: mask)"
+   },
+   {
+    "name": "CIA1_CRA",
+    "address": 56334,
+    "description": "control register A"
+   },
+   {
+    "name": "CIA1_CRB",
+    "address": 56335,
+    "description": "control register B"
+   },
+   {
+    "name": "CIA2_PRA",
+    "address": 56576,
+    "description": "port A data (keyboard col / joy 2)"
+   },
+   {
+    "name": "CIA2_PRB",
+    "address": 56577,
+    "description": "port B data (keyboard row / joy 1)"
+   },
+   {
+    "name": "CIA2_DDRA",
+    "address": 56578,
+    "description": "port A data direction"
+   },
+   {
+    "name": "CIA2_DDRB",
+    "address": 56579,
+    "description": "port B data direction"
+   },
+   {
+    "name": "CIA2_TIMER_A_LO",
+    "address": 56580,
+    "description": "timer A low byte"
+   },
+   {
+    "name": "CIA2_TIMER_A_HI",
+    "address": 56581,
+    "description": "timer A high byte"
+   },
+   {
+    "name": "CIA2_TIMER_B_LO",
+    "address": 56582,
+    "description": "timer B low byte"
+   },
+   {
+    "name": "CIA2_TIMER_B_HI",
+    "address": 56583,
+    "description": "timer B high byte"
+   },
+   {
+    "name": "CIA2_TOD_10THS",
+    "address": 56584,
+    "description": "TOD tenths of seconds"
+   },
+   {
+    "name": "CIA2_TOD_SEC",
+    "address": 56585,
+    "description": "TOD seconds"
+   },
+   {
+    "name": "CIA2_TOD_MIN",
+    "address": 56586,
+    "description": "TOD minutes"
+   },
+   {
+    "name": "CIA2_TOD_HR",
+    "address": 56587,
+    "description": "TOD hours"
+   },
+   {
+    "name": "CIA2_SDR",
+    "address": 56588,
+    "description": "serial data register"
+   },
+   {
+    "name": "CIA2_ICR",
+    "address": 56589,
+    "description": "interrupt control (read: status, write: mask)"
+   },
+   {
+    "name": "CIA2_CRA",
+    "address": 56590,
+    "description": "control register A"
+   },
+   {
+    "name": "CIA2_CRB",
+    "address": 56591,
+    "description": "control register B"
+   },
+   {
+    "name": "CINT",
+    "address": 65409,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "IOINIT",
+    "address": 65412,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "RAMTAS",
+    "address": 65415,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "RESTOR",
+    "address": 65418,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "VECTOR",
+    "address": 65421,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SETMSG",
+    "address": 65424,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SECOND",
+    "address": 65427,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "TKSA",
+    "address": 65430,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "MEMTOP",
+    "address": 65433,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "MEMBOT",
+    "address": 65436,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SCNKEY",
+    "address": 65439,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SETTMO",
+    "address": 65442,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "ACPTR",
+    "address": 65445,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CIOUT",
+    "address": 65448,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "UNTLK",
+    "address": 65451,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "UNLSN",
+    "address": 65454,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "LISTEN",
+    "address": 65457,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "TALK",
+    "address": 65460,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "READST",
+    "address": 65463,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SETLFS",
+    "address": 65466,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SETNAM",
+    "address": 65469,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "OPEN",
+    "address": 65472,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CLOSE",
+    "address": 65475,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CHKIN",
+    "address": 65478,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CHKOUT",
+    "address": 65481,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CLRCHN",
+    "address": 65484,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CHRIN",
+    "address": 65487,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CHROUT",
+    "address": 65490,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "LOAD",
+    "address": 65493,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SAVE",
+    "address": 65496,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SETTIM",
+    "address": 65499,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "RDTIM",
+    "address": 65502,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "STOP",
+    "address": 65505,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "GETIN",
+    "address": 65508,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "CLALL",
+    "address": 65511,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "UDTIM",
+    "address": 65514,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "SCREEN",
+    "address": 65517,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "PLOT",
+    "address": 65520,
+    "description": "KERNAL jump table"
+   },
+   {
+    "name": "IOBASE",
+    "address": 65523,
+    "description": "KERNAL jump table"
+   }
+  ],
+  "c64": [
+   {
+    "name": "D6510",
+    "address": 0,
+    "description": "6510 data direction register"
+   },
+   {
+    "name": "R6510",
+    "address": 1,
+    "description": "6510 I/O port (memory map)"
+   },
+   {
+    "name": "IERROR",
+    "address": 768,
+    "description": "vector: indirect error (output error in .x)"
+   },
+   {
+    "name": "IMAIN",
+    "address": 770,
+    "description": "vector: indirect main (system direct loop)"
+   },
+   {
+    "name": "ICRNCH",
+    "address": 772,
+    "description": "vector: indirect crunch (tokenization routine)"
+   },
+   {
+    "name": "IQPLOP",
+    "address": 774,
+    "description": "vector: indirect list (char list)"
+   },
+   {
+    "name": "IGONE",
+    "address": 776,
+    "description": "vector: indirect gone (char dispatch)"
+   },
+   {
+    "name": "IEVAL",
+    "address": 778,
+    "description": "vector: indirect eval (symbol evaluation)"
+   },
+   {
+    "name": "SAREG",
+    "address": 780,
+    "description": "vector: .a reg"
+   },
+   {
+    "name": "SXREG",
+    "address": 781,
+    "description": "vector: .x reg"
+   },
+   {
+    "name": "SYREG",
+    "address": 782,
+    "description": "vector: .y reg"
+   },
+   {
+    "name": "SPREG",
+    "address": 783,
+    "description": "vector: .p reg"
+   },
+   {
+    "name": "USRPOK",
+    "address": 784,
+    "description": "vector: user function dispatch"
+   },
+   {
+    "name": "CINV",
+    "address": 788,
+    "description": "vector: irq ram vector"
+   },
+   {
+    "name": "CBINV",
+    "address": 790,
+    "description": "vector: brk instr ram vector"
+   },
+   {
+    "name": "NMINV",
+    "address": 792,
+    "description": "vector: nmi ram vector"
+   },
+   {
+    "name": "IOPEN",
+    "address": 794,
+    "description": "vector: indirects for code"
+   },
+   {
+    "name": "ICLOSE",
+    "address": 796,
+    "description": "vector: conforms to kernal spec 8/19/80"
+   },
+   {
+    "name": "ICHKIN",
+    "address": 798,
+    "description": "vector"
+   },
+   {
+    "name": "ICKOUT",
+    "address": 800,
+    "description": "vector"
+   },
+   {
+    "name": "ICLRCH",
+    "address": 802,
+    "description": "vector"
+   },
+   {
+    "name": "IBASIN",
+    "address": 804,
+    "description": "vector"
+   },
+   {
+    "name": "IBSOUT",
+    "address": 806,
+    "description": "vector"
+   },
+   {
+    "name": "ISTOP",
+    "address": 808,
+    "description": "vector"
+   },
+   {
+    "name": "IGETIN",
+    "address": 810,
+    "description": "vector"
+   },
+   {
+    "name": "ICLALL",
+    "address": 812,
+    "description": "vector"
+   },
+   {
+    "name": "USRCMD",
+    "address": 814,
+    "description": "vector"
+   },
+   {
+    "name": "ILOAD",
+    "address": 816,
+    "description": "vector"
+   },
+   {
+    "name": "ISAVE",
+    "address": 818,
+    "description": "vector: savesp"
+   },
+   {
+    "name": "FNDFOR",
+    "address": 41866,
+    "description": "BASIC"
+   },
+   {
+    "name": "BLTU",
+    "address": 41912,
+    "description": "BASIC"
+   },
+   {
+    "name": "BLTUC",
+    "address": 41919,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETSTK",
+    "address": 41979,
+    "description": "BASIC"
+   },
+   {
+    "name": "REASON",
+    "address": 41992,
+    "description": "BASIC"
+   },
+   {
+    "name": "OMERR",
+    "address": 42037,
+    "description": "BASIC"
+   },
+   {
+    "name": "ERROR",
+    "address": 42039,
+    "description": "BASIC"
+   },
+   {
+    "name": "NERROX",
+    "address": 42042,
+    "description": "BASIC"
+   },
+   {
+    "name": "ERRFIN",
+    "address": 42089,
+    "description": "BASIC"
+   },
+   {
+    "name": "READYX",
+    "address": 42100,
+    "description": "BASIC"
+   },
+   {
+    "name": "MAIN",
+    "address": 42112,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINI",
+    "address": 42282,
+    "description": "BASIC"
+   },
+   {
+    "name": "LNKPRG",
+    "address": 42291,
+    "description": "BASIC"
+   },
+   {
+    "name": "INLIN",
+    "address": 42336,
+    "description": "BASIC"
+   },
+   {
+    "name": "CRUNCH",
+    "address": 42361,
+    "description": "BASIC"
+   },
+   {
+    "name": "FNDLIN",
+    "address": 42515,
+    "description": "BASIC"
+   },
+   {
+    "name": "FNDLNC",
+    "address": 42519,
+    "description": "BASIC"
+   },
+   {
+    "name": "SCRTCH",
+    "address": 42564,
+    "description": "BASIC"
+   },
+   {
+    "name": "RUNC",
+    "address": 42585,
+    "description": "BASIC"
+   },
+   {
+    "name": "CLEARC",
+    "address": 42592,
+    "description": "BASIC"
+   },
+   {
+    "name": "CLEART",
+    "address": 42595,
+    "description": "BASIC"
+   },
+   {
+    "name": "FLOAD",
+    "address": 42615,
+    "description": "BASIC"
+   },
+   {
+    "name": "STKINI",
+    "address": 42618,
+    "description": "BASIC"
+   },
+   {
+    "name": "STXTPT",
+    "address": 42638,
+    "description": "BASIC"
+   },
+   {
+    "name": "NEWSTT",
+    "address": 42926,
+    "description": "BASIC"
+   },
+   {
+    "name": "GONE",
+    "address": 42977,
+    "description": "BASIC"
+   },
+   {
+    "name": "GONE3",
+    "address": 42989,
+    "description": "BASIC"
+   },
+   {
+    "name": "GONE2",
+    "address": 42991,
+    "description": "BASIC"
+   },
+   {
+    "name": "BAS_RESTOR",
+    "address": 43037,
+    "description": "BASIC"
+   },
+   {
+    "name": "RESFIN",
+    "address": 43047,
+    "description": "BASIC"
+   },
+   {
+    "name": "ISCNTC",
+    "address": 43052,
+    "description": "BASIC"
+   },
+   {
+    "name": "BAS_STOP",
+    "address": 43055,
+    "description": "BASIC"
+   },
+   {
+    "name": "ENDCON",
+    "address": 43083,
+    "description": "BASIC"
+   },
+   {
+    "name": "RUNC2",
+    "address": 43159,
+    "description": "BASIC"
+   },
+   {
+    "name": "GOTO",
+    "address": 43168,
+    "description": "BASIC"
+   },
+   {
+    "name": "DATA",
+    "address": 43256,
+    "description": "BASIC"
+   },
+   {
+    "name": "ADDON",
+    "address": 43259,
+    "description": "BASIC"
+   },
+   {
+    "name": "DATAN",
+    "address": 43270,
+    "description": "BASIC"
+   },
+   {
+    "name": "REMN",
+    "address": 43273,
+    "description": "BASIC"
+   },
+   {
+    "name": "LINGET",
+    "address": 43371,
+    "description": "BASIC"
+   },
+   {
+    "name": "MORLIN",
+    "address": 43377,
+    "description": "BASIC"
+   },
+   {
+    "name": "LET",
+    "address": 43429,
+    "description": "BASIC"
+   },
+   {
+    "name": "QINTGR",
+    "address": 43458,
+    "description": "BASIC"
+   },
+   {
+    "name": "INPCOM",
+    "address": 43482,
+    "description": "BASIC"
+   },
+   {
+    "name": "TIMNUM",
+    "address": 43549,
+    "description": "BASIC"
+   },
+   {
+    "name": "COPYC",
+    "address": 43624,
+    "description": "BASIC"
+   },
+   {
+    "name": "CMD",
+    "address": 43654,
+    "description": "BASIC"
+   },
+   {
+    "name": "PRINT",
+    "address": 43680,
+    "description": "BASIC"
+   },
+   {
+    "name": "PRINTC",
+    "address": 43682,
+    "description": "BASIC"
+   },
+   {
+    "name": "FININL",
+    "address": 43722,
+    "description": "BASIC"
+   },
+   {
+    "name": "CRDO",
+    "address": 43735,
+    "description": "BASIC"
+   },
+   {
+    "name": "CRFIN",
+    "address": 43749,
+    "description": "BASIC"
+   },
+   {
+    "name": "STROUT",
+    "address": 43806,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRPRT",
+    "address": 43809,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRPR2",
+    "address": 43816,
+    "description": "BASIC"
+   },
+   {
+    "name": "OUTSPC",
+    "address": 43835,
+    "description": "BASIC"
+   },
+   {
+    "name": "OUTQST",
+    "address": 43845,
+    "description": "BASIC"
+   },
+   {
+    "name": "OUTDO",
+    "address": 43847,
+    "description": "BASIC"
+   },
+   {
+    "name": "TRMNOK",
+    "address": 43853,
+    "description": "BASIC"
+   },
+   {
+    "name": "IODONE",
+    "address": 43957,
+    "description": "BASIC"
+   },
+   {
+    "name": "NOTQTI",
+    "address": 43982,
+    "description": "BASIC"
+   },
+   {
+    "name": "QINLIN",
+    "address": 44025,
+    "description": "BASIC"
+   },
+   {
+    "name": "INPCO1",
+    "address": 44047,
+    "description": "BASIC"
+   },
+   {
+    "name": "INLOOP",
+    "address": 44053,
+    "description": "BASIC"
+   },
+   {
+    "name": "DATBK1",
+    "address": 44113,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRDN2",
+    "address": 44177,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETFOR",
+    "address": 44324,
+    "description": "BASIC"
+   },
+   {
+    "name": "FRMNUM",
+    "address": 44426,
+    "description": "BASIC"
+   },
+   {
+    "name": "CHKNUM",
+    "address": 44429,
+    "description": "BASIC"
+   },
+   {
+    "name": "CHKSTR",
+    "address": 44431,
+    "description": "BASIC"
+   },
+   {
+    "name": "CHKVAL",
+    "address": 44432,
+    "description": "BASIC"
+   },
+   {
+    "name": "FRMEVL",
+    "address": 44446,
+    "description": "BASIC"
+   },
+   {
+    "name": "LPOPER",
+    "address": 44457,
+    "description": "BASIC"
+   },
+   {
+    "name": "TSTOP",
+    "address": 44472,
+    "description": "BASIC"
+   },
+   {
+    "name": "LOPREL",
+    "address": 44475,
+    "description": "BASIC"
+   },
+   {
+    "name": "NEGPRC",
+    "address": 44538,
+    "description": "BASIC"
+   },
+   {
+    "name": "DOPRE1",
+    "address": 44576,
+    "description": "BASIC"
+   },
+   {
+    "name": "PUSHF1",
+    "address": 44595,
+    "description": "BASIC"
+   },
+   {
+    "name": "PUSHF",
+    "address": 44600,
+    "description": "BASIC"
+   },
+   {
+    "name": "FORPSH",
+    "address": 44611,
+    "description": "BASIC"
+   },
+   {
+    "name": "EVAL",
+    "address": 44675,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRTXT",
+    "address": 44733,
+    "description": "BASIC"
+   },
+   {
+    "name": "PARCHK",
+    "address": 44785,
+    "description": "BASIC"
+   },
+   {
+    "name": "CHKCLS",
+    "address": 44791,
+    "description": "BASIC"
+   },
+   {
+    "name": "CHKOPN",
+    "address": 44794,
+    "description": "BASIC"
+   },
+   {
+    "name": "CHKCOM",
+    "address": 44797,
+    "description": "BASIC"
+   },
+   {
+    "name": "SYNCHR",
+    "address": 44799,
+    "description": "BASIC"
+   },
+   {
+    "name": "SNERR",
+    "address": 44808,
+    "description": "BASIC"
+   },
+   {
+    "name": "TSTROM",
+    "address": 44820,
+    "description": "BASIC"
+   },
+   {
+    "name": "ISVAR",
+    "address": 44840,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETTIM",
+    "address": 44932,
+    "description": "BASIC"
+   },
+   {
+    "name": "ISFUN",
+    "address": 44967,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINGO",
+    "address": 45014,
+    "description": "BASIC"
+   },
+   {
+    "name": "QCOMP",
+    "address": 45153,
+    "description": "BASIC"
+   },
+   {
+    "name": "PTRGET",
+    "address": 45195,
+    "description": "BASIC"
+   },
+   {
+    "name": "PTRGT1",
+    "address": 45200,
+    "description": "BASIC"
+   },
+   {
+    "name": "PTRGT2",
+    "address": 45202,
+    "description": "BASIC"
+   },
+   {
+    "name": "ISLETC",
+    "address": 45331,
+    "description": "BASIC"
+   },
+   {
+    "name": "FMAPTR",
+    "address": 45460,
+    "description": "BASIC"
+   },
+   {
+    "name": "INTIDX",
+    "address": 45490,
+    "description": "BASIC"
+   },
+   {
+    "name": "POSINT",
+    "address": 45496,
+    "description": "BASIC"
+   },
+   {
+    "name": "AYINT",
+    "address": 45503,
+    "description": "BASIC"
+   },
+   {
+    "name": "ISARY",
+    "address": 45521,
+    "description": "BASIC"
+   },
+   {
+    "name": "BSERR",
+    "address": 45637,
+    "description": "BASIC"
+   },
+   {
+    "name": "FCERR",
+    "address": 45640,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETDEF",
+    "address": 45802,
+    "description": "BASIC"
+   },
+   {
+    "name": "UMULT",
+    "address": 45900,
+    "description": "BASIC"
+   },
+   {
+    "name": "UMULTD",
+    "address": 45909,
+    "description": "BASIC"
+   },
+   {
+    "name": "GIVAYF",
+    "address": 45969,
+    "description": "BASIC"
+   },
+   {
+    "name": "SNGFLT",
+    "address": 45986,
+    "description": "BASIC"
+   },
+   {
+    "name": "ERRDIR",
+    "address": 45990,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETFNM",
+    "address": 46049,
+    "description": "BASIC"
+   },
+   {
+    "name": "FNDOER",
+    "address": 46068,
+    "description": "BASIC"
+   },
+   {
+    "name": "DEFFIN",
+    "address": 46159,
+    "description": "BASIC"
+   },
+   {
+    "name": "TIMSTR",
+    "address": 46191,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRINI",
+    "address": 46197,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRSPA",
+    "address": 46205,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRLIT",
+    "address": 46215,
+    "description": "BASIC"
+   },
+   {
+    "name": "STRLT2",
+    "address": 46221,
+    "description": "BASIC"
+   },
+   {
+    "name": "PUTNEW",
+    "address": 46282,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETSPA",
+    "address": 46324,
+    "description": "BASIC"
+   },
+   {
+    "name": "GARBA2",
+    "address": 46374,
+    "description": "BASIC"
+   },
+   {
+    "name": "FNDVAR",
+    "address": 46378,
+    "description": "BASIC"
+   },
+   {
+    "name": "DVARS",
+    "address": 46525,
+    "description": "BASIC"
+   },
+   {
+    "name": "DVAR",
+    "address": 46535,
+    "description": "BASIC"
+   },
+   {
+    "name": "GRBPAS",
+    "address": 46598,
+    "description": "BASIC"
+   },
+   {
+    "name": "CAT",
+    "address": 46653,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVINS",
+    "address": 46714,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVSTR",
+    "address": 46728,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVDO",
+    "address": 46732,
+    "description": "BASIC"
+   },
+   {
+    "name": "FRESTR",
+    "address": 46755,
+    "description": "BASIC"
+   },
+   {
+    "name": "FREFAC",
+    "address": 46758,
+    "description": "BASIC"
+   },
+   {
+    "name": "FRETMP",
+    "address": 46762,
+    "description": "BASIC"
+   },
+   {
+    "name": "FRETMS",
+    "address": 46811,
+    "description": "BASIC"
+   },
+   {
+    "name": "RLEFT",
+    "address": 46854,
+    "description": "BASIC"
+   },
+   {
+    "name": "PREAM",
+    "address": 46945,
+    "description": "BASIC"
+   },
+   {
+    "name": "LEN1",
+    "address": 46978,
+    "description": "BASIC"
+   },
+   {
+    "name": "GTBYTC",
+    "address": 47003,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETBYT",
+    "address": 47006,
+    "description": "BASIC"
+   },
+   {
+    "name": "CONINT",
+    "address": 47009,
+    "description": "BASIC"
+   },
+   {
+    "name": "ST2TXT",
+    "address": 47074,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETNUM",
+    "address": 47083,
+    "description": "BASIC"
+   },
+   {
+    "name": "COMBYT",
+    "address": 47089,
+    "description": "BASIC"
+   },
+   {
+    "name": "GETADR",
+    "address": 47095,
+    "description": "BASIC"
+   },
+   {
+    "name": "FADDH",
+    "address": 47177,
+    "description": "BASIC"
+   },
+   {
+    "name": "FSUB",
+    "address": 47184,
+    "description": "BASIC"
+   },
+   {
+    "name": "FSUBT",
+    "address": 47187,
+    "description": "BASIC"
+   },
+   {
+    "name": "FADD",
+    "address": 47207,
+    "description": "BASIC"
+   },
+   {
+    "name": "FADDT",
+    "address": 47210,
+    "description": "BASIC"
+   },
+   {
+    "name": "FADDC",
+    "address": 47223,
+    "description": "BASIC"
+   },
+   {
+    "name": "FADFLT",
+    "address": 47314,
+    "description": "BASIC"
+   },
+   {
+    "name": "NORMAL",
+    "address": 47319,
+    "description": "BASIC"
+   },
+   {
+    "name": "ZEROFC",
+    "address": 47351,
+    "description": "BASIC"
+   },
+   {
+    "name": "ZEROF1",
+    "address": 47353,
+    "description": "BASIC"
+   },
+   {
+    "name": "ZEROML",
+    "address": 47355,
+    "description": "BASIC"
+   },
+   {
+    "name": "SQUEEZ",
+    "address": 47414,
+    "description": "BASIC"
+   },
+   {
+    "name": "RNDSHF",
+    "address": 47416,
+    "description": "BASIC"
+   },
+   {
+    "name": "NEGFAC",
+    "address": 47431,
+    "description": "BASIC"
+   },
+   {
+    "name": "NEGFCH",
+    "address": 47437,
+    "description": "BASIC"
+   },
+   {
+    "name": "INCFAC",
+    "address": 47471,
+    "description": "BASIC"
+   },
+   {
+    "name": "OVERR",
+    "address": 47486,
+    "description": "BASIC"
+   },
+   {
+    "name": "MULSHF",
+    "address": 47491,
+    "description": "BASIC"
+   },
+   {
+    "name": "SHIFTR",
+    "address": 47513,
+    "description": "BASIC"
+   },
+   {
+    "name": "ROLSHF",
+    "address": 47536,
+    "description": "BASIC"
+   },
+   {
+    "name": "LOG",
+    "address": 47594,
+    "description": "BASIC"
+   },
+   {
+    "name": "FMULT",
+    "address": 47656,
+    "description": "BASIC"
+   },
+   {
+    "name": "MLTPLY",
+    "address": 47705,
+    "description": "BASIC"
+   },
+   {
+    "name": "MLTPL1",
+    "address": 47710,
+    "description": "BASIC"
+   },
+   {
+    "name": "MULTRT",
+    "address": 47755,
+    "description": "BASIC"
+   },
+   {
+    "name": "CONUPK",
+    "address": 47756,
+    "description": "BASIC"
+   },
+   {
+    "name": "MULDIV",
+    "address": 47799,
+    "description": "BASIC"
+   },
+   {
+    "name": "MLDEXP",
+    "address": 47801,
+    "description": "BASIC"
+   },
+   {
+    "name": "MLDVEX",
+    "address": 47828,
+    "description": "BASIC"
+   },
+   {
+    "name": "MUL10",
+    "address": 47842,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINML6",
+    "address": 47853,
+    "description": "BASIC"
+   },
+   {
+    "name": "DIV10",
+    "address": 47870,
+    "description": "BASIC"
+   },
+   {
+    "name": "FDIVF",
+    "address": 47879,
+    "description": "BASIC"
+   },
+   {
+    "name": "FDIV",
+    "address": 47887,
+    "description": "BASIC"
+   },
+   {
+    "name": "FDIVT",
+    "address": 47890,
+    "description": "BASIC"
+   },
+   {
+    "name": "SHFARG",
+    "address": 47951,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVFR",
+    "address": 48015,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVFM",
+    "address": 48034,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOV2F",
+    "address": 48071,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOV1F",
+    "address": 48074,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVVF",
+    "address": 48080,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVMF",
+    "address": 48084,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVFA",
+    "address": 48124,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVFA1",
+    "address": 48126,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVAF",
+    "address": 48140,
+    "description": "BASIC"
+   },
+   {
+    "name": "MOVEF",
+    "address": 48143,
+    "description": "BASIC"
+   },
+   {
+    "name": "ROUND",
+    "address": 48155,
+    "description": "BASIC"
+   },
+   {
+    "name": "INCRND",
+    "address": 48163,
+    "description": "BASIC"
+   },
+   {
+    "name": "SIGN",
+    "address": 48171,
+    "description": "BASIC"
+   },
+   {
+    "name": "FCOMPS",
+    "address": 48177,
+    "description": "BASIC"
+   },
+   {
+    "name": "FLOAT",
+    "address": 48188,
+    "description": "BASIC"
+   },
+   {
+    "name": "FLOATS",
+    "address": 48196,
+    "description": "BASIC"
+   },
+   {
+    "name": "FLOATC",
+    "address": 48201,
+    "description": "BASIC"
+   },
+   {
+    "name": "FLOATB",
+    "address": 48207,
+    "description": "BASIC"
+   },
+   {
+    "name": "FCOMP",
+    "address": 48219,
+    "description": "BASIC"
+   },
+   {
+    "name": "FCOMPN",
+    "address": 48221,
+    "description": "BASIC"
+   },
+   {
+    "name": "QINT",
+    "address": 48283,
+    "description": "BASIC"
+   },
+   {
+    "name": "INT",
+    "address": 48332,
+    "description": "BASIC"
+   },
+   {
+    "name": "FIN",
+    "address": 48371,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINC",
+    "address": 48394,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINEC",
+    "address": 48432,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINE1",
+    "address": 48457,
+    "description": "BASIC"
+   },
+   {
+    "name": "FINLOG",
+    "address": 48510,
+    "description": "BASIC"
+   },
+   {
+    "name": "INPRT",
+    "address": 48578,
+    "description": "BASIC"
+   },
+   {
+    "name": "LINPRT",
+    "address": 48589,
+    "description": "BASIC"
+   },
+   {
+    "name": "STROU2",
+    "address": 48602,
+    "description": "BASIC"
+   },
+   {
+    "name": "FOUT",
+    "address": 48605,
+    "description": "BASIC"
+   },
+   {
+    "name": "FOUTC",
+    "address": 48607,
+    "description": "BASIC"
+   },
+   {
+    "name": "FOUTIM",
+    "address": 48744,
+    "description": "BASIC"
+   },
+   {
+    "name": "FOUT19",
+    "address": 48900,
+    "description": "BASIC"
+   },
+   {
+    "name": "NEGOP",
+    "address": 49076,
+    "description": "BASIC"
+   },
+   {
+    "name": "EXP",
+    "address": 49133,
+    "description": "BASIC"
+   },
+   {
+    "name": "VIC_SPR0X",
+    "address": 53248,
+    "description": "sprite 0 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR0Y",
+    "address": 53249,
+    "description": "sprite 0 Y"
+   },
+   {
+    "name": "VIC_SPR1X",
+    "address": 53250,
+    "description": "sprite 1 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR1Y",
+    "address": 53251,
+    "description": "sprite 1 Y"
+   },
+   {
+    "name": "VIC_SPR2X",
+    "address": 53252,
+    "description": "sprite 2 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR2Y",
+    "address": 53253,
+    "description": "sprite 2 Y"
+   },
+   {
+    "name": "VIC_SPR3X",
+    "address": 53254,
+    "description": "sprite 3 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR3Y",
+    "address": 53255,
+    "description": "sprite 3 Y"
+   },
+   {
+    "name": "VIC_SPR4X",
+    "address": 53256,
+    "description": "sprite 4 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR4Y",
+    "address": 53257,
+    "description": "sprite 4 Y"
+   },
+   {
+    "name": "VIC_SPR5X",
+    "address": 53258,
+    "description": "sprite 5 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR5Y",
+    "address": 53259,
+    "description": "sprite 5 Y"
+   },
+   {
+    "name": "VIC_SPR6X",
+    "address": 53260,
+    "description": "sprite 6 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR6Y",
+    "address": 53261,
+    "description": "sprite 6 Y"
+   },
+   {
+    "name": "VIC_SPR7X",
+    "address": 53262,
+    "description": "sprite 7 X (bits 0-7)"
+   },
+   {
+    "name": "VIC_SPR7Y",
+    "address": 53263,
+    "description": "sprite 7 Y"
+   },
+   {
+    "name": "VIC_SPRXMSB",
+    "address": 53264,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_CTRL1",
+    "address": 53265,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_RASTER",
+    "address": 53266,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_LPENX",
+    "address": 53267,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_LPENY",
+    "address": 53268,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRENA",
+    "address": 53269,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_CTRL2",
+    "address": 53270,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRYEXP",
+    "address": 53271,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_MEMPTR",
+    "address": 53272,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_IRQ",
+    "address": 53273,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_IRQMASK",
+    "address": 53274,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRPRIO",
+    "address": 53275,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRMC",
+    "address": 53276,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRXEXP",
+    "address": 53277,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRCOLL",
+    "address": 53278,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRBGCOLL",
+    "address": 53279,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_BORDERCOL",
+    "address": 53280,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_BGCOL0",
+    "address": 53281,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_BGCOL1",
+    "address": 53282,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_BGCOL2",
+    "address": 53283,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_BGCOL3",
+    "address": 53284,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRMC0",
+    "address": 53285,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPRMC1",
+    "address": 53286,
+    "description": "VIC-II"
+   },
+   {
+    "name": "VIC_SPR0COL",
+    "address": 53287,
+    "description": "sprite 0 colour"
+   },
+   {
+    "name": "VIC_SPR1COL",
+    "address": 53288,
+    "description": "sprite 1 colour"
+   },
+   {
+    "name": "VIC_SPR2COL",
+    "address": 53289,
+    "description": "sprite 2 colour"
+   },
+   {
+    "name": "VIC_SPR3COL",
+    "address": 53290,
+    "description": "sprite 3 colour"
+   },
+   {
+    "name": "VIC_SPR4COL",
+    "address": 53291,
+    "description": "sprite 4 colour"
+   },
+   {
+    "name": "VIC_SPR5COL",
+    "address": 53292,
+    "description": "sprite 5 colour"
+   },
+   {
+    "name": "VIC_SPR6COL",
+    "address": 53293,
+    "description": "sprite 6 colour"
+   },
+   {
+    "name": "VIC_SPR7COL",
+    "address": 53294,
+    "description": "sprite 7 colour"
+   },
+   {
+    "name": "SID_V1FREQLO",
+    "address": 54272,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V1FREQHI",
+    "address": 54273,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V1PWLO",
+    "address": 54274,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V1PWHI",
+    "address": 54275,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V1CTRL",
+    "address": 54276,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V1AD",
+    "address": 54277,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V1SR",
+    "address": 54278,
+    "description": "SID voice 1"
+   },
+   {
+    "name": "SID_V2FREQLO",
+    "address": 54279,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V2FREQHI",
+    "address": 54280,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V2PWLO",
+    "address": 54281,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V2PWHI",
+    "address": 54282,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V2CTRL",
+    "address": 54283,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V2AD",
+    "address": 54284,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V2SR",
+    "address": 54285,
+    "description": "SID voice 2"
+   },
+   {
+    "name": "SID_V3FREQLO",
+    "address": 54286,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_V3FREQHI",
+    "address": 54287,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_V3PWLO",
+    "address": 54288,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_V3PWHI",
+    "address": 54289,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_V3CTRL",
+    "address": 54290,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_V3AD",
+    "address": 54291,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_V3SR",
+    "address": 54292,
+    "description": "SID voice 3"
+   },
+   {
+    "name": "SID_FCLO",
+    "address": 54293,
+    "description": "SID"
+   },
+   {
+    "name": "SID_FCHI",
+    "address": 54294,
+    "description": "SID"
+   },
+   {
+    "name": "SID_RESFILT",
+    "address": 54295,
+    "description": "SID"
+   },
+   {
+    "name": "SID_MODEVOL",
+    "address": 54296,
+    "description": "SID"
+   },
+   {
+    "name": "SID_POTX",
+    "address": 54297,
+    "description": "SID"
+   },
+   {
+    "name": "SID_POTY",
+    "address": 54298,
+    "description": "SID"
+   },
+   {
+    "name": "SID_OSC3",
+    "address": 54299,
+    "description": "SID"
+   },
+   {
+    "name": "SID_ENV3",
+    "address": 54300,
+    "description": "SID"
+   },
+   {
+    "name": "COLORRAM",
+    "address": 55296,
+    "description": "colour RAM"
+   },
+   {
+    "name": "CIA1_PRA",
+    "address": 56320,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_PRB",
+    "address": 56321,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_DDRA",
+    "address": 56322,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_DDRB",
+    "address": 56323,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TALO",
+    "address": 56324,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TAHI",
+    "address": 56325,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TBLO",
+    "address": 56326,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TBHI",
+    "address": 56327,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TOD10TH",
+    "address": 56328,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TODSEC",
+    "address": 56329,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TODMIN",
+    "address": 56330,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_TODHR",
+    "address": 56331,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_SDR",
+    "address": 56332,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_ICR",
+    "address": 56333,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_CRA",
+    "address": 56334,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA1_CRB",
+    "address": 56335,
+    "description": "CIA 1"
+   },
+   {
+    "name": "CIA2_PRA",
+    "address": 56576,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_PRB",
+    "address": 56577,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_DDRA",
+    "address": 56578,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_DDRB",
+    "address": 56579,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TALO",
+    "address": 56580,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TAHI",
+    "address": 56581,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TBLO",
+    "address": 56582,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TBHI",
+    "address": 56583,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TOD10TH",
+    "address": 56584,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TODSEC",
+    "address": 56585,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TODMIN",
+    "address": 56586,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_TODHR",
+    "address": 56587,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_SDR",
+    "address": 56588,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_ICR",
+    "address": 56589,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_CRA",
+    "address": 56590,
+    "description": "CIA 2"
+   },
+   {
+    "name": "CIA2_CRB",
+    "address": 56591,
+    "description": "CIA 2"
+   },
+   {
+    "name": "STOLD",
+    "address": 57344,
+    "description": "KERNAL"
+   },
+   {
+    "name": "POLYX",
+    "address": 57411,
+    "description": "KERNAL"
+   },
+   {
+    "name": "POLY",
+    "address": 57433,
+    "description": "KERNAL"
+   },
+   {
+    "name": "POLY1",
+    "address": 57437,
+    "description": "KERNAL"
+   },
+   {
+    "name": "STRNEX",
+    "address": 57571,
+    "description": "KERNAL"
+   },
+   {
+    "name": "GMOVMF",
+    "address": 57590,
+    "description": "KERNAL"
+   },
+   {
+    "name": "EREXIT",
+    "address": 57593,
+    "description": "KERNAL"
+   },
+   {
+    "name": "OUTCH",
+    "address": 57612,
+    "description": "KERNAL"
+   },
+   {
+    "name": "INCHR",
+    "address": 57618,
+    "description": "KERNAL"
+   },
+   {
+    "name": "COOUT",
+    "address": 57624,
+    "description": "KERNAL"
+   },
+   {
+    "name": "COIN",
+    "address": 57630,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CGETL",
+    "address": 57636,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PLSV",
+    "address": 57812,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PLSV7",
+    "address": 57856,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PAOC20",
+    "address": 57862,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PAOC30",
+    "address": 57870,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PAOC32",
+    "address": 57873,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PAOC",
+    "address": 57881,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PAOC15",
+    "address": 57943,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SIN",
+    "address": 57963,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SIN1",
+    "address": 58013,
+    "description": "KERNAL"
+   },
+   {
+    "name": "COSC",
+    "address": 58076,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PANIC",
+    "address": 58235,
+    "description": "KERNAL"
+   },
+   {
+    "name": "READY",
+    "address": 58246,
+    "description": "KERNAL"
+   },
+   {
+    "name": "INITCZ",
+    "address": 58303,
+    "description": "KERNAL"
+   },
+   {
+    "name": "INITMS",
+    "address": 58402,
+    "description": "KERNAL"
+   },
+   {
+    "name": "INITV",
+    "address": 58451,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PPACH",
+    "address": 58541,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PRTYP",
+    "address": 58579,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CPATCH",
+    "address": 58586,
+    "description": "KERNAL"
+   },
+   {
+    "name": "FPATCH",
+    "address": 58592,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_IOBASE",
+    "address": 58624,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SCRORG",
+    "address": 58629,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_PLOT",
+    "address": 58634,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_CINT",
+    "address": 58648,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CLSR",
+    "address": 58692,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NXTD",
+    "address": 58726,
+    "description": "KERNAL"
+   },
+   {
+    "name": "STUPT",
+    "address": 58732,
+    "description": "KERNAL"
+   },
+   {
+    "name": "FINPUT",
+    "address": 58769,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LP2",
+    "address": 58804,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LOOP5",
+    "address": 58930,
+    "description": "KERNAL"
+   },
+   {
+    "name": "QTSWC",
+    "address": 59012,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NXT33",
+    "address": 59025,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NXT3",
+    "address": 59027,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NC3",
+    "address": 59031,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LOOP2",
+    "address": 59048,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WLOGIC",
+    "address": 59062,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WLOG30",
+    "address": 59098,
+    "description": "KERNAL"
+   },
+   {
+    "name": "FINDST",
+    "address": 59117,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BKLN",
+    "address": 59137,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PRT",
+    "address": 59158,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BK2",
+    "address": 59251,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NXTX",
+    "address": 59348,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NXLN",
+    "address": 59516,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NXT1",
+    "address": 59537,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CHKBAK",
+    "address": 59553,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CHKDWN",
+    "address": 59571,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CHKCOL",
+    "address": 59595,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SCROL",
+    "address": 59626,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PULIND",
+    "address": 59736,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NEWLIN",
+    "address": 59749,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BMT1",
+    "address": 59751,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SCRLIN",
+    "address": 59848,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TOFROM",
+    "address": 59872,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SETPNT",
+    "address": 59888,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CLRLN",
+    "address": 59903,
+    "description": "KERNAL"
+   },
+   {
+    "name": "DSPP",
+    "address": 59923,
+    "description": "KERNAL"
+   },
+   {
+    "name": "DSPP2",
+    "address": 59932,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SCOLOR",
+    "address": 59940,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_SCNKEY",
+    "address": 60039,
+    "description": "KERNAL"
+   },
+   {
+    "name": "REKEY",
+    "address": 60128,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SHFOUT",
+    "address": 60278,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LOWER",
+    "address": 60484,
+    "description": "KERNAL"
+   },
+   {
+    "name": "UPPER",
+    "address": 60495,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_TALK",
+    "address": 60681,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LISTN",
+    "address": 60684,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LIST1",
+    "address": 60689,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ISOURA",
+    "address": 60726,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ISOUR",
+    "address": 60736,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CSBERR",
+    "address": 60850,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SECND",
+    "address": 60857,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SCATN",
+    "address": 60862,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_TKSA",
+    "address": 60871,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TKATN",
+    "address": 60876,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_CIOUT",
+    "address": 60893,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_UNTLK",
+    "address": 60911,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_UNLSN",
+    "address": 60926,
+    "description": "KERNAL"
+   },
+   {
+    "name": "DLADLH",
+    "address": 60934,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_ACPTR",
+    "address": 60947,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CLKHI",
+    "address": 61061,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CLKLO",
+    "address": 61070,
+    "description": "KERNAL"
+   },
+   {
+    "name": "DATAHI",
+    "address": 61079,
+    "description": "KERNAL"
+   },
+   {
+    "name": "DATALO",
+    "address": 61088,
+    "description": "KERNAL"
+   },
+   {
+    "name": "DEBPIA",
+    "address": 61097,
+    "description": "KERNAL"
+   },
+   {
+    "name": "W1MS",
+    "address": 61107,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RSTRAB",
+    "address": 61115,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RSTBGN",
+    "address": 61190,
+    "description": "KERNAL"
+   },
+   {
+    "name": "OENABL",
+    "address": 61243,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BITCNT",
+    "address": 61258,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RSRCVR",
+    "address": 61273,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RSRABL",
+    "address": 61310,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CKO232",
+    "address": 61409,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CKDSRX",
+    "address": 61453,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BSO232",
+    "address": 61463,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BSO100",
+    "address": 61480,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CKI232",
+    "address": 61517,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BSI232",
+    "address": 61574,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RSP232",
+    "address": 61604,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SPMSG",
+    "address": 61739,
+    "description": "KERNAL"
+   },
+   {
+    "name": "MSG",
+    "address": 61743,
+    "description": "KERNAL"
+   },
+   {
+    "name": "GN232",
+    "address": 61774,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JTGET",
+    "address": 61849,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CASOUT",
+    "address": 61917,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RSTOA",
+    "address": 61948,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JX350",
+    "address": 62024,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JX150",
+    "address": 62193,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JXRMV",
+    "address": 62194,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LOOKUP",
+    "address": 62223,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JLTLK",
+    "address": 62228,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JZ100",
+    "address": 62239,
+    "description": "KERNAL"
+   },
+   {
+    "name": "OPENI",
+    "address": 62421,
+    "description": "KERNAL"
+   },
+   {
+    "name": "OPN232",
+    "address": 62473,
+    "description": "KERNAL"
+   },
+   {
+    "name": "OPN027",
+    "address": 62528,
+    "description": "KERNAL"
+   },
+   {
+    "name": "MEMTCF",
+    "address": 62589,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CLN232",
+    "address": 62595,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LOADSP",
+    "address": 62622,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LUKING",
+    "address": 62895,
+    "description": "KERNAL"
+   },
+   {
+    "name": "OUTFN",
+    "address": 62913,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LODING",
+    "address": 62930,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SAVESP",
+    "address": 62941,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BREAK",
+    "address": 63027,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CLSEI",
+    "address": 63042,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CUNLSN",
+    "address": 63060,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SAVING",
+    "address": 63119,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_UDTIM",
+    "address": 63131,
+    "description": "KERNAL"
+   },
+   {
+    "name": "UD60",
+    "address": 63164,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_RDTIM",
+    "address": 63197,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_SETTIM",
+    "address": 63204,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR1",
+    "address": 63227,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR2",
+    "address": 63230,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR3",
+    "address": 63233,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR4",
+    "address": 63236,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR5",
+    "address": 63239,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR6",
+    "address": 63242,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR7",
+    "address": 63245,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR8",
+    "address": 63248,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ERROR9",
+    "address": 63251,
+    "description": "KERNAL"
+   },
+   {
+    "name": "FAH",
+    "address": 63276,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TAPEH",
+    "address": 63338,
+    "description": "KERNAL"
+   },
+   {
+    "name": "ZZZ",
+    "address": 63440,
+    "description": "KERNAL"
+   },
+   {
+    "name": "LDAD1",
+    "address": 63447,
+    "description": "KERNAL"
+   },
+   {
+    "name": "FAF",
+    "address": 63466,
+    "description": "KERNAL"
+   },
+   {
+    "name": "JTP20",
+    "address": 63501,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CSTE1",
+    "address": 63511,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CS10",
+    "address": 63534,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CSTE2",
+    "address": 63544,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RBLK",
+    "address": 63553,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TRD",
+    "address": 63562,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WBLK",
+    "address": 63588,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TWRT",
+    "address": 63591,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TWRT2",
+    "address": 63595,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TP40",
+    "address": 63678,
+    "description": "KERNAL"
+   },
+   {
+    "name": "STT1",
+    "address": 63714,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RADL",
+    "address": 63895,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RAD2",
+    "address": 64016,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RADJ",
+    "address": 64096,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RD59",
+    "address": 64314,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RD160",
+    "address": 64328,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RD161",
+    "address": 64330,
+    "description": "KERNAL"
+   },
+   {
+    "name": "RD300",
+    "address": 64398,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NEWCH",
+    "address": 64407,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WRITE",
+    "address": 64422,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WRTW",
+    "address": 64429,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WRT1",
+    "address": 64431,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WRTX",
+    "address": 64433,
+    "description": "KERNAL"
+   },
+   {
+    "name": "WRNC",
+    "address": 64599,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TNIF",
+    "address": 64659,
+    "description": "KERNAL"
+   },
+   {
+    "name": "BSIV",
+    "address": 64701,
+    "description": "KERNAL"
+   },
+   {
+    "name": "TNOF",
+    "address": 64714,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CMPSTE",
+    "address": 64721,
+    "description": "KERNAL"
+   },
+   {
+    "name": "INCSAL",
+    "address": 64731,
+    "description": "KERNAL"
+   },
+   {
+    "name": "A0INT",
+    "address": 64770,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_VECTOR",
+    "address": 64794,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_RAMTAS",
+    "address": 64848,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_IOINIT",
+    "address": 64931,
+    "description": "KERNAL"
+   },
+   {
+    "name": "IOKEYS",
+    "address": 64989,
+    "description": "KERNAL"
+   },
+   {
+    "name": "I0020",
+    "address": 65011,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_SETNAM",
+    "address": 65017,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_SETLFS",
+    "address": 65024,
+    "description": "KERNAL"
+   },
+   {
+    "name": "READSS",
+    "address": 65031,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_SETMSG",
+    "address": 65048,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_READST",
+    "address": 65050,
+    "description": "KERNAL"
+   },
+   {
+    "name": "UDST",
+    "address": 65052,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_SETTMO",
+    "address": 65057,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_MEMTOP",
+    "address": 65061,
+    "description": "KERNAL"
+   },
+   {
+    "name": "GETTOP",
+    "address": 65063,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SETTOP",
+    "address": 65069,
+    "description": "KERNAL"
+   },
+   {
+    "name": "KRN_MEMBOT",
+    "address": 65076,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NNMI25",
+    "address": 65181,
+    "description": "KERNAL"
+   },
+   {
+    "name": "NMIRTI",
+    "address": 65206,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PREND",
+    "address": 65212,
+    "description": "KERNAL"
+   },
+   {
+    "name": "T2NMI",
+    "address": 65238,
+    "description": "KERNAL"
+   },
+   {
+    "name": "FLNMI",
+    "address": 65287,
+    "description": "KERNAL"
+   },
+   {
+    "name": "POPEN",
+    "address": 65326,
+    "description": "KERNAL"
+   },
+   {
+    "name": "SIMIRQ",
+    "address": 65347,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PCINT",
+    "address": 65371,
+    "description": "KERNAL"
+   },
+   {
+    "name": "PIOKEY",
+    "address": 65390,
+    "description": "KERNAL"
+   },
+   {
+    "name": "CINT",
+    "address": 65409,
+    "description": "KERNAL jump table: pcint"
+   },
+   {
+    "name": "IOINIT",
+    "address": 65412,
+    "description": "KERNAL jump table: ioinit"
+   },
+   {
+    "name": "RAMTAS",
+    "address": 65415,
+    "description": "KERNAL jump table: ramtas"
+   },
+   {
+    "name": "RESTOR",
+    "address": 65418,
+    "description": "KERNAL jump table: restore vectors to initial system, restor"
+   },
+   {
+    "name": "VECTOR",
+    "address": 65421,
+    "description": "KERNAL jump table: change vectors for user, vector"
+   },
+   {
+    "name": "SETMSG",
+    "address": 65424,
+    "description": "KERNAL jump table: control o.s. messages, setmsg"
+   },
+   {
+    "name": "SECOND",
+    "address": 65427,
+    "description": "KERNAL jump table: send sa after listen, secnd"
+   },
+   {
+    "name": "TKSA",
+    "address": 65430,
+    "description": "KERNAL jump table: send sa after talk, tksa"
+   },
+   {
+    "name": "MEMTOP",
+    "address": 65433,
+    "description": "KERNAL jump table: set/read top of memory, memtop"
+   },
+   {
+    "name": "MEMBOT",
+    "address": 65436,
+    "description": "KERNAL jump table: set/read bottom of memory, membot"
+   },
+   {
+    "name": "SCNKEY",
+    "address": 65439,
+    "description": "KERNAL jump table: scan keyboard, scnkey"
+   },
+   {
+    "name": "SETTMO",
+    "address": 65442,
+    "description": "KERNAL jump table: set timeout in ieee, settmo"
+   },
+   {
+    "name": "ACPTR",
+    "address": 65445,
+    "description": "KERNAL jump table: handshake ieee byte in, acptr"
+   },
+   {
+    "name": "CIOUT",
+    "address": 65448,
+    "description": "KERNAL jump table: handshake ieee byte out, ciout"
+   },
+   {
+    "name": "UNTLK",
+    "address": 65451,
+    "description": "KERNAL jump table: send untalk out ieee, untlk"
+   },
+   {
+    "name": "UNLSN",
+    "address": 65454,
+    "description": "KERNAL jump table: send unlisten out ieee, unlsn"
+   },
+   {
+    "name": "LISTEN",
+    "address": 65457,
+    "description": "KERNAL jump table: send listen out ieee, listn"
+   },
+   {
+    "name": "TALK",
+    "address": 65460,
+    "description": "KERNAL jump table: send talk out ieee, talk"
+   },
+   {
+    "name": "READST",
+    "address": 65463,
+    "description": "KERNAL jump table: return i/o status byte, readss"
+   },
+   {
+    "name": "SETLFS",
+    "address": 65466,
+    "description": "KERNAL jump table: set la, fa, sa, setlfs"
+   },
+   {
+    "name": "SETNAM",
+    "address": 65469,
+    "description": "KERNAL jump table: set length and fn adr, setnam"
+   },
+   {
+    "name": "OPEN",
+    "address": 65472,
+    "description": "KERNAL jump table: open logical file, through (iopen)"
+   },
+   {
+    "name": "CLOSE",
+    "address": 65475,
+    "description": "KERNAL jump table: close logical file, through (iclose)"
+   },
+   {
+    "name": "CHKIN",
+    "address": 65478,
+    "description": "KERNAL jump table: open channel in, through (ichkin)"
+   },
+   {
+    "name": "CHKOUT",
+    "address": 65481,
+    "description": "KERNAL jump table: open channel out, through (ickout)"
+   },
+   {
+    "name": "CLRCHN",
+    "address": 65484,
+    "description": "KERNAL jump table: close i/o channel, through (iclrch)"
+   },
+   {
+    "name": "CHRIN",
+    "address": 65487,
+    "description": "KERNAL jump table: input from channel, through (ibasin)"
+   },
+   {
+    "name": "CHROUT",
+    "address": 65490,
+    "description": "KERNAL jump table: output to channel, through (ibsout)"
+   },
+   {
+    "name": "LOAD",
+    "address": 65493,
+    "description": "KERNAL jump table: load from file, loadsp"
+   },
+   {
+    "name": "SAVE",
+    "address": 65496,
+    "description": "KERNAL jump table: save to file, savesp"
+   },
+   {
+    "name": "SETTIM",
+    "address": 65499,
+    "description": "KERNAL jump table: set internal clock, settim"
+   },
+   {
+    "name": "RDTIM",
+    "address": 65502,
+    "description": "KERNAL jump table: read internal clock, rdtim"
+   },
+   {
+    "name": "STOP",
+    "address": 65505,
+    "description": "KERNAL jump table: scan stop key, through (istop)"
+   },
+   {
+    "name": "GETIN",
+    "address": 65508,
+    "description": "KERNAL jump table: get char from q, through (igetin)"
+   },
+   {
+    "name": "CLALL",
+    "address": 65511,
+    "description": "KERNAL jump table: close all files, through (iclall)"
+   },
+   {
+    "name": "UDTIM",
+    "address": 65514,
+    "description": "KERNAL jump table: increment clock, udtim"
+   },
+   {
+    "name": "SCREEN",
+    "address": 65517,
+    "description": "KERNAL jump table: screen org, scrorg"
+   },
+   {
+    "name": "PLOT",
+    "address": 65520,
+    "description": "KERNAL jump table: read/set x,y coord, plot"
+   },
+   {
+    "name": "IOBASE",
+    "address": 65523,
+    "description": "KERNAL jump table: return i/o base, iobase"
+   },
+   {
+    "name": "NMIVEC",
+    "address": 65530,
+    "description": "NMI vector"
+   },
+   {
+    "name": "RESETVEC",
+    "address": 65532,
+    "description": "RESET vector"
+   },
+   {
+    "name": "IRQVEC",
+    "address": 65534,
+    "description": "IRQ/BRK vector"
+   }
+  ]
+ }
+}

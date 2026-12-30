@@ -105,8 +105,9 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
     if (uri.startsWith('file:')) workspaceIndex.indexFile(fileURLToPath(uri));
   };
   const open = (uri: string) => documentManager.textDocuments.get(uri);
-  hoverProvider = new HoverProvider(data, workspaceIndex, open);
-  completionProvider = new CompletionProvider(data, workspaceIndex);
+  const asflags = () => documentManager.getAsflags();
+  hoverProvider = new HoverProvider(data, workspaceIndex, open, asflags);
+  completionProvider = new CompletionProvider(data, workspaceIndex, asflags);
   definitionProvider = new DefinitionProvider(workspaceIndex);
   workspaceSymbolProvider = new WorkspaceSymbolProvider(connection, workspaceIndex);
   documentSymbolProvider = new DocumentSymbolProvider();

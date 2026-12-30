@@ -138,8 +138,8 @@ with the code: in the overlay, or a `__far` function's chunk); no
 known-hosts file). ln45 describes the overlays and their symbols in
 `<prog>.ovd` (`include/O45OverlayFile.hpp`; never loaded), which nm45 and
 objdump45 read; the `-M` map shows each overlay's bank and its symbols and
-lines per overlay. Examples `examples/c/overlays` and
-`examples/c/mapped_overlays` (checks MAP really runs the code in bank 5),
+lines per overlay. Examples `examples/mega65/c/overlays` and
+`examples/mega65/c/mapped_overlays` (checks MAP really runs the code in bank 5),
 test `src/test-resources/overlay/`. **`__far` functions**: cc45 emits them in the
 text sub-segment `far`; ln45 packs each object's `far` chunk into automatic
 mapped overlays `far1`, `far2`, … (8 KB, 16 KB if a chunk needs it; per-chunk

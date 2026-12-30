@@ -270,5 +270,5 @@ comes back in A and X, read with `RREG`. `{name}` alone is the address of a C sy
 
 - [basic45.md](../bin/basic45.md): every option; `select` / `case`, local labels, `asm` blocks, `--minify`,
   `--watch` (rebuild on every change), the `--compile` details.
-- [The examples](../examples/README.md): `examples/basic/c_routines` is a BASIC program calling C.
+- [The examples](../examples/README.md): `examples/mega65/basic/c_routines` is a BASIC program calling C.
 - [Getting Started with C](getting-started-c.md) and [the other tools](getting-started-tools.md).

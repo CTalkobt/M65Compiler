@@ -1,7 +1,7 @@
 import { Hover, HoverParams, MarkupKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import * as fs from 'fs';
-import { ReferenceData, identAt, isAsm, opcodeMarkdown, wordAt } from './data';
+import { ReferenceData, cpuOf, identAt, isAsm, machineOf, machineSymbolMarkdown, opcodeFor, opcodeMarkdown, wordAt } from './data';
 import { WorkspaceIndex } from '../indexer/workspaceIndex';
 import { CSymbolScanner } from '../indexer/cSymbolScanner';
 import { Symbol } from '../indexer/symbolTypes';
@@ -12,7 +12,8 @@ export class HoverProvider {
   private scanner = new CSymbolScanner();
 
   constructor(private data: ReferenceData, private index: WorkspaceIndex,
-    private open: (uri: string) => TextDocument | undefined = () => undefined) {}
+    private open: (uri: string) => TextDocument | undefined = () => undefined,
+    private asflags: () => string[] = () => []) {}
 
   onHover(params: HoverParams, document: TextDocument): Hover | null {
     const { position } = params;
@@ -22,25 +23,35 @@ export class HoverProvider {
     const w = wordAt(line, position.character);
     if (!w) return null;
     const range = { start: { line: position.line, character: w.start }, end: { line: position.line, character: w.end } };
-    let md: string | null = asm ? this.asm(w.word) : this.c(line, w.word);
+    const cpu = asm ? cpuOf(document.getText(), this.asflags()) : '45gs02';
+    let md: string | null = asm ? this.asm(w.word, cpu) : this.c(line, w.word);
     if (!md && !asm) md = this.member(document, position, line);
     if (!md) {
       const id = identAt(line, position.character, asm);
       if (id) md = this.symbol(id, document.uri);
+      // (the machine's ROM and I/O names, where the workspace has none)
+      if (!md && id && asm) {
+        const machine = machineOf(cpu);
+        const s = this.data.machineSymbols.get(machine)?.find((x) => x.name === id);
+        if (s) md = machineSymbolMarkdown(s, machine);
+      }
     }
     if (!md) return null;
     return { contents: { kind: MarkupKind.Markdown, value: md }, range };
   }
 
-  private asm(word: string): string | null {
+  private asm(word: string, cpu: import('./data').Cpu = '45gs02'): string | null {
     const lw = word.toLowerCase();
     if (lw.startsWith('.')) {
       const d = this.data.directives.get(lw.slice(1));
       if (d) return `**${d.syntax}**\n\n${d.description}`;
       return null;
     }
-    const o = this.data.opcodes.get(lw) ?? this.data.opcodes.get(lw.replace(/\.(abs|zp|imm|ind|xind|indy|indz|accum|a)$/, ''));
-    return o ? opcodeMarkdown(o) : null;
+    const o = this.data.opcodes.get(lw === 'nop' && cpu === '6502' ? 'eom' : lw)
+      ?? this.data.opcodes.get(lw.replace(/\.(abs|zp|imm|ind|xind|indy|indz|accum|a)$/, ''));
+    if (!o) return null;
+    const f = opcodeFor(o, cpu);
+    return f ? opcodeMarkdown(f, cpu) : `**${o.mnemonic}** — not a 6502 instruction (.cpu 6502): the 45GS02's`;
   }
 
   private c(line: string, word: string): string | null {

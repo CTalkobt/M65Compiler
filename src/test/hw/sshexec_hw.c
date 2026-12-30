@@ -1,11 +1,11 @@
 /* sshexec_hw.c — a channel without a terminal (#1126) and its stderr
  * (#1127) on a real MEGA65 against OpenSSH, reported to the PC
  *
- * The server: examples/c/sshterm's container (port 2222, user "tester",
+ * The server: examples/mega65/c/sshterm's container (port 2222, user "tester",
  * password "Secret1"; its sshd has "Subsystem sftp internal-sftp", so there
  * is no sftp-server to start from a shell):
  *
- *     cd examples/c/sshterm && docker build -t cc45-sshd-test . &&
+ *     cd examples/mega65/c/sshterm && docker build -t cc45-sshd-test . &&
  *         docker run -d --name cc45-sshd -p 2222:22 cc45-sshd-test
  *     cc45 -O2 '-DPC_IP="192.168.1.96"' src/test/hw/sshexec_hw.c -o sshexec.prg -Wl,--stack-page=0x1B
  *     etherload -5 -r sshexec.prg
