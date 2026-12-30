@@ -161,7 +161,7 @@ without the emulator:
 
 ```bash
 make -C examples
-make -C examples/disk       # the two examples disks
+make -C examples/mega65/disk       # the two examples disks
 ```
 
 **Gate: the submodule is at the pin, the pin is on the examples' `main`, and all examples build without errors

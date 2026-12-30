@@ -1,13 +1,13 @@
 /* sshkey_hw.c — <ssh.h>'s ssh_auth_publickey (#939) on a real MEGA65
  * against OpenSSH, reported to the PC
  *
- * The server: examples/c/sshterm's container (its Dockerfile: OpenSSH on
+ * The server: examples/mega65/c/sshterm's container (its Dockerfile: OpenSSH on
  * port 2222, a user "tester" whose ~/.ssh/authorized_keys has the line of
  * the key with the seed $40, $41, ... $5F:
  *     ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICVDuS/xCVURR2rcg2nbbdyTNmWhGXjdoUBO4QZsqVWd sshterm-demo
  * a test key of that container only).
  *
- *     cd examples/c/sshterm && docker build -t cc45-sshd-test . && docker run -d -p 2222:22 cc45-sshd-test
+ *     cd examples/mega65/c/sshterm && docker build -t cc45-sshd-test . && docker run -d -p 2222:22 cc45-sshd-test
  *     cc45 -O2 '-DPC_IP="192.168.1.96"' src/test/hw/sshkey_hw.c -o sshkey.prg
  *     etherload -5 -r sshkey.prg
  *

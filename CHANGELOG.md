@@ -13,6 +13,34 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   MEGA65's.
 - `test_c64_unpack` (both formats, in place, `unpack_to`, beyond 64 KB, both conventions); its streams come from
   `src/test/gen_c64_unpack_stream.sh`, and `test_target.sh` checks the committed header is current.
+### Language server: completion and hover by CPU (#1309)
+
+- An assembly file's CPU comes from its `.cpu`, else `--cpu` / `--target` in `m65.asflags` (`m65.target`). For the
+  6502 completion and hover offer only its 56 documented instructions, with 6510 cycle counts; with
+  `--target=c64` the 45GS02's instructions stay (ca45 lowers them), marked "(lowered)".
+- The machine's ROM and I/O names (`lib/symbols/c64.sym`, `mega65.sym`) in operand completion and hover
+  (`data/machine-symbols.json`, made by `gen-data`).
+### C64 target: the REU, far memory on it and fast memcpy (#1305)
+
+- `<reu.h>` (new, the C64's): `reu_init()` finds a RAM Expansion Unit (a 17xx, an Ultimate's, a C64 Ultimate's,
+  VICE's) and counts its 64 KB banks (0: none); `reu_banks`, `reu_stash`, `reu_fetch`, `reu_mem`, `reu_chunk`.
+- The far memory API on the C64 works on the REU: far bank 0 is the C64's RAM, banks 1-255 the REU's
+  (`dma_copy_far` / `dma_fill_far` are REU transfers, REU to REU through a 64-byte buffer, overlap kept);
+  `far_malloc`'s heap is banks 4 and 5 (NULL past the REU's end). `__far` accesses stay the MEGA65's.
+- `memcpy`, `memmove` and `memset` of 32 bytes or more go through the REU once `reu_init` found one (a 3000-byte
+  copy about 6 times as fast), in 1 KB chunks so interrupts wait at most about 1 ms; a program that never calls
+  `reu_init` links none of it.
+- `test_c64_reu` (no REU, 256 KB, 2 MB, 16 MB) and `test_c64_reumem` (sizes about the threshold, overlap both
+  ways, small chunks, the CPU's loops, the speed).
+### Examples for two machines (#1310)
+
+- The examples (the `examples/` submodule) are in three places: `examples/c/` the portable ones, built for the
+  MEGA65 by `make` and for the C64 by `make MACHINE=c64` (`c64u`: a C64 Ultimate); `examples/mega65/` the 38 that
+  need the MEGA65's own hardware (with the disks, `mega65/disk`); `examples/c64/` the C64's (`c64/c/sid_tunes`: a
+  tune on one SID, on two with a C64 Ultimate's `sid_detect`). The docs' and tests' paths follow.
+- `test_examples.sh` builds the portable examples and `c64/` for the C64 and runs some on mmemu's C64 and C64U
+  (when it is installed).
+
 ### C64 target: the tune player, and a C64 Ultimate's SIDs (#1302)
 
 - `<audio_tune.h>` on the C64: tune45's tunes play as on the MEGA65 (the same data, plain or coded; PAL or NTSC

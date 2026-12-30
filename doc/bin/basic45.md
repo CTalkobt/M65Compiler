@@ -324,7 +324,7 @@ basic45 --link routines.c menu.bas -o menu.prg
 - A linked assembly file is assembled with `ca45 -c`; `SYS {label}` calls its label directly, as an `asm` block's (no thunk). The label must be exported there (`.global label`): the labels of an `asm` block are made global by basic45, those of a file are not, and `{label}` of one that is not exported is left as it is (a variable's name to BASIC).
 - `--map file` writes the link's `ln45 -M` map; `-v` shows the cc45, ca45 and ln45 commands. `BASIC45_KEEP_TMP=1` in the environment keeps the build's temporary directory (`basic45_link_<pid>`, `basic45_compile_<pid>` in the system's temporary directory): the thunks, the objects, the compiled program's assembly.
 
-`examples/basic/c_routines` is a complete example; `test_basic45_link_xemu.bas` with `test_basic45_link_xemu.c` is run by BASIC 65 on xemu.
+`examples/mega65/basic/c_routines` is a complete example; `test_basic45_link_xemu.bas` with `test_basic45_link_xemu.c` is run by BASIC 65 on xemu.
 
 ### Code Overlays
 

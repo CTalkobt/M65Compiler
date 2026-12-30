@@ -1,5 +1,5 @@
 /* test_tls_xemu.c — <tls.h> as far as xemu goes without a network (TLS
- * itself is tested on a MEGA65: src/test/hw/tls_hw.c, examples/c/https_get)
+ * itself is tested on a MEGA65: src/test/hw/tls_hw.c, examples/mega65/c/https_get)
  *   1 tls_close frees the record buffer (far memory back as it was)
  *   2 ... every time: 10 connections' buffers taken and given back
  *   3 tls_close on a closed tls_t: 0, nothing freed

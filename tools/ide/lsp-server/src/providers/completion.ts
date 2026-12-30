@@ -6,7 +6,7 @@ import {
   MarkupKind,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { ReferenceData, isAsm, opcodeMarkdown } from './data';
+import { Cpu, ReferenceData, cpuOf, isAsm, machineOf, opcodeFor, opcodeMarkdown } from './data';
 import { WorkspaceIndex } from '../indexer/workspaceIndex';
 import { SymbolKind } from '../indexer/symbolTypes';
 import { CSymbolScanner } from '../indexer/cSymbolScanner';
@@ -17,12 +17,14 @@ const MAX_ITEMS = 200;
 
 export class CompletionProvider {
   private cItems: CompletionItem[] = [];
-  private asmItems: CompletionItem[] = [];
+  /** the instructions by CPU, the ROM and I/O names by machine (#1309) */
+  private asmItems = new Map<Cpu, CompletionItem[]>();
+  private machineItems = new Map<string, CompletionItem[]>();
   private directiveItems: CompletionItem[] = [];
   private pragmaItems: CompletionItem[] = [];
   private scanner = new CSymbolScanner();
 
-  constructor(data: ReferenceData, private index: WorkspaceIndex) {
+  constructor(data: ReferenceData, private index: WorkspaceIndex, private asflags: () => string[] = () => []) {
     for (const k of data.keywords.values()) {
       this.cItems.push({
         label: k.name,
@@ -39,13 +41,27 @@ export class CompletionProvider {
         documentation: { kind: MarkupKind.Markdown, value: `${f.doc ? f.doc + '\n\n' : ''}<${f.header}>` },
       });
     }
-    for (const o of data.opcodes.values()) {
-      this.asmItems.push({
-        label: o.mnemonic.toLowerCase(),
-        kind: o.simulated ? CompletionItemKind.Snippet : CompletionItemKind.Keyword,
-        detail: o.description.length > 80 ? o.description.slice(0, 77) + '...' : o.description,
-        documentation: { kind: MarkupKind.Markdown, value: opcodeMarkdown(o) },
-      });
+    for (const cpu of ['45gs02', '6502', 'c64'] as Cpu[]) {
+      const items: CompletionItem[] = [];
+      for (const raw of data.opcodes.values()) {
+        const o = opcodeFor(raw, cpu);
+        if (!o) continue;
+        items.push({
+          label: o.mnemonic.toLowerCase(),
+          kind: o.simulated ? CompletionItemKind.Snippet : CompletionItemKind.Keyword,
+          detail: o.description.length > 80 ? o.description.slice(0, 77) + '...' : o.description,
+          documentation: { kind: MarkupKind.Markdown, value: opcodeMarkdown(o, cpu) },
+        });
+      }
+      this.asmItems.set(cpu, items);
+    }
+    for (const [machine, list] of data.machineSymbols) {
+      this.machineItems.set(machine, list.map((s) => ({
+        label: s.name,
+        kind: CompletionItemKind.Constant,
+        detail: `$${s.address.toString(16).toUpperCase().padStart(4, '0')}${s.description ? '  ' + s.description : ''}`,
+        sortText: '3' + s.name,
+      })));
     }
     for (const d of data.directives.values()) {
       this.directiveItems.push({
@@ -81,7 +97,10 @@ export class CompletionProvider {
         return this.filter(items, prefix);
       }
       const atStart = /^\s*([A-Za-z_@][\w.]*:\s*)?[A-Za-z0-9_.]*$/.test(line);
-      items = atStart ? [...this.asmItems, ...this.symbols(document.uri, true)] : this.symbols(document.uri, true);
+      const cpu = cpuOf(document.getText(), this.asflags());
+      const names = this.machineItems.get(machineOf(cpu)) ?? [];
+      items = atStart ? [...(this.asmItems.get(cpu) ?? []), ...this.symbols(document.uri, true)]
+        : [...this.symbols(document.uri, true), ...names];
     } else {
       const pragma = /^\s*#\s*pragma\s+([\w ]*)$/.exec(line);
       if (pragma) {

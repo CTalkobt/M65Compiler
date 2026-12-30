@@ -19,3 +19,14 @@ test_c64_zpvars_stack | src/test-resources/test_c64_zpvars.c | -fno-zpcall | C0C
 # <unpack.h> on the C64 (#1307): formats 1 and 2 by 6502 code, in place, unpack_to, beyond 64 KB
 test_c64_unpack_zp    | src/test-resources/test_c64_unpack.c |              | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA
 test_c64_unpack_stack | src/test-resources/test_c64_unpack.c | -fno-zpcall  | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA
+# the REU (#1305): <reu.h>, the far API on it; none, 256 KB (no heap), 2 MB (a C64 Ultimate's), 16 MB
+test_c64_reu_none_zp    | src/test-resources/test_c64_reu.c |                          | C0C0 | 7 | 01 01 01 01 01 01 AA
+test_c64_reu_none_stack | src/test-resources/test_c64_reu.c | -fno-zpcall              | C0C0 | 7 | 01 01 01 01 01 01 AA
+test_c64_reu_256k_zp    | src/test-resources/test_c64_reu.c | -DBANKS=4                | C0C0 | 7 | 01 01 01 01 01 01 AA | c64; expansion port reu 256K
+test_c64u_reu_2m_zp     | src/test-resources/test_c64_reu.c | -DC64U -DBANKS=32         | C0C0 | 7 | 01 01 01 01 01 01 AA | c64u; expansion port reu 2M
+test_c64u_reu_2m_stack  | src/test-resources/test_c64_reu.c | -DC64U -DBANKS=32 -fno-zpcall | C0C0 | 7 | 01 01 01 01 01 01 AA | c64u; expansion port reu 2M
+test_c64_reu_16m_zp     | src/test-resources/test_c64_reu.c | -DBANKS=256              | C0C0 | 7 | 01 01 01 01 01 01 AA | c64; expansion port reu 16M
+# memcpy / memmove / memset through the REU (#1305), and without one
+test_c64_reumem_none_zp  | src/test-resources/test_c64_reumem.c |                   | C0C0 | 6 | 01 01 01 01 01 AA
+test_c64u_reumem_zp      | src/test-resources/test_c64_reumem.c | -DC64U -DREU      | C0C0 | 6 | 01 01 01 01 01 AA | c64u; expansion port reu 2M
+test_c64u_reumem_stack   | src/test-resources/test_c64_reumem.c | -DC64U -DREU -fno-zpcall | C0C0 | 6 | 01 01 01 01 01 AA | c64u; expansion port reu 2M

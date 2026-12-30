@@ -92,6 +92,11 @@ export class DocumentManager {
   }
 
   /** The project's arguments (m65.cflags / m65.asflags, #1209); open documents checked again on a change */
+  /** the project's assembler arguments (the CPU for completion and hover, #1309) */
+  getAsflags(): string[] {
+    return this.asflags;
+  }
+
   setFlags(cflags: string[], asflags: string[]): void {
     const changed = JSON.stringify([cflags, asflags]) !== JSON.stringify([this.cflags, this.asflags]);
     this.cflags = cflags;

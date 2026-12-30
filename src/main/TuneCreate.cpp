@@ -1,4 +1,4 @@
-// TuneCreate.cpp — tune45 create (see TuneCreate.hpp): examples/c/musicgen's
+// TuneCreate.cpp — tune45 create (see TuneCreate.hpp): examples/mega65/c/musicgen's
 // composer, step for step, writing tune45's text instead of playing
 #include "TuneCreate.hpp"
 #include "TuneCompiler.hpp"
