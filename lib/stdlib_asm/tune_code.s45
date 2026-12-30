@@ -20,10 +20,21 @@ cc45.icallinfo = 1
 .extern __tv_ret_lo, __tv_ret_hi, __tv_pat_lo, __tv_pat_hi, __tv_rep
 .extern __tune_vdec, __tune_vcall, __tune_vback, __tune_vmark, __tune_vrest, __tune_vpeek, __tune_vinst, __tune_vinit, __tune_vcodes
 
+#ifdef __C64__
+; (the C64: $F5-$FA are the KERNAL's; the library's scratch instead, P a
+; 16-bit pointer though its bytes 2-3 are still written)
+P  = $08
+T0 = $0C
+T1 = $0D
+T2 = $0E
+#define AT(p) (p),z
+#else
 P  = $F6
 T0 = $FA
 T1 = $FB
 T2 = $FC
+#define AT(p) [p],z
+#endif
 NVT = 16
 RD = NVT                    ; (the reader's place after the voices')
 NS = NVT + 1
@@ -139,10 +150,10 @@ proc __tune_cdec
     sta __tune_tp+1
     jsr __tune_dtab
     ldz #0
-    lda [P],z               ; its longest code (0: one symbol, no bits)
+    lda AT(P)               ; its longest code (0: one symbol, no bits)
     bne @code
     inz
-    lda [P],z
+    lda AT(P)
     ldy __tune_cx
     rts
 @code:
@@ -181,14 +192,14 @@ proc __tune_cdec
     lda __tune_hc+1
     sbc __tune_hf+1
     bne @next
-    lda [P],z
+    lda AT(P)
     sta __tune_hk
     lda T0
     cmp __tune_hk
     bcc @found
     bra @past
 @next:
-    lda [P],z
+    lda AT(P)
     sta __tune_hk
 @past:
     clc                     ; past them: the symbols before, the next length's first code
@@ -234,7 +245,7 @@ proc __tune_cdec
     bne @far
     lda T0
     taz
-    lda [P],z
+    lda AT(P)
     ldy __tune_cx
     rts
 @far:
@@ -247,7 +258,7 @@ proc __tune_cdec
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     ldy __tune_cx
     rts
 endproc
@@ -269,7 +280,7 @@ proc __tune_dsync
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     ldy __tv_bit,x
     beq @set
 @shift:
@@ -328,7 +339,7 @@ proc __tune_cinst
 @entries:
     tya
     taz
-    lda [P],z
+    lda AT(P)
     sta __tune_gi,y
     iny
     cpy __tune_ng
@@ -360,7 +371,7 @@ proc __tune_cinst
     ldy __tune_gf
     lda __tune_gfield,y
     tay
-    lda [P],z
+    lda AT(P)
     sta __tune_ibuf,y
     inc __tune_gf
     inz
@@ -395,10 +406,10 @@ proc __tune_ccall
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     sta __tune_ct
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_ct+1
     ldy #C_REP
     jsr __tune_rd
@@ -676,16 +687,16 @@ proc __tune_ccodes
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     pha
     inz
-    lda [P],z
+    lda AT(P)
     pha
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_pats
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_pats+1
     pla
     sta T1
@@ -699,7 +710,7 @@ proc __tune_ccodes
     sta __tune_cth,y
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     bne @sum
     lda #2                  ; (one symbol: L and it)
     bra @next
@@ -711,7 +722,7 @@ proc __tune_ccodes
     sta __tune_hi+1
 @count:
     inz
-    lda [P],z
+    lda AT(P)
     clc
     adc __tune_hi
     sta __tune_hi
@@ -750,7 +761,7 @@ proc __tune_ccodes
 @dict:
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     sta __tune_gk           ; (its entries)
     clc
     lda T0

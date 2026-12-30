@@ -39,6 +39,18 @@
  * data's, at most 1.4 ms at 40 MHz) and tune_seek takes 1.6-3.2 times as
  * long.
  *
+ * On the C64 (__C64__; #1302) the player is the same, its data the same
+ * tune45 output: the voices go to the SIDs <audio_sid.h> has mapped, PAL
+ * or NTSC is the KERNAL's ($02A6), tune_play_far plays from addr's low 16
+ * bits, and the digi voices are left out (no audio DMA). A C64 has one
+ * SID: tune voices 0-2 sound, the rest play silently. A C64 Ultimate
+ * (-DC64U) maps up to four where its menu says: call sid_detect() once
+ * (before or after sid_init) and voices 3-11 sound on the SIDs it finds
+ * ($D420-$D7E0; sid_set_bases names them, $DE00-$DFE0 too), in the order
+ * of their addresses. With no __interrupt handlers on the C64, call
+ * tune_update once a frame from the main loop (after waiting for the
+ * raster), or from an assembly interrupt handler that saves $02-$0E.
+ *
  * Stream bytes (tune45 writes them; docs: doc/bin/tune45.md):
  *   $00-$7F n d   note n (MIDI, 60 = middle C) for d ticks (d 0 = 256)
  *   $80 d         rest          $81 i   instrument i

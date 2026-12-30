@@ -63,6 +63,15 @@ if ./bin/ca45 --target=c64 -c $T/z.s -o $T/z.o45 > /dev/null 2>&1; then
 else
     fail "ca45 --target=c64 did not lower ldz"
 fi
+# bit abs,x (the 65C02's): A to $03, the byte to $04, A back, bit $04
+printf '    bit $1234,x\n    rts\n' > $T/b.s
+if ./bin/ca45 --target=c64 -c $T/b.s -o $T/b.o45 > /dev/null 2>&1; then
+    Z=$(./bin/objdump45 -d --cpu 6502 $T/b.o45 | grep -E '^ +[0-9a-f]+:' | awk -F'\t' '{print $2}' | tr -d ' ' | tr -d '\n')
+    [ "$Z" = "8503bd34128504a5032404" ] || [ "$Z" = "8503bd34128504a503240460" ] && pass ||
+        fail "ca45 --target=c64: bit abs,x lowered as '$Z'"
+else
+    fail "ca45 --target=c64 did not lower bit abs,x"
+fi
 cat > $T/c.s <<'EOF'
 #ifdef __C64__
     lda #$AA

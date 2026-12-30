@@ -64,6 +64,14 @@
 ;
 ; Base page: P ($F6-$F9) the read pointer, T0-T2 ($FA-$FC) temporaries
 ; (library temps: an interrupt handler has its own base page).
+;
+; On the C64 (__C64__): the tune is read through a 16-bit pointer (a tune
+; address's bits 16-27 are ignored), P and T0-T2 are $08-$0E, PAL or NTSC
+; comes from $02A6, the digi voices are left out (no audio DMA). The SID
+; voices go to the chips <audio_sid.h> has mapped (sid_core.s45): SID 1's
+; three on a C64; on a C64 Ultimate, after sid_detect, up to 12 on its
+; other SIDs. Called from a raster interrupt, the handler saves $02-$0E
+; (the 6502 lowering's and these) around tune_update.
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
@@ -74,17 +82,32 @@ cc45.icallinfo = 1
 .global _tune_seek, _tune_samples, _tune_digi_channels, _tune_digi_volume
 .global _tune_voice_play, _tune_voice_stop, _tune_voice_busy
 .global _tune_volume, _tune_filter, _tune_fade, _tune_fading, _tune_borrow, _tune_return, _tune_queue, _tune_queue_far, _tune_queued
+#ifdef __C64__
+.extern ___sid_put, ___sid_shadow
+#else
 .extern ___sid_put, ___sid_shadow, ___digi_regs
+#endif
 ; (for tune_code.s45: coded data's reader)
 .global __tune_at, __tune_rd, __tune_coded, __tune_guard, __tune_ins, __tune_rsize, __tune_nvd, __tune_nd, __tune_ibuf
 .global __tv_pos_lo, __tv_pos_hi, __tv_start_lo, __tv_start_hi, __tv_ptr
 .global __tv_ret_lo, __tv_ret_hi, __tv_pat_lo, __tv_pat_hi, __tv_rep
 .global __tune_vdec, __tune_vcall, __tune_vback, __tune_vmark, __tune_vrest, __tune_vpeek, __tune_vinst, __tune_vinit, __tune_vcodes
 
+#ifdef __C64__
+; (the C64: $F5-$FA are the KERNAL's; the library's scratch instead, P a
+; 16-bit pointer though its bytes 2-3 are still written)
+P  = $08
+T0 = $0C
+T1 = $0D
+T2 = $0E
+#define AT(p) (p),z
+#else
 P  = $F6
 T0 = $FA
 T1 = $FB
 T2 = $FC
+#define AT(p) [p],z
+#endif
 NV = 12                     ; voices at most
 NVT = 16                    ;   and the digi voices (12-15) in the streams' state
 NS = NVT + 1                ;   (and a reader's place after them: coded data's look ahead)
@@ -314,7 +337,7 @@ proc __tune_rd
     inc __tv_pos_hi,x
 @read:
     ldz #0
-    lda [P],z
+    lda AT(P)
     rts
 endproc
 
@@ -372,7 +395,7 @@ proc __tune_inst
 @copy:
     tya
     taz
-    lda [P],z
+    lda AT(P)
     sta __tune_ibuf,y
     iny
     cpy __tune_rsize
@@ -982,7 +1005,7 @@ proc __tune_peek
 @look:
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     ldy #2
     cmp #$81
     beq @skip
@@ -1044,14 +1067,14 @@ proc __tune_peek
     adc #0
     sta __tune_pr+1
     ldz #3
-    lda [P],z
+    lda AT(P)
     sta __tune_prep
     ldz #1
-    lda [P],z
+    lda AT(P)
     sta __tune_pa
     sta T0
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_pa+1
     sta T1
     bra @look
@@ -1562,10 +1585,10 @@ proc __tune_next
     sta T1
     jsr __tune_at
     ldz #2
-    lda [P],z
+    lda AT(P)
     sta __tv_cw,x
     inz
-    lda [P],z
+    lda AT(P)
     sta __tv_wsemi,x
     beq @write
     jsr __tune_notef
@@ -1578,10 +1601,12 @@ endproc
 
 ; A to audio DMA register Y (from $D710); A, X, Y kept
 proc __tune_wd
+#ifndef __C64__             ; (the C64: no audio DMA; $D710 is SID's mirror)
     bit __tune_mute
     bmi @muted
     sta ___digi_regs,y
 @muted:
+#endif
     rts
 endproc
 
@@ -1780,11 +1805,11 @@ proc __tune_hit
     ; 16 bits + its bytes; its rate; its loop
     ldz #0
     clc
-    lda [P],z
+    lda AT(P)
     adc __tune_sbank
     sta __tune_dt
     inz
-    lda [P],z
+    lda AT(P)
     adc __tune_sbank+1
     sta __tune_dt+1
     lda __tune_sbank+2
@@ -1792,21 +1817,21 @@ proc __tune_hit
     sta __tune_dt+2
     inz
     clc
-    lda [P],z
+    lda AT(P)
     adc __tune_dt
     sta __tune_dt+3
     inz
-    lda [P],z
+    lda AT(P)
     adc __tune_dt+1
     sta __tune_dt+4
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_dt+5
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_dt+6
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_dt+7
     lda #$FF
     sta __tune_dt+8
@@ -1814,10 +1839,10 @@ proc __tune_hit
     lda __tune_e9
     beq @noloop
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_dt+8
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_dt+9
 @noloop:
     jsr __tune_dreg         ; its channel: the first + the digi voice
@@ -2242,14 +2267,14 @@ proc __tune_effects
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     sta T2                  ; its steps
     inc __tv_wti,x
     lda __tv_wti,x
     cmp T2
     bcc @step
     ldz #1
-    lda [P],z
+    lda AT(P)
     cmp #$FF
     bne @loop
     lda T2
@@ -2262,10 +2287,10 @@ proc __tune_effects
     clc
     adc #2
     taz
-    lda [P],z
+    lda AT(P)
     pha
     inz
-    lda [P],z
+    lda AT(P)
     sta __tv_wsemi,x
     pla
     cmp __tv_cw,x
@@ -2486,7 +2511,7 @@ proc __tune_start
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     pha
     and #$10
     sta __tune_e9
@@ -2499,9 +2524,12 @@ proc __tune_start
     pla
     lsr a
     and #7
+#ifdef __C64__
+    lda #0                  ; (the C64: no audio DMA, the digi voices left out)
+#endif
     sta __tune_nd           ; (the tune's digi voices, before the channels' limit)
     ldz #1
-    lda [P],z
+    lda AT(P)
     sta __tune_nvd
     beq @ok                 ; (no voices: nothing to play)
     cmp #NV + 1
@@ -2519,35 +2547,45 @@ proc __tune_start
 @ok:
     sta __tune_n
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_fpt
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_fpt+1
     ora __tune_fpt
     bne @fpt
     inc __tune_fpt+1        ; (0: a frame a tick)
 @fpt:
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_ninst
     inz
-    lda [P],z
+    lda AT(P)
     bne @rsize
     lda #10                 ; (0: a tune of 10-byte instruments)
 @rsize:
     sta __tune_rsize
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_ins
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_ins+1
-    ; PAL or NTSC ($D06F bit 7): the note table, the tempo
+    ; PAL or NTSC ($D06F bit 7; the C64: the KERNAL's $02A6, 0 on NTSC):
+    ; the note table, the tempo
+#ifdef __C64__
+    lda $02A6
+    beq @ntsc
+    lda #0
+    beq @pal
+@ntsc:
+    lda #12
+#else
     lda #0
     bit $D06F
     bpl @pal
     lda #12
+#endif
 @pal:
     sta __tune_ntsc
     jsr __tune_rate
@@ -2586,11 +2624,11 @@ proc __tune_start
     sta T0
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     sta __tv_start_lo,x
     sta __tv_pos_lo,x
     inz
-    lda [P],z
+    lda AT(P)
     sta __tv_start_hi,x
     sta __tv_pos_hi,x
     lda #1
@@ -2637,10 +2675,10 @@ proc __tune_start
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     sta __tune_stab
     inz
-    lda [P],z
+    lda AT(P)
     sta __tune_stab+1
     lda #4
     sec
@@ -2666,11 +2704,11 @@ proc __tune_start
     sta T1
     jsr __tune_at
     ldz #0
-    lda [P],z
+    lda AT(P)
     sta __tv_start_lo,x
     sta __tv_pos_lo,x
     inz
-    lda [P],z
+    lda AT(P)
     sta __tv_start_hi,x
     sta __tv_pos_hi,x
     lda #1

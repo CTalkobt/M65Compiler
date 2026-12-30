@@ -10,7 +10,25 @@
 #include <audio_sid.h>
 
 __fastcall__ void __sid_write_reg(unsigned char index, unsigned char value);
-extern unsigned char __sid_shadow[SID_CHIPS * 0x20];
+#ifdef __C64__
+/* the chips mapped now (sid_core.s45: 1; a C64U's after sid_detect /
+ * sid_set_bases): the library's bounds, whatever SID_CHIPS the program has */
+extern unsigned char __sid_nchips;
+#undef SID_CHIPS
+#undef SID_VOICES
+#define SID_CHIPS __sid_nchips
+#define SID_VOICES (__sid_nchips * 3)
+/* sid_init, sid_set_volume: every chip's shadow (an absent chip's writes go
+ * nowhere; one mapped later gets its shadow: sid_core.s45) */
+#define SID_ALL 4
+
+unsigned char sid_chips(void) {
+    return __sid_nchips;
+}
+#else
+#define SID_ALL SID_CHIPS
+#endif
+extern unsigned char __sid_shadow[4 * 0x20];
 extern unsigned char __sid_mirror;     /* $80: on */
 
 #define shadow(chip, reg) __sid_shadow[(chip) * 0x20 + (reg)]
@@ -44,7 +62,7 @@ void sid_set_mirror(unsigned char on) {
 void sid_init(void) {
     unsigned char c, r;
     __sid_mirror = 0;
-    for (c = 0; c < SID_CHIPS; c++) {
+    for (c = 0; c < SID_ALL; c++) {
         for (r = 0; r < 0x18; r++) __sid_write_reg((unsigned char)(c * 0x20 + r), 0);
         __sid_write_reg((unsigned char)(c * 0x20 + 0x18), 15);
     }
@@ -172,7 +190,7 @@ void sid_all_off(void) {
 
 void sid_set_volume(unsigned char volume) {
     unsigned char c;
-    for (c = 0; c < SID_CHIPS; c++)
+    for (c = 0; c < SID_ALL; c++)
         __sid_write_reg((unsigned char)(c * 0x20 + 0x18), (unsigned char)((shadow(c, 0x18) & 0xF0) | (volume & 15)));
 }
 

@@ -10,17 +10,35 @@
 ; player can call it from an __interrupt handler (ln45 rejects static-
 ; allocation C functions reachable from one); the registers it writes are
 ; at __sid_regs ($D400; sid_regs.s45, weak: a test points it at RAM).
+;
+; On the C64 (__C64__) each chip has its own address: chip k is written by
+; the store at ___sid_stk, whose operand is chip k's address - k * $20
+; (written by ___sid_bases: <audio_sid.h>'s sid_set_bases and sid_detect,
+; c64/sid_detect.s45, with the interrupts off); at the start chip 0 is
+; $D400 and the others __sid_sink (absent: their writes go nowhere), so a
+; stock C64 plays SID 1's three voices and a C64U, after sid_detect, the
+; SIDs its menu maps. ___sid_nchips: the chips mapped (1-4).
 
 ; no calls through pointers here (ln45's call graph)
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
 .global ___sid_put, ___sid_write_reg, ___sid_shadow, ___sid_mirror
+#ifdef __C64__
+.global ___sid_bases, ___sid_nchips, __sid_st0, __sid_st1, __sid_st2, __sid_st3
+#else
 .extern ___sid_regs
+#endif
 
 .segment "bss"
 ___sid_shadow:  .res 128    ; chip * $20 + register
 ___sid_mirror:  .res 1      ; $80: SIDs 1-2 repeated on SIDs 3-4
+#ifdef __C64__
+__sid_sink:     .res 32     ; an absent chip's registers
+
+.segment "data"
+___sid_nchips:  .byte 1     ; the chips mapped
+#endif
 
 .segment "code"
 
@@ -29,6 +47,25 @@ ___sid_mirror:  .res 1      ; $80: SIDs 1-2 repeated on SIDs 3-4
 proc ___sid_put
     .flag_clobbers N, Z, V, C
     sta ___sid_shadow,x
+#ifdef __C64__
+    jsr __sid_one
+    bit ___sid_mirror
+    bpl @done
+    cpx #$40
+    bcs @done
+    sta ___sid_shadow+$40,x
+    pha
+    txa
+    ora #$40                ; (chip + 2: X < $40)
+    tax
+    pla
+    jsr __sid_one
+    pha
+    txa
+    and #$3F
+    tax
+    pla
+#else
     sta ___sid_regs,x
     bit ___sid_mirror
     bpl @done
@@ -36,10 +73,131 @@ proc ___sid_put
     bcs @done
     sta ___sid_shadow+$40,x
     sta ___sid_regs+$40,x
+#endif
 @done:
     rts
     .func_flags leaf
 endproc
+
+#ifdef __C64__
+; A to register X of its chip (the store patched for it); A, X, Y kept
+proc __sid_one
+    .flag_clobbers N, Z, C
+    cpx #$20
+    bcc __sid_st0
+    cpx #$40
+    bcc __sid_st1
+    cpx #$60
+    bcc __sid_st2
+__sid_st3:
+    sta __sid_sink-$60,x
+    rts
+__sid_st0:
+    sta $D400,x
+    rts
+__sid_st1:
+    sta __sid_sink-$20,x
+    rts
+__sid_st2:
+    sta __sid_sink-$40,x
+    rts
+endproc
+
+; ___sid_bases: the chips' addresses from $10/$11 (4 words; 0: absent),
+; the stores patched (the interrupts held off), ___sid_nchips the count of
+; the first ones present; each chip then gets its registers from the shadow
+proc ___sid_bases
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    php
+    sei
+    ldy #0
+    ldx #0
+@chip:
+    lda ($10),y             ; the address - chip * $20, or the sink's
+    sta __sid_t
+    iny
+    lda ($10),y
+    dey
+    ora __sid_t
+    bne @there
+    lda #<__sid_sink
+    sta __sid_t
+    lda #>__sid_sink
+    bne @sub                ; (always)
+@there:
+    lda ($10),y
+    sta __sid_t
+    iny
+    lda ($10),y
+    dey
+    cpx ___sid_nchips_new
+    bne @sub
+    inc ___sid_nchips_new   ; (one more of the first present)
+@sub:
+    sta __sid_t+1
+    sec
+    lda __sid_t
+    sbc __sid_off,x
+    sta __sid_t
+    lda __sid_t+1
+    sbc #0
+    sta __sid_t+1
+    lda __sid_op,x          ; the store's operand
+    sta __sid_p
+    lda __sid_op+4,x
+    sta __sid_p+1
+    tya
+    pha
+    ldy #1
+    lda __sid_t
+    sta (__sid_p),y
+    iny
+    lda __sid_t+1
+    sta (__sid_p),y
+    pla
+    tay
+    iny
+    iny
+    inx
+    cpx #4
+    bne @chip
+    lda ___sid_nchips_new
+    bne @n
+    lda #1                  ; (none: still one, writing nowhere)
+@n:
+    sta ___sid_nchips
+    lda #0
+    sta ___sid_nchips_new
+    ldx #$7F                ; each chip as its shadow has it ($19-$1F: read only)
+@copy:
+    txa
+    and #$1F
+    cmp #$19
+    bcs @skip
+    lda ___sid_shadow,x
+    jsr __sid_one
+@skip:
+    dex
+    bpl @copy
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+.segment "data"
+__sid_off:  .byte $00, $20, $40, $60
+__sid_op:   .byte <__sid_st0, <__sid_st1, <__sid_st2, <__sid_st3
+            .byte >__sid_st0, >__sid_st1, >__sid_st2, >__sid_st3
+
+.segment "bss"
+__sid_t:            .res 2
+__sid_p = $08               ; (a pointer: the library's scratch)
+___sid_nchips_new:  .res 1
+
+.segment "code"
+#endif
 
 ; void __sid_write_reg(unsigned char index, unsigned char value): from C
 proc ___sid_write_reg

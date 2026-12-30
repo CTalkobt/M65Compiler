@@ -4859,7 +4859,7 @@
    "name": "sid_init",
    "header": "audio_sid.h",
    "signature": "void sid_init(void)",
-   "doc": "All four SIDs silent (gates off, registers 0), volume 15, no mirroring"
+   "doc": ""
   },
   {
    "name": "sid_note_off",

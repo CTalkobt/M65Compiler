@@ -1,0 +1,252 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; sid_detect.s45 — <audio_sid.h>'s sid_detect and sid_set_bases on the C64
+;
+; unsigned char sid_detect(void): the SIDs mapped besides $D400 (a C64
+; Ultimate maps up to two sockets and two UltiSIDs where its menu says),
+; found in $D420-$D7E0 ($20 apart), become chips 1-3 (sid_core.s45's
+; ___sid_bases); returns the chips (1-4). $DE00-$DFFF is not probed (the
+; REU, the command interface and cartridges answer there): sid_set_bases
+; names SIDs there.
+;
+; A SID at B: voice 3's oscillator (sawtooth, frequency $FFFF) reads back at
+; B + $1B as 0 while its test bit holds it and climbs once that is
+; released; with chip 0's voice 3 held meanwhile, a mirror of $D400 (whose
+; writes start chip 0's) and open bus (no SID: whatever the bus last held)
+; are told apart. Voice 3 of each chip is left silent, chip 0's as the
+; shadow copy has it. The interrupts are held off while it probes.
+;
+; void sid_set_bases(const unsigned int *bases, unsigned char n): chips
+; 0..n-1 at bases[0..n-1] (0: absent), the rest absent.
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _sid_detect, _sid_set_bases
+.extern ___sid_bases, ___sid_nchips, ___sid_shadow
+
+B = $0C                     ; the candidate (16 bits; the library's scratch)
+F = $0E                     ; a chip found
+
+.segment "bss"
+__sd_bases:     .res 8      ; the chips' addresses found
+__sd_n:         .res 1      ; (their count)
+__sd_flags:     .res 1
+
+.segment "code"
+
+proc _sid_detect
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    php
+    pla
+    sta __sd_flags
+    sei
+    ldx #7
+    lda #0
+@clr:
+    sta __sd_bases,x
+    dex
+    bpl @clr
+    lda #<$D400
+    sta __sd_bases
+    lda #>$D400
+    sta __sd_bases+1
+    lda #1
+    sta __sd_n
+    lda #$20                ; candidates $D420 .. $D7E0
+    sta B
+    lda #$D4
+    sta B+1
+@cand:
+    jsr __sd_probe
+    bcc @next
+    lda __sd_n              ; a SID: the next chip's
+    asl a
+    tax
+    lda B
+    sta __sd_bases,x
+    lda B+1
+    sta __sd_bases+1,x
+    inc __sd_n
+    lda __sd_n
+    cmp #4
+    beq @done
+@next:
+    clc
+    lda B
+    adc #$20
+    sta B
+    bcc @cand
+    inc B+1
+    lda B+1
+    cmp #$D8
+    bne @cand
+@done:
+    ldx #2                  ; the others found: voice 3 silent
+@sil:
+    txa
+    lsr a
+    cmp __sd_n
+    bcs @c0
+    lda __sd_bases,x
+    sta F
+    lda __sd_bases+1,x
+    sta F+1
+    jsr __sd_silent
+    inx
+    inx
+    bne @sil
+@c0:
+    lda #$00                ; chip 0's voice 3 as the shadow has it
+    sta $D412
+    lda ___sid_shadow+$0E
+    sta $D40E
+    lda ___sid_shadow+$0F
+    sta $D40F
+    lda ___sid_shadow+$12
+    sta $D412
+    lda #<__sd_bases
+    sta $10
+    lda #>__sd_bases
+    sta $11
+    jsr ___sid_bases        ; (it holds the interrupts off itself)
+    lda __sd_flags
+    pha
+    plp
+    lda ___sid_nchips
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+; C set: a SID of its own at B (not one found already, nor open bus)
+proc __sd_probe
+    jsr __sd_holdall        ; the chips found: voice 3 held at 0
+    lda B
+    sta F
+    lda B+1
+    sta F+1
+    jsr __sd_hold           ; B's too
+    ldy #$1B                ; held: 0 (open bus seldom is, four times)
+    ldx #4
+@held:
+    lda (B),y
+    bne @no
+    dex
+    bne @held
+    ldy #$12                ; released: B's climbs; a mirror's write starts a found one's
+    lda #$20
+    sta (B),y
+    nop
+    nop
+    nop
+    nop
+    ldx #0                  ; each found chip still at 0
+@found:
+    lda __sd_bases,x
+    sta F
+    lda __sd_bases+1,x
+    sta F+1
+    ldy #$1B
+    lda (F),y
+    bne @no
+    inx
+    inx
+    txa
+    lsr a
+    cmp __sd_n
+    bne @found
+    ldy #$1B
+    ldx #4
+@runs:
+    lda (B),y
+    bne @yes
+    dex
+    bne @runs
+@no:
+    jsr @quiet
+    clc
+    rts
+@yes:
+    jsr @quiet
+    sec
+    rts
+@quiet:                     ; B's voice 3 silent, its frequency 0
+    lda B
+    sta F
+    lda B+1
+    sta F+1
+    jmp __sd_silent
+endproc
+
+; voice 3 of each chip found held at 0 (sawtooth, test bit, frequency $FFFF)
+proc __sd_holdall
+    ldx #0
+@c:
+    lda __sd_bases,x
+    sta F
+    lda __sd_bases+1,x
+    sta F+1
+    jsr __sd_hold
+    inx
+    inx
+    txa
+    lsr a
+    cmp __sd_n
+    bne @c
+    rts
+endproc
+
+; F's voice 3 held at 0; X kept
+proc __sd_hold
+    ldy #$0E
+    lda #$FF
+    sta (F),y
+    iny
+    sta (F),y
+    ldy #$12
+    lda #$28
+    sta (F),y
+    rts
+endproc
+
+; F's voice 3 silent, its frequency 0; X kept
+proc __sd_silent
+    ldy #$12
+    lda #$08
+    sta (F),y
+    lda #0
+    sta (F),y
+    ldy #$0E
+    sta (F),y
+    iny
+    sta (F),y
+    rts
+endproc
+
+proc _sid_set_bases
+    .zp_uses $10, $11, $12, $13
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldy #0                  ; bases[0..n-1], then 0s
+@copy:
+    tya
+    lsr a
+    cmp $12
+    bcs @zero
+    lda ($10),y
+    bcc @put                ; (always: C clear)
+@zero:
+    lda #0
+@put:
+    sta __sd_bases,y
+    iny
+    cpy #8
+    bne @copy
+    lda #<__sd_bases
+    sta $10
+    lda #>__sd_bases
+    sta $11
+    jmp ___sid_bases
+    .func_flags zp_call
+endproc
