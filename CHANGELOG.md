@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: the 6502's undocumented instructions (#1241)
+
+- `--cpu 6502x` / `.cpu 6510x` (also `6510x` / `6502x`): the NMOS 6502's stable undocumented instructions, `lax`,
+  `sax`, `slo`, `rla`, `sre`, `rra`, `dcp`, `isc`, `anc`, `alr`, `arr`, `sbx` and the `nop`s with an operand, in all
+  their modes. Without it the names are not instructions (a label can be called `lax`). A file using them is not
+  optimised. `--target=c64` takes them too. Unstable ones (`ane`, `lxa`, `sha`, `shx`, `shy`, `tas`, `las`) stay
+  `.byte`.
+- `objdump45 --source --cpu 6510` writes them by name under `.cpu 6510x`; the output assembles back to the same
+  bytes.
+- The in-process assembler (`Ca45Lib`) takes `cpu = "6502x"` and reads `.cpu 6510x` sources; one source's setting
+  does not carry to the next.
 ### dbg45 on a C64 Ultimate (#1308)
 
 - `dbg45 --u64 HOST [--u64-password P]` debugs a C64 program on a C64 Ultimate (or an Ultimate 64) over its REST

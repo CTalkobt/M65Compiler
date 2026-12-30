@@ -177,6 +177,8 @@ The 45GS02 uses the opcodes that are undocumented on the 6510 for its own instru
 | `6502` | The 151 documented NMOS opcodes (those `ca45 --cpu 6502` accepts); any other byte is `.byte` |
 | `6510` | The documented opcodes and the 105 undocumented ones, each marked `; undocumented`: `slo`, `rla`, `sre`, `rra`, `dcp`, `isc` (7 modes each), `sax`, `lax`, `anc`, `alr`, `arr`, `sbx`, `sbc #` (`$EB`), `ane`, `lxa`, `sha`, `shx`, `shy`, `tas`, `las`, `jam`, and the `nop`s with an operand |
 
+With `--source`, `6510` code starts with `.cpu 6510x`, and the undocumented instructions ca45 assembles under it (`lax`, `sax`, `slo` … `isc`, `anc #` at `$0B`, `alr`, `arr`, `sbx`, the `nop`s at `$80`, `$04`, `$14`, `$0C`, `$1C`) are written by name; the others stay `.byte` with the instruction in a comment. `ca45` assembles the result back to the same bytes (see ca45's *The undocumented instructions*).
+
 A `.prg` that loads at `$0801` is decoded as `6510` code when `--cpu` (and `-b`) are not given. The disassembly says so: `; loaded at $0801: decoded as 6510 (C64) code; --cpu=45gs02 for MEGA65 code`.
 
 ```

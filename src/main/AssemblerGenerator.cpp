@@ -378,19 +378,14 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                             else if (stmt->instr.mode == AddressingMode::BASE_PAGE_X || stmt->instr.mode == AddressingMode::ABSOLUTE_X) resolvedMode = (fitsIn8 && !forceAbs) ? AddressingMode::BASE_PAGE_X : AddressingMode::ABSOLUTE_X;
                             else if (stmt->instr.mode == AddressingMode::BASE_PAGE_Y || stmt->instr.mode == AddressingMode::ABSOLUTE_Y) resolvedMode = (fitsIn8 && !forceAbs) ? AddressingMode::BASE_PAGE_Y : AddressingMode::ABSOLUTE_Y;
                             // Promote base-page to absolute if instruction lacks base-page mode
-                            const auto& opMap = AssemblerOpcodeDatabase::getOpcodeMap();
+                            // (isValidMode: the undocumented instructions too, #1241)
                             std::string lm = stmt->instr.mnemonic;
                             std::transform(lm.begin(), lm.end(), lm.begin(), ::tolower);
-                            // Strip Q suffix for quad instructions (adcq→adc) to match opcode map
-                            std::string lookupM = lm;
-                            if (lookupM.size() > 1 && lookupM.back() == 'q' && lookupM != "ldq" && lookupM != "stq"
-                                && lookupM.substr(0,3) != "beq" && lookupM.substr(0,3) != "bne" && lookupM.substr(0,3) != "bra" && lookupM.substr(0,3) != "bsr")
-                                lookupM = lookupM.substr(0, lookupM.size() - 1);
-                            if (resolvedMode == AddressingMode::BASE_PAGE && opMap.find({lookupM, AddressingMode::BASE_PAGE}) == opMap.end())
+                            if (resolvedMode == AddressingMode::BASE_PAGE && !AssemblerOpcodeDatabase::isValidMode(lm, AddressingMode::BASE_PAGE))
                                 resolvedMode = AddressingMode::ABSOLUTE;
-                            else if (resolvedMode == AddressingMode::BASE_PAGE_X && opMap.find({lookupM, AddressingMode::BASE_PAGE_X}) == opMap.end())
+                            else if (resolvedMode == AddressingMode::BASE_PAGE_X && !AssemblerOpcodeDatabase::isValidMode(lm, AddressingMode::BASE_PAGE_X))
                                 resolvedMode = AddressingMode::ABSOLUTE_X;
-                            else if (resolvedMode == AddressingMode::BASE_PAGE_Y && opMap.find({lookupM, AddressingMode::BASE_PAGE_Y}) == opMap.end())
+                            else if (resolvedMode == AddressingMode::BASE_PAGE_Y && !AssemblerOpcodeDatabase::isValidMode(lm, AddressingMode::BASE_PAGE_Y))
                                 resolvedMode = AddressingMode::ABSOLUTE_Y;
                         }
                         bool isQuad = (stmt->instr.mnemonic.size() > 1 && stmt->instr.mnemonic.back() == 'q' && stmt->instr.mnemonic != "beq" && stmt->instr.mnemonic != "bne" && stmt->instr.mnemonic != "bra" && stmt->instr.mnemonic != "bsr");

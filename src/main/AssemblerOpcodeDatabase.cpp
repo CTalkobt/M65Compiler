@@ -304,6 +304,42 @@ static bool quadModeAllowed(const std::string& lowerM, AddressingMode mode) {
     return true;
 }
 
+namespace { thread_local bool g_undocumented = false; }
+void AssemblerOpcodeDatabase::setUndocumented(bool on) { g_undocumented = on; }
+bool AssemblerOpcodeDatabase::undocumented() { return g_undocumented; }
+
+const std::map<std::pair<std::string, AddressingMode>, uint8_t>& AssemblerOpcodeDatabase::undocumentedMap() {
+    using M = AddressingMode;
+    static const std::map<std::pair<std::string, AddressingMode>, uint8_t> m = [] {
+        std::map<std::pair<std::string, AddressingMode>, uint8_t> t;
+        // the read-modify-write pairs: base + mode offset
+        auto rmw = [&](const char* mn, uint8_t base) {
+            t[{mn, M::BASE_PAGE_X_INDIRECT}] = base + 0x03; t[{mn, M::BASE_PAGE}] = base + 0x07;
+            t[{mn, M::ABSOLUTE}] = base + 0x0F; t[{mn, M::BASE_PAGE_INDIRECT_Y}] = base + 0x13;
+            t[{mn, M::BASE_PAGE_X}] = base + 0x17; t[{mn, M::ABSOLUTE_Y}] = base + 0x1B; t[{mn, M::ABSOLUTE_X}] = base + 0x1F;
+        };
+        rmw("slo", 0x00); rmw("rla", 0x20); rmw("sre", 0x40); rmw("rra", 0x60); rmw("dcp", 0xC0); rmw("isc", 0xE0);
+        t[{"sax", M::BASE_PAGE_X_INDIRECT}] = 0x83; t[{"sax", M::BASE_PAGE}] = 0x87;
+        t[{"sax", M::ABSOLUTE}] = 0x8F; t[{"sax", M::BASE_PAGE_Y}] = 0x97;
+        t[{"lax", M::BASE_PAGE_X_INDIRECT}] = 0xA3; t[{"lax", M::BASE_PAGE}] = 0xA7; t[{"lax", M::ABSOLUTE}] = 0xAF;
+        t[{"lax", M::BASE_PAGE_INDIRECT_Y}] = 0xB3; t[{"lax", M::BASE_PAGE_Y}] = 0xB7; t[{"lax", M::ABSOLUTE_Y}] = 0xBF;
+        t[{"anc", M::IMMEDIATE}] = 0x0B; t[{"alr", M::IMMEDIATE}] = 0x4B; t[{"arr", M::IMMEDIATE}] = 0x6B;
+        t[{"sbx", M::IMMEDIATE}] = 0xCB;
+        t[{"nop", M::IMMEDIATE}] = 0x80; t[{"nop", M::BASE_PAGE}] = 0x04; t[{"nop", M::BASE_PAGE_X}] = 0x14;
+        t[{"nop", M::ABSOLUTE}] = 0x0C; t[{"nop", M::ABSOLUTE_X}] = 0x1C; t[{"nop", M::IMPLIED}] = 0xEA;
+        return t;
+    }();
+    return m;
+}
+
+bool AssemblerOpcodeDatabase::isUndocumentedMnemonic(const std::string& mnemonic) {
+    static const std::set<std::string> names = {"lax", "sax", "dcp", "isc", "slo", "rla", "sre", "rra",
+                                                "anc", "alr", "arr", "sbx"};
+    std::string m = mnemonic;
+    std::transform(m.begin(), m.end(), m.begin(), ::tolower);
+    return names.count(m) > 0;
+}
+
 uint8_t AssemblerOpcodeDatabase::getOpcode(const std::string& m, AddressingMode mode) {
     std::string lowerM = m;
     std::transform(lowerM.begin(), lowerM.end(), lowerM.begin(), ::tolower);
@@ -311,6 +347,10 @@ uint8_t AssemblerOpcodeDatabase::getOpcode(const std::string& m, AddressingMode 
     if (lowerM.size() > 1 && lowerM.back() == 'q' && lowerM != "ldq" && lowerM != "stq" && lowerM.substr(0, 3) != "beq" && lowerM.substr(0, 3) != "bne" && lowerM.substr(0, 3) != "bra" && lowerM.substr(0, 3) != "bsr") 
         baseM = lowerM.substr(0, lowerM.size() - 1);
     if (!quadModeAllowed(lowerM, mode)) return 0;
+    if (g_undocumented) {
+        auto u = undocumentedMap().find({lowerM, mode});
+        if (u != undocumentedMap().end()) return u->second;
+    }
 
     const auto& opMap = getOpcodeMap();
     auto it = opMap.find({baseM, mode});
@@ -352,6 +392,10 @@ std::vector<AddressingMode> AssemblerOpcodeDatabase::getValidAddressingModes(con
     for (const auto& entry : opMap) {
         if (entry.first.first == baseM && quadModeAllowed(lowerM, entry.first.second)) modes.push_back(entry.first.second);
     }
+    if (g_undocumented)
+        for (const auto& entry : undocumentedMap())
+            if (entry.first.first == lowerM && std::find(modes.begin(), modes.end(), entry.first.second) == modes.end())
+                modes.push_back(entry.first.second);
     return modes;
 }
 
@@ -363,6 +407,7 @@ bool AssemblerOpcodeDatabase::isValidMode(const std::string& mnemonic, Addressin
         baseM = lowerM.substr(0, lowerM.size() - 1);
 
     const auto& opMap = getOpcodeMap();
+    if (g_undocumented && undocumentedMap().count({lowerM, mode})) return true;
     return quadModeAllowed(lowerM, mode) && opMap.find({baseM, mode}) != opMap.end();
 }
 
@@ -427,6 +472,7 @@ bool AssemblerOpcodeDatabase::isOn6502(const std::string& mnemonic, AddressingMo
         "iny", "pha", "php", "pla", "plp", "rti", "rts", "sec", "sed", "sei", "tax", "tay", "tsx", "txa", "txs", "tya"};
     std::string mn = mnemonic;
     std::transform(mn.begin(), mn.end(), mn.begin(), ::tolower);
+    if (g_undocumented && undocumentedMap().count({mn, mode})) return true;
     if (branches.count(mn)) return mode == M::RELATIVE;
     if (implied.count(mn)) return mode == M::IMPLIED;
     auto it = modes.find(mn);

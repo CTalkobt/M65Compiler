@@ -1494,7 +1494,15 @@ static void writeSource(const std::vector<uint8_t>& body, uint32_t base, bool is
         }
         bool absForm = info.mode == AddressingMode::ABSOLUTE || info.mode == AddressingMode::ABSOLUTE_X ||
                        info.mode == AddressingMode::ABSOLUTE_Y;
-        if (info.undocumented || info.mode == AddressingMode::LINEAR_ABSOLUTE || info.mode == AddressingMode::NONE ||
+        // (an undocumented one ca45 assembles to the same byte under .cpu
+        // 6510x, #1241: by name; the others, $2B anc, $EB sbc, the unstable
+        // ones and the extra NOPs, as bytes)
+        bool undocByName = false;
+        if (info.undocumented && cpu == DisCpu::CPU6510) {
+            auto u = AssemblerOpcodeDatabase::undocumentedMap().find({m, info.mode});
+            undocByName = u != AssemblerOpcodeDatabase::undocumentedMap().end() && u->second == body[i];
+        }
+        if ((info.undocumented && !undocByName) || info.mode == AddressingMode::LINEAR_ABSOLUTE || info.mode == AddressingMode::NONE ||
             info.mode == AddressingMode::STACK_RELATIVE || info.mode == AddressingMode::STACK_RELATIVE_INDIRECT_Y)
             raw = true;
         if (info.mode == AddressingMode::RELATIVE16 && m != "bsr") {   // (ca45 makes it 8-bit when it can)
@@ -1553,7 +1561,8 @@ static void writeSource(const std::vector<uint8_t>& body, uint32_t base, bool is
 
     printf("; %s as ca45 source (objdump45 --source, %s): ca45 %s -o <out>%s assembles it back\n",
            filename.c_str(), disCpuName(cpu), "<this>", isPrg ? ".prg" : ".bin");
-    if (cpu == DisCpu::CPU6502 || cpu == DisCpu::CPU6510) printf("        .cpu 6502\n");
+    if (cpu == DisCpu::CPU6502) printf("        .cpu 6502\n");
+    if (cpu == DisCpu::CPU6510) printf("        .cpu 6510x\n");   // (its undocumented instructions by name, #1241)
     for (const auto& [a, n] : equates) printf("%s = $%04X\n", n.c_str(), a);
     printf("        * = $%04X\n        .noopt_start\n", base);
     for (const auto& l : lines) {

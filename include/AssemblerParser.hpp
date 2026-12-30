@@ -118,6 +118,7 @@ public:
     // (BSR, BRA, the Z register, quad), no 16-bit branches, no simulated
     // instructions; nop is allowed ($EA)
     bool cpu6502 = false;
+    bool undocNoted_ = false;   // (the optimizer's note for undocumented instructions, once)
     // a CPU name: true (and is6502 set) for one ca45 knows: 6502 / 6510, 45gs02 / 4510
     static bool cpuByName(const std::string& name, bool& is6502);
     // .cpu 6502: the lines whose instructions the 6502 does not have (diagnostics)

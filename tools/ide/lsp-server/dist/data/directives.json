@@ -147,7 +147,7 @@
   },
   {
    "name": "cpu",
-   "description": "The CPU the code is for, as --cpu (6502, 6510, 45gs02, 4510, m65; in any case, and with a leading _ as KickAssembler writes them: _45gs02). Put it before the code. Other names (65c02, 65816) are accepted and ignored: the code is assembled for the 45GS02.",
+   "description": "The CPU the code is for, as --cpu (6502, 6510, 6502x, 6510x, 45gs02, 4510, m65; in any case, and with a leading _ as KickAssembler writes them: _45gs02). Put it before the code. Other names (65c02, 65816) are accepted and ignored: the code is assembled for the 45GS02.",
    "syntax": ".cpu name",
    "example": ".cpu name"
   },
