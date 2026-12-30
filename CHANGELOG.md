@@ -16,6 +16,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `reu_init` links none of it.
 - `test_c64_reu` (no REU, 256 KB, 2 MB, 16 MB) and `test_c64_reumem` (sizes about the threshold, overlap both
   ways, small chunks, the CPU's loops, the speed).
+### Examples for two machines (#1310)
+
+- The examples (the `examples/` submodule) are in three places: `examples/c/` the portable ones, built for the
+  MEGA65 by `make` and for the C64 by `make MACHINE=c64` (`c64u`: a C64 Ultimate); `examples/mega65/` the 38 that
+  need the MEGA65's own hardware (with the disks, `mega65/disk`); `examples/c64/` the C64's (`c64/c/sid_tunes`: a
+  tune on one SID, on two with a C64 Ultimate's `sid_detect`). The docs' and tests' paths follow.
+- `test_examples.sh` builds the portable examples and `c64/` for the C64 and runs some on mmemu's C64 and C64U
+  (when it is installed).
 
 ### C64 target: the tune player, and a C64 Ultimate's SIDs (#1302)
 

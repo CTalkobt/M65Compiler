@@ -1,5 +1,5 @@
 // TuneCreate.hpp — tune45 create: a tune composed in the text format, by
-// the composer of examples/c/musicgen (ported): a style's chords and their
+// the composer of examples/mega65/c/musicgen (ported): a style's chords and their
 // Markov table, AABA form (12-bar blues), melodies from rhythm cells and a
 // motif, voice-led chords, the style's bass line and drums
 #pragma once
@@ -32,6 +32,6 @@ struct CreateResult {
 };
 
 CreateResult tuneCreate(const CreateOptions& o);
-// examples/c/musicgen's checks of a melody: "" when they hold
+// examples/mega65/c/musicgen's checks of a melody: "" when they hold
 std::string tuneCheck(const CreateResult& r);
 const std::vector<std::string>& tuneGenres();

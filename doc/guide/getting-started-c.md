@@ -211,8 +211,9 @@ cc45 -O2 -c score.c -o score.o45
 ln45 -basic -o game.prg main.o45 score.o45 -l c45.lib
 ```
 
-The examples in [`examples/c/`](../examples/README.md) are built the same way, from `hello_world` and
-`multi_module` up to games.
+The examples ([`examples/`](../examples/README.md)) are built the same way, from `hello_world` and
+`multi_module` up to games: the portable ones in `examples/c/` (also `make MACHINE=c64` for the C64), the
+MEGA65's own in `examples/mega65/`, the C64's in `examples/c64/`.
 
 ## 6. What is different from other C compilers
 
