@@ -10,6 +10,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the Ultimate doing TCP/IP: `net_init`, `net_info`, `net_config`, `net_dhcp`, `socket`, `connect`, `send`,
   `recv`, `sendto`, `recvfrom`, `closesocket`, `net_nonblock`, `net_timeout`, `shutdown`, and
   `net_connect_host` (by name, resolved by the Ultimate). `bind`, `listen`, `accept`: `EOPNOTSUPP`.
+- stdlib/http_u64.c: `<http.h>`'s `http_get` / `http_info` in C over those sockets (redirects, chunked bodies,
+  Content-Length, `http_header`); `https://` gives `EPROTONOSUPPORT`. It replaces the 45GS02 client
+  (http.s45, which needs `gethostbyname`) and its glue in the C64 library.
 - Tests: test_c64u_net.sh runs test_c64u_net.c on mmemu's c64u (its network target uses the host's sockets)
   against a local TCP echo server, in both calling conventions.
 

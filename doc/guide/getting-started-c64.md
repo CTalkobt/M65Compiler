@@ -119,6 +119,7 @@ chips where the MEGA65 has its own:
   pass, or `net_nonblock`), `sendto` / `recvfrom` (a UDP socket talks to one peer), `closesocket`;
   `net_connect_host(s, a"example.com", 80)` connects by name, the Ultimate resolving it. 4 sockets; no
   `bind` / `listen` / `accept` (`EOPNOTSUPP`: the target has no documented command for them).
+  `<http.h>`'s `http_get` works over them as on the MEGA65 (http:// only: `https://` is `EPROTONOSUPPORT`).
 - Files: `fopen` and the rest of `<stdio.h>`, `<cbm.h>`'s KERNAL calls, through the C64's KERNAL and its drives.
 - `clock()` counts the 60 Hz jiffies (`CLOCKS_PER_SEC` is 60); `time()` reads CIA 1's time-of-day clock.
 

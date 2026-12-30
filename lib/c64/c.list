@@ -47,9 +47,6 @@ ftoa
 gcd
 getopt
 gets
-http_call
-http_tls
-http_weak
 hw_audio_mixer
 hw_raster_cb
 hw_raster_exit
@@ -155,3 +152,4 @@ far_ops
 far_malloc
 c64u
 net_u64
+http_u64
