@@ -3,11 +3,16 @@
 # --u64 target makes, answered by mmemu's C64 (mmemu-cli on a pipe), which
 # runs on in steps between requests as the real machine runs on:
 #   POST v1/runners:load_prg   the machine reset and the PRG loaded at READY.
+#   POST v1/runners:run_prg    the same, then RUN typed (the keyboard buffer)
 #   PUT  v1/machine:reset      the machine reset
 #   GET  v1/machine:readmem?address=XXXX&length=N   the bytes (DMA: the CPU runs on)
 #   POST v1/machine:writemem?address=XXXX           the body's bytes
+#   PUT  v1/machine:writemem?address=XXXX&data=HEX  the bytes in the URL
 #   GET  v1/info
-#   u64_mock.py [--port N] [--machine c64u] [--mmemu PATH]
+#   u64_mock.py [--port N] [--machine c64u] [--mmemu PATH] [--refuse-uploads]
+# --refuse-uploads: as a C64 Ultimate (firmware 3.14) after many uploads,
+# every POST's body refused: writemem HTTP 400 "Could not read data from
+# attachment", runners:* HTTP 200 with "Cannot open file" in its errors
 # It prints "listening on PORT" when it is ready.
 import argparse, http.server, os, re, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlparse, parse_qs
@@ -100,6 +105,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.server.password and self.headers.get('X-Password') != self.server.password:
             return self.reply(403, b'{"errors":["forbidden"]}', 'application/json')
         data = self.body() if method in ('POST', 'PUT') else b''
+        if self.server.refuse and method == 'POST':
+            if path == 'v1/machine:writemem':
+                return self.reply(400, b'{"errors":["Could not read data from attachment"]}', 'application/json')
+            if path.startswith('v1/runners:'):
+                return self.reply(200, b'{"errors":["Cannot open file"]}', 'application/json')
         if method == 'GET' and path == 'v1/info':
             return self.reply(200, b'{"product":"C64 Ultimate (mock)","firmware_version":"mock"}', 'application/json')
         if method == 'GET' and path == 'v1/machine:readmem':
@@ -114,8 +124,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == 'PUT' and path == 'v1/machine:reset':
             M.reset()
             return self.reply(200, b'{"errors":[]}', 'application/json')
-        if method == 'POST' and path == 'v1/runners:load_prg':
+        if method == 'POST' and path in ('v1/runners:load_prg', 'v1/runners:run_prg'):
             M.load(data)
+            if path.endswith('run_prg'):
+                M.write(0x0277, b'RUN\r')
+                M.write(0x00C6, b'\x04')
             return self.reply(200, b'{"errors":[]}', 'application/json')
         return self.reply(404, b'{"errors":["not in the mock"]}', 'application/json')
 
@@ -129,10 +142,12 @@ def main():
     ap.add_argument('--machine', default='c64u')
     ap.add_argument('--password', default='')
     ap.add_argument('--mmemu', default=os.environ.get('MMEMU', 'mmemu-cli'))
+    ap.add_argument('--refuse-uploads', action='store_true')
     a = ap.parse_args()
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', a.port), Handler)
     srv.machine = Machine(a.mmemu, a.machine)
     srv.password = a.password
+    srv.refuse = a.refuse_uploads
     print(f'listening on {srv.server_address[1]}', flush=True)
     try:
         srv.serve_forever()

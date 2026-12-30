@@ -209,6 +209,10 @@ program brings one: `lib/c64/dbgmon.s45`, about 200 bytes, which `ln45 -g` links
   is refused.
 - `run` loads the program (`runners:load_prg`: the machine is reset), waits for `READY.`, writes the breakpoints and
   types `RUN` into the KERNAL's keyboard buffer. `kill` resets the machine.
+- An Ultimate that refuses uploads (firmware 3.14 after many in a session: "Cannot open file", "Could not read data
+  from attachment"; see [deploy45](deploy45.md)): the program goes in by DMA (the machine reset, its bytes and BASIC's
+  pointers written) and every write (breakpoints, memory, registers) as `PUT machine:writemem` with the bytes in the
+  URL, so a session goes on as before.
 
 The mailbox is laid out as m65ide's C64 Ultimate monitor's (m65ide #60): state, command, request, A, X, Y, P, SP,
 PC, the IRQ vector it replaced; then a stop count and `DM`. A program that turns interrupts off for good, banks the

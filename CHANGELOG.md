@@ -16,6 +16,28 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Tests (test_tune45.sh): the header; SID 1's registers of the .sid the model's for 300 frames, four tunes,
   plain and coded, PAL and NTSC; the warning and the error; sidplayfp plays it (when installed).
 
+### deploy45 u64, dbg45 --u64: an Ultimate that refuses uploads
+
+- A C64 Ultimate (firmware 3.14) may refuse every POST body after many uploads in a session ("Cannot open file",
+  "Could not read data from attachment") until it is power-cycled; `PUT machine:writemem` with the bytes in the URL
+  still works (found by m65ide #116). U64Http.cpp: `u64WriteMem` falls back to it (128 bytes a request),
+  `u64LoadByDma` loads a PRG that way (reset, the old screen's `READY.` gone, then `READY.`, the bytes, read back,
+  BASIC's pointers for `$0801`, `RUN` in the keyboard buffer). `deploy45 u64` runs or loads a PRG by DMA when the runner refuses it, and says to power-cycle for
+  a CRT, SID or disk image; dbg45's Ultimate target loads by DMA and writes memory and breakpoints through the URL.
+- Tests: u64_mock.py `--refuse-uploads` (and `runners:run_prg`); test_dbg45_u64.sh's whole session with uploads
+  refused; test_deploy45.sh: a PRG run and loaded by DMA (checked in the C64's memory), the SID's error.
+
+### C64 target: files on a C64 Ultimate (#1241)
+
+- `<c64u.h>` (stdlib/c64u_dos.c): the Ultimate Command Interface's DOS target: `udos_open` (FatFs's modes:
+  `UDOS_READ`, `UDOS_WRITE`, `UDOS_CREATE_NEW`, `UDOS_CREATE_ALWAYS`, `UDOS_OPEN_ALWAYS`), `udos_read`,
+  `udos_write`, `udos_seek`, `udos_close`, `udos_stat`, `udos_fstat` (size, FAT date and time, attributes,
+  name), `udos_remove`, `udos_rename`, `udos_mkdir`, `udos_chdir`, `udos_getcwd`, `udos_dir` (an entry a
+  callback: READ_DIR sends one reply part an entry) and `udos_status`; failures -1 with errno from the
+  Ultimate's text.
+- Tests: test_c64u_dos.sh runs test_c64u_dos.c on mmemu's c64u with a fresh host directory as /Usb0 (every
+  call; the directory checked from the host afterwards), and without the interface, in both conventions.
+
 ### C64 target: `<net.h>` on a C64 Ultimate (#1241)
 
 - stdlib/net_u64.c (C64 library): `<net.h>`'s sockets over the Ultimate Command Interface's network target,

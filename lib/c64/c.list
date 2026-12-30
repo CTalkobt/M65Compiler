@@ -151,5 +151,6 @@ vspr_list
 far_ops
 far_malloc
 c64u
+c64u_dos
 net_u64
 http_u64

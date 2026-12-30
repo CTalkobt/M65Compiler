@@ -98,6 +98,14 @@ The Ultimate 64's REST API over HTTP: `POST v1/runners:run_prg` (or `load_prg` w
 `GET v1/info` (the answer printed); `PUT v1/machine:reset`; a SID's `--song N` is `?songnr=N`. The kind of file is its extension (`.prg`, `.crt`, `.sid`, a disk image's). The host may be written `http://name[:port]/` (port 80 by default; `--dry-run` prints it without the prefix and the `/`, as it is sent, #738). A device with a network password refuses a request without it (HTTP 403:
 "wrong network password").
 
+**When the Ultimate refuses uploads**: a C64 Ultimate (firmware 3.14) may stop taking any POST's body after many uploads in one
+session (`runners:*` answer "Cannot open file", `machine:writemem` "Could not read data from attachment") until it is
+power-cycled; a reboot does not clear it. A PRG then goes in by DMA (U64Http.cpp's `u64LoadByDma`): the machine reset to
+`READY.`, its bytes written by `PUT v1/machine:writemem?address=XXXX&data=<hex>` (128 a request: that call takes no upload),
+BASIC's pointers set for one at `$0801` as LOAD leaves them, and for a run `RUN` and RETURN put in the KERNAL's keyboard
+buffer; it prints `run (by DMA: the Ultimate refused the upload)`. A CRT, SID or disk image cannot go in without an upload:
+the error says the Ultimate refuses uploads and to power-cycle it.
+
 ## What `--dry-run` Prints
 
 `--dry-run` (`-n`; anywhere, as every option) prints the command deploy45 would run, or the HTTP request it would send, and exits 0; nothing is contacted:
