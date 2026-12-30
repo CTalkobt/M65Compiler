@@ -17,6 +17,8 @@
 ; the screen.
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -133,14 +135,15 @@ endproc
 
 ; Q := Q * __arc_mb (the low 32 bits)
 proc __tgi_mulb
-    stq $D770
+    stq MU_A
     lda #0
     tax
     tay
     taz
     lda __arc_mb
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     rts
 endproc
 
@@ -572,11 +575,12 @@ proc _tgi_imulround
     ldz #0
     lda $10
     ldx $11
-    stq $D770
+    stq MU_A
     lda $12
     ldx $13
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     clc                     ; + 128, >> 8
     adc #$80
     txa

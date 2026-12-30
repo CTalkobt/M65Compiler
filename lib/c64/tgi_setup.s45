@@ -1,0 +1,249 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; tgi_setup.s45 (the C64's) — <tgi.h>'s driver set-up: tgi_install,
+; tgi_uninstall, tgi_init, tgi_done, tgi_setviewpage, tgi_setdrawpage
+;
+; stdlib_asm/tgi_setup.s45's for the C64's drivers, which are all generic
+; ones (tgi_gen.s45: the bitmap drivers, tgi_bmp.s45): each takes its own
+; memory and shows its own screen, one page. The page variables stdlib/tgi.c
+; and tgi_pixel.s45 name (the MEGA65's full-colour pages) are here, 0.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _tgi_install, _tgi_uninstall, _tgi_init, _tgi_done
+.global _tgi_setviewpage, _tgi_setdrawpage
+.global ___tgi_draw, ___tgi_view, ___tgi_page, ___tgi_palsave, ___tgi_palset
+.global ___tgi_scr, ___tgi_rrbn, ___tgi_cells, ___tgi_ls, ___tgi_ssz, ___tgi_rrb_set
+.extern ___tgi_g_install, ___tgi_g_uninstall, ___tgi_g_init, ___tgi_g_done
+.extern _tgi_drv, _tgi_xres, _tgi_yres, _tgi_xmax, _tgi_ymax, _tgi_pagecount
+.extern _tgi_colorcount, _tgi_fontwidth, _tgi_fontheight, _tgi_error, _tgi_gmode
+.extern _tgi_color, _tgi_font, _tgi_textdir, _tgi_textscalew
+.extern _tgi_charwidth, _tgi_charheight, ___tgi_state, ___tgi_state_size, ___tgi_mode
+
+Q = $0C                     ; the driver (16 bits)
+
+ERR_NO_DRIVER = 1
+ERR_INV_DRIVER = 3
+ERR_INV_ARG = 5
+ERR_INV_FUNC = 6
+ERR_INSTALLED = 9
+
+.segment "bss"
+___tgi_draw:    .res 4      ; (the MEGA65's pages: none here)
+___tgi_view:    .res 1
+___tgi_page:    .res 8
+___tgi_scr:     .res 8
+___tgi_rrbn:    .res 1
+___tgi_cells:   .res 1
+___tgi_ls:      .res 2
+___tgi_ssz:     .res 2
+___tgi_palsave: .res 4
+___tgi_palset:  .res 1
+__ts_drv:       .res 2      ; tgi_install's driver
+
+.segment "code"
+
+; unsigned char tgi_install(const void *driver): a generic driver, one page
+proc _tgi_install
+    .zp_uses $10, $11
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda _tgi_drv
+    ora _tgi_drv+1
+    beq @free
+    lda #ERR_INSTALLED
+    jmp @err
+@free:
+    lda $10
+    sta Q
+    sta __ts_drv
+    lda $11
+    sta Q+1
+    sta __ts_drv+1
+    ora Q
+    beq @inv
+    ldy #3                  ; 't' 'g' 'i' TGI_API_VERSION
+@sig:
+    lda (Q),y
+    cmp @tgi,y
+    bne @inv
+    dey
+    bpl @sig
+    ldy #11                 ; one page
+    lda (Q),y
+    cmp #1
+    bne @inv
+    ldy #17                 ; a generic driver
+    lda (Q),y
+    and #$40
+    bne @gen
+@inv:
+    lda #ERR_INV_DRIVER
+@err:
+    sta _tgi_error
+    rts
+@tgi:
+    .byte $74, $67, $69, $05
+@gen:
+    jsr ___tgi_g_install    ; ($10: the driver) A: 0, or the error
+    cmp #0
+    bne @err
+    lda __ts_drv+1          ; tgi_drv = driver
+    sta Q+1
+    sta _tgi_drv+1
+    lda __ts_drv
+    sta Q
+    sta _tgi_drv
+    ldy #6                  ; the driver's numbers (tgi_vars.s45 has them in
+@num:                       ; tgi_driver_t's order, from xres: 12 bytes)
+    lda (Q),y
+    sta _tgi_xres-6,y
+    iny
+    cpy #18
+    bne @num
+    sec
+    lda _tgi_xres
+    sbc #1
+    sta _tgi_xmax
+    lda _tgi_xres+1
+    sbc #0
+    sta _tgi_xmax+1
+    sec
+    lda _tgi_yres
+    sbc #1
+    sta _tgi_ymax
+    lda _tgi_yres+1
+    sbc #0
+    sta _tgi_ymax+1
+    ldx #0                  ; a new driver's state: all 0
+    lda #0
+@state:
+    sta ___tgi_state,x
+    inx
+    cpx #<___tgi_state_size
+    bne @state
+    sta ___tgi_view
+    rts
+    .func_flags zp_call
+endproc
+
+proc _tgi_uninstall
+    .zp_uses $10, $11, $12, $13, $14, $15
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda _tgi_drv
+    ora _tgi_drv+1
+    beq @gone
+    jsr _tgi_done
+    jsr ___tgi_g_uninstall
+@gone:
+    lda #0
+    sta _tgi_drv
+    sta _tgi_drv+1
+    sta _tgi_error
+    rts
+    .func_flags zp_call
+endproc
+
+; tgi_init(): the driver's screen, cleared; the colour white, the bitmap font
+proc _tgi_init
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda _tgi_drv
+    ora _tgi_drv+1
+    bne @drv
+    lda #ERR_NO_DRIVER
+    sta _tgi_error
+    rts
+@drv:
+    jsr _tgi_done
+    jsr ___tgi_g_init       ; its screen, cleared
+    lda #1
+    sta _tgi_gmode
+    lda #0
+    sta _tgi_error
+    lda _tgi_colorcount     ; tgi_setcolor(TGI_COLOR_WHITE)
+    beq @white
+    cmp #2
+    bcs @white
+    lda #ERR_INV_ARG
+    sta _tgi_error
+    jmp @text
+@white:
+    lda #1
+    sta _tgi_color
+@text:                      ; tgi_settextstyle(0x100, 0x100, TGI_TEXT_HORIZONTAL,
+    lda #0                  ; TGI_FONT_BITMAP), without linking tgi_text.s45
+    sta _tgi_font
+    sta _tgi_textdir
+    ldx #6
+@scale:
+    lda #0
+    sta _tgi_textscalew,x
+    lda #1
+    sta _tgi_textscalew+1,x
+    dex
+    dex
+    bpl @scale
+    lda #0
+    sta _tgi_charwidth
+    sta _tgi_charheight
+    lda _tgi_fontwidth
+    sta _tgi_charwidth+1
+    lda _tgi_fontheight
+    sta _tgi_charheight+1
+    rts
+    .func_flags zp_call
+endproc
+
+proc _tgi_done
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    lda _tgi_gmode
+    beq @out
+    jsr ___tgi_g_done
+    lda #0
+    sta _tgi_gmode
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; tgi_setviewpage(page), tgi_setdrawpage(page): page 0, the only one
+proc _tgi_setviewpage
+    .zp_uses $10
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda $10
+    beq @out
+    lda #ERR_INV_ARG
+    sta _tgi_error
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+proc _tgi_setdrawpage
+    .zp_uses $10
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda $10
+    beq @out
+    lda #ERR_INV_ARG
+    sta _tgi_error
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; (TGI_IOCTL_RRB: the VIC-IV's; none here)
+proc ___tgi_rrb_set
+    .zp_uses $10
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    lda #ERR_INV_FUNC
+    rts
+    .func_flags zp_call
+endproc

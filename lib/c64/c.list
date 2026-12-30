@@ -137,13 +137,13 @@ strqtok
 strspn
 strstr
 strtof
+tgi
+tgi3d
 tgi_bmpsetup
-tgi_drivers
-tgi_fcm2
 tgi_gendraw
-tgi_heap
 tgi_imgsize
 tgi_load
+tgi_polygon
 tgi_vfload
 tls_keylog
 tmpfile

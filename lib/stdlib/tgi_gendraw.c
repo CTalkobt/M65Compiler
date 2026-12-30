@@ -14,7 +14,12 @@
 
 #include <tgi.h>
 #include <tgi/tgi-kernel.h>
+#ifdef __C64__
+/* the C64's bitmap font is the character ROM's (c64/charrom.s45) */
+__fastcall__ void __c64_charrom(void *dst, unsigned src, unsigned char n);
+#else
 #include <dma.h>
+#endif
 #include <stdio.h>
 
 #define REG(a) (*(volatile unsigned char *)(a))
@@ -55,7 +60,11 @@ __fastcall__ void __tgi_g_line(int x1, int y1, int x2, int y2) {
 /* an 8x8 glyph (8 bytes at the 28-bit address) at (x, y), its set pixels */
 __fastcall__ void __tgi_g_glyph(int x, int y, unsigned long glyph) {
     unsigned char rows[8], r, b, bits;
+#ifdef __C64__
+    __c64_charrom(rows, (unsigned)glyph, 8);
+#else
     dma_copy_far((unsigned long)(unsigned int)rows, glyph, 8);
+#endif
     for (r = 0; r < 8; r++) {
         bits = rows[r];
         for (b = 0; b < 8; b++, bits <<= 1)
@@ -87,6 +96,12 @@ static unsigned char scrcode(unsigned char c) {
 
 /* cell (col, row) := screen code sc in the current colour */
 void __tgi_t_cell(unsigned int col, unsigned int row, unsigned char sc) {
+#ifdef __C64__
+    /* (no text drivers on the C64: the KERNAL's screen) */
+    unsigned int off = row * 40 + col;
+    ((unsigned char *)((unsigned int)REG(0x0288) << 8))[off] = sc;
+    ((unsigned char *)0xD800)[off] = (unsigned char)(tgi_color & 0x0F);
+#else
     unsigned long scr = REG(0xD060) | ((unsigned long)REG(0xD061) << 8) | ((unsigned long)REG(0xD062) << 16) |
                         ((unsigned long)(REG(0xD063) & 0x0F) << 24);
     unsigned int step = REG(0xD058) | ((unsigned int)REG(0xD059) << 8);
@@ -95,6 +110,7 @@ void __tgi_t_cell(unsigned int col, unsigned int row, unsigned char sc) {
     unsigned long colram = 0xFF80000UL + (REG(0xD064) | ((unsigned int)REG(0xD065) << 8));
     dma_copy_far(scr + off, (unsigned long)(unsigned int)&sc, 1);
     dma_copy_far(colram + off, (unsigned long)(unsigned int)&colr, 1);
+#endif
 }
 
 /* tgi_outtext on a text driver with the bitmap font: each character into
@@ -117,7 +133,11 @@ __fastcall__ void __tgi_t_outtext(const char *s) {
  * one (CHR$(142) / CHR$(14) to the screen editor: $D069 bit 3 then); 1 now
  * lower case */
 unsigned char tgi_toggle_case(void) {
+#ifdef __C64__
+    unsigned char lower = (REG(0xD018) & 0x02) != 0;
+#else
     unsigned char lower = (REG(0xD069) & 0x08) != 0;
+#endif
     putchar(lower ? 142 : 14);
     return !lower;
 }

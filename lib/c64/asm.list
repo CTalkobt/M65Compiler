@@ -131,8 +131,14 @@ strrchr
 strtok
 strtoul
 swap
+tgi_arc
+tgi_bmp
 tgi_gen
 tgi_ncm2
+tgi_pixel
+tgi_text
+tgi_vars
+tgi_vfill
 time_cal
 tls_chunk
 tolower

@@ -16,7 +16,9 @@
  */
 #include <tgi.h>
 #include <tgi/tgi-kernel.h>
+#ifndef __C64__
 #include <dma.h>
+#endif
 #include "tgi_drv.h"
 
 #define REG(a) (*(volatile unsigned char *)(a))
@@ -180,19 +182,24 @@ unsigned char tgi_getcolor(void) {
 
 void tgi_setpalette(const unsigned char *p) {
     unsigned int i, n = tgi_colorcount ? tgi_colorcount : 256;   /* (its entries) */
-    unsigned char c, k;
+    unsigned char c;
+#ifndef __C64__
+    unsigned char k;
     unsigned char __far *s = PIXP(__tgi_palsave);
+#endif
     if (!tgi_drv) return;
     for (i = 0; i < 256; i++) {
         c = i < n ? p[i] : (unsigned char)i;
         pal[i] = c;
         if (c != (unsigned char)i) __tgi_palset = 1;
     }
+#ifndef __C64__     /* (the C64's 16 colours are fixed: tgi_getpalette only) */
     /* (all entries: back to the default one too) */
     for (i = 0; i < 256; i++) {
         c = pal[i];
         for (k = 0; k < 3; k++) REG(0xD100 + ((unsigned int)k << 8) + i) = s[((unsigned int)k << 8) + c];
     }
+#endif
 }
 
 const unsigned char *tgi_getpalette(void) {
@@ -237,8 +244,12 @@ void tgi_setaspectratio(unsigned r) {
 
 void tgi_clear(void) {
     if (!tgi_drv) return;
+#ifdef __C64__
+    __tgi_g_clear();    /* (all the C64's drivers are generic) */
+#else
     if (__tgi_mode & 0x40) __tgi_g_clear();
     else dma_fill_far(__tgi_draw, PAGE_SIZE, 0);
+#endif
 }
 
 void tgi_gotoxy(int x, int y) {
