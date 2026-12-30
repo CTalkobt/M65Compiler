@@ -6204,6 +6204,13 @@ for si in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
     xemu_case "FAIL: test_signed_index_xemu.c $siname (compilation/linking failed)" "src/test-resources/test_signed_index_xemu.c" "build/test/test_signed_index_${siname}_xemu.prg" "$siflags" -- "test_signed_index_$siname" "build/test/test_signed_index_${siname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# a cast to a struct or union pointer, indexed, steps by the pointee's size
+# (it stepped by 2, #1328)
+for cs in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
+    csname=${cs%%|*}; csflags=${cs#*|}
+    xemu_case "FAIL: test_cast_struct_index_xemu.c $csname (compilation/linking failed)" "src/test-resources/test_cast_struct_index_xemu.c" "build/test/test_cast_struct_index_${csname}_xemu.prg" "$csflags" -- "test_cast_struct_index_$csname" "build/test/test_cast_struct_index_${csname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: ca45 simulated instructions (assembled directly with ca45, no linker)
 # Test: ca45 forgets register/base-page knowledge after Q, indexed/indirect and RMW instructions
 echo "Testing test_ca45_tracking_xemu.s45 (ca45 machine-state tracking)..."
