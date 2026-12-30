@@ -15,6 +15,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Tests: test_c64u_dos.sh runs test_c64u_dos.c on mmemu's c64u with a fresh host directory as /Usb0 (every
   call; the directory checked from the host afterwards), and without the interface, in both conventions.
 
+### C64 target: `<net.h>` on a C64 Ultimate (#1241)
+
+- stdlib/net_u64.c (C64 library): `<net.h>`'s sockets over the Ultimate Command Interface's network target,
+  the Ultimate doing TCP/IP: `net_init`, `net_info`, `net_config`, `net_dhcp`, `socket`, `connect`, `send`,
+  `recv`, `sendto`, `recvfrom`, `closesocket`, `net_nonblock`, `net_timeout`, `shutdown`, and
+  `net_connect_host` (by name, resolved by the Ultimate). `bind`, `listen`, `accept`: `EOPNOTSUPP`.
+- stdlib/http_u64.c: `<http.h>`'s `http_get` / `http_info` in C over those sockets (redirects, chunked bodies,
+  Content-Length, `http_header`); `https://` gives `EPROTONOSUPPORT`. It replaces the 45GS02 client
+  (http.s45, which needs `gethostbyname`) and its glue in the C64 library.
+- Tests: test_c64u_net.sh runs test_c64u_net.c on mmemu's c64u (its network target uses the host's sockets)
+  against a local TCP echo server, in both calling conventions.
+
 ### C64 target: peepholes with the undocumented instructions (#1241)
 
 - `cc45 --target=c64 -fundocumented` (ca45 `-fundocumented`): once the layout settles, `lda`/`tax` and

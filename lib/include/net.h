@@ -40,6 +40,18 @@
  * Library: stdlib_asm/net_*.s45, assembly (net_drv.s45 the controller:
  * $D6E0-$D6EE, the frame window at $FFDE800); the ZP convention in either
  * library (__fastcall__).
+ *
+ * A C64 Ultimate (cc45 --target=c64, #1241; stdlib/net_u64.c): the
+ * Ultimate's own TCP/IP through its Command Interface's network target (the
+ * menu's "Command Interface" on). net_init (-1 EIO without the interface),
+ * net_info (address, mask, gateway, MAC), net_config, net_dhcp (0 when the
+ * Ultimate has an address), socket, connect, send, recv, sendto, recvfrom,
+ * closesocket, net_nonblock and net_timeout work as here; a UDP socket talks
+ * to one peer (connect's, or its first sendto's). net_connect_host connects
+ * by name, the Ultimate resolving it. bind, listen and accept: -1
+ * EOPNOTSUPP. 4 sockets; recv returns up to 240 bytes a call. htons, ntohs,
+ * htonl, ntohl, inet_addr and inet_ntoa too; the rest of this header (DHCP,
+ * DNS, ping, IPv6) is the MEGA65's.
  */
 #ifndef _NET_H
 #define _NET_H
@@ -284,6 +296,12 @@ __fastcall__ signed int accept(signed int s, struct sockaddr *addr, socklen_t *a
 __fastcall__ signed int shutdown(signed int s, signed int how);
 /* (MEGA65) 1: calls on s return EAGAIN instead of waiting */
 __fastcall__ signed int net_nonblock(signed int s, signed int on);
+#ifdef __C64__
+/* (a C64 Ultimate) connect s to host (a name, the Ultimate resolving it, or
+ * a dotted address; ASCII: write it a"...") and port (host byte order): 0,
+ * -1 with errno EHOSTUNREACH (not resolved), ECONNREFUSED, EIO, EBADF */
+__fastcall__ signed int net_connect_host(signed int s, const char *host, unsigned int port);
+#endif
 
 /* Waiting on several sockets (and the keyboard) at once, as poll() does
  * (#886): each entry a socket and what to wait for (events: NET_READ,

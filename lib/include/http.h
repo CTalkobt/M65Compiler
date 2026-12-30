@@ -39,6 +39,11 @@
  * Library: stdlib_asm/http.s45 (assembly), http_bufs.s45; stdlib/http_call.c
  * (the program's functions called in its convention), http_tls.c
  * (HTTP_HTTPS), http_weak.c.
+ *
+ * A C64 Ultimate (cc45 --target=c64, #1241): stdlib/http_u64.c, the same
+ * calls in C over its <net.h> (the Ultimate resolving the host); http://
+ * only, https:// -1 EPROTONOSUPPORT (HTTP_HTTPS changes nothing there);
+ * HTTP_BUFFERS_AT does nothing (the buffers are the library's BSS).
  */
 #ifndef _HTTP_H
 #define _HTTP_H
