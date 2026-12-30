@@ -43,6 +43,13 @@
  * format 1 decoder. ln45 --pack-overlays' files are format 1: their loader
  * links its decoder itself; so does font_load.
  *
+ * On the C64 (cc45 --target=c64, #1307) the decoders are 6502 code
+ * (lib/c64/unpack*.s45: no DMA, every byte copied by the CPU), chosen the
+ * same way. The stream and its destination are in the C64's 64 KB: pack45
+ * with -d below 0x10000; a stream to $10000 or more, or a source or
+ * unpack_to destination there, gives UNPACK_ERROR. Format 1 writes about
+ * 7 cycles a byte (5000 bytes: 35 ms), format 2 about 28 a pixel.
+ *
  * Assembly (stdlib_asm/unpack.s45), from a program's own .s45 too (which
  * names the decoders it needs: .extern ___unpack_format1): the
  * stream's address in $10-$13 (unpack_to: the destination in $14-$17), then

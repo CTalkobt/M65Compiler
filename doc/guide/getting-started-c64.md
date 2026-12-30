@@ -95,6 +95,9 @@ chips where the MEGA65 has its own:
   3): keep your own data out of `$CC00`-`$CFE7` and `$E000`-`$FF3F` while it is on. One page, the 16 fixed
   colours, the character ROM's font; patterns (`tgi_setpattern`) and images (`tgi_getimage` / `tgi_putimage`)
   a pixel at a time. No text drivers and no `tgi_putimage_scaled`.
+- `<unpack.h>`: pack45's streams, formats 1 and 2, unpacked by 6502 code (in place too). Pack with `-d` below
+  `0x10000` (`pack45 --raw -d 0x6000 level.bin level.pk`): a stream for `$10000` or above gives `UNPACK_ERROR`
+  ([pack45.md](../bin/pack45.md#on-the-c64)).
 - Files: `fopen` and the rest of `<stdio.h>`, `<cbm.h>`'s KERNAL calls, through the C64's KERNAL and its drives.
 - `clock()` counts the 60 Hz jiffies (`CLOCKS_PER_SEC` is 60); `time()` reads CIA 1's time-of-day clock.
 
