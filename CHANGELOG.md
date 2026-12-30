@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target: `<net.h>` on a C64 Ultimate (#1241)
+
+- stdlib/net_u64.c (C64 library): `<net.h>`'s sockets over the Ultimate Command Interface's network target,
+  the Ultimate doing TCP/IP: `net_init`, `net_info`, `net_config`, `net_dhcp`, `socket`, `connect`, `send`,
+  `recv`, `sendto`, `recvfrom`, `closesocket`, `net_nonblock`, `net_timeout`, `shutdown`, and
+  `net_connect_host` (by name, resolved by the Ultimate). `bind`, `listen`, `accept`: `EOPNOTSUPP`.
+- Tests: test_c64u_net.sh runs test_c64u_net.c on mmemu's c64u (its network target uses the host's sockets)
+  against a local TCP echo server, in both calling conventions.
+
 ### basic45: BASIC V2 programs for the C64 (#1312)
 
 - `basic45 --c64` (`--machine c64`): the C64's BASIC V2 tokens only (`$80`-`$CB`), loaded at `$0801`; a BASIC 65
