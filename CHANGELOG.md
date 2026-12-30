@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target: unpack() by 6502 code (#1307)
+
+- `<unpack.h>` on the C64: 6502 decoders of pack45's formats 1 and 2 (`lib/c64/unpack.s45`, `unpack1.s45`,
+  `unpack2.s45`): no DMA, in the C64's 64 KB (a stream, source or destination at `$10000` or above gives
+  `UNPACK_ERROR`), in place, chosen as on the MEGA65 (`UNPACK_FORMAT1` / `UNPACK_FORMAT2`). Format 1 is 224 bytes
+  and writes about 7 cycles a byte; format 2 538 bytes, about 28 cycles a pixel. pack45.md compares them with the
+  MEGA65's.
+- `test_c64_unpack` (both formats, in place, `unpack_to`, beyond 64 KB, both conventions); its streams come from
+  `src/test/gen_c64_unpack_stream.sh`, and `test_target.sh` checks the committed header is current.
 ### Language server: completion and hover by CPU (#1309)
 
 - An assembly file's CPU comes from its `.cpu`, else `--cpu` / `--target` in `m65.asflags` (`m65.target`). For the

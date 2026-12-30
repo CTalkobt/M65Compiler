@@ -1,0 +1,126 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/unpack.s45 — packed streams on the C64 (#1307, <unpack.h>): the
+; dispatch on the stream's format byte, as stdlib_asm/unpack.s45 on the
+; MEGA65, for cc45 --target=c64. The C64's decoders are 6502 code with no DMA:
+; c64/unpack1.s45 (format 1) and c64/unpack2.s45 (format 2), each a member
+; of its own, linked as on the MEGA65 (UNPACK_FORMAT1 / UNPACK_FORMAT2).
+;
+; The stream and its destination are in the C64's 64 KB: an address of
+; $10000 or more (bits 16-31 not 0: a stream packed with pack45 -d 0x40000,
+; say) gives UNPACK_ERROR, nothing written. Pack with -d below $10000.
+;
+; unsigned long __unpack(unsigned long src)
+; unsigned long __unpack_to(unsigned long src, unsigned long dst)
+;   src in $10-$13 (dst in $14-$17); the count in A, X, Y, Z ($02): bits
+;   0-7 ... 24-31 (Y and Z 0); $08-$19 changed
+; A decoder is entered with P ($08/$09) the stream and D ($0C/$0D) where it
+; writes, Y 0.
+
+; no calls through pointers here (ln45's call graph)
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___unpack, ___unpack_to, ___unpack1, ___unpack2, __u_none
+.weak ___unpack1, ___unpack2
+
+P = $08                     ; the stream (16 bits; $0A/$0B 0)
+D = $0C                     ; where it writes (16 bits; $0E/$0F 0)
+ZR = $02                    ; (the 6502's stand-in for the Z register)
+
+.segment "code"
+
+proc ___unpack
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __u_src
+    bcs __u_none
+    lda (P),y               ; the format: 1, or 2 (an image)
+    cmp #1
+    beq @hdr
+    cmp #2
+    bne __u_none
+@hdr:
+    tax
+    ldy #3                  ; the header's destination: in 64 KB
+    lda (P),y
+    iny
+    ora (P),y
+    bne __u_none
+    ldy #1
+    lda (P),y
+    sta D
+    iny
+    lda (P),y
+    sta D+1
+    ldy #0
+    cpx #2
+    bne @f1
+    jmp ___unpack2
+@f1:
+    jmp ___unpack1
+    .func_flags zp_call
+endproc
+
+proc ___unpack_to
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jsr __u_src
+    bcs __u_none
+    lda $16                 ; dst: in 64 KB
+    ora $17
+    bne __u_none
+    lda $14
+    sta D
+    lda $15
+    sta D+1
+    lda (P),y
+    cmp #1
+    beq @f1
+    cmp #2
+    bne __u_none
+    jmp ___unpack2
+@f1:
+    jmp ___unpack1
+    .func_flags zp_call
+endproc
+
+; P := src ($10/$11), Y 0; C set when src is past 64 KB
+proc __u_src
+    lda $10
+    sta P
+    lda $11
+    sta P+1
+    ldy #0
+    lda $12
+    ora $13
+    cmp #1                  ; (C: not 0)
+    rts
+endproc
+
+; a decoder not linked (the weak defaults): UNPACK_ERROR
+proc ___unpack1
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp __u_none
+    .func_flags zp_call
+endproc
+
+proc ___unpack2
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    jmp __u_none
+    .func_flags zp_call
+endproc
+
+; nothing written: UNPACK_ERROR ($FFFFFFFF)
+proc __u_none
+    lda #$FF
+    sta ZR
+    tax
+    tay
+    rts
+endproc

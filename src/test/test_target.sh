@@ -123,5 +123,12 @@ else
     echo "SKIP: the C64 PRG on mmemu (mmemu-cli not installed)"
 fi
 
+# test_c64_unpack.c's streams (#1307): the committed header is what pack45 makes now
+if src/test/gen_c64_unpack_stream.sh ./bin/pack45 $T/cu.h 2> $T/cu.err && cmp -s $T/cu.h src/test-resources/c64_unpack_stream.h; then
+    pass
+else
+    fail "src/test-resources/c64_unpack_stream.h is not what pack45 makes now: run src/test/gen_c64_unpack_stream.sh ./bin/pack45 src/test-resources/c64_unpack_stream.h $(cat $T/cu.err)"
+fi
+
 echo "Target tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
