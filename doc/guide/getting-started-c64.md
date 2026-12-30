@@ -31,7 +31,7 @@ int main(void) {
 ```console
 $ cc45 --target=c64 -O2 hello.c -o hello.prg
 cc45: warning: --target=c64 is work in progress: ca45 lowers the 45GS02 code to the 6502's (larger and slower); no far memory
-Linked 1 object to hello.prg (395 bytes)
+Linked 1 object to hello.prg (406 bytes)
 ```
 
 `CC45_TARGET=c64` in the environment does the same as `--target=c64` for every command. The program is a normal
@@ -48,7 +48,7 @@ BASIC's `READY.` when `main` returns (the exit status is at `$03FC`).
   $ disk45 create hello.d64 -n HELLO
   Created D64 (1541) image: hello.d64 (35 tracks, 174848 bytes)
   $ disk45 add hello.d64 hello.prg hello
-  Added "HELLO" (395 bytes, PRG)
+  Added "HELLO" (406 bytes, PRG)
   ```
 
 - **An Ultimate 64** (or a C64 with an Ultimate cartridge) on the network:
@@ -95,6 +95,13 @@ chips where the MEGA65 has its own:
   3): keep your own data out of `$CC00`-`$CFE7` and `$E000`-`$FF3F` while it is on. One page, the 16 fixed
   colours, the character ROM's font; patterns (`tgi_setpattern`) and images (`tgi_getimage` / `tgi_putimage`)
   a pixel at a time. No text drivers and no `tgi_putimage_scaled`.
+- `<reu.h>`: a RAM Expansion Unit (a 17xx, an Ultimate's, a C64 Ultimate's built in, VICE's): `reu_init()`
+  finds it and counts its 64 KB banks; `reu_stash` / `reu_fetch` move bytes to and from it. After `reu_init`,
+  the far memory API (`<far_ptr.h>`, `<far_ops.h>`, `<far_string.h>`) works on it: far bank 0 is the C64's
+  RAM, banks 1-255 the REU's; `far_malloc`'s banks 4 and 5 need 512 KB. `memcpy`, `memmove` and `memset` of 32
+  bytes or more go through it (about 6 times as fast as the CPU's loops), in 1 KB chunks (`reu_chunk`), its
+  bank 0 their scratch; `reu_mem(0)` turns that off. Without an REU, `reu_init` gives 0, `far_malloc` NULL,
+  and the CPU does the copies.
 - Files: `fopen` and the rest of `<stdio.h>`, `<cbm.h>`'s KERNAL calls, through the C64's KERNAL and its drives.
 - `clock()` counts the 60 Hz jiffies (`CLOCKS_PER_SEC` is 60); `time()` reads CIA 1's time-of-day clock.
 
@@ -158,7 +165,8 @@ calls save and restore the bytes they share. The program is correct, a little sl
 
 ## 5. What is not on the C64
 
-The MEGA65's own hardware has no C64 version: far memory and attic RAM, DMA, the VIC-IV's modes (full colour,
+The MEGA65's own hardware has no C64 version: attic RAM, DMA (an REU stands in for far memory: `<reu.h>`
+above), `__far` variables and pointers (the CPU reaches 64 KB), the VIC-IV's modes (full colour,
 bitplanes, RRB), the audio mixer and DMA audio (the tune player's digi voices), Ethernet and `<net.h>`, overlays, the hypervisor calls,
 `__interrupt` handlers. A program that calls them fails to link (or, for `__far`, to compile). Use `#ifdef
 __C64__` where one source builds for both machines.

@@ -278,6 +278,7 @@ test_stack16_zp
 test_stack16_zp8
 
 # the MEGA65's memory layout (a program up to $C000; the C65 KERNAL's keyboard buffer at $02B0/$D0)
+test_heap_layout_stack
 test_heap_layout_zp
 test_stdin_scanf_stack
 test_stdin_scanf_zp
