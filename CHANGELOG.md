@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target: files on a C64 Ultimate (#1241)
+
+- `<c64u.h>` (stdlib/c64u_dos.c): the Ultimate Command Interface's DOS target: `udos_open` (FatFs's modes:
+  `UDOS_READ`, `UDOS_WRITE`, `UDOS_CREATE_NEW`, `UDOS_CREATE_ALWAYS`, `UDOS_OPEN_ALWAYS`), `udos_read`,
+  `udos_write`, `udos_seek`, `udos_close`, `udos_stat`, `udos_fstat` (size, FAT date and time, attributes,
+  name), `udos_remove`, `udos_rename`, `udos_mkdir`, `udos_chdir`, `udos_getcwd`, `udos_dir` (an entry a
+  callback: READ_DIR sends one reply part an entry) and `udos_status`; failures -1 with errno from the
+  Ultimate's text.
+- Tests: test_c64u_dos.sh runs test_c64u_dos.c on mmemu's c64u with a fresh host directory as /Usb0 (every
+  call; the directory checked from the host afterwards), and without the interface, in both conventions.
+
 ### C64 target: peepholes with the undocumented instructions (#1241)
 
 - `cc45 --target=c64 -fundocumented` (ca45 `-fundocumented`): once the layout settles, `lda`/`tax` and

@@ -113,6 +113,11 @@ chips where the MEGA65 has its own:
   reply's data and status text) and `uci_identify()` talk to the Ultimate's firmware: its DOS, network,
   control and HTTP targets; their text is ASCII (compare it with `a"..."` literals: cc45's plain ones are
   PETSCII). On another C64 they find nothing (0, -1).
+  `udos_open`, `udos_read`, `udos_write`, `udos_seek`, `udos_close`, `udos_stat` / `udos_fstat`, `udos_remove`,
+  `udos_rename`, `udos_mkdir`, `udos_chdir`, `udos_getcwd` and `udos_dir` (a callback per entry) work on files
+  on the Ultimate's own storage through its DOS target (`a"/Usb0/scores.dat"`; one file open at a time);
+  each returns -1 with errno (`ENOENT`, `EEXIST`, `EACCES`, `ENOSPC`, `EIO`) and `udos_status()` gives the
+  Ultimate's text.
 - Files: `fopen` and the rest of `<stdio.h>`, `<cbm.h>`'s KERNAL calls, through the C64's KERNAL and its drives.
 - `clock()` counts the 60 Hz jiffies (`CLOCKS_PER_SEC` is 60); `time()` reads CIA 1's time-of-day clock.
 

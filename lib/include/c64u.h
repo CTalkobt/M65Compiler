@@ -68,4 +68,54 @@ int uci_command(const void *cmd, unsigned char len, void *resp, unsigned int max
                 char *status, unsigned char smax);
 int uci_identify(unsigned char target, char *buf, unsigned int max);
 
+/* The Ultimate's DOS (target 1; stdlib/c64u_dos.c): files and directories
+ * on its storage (USB sticks, its RAM disk, mounted images), names and paths
+ * in ASCII (a"..."), as the Ultimate's menu shows them ("/Usb0/game.prg";
+ * a name without a / is in the current directory, udos_chdir's). One file is
+ * open at a time: a second udos_open closes the first. Each call returns -1
+ * on a failure, errno ENOENT, EEXIST, EACCES, ENOSPC or EIO (no interface,
+ * or another), udos_status() the Ultimate's text ("FILE DOESN'T EXIST").
+ *
+ *   if (udos_open(a"/Usb0/scores.dat", UDOS_WRITE | UDOS_CREATE_ALWAYS) == 0) {
+ *       udos_write(table, sizeof table);
+ *       udos_close();
+ *   }
+ */
+#define UDOS_READ          0x01
+#define UDOS_WRITE         0x02
+#define UDOS_CREATE_NEW    0x04          /* a new file: EEXIST if there is one */
+#define UDOS_CREATE_ALWAYS 0x08          /* a new file, or the old one emptied */
+#define UDOS_OPEN_ALWAYS   0x10          /* the file, made when there is none */
+
+#define UDOS_RDONLY 0x01                 /* udos_info_t's attr */
+#define UDOS_HIDDEN 0x02
+#define UDOS_DIR    0x10
+
+typedef struct {
+    unsigned long size;
+    unsigned int date;                   /* FAT: (year - 1980) << 9 | month << 5 | day */
+    unsigned int time;                   /* FAT: hour << 11 | minute << 5 | second / 2 */
+    unsigned char attr;
+    char name[64];                       /* ASCII */
+} udos_info_t;
+
+/* an entry of udos_dir: attr as udos_info_t's, name in ASCII; it must not use
+ * the interface itself (the listing is still coming) */
+typedef void (*udos_dir_fn)(void *ctx, unsigned char attr, const char *name);
+
+signed int udos_open(const char *name, unsigned char mode);
+signed int udos_close(void);
+signed int udos_read(void *buf, unsigned int len);          /* bytes read; fewer at the end */
+signed int udos_write(const void *buf, unsigned int len);   /* bytes written */
+signed int udos_seek(unsigned long pos);
+signed int udos_fstat(udos_info_t *info);                   /* the open file's */
+signed int udos_stat(const char *name, udos_info_t *info);
+signed int udos_remove(const char *name);
+signed int udos_rename(const char *from, const char *to);
+signed int udos_mkdir(const char *name);
+signed int udos_chdir(const char *path);
+signed int udos_getcwd(char *buf, unsigned int max);        /* the path's length */
+signed int udos_dir(udos_dir_fn fn, void *ctx);             /* the current directory: its entries' count */
+const char *udos_status(void);                              /* the last call's status text */
+
 #endif
