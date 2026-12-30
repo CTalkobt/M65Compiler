@@ -129,6 +129,10 @@ public:
     // assemble 6502 code as written.
     bool lower6502_ = false;
     bool lower6502();
+    // -fundocumented (#1241): once the layout settles, pairs of 6502 instructions become one undocumented
+    // instruction (lda+tax -> lax, dec+cmp -> dcp, x -= n -> sbx, ...)
+    bool undocPeep6502_ = false;
+    bool peepUndoc6502();
     bool relaxBranches6502();
     std::vector<std::string> check6502Expansions();
     int optimizationLevel = 2;  // 0=none, 1=basic, 2=default, 3=aggressive

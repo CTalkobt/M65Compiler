@@ -3,6 +3,7 @@
 #include "Target.hpp"
 #include "AsmMacro.hpp"
 #include "AssemblerLexer.hpp"
+#include "AssemblerOpcodeDatabase.hpp"
 #include "Diagnostic.hpp"
 #include "Logger.hpp"
 #include "O45Emitter.hpp"
@@ -27,6 +28,10 @@ Option applyOption(const std::string& arg, Settings& s, std::string& error) {
         }
     } else if (arg == "-ffunction-sections") {
         s.functionSections = true;
+    } else if (arg == "-fundocumented") {
+        s.undocumented = true;   // (#1241: peepholes with LAX, DCP, ISC, SLO, RLA, SRE, RRA, SBX under --target=c64)
+    } else if (arg == "-fno-undocumented") {
+        s.undocumented = false;
     } else if (arg == "-Roptimizer") {
         s.verboseOptimizer = true;
     } else if (arg == "-Rbudget") {
@@ -157,6 +162,8 @@ bool parse(Unit& unit, const std::string& sourceRaw, const std::string& inputFil
     }
 
     LOG_INFO("ca45", "Lexing " << inputFile << "...");
+    // -fundocumented's peepholes: the undocumented instructions on (as --cpu 6502x and .cpu 6510x turn them on)
+    if (s.undocumented && s.cpu6502) AssemblerOpcodeDatabase::setUndocumented(true);
     AssemblerLexer lexer(source);
     std::vector<AssemblerToken> tokens = lexer.tokenize();
     if (Logger::isEnabled(LogLevel::TRACE))
@@ -169,6 +176,7 @@ bool parse(Unit& unit, const std::string& sourceRaw, const std::string& inputFil
     if (s.functionSections) parser.functionSections = true;
     parser.cpu6502 = s.cpu6502;
     parser.lower6502_ = s.lower6502;
+    parser.undocPeep6502_ = s.undocumented && s.lower6502;
     parser.setSourceFile(inputFile);
     parser.setTokenFiles(lexer.files());   // (the files of #include'd lines, for messages)
     parser.setBadNumbers(lexer.badNumbers());
