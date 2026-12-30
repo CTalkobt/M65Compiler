@@ -16,11 +16,20 @@
  *
  * Frequencies follow the SID clock of the video standard (PAL 985248 Hz,
  * NTSC 1022727 Hz, $D06F bit 7).
+ *
+ * On the C64 (__C64__) there is one SID ($D400; $D420-$D7FF only repeat
+ * it): three voices, SID_CHIPS 1, the video standard from the KERNAL's
+ * $02A6. (sid_set_mirror repeats onto the same chip: no effect.)
  */
 #pragma once
 
+#ifdef __C64__
+#define SID_VOICES      3
+#define SID_CHIPS       1
+#else
 #define SID_VOICES      12
 #define SID_CHIPS       4
+#endif
 
 /* Control register bits (as in <mega65.h>) */
 #ifndef SID_GATE

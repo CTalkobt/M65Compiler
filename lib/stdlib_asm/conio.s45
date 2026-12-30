@@ -9,7 +9,7 @@
 ; <conio.h>'s full-colour mode sets up) a cell is a character number and a
 ; colour RAM byte pair (flags, colour). A row's screen and colour RAM addresses are 32-bit
 ; pointers in __zp_scratch (SCR $08, COL $0C); characters and colours are
-; written through them with flat addressing (sta [SCR],z), so a screen above
+; written through them with flat addressing (sta AT(SCR)), so a screen above
 ; 64 KB and colour RAM past the 2 KB at $D800 work, one store per byte.
 ; Clearing and scrolling are DMA jobs (fills and copies of whole rows).
 ; Characters are PETSCII (what cc45 makes of C text), written as screen
@@ -17,6 +17,11 @@
 ; cc65's "\r\n" is one new row). The text colour is a colour RAM byte's low
 ; nibble; text mode has no per-character background, so bgcolor sets the
 ; screen's ($D021).
+;
+; On the C64 (ca45 --target=c64 defines __C64__): the 40 x 25 screen at the
+; KERNAL's screen page ($0288) and colour RAM at $D800, through 16-bit
+; pointers; fills and scrolling are loops; videomode and conio_set_width
+; know only 40 x 25.
 ;
 ; All of cc65's conio is here but the variadic cprintf / cprintfxy / cscanf
 ; (stdlib/conio_printf.c, which call vcprintf / vcscanf); cgetc / kbhit read
@@ -29,6 +34,13 @@ cc45.icallinfo = 1
 
 SCR = $08                   ; screen RAM address of the row (32 bits)
 COL = $0C                   ; colour RAM address of the row (32 bits)
+; a cell of the row: AT(SCR) on the MEGA65 (flat addressing), (SCR),z on the
+; C64 (64 KB: the pointers' low 16 bits)
+#ifdef __C64__
+#define AT(p) (p),z
+#else
+#define AT(p) [p],z
+#endif
 
 .global _clrscr, _gotoxy, _wherex, _wherey, _textcolor, _textbackground
 .global _textattr, _revers, _putch, _cputch, _cputs, _cputsxy, _getch
@@ -39,7 +51,9 @@ COL = $0C                   ; colour RAM address of the row (32 bits)
 .global _cpeekc, _cpeekcolor, _cpeekrevers, _cpeeks, _cursor, _bgcolor
 .global _bordercolor, _chline, _chlinexy, _cvline, _cvlinexy, _cclear
 .global _cclearxy, _screensize, _cputhex8, _cputhex16, _videomode
+#ifndef __C64__
 .extern __bp_rom, __bp_prog
+#endif
 ; the far heap's (far_heap.s45: the 80 x 50 screen kept from it), else none
 .weak ___far_screen
 .global ___far_screen
@@ -104,6 +118,13 @@ __conio_job:
 
 ; The screen size: __conio_w, __conio_h
 proc __conio_geom
+#ifdef __C64__
+    lda #40
+    sta __conio_w
+    lda #25
+    sta __conio_h
+    rts
+#else
     lda $D05E
     bne @w
     lda #40
@@ -114,10 +135,44 @@ proc __conio_geom
     adc #1
     sta __conio_h
     rts
+#endif
 endproc
 
 ; SCR / COL = row A's screen and colour RAM addresses
 proc __conio_row
+#ifdef __C64__
+    ; row * 40 (32 + 8): COL = $D800 + it, SCR = the screen page's + it
+    ldx #0
+    stx __conio_c16
+    stx __conio_rowok
+    stx SCR+2
+    stx SCR+3
+    stx COL+2
+    stx COL+3
+    stx SCR+1
+    asl a                   ; * 8 (row < 32: no carry out)
+    asl a
+    asl a
+    sta SCR
+    asl a                   ; * 32
+    rol SCR+1
+    asl a
+    rol SCR+1
+    clc
+    adc SCR
+    sta SCR
+    sta COL
+    lda SCR+1
+    adc #0
+    sta SCR+1
+    adc #$D8
+    sta COL+1
+    lda SCR+1
+    clc
+    adc $0288               ; the KERNAL's screen page
+    sta SCR+1
+    rts
+#else
     ; row * stride by the hardware multiplier ($D770 * $D774 = $D778)
     sta $D770
     lda $D054
@@ -158,6 +213,7 @@ proc __conio_row
     adcq COL
     stq COL
     rts
+#endif
 endproc
 
 ; Z = the offset of column A in a row (2 bytes a cell with CHR16)
@@ -172,19 +228,19 @@ endproc
 
 ; Screen code A and the text colour at offset Z of the row
 proc __conio_put
-    sta [SCR],z
+    sta AT(SCR)
     lda __conio_c16
     bne @c16
     lda __conio_color
-    sta [COL],z
+    sta AT(COL)
     rts
 @c16:
     lda #0
-    sta [COL],z             ; colour RAM byte 0: no flags
+    sta AT(COL)             ; colour RAM byte 0: no flags
     inz
-    sta [SCR],z             ; character number bits 8-12
+    sta AT(SCR)             ; character number bits 8-12
     lda __conio_color
-    sta [COL],z
+    sta AT(COL)
     rts
 endproc
 
@@ -194,7 +250,7 @@ proc __conio_hi
     lda __conio_c16
     beq @done
     inz
-    lda [SCR],z
+    lda AT(SCR)
     dez
     ora #0
 @done:
@@ -292,6 +348,36 @@ endproc
 ; (X is SCR or COL: the indexed loads reach 4 bytes, below the register pool)
     .bpindex 4
 proc __conio_fill
+#ifdef __C64__
+    ; (a loop: the pointer's low 16 bits into $03/$04 -- the 6502 lowering's
+    ; scratch, free here -- the length's whole pages, then the rest)
+    pha
+    lda $00,x
+    sta $03
+    lda $01,x
+    sta $04
+    pla
+    ldx __conio_job+10
+    beq @part
+    ldy #0
+@page:
+    sta ($03),y
+    iny
+    bne @page
+    inc $04
+    dex
+    bne @page
+@part:
+    ldy __conio_job+9
+    beq @done
+@byte:
+    dey
+    sta ($03),y
+    cpy #0
+    bne @byte
+@done:
+    rts
+#else
     sta __conio_job+11      ; the value: the source address' low byte
     lda $00,x
     sta __conio_job+14
@@ -313,12 +399,27 @@ proc __conio_fill
     lda #0
     sta __conio_job+8       ; (copy again)
     rts
+#endif
     .bpindex 0
 endproc
 
 ; The rows below the top one up by a row (DMA copies of screen and colour
 ; RAM); the bottom row cleared. __conio_h, __conio_w set.
 proc __conio_scroll
+#ifdef __C64__
+    ; rows 1-24 up a row: 960 bytes of screen, then of colour RAM (forward:
+    ; the destination is below the source); the bottom row cleared
+    lda #0
+    jsr __conio_row
+    ldx #SCR
+    jsr __conio_up
+    ldx #COL
+    jsr __conio_up
+    lda __conio_h
+    sec
+    sbc #1
+    jmp __conio_clearrow
+#else
     lda #0
     jsr __conio_row
     ; destination: row 0
@@ -386,8 +487,47 @@ proc __conio_scroll
     sec
     sbc #1
     jmp __conio_clearrow
+#endif
 endproc
 
+#ifdef __C64__
+; The 960 bytes at row 1 of the pointer X (SCR or COL, row 0) to row 0:
+; $03/$04 the destination, SCR+2/SCR+3 the source (0 on the C64 otherwise:
+; __conio_clearrow's __conio_row sets them again)
+    .bpindex 4
+proc __conio_up
+    lda $00,x
+    sta $03
+    clc
+    adc #40
+    sta SCR+2
+    lda $01,x
+    sta $04
+    adc #0
+    sta SCR+3
+    ldx #3                  ; 3 pages and 192 bytes (960)
+    ldy #0
+@page:
+    lda (SCR+2),y
+    sta ($03),y
+    iny
+    bne @page
+    inc $04
+    inc SCR+3
+    dex
+    bne @page
+@part:
+    lda (SCR+2),y
+    sta ($03),y
+    iny
+    cpy #192
+    bne @part
+    rts
+endproc
+    .bpindex 0
+#endif
+
+#ifndef __C64__
 ; The megabyte (address bits 20-27) of the address whose byte 2 is A and
 ; byte 3 SCR+3 (__conio_mb) or X (__conio_mbx)
 proc __conio_mb
@@ -425,6 +565,7 @@ proc __conio_dma
     plp
     rts
 endproc
+#endif
 
 ; Cursor to the start of the next row, scrolling at the bottom
 proc __conio_newline
@@ -631,6 +772,9 @@ proc _bgcolor
     lda $10
     sta $D021
     txa
+#ifdef __C64__
+    and #$0F                ; (the VIC-II reads the top 4 bits as 1s)
+#endif
     ldx #0
     rts
     .func_flags zp_call
@@ -654,6 +798,9 @@ proc _bordercolor
     lda $10
     sta $D020
     txa
+#ifdef __C64__
+    and #$0F                ; (the VIC-II reads the top 4 bits as 1s)
+#endif
     ldx #0
     rts
     .func_flags zp_call
@@ -870,13 +1017,13 @@ proc _cgetc
     lda __conio_shown
     beq @wait
     jsr __conio_cell
-    lda [SCR],z
+    lda AT(SCR)
     sta __conio_under
     jsr __conio_hi
     bne @wait               ; a full-colour glyph: the cursor is not shown on it
     lda __conio_under
     eor #$80
-    sta [SCR],z
+    sta AT(SCR)
 @wait:
     jsr _input_wait
     sta __conio_key
@@ -884,7 +1031,7 @@ proc _cgetc
     beq @ret
     jsr __conio_cell
     lda __conio_under
-    sta [SCR],z
+    sta AT(SCR)
 @ret:
     lda __conio_key
     ldx #0
@@ -933,7 +1080,7 @@ proc __conio_codeat
     beq @code
     lda ___conio_chtab+1
     beq @code
-    lda [SCR],z
+    lda AT(SCR)
     tay
     lda ___conio_chtab
     sta SCR
@@ -942,7 +1089,7 @@ proc __conio_codeat
     lda (SCR),y
     rts
 @code:
-    lda [SCR],z
+    lda AT(SCR)
     rts
 endproc
 
@@ -960,7 +1107,7 @@ proc _getattr_xy
     beq @get
     inz
 @get:
-    lda [COL],z
+    lda AT(COL)
     ldx #0
     rts
     .func_flags zp_call
@@ -981,20 +1128,20 @@ proc ___conio_put16
     lda $10
     jsr __conio_zcol
     lda $14
-    sta [SCR],z
+    sta AT(SCR)
     lda __conio_c16
     bne @c16
     lda $16
-    sta [COL],z
+    sta AT(COL)
     rts
 @c16:
     lda #0
-    sta [COL],z
+    sta AT(COL)
     inz
     lda $15
-    sta [SCR],z
+    sta AT(SCR)
     lda $16
-    sta [COL],z
+    sta AT(COL)
     rts
     .func_flags zp_call
 endproc
@@ -1009,10 +1156,10 @@ proc ___conio_get16
     lda $10
     jsr __conio_zcol
     inz
-    lda [SCR],z
+    lda AT(SCR)
     tax
     dez
-    lda [SCR],z
+    lda AT(SCR)
     rts
     .func_flags zp_call
 endproc
@@ -1119,6 +1266,14 @@ proc _videomode
     .zp_uses $10, $11
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z, V
+#ifdef __C64__
+    lda $10                 ; (the C64: 40 x 25 only)
+    beq @c64
+    lda #$FF
+@c64:
+    ldx #0
+    rts
+#else
     jsr __conio_geom        ; the mode now
     lda #$00
     ldx __conio_w
@@ -1178,6 +1333,7 @@ proc _videomode
     lda __conio_t
     ldx #0
     rts
+#endif
     .func_flags zp_call
 endproc
 
@@ -1413,7 +1569,7 @@ proc _cpeekcolor
     beq @get
     inz
 @get:
-    lda [COL],z
+    lda AT(COL)
     and #$0F
     ldx #0
     rts
@@ -1706,6 +1862,14 @@ proc _conio_set_width
     lda $10
     cmp #40
     beq @ok
+#ifdef __C64__
+    bne @no                 ; (the C64: 40 only)
+@ok:
+    jsr _clrscr
+    lda #1
+    ldx #0
+    rts
+#else
     cmp #80
     bne @no
 @ok:
@@ -1743,6 +1907,7 @@ proc _conio_set_width
     lda #1
     ldx #0
     rts
+#endif
 @no:
     lda #0
     tax

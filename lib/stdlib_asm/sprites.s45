@@ -10,6 +10,13 @@
 ; bit 8 goes to $D010, bit 9 to $D05F (SPR640's X super-MSBs), the Y's bits 8
 ; and 9 to $D077/$D078 (the V400 MSBs).
 ;
+; On the C64 (__C64__): the VIC-II's sprites. An image is in the VIC-II's
+; bank (its address's bits 6-13 the pointer, written at the KERNAL's screen
+; page + $3F8); hi-res or multicolour, expanded or not; positions to 9 bits
+; ($D010). sprite_height, sprite_h640, sprite_v400, sprite_tile,
+; sprite_palette_bank, sprite_altcolors and sprite_alpha(_level) do nothing,
+; SPRITE_16COLOR, SPRITE_WIDE and SPRITE_TALL are ignored.
+;
 ; All the ZP convention (__fastcall__ in either library): n in $10, the rest
 ; from $12; each proc its own section, so a program links what it calls.
 
@@ -31,9 +38,13 @@ __spr_bit:      .byte $01, $02, $04, $08, $10, $20, $40, $80
 ; ($D015 first: off before the rest changes; $D054 only its bit 4)
 __spr_regs:     .byte $15, $10, $17, $1B, $1C, $1D, $25, $26
                 .byte $27, $28, $29, $2A, $2B, $2C, $2D, $2E
+#ifdef __C64__
+NREGS = 16
+#else
                 .byte $55, $56, $57, $5F, $6B, $6C, $6D, $6E
                 .byte $77, $78, $74, $75, $76
 NREGS = 29
+#endif
 ; registers sprites share with others: the bits that are theirs ($D049,
 ; $D04B: SPRBPMEN; $D04D, $D04F: SPRTILEN; $D070: SPRPALSEL)
 __spr_part:     .byte $49, $4B, $4D, $4F, $70
@@ -79,6 +90,7 @@ proc _sprite_init
     sta __spr_save,x
     dex
     bpl @save
+#ifndef __C64__
     lda $D054
     and #$10
     sta __spr_s54
@@ -97,6 +109,7 @@ proc _sprite_init
 @keep:
     dex
     bpl @part
+#endif
     lda #0
     sta $D015
     ldx #NREGS - 1          ; the rest 0 but the colours and the pointer base
@@ -118,9 +131,11 @@ proc _sprite_init
 @next:
     dex
     bpl @clr
+#ifndef __C64__
     lda $D054               ; SPR640 off
     and #$EF
     sta $D054
+#endif
     ldx #15                 ; positions, pointers
     lda #0
 @pos:
@@ -136,12 +151,14 @@ proc _sprite_init
     sta __spr_yh,x
     dex
     bpl @sh
+#ifndef __C64__
     lda #<__spr_ptr         ; the pointer table: bank 0, 16-bit pointers
     sta $D06C
     lda #>__spr_ptr
     sta $D06D
     lda #$80
     sta $D06E
+#endif
     lda $D01E               ; (the collisions cleared)
     lda $D01F
     rts
@@ -161,6 +178,7 @@ proc _sprite_done
     sta $D000,y
     dex
     bpl @put
+#ifndef __C64__
     lda $D054
     and #$EF
     ora __spr_s54
@@ -175,6 +193,7 @@ proc _sprite_done
     sta $D000,y
     dex
     bpl @part
+#endif
     rts
     .func_flags zp_call
 endproc
@@ -215,6 +234,22 @@ proc _sprite_image
     asl $12
     rol $13
     rol $14
+#ifdef __C64__
+    lda $10                 ; the pointer (addr >> 6, its bits 6-13 in the
+    and #7                  ; bank) at the screen page + $3F8 + n
+    tax
+    ora #$F8
+    sta $14
+    lda $0288
+    clc
+    adc #3
+    sta $15
+    lda $13
+    sta __spr_ptr,x
+    ldx #0
+    sta ($14,x)
+    rts
+#else
     lda $10
     and #7
     asl a
@@ -224,6 +259,7 @@ proc _sprite_image
     lda $14
     sta __spr_ptr+1,x
     rts
+#endif
     .func_flags zp_call
 endproc
 
@@ -284,6 +320,9 @@ proc __spr_put
     sta __spr_t+1
     lsr __spr_t             ; x bit 8: $D010
     ldy #$10
+#ifdef __C64__
+    jmp __spr_setbit
+#else
     jsr __spr_setbit
     lsr __spr_t             ; x bit 9: $D05F
     ldy #$5F
@@ -294,6 +333,7 @@ proc __spr_put
     lsr __spr_t+1           ; y bit 9: $D078
     ldy #$78
     jmp __spr_setbit
+#endif
 endproc
 
 ; unsigned int sprite_x(n), sprite_y(n): the position last set
@@ -395,6 +435,9 @@ proc _sprite_mode
     clc
 @c:
     ldy #$1C
+#ifdef __C64__
+    jmp __spr_setbit        ; (no 16-colour sprites)
+#else
     jsr __spr_setbit
     lda $12
     cmp #2
@@ -408,6 +451,7 @@ proc _sprite_mode
     sec
     ldy #$6B
     jmp __spr_setbit
+#endif
     .func_flags zp_call
 endproc
 
@@ -425,6 +469,9 @@ proc _sprite_size
     jsr __spr_setbit
     lsr $12
     ldy #$17
+#ifdef __C64__
+    jmp __spr_setbit        ; (no wide or tall sprites)
+#else
     jsr __spr_setbit
     lsr $12
     ldy #$57
@@ -432,6 +479,7 @@ proc _sprite_size
     lsr $12
     ldy #$55
     jmp __spr_setbit
+#endif
     .func_flags zp_call
 endproc
 
@@ -440,9 +488,13 @@ proc _sprite_height
     .zp_uses $10, $11
     .reg_clobbers A
     .flag_clobbers N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     lda $10
     sta $D056
     rts
+#endif
     .func_flags zp_call
 endproc
 
@@ -465,6 +517,9 @@ proc _sprite_h640
     .zp_uses $10, $11
     .reg_clobbers A, X
     .flag_clobbers N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     lda $D054
     and #$EF
     ldx $10
@@ -473,6 +528,7 @@ proc _sprite_h640
 @off:
     sta $D054
     rts
+#endif
     .func_flags zp_call
 endproc
 
@@ -501,6 +557,9 @@ proc _sprite_palette_bank
     .zp_uses $10, $11
     .reg_clobbers A
     .flag_clobbers C, N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     lda $10
     and #3
     asl a
@@ -511,6 +570,7 @@ proc _sprite_palette_bank
     ora __spr_t
     sta $D070
     rts
+#endif
     .func_flags zp_call
 endproc
 
@@ -519,11 +579,15 @@ proc _sprite_v400
     .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     jsr __spr_n
     lda $12
     cmp #1
     ldy #$76
     jmp __spr_setbit
+#endif
     .func_flags zp_call
 endproc
 
@@ -533,11 +597,15 @@ proc _sprite_alpha
     .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     jsr __spr_n
     lda $12
     cmp #1
     ldy #$74
     jmp __spr_setbit
+#endif
     .func_flags zp_call
 endproc
 
@@ -545,9 +613,13 @@ proc _sprite_alpha_level
     .zp_uses $10, $11
     .reg_clobbers A
     .flag_clobbers N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     lda $10
     sta $D075
     rts
+#endif
     .func_flags zp_call
 endproc
 
@@ -557,8 +629,12 @@ proc _sprite_tile
     .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     ldy #$4D
     jmp __spr_nib
+#endif
     .func_flags zp_call
 endproc
 
@@ -568,8 +644,12 @@ proc _sprite_altcolors
     .zp_uses $10, $11, $12, $13
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
+#ifdef __C64__
+    rts                     ; (the VIC-II has none)
+#else
     ldy #$49
     jmp __spr_nib
+#endif
     .func_flags zp_call
 endproc
 
@@ -643,6 +723,7 @@ proc __spr_wh
     sta __spr_m
     lda #24
     sta __spr_t
+#ifndef __C64__
     lda __spr_m
     and $D057
     beq @n64
@@ -655,6 +736,7 @@ proc __spr_wh
     lda #16
     sta __spr_t
 @n16:
+#endif
     lda __spr_m
     and $D01D
     beq @nx
@@ -666,12 +748,14 @@ proc __spr_wh
     sta __spr_t
     lda #0
     sta __spr_t+1
+#ifndef __C64__
     lda __spr_m
     and $D055
     beq @nt
     lda $D056
     sta __spr_t
 @nt:
+#endif
     lda __spr_m
     and $D017
     beq @ny

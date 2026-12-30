@@ -54,9 +54,13 @@ void sid_init(void) {
  * Frequencies
  * ========================================================================== */
 
-/* $D06F bit 7: NTSC */
+/* $D06F bit 7: NTSC (the C64: the KERNAL's $02A6, 0 on NTSC) */
 static unsigned char ntsc(void) {
+#ifdef __C64__
+    return *(volatile unsigned char *)0x02A6 == 0;
+#else
     return (*(volatile unsigned char *)0xD06F & 0x80) != 0;
+#endif
 }
 
 unsigned int sid_hz_to_reg(unsigned int hz) {
