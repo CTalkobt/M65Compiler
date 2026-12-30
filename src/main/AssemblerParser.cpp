@@ -3416,6 +3416,7 @@ std::vector<uint8_t> AssemblerParser::pass2(bool isPrg) {
         // (a branch still 16-bit when all else has settled is out of range:
         // the 6502's form, once the layout is final)
         if (!overallChanged && relaxBranches6502()) overallChanged = true;
+        if (!overallChanged && peepUndoc6502()) overallChanged = true;
     } while (overallChanged);
     finalizeAddresses();
     if (cpu6502) {

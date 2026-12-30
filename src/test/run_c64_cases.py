@@ -98,7 +98,7 @@ def extra_cases(path):
     return out
 
 
-def run_case(c, outdir):
+def run_case(c, outdir, cflags=""):
     name, src, flags, addr, count, expected, machine = c
     d = os.path.join(outdir, name)
     os.makedirs(d, exist_ok=True)
@@ -107,7 +107,7 @@ def run_case(c, outdir):
     for p in (prg, dump):
         if os.path.exists(p):
             os.remove(p)
-    argv = [CC45, "--target=c64"] + flags.split() + [os.path.join(ROOT, src), "-o", prg]
+    argv = [CC45, "--target=c64"] + flags.split() + cflags.split() + [os.path.join(ROOT, src), "-o", prg]
     try:
         r = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
@@ -160,6 +160,7 @@ def main():
     ap.add_argument("--known-failures", default="")
     ap.add_argument("--extra", default="", help="the C64's own cases (c64_cases.txt)")
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--cflags", default="", help="more cc45 options for every case (-fundocumented, #1241)")
     a = ap.parse_args()
     if not os.path.exists(MMEMU):
         print("SKIP: the C64 cases (mmemu-cli not installed)")
@@ -178,7 +179,7 @@ def main():
     skipped = [c for c in all_cases if c[1] is None]
     res = []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        for r in ex.map(lambda c: run_case(c, a.out), runnable):
+        for r in ex.map(lambda c: run_case(c, a.out, a.cflags), runnable):
             res.append(r)
             if a.verbose:
                 print("%s: %s %s" % (r[1].upper(), r[0], r[2]), flush=True)

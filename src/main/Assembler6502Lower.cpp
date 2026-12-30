@@ -8,6 +8,7 @@
 // they are read before they are set again). The statements it writes are
 // .noopt: the optimizer must not turn them back into 45GS02 code.
 #include "AssemblerParser.hpp"
+#include "AssemblerOpcodeDatabase.hpp"
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -111,6 +112,92 @@ bool isCondBranch(const std::string& mn, uint16_t& flag) {
     return true;
 }
 
+// live: is any of res read after statement i before it is written? (labels: their statements)
+bool liveAfter(const std::deque<std::unique_ptr<S>>& statements, const std::map<std::string, size_t>& labels,
+               size_t i, uint16_t res) {
+    std::vector<std::pair<size_t, uint16_t>> work = {{i + 1, res}};
+    std::set<std::pair<size_t, uint16_t>> seen;
+    int budget = 600;
+    auto jumpTo = [&](const S& s, const std::string& name, uint16_t r) -> bool {
+        // (as the parser names labels: in a proc its scope's, an @label
+        // outside one its anchor's)
+        for (const std::string& k : {s.scopePrefix + name, s.localLabelScope + ":" + name, name}) {
+            auto it = labels.find(k);
+            if (it == labels.end()) continue;
+            work.push_back({it->second, r});
+            return true;
+        }
+        return false;
+    };
+    while (!work.empty()) {
+        auto [j, r] = work.back();
+        work.pop_back();
+        for (;;) {
+            if (--budget < 0) return true;
+            if (j >= statements.size()) return true;
+            if (!seen.insert({j, r}).second) break;
+            const S& s = *statements[j];
+            if (s.deleted || s.type == S::NONE) { ++j; continue; }
+            if (s.type == S::DIRECTIVE) {
+                if (s.size > 0) return true;   // (data: not followed)
+                ++j;
+                continue;
+            }
+            if (s.type != S::INSTRUCTION) {
+                // a simulated instruction: its registers and the carry may
+                // be read; N, Z, V only by branch.16 and select (which
+                // branch on them); nothing counted as written
+                if (s.type == S::BRANCH16 || s.type == S::SELECT || (r & (REGS | FC))) return true;
+                ++j;
+                continue;
+            }
+            std::string mn = lower(s.instr.mnemonic);
+            if (mn == "proc") {   // (a jump to a function: a tail call)
+                if (r & (REGS | FC)) return true;
+                break;
+            }
+            if (mn == "endproc" || mn == "rts" || mn == "rtn") {
+                if (r & REGS) return true;   // (a return value)
+                break;
+            }
+            if (mn == "rti" || mn == "brk") return true;
+            if (mn == "jsr" || mn == "bsr") {
+                if (r & (REGS | FC)) return true;   // (arguments; a carry in)
+                break;                              // (the flags: the callee's)
+            }
+            if (mn == "jmp" || mn == "bra") {
+                if (s.instr.mode == AM::ABSOLUTE_INDIRECT || s.instr.mode == AM::ABSOLUTE_X_INDIRECT)
+                    return true;
+                if (!jumpTo(s, s.instr.operand, r)) {
+                    // a jmp out of the file: a tail call (as jsr: the
+                    // registers and the carry may be its arguments)
+                    if (mn == "bra" || (r & (REGS | FC))) return true;
+                }
+                break;
+            }
+            uint16_t flag;
+            if (isCondBranch(mn, flag)) {
+                if (r & flag) return true;
+                if (!jumpTo(s, s.instr.operand, r)) return true;
+                ++j;
+                continue;
+            }
+            if (!s.instr.bitBranchTarget.empty()) {   // bbr / bbs
+                if (!jumpTo(s, s.instr.bitBranchTarget, r)) return true;
+                ++j;
+                continue;
+            }
+            uint16_t rd, wr;
+            if (!effectOf(mn, s.instr.mode, rd, wr)) return true;
+            if (rd & r) return true;
+            r &= ~wr;
+            if (!r) break;
+            ++j;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 
@@ -122,90 +209,7 @@ bool AssemblerParser::lower6502() {
         if (!statements[i]->deleted && !statements[i]->label.empty())
             labels[statements[i]->label] = i;
 
-    // live: is any of res read after statement i before it is written?
-    auto live = [&](size_t i, uint16_t res) -> bool {
-        std::vector<std::pair<size_t, uint16_t>> work = {{i + 1, res}};
-        std::set<std::pair<size_t, uint16_t>> seen;
-        int budget = 600;
-        auto jumpTo = [&](const S& s, const std::string& name, uint16_t r) -> bool {
-            // (as the parser names labels: in a proc its scope's, an @label
-            // outside one its anchor's)
-            for (const std::string& k : {s.scopePrefix + name, s.localLabelScope + ":" + name, name}) {
-                auto it = labels.find(k);
-                if (it == labels.end()) continue;
-                work.push_back({it->second, r});
-                return true;
-            }
-            return false;
-        };
-        while (!work.empty()) {
-            auto [j, r] = work.back();
-            work.pop_back();
-            for (;;) {
-                if (--budget < 0) return true;
-                if (j >= statements.size()) return true;
-                if (!seen.insert({j, r}).second) break;
-                const S& s = *statements[j];
-                if (s.deleted || s.type == S::NONE) { ++j; continue; }
-                if (s.type == S::DIRECTIVE) {
-                    if (s.size > 0) return true;   // (data: not followed)
-                    ++j;
-                    continue;
-                }
-                if (s.type != S::INSTRUCTION) {
-                    // a simulated instruction: its registers and the carry may
-                    // be read; N, Z, V only by branch.16 and select (which
-                    // branch on them); nothing counted as written
-                    if (s.type == S::BRANCH16 || s.type == S::SELECT || (r & (REGS | FC))) return true;
-                    ++j;
-                    continue;
-                }
-                std::string mn = lower(s.instr.mnemonic);
-                if (mn == "proc") {   // (a jump to a function: a tail call)
-                    if (r & (REGS | FC)) return true;
-                    break;
-                }
-                if (mn == "endproc" || mn == "rts" || mn == "rtn") {
-                    if (r & REGS) return true;   // (a return value)
-                    break;
-                }
-                if (mn == "rti" || mn == "brk") return true;
-                if (mn == "jsr" || mn == "bsr") {
-                    if (r & (REGS | FC)) return true;   // (arguments; a carry in)
-                    break;                              // (the flags: the callee's)
-                }
-                if (mn == "jmp" || mn == "bra") {
-                    if (s.instr.mode == AM::ABSOLUTE_INDIRECT || s.instr.mode == AM::ABSOLUTE_X_INDIRECT)
-                        return true;
-                    if (!jumpTo(s, s.instr.operand, r)) {
-                        // a jmp out of the file: a tail call (as jsr: the
-                        // registers and the carry may be its arguments)
-                        if (mn == "bra" || (r & (REGS | FC))) return true;
-                    }
-                    break;
-                }
-                uint16_t flag;
-                if (isCondBranch(mn, flag)) {
-                    if (r & flag) return true;
-                    if (!jumpTo(s, s.instr.operand, r)) return true;
-                    ++j;
-                    continue;
-                }
-                if (!s.instr.bitBranchTarget.empty()) {   // bbr / bbs
-                    if (!jumpTo(s, s.instr.bitBranchTarget, r)) return true;
-                    ++j;
-                    continue;
-                }
-                uint16_t rd, wr;
-                if (!effectOf(mn, s.instr.mode, rd, wr)) return true;
-                if (rd & r) return true;
-                r &= ~wr;
-                if (!r) break;
-                ++j;
-            }
-        }
-        return false;
-    };
+    auto live = [&](size_t i, uint16_t res) { return liveAfter(statements, labels, i, res); };
 
     // tokens for new operands
     auto tokensOf = [&](std::vector<std::pair<AssemblerTokenType, std::string>> ts) {
@@ -769,6 +773,93 @@ bool AssemblerParser::relaxBranches6502() {
         statements.insert(statements.begin() + i + 2, std::move(lbl));
         i += 2;
         changed = true;
+    }
+    return changed;
+}
+
+// -fundocumented (#1241): pairs of 6502 instructions that one stable undocumented instruction does
+// exactly (or, for sbx, but for V, which must be dead):
+//   lda m / tax, ldx m / txa      -> lax m
+//   dec m / cmp m                 -> dcp m        inc m / sbc m -> isc m
+//   asl m / ora m                 -> slo m        rol m / and m -> rla m
+//   lsr m / eor m                 -> sre m        ror m / adc m -> rra m
+//   txa / sec / sbc #n / tax      -> txa / sbx #n / txa  (V dead)
+// Runs when the layout has settled (as relaxBranches6502); one rewrite a statement, so pass 2 lays out
+// again. The second statement of a pair has no label (nothing branches between them).
+bool AssemblerParser::peepUndoc6502() {
+    if (!cpu6502 || !lower6502_ || !undocPeep6502_ || !AssemblerOpcodeDatabase::undocumented()) return false;
+    std::map<std::string, size_t> labels;
+    for (size_t i = 0; i < statements.size(); ++i)
+        if (!statements[i]->deleted && !statements[i]->label.empty()) labels[statements[i]->label] = i;
+    // the next instruction after i, with no label, data or anything else between (npos: none)
+    auto next = [&](size_t i) -> size_t {
+        for (size_t j = i + 1; j < statements.size(); ++j) {
+            const S& s = *statements[j];
+            if (s.deleted) continue;
+            if (!s.label.empty()) return std::string::npos;   // (a label on its own line too: a branch target)
+            if (s.type == S::NONE) continue;
+            if (s.type != S::INSTRUCTION) return std::string::npos;
+            return j;
+        }
+        return std::string::npos;
+    };
+    auto usable = [](const S& s) {
+        return s.type == S::INSTRUCTION && !s.deleted && !s.selfModified && !s.hyperTrap && (!s.noOpt || s.lowered6502);
+    };
+    auto mn = [](const S& s) { return lower(s.instr.mnemonic); };
+    auto sameOperand = [](const S& a, const S& b) { return a.instr.mode == b.instr.mode && a.instr.operand == b.instr.operand; };
+    auto rmwMode = [](AM m) {   // dcp isc slo rla sre rra: zp, zp,x, abs, abs,x (as dec / inc / asl ... have)
+        return m == AM::BASE_PAGE || m == AM::BASE_PAGE_X || m == AM::ABSOLUTE || m == AM::ABSOLUTE_X;
+    };
+    auto become = [&](S& s, const char* m) {
+        s.instr.mnemonic = m;
+        s.lowered6502 = true;
+        s.noOpt = true;
+    };
+    bool changed = false;
+    for (size_t i = 0; i < statements.size(); ++i) {
+        S& a = *statements[i];
+        if (!usable(a)) continue;
+        const size_t j = next(i);
+        if (j == std::string::npos || !usable(*statements[j])) continue;
+        S& b = *statements[j];
+        const std::string ma = mn(a), mb = mn(b);
+        const AM m = a.instr.mode;
+        // lax: zp, zp,y, abs, abs,y, (zp,x), (zp),y
+        const bool laxMode = m == AM::BASE_PAGE || m == AM::BASE_PAGE_Y || m == AM::ABSOLUTE || m == AM::ABSOLUTE_Y ||
+                             m == AM::BASE_PAGE_X_INDIRECT || m == AM::BASE_PAGE_INDIRECT_Y;
+        if (((ma == "lda" && mb == "tax") || (ma == "ldx" && mb == "txa")) && laxMode) {
+            become(a, "lax");
+            b.deleted = true;
+            changed = true;
+            continue;
+        }
+        static const std::map<std::pair<std::string, std::string>, const char*> rmw = {
+            {{"dec", "cmp"}, "dcp"}, {{"inc", "sbc"}, "isc"}, {{"asl", "ora"}, "slo"},
+            {{"rol", "and"}, "rla"}, {{"lsr", "eor"}, "sre"}, {{"ror", "adc"}, "rra"}};
+        if (auto it = rmw.find({ma, mb}); it != rmw.end() && rmwMode(m) && sameOperand(a, b)) {
+            become(a, it->second);
+            b.deleted = true;
+            changed = true;
+            continue;
+        }
+        // txa / sec / sbc #n / tax: X -= n (A as it was: X's new value), N Z C as sbc's; V not set
+        if (ma == "txa" && mb == "sec") {
+            const size_t k = next(j), l = k == std::string::npos ? k : next(k);
+            if (l == std::string::npos || !usable(*statements[k]) || !usable(*statements[l])) continue;
+            S& c = *statements[k];
+            S& d = *statements[l];
+            if (mn(c) != "sbc" || c.instr.mode != AM::IMMEDIATE || mn(d) != "tax") continue;
+            if (liveAfter(statements, labels, l, FV)) continue;
+            // txa (A = X, so A & X = X) / sbx #n / txa
+            become(b, "sbx");
+            b.instr.mode = AM::IMMEDIATE;
+            b.instr.operand = c.instr.operand;
+            b.instr.operandTokenIndex = c.instr.operandTokenIndex;
+            become(d, "txa");
+            c.deleted = true;
+            changed = true;
+        }
     }
     return changed;
 }

@@ -329,6 +329,8 @@ CompilationResult CompilationPipeline::compile() {
         // 6502's; in the IR record, for ln45's assembly too)
         if (config_.target != "mega65")
             asmArgs += std::string(asmArgs.empty() ? "" : " ") + "--target=" + config_.target;
+        // -fundocumented (#1241): the 6502 code may use the stable undocumented opcodes
+        if (config_.undocumented) asmArgs += std::string(asmArgs.empty() ? "" : " ") + "-fundocumented";
         codegenStage.setLto(config_.lto && needRelocatable, asmArgs);
         // __budget (#773): with link-time code generation the code that runs is
         // made at the link, so ln45 checks every budget there, once
