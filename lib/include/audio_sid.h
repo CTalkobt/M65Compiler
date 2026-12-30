@@ -18,12 +18,23 @@
  * NTSC 1022727 Hz, $D06F bit 7).
  *
  * On the C64 (__C64__) there is one SID ($D400; $D420-$D7FF only repeat
- * it): three voices, SID_CHIPS 1, the video standard from the KERNAL's
- * $02A6. (sid_set_mirror repeats onto the same chip: no effect.)
+ * it): three voices, the video standard from the KERNAL's $02A6. A C64
+ * Ultimate (-DC64U: __C64U__) may map more: up to two SID sockets and two
+ * UltiSIDs, where its menu puts them. sid_detect() finds those in
+ * $D420-$D7E0 (each its own chip, told apart from mirrors of $D400) and
+ * makes them chips 1-3 (voices 3-11), for <audio_sid.h> and the tune
+ * player alike; sid_set_bases names them instead (SIDs at $DE00-$DFE0,
+ * which sid_detect leaves alone: the REU and the command interface are
+ * there). sid_chips() is the count mapped (1 until then); a voice of a
+ * chip not mapped is silent. SID_CHIPS / SID_VOICES are the most a
+ * program may use: 1 / 3 on a C64, 4 / 12 with -DC64U.
  */
 #pragma once
 
-#ifdef __C64__
+#if defined(__C64U__)
+#define SID_VOICES      12
+#define SID_CHIPS       4
+#elif defined(__C64__)
 #define SID_VOICES      3
 #define SID_CHIPS       1
 #else
@@ -68,6 +79,12 @@ typedef struct {
 } sid_instrument_t;
 
 /* All four SIDs silent (gates off, registers 0), volume 15, no mirroring */
+#ifdef __C64__
+/* The C64's chips (sid_detect: a C64 Ultimate's other SIDs; see above) */
+unsigned char sid_detect(void);
+void sid_set_bases(const unsigned int *bases, unsigned char n);
+unsigned char sid_chips(void);
+#endif
 void sid_init(void);
 
 /* Writes to voices 0-5 also go to voices 6-11 (on: 1) */

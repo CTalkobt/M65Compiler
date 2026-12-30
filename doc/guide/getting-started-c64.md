@@ -83,7 +83,13 @@ chips where the MEGA65 has its own:
 - `<conio.h>`: the 40 x 25 screen at the KERNAL's screen page (`$0288`), colour RAM at `$D800`.
 - `<input.h>`: keys from the KERNAL's buffer, SHIFT / C= / CTRL as modifiers, joysticks, paddles through SID.
 - `<sprites.h>`: the VIC-II's 8 sprites; the VIC-IV's extras (16 colours, wide, tall, alpha) do nothing.
-- `<audio_sid.h>`: one SID, three voices (`SID_CHIPS` 1).
+- `<audio_sid.h>`: one SID, three voices (`SID_CHIPS` 1). With `-DC64U` (`SID_CHIPS` 4, `SID_VOICES` 12),
+  `sid_detect()` finds the other SIDs a C64 Ultimate's menu maps (UltiSIDs and sockets, at `$D420`-`$D7E0`) and
+  makes them chips 1-3; `sid_chips()` counts them; `sid_set_bases()` names them instead (`$DE00`-`$DFE0` too).
+  A voice of a chip that is not there plays silently.
+- `<audio_tune.h>`: tune45's tunes, the same data as on the MEGA65 (PAL or NTSC from the KERNAL). A C64 plays
+  tune voices 0-2; a C64 Ultimate, after `sid_detect()`, up to 12. No digi voices (samples). Call `tune_update()`
+  once a frame from the main loop.
 - `<tgi.h>`: the VIC-II's bitmaps, `"c64-hi.tgi"` (`tgi_stddrv`, 320 x 200) and `"c64-mcm.tgi"` (160 x 200
   multicolour). The bitmap is at `$E000`, in the RAM under the KERNAL ROM, and its colours at `$CC00` (VIC bank
   3): keep your own data out of `$CC00`-`$CFE7` and `$E000`-`$FF3F` while it is on. One page, the 16 fixed
@@ -153,7 +159,7 @@ calls save and restore the bytes they share. The program is correct, a little sl
 ## 5. What is not on the C64
 
 The MEGA65's own hardware has no C64 version: far memory and attic RAM, DMA, the VIC-IV's modes (full colour,
-bitplanes, RRB), the audio mixer and DMA audio, Ethernet and `<net.h>`, overlays, the hypervisor calls,
+bitplanes, RRB), the audio mixer and DMA audio (the tune player's digi voices), Ethernet and `<net.h>`, overlays, the hypervisor calls,
 `__interrupt` handlers. A program that calls them fails to link (or, for `__far`, to compile). Use `#ifdef
 __C64__` where one source builds for both machines.
 
@@ -182,5 +188,5 @@ Assembled to z.bin
 
 `make test` runs the library's test programs built for the C64 on mmemu's emulated C64 (`src/test/test_c64.sh`,
 when `mmemu-cli` is installed), in both calling conventions, plus the C64's own cases in
-`src/test/c64_cases.txt` (conio, `<c64.h>`, sprites, SID, TGI). The cases that test the MEGA65 itself are listed
+`src/test/c64_cases.txt` (conio, `<c64.h>`, sprites, SID, TGI, the tune player on a C64 and a C64 Ultimate). The cases that test the MEGA65 itself are listed
 with their reasons in `src/test/c64_known_failures.txt`.

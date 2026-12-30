@@ -619,6 +619,10 @@ bool AssemblerParser::lower6502() {
             if (live(i, FN)) continue;
             if (!live(i, RA)) replace({I("and", orig(m))});
             else replace({I("sta", zp(SV)), I("and", orig(m)), I("php"), I("lda", zp(SV)), I("plp")});
+        } else if (mn == "bit" && (m == AM::ABSOLUTE_X || m == AM::BASE_PAGE_X)) {
+            // (the 65C02's): the byte through $04, A kept; N, V from it, Z
+            // from A AND it, C kept
+            replace({I("sta", zp(SV)), I("lda", orig(m)), I("sta", zp(SV2)), I("lda", zp(SV)), I("bit", zp(SV2))});
         } else if (mn == "jmp" && m == AM::ABSOLUTE_X_INDIRECT) {
             // through a vector at $03/$04 (not across a page: the NMOS
             // jmp (abs)'s), A and the flags kept

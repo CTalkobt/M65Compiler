@@ -76,6 +76,16 @@ __start:
     cpx #$FF
     bne @save
 
+    ; the program's zero page filled as BSS is (__bss_fill: 0): __zp variables
+    ; without an initial value start at 0, as in the MEGA65's private base page
+    lda #<__bss_fill
+    ldx #ZP_COUNT - 1
+@clear:
+    sta ZP_FIRST,x
+    dex
+    cpx #$FF
+    bne @clear
+
     lda #0
     sta $02                 ; the Z register (__zr) starts at 0
     lda #<__soft_stack_top

@@ -1,9 +1,18 @@
 # The C64's own cases for test_c64.sh (run_c64_cases.py --extra): programs
 # of the C64's libraries (its hardware), each in both calling conventions
-#   name | source | cc45 flags | result address | bytes | expected
+#   name | source | cc45 flags | result address | bytes | expected [| machine]
+# (machine: c64u, then its monitor commands, ";" between them)
 test_c64_conio_zp    | src/test-resources/test_c64_conio.c |              | C0C0 | 13 | 01 01 01 01 01 01 01 01 01 01 01 01 AA
 test_c64_conio_stack | src/test-resources/test_c64_conio.c | -fno-zpcall  | C0C0 | 13 | 01 01 01 01 01 01 01 01 01 01 01 01 AA
 test_c64_hw_zp       | src/test-resources/test_c64_hw.c    |              | C0C0 | 10 | 01 01 01 01 01 01 01 01 01 AA
 test_c64_hw_stack    | src/test-resources/test_c64_hw.c    | -fno-zpcall  | C0C0 | 10 | 01 01 01 01 01 01 01 01 01 AA
 test_c64_tgi_zp      | src/test-resources/test_c64_tgi.c   |              | C0C0 | 11 | 01 01 01 01 01 01 01 01 01 01 AA
 test_c64_tgi_stack   | src/test-resources/test_c64_tgi.c   | -fno-zpcall  | C0C0 | 11 | 01 01 01 01 01 01 01 01 01 01 AA
+# the tune player (#1302): a C64's one SID; a C64 Ultimate's, SIDs at $D420 and $D500 found
+test_c64_tune_zp     | src/test-resources/test_c64_tune.c  |              | C0C0 | 7  | 01 01 01 01 01 01 AA
+test_c64_tune_stack  | src/test-resources/test_c64_tune.c  | -fno-zpcall  | C0C0 | 7  | 01 01 01 01 01 01 AA
+test_c64u_tune_zp    | src/test-resources/test_c64_tune.c  | -DC64U -DCHIPS=3 -DCHIP1=0xD420 | C0C0 | 7 | 01 01 01 01 01 01 AA | c64u; sids ultisid2addr $D420; sids socket1 8580; sids socket1addr $D500
+test_c64u_tune_stack | src/test-resources/test_c64_tune.c  | -DC64U -DCHIPS=3 -DCHIP1=0xD420 -fno-zpcall | C0C0 | 7 | 01 01 01 01 01 01 AA | c64u; sids ultisid2addr $D420; sids socket1 8580; sids socket1addr $D500
+# __zp variables: uninitialized ones start at 0 (crt0_c64 clears the program's zero page)
+test_c64_zpvars_zp    | src/test-resources/test_c64_zpvars.c |             | C0C0 | 4 | 01 01 01 AA
+test_c64_zpvars_stack | src/test-resources/test_c64_zpvars.c | -fno-zpcall | C0C0 | 4 | 01 01 01 AA

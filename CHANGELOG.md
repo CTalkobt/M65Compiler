@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target: the tune player, and a C64 Ultimate's SIDs (#1302)
+
+- `<audio_tune.h>` on the C64: tune45's tunes play as on the MEGA65 (the same data, plain or coded; PAL or NTSC
+  from the KERNAL's `$02A6`; no digi voices). Its writes match `tune45 trace --mono`'s frame by frame.
+- `<audio_sid.h>` on the C64 sends each chip to its own address. A stock C64 has SID 1 at `$D400`; with `-DC64U`,
+  `sid_detect()` finds the SIDs a C64 Ultimate maps at `$D420`-`$D7E0` (told apart from `$D400`'s mirrors and from
+  open bus) and makes them chips 1-3, so a tune's voices 3-11 sound there. `sid_set_bases()` names them instead
+  (`$DE00`-`$DFE0` too, which `sid_detect` leaves to the REU and the command interface), `sid_chips()` counts them;
+  a chip mapped later gets its registers from the shadow copy.
+- ca45: `bit abs,x` / `bit zp,x` for the 6502 (the 65C02's mode, lowered through `$04`).
+- Fixed: on the C64, a `__zp` variable without an initial value started with BASIC's byte at its address;
+  crt0_c64 now fills the program's zero page as it fills BSS (`test_c64_zpvars`).
+- The C64's cases may name a machine (`c64u` and its monitor's commands, such as `sids ultisid2addr $D420`):
+  `test_c64u_tune_*` play the tune with three SIDs.
+
 ### C64 target, phase 4: installing, documenting and editing for the C64
 
 - `make install` (and the release archives) install the C64's libraries, `lib/cc45/c64/c64.lib` and

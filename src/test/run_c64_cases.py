@@ -79,25 +79,27 @@ def cases(path):
             except ValueError:
                 out.append((name, None, "count " + count))
                 continue
-            out.append((name, src, flags, addr, n, expected))
+            out.append((name, src, flags, addr, n, expected, ""))
     return out
 
 
 def extra_cases(path):
-    """The C64's own cases (src/test/c64_cases.txt): name | source | flags | address | count | expected."""
+    """The C64's own cases (src/test/c64_cases.txt): name | source | flags | address | count | expected
+    [| machine: c64u and its monitor commands, ';' between them]."""
     out = []
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.split("#")[0].strip()
             if not line:
                 continue
-            name, src, flags, addr, count, expected = [x.strip() for x in line.split("|")]
-            out.append((name, src, flags, addr, int(count), expected))
+            f = [x.strip() for x in line.split("|")]
+            name, src, flags, addr, count, expected = f[:6]
+            out.append((name, src, flags, addr, int(count), expected, f[6] if len(f) > 6 else ""))
     return out
 
 
 def run_case(c, outdir):
-    name, src, flags, addr, count, expected = c
+    name, src, flags, addr, count, expected, machine = c
     d = os.path.join(outdir, name)
     os.makedirs(d, exist_ok=True)
     prg = os.path.join(d, "t.prg")
@@ -121,8 +123,17 @@ def run_case(c, outdir):
     # make the longest cases 5-6 times the MEGA65's instruction count; mmemu
     # stops when the program returns)
     try:
-        subprocess.run([MMEMU, "-m", "c64", "-i", prg, "--run", "--speed", "max", "--steps", "500000000",
-                        "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
+        if machine:
+            # (a C64 Ultimate: its monitor commands first, e.g. "sids
+            # ultisid2addr $D420"; then the program RUN from READY)
+            m = [x.strip() for x in machine.split(";")]
+            script = "".join(x + "\n" for x in m[1:])
+            script += "ready\nload %s\ntype RUN\\n\nrun ready 500000000\nsave %s $0000 $FFFF\nquit\n" % (prg, dump)
+            subprocess.run([MMEMU, "-m", m[0], "--speed", "max"], input=script, text=True,
+                           capture_output=True, timeout=200)
+        else:
+            subprocess.run([MMEMU, "-m", "c64", "-i", prg, "--run", "--speed", "max", "--steps", "500000000",
+                            "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
     except subprocess.TimeoutExpired:
         return name, "run", "mmemu timed out"
     if not os.path.exists(dump):

@@ -104,6 +104,8 @@ sha_core
 sha_core_ram
 sid_core
 sid_regs
+tune
+tune_code
 sort
 sprites
 ssh_core_ram
