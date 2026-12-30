@@ -13,3 +13,6 @@ test_c64_tune_zp     | src/test-resources/test_c64_tune.c  |              | C0C0
 test_c64_tune_stack  | src/test-resources/test_c64_tune.c  | -fno-zpcall  | C0C0 | 7  | 01 01 01 01 01 01 AA
 test_c64u_tune_zp    | src/test-resources/test_c64_tune.c  | -DC64U -DCHIPS=3 -DCHIP1=0xD420 | C0C0 | 7 | 01 01 01 01 01 01 AA | c64u; sids ultisid2addr $D420; sids socket1 8580; sids socket1addr $D500
 test_c64u_tune_stack | src/test-resources/test_c64_tune.c  | -DC64U -DCHIPS=3 -DCHIP1=0xD420 -fno-zpcall | C0C0 | 7 | 01 01 01 01 01 01 AA | c64u; sids ultisid2addr $D420; sids socket1 8580; sids socket1addr $D500
+# __zp variables: uninitialized ones start at 0 (crt0_c64 clears the program's zero page)
+test_c64_zpvars_zp    | src/test-resources/test_c64_zpvars.c |             | C0C0 | 4 | 01 01 01 AA
+test_c64_zpvars_stack | src/test-resources/test_c64_zpvars.c | -fno-zpcall | C0C0 | 4 | 01 01 01 AA

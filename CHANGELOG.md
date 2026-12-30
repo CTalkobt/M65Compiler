@@ -14,6 +14,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   (`$DE00`-`$DFE0` too, which `sid_detect` leaves to the REU and the command interface), `sid_chips()` counts them;
   a chip mapped later gets its registers from the shadow copy.
 - ca45: `bit abs,x` / `bit zp,x` for the 6502 (the 65C02's mode, lowered through `$04`).
+- Fixed: on the C64, a `__zp` variable without an initial value started with BASIC's byte at its address;
+  crt0_c64 now fills the program's zero page as it fills BSS (`test_c64_zpvars`).
 - The C64's cases may name a machine (`c64u` and its monitor's commands, such as `sids ultisid2addr $D420`):
   `test_c64u_tune_*` play the tune with three SIDs.
 
