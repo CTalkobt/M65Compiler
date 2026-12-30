@@ -442,7 +442,7 @@ Visual Studio: none of these without an extension of its own (see above).
 
 ## Next Steps
 
-- **Test in your IDE**: Open a sample project from `examples/c/` or `examples/asm/`
+- **Test in your IDE**: Open a sample project from `examples/c/` (portable), `examples/mega65/` or `examples/c64/`
 - **Report issues**: https://github.com/CTalkobt/M65Compiler/issues
 - **Future work**:
   - Rename and scope-aware references (symbols are found by patterns, not by the compiler)

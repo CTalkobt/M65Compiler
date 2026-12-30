@@ -117,7 +117,7 @@ examples_or_skip() {
 
 # nor without the line info: ca45's passes look past .loc (a larger file:
 # the examples, whose code has many places a .loc line falls in)
-for src in $(examples_or_skip prog.c ../../../examples/c/forth/main.c ../../../examples/c/rogue/main.c); do
+for src in $(examples_or_skip prog.c ../../../examples/c/forth/main.c ../../../examples/mega65/c/rogue/main.c); do
     rm -f $T/temp_*.s45
     (cd $T && ../../../bin/cc45 -O2 -I../../../lib/include -I$(dirname $src) -c $src -o l.o45 --save-temps >/dev/null 2>&1)
     asm=$(ls -t $T/temp_*.s45 2>/dev/null | grep -v '\.trial' | head -1)
