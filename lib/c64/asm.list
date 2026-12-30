@@ -51,8 +51,6 @@ getchar
 hashmap
 __heap_bounds
 heapinfo
-http
-http_bufs
 isalnum
 isalpha
 isascii

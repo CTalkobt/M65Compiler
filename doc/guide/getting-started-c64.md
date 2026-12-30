@@ -113,6 +113,13 @@ chips where the MEGA65 has its own:
   reply's data and status text) and `uci_identify()` talk to the Ultimate's firmware: its DOS, network,
   control and HTTP targets; their text is ASCII (compare it with `a"..."` literals: cc45's plain ones are
   PETSCII). On another C64 they find nothing (0, -1).
+- `<net.h>` on a C64 Ultimate: the Ultimate's own TCP/IP through the Command Interface's network target, so
+  the C64 runs no stack. `net_init()` (-1 `EIO` without the interface), `net_info()` (address, mask, gateway,
+  MAC), `socket`, `connect`, `send`, `recv` (up to 240 bytes a call; blocking until `net_timeout`'s frames
+  pass, or `net_nonblock`), `sendto` / `recvfrom` (a UDP socket talks to one peer), `closesocket`;
+  `net_connect_host(s, a"example.com", 80)` connects by name, the Ultimate resolving it. 4 sockets; no
+  `bind` / `listen` / `accept` (`EOPNOTSUPP`: the target has no documented command for them).
+  `<http.h>`'s `http_get` works over them as on the MEGA65 (http:// only: `https://` is `EPROTONOSUPPORT`).
 - Files: `fopen` and the rest of `<stdio.h>`, `<cbm.h>`'s KERNAL calls, through the C64's KERNAL and its drives.
 - `clock()` counts the 60 Hz jiffies (`CLOCKS_PER_SEC` is 60); `time()` reads CIA 1's time-of-day clock.
 
