@@ -383,6 +383,22 @@ int cmdU64(const Options& o) {
                                  " s (is the U64 on and reachable?); --timeout changes the limit", 124)
                           : fail("u64: " + r.error);
     if (r.status == 403) return fail("u64: refused (403): wrong network password (--password or U64_PASSWORD)");
+    const bool uploadRefused = method == "POST" && (r.body.find("Cannot open file") != std::string::npos ||
+                                                    r.body.find("Could not read data from attachment") != std::string::npos);
+    if (method == "POST" && extOf(o.file) == "prg" && u64Refused(r)) {
+        // an Ultimate that no longer takes uploads (firmware 3.14, after many: U64Http.hpp): the
+        // program written into memory by PUT machine:writemem and started from the keyboard buffer
+        std::string why = r.body.substr(0, 120), err;
+        LOG_INFO(TOOL, path << " refused (HTTP " << r.status << " " << why << "): loading by DMA");
+        if (!u64LoadByDma(host, password, body, o.run, timeout, TOOL, err))
+            return fail("u64: " + path + ": HTTP " + std::to_string(r.status) + (why.empty() ? "" : ": " + why) +
+                        "; written into memory instead: " + err);
+        std::cout << TOOL << ": " << baseName(o.file) << ": " << what << " (by DMA: the Ultimate refused the upload)" << std::endl;
+        return 0;
+    }
+    if (uploadRefused)
+        return fail("u64: " + path + ": the Ultimate refuses uploads (" + r.body.substr(0, 120) +
+                    "): power-cycle it (a reboot does not clear it); a PRG still loads by DMA");
     if (r.status < 200 || r.status >= 300) {
         std::string msg = r.body.substr(0, 300);
         return fail("u64: " + path + ": HTTP " + std::to_string(r.status) + (msg.empty() ? "" : ": " + msg));

@@ -5,14 +5,26 @@
 # breakpoints by line and function, start, next, step, finish, continue, the
 # call stack, variables, a pause of a program that runs on, the exit.
 #
-#   test_dbg45_u64.sh [-fno-zpcall]
+#   test_dbg45_u64.sh [-fno-zpcall] [--refuse-uploads]
+#
+# --refuse-uploads: the mock refuses every POST body, as a C64 Ultimate
+# (firmware 3.14) does after many uploads: the program then goes in by DMA
+# and every write (the breakpoints) as PUT machine:writemem with the bytes
+# in the URL (U64Http.hpp's fallback).
 #
 # Needs mmemu-cli ($MMEMU, else on the PATH or ~/.local/bin); without it it
 # prints SKIP and exits 0 (make test goes on).
 cd "$(dirname "$0")/../.." || exit 1
-flags="$1"
+flags=""
+refuse=""
+for a in "$@"; do
+    case "$a" in
+        --refuse-uploads) refuse="--refuse-uploads" ;;
+        *) flags="$a" ;;
+    esac
+done
 name=${flags:+stack}
-name=${name:-zp}
+name=${name:-zp}${refuse:+_refused}
 T=build/test/dbg45_u64_$name
 mkdir -p $T
 passed=0
@@ -22,7 +34,7 @@ fail() { echo "  FAIL: $1"; failed=$((failed + 1)); }
 MMEMU=${MMEMU:-$(command -v mmemu-cli || ls ~/.local/bin/mmemu-cli 2>/dev/null)}
 if [ -z "$MMEMU" ]; then echo "SKIP: dbg45 --u64 (no mmemu-cli for the mock Ultimate)"; exit 0; fi
 
-python3 src/test/u64_mock.py --mmemu "$MMEMU" --password lamb > $T/mock.log 2>&1 &
+python3 src/test/u64_mock.py --mmemu "$MMEMU" --password lamb $refuse > $T/mock.log 2>&1 &
 mock=$!
 trap 'kill $mock 2>/dev/null; wait $mock 2>/dev/null' EXIT
 for i in $(seq 100); do grep -q 'listening on' $T/mock.log && break; sleep 0.1; done

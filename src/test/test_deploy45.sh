@@ -180,6 +180,52 @@ for c in m65ether m65serial u64; do
 done
 refuse "m65mount --dry-run: a missing image" "cannot read" m65mount -n -l /dev/x $T/none.d81
 
+# u64 against a C64 Ultimate that refuses uploads (firmware 3.14 after many:
+# U64Http.hpp): src/test/u64_mock.py --refuse-uploads (mmemu's c64u behind
+# it). A PRG goes in by DMA (PUT machine:writemem, the bytes in the URL): run,
+# it runs (its mark at $C0C0); --no-run, its bytes and BASIC's pointers are
+# there. A SID cannot go in without an upload: the error says so.
+MMEMU=${MMEMU:-$(command -v mmemu-cli || ls ~/.local/bin/mmemu-cli 2>/dev/null)}
+if [ -n "$MMEMU" ] && [ -f lib/build/c64/c64.lib ]; then
+    printf 'int main(void) { *(volatile unsigned char *)0xC0C0 = 0xA5; for (;;) {} }\n' > $T/mark.c
+    ./bin/cc45 --target=c64 $T/mark.c -o $T/mark.prg >/dev/null 2>&1
+    python3 src/test/u64_mock.py --mmemu "$MMEMU" --refuse-uploads > $T/mock.log 2>&1 &
+    MOCK=$!
+    for i in $(seq 100); do grep -q 'listening on' $T/mock.log && break; sleep 0.1; done
+    MP=$(sed -n 's/^listening on //p' $T/mock.log)
+    peek() {   # address length: the bytes in hex
+        python3 -c "import urllib.request,sys; print(urllib.request.urlopen('http://127.0.0.1:$MP/v1/machine:readmem?address=$1&length=$2').read().hex())"
+    }
+    if [ -n "$MP" ] && [ -s $T/mark.prg ]; then
+        if "$D45" u64 -i 127.0.0.1:$MP $T/mark.prg > $T/out 2>&1 && grep -q "by DMA" $T/out; then
+            got=""
+            for i in $(seq 50); do got=$(peek C0C0 1); [ "$got" = "a5" ] && break; sleep 0.2; done
+            [ "$got" = "a5" ] && pass "u64: uploads refused: the PRG run by DMA" || fail "u64 by DMA: the program did not run (\$C0C0 $got)"
+        else
+            fail "u64 with uploads refused: $(head -c 300 $T/out)"
+        fi
+        if "$D45" u64 -i 127.0.0.1:$MP --no-run $T/mark.prg > $T/out 2>&1; then
+            n=$(($(stat -c %s $T/mark.prg) - 2))
+            want=$(tail -c +3 $T/mark.prg | head -c 16 | od -An -tx1 | tr -d ' \n')
+            endlo=$(printf '%02x' $(( (0x0801 + n) & 255 ))); endhi=$(printf '%02x' $(( (0x0801 + n) >> 8 )))
+            [ "$(peek 0801 16)" = "$want" ] && [ "$(peek 002D 6)" = "$endlo$endhi$endlo$endhi$endlo$endhi" ] &&
+                pass "u64: uploads refused: --no-run loads by DMA (BASIC's pointers set)" ||
+                fail "u64 --no-run by DMA: \$0801 $(peek 0801 16) (want $want), \$2D $(peek 002D 6)"
+        else
+            fail "u64 --no-run with uploads refused: $(head -c 300 $T/out)"
+        fi
+        printf 'PSID' > $T/x.sid
+        if "$D45" u64 -i 127.0.0.1:$MP $T/x.sid > $T/out 2>&1; then fail "u64: a refused SID upload reported as played"
+        elif grep -q "refuses uploads" $T/out && grep -q "power-cycle" $T/out; then pass "u64: a refused SID upload: the error says why"
+        else fail "u64 refused SID: $(cat $T/out)"; fi
+    else
+        fail "u64 with uploads refused: the mock did not start ($(cat $T/mock.log))"
+    fi
+    kill $MOCK 2>/dev/null; wait $MOCK 2>/dev/null
+else
+    echo "SKIP: u64 with uploads refused (no mmemu-cli, or no lib/build/c64)"
+fi
+
 echo ""
 echo "deploy45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

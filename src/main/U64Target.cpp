@@ -64,13 +64,8 @@ bool U64Target::rawRead(uint32_t addr, size_t n, std::vector<uint8_t>& out) {
 bool U64Target::rawWrite(uint32_t addr, const std::vector<uint8_t>& bytes) {
     if (bytes.empty()) return true;
     if (addr < 2 || addr + bytes.size() > 0x10000) { lastError = "the Ultimate writes $0002-$FFFF"; return false; }
-    std::string path = "v1/machine:writemem?address=" + hex4(addr);
-    std::string body(bytes.begin(), bytes.end());
-    HttpResult r = http(host, "POST", path, password, body, timeoutSec, "dbg45");
-    if (!r.error.empty() || r.status < 200 || r.status >= 300) r = http(host, "POST", path, password, body, timeoutSec, "dbg45");
-    if (!r.error.empty()) { lastError = r.error; return false; }
-    if (r.status < 200 || r.status >= 300) { lastError = "writemem: HTTP " + std::to_string(r.status); return false; }
-    return true;
+    // (POST, else the bytes in the URL when the Ultimate refuses uploads: U64Http.hpp)
+    return u64WriteMem(host, password, addr, std::string(bytes.begin(), bytes.end()), timeoutSec, "dbg45", lastError);
 }
 
 bool U64Target::read(uint32_t addr, size_t n, std::vector<uint8_t>& out) {
@@ -128,9 +123,12 @@ bool U64Target::launch(const std::string& prg, std::string& err) {
     std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (data.size() < 3) { err = "cannot read " + prg; return false; }
     HttpResult r = http(host, "POST", "v1/runners:load_prg", password, data, timeoutSec, "dbg45");
-    if (!r.error.empty()) { err = "load_prg: " + r.error; return false; }
     if (r.status == 403) { err = "refused (403): wrong network password (--u64-password or U64_PASSWORD)"; return false; }
-    if (r.status < 200 || r.status >= 300) { err = "load_prg: HTTP " + std::to_string(r.status) + " " + r.body.substr(0, 200); return false; }
+    if (u64Refused(r)) {
+        // an Ultimate that no longer takes uploads (U64Http.hpp): the program written by DMA instead
+        std::string why = r.error.empty() ? "HTTP " + std::to_string(r.status) + " " + r.body.substr(0, 120) : r.error;
+        if (!u64LoadByDma(host, password, data, false, timeoutSec, "dbg45", err)) { err = "load_prg: " + why + "; by DMA: " + err; return false; }
+    }
     // (the reset's READY. on the screen: then the program is in, and BASIC waits)
     static const uint8_t ready[] = {18, 5, 1, 4, 25, 46};   // READY. (screen codes)
     bool atReady = false;
