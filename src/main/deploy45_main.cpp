@@ -251,6 +251,7 @@ struct Options {
     bool run = true;
     bool reset = true;
     bool dryRun = false;
+    bool keepTemp = false;    // u64: leave a PRG's upload in the Ultimate's /Temp
     bool virtualDisk = false;
     bool info = false;
     bool resetOnly = false;
@@ -377,6 +378,12 @@ int cmdU64(const Options& o) {
         return 0;
     }
     LOG_INFO(TOOL, method << " " << host << "/" << path << " " << body.size() << " bytes");
+    // a PRG's upload stays in the Ultimate's /Temp (U64Http.hpp): listed before, deleted once it has run
+    std::vector<std::string> temp;
+    std::string ftpErr;
+    const bool cleanUp = method == "POST" && extOf(o.file) == "prg" && !o.keepTemp &&
+                         u64TempFiles(host, password, timeout, temp, ftpErr);
+    if (!cleanUp && method == "POST" && !o.keepTemp) LOG_INFO(TOOL, "/Temp not listed (" << ftpErr << "): the upload stays there");
     HttpResult r = http(host, method, path, password, body, timeout);
     if (!r.error.empty())
         return r.timedOut ? fail("u64: " + r.error + " after " + std::to_string(timeout) +
@@ -398,10 +405,22 @@ int cmdU64(const Options& o) {
     }
     if (uploadRefused)
         return fail("u64: " + path + ": the Ultimate refuses uploads (" + r.body.substr(0, 120) +
-                    "): power-cycle it (a reboot does not clear it); a PRG still loads by DMA");
+                    "): its /Temp is full of earlier uploads (delete the tempNNNN files there over FTP, or "
+                    "power-cycle it); a PRG still loads by DMA");
     if (r.status < 200 || r.status >= 300) {
         std::string msg = r.body.substr(0, 300);
         return fail("u64: " + path + ": HTTP " + std::to_string(r.status) + (msg.empty() ? "" : ": " + msg));
+    }
+    if (cleanUp) {
+        // (after the Ultimate's LOAD: it reads the file once; up to 10 s)
+        for (int i = 0; i < 20; i++) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            int n = u64RemoveNewTemp(host, password, timeout, temp, ftpErr);
+            if (n != 0) {
+                LOG_INFO(TOOL, (n < 0 ? "/Temp: " + ftpErr : std::string("deleted the upload from /Temp")));
+                break;
+            }
+        }
     }
     if (o.info) std::cout << r.body << (r.body.empty() || r.body.back() == '\n' ? "" : "\n");
     else std::cout << TOOL << ": " << (o.file.empty() ? "" : baseName(o.file) + ": ") << what << std::endl;
@@ -451,6 +470,9 @@ void usage() {
         "                         loading, 30 for u64, none for m65mount); exit status 124\n"
         "  -n, --dry-run          print the command or request, do nothing (the file must\n"
         "                         still be readable)\n"
+        "      --keep-temp        u64: leave a PRG's upload in the Ultimate's /Temp (it is\n"
+        "                         deleted over FTP once the program is in: some 300 there\n"
+        "                         and the Ultimate refuses uploads)\n"
         "  -v ... -vvvv           log on stderr\n"
         "  -V, --version          the version\n"
         "  -h, --help             this help\n";
@@ -499,6 +521,7 @@ int main(int argc, char** argv) {
             o.timeout = (int)t;
         }
         else if (a == "-n" || a == "--dry-run") o.dryRun = true;
+        else if (a == "--keep-temp") o.keepTemp = true;
         else if (!a.empty() && a[0] == '-') return fail("unknown option " + a + " (deploy45 --help)");
         else if (cmd.empty()) cmd = a;
         else if (o.file.empty()) o.file = a;

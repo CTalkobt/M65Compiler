@@ -98,13 +98,20 @@ The Ultimate 64's REST API over HTTP: `POST v1/runners:run_prg` (or `load_prg` w
 `GET v1/info` (the answer printed); `PUT v1/machine:reset`; a SID's `--song N` is `?songnr=N`. The kind of file is its extension (`.prg`, `.crt`, `.sid`, a disk image's). The host may be written `http://name[:port]/` (port 80 by default; `--dry-run` prints it without the prefix and the `/`, as it is sent, #738). A device with a network password refuses a request without it (HTTP 403:
 "wrong network password").
 
-**When the Ultimate refuses uploads**: a C64 Ultimate (firmware 3.14) may stop taking any POST's body after many uploads in one
-session (`runners:*` answer "Cannot open file", `machine:writemem` "Could not read data from attachment") until it is
-power-cycled; a reboot does not clear it. A PRG then goes in by DMA (U64Http.cpp's `u64LoadByDma`): the machine reset to
+**The Ultimate's /Temp**: every POST body (a `runners:*` upload, a `machine:writemem` by POST) stays as a file
+`/Temp/tempNNNN` on the Ultimate (firmware 3.14) and is never deleted. After a PRG has gone in, deploy45 deletes the
+files the upload left there over the Ultimate's FTP server (port 21, user `anonymous`, the network password as the FTP
+password): it lists `/Temp` before the upload and deletes the new `tempNNNN` names after. `--keep-temp` leaves them; an
+Ultimate without FTP (or with it off) keeps them, and the PRG runs all the same. A CRT, SID or disk image's file is left
+(a mounted image is read from it). Memory writes of up to 2 KB go in the URL (`PUT ...&data=<hex>`), which leaves no file.
+
+**When the Ultimate refuses uploads**: with some 300 files in `/Temp` it stops taking any POST's body
+(`runners:*` answer "Cannot open file", `machine:writemem` "Could not read data from attachment"). Deleting the
+`tempNNNN` files there over FTP clears it at once (a power-cycle also does: a reboot does not). A PRG then goes in by DMA (U64Http.cpp's `u64LoadByDma`): the machine reset to
 `READY.`, its bytes written by `PUT v1/machine:writemem?address=XXXX&data=<hex>` (128 a request: that call takes no upload),
 BASIC's pointers set for one at `$0801` as LOAD leaves them, and for a run `RUN` and RETURN put in the KERNAL's keyboard
 buffer; it prints `run (by DMA: the Ultimate refused the upload)`. A CRT, SID or disk image cannot go in without an upload:
-the error says the Ultimate refuses uploads and to power-cycle it.
+the error says the Ultimate refuses uploads, that its /Temp is full, and to delete the files there or power-cycle it.
 
 ## What `--dry-run` Prints
 

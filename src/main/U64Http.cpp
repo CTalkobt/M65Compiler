@@ -12,6 +12,8 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <set>
+#include <vector>
 
 static std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -161,10 +163,17 @@ bool u64WriteMem(const std::string& host, const std::string& password, unsigned 
     if (bytes.empty()) return true;
     if (addr < 2 || addr + bytes.size() > 0x10000) { err = "the Ultimate writes $0002-$FFFF"; return false; }
     std::string path = "v1/machine:writemem?address=" + hex4(addr);
-    HttpResult r = http(host, "POST", path, password, bytes, timeoutSec, agent);
-    if (u64Refused(r)) r = http(host, "POST", path, password, bytes, timeoutSec, agent);
-    if (r.status == 403) { err = "refused (403): wrong network password"; return false; }
-    if (!u64Refused(r)) return true;
+    HttpResult r;
+    if (bytes.size() > 2048) {   // (up to 2 KB in the URL: a POST leaves a file in the Ultimate's /Temp)
+        std::vector<std::string> temp;
+        std::string ftpErr;
+        const bool listed = u64TempFiles(host, password, timeoutSec, temp, ftpErr);
+        r = http(host, "POST", path, password, bytes, timeoutSec, agent);
+        if (u64Refused(r)) r = http(host, "POST", path, password, bytes, timeoutSec, agent);
+        if (r.status == 403) { err = "refused (403): wrong network password"; return false; }
+        if (listed) u64RemoveNewTemp(host, password, timeoutSec, temp, ftpErr);
+        if (!u64Refused(r)) return true;
+    }
     // the bytes in the URL: no upload
     for (size_t off = 0; off < bytes.size(); off += 128) {
         std::string q = "v1/machine:writemem?address=" + hex4(addr + (unsigned)off) + "&data=";
@@ -236,4 +245,154 @@ bool u64LoadByDma(const std::string& host, const std::string& password, const st
         if (!u64WriteMem(host, password, 0xC6, std::string(1, '\x04'), timeoutSec, agent, err)) return false;
     }
     return true;
+}
+
+// The Ultimate's /Temp (U64Http.hpp): FTP on port 21 of the same host
+
+namespace {
+struct Ftp {
+    int fd = -1;
+    int waitMs = 10000;
+    std::string host, err, buffered;
+    ~Ftp() { if (fd >= 0) close(fd); }
+
+    static int dial(const std::string& host, const std::string& port, int waitMs, std::string& err) {
+        addrinfo hints{};
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* ai = nullptr;
+        if (int e = getaddrinfo(host.c_str(), port.c_str(), &hints, &ai); e != 0) {
+            err = "cannot resolve " + host + ": " + gai_strerror(e);
+            return -1;
+        }
+        int fd = -1;
+        for (addrinfo* p = ai; p && fd < 0; p = p->ai_next) {
+            fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+            if (fd < 0) continue;
+            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+            int r = connect(fd, p->ai_addr, p->ai_addrlen);
+            if (r < 0 && errno == EINPROGRESS) {
+                pollfd pf{fd, POLLOUT, 0};
+                int soerr = 0;
+                socklen_t len = sizeof soerr;
+                r = poll(&pf, 1, waitMs) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len) == 0 && soerr == 0 ? 0 : -1;
+            }
+            if (r != 0) { close(fd); fd = -1; }
+        }
+        freeaddrinfo(ai);
+        if (fd < 0) err = "cannot connect to " + host + ":" + port;
+        return fd;
+    }
+    // one reply (its last line's code; multi-line replies "NNN-" ... "NNN ")
+    int reply(std::string* text = nullptr) {
+        for (;;) {
+            size_t eol;
+            while ((eol = buffered.find("\r\n")) != std::string::npos) {
+                std::string line = buffered.substr(0, eol);
+                buffered.erase(0, eol + 2);
+                if (line.size() >= 4 && std::isdigit((unsigned char)line[0]) && line[3] == ' ') {
+                    if (text) *text = line;
+                    return std::atoi(line.c_str());
+                }
+            }
+            pollfd pf{fd, POLLIN, 0};
+            if (poll(&pf, 1, waitMs) != 1) { err = "FTP: no answer"; return -1; }
+            char b[1024];
+            ssize_t n = recv(fd, b, sizeof b, 0);
+            if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+            if (n <= 0) { err = "FTP: connection closed"; return -1; }
+            buffered.append(b, (size_t)n);
+        }
+    }
+    int command(const std::string& c, std::string* text = nullptr) {
+        std::string line = c + "\r\n";
+        if (send(fd, line.data(), line.size(), MSG_NOSIGNAL) != (ssize_t)line.size()) { err = "FTP: send failed"; return -1; }
+        return reply(text);
+    }
+    bool open(const std::string& hostIn, const std::string& password, int timeoutSec) {
+        host = hostIn;
+        if (host.rfind("http://", 0) == 0) host = host.substr(7);
+        while (!host.empty() && host.back() == '/') host.pop_back();
+        size_t colon = host.rfind(':');
+        if (colon != std::string::npos && host.find(']') == std::string::npos && host.find(':') == colon) host = host.substr(0, colon);
+        if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+        if (timeoutSec > 0) waitMs = timeoutSec * 1000;
+        const char* port = std::getenv("U64_FTP_PORT");   // (the tests' mock)
+        fd = dial(host, port && *port ? port : "21", waitMs, err);
+        if (fd < 0) return false;
+        std::string t;
+        if (reply(&t) != 220) { if (err.empty()) err = "FTP: " + t; return false; }
+        int c = command("USER anonymous", &t);
+        if (c == 331) c = command("PASS " + (password.empty() ? std::string("deploy45") : password), &t);
+        if (c != 230) { if (err.empty()) err = "FTP login: " + t; return false; }
+        return true;
+    }
+    // NLST dir: the names in it (passive mode)
+    bool list(const std::string& dir, std::vector<std::string>& names) {
+        std::string t;
+        if (command("PASV", &t) != 227) { if (err.empty()) err = "FTP PASV: " + t; return false; }
+        unsigned a[6];
+        size_t lp = t.find('(');
+        if (lp == std::string::npos ||
+            std::sscanf(t.c_str() + lp, "(%u,%u,%u,%u,%u,%u)", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) != 6) {
+            err = "FTP PASV: " + t;
+            return false;
+        }
+        // (the data connection to the address the control connection uses: the Ultimate's)
+        int d = dial(host, std::to_string(a[4] * 256 + a[5]), waitMs, err);
+        if (d < 0) return false;
+        int c = command("NLST " + dir, &t);
+        if (c != 150 && c != 125) { close(d); if (err.empty()) err = "FTP NLST: " + t; return false; }
+        std::string data;
+        for (;;) {
+            pollfd pf{d, POLLIN, 0};
+            if (poll(&pf, 1, waitMs) != 1) break;
+            char b[4096];
+            ssize_t n = recv(d, b, sizeof b, 0);
+            if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+            if (n <= 0) break;
+            data.append(b, (size_t)n);
+        }
+        close(d);
+        c = reply(&t);
+        if (c != 226 && c != 250) { if (err.empty()) err = "FTP NLST: " + t; return false; }
+        size_t p = 0;
+        while (p < data.size()) {
+            size_t e = data.find('\n', p);
+            if (e == std::string::npos) e = data.size();
+            std::string n = data.substr(p, e - p);
+            if (!n.empty() && n.back() == '\r') n.pop_back();
+            if (size_t s = n.rfind('/'); s != std::string::npos) n = n.substr(s + 1);
+            if (!n.empty()) names.push_back(n);
+            p = e + 1;
+        }
+        return true;
+    }
+};
+}  // namespace
+
+bool u64TempFiles(const std::string& host, const std::string& password, int timeoutSec, std::vector<std::string>& names,
+                  std::string& err) {
+    Ftp f;
+    names.clear();
+    if (!f.open(host, password, timeoutSec) || !f.list("/Temp", names)) { err = f.err; return false; }
+    f.command("QUIT");
+    return true;
+}
+
+int u64RemoveNewTemp(const std::string& host, const std::string& password, int timeoutSec,
+                     const std::vector<std::string>& before, std::string& err) {
+    Ftp f;
+    std::vector<std::string> now;
+    if (!f.open(host, password, timeoutSec) || !f.list("/Temp", now)) { err = f.err; return -1; }
+    const std::set<std::string> had(before.begin(), before.end());
+    int removed = 0;
+    for (const auto& n : now) {
+        if (had.count(n) || n.rfind("temp", 0) != 0) continue;   // (only the files the upload made)
+        std::string t;
+        if (f.command("DELE /Temp/" + n, &t) == 250) ++removed;
+        else if (err.empty()) err = "FTP DELE /Temp/" + n + ": " + t;
+    }
+    f.command("QUIT");
+    return removed;
 }

@@ -108,7 +108,8 @@ signed int udos_close(void);
 signed int udos_read(void *buf, unsigned int len);          /* bytes read; fewer at the end */
 signed int udos_write(const void *buf, unsigned int len);   /* bytes written */
 signed int udos_seek(unsigned long pos);
-signed int udos_fstat(udos_info_t *info);                   /* the open file's */
+signed int udos_fstat(udos_info_t *info);                   /* the open file's (one being written:
+                                                                the size it had when opened) */
 signed int udos_stat(const char *name, udos_info_t *info);
 signed int udos_remove(const char *name);
 signed int udos_rename(const char *from, const char *to);
