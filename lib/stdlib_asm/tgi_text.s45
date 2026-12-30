@@ -17,6 +17,8 @@
 ; PETSCII to ASCII.
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
@@ -66,10 +68,11 @@ proc __x_mul
     phy
     ldy #0
     ldz #0
-    stq $D770
+    stq MU_A
     pla
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     rts
 endproc
 
@@ -114,23 +117,25 @@ proc _tgi_settextscale
 @size:                      ; the size: the font's pixels * the bitmap scale
     phx
     lda _tgi_textscalew+2,y
-    sta $D774
+    sta MU_B
     lda _tgi_textscalew+3,y
-    sta $D775
+    sta MU_B+1
     lda #0
-    sta $D776
-    sta $D777
-    sta $D771
-    sta $D772
-    sta $D773
+    sta MU_B+2
+    sta MU_B+3
+    sta MU_A+1
+    sta MU_A+2
+    sta MU_A+3
     lda _tgi_fontwidth,x
-    sta $D770
+    sta MU_A
     txa
     asl a
     tax
-    lda $D778
+    MU_MUL
+    lda MU_P
     sta _tgi_charwidth,x
-    lda $D779
+    MU_MUL
+    lda MU_P+1
     sta _tgi_charwidth+1,x
     plx
     rts
@@ -263,19 +268,21 @@ proc _tgi_gettextwidth
     bra @len
 @blen:
     lda __x_w
-    sta $D770
+    sta MU_A
     lda __x_w+1
-    sta $D771
+    sta MU_A+1
     lda #0
-    sta $D772
-    sta $D773
-    sta $D775
-    sta $D776
-    sta $D777
+    sta MU_A+2
+    sta MU_A+3
+    sta MU_B+1
+    sta MU_B+2
+    sta MU_B+3
     lda _tgi_charwidth+1
-    sta $D774
-    lda $D778
-    ldx $D779
+    sta MU_B
+    MU_MUL
+    lda MU_P
+    MU_MUL
+    ldx MU_P+1
     rts
 @vector:
     lda ___tgi_vfont
@@ -579,6 +586,15 @@ endproc
 ; when a driver set it (not 0) (the character ROM
 ; for the VIC-II's $1000/$1800/$9000/$9800), its second 2 KB
 proc __x_fontaddr
+#ifdef __C64__
+    lda #0                  ; the C64: the character ROM's second 2 KB, $D800
+    sta __x_font            ; (read banked in: c64/charrom.s45, __x_romrd)
+    sta __x_font+2
+    sta __x_font+3
+    lda #$D8
+    sta __x_font+1
+    rts
+#else
     lda ___tgi_fontptr+1    ; a driver's own (the bitmap drivers: CHARPTR
     ora ___tgi_fontptr+2    ; is their bitmap; the one before it, saved)
     beq @vic
@@ -621,6 +637,7 @@ proc __x_fontaddr
     ora #$08
     sta __x_font+1
     rts
+#endif
 endproc
 
 ; A := PETSCII A's screen code, $FF for a control character
@@ -734,7 +751,11 @@ proc __x_char
     dex
     bpl @ga
     ldz __x_r
+#ifdef __C64__
+    jsr __x_romrd
+#else
     lda [GA],z
+#endif
     sta __x_bits
     lda #0
     sta __x_c
@@ -867,3 +888,29 @@ endproc
 proc ___tgi_t_outtext
     rts
 endproc
+
+#ifdef __C64__
+; A := the character ROM's byte (GA) + Z: the ROM banked in ($01 bit 2,
+; CHAREN, cleared; the interrupts off meanwhile)
+proc __x_romrd
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    php
+    sei
+    lda $01
+    sta __x_r01
+    and #$FB
+    sta $01
+    lda (GA),z
+    sta __x_rv
+    lda __x_r01
+    sta $01
+    plp
+    lda __x_rv
+    rts
+endproc
+
+.segment "bss"
+__x_r01:    .res 1
+__x_rv:     .res 1
+#endif

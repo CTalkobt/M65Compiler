@@ -1,0 +1,48 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; charrom.s45 — the C64's character ROM, read
+;
+; void __c64_charrom(void *dst, unsigned src, unsigned char n): n bytes
+; from src ($D000-$DFFF: the character ROM's) to dst, with the ROM banked
+; in ($01 bit 2, CHAREN, cleared; the interrupts off meanwhile: I/O is not
+; there). (<tgi.h>'s bitmap font: tgi_gendraw.c's glyphs.)
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___c64_charrom
+
+.segment "bss"
+__cr_p01:   .res 1
+__cr_flags: .res 1
+
+.segment "code"
+
+proc ___c64_charrom
+    .zp_uses $10, $11, $12, $13, $14
+    .reg_clobbers A, Y
+    .flag_clobbers C, N, Z, V
+    php
+    pla
+    sta __cr_flags
+    sei
+    lda $01
+    sta __cr_p01
+    and #$FB
+    sta $01
+    ldy $14
+    beq @done
+@copy:
+    dey
+    lda ($12),y
+    sta ($10),y
+    tya
+    bne @copy
+@done:
+    lda __cr_p01
+    sta $01
+    lda __cr_flags
+    pha
+    plp
+    rts
+    .func_flags zp_call
+endproc

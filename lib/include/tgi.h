@@ -21,6 +21,16 @@
  *   tgi_static_bp320i               "mega65-bp320i.tgi" 320x400 bitplanes, 16 colours
  *   tgi_static_bp640i               "mega65-bp640i.tgi" 640x400 bitplanes, 4 colours
  *
+ * On the C64 (cc45 --target=c64) the drivers are the VIC-II's bitmaps:
+ *   tgi_stddrv / tgi_static_stddrv  "c64-hi.tgi"   320x200, 2 colours a cell
+ *                                   (also tgi_static_hires)
+ *   tgi_static_mcm                  "c64-mcm.tgi"  160x200, 4 colours a cell
+ * the bitmap at $E000 (the RAM under the KERNAL ROM), the cells' colours at
+ * $CC00 (VIC bank 3; programs keep clear of $CC00-$CFE7 and $E000-$FF3F);
+ * one page, the 16 fixed colours (tgi_setpalette changes only
+ * tgi_getpalette's answer), the bitmap font the character ROM's. Not on the
+ * C64: tgi_getimage / tgi_putimage, tgi_setpattern, the text drivers.
+ *
  * The 320x200 ones show a VIC-IV full-colour (FCM) screen: a byte a pixel,
  * the byte the palette entry; the 640x200 one nibble-colour characters (NCM):
  * 4 bits a pixel. A page is 64000 bytes in bank 4 or 5 (far_malloc, taken by

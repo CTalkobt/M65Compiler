@@ -19,24 +19,43 @@
 ;          (colour RAM + the cell's offset). A colour takes the pair that
 ;          has it, else one no pixel of the cell uses, else %01's.
 ; A pixel set in colour 0 is the background (hires: its bit off).
+;
+; On the C64 (__C64__): "c64-hi.tgi" (also tgi_static_stddrv) and
+; "c64-mcm.tgi"; the bitmap at $E000 (the RAM under the KERNAL ROM), the
+; cells' colours at $CC00 (VIC bank 3), the colour RAM at $D800; the
+; addresses 16 bits. A pixel is set and read with the ROMs banked out
+; ($01 = $35, the interrupts off: __tb_bank).
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
     .cpu 45gs02
 
 .global _tgi_static_hires, _tgi_static_mcm, ___tgi_hires_name, ___tgi_mcm_name
+#ifdef __C64__
+.global _tgi_static_stddrv, _tgi_stddrv
+#endif
 .global ___tgi_b_bmp, ___tgi_b_scr
 .extern ___tgi_gv, ___tgi_b_install, ___tgi_b_uninstall, ___tgi_b_init, ___tgi_b_done
 .extern ___tgi_b_clear
 
 PIX = $08                   ; an address (32 bits)
-MULTINA = $D770
-MULTINB = $D774
-MULTOUT = $D778
+#define MULTINA MU_A
+#define MULTINB MU_B
+#define MULTOUT MU_P
+#ifdef __C64__
+#define AT(p) (p),z
+#else
+#define AT(p) [p],z
+#endif
 
 .segment "data"
+#ifdef __C64__
+_tgi_static_stddrv:
+#endif
 _tgi_static_hires:
     .byte $74, $67, $69, $05        ; 't' 'g' 'i' TGI_API_VERSION
     .word ___tgi_hires_name
@@ -59,19 +78,37 @@ _tgi_static_mcm:
     .byte $40
     .word __tb_mtable
     .word 0
+#ifdef __C64__
+; "c64-hi.tgi", "c64-mcm.tgi" (as C strings: PETSCII)
+_tgi_stddrv:
+___tgi_hires_name:
+    .byte $43, $36, $34, $2D, $48, $49, $2E, $54, $47, $49, 0
+___tgi_mcm_name:
+    .byte $43, $36, $34, $2D, $4D, $43, $4D, $2E, $54, $47, $49, 0
+#else
 ; "mega65-hires.tgi", "mega65-mcm.tgi" (as C strings: PETSCII)
 ___tgi_hires_name:
     .byte $4D, $45, $47, $41, $36, $35, $2D, $48, $49, $52, $45, $53, $2E, $54
     .byte $47, $49, 0
 ___tgi_mcm_name:
     .byte $4D, $45, $47, $41, $36, $35, $2D, $4D, $43, $4D, $2E, $54, $47, $49, 0
+#endif
 ; install, uninstall, init, done, clear, set, get (tgi_gen.s45)
 __tb_htable:
     .word ___tgi_b_install, ___tgi_b_uninstall, ___tgi_b_init, ___tgi_b_done, ___tgi_b_clear
+#ifdef __C64__
+    .word __tb_hset64, __tb_hget64
+#else
     .word __tb_hset, __tb_hget
+#endif
 __tb_mtable:
     .word ___tgi_b_install, ___tgi_b_uninstall, ___tgi_b_init, ___tgi_b_done, ___tgi_b_clear
+#ifdef __C64__
+    .word __tb_mset64, __tb_mget64
+__tb_fns:   .word __tb_hset, __tb_hget, __tb_mset, __tb_mget
+#else
     .word __tb_mset, __tb_mget
+#endif
 __tb_link:  .word ___tgi_gv  ; (tgi_gen.s45, tgi_gendraw.c)
 __tb_bit:   .byte $80, $40, $20, $10, $08, $04, $02, $01
 
@@ -84,6 +121,11 @@ __tb_sh:        .res 1      ; mcm: the pair's shift (6, 4, 2, 0)
 __tb_pair:      .res 1      ;   the pair
 __tb_used:      .res 1      ;   the pairs the cell's pixels use (a bit each)
 __tb_byte:      .res 4      ; the pixel's byte's address
+#ifdef __C64__
+__tb_fn:        .res 2      ; __tb_bank's routine
+__tb_p01:       .res 1      ;   $01 as it was
+__tb_flags:     .res 1      ;   the flags (I) as they were
+#endif
 
 .segment "code"
 
@@ -111,8 +153,10 @@ proc __tb_addr
     pla
     pha
     clc                     ; the cell: row * 40 + column
+    MU_MUL
     adc MULTOUT
     sta __tb_cell
+    MU_MUL
     lda MULTOUT+1
     adc #0
     sta __tb_cell+1
@@ -140,9 +184,11 @@ proc __tb_addr
     sta PIX+1
     clc
     lda PIX
+    MU_MUL
     adc MULTOUT
     sta PIX
     lda PIX+1
+    MU_MUL
     adc MULTOUT+1
     sta PIX+1
     clc
@@ -181,11 +227,20 @@ proc __tb_scrad
     rts
 endproc
 
-; PIX := the cell's colour RAM byte ($FF80000 + COLPTR + cell)
+; PIX := the cell's colour RAM byte ($FF80000 + COLPTR + cell; the C64:
+; $D800 + cell)
 proc __tb_colad
     .reg_clobbers A
     .flag_clobbers C, N, Z, V
     clc
+#ifdef __C64__
+    lda __tb_cell
+    sta PIX
+    lda #>$D800
+    adc __tb_cell+1
+    sta PIX+1
+    rts
+#else
     lda $D064
     adc __tb_cell
     sta PIX
@@ -198,6 +253,7 @@ proc __tb_colad
     lda #$0F
     sta PIX+3
     rts
+#endif
 endproc
 
 ; PIX <-> __tb_byte
@@ -249,11 +305,11 @@ proc __tb_hset
     ldz #0
     lda __tb_col
     beq @off
-    lda [PIX],z
+    lda AT(PIX)
     ora __tb_bit,x
-    sta [PIX],z
+    sta AT(PIX)
     jsr __tb_scrad          ; the cell's foreground: the colour
-    lda [PIX],z
+    lda AT(PIX)
     and #$0F
     sta __tb_pair
     lda __tb_col
@@ -262,15 +318,15 @@ proc __tb_hset
     asl a
     asl a
     ora __tb_pair
-    sta [PIX],z
+    sta AT(PIX)
     rts
 @off:
     lda __tb_bit,x
     eor #$FF
     sta __tb_pair
-    lda [PIX],z
+    lda AT(PIX)
     and __tb_pair
-    sta [PIX],z
+    sta AT(PIX)
     rts
 endproc
 
@@ -283,11 +339,11 @@ proc __tb_hget
     and #7
     tax
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
     and __tb_bit,x
     tay
     jsr __tb_scrad
-    lda [PIX],z
+    lda AT(PIX)
     cpy #0
     beq @bg
     lsr a
@@ -344,7 +400,7 @@ proc __tb_mset
     ; a pair with the colour already
     jsr __tb_scrad
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
     tay
     lsr a
     lsr a
@@ -357,7 +413,7 @@ proc __tb_mset
     cmp __tb_col
     beq @p2
     jsr __tb_colad
-    lda [PIX],z
+    lda AT(PIX)
     and #$0F
     cmp __tb_col
     beq @p3
@@ -380,7 +436,7 @@ proc __tb_mset
     sta __tb_used
     ldz #7
 @rows:
-    lda [PIX],z
+    lda AT(PIX)
     ldy #4
 @pairs:
     tax
@@ -416,7 +472,7 @@ proc __tb_mset
 @new1:                      ; %01: the colour byte's high nibble
     jsr __tb_scrad
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
     and #$0F
     sta __tb_pair
     lda __tb_col
@@ -425,17 +481,17 @@ proc __tb_mset
     asl a
     asl a
     ora __tb_pair
-    sta [PIX],z
+    sta AT(PIX)
 @p1:
     lda #1
     bra @put
 @new2:                      ; %10: its low nibble
     jsr __tb_scrad
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
     and #$F0
     ora __tb_col
-    sta [PIX],z
+    sta AT(PIX)
 @p2:
     lda #2
     bra @put
@@ -443,7 +499,7 @@ proc __tb_mset
     jsr __tb_colad
     ldz #0
     lda __tb_col
-    sta [PIX],z
+    sta AT(PIX)
 @p3:
     lda #3
     bra @put
@@ -472,10 +528,10 @@ proc __tb_mset
     sta __tb_pair
     jsr __tb_loadpix
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
     and __tb_used
     ora __tb_pair
-    sta [PIX],z
+    sta AT(PIX)
     rts
 endproc
 
@@ -485,14 +541,14 @@ proc __tb_mget
     .flag_clobbers C, N, Z, V
     jsr __tb_mcell
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
     jsr __tb_getpair
     beq @out
     cmp #3
     beq @c3
     tay
     jsr __tb_scrad
-    lda [PIX],z
+    lda AT(PIX)
     cpy #1
     bne @lo
     lsr a
@@ -505,8 +561,59 @@ proc __tb_mget
     rts
 @c3:
     jsr __tb_colad
-    lda [PIX],z
+    lda AT(PIX)
     and #$0F
 @out:
     rts
 endproc
+
+#ifdef __C64__
+; The C64's set / get: the routine (__tb_fns + X) with the ROMs banked out
+; (the bitmap under the KERNAL ROM), the interrupts off; A in, A out
+proc __tb_hset64
+    ldx #0
+    jmp __tb_bank
+endproc
+proc __tb_hget64
+    ldx #2
+    jmp __tb_bank
+endproc
+proc __tb_mset64
+    ldx #4
+    jmp __tb_bank
+endproc
+proc __tb_mget64
+    ldx #6
+    jmp __tb_bank
+endproc
+proc __tb_bank
+    .reg_clobbers A, X, Y, Z
+    .flag_clobbers C, N, Z, V
+    pha                     ; (the colour)
+    lda __tb_fns,x
+    sta __tb_fn
+    lda __tb_fns+1,x
+    sta __tb_fn+1
+    php
+    pla
+    sta __tb_flags
+    sei
+    lda $01
+    sta __tb_p01
+    and #$F8                ; RAM at $A000-$BFFF and $E000-$FFFF, I/O
+    ora #$05
+    sta $01
+    pla
+    jsr @call
+    pha                     ; (the pixel)
+    lda __tb_p01
+    sta $01
+    lda __tb_flags
+    pha
+    plp
+    pla
+    rts
+@call:
+    jmp (__tb_fn)
+endproc
+#endif

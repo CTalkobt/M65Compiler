@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 3: `<tgi.h>` on the C64
+
+- The VIC-II's bitmaps as TGI drivers: `"c64-hi.tgi"` (`tgi_stddrv` / `tgi_static_stddrv`, 320 x 200, two colours a
+  cell) and `"c64-mcm.tgi"` (`tgi_static_mcm`, 160 x 200 multicolour), the MEGA65's `tgi_bmp.s45` with `__C64__`
+  variants: the bitmap at `$E000` under the KERNAL ROM (pixels read with the ROMs banked out), the cells' colours
+  at `$CC00` (VIC bank 3), colour RAM at `$D800`. Lines, bars, circles, ellipses, arcs, polygons, `tgi3d`, bitmap
+  text (the character ROM's font, `c64/charrom.s45`) and vector fonts; `tgi_load_driver` knows both names.
+- `c64/tgi_setup.s45`: the C64's `tgi_install` / `tgi_init` / `tgi_done` / pages (generic drivers, one page);
+  `tgi.c`, `tgi_gendraw.c`, `tgi_load.c`, `tgi_pixel.s45`, `tgi_arc.s45`, `tgi_text.s45` build for the C64 (the
+  math unit through `mathu.inc`). The MEGA65's objects are unchanged.
+- Not on the C64 yet: `tgi_getimage` / `tgi_putimage`, `tgi_setpattern`, the text drivers.
+- Test: `test_c64_tgi.c` (both drivers, both calling conventions) in `src/test/c64_cases.txt`.
+
 ### C64 target, phase 3: the C64's hardware libraries
 
 - `<c64.h>` (new): the VIC-II, SID and CIA 1 / CIA 2 as register structs (`VIC.border`, `SID.voice[0].ctrl`,

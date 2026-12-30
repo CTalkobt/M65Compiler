@@ -17,13 +17,21 @@
 ; A page never crosses a 64 KB bank (tgi.c takes it so), so a pixel's
 ; address is the page's bank bytes and a 16-bit sum: lines step that offset
 ; (x: +1 inside a character column, +1593 to the next; y: +8). Pixels are
-; stored with flat addressing (sta [PIX],z, Z = 0).
+; stored with flat addressing (sta AT(PIX), Z = 0).
 
 ; no calls through pointers here (ln45's call graph)
+#include "mathu.inc"
+
 .weak cc45.icallinfo
 cc45.icallinfo = 1
 
 PIX = $08                   ; a pixel's address (32 bits)
+; (the C64's drivers are all generic: its full-colour paths go unused)
+#ifdef __C64__
+#define AT(p) (p),z
+#else
+#define AT(p) [p],z
+#endif
 XNEXT = 1593                ; x + 1 from a character column's last pixel: 1600 - 7
 P0 = $0C                    ; the ellipse's 4 points' addresses: (cx + x, cy - y)
 P1 = $14                    ; (cx - x, cy - y) (over rx, ry: read by then)
@@ -264,7 +272,7 @@ proc _tgi_setpixel
     jsr __tgi_addr
     ldz #0
     lda _tgi_color
-    sta [PIX],z
+    sta AT(PIX)
 @out:
     rts
     .func_flags zp_call
@@ -291,7 +299,7 @@ proc _tgi_getpixel
     bcs @out
     jsr __tgi_addr
     ldz #0
-    lda [PIX],z
+    lda AT(PIX)
 @out:
     ldx #0
     rts
@@ -467,12 +475,13 @@ proc ___tgi_clipline_c
     ldq __c_bu              ; (b.u - a.u) * (edge - a.v)
     sec
     sbcq __c_au
-    stq $D770
+    stq MU_A
     ldq __c_edge
     sec
     sbcq __c_av
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     stq __c_t
     ldq __c_bv              ; / (b.v - a.v)
     sec
@@ -648,7 +657,7 @@ proc __tgi_plotc
     jsr __tgi_addr
     ldz #0
     lda __tgi_col
-    sta [PIX],z
+    sta AT(PIX)
 @out:
     rts
 endproc
@@ -954,9 +963,10 @@ proc ___tgi_ellipse
     tay
     taz
     lda $14
-    stq $D770
-    stq $D774
-    ldq $D778
+    stq MU_A
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     stq __tgi_yc1           ; rx^2
     clc
     adcq __tgi_yc1
@@ -966,35 +976,38 @@ proc ___tgi_ellipse
     tay
     taz
     lda $16
-    stq $D770
-    stq $D774
-    ldq $D778
+    stq MU_A
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     stq __tgi_xc2           ; ry^2
     clc
     adcq __tgi_xc2
     stq __tgi_tb2           ; 2 ry^2
-    stq $D770
+    stq MU_A
     lda #0
     tax
     tay
     taz
     lda $14
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     stq __tgi_sx1           ; 2 ry^2 rx
     ldq __tgi_xc2
     sec
     sbcq __tgi_sx1
     stq __tgi_xc1           ; ry^2 - 2 ry^2 rx
     ldq __tgi_ta2
-    stq $D770
+    stq MU_A
     lda #0
     tax
     tay
     taz
     lda $16
-    stq $D774
-    ldq $D778
+    stq MU_B
+    MU_MUL
+    ldq MU_P
     stq __tgi_sy2           ; 2 rx^2 ry
     ldq __tgi_yc1
     sec

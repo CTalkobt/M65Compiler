@@ -11,11 +11,76 @@
  * else), the bitmap ($D011 bit 5; multicolour $D016 bit 4), the character
  * pointer at the bitmap, the screen pointer at the colours. done: all of it
  * back, then the screen's size as it was (ESC 8 / ESC 5 / ESC 4).
+ *
+ * The C64 (__C64__): the bitmap at $E000 (the RAM under the KERNAL ROM:
+ * written as it is, read with the ROM banked out, tgi_bmp.s45), the cells'
+ * colours at $CC00, both in VIC bank 3 ($DD00 bits 0-1 %00, $D018 $38);
+ * nothing to take. done: the bank, $D011, $D016 and $D018 back (and the
+ * multicolour driver's colour RAM, cleared, the KERNAL's text colour).
  */
 
 #include <tgi.h>
 #include <tgi/tgi-kernel.h>
 #include <tgi/tgi-error.h>
+
+#ifdef __C64__
+
+#include <string.h>
+
+#define REG(a) (*(volatile unsigned char *)(a))
+#define BITMAP 0xE000u
+#define CELLS  0xCC00u
+
+extern unsigned long __tgi_b_bmp, __tgi_b_scr;
+
+static unsigned char saved, old_dd00, old_d011, old_d016, old_d018;
+
+static unsigned char multicolour(void) {
+    return tgi_drv == tgi_static_mcm;
+}
+
+__fastcall__ unsigned char __tgi_b_install(void) {
+    __tgi_b_bmp = BITMAP;
+    __tgi_b_scr = CELLS;
+    return TGI_ERR_OK;
+}
+
+__fastcall__ void __tgi_b_uninstall(void) {
+}
+
+__fastcall__ void __tgi_b_clear(void) {
+    memset((void *)BITMAP, 0, 8000);
+    /* hires: foreground 1 (white), background 0; multicolour: both 0 */
+    memset((void *)CELLS, multicolour() ? 0x00 : 0x10, 1000);
+    if (multicolour()) memset((void *)0xD800, 0, 1000);
+}
+
+__fastcall__ void __tgi_b_init(void) {
+    old_dd00 = REG(0xDD00) & 3;
+    old_d011 = REG(0xD011) & 0x7F;  /* (bit 7 reads the raster's bit 8) */
+    old_d016 = REG(0xD016);
+    old_d018 = REG(0xD018);
+    saved = 1;
+    __tgi_b_clear();
+    REG(0xDD02) |= 3;
+    REG(0xDD00) &= 0xFC;            /* VIC bank 3: $C000-$FFFF */
+    REG(0xD018) = 0x38;             /* the cells at $CC00, the bitmap at $E000 */
+    REG(0xD011) = (unsigned char)(old_d011 | 0x20);
+    REG(0xD016) = (unsigned char)(multicolour() ? (old_d016 | 0x10) : (old_d016 & 0xEF));
+}
+
+__fastcall__ void __tgi_b_done(void) {
+    if (!saved) return;
+    saved = 0;
+    REG(0xD011) = old_d011;
+    REG(0xD016) = old_d016;
+    REG(0xD018) = old_d018;
+    REG(0xDD00) = (unsigned char)((REG(0xDD00) & 0xFC) | old_dd00);
+    if (multicolour()) memset((void *)0xD800, REG(0x0286), 1000);
+}
+
+#else
+
 #include <far_ptr.h>
 #include <dma.h>
 #include <stdio.h>
@@ -106,3 +171,5 @@ __fastcall__ void __tgi_b_done(void) {
     REG(0xD05D) |= old_hot;
     esc(old_size == 0x88 ? '5' : old_size == 0x80 ? '8' : '4');
 }
+
+#endif

@@ -49,6 +49,15 @@ void tgi_load_driver(const char *name) {
         tgi_error = TGI_ERR_INSTALLED;
         return;
     }
+#ifdef __C64__
+    /* the C64's: "c64-hi.tgi" (tgi_stddrv) and "c64-mcm.tgi" (tgi_bmp.s45) */
+    if (name && same(name, tgi_stddrv))
+        tgi_install(&tgi_static_stddrv);
+    else if (name && same(name, __tgi_mcm_name))
+        tgi_install(&tgi_static_mcm);
+    else
+        tgi_error = TGI_ERR_CANNOT_LOAD;
+#else
     if (name && same(name, tgi_stddrv))
         tgi_install(&tgi_static_stddrv);
     else if (name && same(name, __tgi_fcm2_name))
@@ -67,4 +76,5 @@ void tgi_load_driver(const char *name) {
         tgi_install(&tgi_static_text80);
     else
         tgi_error = TGI_ERR_CANNOT_LOAD;
+#endif
 }
