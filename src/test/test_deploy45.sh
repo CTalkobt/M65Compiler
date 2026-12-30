@@ -226,6 +226,38 @@ else
     echo "SKIP: u64 with uploads refused (no mmemu-cli, or no lib/build/c64)"
 fi
 
+# u64's PRG upload deleted from the Ultimate's /Temp afterwards (each POST
+# body stays there, firmware 3.14; about 300 and uploads are refused): the
+# mock's FTP server (--ftp) and /Temp; --keep-temp leaves it
+if [ -n "$MMEMU" ] && [ -s $T/mark.prg ]; then
+    python3 src/test/u64_mock.py --mmemu "$MMEMU" --ftp > $T/mock.log 2>&1 &
+    MOCK=$!
+    for i in $(seq 100); do grep -q 'listening on' $T/mock.log && break; sleep 0.1; done
+    MP=$(sed -n 's/^listening on //p' $T/mock.log)
+    FP=$(sed -n 's/^ftp on //p' $T/mock.log)
+    temp() { python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:$MP/mock/temp').read().decode().split())"; }
+    if [ -n "$MP" ] && [ -n "$FP" ]; then
+        if U64_FTP_PORT=$FP "$D45" u64 -i 127.0.0.1:$MP $T/mark.prg > $T/out 2>&1 && [ "$(temp)" = "[]" ]; then
+            pass "u64: the PRG's upload deleted from /Temp (FTP)"
+        else
+            fail "u64 /Temp clean-up: $(temp) $(head -c 300 $T/out)"
+        fi
+        if U64_FTP_PORT=$FP "$D45" u64 -i 127.0.0.1:$MP --keep-temp $T/mark.prg > $T/out 2>&1 && [ "$(temp)" = "['temp0001']" ]; then
+            pass "u64 --keep-temp: the upload left in /Temp"
+        else
+            fail "u64 --keep-temp: $(temp) $(head -c 300 $T/out)"
+        fi
+        if U64_FTP_PORT=1 "$D45" u64 -i 127.0.0.1:$MP $T/mark.prg > $T/out 2>&1; then
+            pass "u64: no FTP server: the PRG runs all the same"
+        else
+            fail "u64 without FTP: $(head -c 300 $T/out)"
+        fi
+    else
+        fail "u64 /Temp: the mock did not start ($(cat $T/mock.log))"
+    fi
+    kill $MOCK 2>/dev/null; wait $MOCK 2>/dev/null
+fi
+
 echo ""
 echo "deploy45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

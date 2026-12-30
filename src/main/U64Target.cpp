@@ -122,6 +122,9 @@ bool U64Target::launch(const std::string& prg, std::string& err) {
     std::ifstream in(prg, std::ios::binary);
     std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (data.size() < 3) { err = "cannot read " + prg; return false; }
+    std::vector<std::string> temp;   // /Temp before the upload: the file it leaves is deleted after (U64Http.hpp)
+    std::string ftpErr;
+    const bool listed = u64TempFiles(host, password, timeoutSec, temp, ftpErr);
     HttpResult r = http(host, "POST", "v1/runners:load_prg", password, data, timeoutSec, "dbg45");
     if (r.status == 403) { err = "refused (403): wrong network password (--u64-password or U64_PASSWORD)"; return false; }
     if (u64Refused(r)) {
@@ -129,16 +132,21 @@ bool U64Target::launch(const std::string& prg, std::string& err) {
         std::string why = r.error.empty() ? "HTTP " + std::to_string(r.status) + " " + r.body.substr(0, 120) : r.error;
         if (!u64LoadByDma(host, password, data, false, timeoutSec, "dbg45", err)) { err = "load_prg: " + why + "; by DMA: " + err; return false; }
     }
-    // (the reset's READY. on the screen: then the program is in, and BASIC waits)
+    // (READY. after the LOAD"/TEMP/..." the Ultimate types: then the program is in, and BASIC waits; the
+    // boot screen's READY. above it comes first)
     static const uint8_t ready[] = {18, 5, 1, 4, 25, 46};   // READY. (screen codes)
+    static const uint8_t loading[] = {12, 15, 1, 4, 9, 14, 7};   // LOADING
     bool atReady = false;
     for (int i = 0; i < 100 && !atReady; i++) {
         std::vector<uint8_t> scr;
         if (!rawRead(0x0400, 1000, scr)) { err = "the screen: " + lastError; return false; }
-        atReady = std::search(scr.begin(), scr.end(), std::begin(ready), std::end(ready)) != scr.end();
+        auto l = std::search(scr.begin(), scr.end(), std::begin(loading), std::end(loading));
+        auto from = l == scr.end() ? scr.begin() : l;
+        atReady = std::search(from, scr.end(), std::begin(ready), std::end(ready)) != scr.end() && (l != scr.end() || i >= 15);
         if (!atReady) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     if (!atReady) { err = "the C64 did not come back to READY. after load_prg"; return false; }
+    if (listed) u64RemoveNewTemp(host, password, timeoutSec, temp, ftpErr);   // (the program is in memory)
     std::vector<uint8_t> box;
     if (!rawRead(mailbox, kBox, box)) { err = "the monitor's mailbox: " + lastError; return false; }
     if (box[kMagic] != 'D' || box[kMagic + 1] != 'M') {

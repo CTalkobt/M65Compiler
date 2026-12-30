@@ -13,8 +13,12 @@
 # --refuse-uploads: as a C64 Ultimate (firmware 3.14) after many uploads,
 # every POST's body refused: writemem HTTP 400 "Could not read data from
 # attachment", runners:* HTTP 200 with "Cannot open file" in its errors
+# --ftp: also the Ultimate's FTP server (USER/PASS/PASV/NLST/DELE/QUIT),
+# with its /Temp: each POST body leaves a tempNNNN file there (firmware
+# 3.14); it prints "ftp on PORT" (U64_FTP_PORT for deploy45 / dbg45). GET
+# /mock/temp answers the names in /Temp, one a line.
 # It prints "listening on PORT" when it is ready.
-import argparse, http.server, os, re, subprocess, sys, tempfile, threading, time
+import argparse, http.server, os, re, socket, socketserver, subprocess, sys, tempfile, threading, time
 from urllib.parse import urlparse, parse_qs
 
 MARK = '@@U64MOCK@@'
@@ -105,11 +109,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.server.password and self.headers.get('X-Password') != self.server.password:
             return self.reply(403, b'{"errors":["forbidden"]}', 'application/json')
         data = self.body() if method in ('POST', 'PUT') else b''
+        if method == 'GET' and path == 'mock/temp':
+            with self.server.temp_lock:
+                return self.reply(200, ''.join(n + '\n' for n in sorted(self.server.temp)).encode(), 'text/plain')
         if self.server.refuse and method == 'POST':
             if path == 'v1/machine:writemem':
                 return self.reply(400, b'{"errors":["Could not read data from attachment"]}', 'application/json')
             if path.startswith('v1/runners:'):
                 return self.reply(200, b'{"errors":["Cannot open file"]}', 'application/json')
+        if method == 'POST' and data:   # the body kept as a file in /Temp, never deleted
+            with self.server.temp_lock:
+                self.server.temp.add(f'temp{self.server.temp_next:04X}')
+                self.server.temp_next += 1
         if method == 'GET' and path == 'v1/info':
             return self.reply(200, b'{"product":"C64 Ultimate (mock)","firmware_version":"mock"}', 'application/json')
         if method == 'GET' and path == 'v1/machine:readmem':
@@ -136,6 +147,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_PUT(self): self.route('PUT')
     def do_POST(self): self.route('POST')
 
+class Ftp(socketserver.StreamRequestHandler):
+    # the Ultimate's FTP server, as much of it as deploy45 uses
+    def handle(self):
+        srv = self.server.http
+        def say(line):
+            self.wfile.write((line + '\r\n').encode())
+        say('220 C64 Ultimate FTP (mock)')
+        data = None
+        for raw in self.rfile:
+            line = raw.decode(errors='replace').strip()
+            cmd, _, arg = line.partition(' ')
+            cmd = cmd.upper()
+            if cmd == 'USER':
+                say('331 User name okay, need password.')
+            elif cmd == 'PASS':
+                say('230 User logged in.' if not srv.password or arg == srv.password else '530 Not logged in.')
+            elif cmd == 'PASV':
+                data = socket.socket()
+                data.bind(('127.0.0.1', 0))
+                data.listen(1)
+                p = data.getsockname()[1]
+                say(f'227 Entering Passive Mode (127,0,0,1,{p >> 8},{p & 255})')
+            elif cmd == 'NLST' and data:
+                say('150 Opening data connection.')
+                c, _ = data.accept()
+                with srv.temp_lock:
+                    names = sorted(srv.temp) if arg.rstrip('/') == '/Temp' else []
+                c.sendall(''.join(n + '\r\n' for n in names).encode())
+                c.close()
+                data.close()
+                data = None
+                say('226 Transfer complete.')
+            elif cmd == 'DELE':
+                name = arg[len('/Temp/'):] if arg.startswith('/Temp/') else None
+                with srv.temp_lock:
+                    ok = name in srv.temp
+                    srv.temp.discard(name)
+                say('250 Deleted.' if ok else '550 No such file.')
+            elif cmd == 'QUIT':
+                say('221 Bye.')
+                return
+            else:
+                say('502 Not implemented.')
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--port', type=int, default=0)
@@ -143,11 +198,19 @@ def main():
     ap.add_argument('--password', default='')
     ap.add_argument('--mmemu', default=os.environ.get('MMEMU', 'mmemu-cli'))
     ap.add_argument('--refuse-uploads', action='store_true')
+    ap.add_argument('--ftp', action='store_true')
     a = ap.parse_args()
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', a.port), Handler)
     srv.machine = Machine(a.mmemu, a.machine)
     srv.password = a.password
     srv.refuse = a.refuse_uploads
+    srv.temp, srv.temp_next, srv.temp_lock = set(), 0, threading.Lock()
+    if a.ftp:
+        ftp = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Ftp)
+        ftp.daemon_threads = True
+        ftp.http = srv
+        threading.Thread(target=ftp.serve_forever, daemon=True).start()
+        print(f'ftp on {ftp.server_address[1]}', flush=True)
     print(f'listening on {srv.server_address[1]}', flush=True)
     try:
         srv.serve_forever()

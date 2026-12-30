@@ -207,8 +207,10 @@ program brings one: `lib/c64/dbgmon.s45`, about 200 bytes, which `ln45 -g` links
   `RTI`'s return address from the stack, `JMP ($nnnn)`'s target) and resumes. No `BRK` goes at `$D000` and up
   (I/O, the KERNAL's ROM) or where BASIC's ROM is banked in: a `JSR` into ROM is stepped over; a breakpoint there
   is refused.
-- `run` loads the program (`runners:load_prg`: the machine is reset), waits for `READY.`, writes the breakpoints and
-  types `RUN` into the KERNAL's keyboard buffer. `kill` resets the machine.
+- `run` loads the program (`runners:load_prg`: the machine is reset), waits for the `READY.` after the Ultimate's
+  `LOADING` (the boot screen's comes first), writes the breakpoints and types `RUN` into the KERNAL's keyboard buffer.
+  The upload's file is then deleted from the Ultimate's `/Temp` over FTP (see [deploy45](deploy45.md)); breakpoints and
+  other writes go in the URL, leaving none. `kill` resets the machine.
 - An Ultimate that refuses uploads (firmware 3.14 after many in a session: "Cannot open file", "Could not read data
   from attachment"; see [deploy45](deploy45.md)): the program goes in by DMA (the machine reset, its bytes and BASIC's
   pointers written) and every write (breakpoints, memory, registers) as `PUT machine:writemem` with the bytes in the

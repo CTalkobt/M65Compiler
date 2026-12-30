@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### deploy45 u64, dbg45 --u64: uploads deleted from the Ultimate's /Temp
+- The C64 Ultimate (firmware 3.14) keeps every POST body as `/Temp/tempNNNN` and never deletes it; with some 300 there
+  every upload is refused (the cause of the refusals the DMA fallback works around). deploy45 u64 (a PRG) and dbg45's
+  `run` list `/Temp` over the Ultimate's FTP server before the upload and delete the new files after (`--keep-temp`
+  leaves them). `u64WriteMem` puts up to 2 KB in the URL (no file), and deletes a larger POST's file.
+- dbg45's `run` waits for the `READY.` after the Ultimate's `LOADING`, not the boot screen's.
+- The refusal's error says to delete the files in `/Temp` (or power-cycle).
+- `<c64u.h>`: `udos_stat` works on the real Ultimate (the firmware reads the name up to a 0 it does not add itself);
+  `udos_fstat` on a file being written gives the size it had when opened. Checked on a C64 Ultimate (firmware 3.14):
+  `<net.h>` (TCP, DHCP info, by name), `<http.h>` (redirect, chunked, Content-Length) and the `udos_*` calls.
+
 ### tune45 convert --sid: a PSID file for a C64's SID (#1323)
 
 - `tune45 convert music.txt --sid -o music.sid`: a PSID v2 file of the C64 library's tune player and the tunes

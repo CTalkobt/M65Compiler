@@ -125,7 +125,10 @@ signed int udos_fstat(udos_info_t *out) {
 }
 
 signed int udos_stat(const char *name, udos_info_t *out) {
-    return info(named(0x08, 2, name), out);
+    /* the firmware reads the name up to a 0 it does not put there itself (3.14) */
+    unsigned char len = named(0x08, 2, name);
+    cmd[len++] = 0;
+    return info(len, out);
 }
 
 signed int udos_remove(const char *name) {
