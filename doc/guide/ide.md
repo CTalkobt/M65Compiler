@@ -21,6 +21,13 @@ The language server (`tools/ide/lsp-server`, Node.js 18 or newer; one file, `dis
   `#pragma`s; ca45's instructions (modes, bytes, cycles at 40 MHz), simulated instructions and directives; the
   workspace's symbols and the library headers', with the comment above each declaration; members after `.` and
   `->` (including `<mega65.h>`'s register structs, `vic4->`).
+- **By CPU** (#1309): an assembly file's CPU is its `.cpu`, else `--cpu` / `--target` in `m65.asflags` (or
+  `m65.target`). For the 6502 (`.cpu 6502`, `--cpu 6502`) completion offers only its 56 instructions (151
+  opcodes) and hover shows their 6510 cycles; `ldz`, `bra`, `map`, the `(zp),z` modes and the simulated
+  instructions are not offered. With `--target=c64` (the 45GS02's code that ca45 lowers) all of them are, with
+  the 6510's cycles where an instruction is the 6502's own and "(lowered)" where it is not. After `jsr`, `lda`
+  and the like, completion and hover offer the machine's ROM and I/O names from `lib/symbols/c64.sym` or
+  `mega65.sym` (`CHROUT` = `$FFD2`).
 - **Navigation**: go to definition, find references (by name), the file's outline, workspace symbols; the
   workspace's C and assembly files and cc45's headers are indexed (`m65.indexer.exclude` leaves directories out).
 - **C and assembly side by side**: the request `m65/assembly` compiles the document with `cc45 -S` and gives
@@ -142,5 +149,5 @@ npm run lint
 npm run gen-data -w lsp-server   # lsp-server/data/*.json again from the suite's sources (needs make, make lib)
 ```
 
-`gen-data` rebuilds the hover and completion data from ca45's opcode table, the cycle table, `doc/bin/ca45.md`,
-`doc/bin/cc45.md` and the library headers: run it after changing any of them.
+`gen-data` rebuilds the hover and completion data from ca45's opcode table, the cycle tables, `doc/bin/ca45.md`,
+`doc/bin/cc45.md`, the library headers and `lib/symbols/*.sym`: run it after changing any of them.

@@ -10505,6 +10505,10 @@ var DocumentManager = class {
     }
   }
   /** The project's arguments (m65.cflags / m65.asflags, #1209); open documents checked again on a change */
+  /** the project's assembler arguments (the CPU for completion and hover, #1309) */
+  getAsflags() {
+    return this.asflags;
+  }
   setFlags(cflags2, asflags) {
     const changed = JSON.stringify([cflags2, asflags]) !== JSON.stringify([this.cflags, this.asflags]);
     this.cflags = cflags2;
@@ -10671,8 +10675,18 @@ function loadReferenceData(dir) {
     opcodes: /* @__PURE__ */ new Map(),
     directives: /* @__PURE__ */ new Map(),
     functions: /* @__PURE__ */ new Map(),
-    pragmas: []
+    pragmas: [],
+    machineSymbols: /* @__PURE__ */ new Map()
   };
+  try {
+    const p = path2.join(dir, "machine-symbols.json");
+    if (fs2.existsSync(p)) {
+      const m = JSON.parse(fs2.readFileSync(p, "utf-8")).machines || {};
+      for (const k of Object.keys(m)) if (Array.isArray(m[k])) data.machineSymbols.set(k, m[k]);
+    }
+  } catch (err) {
+    console.error(`[data] machine-symbols.json: ${err}`);
+  }
   for (const k of load(dir, "c-keywords.json", "keywords")) data.keywords.set(k.name, k);
   for (const o of load(dir, "opcodes.json", "opcodes")) data.opcodes.set(o.mnemonic.toLowerCase(), o);
   for (const d of load(dir, "directives.json", "directives")) data.directives.set(d.name.toLowerCase(), d);
@@ -10693,7 +10707,37 @@ function wordAt(line, column) {
   if (start === end) return null;
   return { word: line.substring(start, end), start, end };
 }
-function opcodeMarkdown(o) {
+function cpuOf(text, asflags) {
+  const d = /^[ \t]*(?:[A-Za-z_@][\w.]*:)?[ \t]*\.cpu[ \t]+"?_?([A-Za-z0-9]+)/im.exec(text);
+  if (d) {
+    const n = d[1].toLowerCase();
+    if (n === "6502" || n === "6510") return "6502";
+    if (n === "45gs02" || n === "4510" || n === "m65") return "45gs02";
+  }
+  let cpu = "45gs02";
+  for (let i = 0; i < asflags.length; i++) {
+    const a = asflags[i];
+    const v = a === "--cpu" ? asflags[i + 1] ?? "" : a.startsWith("--cpu=") ? a.slice(6) : null;
+    if (v !== null) {
+      if (v === "6502" || v === "6510") return "6502";
+      continue;
+    }
+    const t = a === "--target" ? asflags[i + 1] ?? "" : a.startsWith("--target=") ? a.slice(9) : null;
+    if (t === "c64" || t === "c64u") cpu = "c64";
+  }
+  return cpu;
+}
+function machineOf(cpu) {
+  return cpu === "45gs02" ? "mega65" : "c64";
+}
+function opcodeFor(o, cpu) {
+  if (cpu !== "6502") return o;
+  if (o.simulated) return void 0;
+  const modes = o.modes.filter((m) => m.on6502);
+  if (!modes.length) return void 0;
+  return o.mnemonic === "EOM" ? { ...o, mnemonic: "NOP", description: "No operation", modes } : { ...o, modes };
+}
+function opcodeMarkdown(o, cpu = "45gs02") {
   let s = `**${o.mnemonic}**${o.simulated ? " (ca45 simulated instruction)" : ""} \u2014 ${o.description}`;
   if (o.syntax) s += `
 
@@ -10701,11 +10745,26 @@ function opcodeMarkdown(o) {
   if (o.flags.length) s += `
 
 Flags: ${o.flags.join(" ")}`;
-  if (o.modes.length) {
-    s += "\n\n| mode | bytes | cycles (40 MHz) |\n|---|---|---|\n";
-    s += o.modes.map((m) => `| ${m.mode || "(implied)"} | ${m.bytes} | ${m.cycles40 ?? ""} |`).join("\n");
+  if (cpu === "45gs02") {
+    if (o.modes.length) {
+      s += "\n\n| mode | bytes | cycles (40 MHz) |\n|---|---|---|\n";
+      s += o.modes.map((m) => `| ${m.mode || "(implied)"} | ${m.bytes} | ${m.cycles40 ?? ""} |`).join("\n");
+    }
+    return s;
   }
+  if (o.modes.length) {
+    s += "\n\n| mode | bytes | cycles (6510) |\n|---|---|---|\n";
+    s += o.modes.map((m) => `| ${m.mode || "(implied)"} | ${m.on6502 ? m.bytes : "(lowered)"} | ${m.on6502 ? m.cycles6502 ?? "" : ""} |`).join("\n");
+  }
+  if (cpu === "c64" && (o.simulated || o.modes.some((m) => !m.on6502)))
+    s += "\n\n(lowered): not the 6502's; ca45 --target=c64 writes it as several 6502 instructions (the Z register is $02)";
   return s;
+}
+function machineSymbolMarkdown(s, machine) {
+  const hex = "$" + s.address.toString(16).toUpperCase().padStart(4, "0");
+  return `**${s.name}** = ${hex}${s.description ? " \u2014 " + s.description : ""}
+
+(${machine === "c64" ? "C64" : "MEGA65"} symbols, lib/symbols/${machine}.sym)`;
 }
 function identAt(line, column, asm) {
   const ch = asm ? /[A-Za-z0-9_.@]/ : /[A-Za-z0-9_]/;
@@ -11711,10 +11770,11 @@ var TypeResolver = class {
 
 // src/providers/hover.ts
 var HoverProvider = class _HoverProvider {
-  constructor(data, index, open = () => void 0) {
+  constructor(data, index, open = () => void 0, asflags = () => []) {
     this.data = data;
     this.index = index;
     this.open = open;
+    this.asflags = asflags;
     this.scanner = new CSymbolScanner();
   }
   onHover(params, document) {
@@ -11724,16 +11784,22 @@ var HoverProvider = class _HoverProvider {
     const w = wordAt(line, position.character);
     if (!w) return null;
     const range = { start: { line: position.line, character: w.start }, end: { line: position.line, character: w.end } };
-    let md = asm ? this.asm(w.word) : this.c(line, w.word);
+    const cpu = asm ? cpuOf(document.getText(), this.asflags()) : "45gs02";
+    let md = asm ? this.asm(w.word, cpu) : this.c(line, w.word);
     if (!md && !asm) md = this.member(document, position, line);
     if (!md) {
       const id = identAt(line, position.character, asm);
       if (id) md = this.symbol(id, document.uri);
+      if (!md && id && asm) {
+        const machine = machineOf(cpu);
+        const s = this.data.machineSymbols.get(machine)?.find((x) => x.name === id);
+        if (s) md = machineSymbolMarkdown(s, machine);
+      }
     }
     if (!md) return null;
     return { contents: { kind: import_node2.MarkupKind.Markdown, value: md }, range };
   }
-  asm(word) {
+  asm(word, cpu = "45gs02") {
     const lw = word.toLowerCase();
     if (lw.startsWith(".")) {
       const d = this.data.directives.get(lw.slice(1));
@@ -11742,8 +11808,10 @@ var HoverProvider = class _HoverProvider {
 ${d.description}`;
       return null;
     }
-    const o = this.data.opcodes.get(lw) ?? this.data.opcodes.get(lw.replace(/\.(abs|zp|imm|ind|xind|indy|indz|accum|a)$/, ""));
-    return o ? opcodeMarkdown(o) : null;
+    const o = this.data.opcodes.get(lw === "nop" && cpu === "6502" ? "eom" : lw) ?? this.data.opcodes.get(lw.replace(/\.(abs|zp|imm|ind|xind|indy|indz|accum|a)$/, ""));
+    if (!o) return null;
+    const f = opcodeFor(o, cpu);
+    return f ? opcodeMarkdown(f, cpu) : `**${o.mnemonic}** \u2014 not a 6502 instruction (.cpu 6502): the 45GS02's`;
   }
   c(line, word) {
     const pragma = /^\s*#\s*pragma\s+((?:cc45\s+)?[A-Za-z_0-9]+)/.exec(line);
@@ -11837,10 +11905,13 @@ ${r.member.method ? "method" : "member"} of ${r.agg.kind} ${r.agg.tag} (${file}:
 var import_node3 = __toESM(require_main3());
 var MAX_ITEMS = 200;
 var CompletionProvider = class {
-  constructor(data, index) {
+  constructor(data, index, asflags = () => []) {
     this.index = index;
+    this.asflags = asflags;
     this.cItems = [];
-    this.asmItems = [];
+    /** the instructions by CPU, the ROM and I/O names by machine (#1309) */
+    this.asmItems = /* @__PURE__ */ new Map();
+    this.machineItems = /* @__PURE__ */ new Map();
     this.directiveItems = [];
     this.pragmaItems = [];
     this.scanner = new CSymbolScanner();
@@ -11860,13 +11931,27 @@ var CompletionProvider = class {
         documentation: { kind: import_node3.MarkupKind.Markdown, value: `${f.doc ? f.doc + "\n\n" : ""}<${f.header}>` }
       });
     }
-    for (const o of data.opcodes.values()) {
-      this.asmItems.push({
-        label: o.mnemonic.toLowerCase(),
-        kind: o.simulated ? import_node3.CompletionItemKind.Snippet : import_node3.CompletionItemKind.Keyword,
-        detail: o.description.length > 80 ? o.description.slice(0, 77) + "..." : o.description,
-        documentation: { kind: import_node3.MarkupKind.Markdown, value: opcodeMarkdown(o) }
-      });
+    for (const cpu of ["45gs02", "6502", "c64"]) {
+      const items = [];
+      for (const raw of data.opcodes.values()) {
+        const o = opcodeFor(raw, cpu);
+        if (!o) continue;
+        items.push({
+          label: o.mnemonic.toLowerCase(),
+          kind: o.simulated ? import_node3.CompletionItemKind.Snippet : import_node3.CompletionItemKind.Keyword,
+          detail: o.description.length > 80 ? o.description.slice(0, 77) + "..." : o.description,
+          documentation: { kind: import_node3.MarkupKind.Markdown, value: opcodeMarkdown(o, cpu) }
+        });
+      }
+      this.asmItems.set(cpu, items);
+    }
+    for (const [machine, list] of data.machineSymbols) {
+      this.machineItems.set(machine, list.map((s) => ({
+        label: s.name,
+        kind: import_node3.CompletionItemKind.Constant,
+        detail: `$${s.address.toString(16).toUpperCase().padStart(4, "0")}${s.description ? "  " + s.description : ""}`,
+        sortText: "3" + s.name
+      })));
     }
     for (const d of data.directives.values()) {
       this.directiveItems.push({
@@ -11899,7 +11984,9 @@ var CompletionProvider = class {
         return this.filter(items, prefix);
       }
       const atStart = /^\s*([A-Za-z_@][\w.]*:\s*)?[A-Za-z0-9_.]*$/.test(line);
-      items = atStart ? [...this.asmItems, ...this.symbols(document.uri, true)] : this.symbols(document.uri, true);
+      const cpu = cpuOf(document.getText(), this.asflags());
+      const names = this.machineItems.get(machineOf(cpu)) ?? [];
+      items = atStart ? [...this.asmItems.get(cpu) ?? [], ...this.symbols(document.uri, true)] : [...this.symbols(document.uri, true), ...names];
     } else {
       const pragma = /^\s*#\s*pragma\s+([\w ]*)$/.exec(line);
       if (pragma) {
@@ -12307,8 +12394,9 @@ connection.onInitialize((params) => {
     if (uri.startsWith("file:")) workspaceIndex.indexFile((0, import_url4.fileURLToPath)(uri));
   };
   const open = (uri) => documentManager.textDocuments.get(uri);
-  hoverProvider = new HoverProvider(data, workspaceIndex, open);
-  completionProvider = new CompletionProvider(data, workspaceIndex);
+  const asflags = () => documentManager.getAsflags();
+  hoverProvider = new HoverProvider(data, workspaceIndex, open, asflags);
+  completionProvider = new CompletionProvider(data, workspaceIndex, asflags);
   definitionProvider = new DefinitionProvider(workspaceIndex);
   workspaceSymbolProvider = new WorkspaceSymbolProvider(connection, workspaceIndex);
   documentSymbolProvider = new DocumentSymbolProvider();

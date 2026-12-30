@@ -4078,7 +4078,7 @@ else
     failed=$((failed + 1))
 fi
 # The same with ssh_known.s45 in a mapped overlay (ln45 --far-object, as
-# examples/c/sshterm links it): its disk I/O and the KERNAL reading its
+# examples/mega65/c/sshterm links it): its disk I/O and the KERNAL reading its
 # file names from the window; a disk each (the overlay file on it)
 for shmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r sshname sshflags <<< "$shmode"

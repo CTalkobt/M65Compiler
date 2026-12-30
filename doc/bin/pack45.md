@@ -188,6 +188,36 @@ Linked as above, with the library.
 
 `ln45 --pack-overlays` packs the overlay files with the same format and the start-up code unpacks them ([ln45](ln45.md#packed-overlay-files)); nm45 and objdump45 read packed overlay files.
 
+## On the C64
+
+`<unpack.h>` works the same in a C64 program (`cc45 --target=c64`, #1307): `unpack`, `unpack_to`, `UNPACK_FORMAT1` /
+`UNPACK_FORMAT2`, in place. The decoders are 6502 code (`lib/c64/unpack.s45`, `unpack1.s45`, `unpack2.s45`): no
+DMA, every byte copied by the CPU (a repeat a byte at a time, so one that overlaps what it writes repeats, as the
+MEGA65's DMA does). Pack for the C64's 64 KB, with `-d` below `0x10000`:
+
+```
+pack45 --raw -d 0x6000 level1.bin level1.pk
+```
+
+A stream whose destination is `$10000` or more (pack45's default `-d 0x40000`), or a source or `unpack_to`
+destination there, gives `UNPACK_ERROR`, nothing written.
+
+Code sizes (the `TEXT` sections, objdump45 `-h`), and the C64's times on `test_c64_unpack.c`'s streams (CIA
+timer, PAL):
+
+| | MEGA65 (45GS02, DMA) | C64 (6502, 1 MHz) |
+|---|---|---|
+| dispatch (`unpack.s45`) | 104 bytes | 113 bytes |
+| format 1 decoder | 315 bytes | 224 bytes |
+| format 2 decoder | 578 bytes, 0.9 KB BSS | 538 bytes, 0.9 KB BSS |
+| format 1, 5000 bytes | (mostly DMA; see Format 2's note) | 34,892 cycles: 35 ms, about 7 a byte |
+| format 2, 64 x 40, 16 colours | | 70,536 cycles: 71 ms, about 28 a pixel |
+| format 2, 256 x 3, 2 colours | | 23,001 cycles |
+
+The C64's format 1 is smaller than the MEGA65's (no DMA jobs to set up) but writes every byte itself; its format 2
+is the MEGA65's code with `(zp),y` reads and the row copied by the CPU. A 128 x 128 image (about 5 frames on the
+MEGA65, below) would take about half a second at 28 cycles a pixel.
+
 ## Format 1
 
 ```
@@ -255,4 +285,4 @@ pack45: the program unpacks it with UNPACK_FORMAT2; at file scope (<unpack.h>; w
 
 Decoding takes about 5 frames for a 128x128 image (a tenth of a second; format 1 about 0.6 frames, its work mostly DMA): a code a pixel, by table, and a DMA copy a row.
 
-Source: `include/Pack45.hpp`, `src/main/Pack45.cpp` (also used by ln45 and nm45/objdump45), `src/main/pack45_main.cpp`, `include/PackAudio.hpp` and `src/main/PackAudio.cpp` (`--suggest-rate`, `--sound`; minimp3 in `third_party/minimp3`); the dispatch `lib/stdlib_asm/unpack.s45` and the decoders `unpack1.s45` and `unpack2.s45`. Tests: `test_pack45_image.sh` (format 2: round trips through the model and an independent decoder, PNG with and without a palette, the errors), `test_compiler.sh` (round trips; `--suggest-rate` and `--sound` on the WAV, AU and MP3 files in `src/test-resources/pack45/`), `src/test-resources/test_unpack_xemu.c` (chip RAM, in place, attic RAM, `unpack_to`, another format), `test_unpack2_xemu.c` (format 2: the same, and both formats in one program), `test_unpack2only_xemu.c` (format 2 alone: a format 1 stream gives `UNPACK_ERROR`, no format 1 decoder in the map); `test_load_far_xemu.c` (`load_unpack` of a file that is not a stream: `UNPACK_ERROR`, `LOAD_NOT_PACKED`).
+Source: `include/Pack45.hpp`, `src/main/Pack45.cpp` (also used by ln45 and nm45/objdump45), `src/main/pack45_main.cpp`, `include/PackAudio.hpp` and `src/main/PackAudio.cpp` (`--suggest-rate`, `--sound`; minimp3 in `third_party/minimp3`); the dispatch `lib/stdlib_asm/unpack.s45` and the decoders `unpack1.s45` and `unpack2.s45` (the C64's: `lib/c64/unpack*.s45`). Tests: `test_pack45_image.sh` (format 2: round trips through the model and an independent decoder, PNG with and without a palette, the errors), `test_compiler.sh` (round trips; `--suggest-rate` and `--sound` on the WAV, AU and MP3 files in `src/test-resources/pack45/`), `src/test-resources/test_unpack_xemu.c` (chip RAM, in place, attic RAM, `unpack_to`, another format), `test_unpack2_xemu.c` (format 2: the same, and both formats in one program), `test_unpack2only_xemu.c` (format 2 alone: a format 1 stream gives `UNPACK_ERROR`, no format 1 decoder in the map); `test_load_far_xemu.c` (`load_unpack` of a file that is not a stream: `UNPACK_ERROR`, `LOAD_NOT_PACKED`); `test_c64_unpack.c` (the C64's decoders: both formats, in place, `unpack_to`, beyond 64 KB; its streams from `src/test/gen_c64_unpack_stream.sh`, checked by `test_target.sh`).

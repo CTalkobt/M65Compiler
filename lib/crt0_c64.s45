@@ -34,6 +34,7 @@ cc45.icallinfo = 1
 .weak _init_features
 .weak __zp_init
 .weak ___exit_hook          ; (a test run's)
+.weak ___dbgmon_init
 .weak ___mainargs
 .weak ___atexit_run
 .extern _main
@@ -120,6 +121,9 @@ __start:
     bne @last
 @bss_done:
 
+.linkif ___dbgmon_init
+    jsr ___dbgmon_init      ; dbg45's monitor (c64/dbgmon.s45: ln45 -g links it)
+.endlinkif
 .linkif __zp_init
     jsr __zp_init           ; __zp variables' initial values (ln45 generates it)
 .endlinkif
@@ -168,6 +172,9 @@ __zp_init:
     rts
 .split "hooks"
 ___exit_hook:
+    rts
+.split "dbgmon"
+___dbgmon_init:
     rts
 .split "args_exit"
 ___mainargs:

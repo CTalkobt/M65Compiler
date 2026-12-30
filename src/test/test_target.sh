@@ -181,6 +181,12 @@ printf '    .cpu 6502\n    * = $1000\n    lax $12\n' > $T/u4.s
 # the unstable ones are not there; 45GS02 instructions still refused
 printf '    .cpu 6510x\n    * = $1000\n    ldz #1\n' > $T/u5.s
 ! ./bin/ca45 $T/u5.s -o $T/u5.bin > /dev/null 2>&1 && pass || fail ".cpu 6510x took ldz"
+# test_c64_unpack.c's streams (#1307): the committed header is what pack45 makes now
+if src/test/gen_c64_unpack_stream.sh ./bin/pack45 $T/cu.h 2> $T/cu.err && cmp -s $T/cu.h src/test-resources/c64_unpack_stream.h; then
+    pass
+else
+    fail "src/test-resources/c64_unpack_stream.h is not what pack45 makes now: run src/test/gen_c64_unpack_stream.sh ./bin/pack45 src/test-resources/c64_unpack_stream.h $(cat $T/cu.err)"
+fi
 
 echo "Target tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

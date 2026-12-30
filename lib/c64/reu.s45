@@ -1,0 +1,381 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; reu.s45 — the RAM Expansion Unit on the C64 (<reu.h>; #1305)
+;
+; The CBM 17xx REC at $DF00-$DF0A (1700 / 1764 / 1750, an Ultimate's REU, a
+; C64 Ultimate's built in, VICE's): it moves a byte a cycle between the C64
+; (the bus as the CPU sees it under $01) and its RAM, the CPU stopped
+; meanwhile (interrupts too: 1 KB about 1 ms).
+;
+; unsigned int reu_init(void): an REU found ($DF02-$DF05 read back what is
+; written; nothing there reads open bus), its size counted in 64 KB banks
+; (each bank's first byte written: the banks past the REU's end wrap onto
+; the first): ___reu_banks, returned (0: none; 256: 16 MB)
+; unsigned int reu_banks(void): reu_init's count (0 before it)
+; void reu_stash(unsigned long reu, const void *c64, unsigned int len)
+; void reu_fetch(void *c64, unsigned long reu, unsigned int len)
+;   C64 -> REU, REU -> C64; len 0 moves nothing (for the REU it is 64 KB)
+; ___reu_go: the transfer set up in $DF02-$DF08, command A ($90 stash,
+;   $91 fetch), $DF0A A's address control first (X; 0 after); A, flags
+;
+; memcpy, memmove and memset (c64/mem.s45) of 32 bytes or more come here
+; once reu_init found an REU (___reu_mem 1): the source stashed in the REU's
+; bank 0 and fetched back to the destination (memmove's overlap kept: the
+; whole source is in the REU before a byte is written), or the byte stashed
+; once and fetched with the REU's address held (memset). Each goes in
+; chunks of ___reu_chunk bytes (1 KB: the CPU, interrupts too, stops about
+; 1 ms a chunk), the interrupts held off only while one is set up and
+; runs. Bank 0 is the scratch: the far API never uses it (far bank 0 is the
+; C64's RAM), reu_stash / reu_fetch there may be overwritten.
+; void reu_mem(unsigned char on): those through the REU (1, after reu_init
+;   found one) or the CPU's loops (0)
+; void reu_chunk(unsigned int bytes): the chunk (0: 64 KB, one at a time)
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _reu_init, _reu_banks, _reu_stash, _reu_fetch, ___reu_go, ___reu_banks
+.global _reu_mem, _reu_chunk, ___reu_mem, ___reu_memcpy, ___reu_memset
+
+REU_ST   = $DF00
+REU_CMD  = $DF01
+REU_C64  = $DF02
+REU_ADDR = $DF04
+REU_LEN  = $DF07
+REU_IRQ  = $DF09
+REU_CTL  = $DF0A
+
+.segment "bss"
+___reu_banks:   .res 2
+__reu_b:        .res 1      ; a byte moved (reu_init, memset)
+___reu_mem:     .res 1      ; 1: memcpy / memmove / memset through the REU
+__rm_c:         .res 2      ; a run's C64 address
+__rm_r:         .res 2      ; its REU address in bank 0
+__rm_n:         .res 2      ; bytes still to move
+__rm_k:         .res 2      ; this chunk's
+__rm_cmd:       .res 1
+__rm_ctl:       .res 1      ; $DF0A: $40 the REU's address held (memset)
+
+.segment "data"
+___reu_chunk:   .word 1024
+
+.segment "code"
+
+proc ___reu_go
+    stx REU_CTL
+    sta REU_CMD             ; (the CPU stops until it is done)
+    lda #0
+    sta REU_CTL
+    rts
+endproc
+
+proc _reu_init
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda #0
+    sta ___reu_banks
+    sta ___reu_banks+1
+    ldx #3                  ; $DF02-$DF05 hold what is written
+@probe:
+    txa
+    eor #$5A
+    sta REU_C64,x
+    dex
+    bpl @probe
+    ldx #3
+@check:
+    txa
+    eor #$5A
+    cmp REU_C64,x
+    bne @none
+    dex
+    bpl @check
+    lda #0
+    sta REU_IRQ
+    sta REU_CTL
+    lda #1                  ; one byte a transfer, __reu_b
+    sta REU_LEN
+    lda #0
+    sta REU_LEN+1
+    ldy #$FF                ; bank Y's first byte Y: from the top down, so a
+@mark:                      ; bank past the end leaves the one it wraps to
+    sty __reu_b             ; holding the lower number
+    jsr @at
+    lda #$90
+    jsr ___reu_go           ; (X 0)
+    dey
+    cpy #$FF
+    bne @mark
+    ldy #1                  ; the first bank not holding its number: the size
+@count:
+    jsr @at
+    lda #$91
+    jsr ___reu_go
+    cpy __reu_b
+    bne @size
+    iny
+    bne @count
+    inc ___reu_banks+1      ; (256)
+    bne @out
+@size:
+    sty ___reu_banks
+@out:
+    lda #1                  ; memcpy and the rest through it from now on
+    sta ___reu_mem
+@none:
+    lda ___reu_banks
+    ldx ___reu_banks+1
+    rts
+@at:                        ; the transfer: __reu_b <-> bank Y's $0000
+    lda #<__reu_b
+    sta REU_C64
+    lda #>__reu_b
+    sta REU_C64+1
+    lda #0
+    sta REU_ADDR
+    sta REU_ADDR+1
+    sty REU_ADDR+2
+    lda #1
+    sta REU_LEN
+    lda #0
+    sta REU_LEN+1
+    ldx #0
+    rts
+    .func_flags zp_call
+endproc
+
+proc _reu_banks
+    lda ___reu_banks
+    ldx ___reu_banks+1
+    rts
+    .func_flags zp_call
+endproc
+
+; reu $10-$13, c64 $14/$15, len $16/$17
+proc _reu_stash
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X
+    .flag_clobbers C, N, Z, V
+    lda #$90
+    jmp __reu_sf
+    .func_flags zp_call
+endproc
+
+; c64 $10/$11, reu $12-$15, len $16/$17
+proc _reu_fetch
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    ldx $10                 ; (as reu_stash's: reu $10-$12, c64 $14/$15)
+    ldy $11
+    lda $12
+    sta $10
+    lda $13
+    sta $11
+    lda $14
+    sta $12
+    stx $14
+    sty $15
+    lda #$91
+    jmp __reu_sf
+    .func_flags zp_call
+endproc
+
+; A the command; reu $10-$12, c64 $14/$15, len $16/$17
+proc __reu_sf
+    tax
+    lda $16
+    ora $17
+    beq @out
+    lda $14
+    sta REU_C64
+    lda $15
+    sta REU_C64+1
+    lda $10
+    sta REU_ADDR
+    lda $11
+    sta REU_ADDR+1
+    lda $12
+    sta REU_ADDR+2
+    lda $16
+    sta REU_LEN
+    lda $17
+    sta REU_LEN+1
+    txa
+    ldx #0
+    jmp ___reu_go
+@out:
+    rts
+endproc
+
+proc _reu_mem
+    .zp_uses $10
+    lda $10
+    beq @set
+    lda ___reu_banks        ; (on only with an REU found)
+    ora ___reu_banks+1
+    beq @set
+    lda #1
+@set:
+    sta ___reu_mem
+    rts
+    .func_flags zp_call
+endproc
+
+proc _reu_chunk
+    .zp_uses $10, $11
+    lda $10
+    sta ___reu_chunk
+    lda $11
+    sta ___reu_chunk+1
+    ora $10
+    bne @out
+    lda #$FF                ; 0: 64 KB (65535: no length is more)
+    sta ___reu_chunk
+    sta ___reu_chunk+1
+@out:
+    rts
+    .func_flags zp_call
+endproc
+
+; memcpy / memmove: dst $10/$11, src $12/$13, n $14/$15 (32 or more);
+; dst back in A/X; the flags but N, Z, C kept
+proc ___reu_memcpy
+    php
+    lda $12                 ; the source to the REU
+    sta __rm_c
+    lda $13
+    sta __rm_c+1
+    lda #0
+    sta __rm_ctl
+    lda #$90
+    jsr __rm_run
+    lda $10                 ; and back to the destination
+    sta __rm_c
+    lda $11
+    sta __rm_c+1
+    lda #$91
+    jsr __rm_run
+    plp
+    lda $10
+    ldx $11
+    rts
+endproc
+
+; memset: s $10/$11, c $12, n $14/$15 (32 or more); s back in A/X
+proc ___reu_memset
+    php
+    lda $12                 ; the byte to the REU's $000000
+    sta __reu_b
+    lda #<__reu_b
+    sta __rm_c
+    lda #>__reu_b
+    sta __rm_c+1
+    lda #0
+    sta __rm_ctl
+    lda $15                 ; (one byte: n kept)
+    pha
+    lda $14
+    pha
+    lda #1
+    sta $14
+    lda #0
+    sta $15
+    lda #$90
+    jsr __rm_run
+    pla
+    sta $14
+    pla
+    sta $15
+    lda $10                 ; fetched n times, the REU's address held
+    sta __rm_c
+    lda $11
+    sta __rm_c+1
+    lda #$40
+    sta __rm_ctl
+    lda #$91
+    jsr __rm_run
+    plp
+    lda $10
+    ldx $11
+    rts
+endproc
+
+; A the command: $14/$15 bytes between the C64's __rm_c and the REU's bank
+; 0 from $0000 (held there with __rm_ctl $40), ___reu_chunk at a time
+proc __rm_run
+    sta __rm_cmd
+    lda #0
+    sta __rm_r
+    sta __rm_r+1
+    lda $14
+    sta __rm_n
+    lda $15
+    sta __rm_n+1
+@chunk:
+    lda __rm_n+1            ; this chunk: min(n, ___reu_chunk)
+    cmp ___reu_chunk+1
+    bcc @rest
+    bne @full
+    lda __rm_n
+    cmp ___reu_chunk
+    bcc @rest
+@full:
+    lda ___reu_chunk
+    sta __rm_k
+    lda ___reu_chunk+1
+    sta __rm_k+1
+    jmp @go
+@rest:
+    lda __rm_n
+    sta __rm_k
+    lda __rm_n+1
+    sta __rm_k+1
+@go:
+    php                     ; (an interrupt between the register writes
+    sei                     ; could use the REU itself)
+    lda __rm_c
+    sta REU_C64
+    lda __rm_c+1
+    sta REU_C64+1
+    lda __rm_r
+    sta REU_ADDR
+    lda __rm_r+1
+    sta REU_ADDR+1
+    lda #0
+    sta REU_ADDR+2
+    lda __rm_k
+    sta REU_LEN
+    lda __rm_k+1
+    sta REU_LEN+1
+    ldx __rm_ctl
+    lda __rm_cmd
+    jsr ___reu_go
+    plp
+    clc                     ; on: the C64's address, the REU's (not held)
+    lda __rm_c
+    adc __rm_k
+    sta __rm_c
+    lda __rm_c+1
+    adc __rm_k+1
+    sta __rm_c+1
+    lda __rm_ctl
+    bne @held
+    clc
+    lda __rm_r
+    adc __rm_k
+    sta __rm_r
+    lda __rm_r+1
+    adc __rm_k+1
+    sta __rm_r+1
+@held:
+    sec
+    lda __rm_n
+    sbc __rm_k
+    sta __rm_n
+    lda __rm_n+1
+    sbc __rm_k+1
+    sta __rm_n+1
+    ora __rm_n
+    bne @chunk
+    rts
+endproc

@@ -31,13 +31,18 @@ GRAPHICS_ALLOC5 = $02AE
 SYSTEM_ALLOC4 = $02A5
 SYSTEM_ALLOC5 = $02AF
 
+#ifdef __C64__
+.extern ___reu_banks        ; (the C64: banks 4 and 5 of the REU, reu.s45)
+#endif
 .global _far_malloc, _far_free, _far_reserve, _far_unreserve
 .global ___far_screen
 ; for far_heap_ext.s45 (far_size_long, __far_heap_avail, bank_reset, bank_reset_all)
 .global __fh_ptr, __fh_sel, __fh_find, __fh_sizl, __fh_sizh, __fh_t, __fh_base, __fh_end, __fh_st, __fh_n
 .weak ___far_attic_alloc_route, ___far_attic_free_route, ___far_attic_size_route
+#ifndef __C64__
 .extern ___ovl_store_bank, ___ovl_store_first, ___ovl_store_last
 .extern ___ovl_store2_bank, ___ovl_store2_first, ___ovl_store2_last
+#endif
 
 .segment "bss"
 __fh_offl:      .res 64     ; the records: offset low, high
@@ -81,6 +86,13 @@ proc __fh_sel
     bcc @no
     cmp #6
     bcs @no
+#ifdef __C64__
+    ldx ___reu_banks+1      ; (16 MB: every bank)
+    bne @in
+    cmp ___reu_banks        ; the REU's banks: none past its end
+    bcs @no
+@in:
+#endif
     sta __fh_bank
     and #1
     tax                     ; (k: 0, 1)
@@ -405,6 +417,7 @@ endproc
 proc __fh_recarve
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z, V
+#ifndef __C64__             ; (the C64: no code overlays)
     lda #<___ovl_store_bank
     cmp __fh_bank
     bne @s2
@@ -432,6 +445,7 @@ proc __fh_recarve
     sta __fh_last+1
     jsr __fh_carve
 @res:
+#endif
     ldy #0                  ; far_reserve's ranges
 @range:
     cpy __fh_resn
@@ -456,6 +470,9 @@ proc __fh_recarve
     iny
     bra @range
 @out:
+#ifdef __C64__
+    rts                     ; (the C64: no KERNAL regions in the REU)
+#endif
     ; the KERNAL's regions in use, 8 KB a bit (BASIC's FRE(4) / FRE(5): its
     ; three masks together; bank 4's bit 0 the 80 x 50 screen, which
     ; <conio.h>'s videomode also keeps with __far_screen)

@@ -22,6 +22,8 @@ dbg45 --dap                                     # for an editor
 | `--xemu-arg <arg>` | One of xemu's options (again for more: `--xemu-arg -8 --xemu-arg disk.d81`) |
 | `--headless` | xemu without a window |
 | `--fast` | xemu as fast as it can (`-sleepless`) |
+| `--u64 <host>` | Debug on a C64 Ultimate instead of xemu ([On a C64 Ultimate](#on-a-c64-ultimate)): its REST API at `host[:port]`; `-` for `$U64_HOST` |
+| `--u64-password <p>` | The Ultimate's network password (default `$U64_PASSWORD`) |
 | `--timeout <s>` | A run or continue that reaches no breakpoint in s seconds (a fraction is allowed: `0.5`) pauses the program there (`[no stop within the timeout: paused]`). Default: no limit |
 | `-ex <command>` | A command to run first (again for more) |
 | `-x <file>` | The commands of a file, one a line (empty lines and lines starting with `#` are skipped) |
@@ -179,6 +181,40 @@ In VS Code, the extension in `tools/ide/vscode-extension` contributes the `cc45`
 }
 ```
 
+## On a C64 Ultimate
+
+`--u64 HOST` debugs a C64 program (`cc45 --target=c64 -g`) on a C64 Ultimate (or an Ultimate 64) over its REST API,
+as `deploy45 u64` reaches it (#1308): the same commands, the same Debug Adapter Protocol.
+
+```
+$ cc45 --target=c64 -O2 -g sum.c -o sum.prg
+$ dbg45 --u64 192.168.1.64 --u64-password secret sum.prg
+(dbg45) break sum
+(dbg45) run
+```
+
+The API reads and writes memory (by DMA: the CPU runs on) and loads programs, but has no CPU monitor, so the
+program brings one: `lib/c64/dbgmon.s45`, about 200 bytes, which `ln45 -g` links into a C64 program
+(`--no-dbgmon` leaves it out) and `crt0_c64` starts before `main`:
+
+- A breakpoint is a `BRK` dbg45 writes over the instruction (memory reads show the program's byte). The KERNAL's
+  IRQ entry finds the B flag and goes through `CBINV` (`$0316`) to the monitor, which puts the registers in its
+  mailbox (`__dbgmon`, its address in the debug file) and waits, interrupts off, until dbg45 writes the command
+  byte (and any registers it changed).
+- A pause sets the mailbox's request byte; the monitor's wedge on `CINV` (`$0314`) stops at the next interrupt
+  (1/60 s), then runs the KERNAL's handler.
+- A step puts temporary `BRK`s where the instruction can go (both ways of a branch, a `JSR`'s routine, `RTS`'s and
+  `RTI`'s return address from the stack, `JMP ($nnnn)`'s target) and resumes. No `BRK` goes at `$D000` and up
+  (I/O, the KERNAL's ROM) or where BASIC's ROM is banked in: a `JSR` into ROM is stepped over; a breakpoint there
+  is refused.
+- `run` loads the program (`runners:load_prg`: the machine is reset), waits for `READY.`, writes the breakpoints and
+  types `RUN` into the KERNAL's keyboard buffer. `kill` resets the machine.
+
+The mailbox is laid out as m65ide's C64 Ultimate monitor's (m65ide #60): state, command, request, A, X, Y, P, SP,
+PC, the IRQ vector it replaced; then a stop count and `DM`. A program that turns interrupts off for good, banks the
+KERNAL out (its interrupts then go through `$FFFE`, past the monitor) or moves `CBINV` / `CINV` cannot be stopped
+or paused that way. Each stop, step and read is an HTTP request: a `step` through a long line takes a while.
+
 ## Exit Codes
 
 0, or 1 on an error before it starts (no program, no debug file, an unknown option, an unreadable `-x` file); a session's errors are printed (`error: ...`) and it goes on.
@@ -187,8 +223,11 @@ In VS Code, the extension in `tools/ide/vscode-extension` contributes the `cc45`
 
 `src/test/test_dbg45.sh` (run by `test_xemu.sh`, both calling conventions): a command-line session on `test_debug_file_xemu.c` checked line by line, a DAP session and a DAP pause (`src/test/dap_client.py`), `--timeout`. Without an xemu that has the breakpoint list it is skipped (`DBG45_XEMU` points at one).
 
+`src/test/test_dbg45_u64.sh` (both calling conventions): `--u64` against `src/test/u64_mock.py`, a C64 Ultimate's REST API answered by mmemu's `c64u` machine: the same session on the program built for the C64, a pause of a program that runs on (`--timeout`), a wrong password; that the monitor is linked with `-g` only. Without mmemu it is skipped.
+
 ## See Also
 
 - [ln45](ln45.md#debug-file) — the debug file (`-g`)
 - [cc45](cc45.md) — `-g` in a one-step build
+- [deploy45](deploy45.md) — `u64`: the same Ultimate, its REST API
 - [objdump45](objdump45.md) — `-g`, an object's debug information

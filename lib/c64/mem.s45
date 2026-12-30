@@ -3,6 +3,11 @@
 ; MEGA65's are DMA jobs). The ZP convention: s / dst $10/$11, c / src
 ; $12/$13, n $14/$15; the destination back in A/X. A page at a time
 ; ((zp),y), then the part page.
+;
+; With an REU (reu.s45's reu_init found one, ___reu_mem 1): 32 bytes or more
+; go through it (___reu_memcpy / ___reu_memset: a byte a cycle or two, in
+; chunks; #1305). Their weak stand-ins here (___reu_mem 0) keep a program
+; that never calls reu_init from linking any of it.
 
     .cpu 6502
 
@@ -10,8 +15,36 @@
 cc45.icallinfo = 1
 
 .global _memcpy, _memset, _memmove
+.weak ___reu_mem, ___reu_memcpy, ___reu_memset
+
+REU_MIN = 32                ; the REU from this many bytes
+
+.segment "bss"
+___reu_mem:     .res 1      ; (reu.s45's: 1 with an REU)
 
 .segment "code"
+
+; (the weak stand-ins: never reached, ___reu_mem 0)
+___reu_memcpy:
+___reu_memset:
+    rts
+
+; C clear: $14/$15 bytes are enough for the REU (and one is there)
+proc __mem_reu
+    lda ___reu_mem
+    beq @no
+    lda $15
+    bne @yes
+    lda $14
+    cmp #REU_MIN
+    bcs @yes
+@no:
+    sec
+    rts
+@yes:
+    clc
+    rts
+endproc
 
 ; void *memcpy(void *dst, const void *src, size_t n): upwards
 proc _memcpy
@@ -20,6 +53,10 @@ proc _memcpy
     .zp_release $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z
+    jsr __mem_reu
+    bcs @cpu
+    jmp ___reu_memcpy
+@cpu:
     lda $10
     pha
     lda $11
@@ -60,6 +97,10 @@ proc _memset
     .zp_release $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z
+    jsr __mem_reu
+    bcs @cpu
+    jmp ___reu_memset
+@cpu:
     lda $10
     pha
     lda $11
@@ -99,6 +140,10 @@ proc _memmove
     .zp_release $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
     .flag_clobbers C, N, Z
+    jsr __mem_reu           ; (the REU's copy: overlap or not)
+    bcs @cpu
+    jmp ___reu_memcpy
+@cpu:
     lda $10
     cmp $12
     lda $11

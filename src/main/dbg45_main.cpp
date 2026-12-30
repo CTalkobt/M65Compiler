@@ -27,6 +27,10 @@ static void usage(std::ostream& o) {
          "  --xemu-arg <arg>   Pass an option to xemu (again for more: --xemu-arg -8 --xemu-arg x.d81)\n"
          "  --headless         Run xemu without a window\n"
          "  --fast             Run xemu as fast as it can (-sleepless)\n"
+         "  --u64 <host>       Debug on a C64 Ultimate (its REST API; host[:port], - for $U64_HOST)\n"
+         "                     instead of xemu: a C64 program (cc45 --target=c64 -g, which links\n"
+         "                     dbg45's monitor, lib/c64/dbgmon.s45)\n"
+         "  --u64-password <p> The Ultimate's network password (default $U64_PASSWORD)\n"
          "  --timeout <s>      Stop waiting for a breakpoint after s seconds (pause there)\n"
          "  -ex <command>      Run a command first (again for more)\n"
          "  -x <file>          Run the commands in a file first\n"
@@ -233,6 +237,8 @@ int main(int argc, char** argv) {
         else if (a == "--xemu-arg" && i + 1 < argc) d.opt.xemuArgs.push_back(argv[++i]);
         else if (a == "--headless") d.opt.headless = true;
         else if (a == "--fast") d.opt.fast = true;
+        else if (a == "--u64" && i + 1 < argc) d.opt.u64Host = argv[++i];
+        else if (a == "--u64-password" && i + 1 < argc) d.opt.u64Password = argv[++i];
         else if (a == "--timeout" && i + 1 < argc) d.opt.timeoutMs = (int)(atof(argv[++i]) * 1000);
         else if (a == "-ex" && i + 1 < argc) cmds.push_back(argv[++i]);
         else if (a == "-x" && i + 1 < argc) {
@@ -246,6 +252,9 @@ int main(int argc, char** argv) {
         else if (!a.empty() && a[0] == '-') { std::cerr << "dbg45: unknown option " << a << std::endl; return 1; }
         else prg = a;
     }
+    // (--u64 with no host on the line: U64_HOST; the password: U64_PASSWORD)
+    if (d.opt.u64Host == "-" ) d.opt.u64Host = getenv("U64_HOST") ? getenv("U64_HOST") : "";
+    if (!d.opt.u64Host.empty() && d.opt.u64Password.empty() && getenv("U64_PASSWORD")) d.opt.u64Password = getenv("U64_PASSWORD");
     if (dap) return dbg45Dap(d);
     if (prg.empty()) { usage(std::cerr); return 1; }
     std::string err;

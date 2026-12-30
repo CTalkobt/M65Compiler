@@ -4,7 +4,9 @@
 // Debug Adapter Protocol (dbg45_main.cpp) drive it.
 #pragma once
 #include "DbgFile.hpp"
+#include "DbgTarget.hpp"
 #include "XemuMonitor.hpp"
+#include <memory>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -19,6 +21,10 @@ struct Dbg45Options {
     int timeoutMs = -1;                   // a run / continue without a stop (tests); -1: none
     // while it runs, asked now and then: true pauses it (the editor's pause)
     std::function<bool()> interrupt;
+    // a C64 Ultimate instead of xemu (#1308): its host[:port] and network
+    // password (U64_HOST / U64_PASSWORD); the program needs dbg45's monitor
+    // (ln45 -g --target=c64 links it)
+    std::string u64Host, u64Password;
 };
 
 struct Dbg45Frame {
@@ -75,7 +81,7 @@ public:
     std::string format(const Dbg45Value& v, int depth = 0);
     // a variable's members / elements as (name, value) pairs (structs, arrays)
     std::vector<std::pair<std::string, Dbg45Value>> children(const Dbg45Value& v);
-    bool readMemory(uint32_t addr, size_t n, std::vector<uint8_t>& out) { return mon.read(addr, n, out); }
+    bool readMemory(uint32_t addr, size_t n, std::vector<uint8_t>& out) { return mon && mon->read(addr, n, out); }
     bool evaluateVar(const DbgVar& v, size_t frame, Dbg45Value& out, std::string& err);
     std::string sourceLine(int file, int line);
     int sourceLineCount(int file);                    // 0: the source file cannot be read
@@ -90,7 +96,7 @@ public:
     std::vector<uint16_t> gosubReturns();
 
 private:
-    XemuMonitor mon;
+    std::unique_ptr<DbgTarget> mon;                   // xemu's monitor, or a C64 Ultimate (made by run)
     std::string prg_;
     bool started_ = false, exited_ = false;
     int exitStatus_ = 0, nextBp_ = 1, lastBp_ = 0;

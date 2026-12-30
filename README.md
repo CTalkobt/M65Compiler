@@ -105,7 +105,7 @@ goes through a resident stub that maps the code into a window
 (`--overlay-map`; `__far` code always) or copies it into a region. See
 [cc45: Code Overlays](doc/bin/cc45.md#code-overlays) and
 [ln45: Code Overlays](doc/bin/ln45.md#code-overlays); examples in
-`examples/c/overlays`, `mapped_overlays` and `far_functions`.
+`examples/mega65/c/overlays`, `mapped_overlays` and `far_functions`.
 
 ### Inspecting
 ```bash

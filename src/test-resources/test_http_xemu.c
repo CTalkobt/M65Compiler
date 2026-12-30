@@ -1,7 +1,7 @@
 /* test_http_xemu.c — <http.h>'s http_get (#880) against tcp_sim.h's HTTP
  * server (TCP_SIM_HTTP): the router 192.168.1.1 answers each path with a
  * canned response, 60 bytes a segment, then closes. (Real servers, HTTPS
- * and redirects to them: on a MEGA65, examples/c/wget.)
+ * and redirects to them: on a MEGA65, examples/mega65/c/wget.)
  *   0 Content-Length: the body (bytes after it ignored), the headers to
  *     http_header, the request's lines
  *   1 chunked: a chunk extension, a trailer

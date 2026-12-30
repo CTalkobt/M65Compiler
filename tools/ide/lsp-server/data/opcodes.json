@@ -15,49 +15,65 @@
      "mode": "#imm",
      "opcode": 105,
      "bytes": "69",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 101,
      "bytes": "65",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 117,
      "bytes": "75",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 109,
      "bytes": "6D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 125,
      "bytes": "7D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 121,
      "bytes": "79",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 97,
      "bytes": "61",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 113,
      "bytes": "71",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -85,49 +101,65 @@
      "mode": "#imm",
      "opcode": 41,
      "bytes": "29",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 37,
      "bytes": "25",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 53,
      "bytes": "35",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 45,
      "bytes": "2D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 61,
      "bytes": "3D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 57,
      "bytes": "39",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 33,
      "bytes": "21",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 49,
      "bytes": "31",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -156,31 +188,41 @@
      "mode": "A",
      "opcode": 10,
      "bytes": "0A",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 6,
      "bytes": "06",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "zp,X",
      "opcode": 22,
      "bytes": "16",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs",
      "opcode": 14,
      "bytes": "0E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs,X",
      "opcode": 30,
      "bytes": "1E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -447,7 +489,9 @@
      "mode": "label",
      "opcode": 144,
      "bytes": "90",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -466,7 +510,9 @@
      "mode": "label",
      "opcode": 176,
      "bytes": "B0",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -485,7 +531,9 @@
      "mode": "label",
      "opcode": 240,
      "bytes": "F0",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -514,7 +562,9 @@
      "mode": "zp",
      "opcode": 36,
      "bytes": "24",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
@@ -526,7 +576,9 @@
      "mode": "abs",
      "opcode": 44,
      "bytes": "2C",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
@@ -545,7 +597,9 @@
      "mode": "label",
      "opcode": 48,
      "bytes": "30",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -564,7 +618,9 @@
      "mode": "label",
      "opcode": 208,
      "bytes": "D0",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -583,7 +639,9 @@
      "mode": "label",
      "opcode": 16,
      "bytes": "10",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -624,7 +682,9 @@
      "mode": "",
      "opcode": 0,
      "bytes": "00",
-     "cycles40": 9
+     "cycles40": 9,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -650,7 +710,9 @@
      "mode": "label",
      "opcode": 80,
      "bytes": "50",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -669,7 +731,9 @@
      "mode": "label",
      "opcode": 112,
      "bytes": "70",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "label (16-bit)",
@@ -690,7 +754,9 @@
      "mode": "",
      "opcode": 24,
      "bytes": "18",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -705,7 +771,9 @@
      "mode": "",
      "opcode": 216,
      "bytes": "D8",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -735,7 +803,9 @@
      "mode": "",
      "opcode": 88,
      "bytes": "58",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -750,7 +820,9 @@
      "mode": "",
      "opcode": 184,
      "bytes": "B8",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -767,49 +839,65 @@
      "mode": "#imm",
      "opcode": 201,
      "bytes": "C9",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 197,
      "bytes": "C5",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 213,
      "bytes": "D5",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 205,
      "bytes": "CD",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 221,
      "bytes": "DD",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 217,
      "bytes": "D9",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 193,
      "bytes": "C1",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 209,
      "bytes": "D1",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -838,19 +926,25 @@
      "mode": "#imm",
      "opcode": 224,
      "bytes": "E0",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 228,
      "bytes": "E4",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "abs",
      "opcode": 236,
      "bytes": "EC",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     }
    ]
   },
@@ -867,19 +961,25 @@
      "mode": "#imm",
      "opcode": 192,
      "bytes": "C0",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 196,
      "bytes": "C4",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "abs",
      "opcode": 204,
      "bytes": "CC",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     }
    ]
   },
@@ -930,25 +1030,33 @@
      "mode": "zp",
      "opcode": 198,
      "bytes": "C6",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "zp,X",
      "opcode": 214,
      "bytes": "D6",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs",
      "opcode": 206,
      "bytes": "CE",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs,X",
      "opcode": 222,
      "bytes": "DE",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -980,7 +1088,9 @@
      "mode": "",
      "opcode": 202,
      "bytes": "CA",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -996,7 +1106,9 @@
      "mode": "",
      "opcode": 136,
      "bytes": "88",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -1025,7 +1137,9 @@
      "mode": "",
      "opcode": 234,
      "bytes": "EA",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -1041,49 +1155,65 @@
      "mode": "#imm",
      "opcode": 73,
      "bytes": "49",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 69,
      "bytes": "45",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 85,
      "bytes": "55",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 77,
      "bytes": "4D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 93,
      "bytes": "5D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 89,
      "bytes": "59",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 65,
      "bytes": "41",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 81,
      "bytes": "51",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -1117,25 +1247,33 @@
      "mode": "zp",
      "opcode": 230,
      "bytes": "E6",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "zp,X",
      "opcode": 246,
      "bytes": "F6",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs",
      "opcode": 238,
      "bytes": "EE",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs,X",
      "opcode": 254,
      "bytes": "FE",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -1167,7 +1305,9 @@
      "mode": "",
      "opcode": 232,
      "bytes": "E8",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -1183,7 +1323,9 @@
      "mode": "",
      "opcode": 200,
      "bytes": "C8",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -1212,13 +1354,17 @@
      "mode": "abs",
      "opcode": 76,
      "bytes": "4C",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "(abs)",
      "opcode": 108,
      "bytes": "6C",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(abs,X)",
@@ -1237,7 +1383,9 @@
      "mode": "abs",
      "opcode": 32,
      "bytes": "20",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(abs)",
@@ -1265,49 +1413,65 @@
      "mode": "#imm",
      "opcode": 169,
      "bytes": "A9",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 165,
      "bytes": "A5",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 181,
      "bytes": "B5",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 173,
      "bytes": "AD",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 189,
      "bytes": "BD",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 185,
      "bytes": "B9",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 161,
      "bytes": "A1",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 177,
      "bytes": "B1",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -1375,31 +1539,41 @@
      "mode": "#imm",
      "opcode": 162,
      "bytes": "A2",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 166,
      "bytes": "A6",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,Y",
      "opcode": 182,
      "bytes": "B6",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 174,
      "bytes": "AE",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 190,
      "bytes": "BE",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     }
    ]
   },
@@ -1415,31 +1589,41 @@
      "mode": "#imm",
      "opcode": 160,
      "bytes": "A0",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 164,
      "bytes": "A4",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 180,
      "bytes": "B4",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 172,
      "bytes": "AC",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 188,
      "bytes": "BC",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     }
    ]
   },
@@ -1484,31 +1668,41 @@
      "mode": "A",
      "opcode": 74,
      "bytes": "4A",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 70,
      "bytes": "46",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "zp,X",
      "opcode": 86,
      "bytes": "56",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs",
      "opcode": 78,
      "bytes": "4E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs,X",
      "opcode": 94,
      "bytes": "5E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -1553,49 +1747,65 @@
      "mode": "#imm",
      "opcode": 9,
      "bytes": "09",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 5,
      "bytes": "05",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 21,
      "bytes": "15",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 13,
      "bytes": "0D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 29,
      "bytes": "1D",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 25,
      "bytes": "19",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 1,
      "bytes": "01",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 17,
      "bytes": "11",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -1620,7 +1830,9 @@
      "mode": "",
      "opcode": 72,
      "bytes": "48",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 3
     }
    ]
   },
@@ -1633,7 +1845,9 @@
      "mode": "",
      "opcode": 8,
      "bytes": "08",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 3
     }
    ]
   },
@@ -1707,7 +1921,9 @@
      "mode": "",
      "opcode": 104,
      "bytes": "68",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     }
    ]
   },
@@ -1722,7 +1938,9 @@
      "mode": "",
      "opcode": 40,
      "bytes": "28",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     }
    ]
   },
@@ -1891,31 +2109,41 @@
      "mode": "A",
      "opcode": 42,
      "bytes": "2A",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 38,
      "bytes": "26",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "zp,X",
      "opcode": 54,
      "bytes": "36",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs",
      "opcode": 46,
      "bytes": "2E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs,X",
      "opcode": 62,
      "bytes": "3E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -1932,31 +2160,41 @@
      "mode": "A",
      "opcode": 106,
      "bytes": "6A",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 102,
      "bytes": "66",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "zp,X",
      "opcode": 118,
      "bytes": "76",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs",
      "opcode": 110,
      "bytes": "6E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "abs,X",
      "opcode": 126,
      "bytes": "7E",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 7
     }
    ]
   },
@@ -1988,7 +2226,9 @@
      "mode": "",
      "opcode": 64,
      "bytes": "40",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     }
    ]
   },
@@ -2020,7 +2260,9 @@
      "mode": "",
      "opcode": 96,
      "bytes": "60",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "#imm",
@@ -2044,49 +2286,65 @@
      "mode": "#imm",
      "opcode": 233,
      "bytes": "E9",
-     "cycles40": 2
+     "cycles40": 2,
+     "on6502": true,
+     "cycles6502": 2
     },
     {
      "mode": "zp",
      "opcode": 229,
      "bytes": "E5",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 245,
      "bytes": "F5",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 237,
      "bytes": "ED",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 253,
      "bytes": "FD",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
      "opcode": 249,
      "bytes": "F9",
-     "cycles40": 5
+     "cycles40": 5,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "(zp,X)",
      "opcode": 225,
      "bytes": "E1",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 241,
      "bytes": "F1",
-     "cycles40": 7
+     "cycles40": 7,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp),Z",
@@ -2113,7 +2371,9 @@
      "mode": "",
      "opcode": 56,
      "bytes": "38",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2128,7 +2388,9 @@
      "mode": "",
      "opcode": 248,
      "bytes": "F8",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2158,7 +2420,9 @@
      "mode": "",
      "opcode": 120,
      "bytes": "78",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2275,43 +2539,57 @@
      "mode": "zp",
      "opcode": 133,
      "bytes": "85",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 149,
      "bytes": "95",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 141,
      "bytes": "8D",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
      "opcode": 157,
      "bytes": "9D",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "abs,Y",
      "opcode": 153,
      "bytes": "99",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 5
     },
     {
      "mode": "(zp,X)",
      "opcode": 129,
      "bytes": "81",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Y",
      "opcode": 145,
      "bytes": "91",
-     "cycles40": 6
+     "cycles40": 6,
+     "on6502": true,
+     "cycles6502": 6
     },
     {
      "mode": "(zp),Z",
@@ -2373,19 +2651,25 @@
      "mode": "zp",
      "opcode": 134,
      "bytes": "86",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,Y",
      "opcode": 150,
      "bytes": "96",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 142,
      "bytes": "8E",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,Y",
@@ -2404,19 +2688,25 @@
      "mode": "zp",
      "opcode": 132,
      "bytes": "84",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 3
     },
     {
      "mode": "zp,X",
      "opcode": 148,
      "bytes": "94",
-     "cycles40": 3
+     "cycles40": 3,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs",
      "opcode": 140,
      "bytes": "8C",
-     "cycles40": 4
+     "cycles40": 4,
+     "on6502": true,
+     "cycles6502": 4
     },
     {
      "mode": "abs,X",
@@ -2482,7 +2772,9 @@
      "mode": "",
      "opcode": 170,
      "bytes": "AA",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2498,7 +2790,9 @@
      "mode": "",
      "opcode": 168,
      "bytes": "A8",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2588,7 +2882,9 @@
      "mode": "",
      "opcode": 186,
      "bytes": "BA",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2620,7 +2916,9 @@
      "mode": "",
      "opcode": 138,
      "bytes": "8A",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2633,7 +2931,9 @@
      "mode": "",
      "opcode": 154,
      "bytes": "9A",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },
@@ -2649,7 +2949,9 @@
      "mode": "",
      "opcode": 152,
      "bytes": "98",
-     "cycles40": 1
+     "cycles40": 1,
+     "on6502": true,
+     "cycles6502": 2
     }
    ]
   },

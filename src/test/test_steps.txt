@@ -18,6 +18,7 @@ Replaying the fuzz regression files (src/test-resources/fuzz/)...|bash src/test/
 Running assembler feature tests...|bash src/test/test_assembler.sh
 Running the --target tests (C64 target)...|bash src/test/test_target.sh
 Running the xemu suite's programs on a C64 (mmemu)...|bash src/test/test_c64.sh
+Running dbg45 on a mock C64 Ultimate (mmemu c64u)...|bash src/test/test_dbg45_u64.sh && bash src/test/test_dbg45_u64.sh -fno-zpcall
 Running const keyword tests...|bash src/test/test_const_compiler.sh
 bash src/test/test_const_assembler.sh|bash src/test/test_const_assembler.sh
 Running restrict qualifier tests...|bash src/test/test_restrict.sh

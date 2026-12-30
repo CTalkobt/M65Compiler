@@ -353,6 +353,9 @@ public:
     // code, .keep sections, -u symbols)
     void setGcInputs(bool on) { gcInputs_ = on; }
     void addKeepSymbol(const std::string& s) { keepSymbols_.push_back(s); }
+    // a symbol the link needs, as if an object named it: its library member
+    // is pulled in (and kept). ln45 -g --target=c64: dbg45's monitor (#1308)
+    void addRequired(const std::string& s) { required_.insert(s); keepSymbols_.push_back(s); }
     const std::vector<std::string>& discardedObjects() const { return discardedObjects_; }
     const std::vector<std::string>& discardedSectionNames() const { return discardedSectionNames_; }
     // Byte crt0 fills BSS with (__bss_fill, unless an object defines it)
@@ -674,6 +677,7 @@ private:
     std::map<std::string, uint32_t> ovlStubs_;     // its stub (resident)
     uint32_t ovlTableAddr_[6] = {}, ovlFileAddr_ = 0;   // __ovl_table0..5 (a byte per overlay each)
     std::set<std::string> forcedUndefined_;
+    std::set<std::string> required_;
     uint32_t textBaseOf(const struct InputObject& in) const;
     // the address of an offset of an object's text (resident, or where its overlay runs)
     uint32_t textAddrOf(const struct InputObject& in, uint32_t origOff) const;

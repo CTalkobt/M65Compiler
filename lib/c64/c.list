@@ -151,3 +151,5 @@ vprintf
 vsnprintf
 vsprintf
 vspr_list
+far_ops
+far_malloc
