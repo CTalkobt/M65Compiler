@@ -37,9 +37,9 @@ is not a failure.
 | `tcp885_hw.c` | TCP's keep-alive, simultaneous open and out-of-order data (#885): `SO_KEEPALIVE` (times shortened to 6 s / 2 s) on a connection to the echo port, idle 20 s, probes and answers counted, the echo after; a simultaneous open with the helper's port 4572 (UDP `D5 07`: it connects at once while we hold off polling for 300 ms, then connect: the SYNs cross); 32000 bytes the helper sends to our listening port 4601 (UDP `D5 08`: the PC connects out, no firewall port needed), checked, segments that came ahead counted. `run_tcp885_hw.sh` does it all unattended (the helper started, the program built with the PC's address and sent with `etherload -5 -r`, the log followed to `--END--`); `--reorder IFACE` (sudo: from your own terminal) reorders the PC's segments with netem for the run. |
 | `net6_hw.c` | `<net.h>`'s IPv6 (#889) against the real network, logged with `net_log`. `-DPART=1`: SLAAC (the configuration), `net_ping6` to the router, the PC and 2001:4860:4860::8888, the PC pinging our addresses, a traceroute (`net_ping6_hops`), `gethostbyname2` (example.com; ipv6.google.com, a CNAME), UDP echo of 1, 500 and 1000 bytes, `net_join6` / `net_leave6` (the helper's datagram to ff02::4d36). `-DPART=2`: TCP over IPv6 (3000 bytes echoed), `HEAD /` to example.com's AAAA, listen / accept (the PC connects, 100 bytes each way). `run_net6_hw.sh [IFACE]` does both unattended: `helper6.py` started (UDP 4567, TCP 4568, IPv6 only), the PC's addresses found, each part run by `run_hw.sh`. Needs IPv6 with router advertisements. |
 | `ssh_hw.c` | `<ssh.h>` against OpenSSH in a container on the PC (#912): a wrong password then the right one, a shell's 17 KB, its exit status; a non-blocking session. |
-| `sshkey_hw.c` | `ssh_auth_publickey` (#939) against OpenSSH in `examples/c/sshterm`'s container: a key it does not know refused (`EACCES`), the one in `authorized_keys` taken (about 5.7 s), a shell's output and exit status. |
+| `sshkey_hw.c` | `ssh_auth_publickey` (#939) against OpenSSH in `examples/mega65/c/sshterm`'s container: a key it does not know refused (`EACCES`), the one in `authorized_keys` taken (about 5.7 s), a shell's output and exit status. |
 | `sshwin_hw.c` | `ssh_window` (#913): `stty size` 25 80, 30 100, 50 80. |
-| `sshexec_hw.c` | A channel without a terminal (#1126, #1127) against OpenSSH in `examples/c/sshterm`'s container: `ssh_exec("echo hi")`, `ssh_subsystem("sftp")` answering SFTP's INIT with VERSION 3 (its sshd has only `internal-sftp`), `"nonesuch"` refused, `cat` ended by `ssh_eof`, stderr kept by `ssh_recv_stderr` or passed over. |
+| `sshexec_hw.c` | A channel without a terminal (#1126, #1127) against OpenSSH in `examples/mega65/c/sshterm`'s container: `ssh_exec("echo hi")`, `ssh_subsystem("sftp")` answering SFTP's INIT with VERSION 3 (its sshd has only `internal-sftp`), `"nonesuch"` refused, `cat` ended by `ssh_eof`, stderr kept by `ssh_recv_stderr` or passed over. |
 | `clock_hw.c` | `clock()` sampled each frame for 10 s: steps other than +1 logged (#863). |
 | `negq_hw.c` | What `$42 $42 $42` (NEGQ) does: A alone negated (#863). |
 | `qflags_hw.c` | N Z C after SBCQ, CMPQ, ADCQ, LDQ, INQ, DEQ, and after STQ (which sets N and Z from A: #865). |
@@ -74,7 +74,7 @@ key and its key pressed together (#956); the hardware divider's rounding (#957);
 
 **Examples that need the hardware** (a network, a server, a joystick…) are not run by `make test`: building them
 there is enough, so that they keep compiling and fitting bank 0; they need not have an automatic test. Where one can
-be checked unattended, it gets a demo mode for that: `examples/c/sshterm` (the SSH terminal, formerly `sshterm_hw.c`
+be checked unattended, it gets a demo mode for that: `examples/mega65/c/sshterm` (the SSH terminal, formerly `sshterm_hw.c`
 here) has `demo.sh` (`make demo`), which starts OpenSSH in a container on the PC, builds the `-DDEMO` program with the
 PC's address, sends it with etherload and checks the results it sends back (UDP 6666).
 

@@ -97,7 +97,7 @@ copytree() {   # from, to
 : > "$W/results.txt"
 
 # --- the examples -------------------------------------------------------------
-ex_one() {   # config, example directory (examples/c/NAME)
+ex_one() {   # config, example directory (examples/c/NAME, examples/mega65/c/NAME)
     local c=$1 d=$2 t=$W/$1 before after f
     local rel=${d#examples/}
     ( cd "$t/examples/$rel" &&
@@ -118,7 +118,10 @@ if [ $examples = 1 ]; then
             copytree examples "$W/$c/examples"
         done
         for c in $CONFIGS; do
-            for m in examples/*/*/Makefile; do echo "$c $(dirname "$m")"; done
+            # (the MEGA65's builds: the portable c/ and mega65/'s C and BASIC)
+            for m in examples/c/*/Makefile examples/mega65/c/*/Makefile examples/mega65/basic/*/Makefile; do
+                echo "$c $(dirname "$m")"
+            done
         done | xargs -P "$JOBS" -L1 bash -c 'ex_one "$0" "$1"' >> "$W/results.txt"
     else
         echo "bench-lto: examples/ is empty (the submodule: git submodule update --init examples): left out"
