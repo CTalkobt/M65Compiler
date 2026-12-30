@@ -3267,9 +3267,9 @@
   },
   {
    "name": "key_pressed",
-   "header": "mega65.h",
+   "header": "c64.h",
    "signature": "__regparm unsigned char key_pressed(unsigned char keycode)",
-   "doc": "Direct keyboard matrix scan — returns 1 if key pressed, 0 if not. Scans CIA1 hardware directly; supports simultaneous multi-key detection. Requires linking with c45.lib (or c45_zp.lib)."
+   "doc": "1 while the key (a KEY_ code of <cbm_keys.h>) is held down: CIA 1's matrix scanned with interrupts off (a joystick shares its lines)"
   },
   {
    "name": "labs",

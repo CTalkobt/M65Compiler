@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 3: the C64's hardware libraries
+
+- `<c64.h>` (new): the VIC-II, SID and CIA 1 / CIA 2 as register structs (`VIC.border`, `SID.voice[0].ctrl`,
+  `CIA1.pra`), their bits, the colours, `VIC_BANK` / `VIC_ADDR`, the memory map's and the KERNAL's fixed
+  addresses, `key_pressed`. An error on the MEGA65. The key codes move to `<cbm_keys.h>`, which `<mega65.h>`
+  includes (unchanged).
+- `<conio.h>` on the C64: `conio.s45` with `__C64__` variants (the MEGA65's objects unchanged): the 40 x 25 screen
+  at the KERNAL's screen page and colour RAM at `$D800` through 16-bit pointers, fills and scrolling as loops,
+  `videomode` / `conio_set_width` 40 x 25 only, `bgcolor` / `bordercolor` returning 4-bit colours.
+- `<input.h>` on the C64: keys from the KERNAL's buffer (`$C6`, GETIN), `input_modifiers` from `$028D` (as
+  `$D611`'s left SHIFT, MEGA and CTRL bits), paddles and the extra joystick buttons through SID's POT lines.
+- `<sprites.h>` on the C64: the VIC-II's sprites (an image's pointer at the screen page + `$3F8`, its address's
+  bits 6-13 in the VIC bank; positions to 9 bits); the VIC-IV's extras do nothing there.
+- `<audio_sid.h>` on the C64: one SID (`SID_CHIPS` 1, `SID_VOICES` 3: `$D420`-`$D7FF` only repeat it), the
+  video standard from `$02A6`.
+- Tests: `src/test/c64_cases.txt` (`run_c64_cases.py --extra`) holds the C64's own cases: `test_c64_conio.c`,
+  `test_c64_hw.c` (`<c64.h>`, sprites, SID), each in both calling conventions.
+
 ### C64 target, phase 3: the libraries
 
 - The library's assembly reaches the MEGA65's multiplier and divider through `lib/stdlib_asm/mathu.inc`'s names

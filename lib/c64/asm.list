@@ -29,6 +29,7 @@ cbm_parse_mode
 cbm_rw
 chacha_core
 clock
+conio
 container
 crc32
 crypto_random
@@ -104,6 +105,7 @@ sha_core_ram
 sid_core
 sid_regs
 sort
+sprites
 ssh_core_ram
 ssh_io
 ssh_kdweak

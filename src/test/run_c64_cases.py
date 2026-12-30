@@ -83,6 +83,19 @@ def cases(path):
     return out
 
 
+def extra_cases(path):
+    """The C64's own cases (src/test/c64_cases.txt): name | source | flags | address | count | expected."""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            name, src, flags, addr, count, expected = [x.strip() for x in line.split("|")]
+            out.append((name, src, flags, addr, int(count), expected))
+    return out
+
+
 def run_case(c, outdir):
     name, src, flags, addr, count, expected = c
     d = os.path.join(outdir, name)
@@ -134,12 +147,15 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "test", "c64"))
     ap.add_argument("--known-failures", default="")
+    ap.add_argument("--extra", default="", help="the C64's own cases (c64_cases.txt)")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if not os.path.exists(MMEMU):
         print("SKIP: the C64 cases (mmemu-cli not installed)")
         return 0
     all_cases = cases(a.caselist)
+    if a.extra:
+        all_cases += extra_cases(a.extra)
     only = set(x for x in a.only.split(",") if x)
     if only:
         all_cases = [c for c in all_cases if c[0] in only]
