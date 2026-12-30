@@ -1047,7 +1047,7 @@ basic45 --data-loader --load-at 7000 code.bin -o -      # a raw binary, to stdou
 `--c64` (or `--machine c64`) makes a program for the C64's BASIC V2, which a C64 Ultimate and a MEGA65 in C64 mode run too (#1312):
 
 - The program loads at `$0801` (`--load` still moves it).
-- Only V2's keywords are tokens: `$80` (`END`) to `$CB` (`GO`), the same bytes as BASIC 65's for them. A BASIC 65 statement or function (`BANK`, `MOD`, `DO`, `WPOKE`, …; the `$CE` / `$FE` ones) is an error naming it: *"'BANK' is BASIC 65's, not the C64's BASIC V2 (--c64)"*.
+- Only V2's keywords are tokens: `$80` (`END`) to `$CB` (`GO`), the same bytes as BASIC 65's for them. A BASIC 65 statement or function (`BANK`, `MOD`, `DO`, `WPOKE`, …; the `$CE` / `$FE` ones) is an error at its line, naming it: *"game.bas:12:1: error: 'BANK' is BASIC 65's, not the C64's BASIC V2 (--c64)"* (also with `--validate`; every such line is reported).
 - basic45's own extensions work as before, since they become plain V2 lines: labels and long variable names, block `IF` / `ELSE` / `ENDIF`, `PROC` / `CALL` / `RETURN <expr>`, `SELECT` / `CASE`, the preprocessor (`#define`, `#include`, `#ifdef`). Compiled procs, `--compile` and `--link` make 45GS02 code and are not for the C64.
 - Strings are as on the MEGA65: PETSCII (`{name}` escapes; the MEGA65's ESC sequences are its screen editor's, not the C64's) and screen codes (`s"…"`), which are the C64 character ROM's.
 - `--decompile --c64` reads a program with V2's table: a byte above `$CB` (outside a string or `REM`) is warned of as an unknown token, and a load address other than `$0801` too.

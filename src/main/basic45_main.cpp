@@ -1253,6 +1253,29 @@ static int basic45Main(int argc, char* argv[]) {
             if (!minOrigin.empty()) l = (line >= 1 && line <= (int)minOrigin.size()) ? minOrigin[line - 1] : 0;
             return preOrigin(l);
         });
+        // --c64 (#1312): a BASIC 65 keyword, at its line (as the validator's
+        // errors), before the validator's tokenizer meets it
+        if (BasicTokenizer::basicV2()) {
+            BasicTokenizer t;
+            std::istringstream lines(text);
+            std::string ln;
+            int n = 0, bad = 0;
+            while (std::getline(lines, ln)) {
+                ++n;
+                try { t.tokenize(ln); } catch (const std::exception& e) {
+                    int l = n;
+                    if (!minOrigin.empty()) l = (n >= 1 && n <= (int)minOrigin.size()) ? minOrigin[n - 1] : 0;
+                    auto o = preOrigin(l);
+                    if (!quiet) std::cerr << (o.first.empty() ? opts.inputFile : o.first) << ":" << (o.second ? o.second : n)
+                                          << ":1: error: " << e.what() << std::endl;
+                    bad++;
+                }
+            }
+            if (bad) {
+                if (!quiet) std::cerr << "Compilation failed: " << bad << " error(s), 0 warning(s)" << std::endl;
+                return b;
+            }
+        }
         b.validator->analyze(text, opts.lineIncrement);
         if (b.validator->hasErrors()) {
             if (!quiet) b.validator->printErrors();

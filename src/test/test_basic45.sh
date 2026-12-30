@@ -754,9 +754,9 @@ printf 'bank 0\nprint 1\n' > "$D/c64bad.bas"
 $B --c64 "$D/c64bad.bas" -o "$D/c64bad.prg" > "$D/c64bad.err" 2>&1; c2=$?
 printf 'print mod(7,3)\n' > "$D/c64bad2.bas"
 $B --c64 "$D/c64bad2.bas" -o "$D/c64bad2.prg" > "$D/c64bad2.err" 2>&1; c3=$?
-[ $c2 = 1 ] && grep -q "'BANK' is BASIC 65's, not the C64's BASIC V2" "$D/c64bad.err" &&
+[ $c2 = 1 ] && grep -q "c64bad.bas:1:1: error: 'BANK' is BASIC 65's, not the C64's BASIC V2" "$D/c64bad.err" &&
     [ $c3 = 1 ] && grep -q "'MOD' is BASIC 65's" "$D/c64bad2.err" &&
-    pass "--c64: a BASIC 65 statement or function is an error" || fail "--c64 errors: $c2 $(cat "$D/c64bad.err") / $c3 $(cat "$D/c64bad2.err")"
+    pass "--c64: a BASIC 65 statement or function is an error, at its line" || fail "--c64 errors: $c2 $(cat "$D/c64bad.err") / $c3 $(cat "$D/c64bad2.err")"
 # decompiled with V2's tokens: back to the same program; a token above $CB a warning
 $B --decompile --c64 "$D/c64.prg" -o "$D/c64d.bas" > /dev/null 2>&1 && $B --c64 "$D/c64d.bas" -o "$D/c64d.prg" > /dev/null 2>&1 &&
     cmp -s "$D/c64.prg" "$D/c64d.prg" && pass "--decompile --c64: assembled back the same" || fail "--decompile --c64 round trip"
