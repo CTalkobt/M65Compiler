@@ -105,6 +105,14 @@ chips where the MEGA65 has its own:
   bytes or more go through it (about 6 times as fast as the CPU's loops), in 1 KB chunks (`reu_chunk`), its
   bank 0 their scratch; `reu_mem(0)` turns that off. Without an REU, `reu_init` gives 0, `far_malloc` NULL,
   and the CPU does the copies.
+- `<c64u.h>`: a C64 Ultimate's (or Ultimate 64's) turbo and its Ultimate Command Interface, each turned on in
+  its menu. `c64u_turbo_set(48)` runs the CPU at 48 MHz when the menu's Turbo Control is "U64 Turbo Registers"
+  or "TurboEnable Bit" (`c64u_turbo_regs()` tells), `c64u_turbo()` reads the speed, `c64u_badlines(0)` skips
+  the VIC-II's bad lines. The CIAs, SIDs and raster stay at 1 MHz, and so do the library's timings (`clock`,
+  `clock_us`: CIA timers). `uci_present()`, `uci_command()` (a target, a command and its arguments; the
+  reply's data and status text) and `uci_identify()` talk to the Ultimate's firmware: its DOS, network,
+  control and HTTP targets; their text is ASCII (compare it with `a"..."` literals: cc45's plain ones are
+  PETSCII). On another C64 they find nothing (0, -1).
 - Files: `fopen` and the rest of `<stdio.h>`, `<cbm.h>`'s KERNAL calls, through the C64's KERNAL and its drives.
 - `clock()` counts the 60 Hz jiffies (`CLOCKS_PER_SEC` is 60); `time()` reads CIA 1's time-of-day clock.
 

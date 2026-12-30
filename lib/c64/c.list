@@ -153,3 +153,4 @@ vsprintf
 vspr_list
 far_ops
 far_malloc
+c64u
