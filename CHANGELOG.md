@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### basic45: BASIC V2 programs for the C64 (#1312)
+
+- `basic45 --c64` (`--machine c64`): the C64's BASIC V2 tokens only (`$80`-`$CB`), loaded at `$0801`; a BASIC 65
+  keyword is an error naming it. Labels, long names, block IF, procs, SELECT and the preprocessor lower to plain
+  V2 lines. A BASIC 65 keyword is reported at its line (`file:line:1: error: ...`, every such line; `--validate`
+  too). `--decompile --c64` reads a C64 program with V2's table (a token above `$CB` warned of).
+- A tokenizer's error is a message (`file: error: ...`, exit status 1), not an abort.
+- Tests: test_basic45.sh tokenizes, decompiles back and runs a structured program on mmemu's C64.
+
 ### C64 target: a C64 Ultimate's turbo and command interface (#1241)
 
 - `<c64u.h>` (lib/stdlib/c64u.c): `c64u_turbo_regs`, `c64u_turbo`, `c64u_turbo_set` (the Ultimate's 16 speeds,

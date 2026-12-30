@@ -30,6 +30,7 @@ See [Known Problems](#known-problems) for the remaining limits.
 ```bash
 basic45 [options] <input.bas> [-o <output.prg>]
 basic45 --decompile <program.prg> [-o <output.bas>]
+basic45 --c64 [--decompile] <input.bas|program.prg> [-o <output>]
 basic45 --compile [-O<n>] [--asm <file.s45>] <input.bas|program.prg> [-o <output.prg>]
 basic45 --convert=basic7|basic35|simons|tsbneo|basic8 [--ntsc] <program.prg|listing.txt> [-o <output.bas>]
 ```
@@ -43,6 +44,7 @@ Without `-o` the output is the input name with its extension replaced by `.prg` 
 | `-o <file>` | Output file (default: `<input>.prg`) |
 | `--symbols <file>` | Load a symbol file for `{...}` substitution |
 | `--load <addr>` | Load address, hex up to `FFFF` (`2001`, `$2001`, `0x2001`; default `2001`, where BASIC 65 programs start; `0801` is the C64's) |
+| `--c64`, `--machine c64` | A program for the C64's (and C64 Ultimate's) BASIC V2: its tokens only, loaded at `$0801` (see [The C64's BASIC V2](#the-c64s-basic-v2---c64)) |
 | `--increment <n>` | Line numbering: the first line is `n`, then `2n`, `3n`, ... (default 10; `n` from 1 to 63999, anything else an error). Numbers end at 63999 (an error past that) |
 | `--label-table <file>` | Write a tab-separated label table: a header line, then label, line number, address of the line (`start\t10\t0x2001`) |
 | `--docs <file>` | Write markdown documentation of labeled sections |
@@ -1039,6 +1041,23 @@ basic45 --data-loader --load-at 7000 code.bin -o -      # a raw binary, to stdou
 - The code must not overwrite the loader itself, the BASIC program at `$2001`: that is an error when the loader is built as a `.prg` (link the code elsewhere, e.g. `ln45 -prg -t 7000`; not checked when only the source is written). The code must end below `$10000`. `--link` does not go with `--data-loader`. Code below `$2000` (BASIC 65's system and screen memory) is a warning.
 
 `test_xemu.sh` runs loaders on BASIC 65 (decimal with checksums, hex, and a mistyped line that must stop before `SYS`); `src/test/test_basic45.sh` checks the source and the errors.
+
+## The C64's BASIC V2 (`--c64`)
+
+`--c64` (or `--machine c64`) makes a program for the C64's BASIC V2, which a C64 Ultimate and a MEGA65 in C64 mode run too (#1312):
+
+- The program loads at `$0801` (`--load` still moves it).
+- Only V2's keywords are tokens: `$80` (`END`) to `$CB` (`GO`), the same bytes as BASIC 65's for them. A BASIC 65 statement or function (`BANK`, `MOD`, `DO`, `WPOKE`, …; the `$CE` / `$FE` ones) is an error at its line, naming it: *"game.bas:12:1: error: 'BANK' is BASIC 65's, not the C64's BASIC V2 (--c64)"* (also with `--validate`; every such line is reported).
+- basic45's own extensions work as before, since they become plain V2 lines: labels and long variable names, block `IF` / `ELSE` / `ENDIF`, `PROC` / `CALL` / `RETURN <expr>`, `SELECT` / `CASE`, the preprocessor (`#define`, `#include`, `#ifdef`). Compiled procs, `--compile` and `--link` make 45GS02 code and are not for the C64.
+- Strings are as on the MEGA65: PETSCII (`{name}` escapes; the MEGA65's ESC sequences are its screen editor's, not the C64's) and screen codes (`s"…"`), which are the C64 character ROM's.
+- `--decompile --c64` reads a program with V2's table: a byte above `$CB` (outside a string or `REM`) is warned of as an unknown token, and a load address other than `$0801` too.
+
+```bash
+basic45 --c64 game.bas -o game.prg          # LOAD"GAME",8 / RUN on a C64
+basic45 --c64 --decompile game.prg -o -
+```
+
+`src/test/test_basic45.sh` tokenizes a structured program with `--c64`, checks that no token is above `$CB`, decompiles it back to the same bytes and runs it on mmemu's C64 (when installed).
 
 ## Listing, Source Map and Decompiling
 
