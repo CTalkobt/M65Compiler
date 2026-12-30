@@ -10038,6 +10038,13 @@ void IRBuilder::visit(ArrayAccess& node) {
         IRTypeInfo arrInfo = getExprTypeInfo(node.arrayExpr.get());
         if (arrInfo.type == ir::Type::PTR && arrInfo.pointedToType != ir::Type::VOID) {
             elemSize = ir::typeSize(arrInfo.pointedToType);
+            // The pointee's own size from its type name: a struct, union or
+            // fixed-point element is no IR scalar (((struct S *)buf)[i]
+            // stepped by 2, #1328)
+            if (!arrInfo.typeName.empty() && arrInfo.ptrDepth >= 1) {
+                int sz = getTypeSize(arrInfo.typeName, arrInfo.ptrDepth - 1);
+                if (sz > 0) elemSize = sz;
+            }
         }
     }
 
