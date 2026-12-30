@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target: a C64 Ultimate's turbo and command interface (#1241)
+
+- `<c64u.h>` (lib/stdlib/c64u.c): `c64u_turbo_regs`, `c64u_turbo`, `c64u_turbo_set` (the Ultimate's 16 speeds,
+  1-64 MHz; the nearest at or below) and `c64u_badlines`, through $D030 / $D031 ("U64 Turbo Registers" and
+  "TurboEnable Bit" turbo control); `uci_present`, `uci_command` and `uci_identify` on the Ultimate Command
+  Interface ($DF1C-$DF1F), beside an REU.
+- Tests: `test_c64u.c` on a C64, a C64 Ultimate with both off, both on (in both conventions, one with a 2 MB
+  REU too) and with TurboEnable Bit.
+
 ### ca45: the 6502's undocumented instructions (#1241)
 
 - `--cpu 6502x` / `.cpu 6510x` (also `6510x` / `6502x`): the NMOS 6502's stable undocumented instructions, `lax`,
