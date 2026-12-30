@@ -1,0 +1,285 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; c64/dma_far.s45 — dma_copy_far and dma_fill_far on the C64 (#1305): the
+; REU's transfers (reu.s45) under <far_ptr.h>'s API
+;
+; void __dma_copy_far(unsigned long dst, unsigned long src, unsigned int len);
+; void __dma_fill_far(unsigned long dst, unsigned int len, unsigned char val);
+;
+; A linear address below $10000 is the C64's (the bus as the CPU sees it
+; under $01); $10000 up (far banks 1-255) is the REU's at that address (its
+; bank 0 is not reached). C64 to C64 is memmove / memset (the CPU), C64 to
+; or from the REU one transfer, REU to REU through a 64-byte buffer (from
+; the end down when the destination is above the source: overlap kept).
+; reu_init must have found an REU (nothing checks it here). A length of 0
+; does nothing.
+
+    .cpu 6502
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global ___dma_copy_far, ___dma_fill_far
+.extern ___reu_go, _memmove, _memset
+
+REU_C64  = $DF02
+REU_ADDR = $DF04
+REU_LEN  = $DF07
+
+CH = 64                     ; REU to REU: the buffer
+
+.segment "bss"
+__df_buf:   .res CH
+__df_n:     .res 1          ; the chunk
+
+.segment "code"
+
+; dst $10-$13, src $14-$17, len $18/$19
+proc ___dma_copy_far
+    .zp_uses $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda $18
+    ora $19
+    bne @go
+    rts
+@go:
+    lda $12
+    ora $13
+    bne @dreu
+    lda $16
+    ora $17
+    bne @fetch
+    lda $14                 ; C64 to C64: memmove(dst, src, len)
+    sta $12
+    lda $15
+    sta $13
+    lda $18
+    sta $14
+    lda $19
+    sta $15
+    jmp _memmove
+@fetch:                     ; REU to C64
+    lda $10
+    sta REU_C64
+    lda $11
+    sta REU_C64+1
+    lda $14
+    sta REU_ADDR
+    lda $15
+    sta REU_ADDR+1
+    lda $16
+    sta REU_ADDR+2
+    lda #$91
+    bne @one                ; (always)
+@dreu:
+    lda $16
+    ora $17
+    bne @rr
+    lda $14                 ; C64 to REU
+    sta REU_C64
+    lda $15
+    sta REU_C64+1
+    lda $10
+    sta REU_ADDR
+    lda $11
+    sta REU_ADDR+1
+    lda $12
+    sta REU_ADDR+2
+    lda #$90
+@one:
+    ldx $18
+    stx REU_LEN
+    ldx $19
+    stx REU_LEN+1
+    ldx #0
+    jmp ___reu_go
+@rr:                        ; REU to REU: down when dst > src
+    lda $14
+    cmp $10
+    lda $15
+    sbc $11
+    lda $16
+    sbc $12
+    bcs @up                 ; (src >= dst)
+    clc                     ; both past their ends
+    lda $10
+    adc $18
+    sta $10
+    lda $11
+    adc $19
+    sta $11
+    bcc @d1
+    inc $12
+@d1:
+    clc
+    lda $14
+    adc $18
+    sta $14
+    lda $15
+    adc $19
+    sta $15
+    bcc @down
+    inc $16
+@down:
+    jsr __df_chunk
+    sec                     ; back a chunk
+    lda $10
+    sbc __df_n
+    sta $10
+    bcs @d2
+    lda $11
+    bne @d3
+    dec $12
+@d3:
+    dec $11
+@d2:
+    sec
+    lda $14
+    sbc __df_n
+    sta $14
+    bcs @d4
+    lda $15
+    bne @d5
+    dec $16
+@d5:
+    dec $15
+@d4:
+    jsr __df_move
+    jsr __df_less
+    bne @down
+    rts
+@up:
+    jsr __df_chunk
+    jsr __df_move
+    clc
+    lda $10
+    adc __df_n
+    sta $10
+    bcc @u1
+    inc $11
+    bne @u1
+    inc $12
+@u1:
+    clc
+    lda $14
+    adc __df_n
+    sta $14
+    bcc @u2
+    inc $15
+    bne @u2
+    inc $16
+@u2:
+    jsr __df_less
+    bne @up
+    rts
+    .func_flags zp_call
+endproc
+
+; __df_n = min(CH, len $18/$19)
+proc __df_chunk
+    lda $19
+    bne @full
+    lda $18
+    cmp #CH
+    bcc @n
+@full:
+    lda #CH
+@n:
+    sta __df_n
+    rts
+endproc
+
+; len -= __df_n; Z set when none is left
+proc __df_less
+    sec
+    lda $18
+    sbc __df_n
+    sta $18
+    bcs @h
+    dec $19
+@h:
+    ora $19
+    rts
+endproc
+
+; __df_n bytes: the REU's at $14-$16 to the buffer, the buffer to the REU's
+; at $10-$12
+proc __df_move
+    lda #<__df_buf
+    sta REU_C64
+    lda #>__df_buf
+    sta REU_C64+1
+    lda $14
+    sta REU_ADDR
+    lda $15
+    sta REU_ADDR+1
+    lda $16
+    sta REU_ADDR+2
+    lda __df_n
+    sta REU_LEN
+    lda #0
+    sta REU_LEN+1
+    tax
+    lda #$91
+    jsr ___reu_go
+    lda #<__df_buf
+    sta REU_C64
+    lda #>__df_buf
+    sta REU_C64+1
+    lda $10
+    sta REU_ADDR
+    lda $11
+    sta REU_ADDR+1
+    lda $12
+    sta REU_ADDR+2
+    lda __df_n
+    sta REU_LEN
+    lda #0
+    sta REU_LEN+1
+    tax
+    lda #$90
+    jmp ___reu_go
+endproc
+
+; dst $10-$13, len $14/$15, val $16
+proc ___dma_fill_far
+    .zp_uses $10, $11, $12, $13, $14, $15, $16
+    .zp_clobbers $10, $11, $12, $13, $14, $15, $16
+    .reg_clobbers A, X, Y
+    .flag_clobbers C, N, Z, V
+    lda $14
+    ora $15
+    beq @out
+    lda $12
+    ora $13
+    bne @reu
+    lda $16                 ; the C64's: memset(dst, val, len)
+    sta $12
+    lda #0
+    sta $13
+    jmp _memset
+@reu:                       ; the value stashed again and again (the C64
+    lda $16                 ; address held: $DF0A bit 7)
+    sta __df_buf
+    lda #<__df_buf
+    sta REU_C64
+    lda #>__df_buf
+    sta REU_C64+1
+    lda $10
+    sta REU_ADDR
+    lda $11
+    sta REU_ADDR+1
+    lda $12
+    sta REU_ADDR+2
+    lda $14
+    sta REU_LEN
+    lda $15
+    sta REU_LEN+1
+    ldx #$80
+    lda #$90
+    jmp ___reu_go
+@out:
+    rts
+    .func_flags zp_call
+endproc
