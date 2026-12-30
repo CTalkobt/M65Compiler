@@ -92,6 +92,13 @@
             "default": [],
             "description": "The project's arguments for cc45 and cl45 (live checking, the assembly view): -I folders (relative ones from the workspace folder), -D defines, ... ${workspaceFolder} and ~ are expanded; -c, -S, -E and -o are ignored"
           },
+          "m65.target": {
+            "type": "string",
+            "enum": ["mega65", "c64"],
+            "enumDescriptions": ["The MEGA65 (45GS02)", "The Commodore 64 (cc45 --target=c64: the 6502, the C64's library and headers)"],
+            "default": "mega65",
+            "description": "The machine the project is for: --target=<name> for cc45, ca45 and the linters (unless m65.cflags / m65.asflags name one)"
+          },
           "m65.asflags": {
             "type": "array",
             "items": { "type": "string" },

@@ -65,6 +65,18 @@ describe('parseDiagnostics', () => {
   });
 
   describe('parseDiagnostics', () => {
+    test('a tool\'s own message: its severity at line 1; --target=c64\'s work-in-progress note dropped', () => {
+      const results = parseDiagnostics([
+        'cc45: warning: --target=c64 is work in progress: ca45 lowers the 45GS02 code to the 6502\'s (larger and slower); no far memory',
+        'ln45: warning: base-page storage: f needs 8 bytes',
+        'cc45: error: no input files',
+      ].join('\n'));
+      assert.deepStrictEqual(results.map((d) => [d.file, d.line, d.severity, d.message]), [
+        ['ln45', 1, 'warning', 'base-page storage: f needs 8 bytes'],
+        ['cc45', 1, 'error', 'no input files'],
+      ]);
+    });
+
     test('parses multiple diagnostic lines', () => {
       const stderr = [
         'test.c:1:1: error: First error',

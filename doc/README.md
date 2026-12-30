@@ -42,6 +42,7 @@ Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md]
 ## Getting Started
 
 - [C with cc45](guide/getting-started-c.md) — a first program to a running one in xemu, on a disk and on a MEGA65; several files; what differs from other C compilers; the hardware; debugging
+- [C on the Commodore 64](guide/getting-started-c64.md) — `cc45 --target=c64`: a first program on VICE, a disk or an Ultimate 64; the memory map, the software stack, BASIC ROM floats; the C64's hardware in the library
 - [BASIC with basic45](guide/getting-started-basic45.md) — BASIC 65 without line numbers, disks, converting old programs, compiling to machine code, calling C
 - [The other tools](guide/getting-started-tools.md) — the assembler, linker and archiver, the inspectors, the linters, disk images, packing, fonts, music, converting assembly, sending to hardware
 - [Networking](guide/networking.md) — `<net.h>`: TCP and UDP servers, a client, memory and tuning, the network examples

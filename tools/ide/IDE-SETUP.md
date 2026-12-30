@@ -55,6 +55,7 @@ This guide covers setup of the MEGA65 C Compiler (cc45) and Assembler (ca45) Lan
      "m65.ca45Path": "${workspaceFolder}/bin/ca45",
      "m65.cflags": ["-Iinclude", "-DBOARD=3"],
      "m65.asflags": [],
+     "m65.target": "mega65",
      "m65.lint.enabled": true,
      "m65.cl45Path": "",
      "m65.al45Path": "",

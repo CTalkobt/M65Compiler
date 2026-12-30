@@ -11,7 +11,9 @@
  *   [5] tgi_clear; tgi_done: the VIC as it was
  *   [6] "c64-mcm.tgi": 160x200, three colours in one cell, read back
  *   [7] tgi_load_driver("c64-hi.tgi"), an unknown name: TGI_ERR_CANNOT_LOAD
- *   [8] $AA sentinel
+ *   [8] tgi_setpattern_mono: a checkerboard bar; tgi_setsolid
+ *   [9] tgi_imagesize / tgi_getimage / tgi_putimage (TGI_PUT_COPY, TGI_PUT_MASK)
+ *   [10] $AA sentinel
  */
 #include <tgi.h>
 #include <tgi/tgi-error.h>
@@ -48,6 +50,34 @@ int main(void) {
         for (b = 0; b < 8; b++)
             if (tgi_getpixel(160 + b, 160 + r) != ((rows[r] << b) & 0x80 ? 1 : 0)) ok = 0;
     OUT[4] = ok && rows[1] != 0;
+    {
+        static const unsigned char checker[8] = { 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55 };
+        tgi_setpattern_mono(checker, TGI_COLOR_WHITE, 0);
+        tgi_bar(48, 48, 55, 55);
+        ok = tgi_getpixel(48, 48) == 1 && tgi_getpixel(49, 48) == 0 && tgi_getpixel(48, 49) == 0 &&
+             tgi_getpixel(49, 49) == 1 && tgi_getpixel(55, 55) == 1 && tgi_getpixel(56, 56) == 0;
+        tgi_setsolid();
+        tgi_bar(64, 48, 71, 55);
+        OUT[8] = ok && tgi_getpixel(64, 48) == 1 && tgi_getpixel(65, 48) == 1;
+    }
+    {
+        static unsigned char buf[16];
+        tgi_image_t img;
+        tgi_setcolor(TGI_COLOR_WHITE);
+        tgi_setpixel(100, 150);
+        tgi_setpixel(101, 151);
+        tgi_getimage(100, 150, 103, 153, (unsigned long)(unsigned int)buf, &img);
+        ok = tgi_imagesize(100, 150, 103, 153) == 16 && img.w == 4 && img.h == 4 && img.bpp == 8 &&
+             buf[0] == 1 && buf[1 * 4 + 1] == 1 && buf[2 * 4] == 0 && buf[1] == 0;
+        tgi_putimage(200, 150, &img, TGI_PUT_COPY);
+        ok = ok && tgi_getpixel(200, 150) == 1 && tgi_getpixel(201, 151) == 1 && tgi_getpixel(202, 150) == 0;
+        tgi_setpixel(202, 150);
+        img.transparent = 0;
+        tgi_putimage(200, 150, &img, TGI_PUT_MASK);     /* (its 0s left as they are) */
+        ok = ok && tgi_getpixel(202, 150) == 1 && tgi_getpixel(200, 150) == 1;
+        tgi_putimage(200, 150, &img, TGI_PUT_COPY);     /* (every pixel) */
+        OUT[9] = ok && tgi_getpixel(202, 150) == 0;
+    }
     tgi_clear();
     ok = tgi_getpixel(10, 10) == 0 && tgi_getpixel(200, 50) == 0;
     tgi_done();
@@ -70,6 +100,6 @@ int main(void) {
     tgi_uninstall();
     tgi_load_driver("mega65-fcm.tgi");
     OUT[7] = ok && tgi_geterror() == TGI_ERR_CANNOT_LOAD;
-    OUT[8] = 0xAA;
+    OUT[10] = 0xAA;
     return 0;
 }

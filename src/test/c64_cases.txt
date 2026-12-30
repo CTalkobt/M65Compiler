@@ -5,5 +5,5 @@ test_c64_conio_zp    | src/test-resources/test_c64_conio.c |              | C0C0
 test_c64_conio_stack | src/test-resources/test_c64_conio.c | -fno-zpcall  | C0C0 | 13 | 01 01 01 01 01 01 01 01 01 01 01 01 AA
 test_c64_hw_zp       | src/test-resources/test_c64_hw.c    |              | C0C0 | 10 | 01 01 01 01 01 01 01 01 01 AA
 test_c64_hw_stack    | src/test-resources/test_c64_hw.c    | -fno-zpcall  | C0C0 | 10 | 01 01 01 01 01 01 01 01 01 AA
-test_c64_tgi_zp      | src/test-resources/test_c64_tgi.c   |              | C0C0 | 9  | 01 01 01 01 01 01 01 01 AA
-test_c64_tgi_stack   | src/test-resources/test_c64_tgi.c   | -fno-zpcall  | C0C0 | 9  | 01 01 01 01 01 01 01 01 AA
+test_c64_tgi_zp      | src/test-resources/test_c64_tgi.c   |              | C0C0 | 11 | 01 01 01 01 01 01 01 01 01 01 AA
+test_c64_tgi_stack   | src/test-resources/test_c64_tgi.c   | -fno-zpcall  | C0C0 | 11 | 01 01 01 01 01 01 01 01 01 01 AA

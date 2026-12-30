@@ -28,8 +28,9 @@
  * the bitmap at $E000 (the RAM under the KERNAL ROM), the cells' colours at
  * $CC00 (VIC bank 3; programs keep clear of $CC00-$CFE7 and $E000-$FF3F);
  * one page, the 16 fixed colours (tgi_setpalette changes only
- * tgi_getpalette's answer), the bitmap font the character ROM's. Not on the
- * C64: tgi_getimage / tgi_putimage, tgi_setpattern, the text drivers.
+ * tgi_getpalette's answer), the bitmap font the character ROM's; patterns
+ * and images a pixel at a time (an image's data a 16-bit address;
+ * tgi_putimage_scaled TGI_ERR_INV_FUNC). Not on the C64: the text drivers.
  *
  * The 320x200 ones show a VIC-IV full-colour (FCM) screen: a byte a pixel,
  * the byte the palette entry; the 640x200 one nibble-colour characters (NCM):

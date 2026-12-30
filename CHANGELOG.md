@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 target, phase 4: installing, documenting and editing for the C64
+
+- `make install` (and the release archives) install the C64's libraries, `lib/cc45/c64/c64.lib` and
+  `c64_stack.lib`, which an installed `cc45 --target=c64` links; `src/release/package.sh` checks that the unpacked
+  archive builds a C64 program in both conventions.
+- `doc/guide/getting-started-c64.md` (new): a first C64 program, running it (VICE, a D64, an Ultimate 64, a MEGA65
+  in C64 mode), what differs from the MEGA65, the C64's hardware in the library, what is not there, assembly; its
+  commands run in `make test` (`test_guides.py`).
+- The language server and the VS Code extension: `m65.target` (`"mega65"` or `"c64"`) gives cc45, ca45, cl45 and
+  al45 `--target=<name>` unless `m65.cflags` / `m65.asflags` name a target. A tool's message without a place in
+  the file (`cc45: warning: ...`, `ln45: warning: ...`) is shown with its own severity at line 1 instead of as an
+  error, and `--target=c64`'s "work in progress" note is left out.
+- `<tgi.h>` on the C64: `tgi_setpattern` / `tgi_setpattern_mono` / `tgi_setsolid` and `tgi_getimage` /
+  `tgi_putimage` (a pixel at a time through the bitmap drivers; `tgi_pattern.s45` and `tgi_image.s45` with
+  `__C64__` variants, the MEGA65's objects unchanged); `test_c64_tgi.c` checks them.
+
 ### C64 target, phase 3: `<tgi.h>` on the C64
 
 - The VIC-II's bitmaps as TGI drivers: `"c64-hi.tgi"` (`tgi_stddrv` / `tgi_static_stddrv`, 320 x 200, two colours a
