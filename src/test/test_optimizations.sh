@@ -148,6 +148,12 @@ sp sh -Os | grep -q "1 stores and 0 loads kept" && pass || fail "-Os: the int no
 printf 'struct S { int pad[10]; int n; };\nvoid f(struct S *s, int k, const int *w) { int i; for (i = 0; i < k; i++) if (w[i]) s->n++; }\n' > $T/sp2.c
 ./bin/cc45 -O2 -S $T/sp2.c -o $T/sp2.s 2> /dev/null
 awk '/^_f__sac:/,/rts/' $T/sp2.s | grep -B3 "_sps[0-9]*$" | grep -q "cmp" && pass || fail "the field is stored on the way out without a test"
+# ldy #0 made once before a loop that only stores through a pointer (#1345);
+# not where the loop calls
+printf 'void f(char *p, unsigned n) { unsigned i; for (i = 0; i < n; i++) { *p = 0; p += 3; } }\nvoid g(void);\nvoid h(char *p, unsigned n) { unsigned i; for (i = 0; i < n; i++) { *p = 0; p += 3; g(); } }\n' > $T/ly.c
+./bin/cc45 -O2 -S $T/ly.c -o $T/ly.s45 && ./bin/ca45 -c -Roptimizer $T/ly.s45 -o $T/ly.o45 2> $T/ly.rep
+grep -q "ly.c:1: \[loop-ldy-hoist\]" $T/ly.rep && pass || fail "f's ldy #0 not made once before its loop"
+grep -q "ly.c:3: \[loop-ldy-hoist\]" $T/ly.rep && fail "h's loop, with a call, had its ldy hoisted" || pass
 # (and in the loop, before the w[i] read that may read it: every store of it
 # in a block reached only by that test)
 [ "$(awk '/^_f__sac:/,/rts/' $T/sp2.s | awk '/^@/ {lab = $1} /ldy #20/ && lab !~ /_sps[0-9]*:$/ {n++} END {print n + 0}')" = 0 ] && pass ||
