@@ -196,6 +196,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "AddrElemSplit", "Address Element Split",
+        "b[x + j] in a loop where b and x do not change: (b + x)[j], with b + x computed before the loop (a byte j can then be the Y index; #1338)",
+        OptimizationCategory::SPEED, 2, -1, "-faddr-elem-split", true, 3
+    });
+
+    catalog_.push_back({
         "LoopFill", "Loop Fill",
         "A counted loop filling a global byte array of more than 256 bytes with a constant (16 bytes or more) is one memset, a DMA fill job (off at -Os)",
         OptimizationCategory::SPEED, 1, -1, "-floop-fill", true, 3
@@ -392,6 +398,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"LoopPointerBound",     OptimizationImpl::IR_PASS,   "", 1},
         {"LoopCountDown",        OptimizationImpl::IR_PASS,   "", 1},
         {"LoopIndexFold",        OptimizationImpl::IR_PASS,   "", 1},
+        {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
         {"PostIncrementSink",    OptimizationImpl::IR_PASS,   "", 1},

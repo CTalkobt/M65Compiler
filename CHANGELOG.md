@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an element's invariant index part added before the loop (#1338)
+
+- `b[x + j]` in a loop where `b` and `x` do not change and `j` does (AES's `RoundKey[round*16 + i*4 + j]`)
+  is `(b + x)[j]`: `b + x` is computed in the loop's preheader (the new IR pass `AddrElemSplit`,
+  `-faddr-elem-split`, on at `-O2`), and a byte `j` is the Y index, `lda (p),y`, instead of a 16-bit address
+  built for each byte. aes256 on the C64: 36.4 → 30.9 s; on the MEGA65 at 1 MHz: 32.0 → 26.9 s.
+- Test: `test_addr_split_xemu.c` (ZP, stack, -O0, -O2, -O3, -Os).
+
 ### cc45: Y indexes a 2D element through a pointer and a hoisted row; xtime without a multiply (#1338)
 
 - `(*p)[j][i]`, with `j` and `i` byte `for` counters whose bounds keep the access within `(p),255`, is
