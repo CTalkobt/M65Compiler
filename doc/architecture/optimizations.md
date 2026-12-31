@@ -170,7 +170,7 @@ c-bench-64 against Oscar64 (#1345):
   only as addresses in the loop (`(p),y` costs nothing; hoisted, six
   pointers were made on every call); BranchFolding makes a `br_cond` with
   both ways to one block a `br`; dead-temp removal drops an unused load
-  through a pointer to nothing volatile (`plainPtrVregs`, or it + a
+  through a pointer parameter to nothing volatile (`plainPtrVregs`, or it + a
   constant); a long at offset k through a pointer is `ldz #k / ldq (p),z`.
   24.3 → 21.5 s, 261 bytes smaller. Test `test_long_member_xemu.c`.
 - BranchFolding merges an inlined call's join block (`inline_end…`) reached
