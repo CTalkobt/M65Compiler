@@ -188,12 +188,20 @@ bool binary(const std::string& op, const ConstValue& left, const ConstValue& rig
         out.castType = right.castType;
         out.castPointerLevel = right.castPointerLevel;
         out.castIsSigned = right.castIsSigned;
-    } else if (!left.castType.empty()) {
-        out.castType = left.castType;
-        out.castIsSigned = left.castIsSigned;
-    } else if (!right.castType.empty()) {
-        out.castType = right.castType;
-        out.castIsSigned = right.castIsSigned;
+    } else if (!left.castType.empty() || !right.castType.empty()) {
+        // (the operand of int's width or wider; a char or _Bool operand is
+        // promoted: 300 + (unsigned char)200 is the int 500, not a char
+        // 244, as the arithmetic above did it, #1345)
+        const ConstValue& t = !left.castType.empty() && litWidth(left) >= 2 ? left
+                            : !right.castType.empty() && litWidth(right) >= 2 ? right
+                            : !left.castType.empty() ? left : right;
+        if (litWidth(t) >= 2) {
+            out.castType = t.castType;
+            out.castIsSigned = t.castIsSigned;
+        } else if (w > 2 || !plain) {
+            out.castType = "int";
+            out.castIsSigned = sg;
+        }
     }
     return true;
 }

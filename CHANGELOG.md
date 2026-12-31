@@ -16,6 +16,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   eor #K` (5 bytes), not the sign mask's `tay / asl / sta / cpy #$80 / lda #0 / adc #$ff / eor #$ff /
   and #K / eor` (14). With the above, aes256 on the MEGA65 at 1 MHz: 22.59 → 19.27 s, 5,156 → 4,932
   bytes; the other benchmarks unchanged.
+- Fix: a constant expression with a `char` operand kept the char's type after C's promotion:
+  `300 + (unsigned char)200` folded to the char 244, not the int 500 (also in `_Static_assert`).
 
 ### cc45: puff2's bit reader, aes256's InvMixColumns (#1345)
 

@@ -132,6 +132,5 @@ int main(void) {
     OUT[4] = ok;
 
     OUT[5] = 0xAA;
-    for (;;) {}
     return 0;
 }
