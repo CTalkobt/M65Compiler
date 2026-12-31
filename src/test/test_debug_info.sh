@@ -22,7 +22,7 @@ union u word;
 float ratio;
 int add(int x, int y) { int result = x + y; counter += result; return result; }
 int sum(struct pt *p) { static int calls; int s = 0; calls++; while (p) { s += p->x; p = p->next; } return s; }
-static int first(struct pt q) { return q.x; }
+static int __attribute__((noinline)) first(struct pt q) { return q.x; }
 int main(void) {
     struct pt a, b;
     a.x = add(1, 2); a.next = &b; b.x = 4; b.next = 0;

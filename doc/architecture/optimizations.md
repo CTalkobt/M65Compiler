@@ -192,7 +192,9 @@ c-bench-64 against Oscar64 (#1345):
   After the loop passes: inlined first, a callee's constant loop bound is a
   store into its parameter and LoopFill / LoopPointerBound no longer see it
   (sieve 10.7 → 16.7 s). A leaf with a loop is not inlined into a caller
-  that calls anything else: a leaf's locals are zero-page registers.
+  that calls anything else: a leaf's locals are zero-page registers. A
+  nested function's parent, or a function that calls or names a nested
+  function, is not inlined (its frame is the static link), nor inlined into.
 
 ### Pointers and variables in zero page (leaf functions)
 

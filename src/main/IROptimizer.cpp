@@ -1573,8 +1573,28 @@ void optimizeStaticInline(Module& mod) {
         for (const auto& m : g.vtableMethodNames) named.insert(m);
         for (const auto& [off, w] : g.initWords) named.insert(operandSymbol(w));
     }
+    // a nested function's parent (its frame reached through the static
+    // chain: ADDR_UPLEVEL's operand names it) or a function that calls or
+    // names one (it passes its frame as the static link) stays: inlined,
+    // its frame would be its caller's
+    std::set<std::string> nestedNames, chained;
+    for (const auto& fn : mod.functions) if (fn.isNested) nestedNames.insert(fn.name);
+    for (const auto& fn : mod.functions)
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                bool touches = false;
+                auto see = [&](const Operand& o) {
+                    if (o.kind == OperandKind::FRAME_RELATIVE) chained.insert(o.name);
+                    if (o.kind == OperandKind::GLOBAL && nestedNames.count(operandSymbol(o.name))) touches = true;
+                };
+                see(in.dest); see(in.src1); see(in.src2);
+                for (const auto& a : in.args) see(a);
+                if (in.op == Op::ADDR_UPLEVEL) touches = true;
+                if (touches) chained.insert(fn.name);
+            }
     std::map<std::string, const Function*> callees;
     for (const auto& fn : mod.functions) {
+        if (chained.count(fn.name)) continue;
         if (!fn.isStatic || fn.isWeak || fn.isMethod || fn.isNested || fn.isVariadic || fn.isInterrupt || fn.isNaked ||
             fn.isRegparm || fn.isFar || fn.noOptimize || fn.noInline || fn.blocks.empty() || fn.name == "_main" ||
             addressTaken.count(fn.name) || named.count(fn.name) || !runOn(fn, "StaticInline") ||
@@ -1598,7 +1618,7 @@ void optimizeStaticInline(Module& mod) {
     }
     if (callees.empty()) return;
     for (auto& fn : mod.functions) {
-        if (callees.count(fn.name) || fn.noOptimize) continue;
+        if (callees.count(fn.name) || fn.noOptimize || fn.isNested) continue;
         std::map<std::string, const Function*> mine;
         for (const auto& b : fn.blocks)
             for (const auto& in : b.insts)
@@ -2603,13 +2623,16 @@ void optimizeAlgebraic(Module& mod) {
                     (inst.src1.isVreg() && !fn.localSlotVregs.count(inst.src1.vregId) &&
                      !fn.memoryVregs.count(inst.src1.vregId));
                 if (!baseOk) continue;
-                int64_t off = idx * inst.args[0].immVal;
+                // (its elemOffset too: a member's offset in the global, as
+                // LoopStrengthReduction's start value carries it at link time)
+                int64_t off = idx * inst.args[0].immVal + inst.elemOffset;
                 trace("algebraic", fn.name, "v" + std::to_string(inst.dest.vregId) +
                       " = ADDR_ELEM [const " + std::to_string(idx) + "] → ADD +" + std::to_string(off), inst.loc);
                 inst.op = Op::ADD;
                 inst.resultType = Type::PTR;
                 inst.src2 = Operand::imm(off & 0xFFFF, Type::I16);
                 inst.args.clear();
+                inst.elemOffset = 0;
             }
         }
 
