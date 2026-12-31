@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a static copy for a constant shift count (#1345)
+
+- A function whose parameter is a shift's count, passed a constant by some calls but not by all with
+  one value, gets a static copy for the calls with its most frequent constant, where ConstArgs makes
+  the shifts constant (part of `ConstArgClone`, `-O2`, not `-Os`): puff2's `bits(s, 1)` for each bit
+  of a Huffman code. puff2 on the MEGA65 at 1 MHz: 21.5 → 17.0 s, +262 bytes.
+
 ### cc45: puff2's bit reader, aes256's InvMixColumns (#1345)
 
 - A pointer parameter + a byte constant used only as a load's or store's address stays in the loop

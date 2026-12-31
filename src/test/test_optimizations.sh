@@ -117,6 +117,13 @@ printf 'typedef unsigned char u8;\nstatic u8 xtime(u8 x) { return (u8)((x << 1) 
 $CC -S -Roptir $T/join.c -o $T/join.s 2>&1 | grep -q "^\[branch\] _f: join block inline_end" && pass || fail "an inlined call's join block is not merged"
 [ "$(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl')" = 1 ] && pass || fail "xtime(a) twice: the shift made $(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl') times"
 
+# a shift count passed a constant by some calls (#1345: puff2's bits(s, 1)):
+# those of the most frequent constant go to a static copy with it, the shift
+# by a constant there; none at -Os
+printf 'static unsigned long acc;\nstatic unsigned int take(unsigned char need) { unsigned int r = (unsigned int)(acc & ((1UL << need) - 1)); acc >>= need; return r; }\nunsigned int f(unsigned char k) { return take(1) + take(1) + take(5) + take(k); }\n' > $T/shc.c
+$CC -Roptir -S $T/shc.c -o $T/shc.s 2>&1 | grep -q "static copy _take__shc__shc for the 2 calls whose shift count need is 1" && pass || fail "a shift count's constant gets no static copy"
+$CC -Os -Roptir -S $T/shc.c -o $T/shc2.s 2>&1 | grep -q "shift count" && fail "-Os copies a function for a shift count" || pass
+
 # ca45 pass: tail calls (JSR + RTS -> JMP)
 printf 'void g(void);\nvoid f(void) { g(); }\n' > $T/tail.c
 $CC -c $T/tail.c -o $T/tail.o45 >/dev/null 2>&1

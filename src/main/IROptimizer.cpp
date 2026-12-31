@@ -1657,6 +1657,136 @@ void optimizeConstArgs(Module& mod) {
             mod.functions.push_back(std::move(copy));
         }
     }
+    // A parameter that is a shift's count, passed a constant by some calls
+    // but not by all with one value (puff2's bits(s, need): bits(s, 1) for
+    // every bit of a Huffman code, bits(s, 5) ... elsewhere): the calls
+    // with its most frequent constant go to a static copy, which ConstArgs
+    // gives the constant, its shifts by a variable count then by a
+    // constant (one copy a function: the code is that much larger; #1345)
+    {
+        size_t n = mod.functions.size();
+        auto fit = mod.functions.begin();
+        for (size_t fi = 0; fi < n; fi++, ++fit) {
+            Function& fn = *fit;
+            if (fn.isWeak || fn.isMethod || fn.blocks.empty() || fn.isVariadic || fn.isInterrupt || fn.isNaked ||
+                fn.isRegparm || fn.isFar || fn.noOptimize || fn.name == "_main" || addressTaken.count(fn.name) ||
+                fn.paramTypes.empty() || !runOn(fn, "ConstArgClone"))
+                continue;
+            bool self = false;
+            size_t insts = 0;
+            for (const auto& b : fn.blocks)
+                for (const auto& in : b.insts) {
+                    insts++;
+                    if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                        in.src1.name == fn.name) self = true;
+                    if (in.op == Op::ASM_INLINE) self = true;
+                }
+            if (self || insts > 400) continue;
+            const std::string name = fn.name;
+            const size_t np = fn.paramTypes.size();
+            // the parameters a shift counts by (directly or through a
+            // conversion or copy)
+            std::set<uint32_t> shiftParams;
+            for (size_t p = 0; p < np; p++) {
+                std::set<uint32_t> from = {(uint32_t)p};
+                // (a variable set from it alone: a byte parameter kept in its slot)
+                std::set<uint32_t> slots;
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if (in.op == Op::STORE && in.src1.isVreg() && in.src1.vregId == p && in.src2.isVreg() &&
+                            fn.localSlotVregs.count(in.src2.vregId)) {
+                            int stores = 0;
+                            for (const auto& b2 : fn.blocks)
+                                for (const auto& i2 : b2.insts)
+                                    if ((i2.op == Op::STORE || i2.op == Op::STORE_ZP) && i2.src2.isVreg() &&
+                                        i2.src2.vregId == in.src2.vregId) stores++;
+                            if (stores == 1) slots.insert(in.src2.vregId);
+                        }
+                for (int round = 0; round < 3; round++)
+                    for (const auto& b : fn.blocks)
+                        for (const auto& in : b.insts) {
+                            if ((in.op == Op::SEXT || in.op == Op::ZEXT || in.op == Op::TRUNC || in.op == Op::COPY) &&
+                                in.dest.isVreg() && in.src1.isVreg() && from.count(in.src1.vregId))
+                                from.insert(in.dest.vregId);
+                            if ((in.op == Op::DEREF || in.op == Op::LOAD) && in.dest.isVreg() && in.src1.isVreg() &&
+                                slots.count(in.src1.vregId))
+                                from.insert(in.dest.vregId);
+                        }
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if ((in.op == Op::SHL || in.op == Op::SHR || in.op == Op::ASR || in.op == Op::LSL ||
+                             in.op == Op::LSR) && in.src2.isVreg() && from.count(in.src2.vregId))
+                            shiftParams.insert((uint32_t)p);
+            }
+            if (shiftParams.empty()) continue;
+            // (an immediate, or a vreg set once from a constant, through
+            // conversions and copies: take(1) for a byte is trunc(const 1))
+            auto constArg = [&](const Function& caller, const Inst& in, size_t p, int64_t& v) {
+                if (p >= in.args.size()) return false;
+                Operand a = in.args[p];
+                bool conv = false;   // (through a conversion: only a value it keeps, 0 .. 127)
+                for (int depth = 0; depth < 4; depth++) {
+                    if (a.isImm()) { v = a.immVal; return !conv || (v >= 0 && v <= 127); }
+                    if (!a.isVreg() || caller.localSlotVregs.count(a.vregId)) return false;
+                    int defs = 0;
+                    const Inst* d = nullptr;
+                    for (const auto& b2 : caller.blocks)
+                        for (const auto& i2 : b2.insts)
+                            if (i2.dest.isVreg() && i2.dest.vregId == a.vregId && i2.op != Op::BR_COND) { defs++; d = &i2; }
+                    if (defs != 1) return false;
+                    if (d->op == Op::CONST && d->src1.isImm()) { v = d->src1.immVal; return !conv || (v >= 0 && v <= 127); }
+                    if (d->op != Op::TRUNC && d->op != Op::ZEXT && d->op != Op::SEXT && d->op != Op::COPY) return false;
+                    if (d->op != Op::COPY) conv = true;
+                    a = d->src1;
+                }
+                return false;
+            };
+            size_t bestP = 0;
+            int64_t bestV = 0;
+            int bestN = 0;
+            for (uint32_t p : shiftParams) {
+                std::map<int64_t, int> byVal;
+                int calls = 0;
+                for (const auto& caller : mod.functions)
+                    for (const auto& b : caller.blocks)
+                        for (const auto& in : b.insts)
+                            if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                                in.src1.name == name) {
+                                calls++;
+                                int64_t v;
+                                if (constArg(caller, in, p, v)) byVal[v]++;
+                            }
+                // (all with one constant: ConstArgs' own, or ConstArgClone's)
+                if (byVal.size() == 1 && byVal.begin()->second == calls) continue;
+                for (const auto& [v, k] : byVal)
+                    if (k > bestN) { bestN = k; bestV = v; bestP = p; }
+            }
+            if (!bestN) continue;
+            std::string tag = mod.sourceFile;
+            size_t slash = tag.find_last_of("/\\");
+            if (slash != std::string::npos) tag = tag.substr(slash + 1);
+            size_t dot = tag.find('.');
+            if (dot != std::string::npos) tag = tag.substr(0, dot);
+            for (auto& c : tag) if (!isalnum((unsigned char)c)) c = '_';
+            Function copy = fn;
+            copy.name = name + "__" + (tag.empty() ? std::string("k") : tag);
+            bool clash = false;
+            for (const auto& g : mod.functions) if (g.name == copy.name) clash = true;
+            if (clash) continue;
+            copy.isStatic = true;
+            for (auto& caller : mod.functions)
+                for (auto& b : caller.blocks)
+                    for (auto& in : b.insts) {
+                        int64_t v;
+                        if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                            in.src1.name == name && constArg(caller, in, bestP, v) && v == bestV)
+                            in.src1.name = copy.name;
+                    }
+            trace("constarg", name, "a static copy " + copy.name + " for the " + std::to_string(bestN) +
+                  " calls whose shift count " + fn.paramNames[bestP] + " is " + std::to_string(bestV));
+            mod.functions.push_back(std::move(copy));
+        }
+    }
     // a call's argument as a constant: kind 1 an integer, 2 a global's address
     struct K { int kind = 0; int64_t v = 0; std::string name; Type t = Type::VOID; };
     auto constArg = [](const Function& caller, const Operand& a) -> K {

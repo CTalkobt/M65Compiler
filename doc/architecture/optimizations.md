@@ -178,6 +178,12 @@ c-bench-64 against Oscar64 (#1345):
   results (shifts, XORs) only within a block, so before this, each inlined
   `xtime(a)` of AES's `Multiply(a, k)` made its shift again: aes256's
   InvMixColumns 1,809 → 491 bytes, aes256 6,511 → 5,156 bytes.
+- ConstArgClone also copies a function (static or not) whose parameter is
+  a shift's count (directly or through a conversion or copy), passed a
+  constant by some calls but not all with one value: the calls with the
+  most frequent constant go to the copy, ConstArgs puts it in, the shift
+  by a variable count (a loop) is then one by a constant. One copy a
+  function. puff2's `bits(s, 1)`: 21.5 → 17.0 s, +262 bytes.
 
 ### Pointers and variables in zero page (leaf functions)
 
