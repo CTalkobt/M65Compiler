@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: Y indexes a 2D element through a pointer and a hoisted row (#1338)
+
+- `(*p)[j][i]`, with `j` and `i` byte `for` counters whose bounds keep the access within `(p),255`, is
+  `Y = (j * row/size + i) * size` computed in a byte at each access, `lda (p),y`: no row address added up in 16
+  bits. A row address that LICM hoisted before the inner loop (a temporary) is now the base of `(row),y` too,
+  when the allocator's live range for it covers the accesses.
+- Found comparing cc45 with Oscar64 on aes256 (#1334): its SubBytes and AddRoundKey built a 16-bit address for
+  each byte of the 16-byte state. aes256 on the MEGA65 at 1 MHz: 40.7 → 35.3 s, 7,516 → 7,469 bytes; on the
+  C64: 46.6 → 40.2 s, 8,028 → 7,971 bytes.
+- Test: `test_yindex_2d_xemu.c` (ZP, stack, -O0, -O2, -O3, -Os).
+
 ### cc45/ln45: ZP functions called through plain pointers in stack-convention code (#1335)
 
 - In a `-fno-zpcall` file, `void (*p)(int) = exit; p(42);` pushed 42 on the stack and jumped to the

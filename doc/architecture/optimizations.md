@@ -106,6 +106,22 @@ last byte stays within `(p),255`; a pointer kept elsewhere is copied to
 `__zp_scratch` first. matmul: 998 → 854 bytes, 37,013 → 28,365 CIA ticks
 (with the passes above). Test `test_matmul_size_xemu.c`.
 
+Two more forms of it (#1338):
+- **A 2D element through a pointer**, `(*p)[j][i]` (`addr_elem (addr_elem p,
+  j, row), i, size`, `row` a power of 2 that `size` divides): when both are
+  byte `for` counters whose bounds keep the access within `(p),255`, each
+  access sets `Y = (j * row/size + i) * size` in a byte (`lda j / asl / asl /
+  clc / adc i / tay`) and the row's address is not computed.
+- **A temporary base**: a row address that LICM hoisted before the inner
+  loop (`addr_elem p, i, 4` in the preheader, `addr_elem row, j, 1` in the
+  body) is used as `(row),y` when the allocator's live range for it covers
+  every access. A temporary used in a loop keeps its place over the whole
+  loop (`extendLiveRangesAcrossLoops`).
+
+AES's SubBytes and AddRoundKey (c-bench-64's aes256) use these. On the MEGA65
+at 1 MHz: 40.7 → 35.3 s and 7,516 → 7,469 bytes. On the C64: 46.6 → 40.2 s and
+8,028 → 7,971 bytes. Test `test_yindex_2d_xemu.c`.
+
 ### Pointers and variables in zero page (leaf functions)
 
 A pointer dereference needs the pointer in zero page (`lda ($zp),y`); a

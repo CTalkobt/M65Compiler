@@ -2631,6 +2631,14 @@ for mmmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_matmul_size_xemu.c $mmname (compilation/linking failed)" "src/test-resources/test_matmul_size_xemu.c" "build/test/test_matmul_size_${mmname}_xemu.prg" "$mmconv $mmopt" -- "test_matmul_size_$mmname" "build/test/test_matmul_size_${mmname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: (*p)[j][i] by two byte for-loop counters as Y = j * row + i * size /
+# lda (p),y; a row address hoisted before the inner loop as (p),y's base (#1338)
+for ymode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r yname yconv yopt <<< "$ymode"
+    echo "Testing test_yindex_2d_xemu.c ($yname; #1338)..."
+    xemu_case "FAIL: test_yindex_2d_xemu.c $yname (compilation/linking failed)" "src/test-resources/test_yindex_2d_xemu.c" "build/test/test_yindex_2d_${yname}_xemu.prg" "$yconv $yopt" -- "test_yindex_2d_$yname" "build/test/test_yindex_2d_${yname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: dispatch's size: sei / cli asm leaves parameters in the parameter
 # block; a long's bytes read where it is kept; a pointer call's jsr set
 # before its arguments; a long set to a constant byte by byte
