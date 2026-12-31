@@ -202,6 +202,18 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "LoopUnrollSmall", "Small Loop Unrolling",
+        "A counted loop of at most 4 passes (AES's 4 x 4 state) unrolled when the copies are estimated to fit twice -fmax-unroll-bytes; -floop-unrolling (from -O4) unrolls every loop that fits (off at -Os; #1345)",
+        OptimizationCategory::SPEED, 2, -1, "-floop-unroll-small", true, 3
+    });
+
+    catalog_.push_back({
+        "ConstArgClone", "Constant Argument Clone",
+        "A function other files may call, called in this file with the same constant for a parameter in every call: those calls go to a static copy that has the constant (ConstArgs); the function stays for other files (off at -Os; #1345)",
+        OptimizationCategory::SPEED, 2, -1, "-fconst-arg-clone", true, 3
+    });
+
+    catalog_.push_back({
         "LoopFill", "Loop Fill",
         "A counted loop filling a global byte array of more than 256 bytes with a constant (16 bytes or more) is one memset, a DMA fill job (off at -Os)",
         OptimizationCategory::SPEED, 1, -1, "-floop-fill", true, 3
@@ -398,6 +410,8 @@ void OptimizationCatalog::initializeCatalog() {
         {"LoopPointerBound",     OptimizationImpl::IR_PASS,   "", 1},
         {"LoopCountDown",        OptimizationImpl::IR_PASS,   "", 1},
         {"LoopIndexFold",        OptimizationImpl::IR_PASS,   "", 1},
+        {"ConstArgClone",        OptimizationImpl::IR_PASS,   "", 1},
+        {"LoopUnrollSmall",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},

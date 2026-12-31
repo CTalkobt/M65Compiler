@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: closer to Oscar64 on c-bench-64's sieve and aes256 (#1345)
+
+- A non-static function called in its file always with the same constant loop bound over a global byte
+  array gets a static copy with the constant (`ConstArgClone`, `-fconst-arg-clone`, `-O2`, not `-Os`), so
+  the fill is a DMA job and the loop a stepped pointer. `LoopPointerBound` takes a bound constant in a
+  register and a while loop whose body ends in its step. sieve on the MEGA65 at 1 MHz: 16.1 → 10.7 s,
+  1,919 → 2,298 bytes.
+- Counted loops of at most 4 passes without calls are unrolled at `-O2` (`LoopUnrollSmall`, `-floop-unroll-small`, not
+  `-Os`): aes256 on the MEGA65 at 1 MHz: 26.9 → 23.6 s, +124 bytes.
+- A leaf function without a loop called once or twice in its file is inlined up to twice
+  `-fmax-inline-ir-size` (not at `-Os`): sieve_bit on the MEGA65 at 1 MHz: 24.3 → 20.0 s, +124 bytes.
+- An inlined function's body keeps its own `#pragma cc45 signed_default` mode (it was lowered in the
+  caller's).
+
 ### cc45: a ZP function's address into every kind of `__fastcall__` destination (#1341)
 
 - In a `-fno-zpcall` file a `__fastcall__` pointer set through a struct member, an array element, `*pp` (a

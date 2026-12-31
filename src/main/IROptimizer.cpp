@@ -1543,6 +1543,120 @@ void optimizeConstVariables(Module& mod) {
 void optimizeConstArgs(Module& mod) {
     for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
     std::set<std::string> addressTaken = addressTakenFunctions(mod);
+    // A function other files may call, called in this one with the same
+    // constant for a parameter in every call (c-bench-64's sieve(SIZE) from
+    // benchmark): those calls go to a static copy of it, which the
+    // constant is put into below; the function itself stays for the other
+    // files' calls (#1345)
+    {
+        size_t n = mod.functions.size();
+        auto fit = mod.functions.begin();
+        for (size_t fi = 0; fi < n; fi++, ++fit) {
+            Function& fn = *fit;
+            if (fn.isStatic || fn.isWeak || fn.isMethod || fn.blocks.empty() || fn.isVariadic || fn.isInterrupt ||
+                fn.isNaked || fn.isRegparm || fn.isFar || fn.noOptimize || fn.name == "_main" ||
+                addressTaken.count(fn.name) || fn.paramTypes.empty() || !runOn(fn, "ConstArgClone"))
+                continue;
+            bool self = false;
+            size_t insts = 0;
+            for (const auto& b : fn.blocks)
+                for (const auto& in : b.insts) {
+                    insts++;
+                    if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                        in.src1.name == fn.name) self = true;
+                    if (in.op == Op::ASM_INLINE) self = true;   // (it may name its own labels)
+                }
+            if (self || insts > 400) continue;
+            const std::string name = fn.name;
+            const size_t np = fn.paramTypes.size();
+            // a parameter with one constant value (an immediate) in every call here
+            std::vector<int64_t> val(np);
+            std::vector<bool> ok(np, true);
+            int calls = 0;
+            for (const auto& caller : mod.functions)
+                for (const auto& b : caller.blocks)
+                    for (const auto& in : b.insts) {
+                        if ((in.op != Op::CALL && in.op != Op::CALL_VOID) || in.src1.kind != OperandKind::GLOBAL ||
+                            in.src1.name != name)
+                            continue;
+                        calls++;
+                        for (size_t p = 0; p < np; p++) {
+                            if (!ok[p]) continue;
+                            int64_t v = 0;
+                            bool k = false;
+                            if (p < in.args.size()) {
+                                const Operand& a = in.args[p];
+                                if (a.isImm()) { k = true; v = a.immVal; }
+                                else if (a.isVreg() && !caller.localSlotVregs.count(a.vregId)) {
+                                    int defs = 0;
+                                    const Inst* d = nullptr;
+                                    for (const auto& b2 : caller.blocks)
+                                        for (const auto& i2 : b2.insts)
+                                            if (i2.dest.isVreg() && i2.dest.vregId == a.vregId && i2.op != Op::BR_COND) { defs++; d = &i2; }
+                                    if (defs == 1 && d->op == Op::CONST && d->src1.isImm()) { k = true; v = d->src1.immVal; }
+                                }
+                            }
+                            if (!k || (calls > 1 && v != val[p])) ok[p] = false;
+                            else val[p] = v;
+                        }
+                    }
+            // worth a copy only when the constant bounds a loop over a global
+            // array, k < n with a[k] (LoopFill, LoopPointerBound use it): the
+            // parameter, or a variable set from it alone (size = n)
+            bool any = false;
+            for (size_t p = 0; p < np && !any; p++) {
+                if (!ok[p]) continue;
+                std::set<uint32_t> asP = {(uint32_t)p};
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if (in.op == Op::STORE && in.src1.isVreg() && in.src1.vregId == p && in.src2.isVreg() &&
+                            fn.localSlotVregs.count(in.src2.vregId)) {
+                            int stores = 0;
+                            for (const auto& b2 : fn.blocks)
+                                for (const auto& i2 : b2.insts)
+                                    if ((i2.op == Op::STORE || i2.op == Op::STORE_ZP) && i2.src2.isVreg() &&
+                                        i2.src2.vregId == in.src2.vregId) stores++;
+                            if (stores == 1) asP.insert(in.src2.vregId);
+                        }
+                std::set<uint32_t> idx;   // what indexes a global byte array
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if (in.op == Op::ADDR_ELEM && in.src1.kind == OperandKind::GLOBAL && in.src2.isVreg() &&
+                            in.args.size() == 1 && in.args[0].isImm() && in.args[0].immVal == 1)
+                            idx.insert(in.src2.vregId);   // (a byte array's: what those passes take)
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if ((in.op == Op::CMP_LTU || in.op == Op::CMP_LEU || in.op == Op::CMP_LT || in.op == Op::CMP_LE) &&
+                            in.src2.isVreg() && asP.count(in.src2.vregId) && in.src1.isVreg() && idx.count(in.src1.vregId))
+                            any = true;
+            }
+            if (!calls || !any) continue;
+            Function copy = fn;
+            // named as a static function of this file would be (IRBuilder's
+            // staticFunctionName: name__<file>): unique in the link, since
+            // no static of this name is in this file (the name is f's own);
+            // a bare tag such as __k would be another file k.c's statics'
+            std::string tag = mod.sourceFile;
+            size_t slash = tag.find_last_of("/\\");
+            if (slash != std::string::npos) tag = tag.substr(slash + 1);
+            size_t dot = tag.find('.');
+            if (dot != std::string::npos) tag = tag.substr(0, dot);
+            for (auto& c : tag) if (!isalnum((unsigned char)c)) c = '_';
+            copy.name = name + "__" + (tag.empty() ? std::string("k") : tag);
+            bool clash = false;
+            for (const auto& g : mod.functions) if (g.name == copy.name) clash = true;
+            if (clash) continue;
+            copy.isStatic = true;
+            for (auto& caller : mod.functions)
+                for (auto& b : caller.blocks)
+                    for (auto& in : b.insts)
+                        if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                            in.src1.name == name)
+                            in.src1.name = copy.name;
+            trace("constarg", name, "a static copy " + copy.name + " for this file's calls (a constant parameter)");
+            mod.functions.push_back(std::move(copy));
+        }
+    }
     // a call's argument as a constant: kind 1 an integer, 2 a global's address
     struct K { int kind = 0; int64_t v = 0; std::string name; Type t = Type::VOID; };
     auto constArg = [](const Function& caller, const Operand& a) -> K {
@@ -5772,7 +5886,36 @@ void optimizeLoopPointerBound(Module& mod) {
                 if (in.op == Op::ASM_INLINE || in.op == Op::BR_INDIRECT || in.op == Op::PHI)
                     skip = true;
         if (skip) continue;
+        // A while loop's body ends with its step (sieve's mark loop: while
+        // (k < size) { flags[k] = 0; k += prime; }): the step, its own block
+        // after the body, as a for loop's increment is (#1345)
+        for (size_t h = 0; h + 1 < fn.blocks.size(); h++) {
+            Block& Hb = fn.blocks[h];
+            Block& Bb = fn.blocks[h + 1];
+            if (Bb.insts.size() < 3 || Bb.insts.back().op != Op::BR || Bb.insts.back().src1.name != Hb.label) continue;
+            if (h + 2 < fn.blocks.size() && fn.blocks[h + 2].insts.size() && fn.blocks[h + 2].insts.back().op == Op::BR &&
+                fn.blocks[h + 2].insts.back().src1.name == Hb.label)
+                continue;   // (a for loop's increment already)
+            size_t n = Bb.insts.size();
+            const Inst& st = Bb.insts[n - 2];
+            const Inst& ad = Bb.insts[n - 3];
+            if (st.op != Op::STORE || !st.src2.isVreg() || !st.src1.isVreg() || ad.op != Op::ADD || !ad.dest.isVreg() ||
+                ad.dest.vregId != st.src1.vregId || !ad.src1.isVreg() || ad.src1.vregId != st.src2.vregId)
+                continue;
+            bool branchIn = false;
+            for (size_t i = 0; i + 3 < n; i++) {
+                Op o = Bb.insts[i].op;
+                if (o == Op::BR || o == Op::BR_COND || o == Op::SWITCH || o == Op::RET || o == Op::RET_VOID) branchIn = true;
+            }
+            if (branchIn) continue;
+            Block inc;
+            inc.label = Bb.label + "_step";
+            inc.insts.assign(Bb.insts.end() - 3, Bb.insts.end());
+            Bb.insts.erase(Bb.insts.end() - 3, Bb.insts.end());
+            fn.blocks.insert(fn.blocks.begin() + h + 2, std::move(inc));
+        }
         int made = 0;
+        std::map<uint32_t, int64_t> lpbConsts = singleDefConsts(fn);
         for (size_t h = 0; h + 2 < fn.blocks.size() && made < 4; h++) {
             Block& H = fn.blocks[h];
             Block& B = fn.blocks[h + 1];
@@ -5795,14 +5938,23 @@ void optimizeLoopPointerBound(Module& mod) {
             if (hReal.size() != 2) continue;
             const Inst& cmp = H.insts[hReal[0]];
             const Inst& brc = H.insts[hReal[1]];
-            if ((cmp.op != Op::CMP_LEU && cmp.op != Op::CMP_LTU) || !cmp.src1.isVreg() || !cmp.src2.isImm() ||
+            // (the bound an immediate, or a vreg defined once as a constant:
+            // a parameter ConstArgs made one, #1345)
+            int64_t Kc = 0;
+            bool kConst = cmp.src2.isImm();
+            if (kConst) Kc = cmp.src2.immVal;
+            else if (cmp.src2.isVreg()) {
+                auto kc = lpbConsts.find(cmp.src2.vregId);
+                if (kc != lpbConsts.end()) { kConst = true; Kc = kc->second; }
+            }
+            if ((cmp.op != Op::CMP_LEU && cmp.op != Op::CMP_LTU) || !cmp.src1.isVreg() || !kConst ||
                 !cmp.dest.isVreg() || brc.op != Op::BR_COND || !brc.src1.isVreg() || brc.src1.vregId != cmp.dest.vregId ||
                 brc.dest.name != B.label || brc.src2.name == B.label || brc.src2.name == H.label ||
                 brc.src2.name == I.label)
                 continue;
             const uint32_t k = cmp.src1.vregId;
             const std::string X = brc.src2.name;
-            const int64_t K = cmp.src2.immVal;
+            const int64_t K = Kc;
             auto vt = fn.vregTypes.find(k);
             if (vt == fn.vregTypes.end() || vt->second != Type::I16 || !fn.localSlotVregs.count(k) ||
                 fn.memoryVregs.count(k) || fn.volatileVregs.count(k) || K < 0 || K > 0xFFFF)
@@ -7617,7 +7769,14 @@ std::map<size_t, std::map<uint32_t, int64_t>> forCounterMax(const Function& fn) 
 
 void optimizeLoopUnroll(Module& mod) {
     for (auto& fn : mod.functions) {
-        if (!runOn(fn, "LoopUnrolling")) continue;
+        // (-O2: only loops of at most 4 passes, as AES's 4 x 4 state's, in
+        // twice the budget: -floop-unrolling's every loop from -O4, #1345)
+        const bool full = runOn(fn, "LoopUnrolling");
+        // (-fno-loop-unrolling, optimize(no-loop-unrolling): none at all)
+        auto noUnroll = fn.optOverrides.find("LoopUnrolling");
+        const bool small = !full && !(noUnroll != fn.optOverrides.end() && !noUnroll->second) &&
+                           runOn(fn, "LoopUnrollSmall");
+        if (!full && !small) continue;
         bool changed = true;
         int guard = 64;
         while (changed && --guard > 0) {
@@ -7643,13 +7802,14 @@ void optimizeLoopUnroll(Module& mod) {
                 // labels only reached from inside the loop
                 std::set<std::string> bodyLabels;
                 for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
-                bool ok = true, breaks = false;
+                bool ok = true, breaks = false, calls = false;
                 int size = 0;
                 for (size_t b = L.body; b < L.inc && ok; b++) {
                     if (fn.addressTakenLabels.count(fn.blocks[b].label)) ok = false;
                     for (const auto& i : fn.blocks[b].insts) {
                         if (i.op == Op::NOP) continue;
                         size++;
+                        if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT) calls = true;
                         if (i.op == Op::ASM_INLINE || i.op == Op::ADDR_LABEL || i.op == Op::BR_INDIRECT) ok = false;
                         if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg() && i.src2.vregId == L.var) ok = false;
                         if (i.op == Op::ADDR_LOCAL && i.src1.isVreg() && i.src1.vregId == L.var) ok = false;
@@ -7673,7 +7833,9 @@ void optimizeLoopUnroll(Module& mod) {
                 if (!ok) continue;
                 // Estimate: about 4 bytes per IR instruction (and 2 per copy for a CONST/store)
                 int64_t bytes = (int64_t)L.values.size() * (size * 4 + (breaks ? 6 : 2));
-                if (bytes > unrollMaxBytes) continue;
+                // (-O2's: a loop without calls, whose overhead is what unrolling saves)
+                if (small && (calls || L.values.size() > 4 || bytes > 2 * (int64_t)unrollMaxBytes)) continue;
+                if (!small && bytes > unrollMaxBytes) continue;
 
                 // Temporaries the body defines get fresh vregs in each copy, so
                 // the unrolled code has one definition per temp, like straight
@@ -9545,6 +9707,14 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         for (const auto& fn : mod.functions) {
             auto it = fn.optOverrides.find(p.name);
             if (it != fn.optOverrides.end() && it->second) any = true;
+        }
+        // (the unroller's -O2 form runs under its own name, #1345)
+        if (p.run == optimizeLoopUnroll && !any) {
+            any = optOn("LoopUnrollSmall");
+            for (const auto& fn : mod.functions) {
+                auto it = fn.optOverrides.find("LoopUnrollSmall");
+                if (it != fn.optOverrides.end() && it->second) any = true;
+            }
         }
         if (!any) continue;
         if (cfg.log) Logger::stream(LogLevel::DEBUG) << p.name << std::endl;

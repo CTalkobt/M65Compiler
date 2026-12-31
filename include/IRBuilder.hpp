@@ -332,6 +332,7 @@ private:
     // convention only when the unit has no function of that name)
     std::set<std::string> unitFunctionNames_;
     std::set<std::string> unitDefinedFunctions_;  // functions with a body in this unit
+    std::map<std::string, int> unitCallCounts_;   // direct calls of each name in this unit (#1345)
     // printf("text") as a statement -> putstr / puts (no formatter linked)
     void simplifyPrintfCall(FunctionCall& call);
     // printf-family calls: the conversion hooks their format strings need
