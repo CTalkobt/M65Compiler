@@ -41,7 +41,7 @@ loop-2f     needs <sys/mman.h> (mmap, page protection)
 loop-2g     needs <sys/mman.h> (mmap, page protection)
 #
 # Stack frames: a function's locals are static (BSS), not in a frame
-frame-address  no frames to order: locals are static, __builtin_frame_address is not the caller's frame (#1332, #1329)
+frame-address  no frames to order: the locals it compares are static (static-allocation functions), not in frames (#1329)
 #
 # Features cc45 will not implement
 20040709-2  won't do: bitfields of unsigned long long (and over 16 bits in unsigned int)

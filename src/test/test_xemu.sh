@@ -6218,6 +6218,13 @@ for cs in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
     xemu_case "FAIL: test_cast_struct_index_xemu.c $csname (compilation/linking failed)" "src/test-resources/test_cast_struct_index_xemu.c" "build/test/test_cast_struct_index_${csname}_xemu.prg" "$csflags" -- "test_cast_struct_index_$csname" "build/test/test_cast_struct_index_${csname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# __builtin_frame_address(0): the function's own frame on the stack, nested
+# frames in order; outer levels 0 (#1332)
+for fa in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
+    faname=${fa%%|*}; faflags=${fa#*|}
+    xemu_case "FAIL: test_frame_address_xemu.c $faname (compilation/linking failed)" "src/test-resources/test_frame_address_xemu.c" "build/test/test_frame_address_${faname}_xemu.prg" "$faflags" -- "test_frame_address_$faname" "build/test/test_frame_address_${faname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+done
+
 # Test: ca45 simulated instructions (assembled directly with ca45, no linker)
 # Test: ca45 forgets register/base-page knowledge after Q, indexed/indirect and RMW instructions
 echo "Testing test_ca45_tracking_xemu.s45 (ca45 machine-state tracking)..."
