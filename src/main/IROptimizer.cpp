@@ -580,41 +580,47 @@ static void reuseStripedLoads(Function& fn) {
 void optimizeAddrElemConstIndex(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "CommonSubexprElim") || fn.noOptimize) continue;
+        // (by value, not pointers into the blocks: the rewrite below inserts)
         std::map<uint32_t, int> nDefs, nUses;
-        std::map<uint32_t, const Inst*> defOf;
+        std::map<uint32_t, Inst> defOf;
         for (const auto& b : fn.blocks)
             for (const auto& in : b.insts) {
-                if (in.dest.isVreg() && in.op != Op::STORE && in.op != Op::STORE_ZP) { nDefs[in.dest.vregId]++; defOf[in.dest.vregId] = &in; }
+                if (in.dest.isVreg() && in.op != Op::STORE && in.op != Op::STORE_ZP) { nDefs[in.dest.vregId]++; defOf[in.dest.vregId] = in; }
                 for (const Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUses[o->vregId]++;
                 for (const auto& a : in.args) if (a.isVreg()) nUses[a.vregId]++;
                 if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.dest.isVreg()) nUses[in.dest.vregId]++;
             }
-        for (auto& b : fn.blocks)
-            for (size_t i = 0; i < b.insts.size(); i++) {
-                Inst& in = b.insts[i];
+        for (auto& b : fn.blocks) {
+            std::vector<Inst> out;
+            out.reserve(b.insts.size());
+            for (const Inst& in : b.insts) {
+                auto keep = [&]() { out.push_back(in); };
                 // (a pointer base: a global's takes the constant as its offset
                 // already, name+c,y -- foldElemIndexOffset)
                 if (in.op != Op::ADDR_ELEM || !in.dest.isVreg() || in.args.size() != 1 || !in.args[0].isImm() ||
-                    !in.src2.isVreg() || in.elemOffset != 0 || !in.src1.isVreg()) continue;
+                    !in.src2.isVreg() || in.elemOffset != 0 || !in.src1.isVreg()) { keep(); continue; }
                 int64_t s = in.args[0].immVal;
                 uint32_t t = in.src2.vregId;
-                if (s < 1 || s > 255 || nDefs[t] != 1 || nUses[t] != 1 || fn.localSlotVregs.count(t) || fn.memoryVregs.count(t)) continue;
-                const Inst* d = defOf[t];
-                if (d->op != Op::ADD || d->resultType != Type::I16 || !d->src1.isVreg() || !d->src2.isImm()) continue;
-                int64_t c = d->src2.immVal & 0xFFFF;
-                if (c < 1 || c * s > 255) continue;
+                auto dt = defOf.find(t);
+                if (s < 1 || s > 255 || dt == defOf.end() || nDefs[t] != 1 || nUses[t] != 1 ||
+                    fn.localSlotVregs.count(t) || fn.memoryVregs.count(t)) { keep(); continue; }
+                const Inst d = dt->second;
+                if (d.op != Op::ADD || d.resultType != Type::I16 || !d.src1.isVreg() || !d.src2.isImm()) { keep(); continue; }
+                int64_t c = d.src2.immVal & 0xFFFF;
+                const uint32_t x = d.src1.vregId;
                 // (x itself: a value at the ADDR_ELEM as at the ADD -- a temp
                 // defined once, not a variable's slot)
-                if (fn.localSlotVregs.count(d->src1.vregId) || fn.memoryVregs.count(d->src1.vregId) ||
-                    nDefs[d->src1.vregId] != 1) continue;
+                auto dx = defOf.find(x);
+                if (c < 1 || c * s > 255 || fn.localSlotVregs.count(x) || fn.memoryVregs.count(x) ||
+                    nDefs[x] != 1 || dx == defOf.end()) { keep(); continue; }
                 // (not a byte's extension: p[k + i] is (p + k),y with Y = i
                 // already, #1132)
-                if (defOf[d->src1.vregId]->op == Op::ZEXT) continue;
+                if (dx->second.op == Op::ZEXT) { keep(); continue; }
                 uint32_t nv = fn.allocVreg();
                 fn.vregTypes[nv] = Type::PTR;
                 Inst ae = in;
                 ae.dest = Operand::vreg(nv, Type::PTR);
-                ae.src2 = d->src1;
+                ae.src2 = d.src1;
                 Inst add = in;
                 add.op = Op::ADD;
                 add.resultType = Type::PTR;
@@ -622,11 +628,12 @@ void optimizeAddrElemConstIndex(Module& mod) {
                 add.src2 = Operand::imm(c * s, Type::I16);
                 add.args.clear();
                 add.elemOffset = 0;
-                b.insts[i] = add;
-                b.insts.insert(b.insts.begin() + i, ae);
-                i++;
                 trace("addrc", fn.name, "&b[x + " + std::to_string(c) + "] as &b[x] + " + std::to_string(c * s), in.loc);
+                out.push_back(ae);
+                out.push_back(add);
             }
+            b.insts.swap(out);
+        }
     }
 }
 
