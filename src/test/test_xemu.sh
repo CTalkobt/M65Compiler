@@ -2655,6 +2655,14 @@ for asmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_addr_split_xemu.c $asname (compilation/linking failed)" "src/test-resources/test_addr_split_xemu.c" "build/test/test_addr_split_${asname}_xemu.prg" "$asconv $asopt" -- "test_addr_split_$asname" "build/test/test_addr_split_${asname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: a constant argument's static copy, a while loop's stepped pointer
+# against a constant, loops of at most 4 passes unrolled (#1345)
+for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r ccname ccconv ccopt <<< "$ccmode"
+    echo "Testing test_const_clone_xemu.c ($ccname; #1345)..."
+    xemu_case "FAIL: test_const_clone_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_const_clone_xemu.c" "build/test/test_const_clone_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_const_clone_$ccname" "build/test/test_const_clone_${ccname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: dispatch's size: sei / cli asm leaves parameters in the parameter
 # block; a long's bytes read where it is kept; a pointer call's jsr set
 # before its arguments; a long set to a constant byte by byte

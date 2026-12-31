@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: closer to Oscar64 on c-bench-64's sieve and aes256 (#1345)
+
+- A non-static function called in its file always with the same constant loop bound over a global byte
+  array gets a static copy with the constant (`ConstArgClone`, `-fconst-arg-clone`, `-O2`, not `-Os`), so
+  the fill is a DMA job and the loop a stepped pointer. `LoopPointerBound` takes a bound constant in a
+  register and a while loop whose body ends in its step. sieve on the MEGA65 at 1 MHz: 16.1 → 10.7 s,
+  1,919 → 2,302 bytes.
+- Counted loops of at most 4 passes are unrolled at `-O2` (`LoopUnrollSmall`, `-floop-unroll-small`, not
+  `-Os`): aes256 on the MEGA65 at 1 MHz: 26.9 → 23.6 s, +124 bytes.
+
 ### cc45: an element's invariant index part added before the loop (#1338)
 
 - `b[x + j]` in a loop where `b` and `x` do not change and `j` does (AES's `RoundKey[round*16 + i*4 + j]`)

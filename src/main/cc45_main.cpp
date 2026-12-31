@@ -603,6 +603,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -faddr-elem-split  b[x + j] in a loop, b and x invariant: b + x computed before it" << std::endl;
+                std::cout << "  -fconst-arg-clone  a static copy of a function called with one constant loop bound" << std::endl;
+                std::cout << "  -floop-unroll-small  unroll loops of at most 4 passes (-O2)" << std::endl;
                 std::cout << "  -fauto-striped A static array used only as a[i] / a[i].m (run-time indexes) kept" << std::endl;
                 std::cout << "                 as __striped: one plane per byte (from -O2, and at -Os)" << std::endl;
                 std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;
@@ -847,6 +849,10 @@ int main(int argc, char** argv) {
                 config.optOverrides.emplace("LoopPointerBound", false);
                 // (the offset's add before the loop: larger, #1272)
                 config.optOverrides.emplace("LoopIndexFold", false);
+                // (a second copy of the function, #1345)
+                config.optOverrides.emplace("ConstArgClone", false);
+                // (larger: the copies, #1345)
+                config.optOverrides.emplace("LoopUnrollSmall", false);
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;

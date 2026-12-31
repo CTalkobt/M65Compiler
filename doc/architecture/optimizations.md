@@ -143,6 +143,26 @@ index itself, so the access is `(p),y` with `Y = j`. aes256: 36.4 → 30.9 s
 on the C64, 32.0 → 26.9 s on the MEGA65, 13 bytes smaller. Test
 `test_addr_split_xemu.c`.
 
+c-bench-64 against Oscar64 (#1345):
+
+- **ConstArgClone** (start of ConstArgs, `-fconst-arg-clone`, `-O2`, off at
+  `-Os`): a function other files may call (so not specialized by ConstArgs),
+  called in this file always with the same constant for a parameter, gets a
+  static copy `f__k` that the calls go to; ConstArgs then puts the constant
+  in the copy. Only when the constant bounds a loop over a global byte array
+  (the parameter, or a variable stored once from it, compared with what
+  indexes the array): the copy is what LoopFill and LoopPointerBound need.
+  The original stays (another file may call it). sieve: `sieve(SIZE)`.
+- **LoopPointerBound** takes a bound that is a constant in a vreg as well as
+  an immediate, and a while loop whose body ends in its step (`k += s`, no
+  separate increment block) is given one, its tail split off. sieve on the
+  MEGA65: 16.1 → 10.7 s (+383 bytes, the copy included).
+- **LoopUnrollSmall** (`-floop-unroll-small`, `-O2`, off at `-Os`): the
+  unroller's rule for counted loops of at most 4 passes (AES's 4 x 4 state),
+  in twice `-fmax-unroll-bytes`; `-floop-unrolling` (from `-O4`) takes every
+  loop that fits. aes256 on the MEGA65: 26.9 → 23.6 s, +124 bytes.
+  Test `test_const_clone_xemu.c`.
+
 ### Pointers and variables in zero page (leaf functions)
 
 A pointer dereference needs the pointer in zero page (`lda ($zp),y`); a
