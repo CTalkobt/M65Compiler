@@ -53,6 +53,9 @@ namespace ir {
 
     // Type narrowing: replace wide ops with I8 when result is truncated
     void optimizeTypeNarrowing(Module& mod);
+    // Known bits / demanded bits (#1352, WidthNarrowing.cpp): an operation at
+    // the narrowest width its result is read at and can have bits in
+    void optimizeKnownBits(Module& mod);
     void optimizeAssumeFacts(Module& mod);   // __assume's facts (#768)
 
     // Branch folding and dead block elimination

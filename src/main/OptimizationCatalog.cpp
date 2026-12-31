@@ -220,6 +220,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "KnownBits", "Known-Bits Width Narrowing",
+        "An integer operation done at the narrowest width (8 or 16 bits) that both the bits its uses read and the bits it can have allow: (int)(val & ((1L << n) - 1)) in 16 bits; comparisons of values with high bytes known 0 on the low bytes; x & m dropped when m keeps every bit x can have (#1352)",
+        OptimizationCategory::SPEED, 2, -1, "-fknown-bits", true, 3
+    });
+
+    catalog_.push_back({
         "LoopUnrollSmall", "Small Loop Unrolling",
         "A counted loop of at most 4 passes (AES's 4 x 4 state) unrolled when the copies are estimated to fit twice -fmax-unroll-bytes; -floop-unrolling (from -O4) unrolls every loop that fits (off at -Os; #1345)",
         OptimizationCategory::SPEED, 2, -1, "-floop-unroll-small", true, 3
@@ -433,6 +439,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"StaticInline",         OptimizationImpl::IR_PASS,   "", 1},
         {"ScalarPromotion",      OptimizationImpl::IR_PASS,   "", 1},
         {"StrictAliasing",       OptimizationImpl::IR_PASS,   "", 1},
+        {"KnownBits",            OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},

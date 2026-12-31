@@ -158,6 +158,22 @@ grep -q "ly.c:3: \[loop-ldy-hoist\]" $T/ly.rep && fail "h's loop, with a call, h
 # in a block reached only by that test)
 [ "$(awk '/^_f__sac:/,/rts/' $T/sp2.s | awk '/^@/ {lab = $1} /ldy #20/ && lab !~ /_sps[0-9]*:$/ {n++} END {print n + 0}')" = 0 ] && pass ||
     fail "the field is stored back in the loop without a test"
+# known and demanded bits (#1352): puff2's (int)(val & ((1L << need) - 1))
+# is a 16-bit shift, decrement and and (no 32-bit op); (x & 0xFF) & 0x1FF
+# drops the second mask; a sum returned as a long stays 32 bits
+cat > $T/kb.c <<'EOF'
+int bits(long val, int need) { return (int)(val & ((1L << need) - 1)); }
+unsigned m2(unsigned long x) { return (unsigned)((x & 0xFF) & 0x1FF); }
+unsigned long a32(unsigned long a, unsigned long b) { return a + b; }
+unsigned char flags[1024]; const unsigned char bitv[8] = {1, 2, 4, 8, 16, 32, 64, 128};
+void cf(unsigned k) { flags[k / 8] &= ~((unsigned char)bitv[k & 7]); }
+EOF
+kbt=$(./bin/cc45 -O2 -Roptir -S $T/kb.c -o $T/kb.s 2>&1)
+awk '/^_bits__sac:/,/rts/' $T/kb.s | grep -qE 'andq|lsl\.32|deq' && fail "bits()'s mask is still computed in 32 bits" || pass
+grep -q "known-bits\] _m2.*the mask keeps every bit" <<< "$kbt" && pass || fail "(x & 0xFF) & 0x1FF keeps its second mask"
+grep -q "known-bits\] _a32" <<< "$kbt" && fail "a sum returned as a long was narrowed" || pass
+grep -q "known-bits\] _cf.*computed in 8 bits (of 16)" <<< "$kbt" && pass || fail "sieve_bit's k & 7 index is not a byte"
+[ -z "$(./bin/cc45 -O2 -fno-known-bits -Roptir -S $T/kb.c -o $T/kb2.s 2>&1 | grep 'known-bits')" ] && pass || fail "-fno-known-bits still narrows"
 # a byte load read in the op after it (#1345): AES's AddRoundKey is
 # lda (key),y / eor (state),y / sta (state),y; a constant address stays lda $D012
 printf 'typedef unsigned char u8;\nvoid ark(u8 (*s)[4][4], const u8 *rk) { u8 i, j; for (i = 0; i < 4; ++i) for (j = 0; j < 4; ++j) (*s)[i][j] ^= rk[i * 4 + j]; }\nu8 rl(void) { return *(volatile u8 *)0xD012 ^ 0x55; }\n' > $T/lo.c

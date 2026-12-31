@@ -6298,6 +6298,14 @@ for fd in "zp|" "stack|-fno-zpcall" "stackO0|-fno-zpcall -O0" "stackO1|-fno-zpca
     xemu_case "FAIL: test_fastcall_dest_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fastcall_dest_xemu.c" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "$fdflags" -- "test_fastcall_dest_$fdname" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
 done
 
+# Operations at the width their known and demanded bits allow give the
+# full-width results at the edges (carries, shift counts 0/15/16/31, signed
+# values, masks; #1352's KnownBits pass)
+for wn in "O2|-O2" "O0|-O0" "Os|-Os" "signed|-O2 -fsigned-default" "stack|-O2 -fno-zpcall"; do
+    wnname=${wn%%|*}; wnflags=${wn#*|}
+    xemu_case "FAIL: test_width_narrowing_xemu.c $wnname (compilation/linking failed)" "src/test-resources/test_width_narrowing_xemu.c" "build/test/test_width_narrowing_${wnname}_xemu.prg" "$wnflags" -- "test_width_narrowing_$wnname" "build/test/test_width_narrowing_${wnname}_xemu.prg" "C0C0" 10 "01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: ca45 simulated instructions (assembled directly with ca45, no linker)
 # Test: ca45 forgets register/base-page knowledge after Q, indexed/indirect and RMW instructions
 echo "Testing test_ca45_tracking_xemu.s45 (ca45 machine-state tracking)..."
