@@ -3227,6 +3227,7 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     div1Fix_ = opts.div1Fix;
     f32PtrCall_ = opts.f32PtrCall;
     alloc_.noInplace = opts.isOff(CodegenOptions::INPLACE);
+    alloc_.noCoalesce = opts.isOff(CodegenOptions::COALESCE);
     currentModule_ = &mod;
     f32Konst_.clear();
     f32KonstList_.clear();
@@ -13250,6 +13251,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::COPY: {
             // a pointer copy folded into its loads/stores
             if (inst.dest.isVreg() && foldedAddrs_.count(inst.dest.vregId)) break;
+            // a copy into the bytes it is copied from (the two coalesced in
+            // the pool, #1353): nothing to do
+            if (inst.dest.isVreg() && inst.src1.isVreg() && inst.src2.kind != ir::OperandKind::IMM &&
+                alloc_.hasAlloc(inst.dest.vregId) && alloc_.hasAlloc(inst.src1.vregId)) {
+                auto da = alloc_.getAlloc(inst.dest.vregId), sa = alloc_.getAlloc(inst.src1.vregId);
+                if (da.loc == VRegAllocator::IN_ZP && sa.loc == VRegAllocator::IN_ZP && da.offset == sa.offset &&
+                    ir::typeSize(da.type) == ir::typeSize(sa.type))
+                    break;
+            }
             // Check for struct copy: src1 is PTR (address returned from struct function),
             // src2 has struct size, dest is destination vreg
             if (inst.src1.type == ir::Type::PTR && inst.src2.kind == ir::OperandKind::IMM &&

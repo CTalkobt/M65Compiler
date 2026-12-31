@@ -462,6 +462,13 @@ xemu_case "FAIL: test_sret_xemu.c (compilation/linking failed)" "src/test-resour
 
 # Test: float arguments/results, negative values, ROM math functions
 echo "Testing test_licm_rotate_xemu.c (a value hoisted out of a rotated loop, live across its calls; #464)..."
+# Test: copies sharing a location, and post-increments sunk (#1353)
+for comode in "zp|" "stack|-fno-zpcall" "off|-fno-sink-increments"; do
+    IFS='|' read -r coname coflags <<< "$comode"
+    echo "Testing test_coalesce_xemu.c ($coname)..."
+    xemu_case "FAIL: test_coalesce_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_coalesce_xemu.c" "build/test/test_coalesce_${coname}_xemu.prg" "$coflags" -- "test_coalesce_$coname" "build/test/test_coalesce_${coname}_xemu.prg" "C0C0" 11 "01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a struct with run-time member sizes in an inlined function (#1359)
 for vsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vsname vsflags <<< "$vsmode"

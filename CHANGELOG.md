@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: copies sharing a location; post-increments sunk (#1353)
+
+- The register allocator puts `d = copy s` on `s`'s bytes when nothing writes them while `d` is live: `s` a
+  temporary in the register pool (chains of copies followed), a parameter in the base-page parameter block
+  (no call while `d` is live); a copy into its own bytes makes no code. `CC45_NO_COALESCE=1` turns it off.
+- **`-fsink-increments`** (from `-O1`): a post-increment whose old value is read after it (puff2's
+  `s->in[s->incnt++]`) has the update moved after the old value's last use, so the two share a location.
+- puff2 on mmemu's C64: 15555 → 15337 bytes, 21.06 → 20.28 s; the other benchmarks unchanged. Test `test_coalesce_xemu.c`.
+
 ### cc45: loop strength reduction through a pointer the loop doesn't change (#1345)
 
 - `p[i]` with 1- or 2-byte elements and a 16-bit `i` becomes a pointer stepped with `i` when `p` is a
