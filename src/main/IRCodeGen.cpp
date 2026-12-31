@@ -11304,7 +11304,28 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     bool unsignedSub = (op == ir::Op::CMP_LTU || op == ir::Op::CMP_GEU) && !lo.empty();
                     bool signedSub = isSigned && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE) && !lo.empty();
                     if (!((unsignedSub || signedSub) && !b0.empty())) loadOperand(inst.src1);
-                    if (signedSub) {
+                    if (signedSub && src2IsConst && !b0.empty()) {
+                        // Signed < / >= a constant, the operand where it is
+                        // kept: the high bytes first, as unsigned with their
+                        // sign bits flipped, the low ones only when those are
+                        // equal (C = not less either way): lda / eor #$80 /
+                        // cmp / bne, mostly taken, not lda / cmp / lda / sbc /
+                        // bvs / eor / asl; no second compare for a constant
+                        // whose low byte is 0 (#1345)
+                        int cl = (int)(c & 0xFF), ch = (int)((c >> 8) & 0xFF);
+                        emit("lda " + b1);
+                        emit("eor #$80");
+                        emit("cmp #" + std::to_string(ch ^ 0x80), irDesc("signed compare, high bytes first: C = not less"));
+                        if (cl != 0) {
+                            std::string l = "@__hc_" + std::to_string(labelCounter_++);
+                            emit("bne " + l);
+                            emit("lda " + b0);
+                            emit("cmp #" + std::to_string(cl));
+                            emitLabel(l);
+                        }
+                        ms_.invalidateAll();
+                        cmpOp = op;
+                    } else if (signedSub) {
                         if (!b0.empty()) emit("lda " + b0);
                         emit("cmp " + lo, irDesc("signed compare: C = not less"));
                         if (!b0.empty()) emit("lda " + b1);

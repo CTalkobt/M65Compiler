@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: loads hoisted past stores of other types; signed compares high bytes first (#1345)
+
+- A STORE through an address carries the alias class of what it writes (`Inst::aliasClass`, as a load's).
+  Under `-fstrict-aliasing` LICM hoists a typed load out of a loop whose stores are all of other classes
+  (no call, inline asm, byte store or other write of memory), and LICM and LoopStrengthReduction run once
+  more after StaticInline, an inlined callee's call gone from the loop. puff2's decode keeps `h->count` out
+  of its per-bit loop.
+- Signed `<` / `>=` a constant, the operand where it is kept: the high bytes compared first (their sign
+  bits flipped), the low ones only when those are equal, as #1244 does for unsigned ones: `lda / eor #$80 /
+  cmp / bne / lda / cmp`, not `lda / cmp / lda / sbc / bvs / eor / asl`.
+- puff2 on mmemu's C64: 21.64 → 21.06 s (15,538 → 15,555 bytes).
+
 ### cc45: a pointer's + k through (p),y when the pointer is a temporary (#1345)
 
 - `p + k` (k 0-255) used only as load and store addresses is reached as `(p),y` with `ldy #k`, no pointer

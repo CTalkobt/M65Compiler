@@ -217,7 +217,9 @@ struct Inst {
     // 6 double, 7 a pointer, 8 a byte -- a char, which may read any object);
     // 0 for anything else -- a union member, a bit-field, a volatile or an
     // untyped access -- which may read any object. Under -fstrict-aliasing a
-    // load of one class (1-7) does not read an object of another
+    // load of one class (1-7) does not read an object of another. A STORE's:
+    // the object it writes, alike (0: any; set for an assignment through an
+    // address, LICM's loads kept apart from it)
     uint8_t aliasClass = 0;
 
     // For CALL/CALL_INDIRECT: argument list and convention

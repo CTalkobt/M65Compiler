@@ -5612,6 +5612,31 @@ void optimizeLICM(Module& mod) {
                             restrictWritten.insert(-1);
                         }
                     }
+            // Under -fstrict-aliasing, a typed load (Inst::aliasClass 1-7)
+            // in a loop with no call, inline asm or other write of memory
+            // than stores of other classes (each its class known, not a
+            // byte's): no store in the loop writes what it reads (h->count
+            // in puff2's decode, stored to are s's ints and long, #1345)
+            std::set<uint8_t> tbaaWritten;
+            bool tbaaAny = !runOn(fn, "StrictAliasing");
+            for (size_t bi : loopBlocks)
+                for (const auto& inst : fn.blocks[bi].insts) {
+                    if (tbaaAny) break;
+                    if (purityOf(mod, inst)) continue;
+                    if (inst.op == Op::STORE) {
+                        if (inst.src2.isVreg() && fn.localSlotVregs.count(inst.src2.vregId) &&
+                            !fn.memoryVregs.count(inst.src2.vregId))
+                            continue;   // (a variable)
+                        if (inst.aliasClass == 0 || inst.aliasClass == 8) tbaaAny = true;
+                        else tbaaWritten.insert(inst.aliasClass);
+                    } else if (!memoryNeutral(inst.op)) {
+                        tbaaAny = true;
+                    }
+                }
+            auto tbaaLoad = [&](const Inst& inst) {
+                return !tbaaAny && inst.op == Op::LOAD && inst.args.empty() && inst.aliasClass >= 1 &&
+                       inst.aliasClass <= 7 && !tbaaWritten.count(inst.aliasClass);
+            };
             auto restrictLoad = [&](const Inst& inst) {
                 if (inst.op != Op::LOAD || !inst.args.empty() || restrictSlots.empty() || restrictWritten.count(-1))
                     return false;
@@ -5646,7 +5671,7 @@ void optimizeLICM(Module& mod) {
                         const int purity = purityOf(mod, inst);
                         const bool pureCall = purity && inst.op == Op::CALL && bi == header &&
                                               (purity == 2 || !loopWritesMemory);
-                        if (!isHoistCandidate(inst.op) && !pureCall && !restrictLoad(inst)) continue;
+                        if (!isHoistCandidate(inst.op) && !pureCall && !restrictLoad(inst) && !tbaaLoad(inst)) continue;
                         // A global's address (+ a constant) costs nothing where it
                         // is used (name+off): hoisted, it and the address arithmetic
                         // on it would be variables live across the loop (across its
@@ -10495,6 +10520,11 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // constants: inlined, the bound is a store into its parameter;
         // #1345)
         {"StaticInline",      optimizeStaticInline},
+        // again after it: an inlined callee's loop-invariant loads (and
+        // the induction variables they free), its call no longer in the
+        // loop (puff2's decode: bits(s, 1) inlined, h->count hoisted, #1345)
+        {"LICM",              optimizeLICM},
+        {"LoopStrengthReduction", optimizeLoopStrengthReduction},
         // (after it: a callee's loads and stores through its pointer
         // parameter are the caller's, in its loop; #1351)
         {"ScalarPromotion",   optimizeScalarPromotion},
