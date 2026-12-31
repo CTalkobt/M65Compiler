@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a bit test of a long or an int as one byte's (#1345)
+
+- `(x & C) != 0` / `== 0` with all of `C`'s bits in one byte of a 16- or 32-bit `x` (in the base page or the
+  frame) tests that byte, `lda x+k; and #c`, without the AND over every byte and the OR of the result's bytes
+  (CRC32's `crc & 0x80000000`: 3 instructions, not about 15).
+- MEGA65: crc32 7.39 → 4.73 s, crc16 5.11 → 4.10 s, aes256 and puff2 22 bytes smaller. mmemu's C64: crc32
+  14.77 → 10.66 s. Test: `test_byte_test_xemu.c`.
+
 ### cc45: an unrolled loop's copies share their index arithmetic (#1345)
 
 - Loop unrolling's size estimate counts arithmetic that doesn't depend on the counter once, not in every copy:
