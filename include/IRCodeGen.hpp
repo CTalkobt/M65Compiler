@@ -832,6 +832,13 @@ private:
     std::map<const ir::Inst*, std::pair<ir::Operand, int>> xtime_;
     std::set<const ir::Inst*> xtimeSkip_;
     void planXtime(const ir::Function& fn);
+    // A byte load right before its one use, an xor / and / or / add of it
+    // (#1345): the op reads the byte itself, eor (p),y, with the other
+    // operand in A -- when Y is set without A (ldy #k, ldy i)
+    std::map<const ir::Inst*, const ir::Inst*> loadOp_;
+    std::set<const ir::Inst*> loadOpSkip_;
+    void planLoadOp(const ir::Function& fn);
+    bool loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy);
     void emitStripedRmw(const ir::Inst& op, const StripedRmw& r);
     // #1052: a function's base-page candidates (zpCandidatesOf), with their
     // uses and loads/stores through them; and each function's, as found

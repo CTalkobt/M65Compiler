@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a byte load read in the op after it (#1345)
+
+- A byte load whose one use is the `xor` / `and` / `or` / `add` right after it is read by the op itself,
+  `eor (p),y` with the other operand in A, where Y is set without A (`ldy #k`, `ldy i`): not `lda (p),y /
+  sta t / lda other / eor t`. AES's AddRoundKey is `lda (key),y / eor (state),y / sta (state),y`.
+  aes256 on the MEGA65 at 1 MHz: 19.13 → 17.27 s, 4,917 → 4,883 bytes; the other benchmarks unchanged.
+  Test `test_load_op_xemu.c`.
+
 ### cc45: a byte loop counter times a power of two kept a byte (#1345)
 
 - A byte `for` counter whose test keeps `k * 2^n` below 256 (`ir::forCounterMax`) scales an element's
