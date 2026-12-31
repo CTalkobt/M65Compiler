@@ -4927,6 +4927,13 @@ for ucmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_unroll_cse_xemu.c $ucname (compilation/linking failed)" "src/test-resources/test_unroll_cse_xemu.c" "build/test/test_unroll_cse_${ucname}_xemu.prg" "$ucflags" -- "test_unroll_cse_$ucname" "build/test/test_unroll_cse_${ucname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: x & C == / != 0 with C in one byte: that byte tested (#1345)
+for btmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r btname btflags <<< "$btmode"
+    echo "Testing test_byte_test_xemu.c ($btname)..."
+    xemu_case "FAIL: test_byte_test_xemu.c $btname (compilation/linking failed)" "src/test-resources/test_byte_test_xemu.c" "build/test/test_byte_test_${btname}_xemu.prg" "$btflags" -- "test_byte_test_$btname" "build/test/test_byte_test_${btname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"

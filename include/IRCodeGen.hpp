@@ -302,6 +302,11 @@ private:
     // The row addresses of such folds (addr_elem p, j, scale2): not emitted,
     // their one use the folded element's
     std::set<uint32_t> chainSkip_;
+    // x & C (16/32-bit, C's bits in one byte k) used only by the next
+    // == / != 0 in its block: not computed; the compare tests byte k of x
+    // with and #C>>8k (CRC32's crc & 0x80000000, #1345)
+    struct ByteTest { ir::Operand x; int k; int mask; };
+    std::map<uint32_t, ByteTest> byteTests_;
     std::map<uint32_t, FoldedAddr> foldedAddrs_;  // vreg = base + offset, used only as load/store address
     // An element address of a global used only as load/store addresses, its
     // index in the base page (#318): each access is base+off,y (Y = the
