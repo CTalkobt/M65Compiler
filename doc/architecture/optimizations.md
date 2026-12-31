@@ -122,6 +122,15 @@ AES's SubBytes and AddRoundKey (c-bench-64's aes256) use these. On the MEGA65
 at 1 MHz: 40.7 → 35.3 s and 7,516 → 7,469 bytes. On the C64: 46.6 → 40.2 s and
 8,028 → 7,971 bytes. Test `test_yindex_2d_xemu.c`.
 
+A byte's top bit times a constant (#1338: AES's `xtime`, `(x << 1) ^ (((x >>
+7) & 1) * 0x1b)`): strength reduction makes `((x >> 7) & 1) * K` (or `(x >>
+7) * K`) on a byte `(x >>a 7) & K`, since `x >> 7` is 0 or 1 and `x >>a 7` 0
+or $FF; done in place when each step's result has that one use. The code
+generator emits a signed byte's `>>a 7` as its sign mask (`cmp #$80 / lda #0
+/ adc #$FF / eor #$FF`) instead of 7 `asr`s, so xtime is `asl` and the mask
+`and #$1b`, `eor`: no multiply. With it as well, aes256: 32.0 s and 6,404
+bytes on the MEGA65, 36.4 s and 6,906 bytes on the C64. Test `test_xtime_xemu.c`.
+
 ### Pointers and variables in zero page (leaf functions)
 
 A pointer dereference needs the pointer in zero page (`lda ($zp),y`); a
