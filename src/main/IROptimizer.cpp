@@ -592,8 +592,10 @@ void optimizeAddrElemConstIndex(Module& mod) {
         for (auto& b : fn.blocks)
             for (size_t i = 0; i < b.insts.size(); i++) {
                 Inst& in = b.insts[i];
+                // (a pointer base: a global's takes the constant as its offset
+                // already, name+c,y -- foldElemIndexOffset)
                 if (in.op != Op::ADDR_ELEM || !in.dest.isVreg() || in.args.size() != 1 || !in.args[0].isImm() ||
-                    !in.src2.isVreg() || in.elemOffset != 0) continue;
+                    !in.src2.isVreg() || in.elemOffset != 0 || !in.src1.isVreg()) continue;
                 int64_t s = in.args[0].immVal;
                 uint32_t t = in.src2.vregId;
                 if (s < 1 || s > 255 || nDefs[t] != 1 || nUses[t] != 1 || fn.localSlotVregs.count(t) || fn.memoryVregs.count(t)) continue;
@@ -605,6 +607,9 @@ void optimizeAddrElemConstIndex(Module& mod) {
                 // defined once, not a variable's slot)
                 if (fn.localSlotVregs.count(d->src1.vregId) || fn.memoryVregs.count(d->src1.vregId) ||
                     nDefs[d->src1.vregId] != 1) continue;
+                // (not a byte's extension: p[k + i] is (p + k),y with Y = i
+                // already, #1132)
+                if (defOf[d->src1.vregId]->op == Op::ZEXT) continue;
                 uint32_t nv = fn.allocVreg();
                 fn.vregTypes[nv] = Type::PTR;
                 Inst ae = in;
@@ -10700,9 +10705,6 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // the widths the known and demanded bits allow (#1352)
         {"KnownBits",         optimizeKnownBits},
         {"CopyPropagation",   optimizeCopyChains},
-        // again: the narrowed index (shl i8 i, 2) each unrolled copy made
-        // of its own (AES's AddRoundKey, #1345)
-        {"CommonSubexprElim", optimizeCSE},
         // a counted loop's counter alone: down to 0 (#1251; after
         // LoopStrengthReduction, which can leave the index only counting)
         {"LoopCountDown",     optimizeLoopCountDown},

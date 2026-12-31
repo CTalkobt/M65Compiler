@@ -191,7 +191,9 @@ c-bench-64 against Oscar64 (#1345):
   become `&b[x] + c` (`optimizeAddrElemConstIndex`, before CSE), and CSE carries
   cheap values from one unrolled copy into the next (a block `..._uN` entered
   only from the copy before it): the copies share `&b[x]`, each access an
-  `ldy #c`. CSE also runs again after `AddrElemSplit` and after `KnownBits`.
+  `ldy #c`. CSE also runs again after `AddrElemSplit` (before `CopyPropagation`, which
+  merges a `?:` result's definitions into one vreg: CSE takes vregs as
+  defined once).
   Test `test_unroll_cse_xemu.c`.
 - **Inlining** (IRBuilder): a leaf without a loop, called once or twice in
   its file (not at `-Os`), is a candidate up to twice `-fmax-inline-ir-size` (its call,
