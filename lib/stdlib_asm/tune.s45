@@ -257,6 +257,7 @@ __ti_tab_hi:    .res NV
 .segment "data"
 ; coded data's routines (tune_codec, tune_code.s45, sets them to its own;
 ; until then a coded tune plays nothing)
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __tune_vdec:    .word __tune_nop
 __tune_vcall:   .word __tune_nop
 __tune_vback:   .word __tune_nop

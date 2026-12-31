@@ -73,6 +73,7 @@ S_LOST = 24                 ; taken by net_irq's interrupt, lost: its ring full
 
 .segment "data"
 __nd_phy:   .byte $FF       ; the PHY's address (8 or more: none found yet)
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 ___net_drv_take: .word 0    ; net_irq's ring: __net_drv_recv takes frames there
 
 ; the counters: in "init", below $4000, as net_irq's interrupt handler counts

@@ -53,6 +53,7 @@ __hwr_n:    .byte 0         ; entries
 __hwr_pos:  .byte 0         ; the entry in the compare
 __hwr_c8:   .byte 0         ; the compare's bit 8 as written
 __hwr_tx:   .byte 0         ; the entry handled
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __hwr_old:  .word 0         ; the KERNAL's vector
 __hwr_vec:  .word 0         ; the function entered
 __hwr_cur:  .word 0         ; the line handled (hw_raster_current)

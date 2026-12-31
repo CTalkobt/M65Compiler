@@ -64,6 +64,7 @@ Running clobber tracking tests...|bash src/test/test_clobber.sh
 Running library call convention tests...|bash src/test/test_libcall_conv.sh
 Running ln45 tail call graph tests...|bash src/test/test_ln45_tailcalls.sh
 Running ln45 call graph, stack and base page tests...|bash src/test/test_ln45_callgraph.sh
+Running ln45's 6502 jmp ($xxFF) tests...|bash src/test/test_ln45_jmpind.sh
 Running objdump45 tests...|bash src/test/test_objdump45.sh
 Running ar45 tests...|bash src/test/test_ar45.sh
 Running al45 (assembly linter) tests...|bash src/test/test_al45.sh

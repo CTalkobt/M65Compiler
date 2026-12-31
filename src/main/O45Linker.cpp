@@ -2224,6 +2224,20 @@ bool O45Linker::applyRelocs(const std::vector<O45Reloc>& relocs,
 
         switch (r.type) {
             case R_WORD:
+                // The 6502's JMP ($xxFF) takes the high byte from $xx00, not
+                // the next page: a vector placed there is jumped through to
+                // the wrong place, silently (the 45GS02 has no such bug)
+                if (cpu6502_ && objIdx >= 0 && patchPos > 0 && body[patchPos - 1] == 0x6C &&
+                    (targetAddr & 0xFF) == 0xFF) {
+                    std::ostringstream m;
+                    m << "jmp ($" << std::hex << std::uppercase << std::setw(4) << std::setfill('0')
+                      << (targetAddr & 0xFFFF) << ") in " << input.filename
+                      << ": a 6502 takes the vector's high byte from $" << std::setw(4)
+                      << (targetAddr & 0xFF00)
+                      << " (put the vector at an even address: .align 2 before it)";
+                    errorMsg = m.str();
+                    return false;
+                }
                 body[patchPos]     = (uint8_t)(targetAddr & 0xFF);
                 body[patchPos + 1] = (uint8_t)((targetAddr >> 8) & 0xFF);
                 break;
