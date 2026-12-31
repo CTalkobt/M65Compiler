@@ -12,6 +12,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   through one pointer instead of four. aes256 on the MEGA65 at 1 MHz: 17.33 → 16.04 s (4,885 → 4,789 bytes);
   the other benchmarks unchanged.
 
+### ca45: `ldy #K` made once before a loop (#1345)
+
+- A loop whose every write of Y is the same `ldy #K`, Y otherwise only an index (cc45's `ldy #0` before each
+  store or load through a pointer), gets the `ldy` once on each way in instead of each pass (with `LoopRegs`,
+  cc45's `.loop` tags). sieve on the MEGA65 at 1 MHz: 10.72 → 10.04 s; the other benchmarks unchanged. Tested in
+  `test_optimizations.sh`; `-Roptimizer` names it `[loop-ldy-hoist]`.
+
 ### cc45: scalar promotion and strict aliasing (#1351)
 
 - **`-fscalar-promotion`** (from `-O2`): a scalar at a constant offset from a pointer that a loop does not change
