@@ -122,6 +122,7 @@ __tb_pair:      .res 1      ;   the pair
 __tb_used:      .res 1      ;   the pairs the cell's pixels use (a bit each)
 __tb_byte:      .res 4      ; the pixel's byte's address
 #ifdef __C64__
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __tb_fn:        .res 2      ; __tb_bank's routine
 __tb_p01:       .res 1      ;   $01 as it was
 __tb_flags:     .res 1      ;   the flags (I) as they were

@@ -46,6 +46,7 @@ __dm_y:     .byte 0
 __dm_p:     .byte 0
 __dm_sp:    .byte 0
 __dm_pc:    .word 0
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __dm_irq:   .word 0         ; CINV as it was (the KERNAL's $EA31)
 __dm_stops: .byte 0
             .byte $44, $4D     ; "DM" in ASCII (a quoted letter is PETSCII)

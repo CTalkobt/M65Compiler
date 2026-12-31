@@ -54,6 +54,7 @@ ___mouse_spr:   .byte 0     ; the default pointer shown: the sprite moved
 ___mouse_ox:    .byte 0, 0  ; the paddle lines as last read (x, y)
 ___mouse_on:    .byte 0     ; the hook updates
 __mo_hooked:    .byte 0     ; the hook in the vector (or chained by a later one)
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __mo_oldv:      .word 0     ; the vector it replaced
 __mo_d:         .word 0     ; a change
 __mo_i:         .byte 0     ; the port's first paddle register
