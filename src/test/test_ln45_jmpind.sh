@@ -31,6 +31,16 @@ else
     grep -q 'jmp (\$..FF) in .*a 6502 takes the vector.s high byte from' $T/b.log &&
         pass "jmp (\$xxFF) a link error for the C64" || fail "the link failed, but not for jmp (\$xxFF): $(head -1 $T/b.log)"
 fi
+# a $6C byte in data before a .word of an $xxFF address: data, not a jmp
+printf '.global vec, d\n.segment "code"\nproc _main\n    rts\nendproc\n.segment "data"\npad: .res %s\nvec: .byte 0\nd: .byte $6C\n    .word vec\n' 1 > $T/d.s45
+$AS --cpu 6502 -c $T/d.s45 -o $T/d.o45 > /dev/null 2>&1
+$LD --target=c64 -m -o $T/d.prg $T/d.o45 > $T/d.log 2>&1
+dv=$(awk '$2 == "vec" { print $1 }' $T/d.log)
+sed -i "s/^pad: .res 1$/pad: .res $(( 1 + (0xFF - (16#$dv & 0xFF)) ))/" $T/d.s45
+$AS --cpu 6502 -c $T/d.s45 -o $T/d.o45 > /dev/null 2>&1
+$LD --target=c64 -m -o $T/d.prg $T/d.o45 > $T/d.log 2>&1 &&
+    [ "$(awk '$2 == "vec" { print $1 }' $T/d.log | cut -c7-8)" = ff ] &&
+    pass "data's \$6C, .word \$xxFF: linked (only code is checked)" || fail "data's \$6C, .word \$xxFF: $(head -1 $T/d.log)"
 $LD -m -o $T/m.prg $T/j.o45 > $T/c.log 2>&1 && pass "the 45GS02 (MEGA65) has no such bug: linked" ||
     fail "the MEGA65 link failed: $(head -1 $T/c.log)"
 
