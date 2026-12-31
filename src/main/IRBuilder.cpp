@@ -6877,6 +6877,7 @@ void IRBuilder::visit(Assignment& node) {
         store.src1 = val;
         store.src2 = onceAddr;
         store.loc = loc(node);
+        store.aliasClass = aliasClassOf(node.target.get(), onceInfo.type);   // (what it writes, as the load's)
         emit(store);
         lastValue_ = val;
         lastValueSigned_ = onceInfo.isSigned;
@@ -7063,6 +7064,7 @@ void IRBuilder::visit(Assignment& node) {
     store.src1 = rhsVal;
     store.src2 = lhsAddr;
     store.loc = loc(node);
+    store.aliasClass = aliasClassOf(node.target.get(), storeType);   // (what it writes, as a load's)
     emit(store);
 
     lastValue_ = rhsVal;
@@ -8021,6 +8023,7 @@ void IRBuilder::visit(UnaryOperation& node) {
             emit(ar);
             ir::Inst st;
             st.op = ir::Op::STORE; st.resultType = info.type; st.src1 = newV; st.src2 = addr; st.loc = loc(node);
+            st.aliasClass = ld.aliasClass;   // (what it writes)
             emit(st);
             lastValue_ = isPost ? oldV : newV;
             lastValueSigned_ = info.isSigned;

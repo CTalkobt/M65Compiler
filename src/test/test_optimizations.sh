@@ -884,5 +884,20 @@ printf 'typedef unsigned char u8;\nvoid mix(u8 (*s)[4]) { u8 i, t; for (i = 0; i
 ./bin/cc45 -O2 -S $T/mix.c -o $T/mix.s 2> /dev/null
 [ "$(awk '/^_mix__sac:/,/rts/' $T/mix.s | grep -cE 'adc #[123]$')" = 0 ] && pass || fail "the row's + 1 .. + 3 each a pointer built"
 
+# LICM under -fstrict-aliasing: a pointer field read in a loop whose only
+# stores are ints is hoisted (h->tab), not without strict aliasing nor in a
+# loop that stores a char (it may write anything; #1345)
+cat > $T/lh.c <<'END'
+struct S { int n; int m; };
+struct H { short *tab; };
+void f(struct S *s, const struct H *h) { unsigned char i; for (i = 0; i < 10; i++) s->n += h->tab[i]; }
+void g(struct S *s, const struct H *h, char *c) { unsigned char i; for (i = 0; i < 10; i++) { s->n += h->tab[i]; *c = 0; } }
+END
+lhs=$(./bin/cc45 -O2 -Roptir -S $T/lh.c -o $T/lh.s 2>&1 | grep -c "^\[licm\] _f:")
+lhn=$(./bin/cc45 -O2 -fno-strict-aliasing -Roptir -S $T/lh.c -o $T/lh.s 2>&1 | grep -c "^\[licm\] _f:")
+lgs=$(./bin/cc45 -O2 -Roptir -S $T/lh.c -o $T/lh.s 2>&1 | grep -c "^\[licm\] _g:")
+lgn=$(./bin/cc45 -O2 -fno-strict-aliasing -Roptir -S $T/lh.c -o $T/lh.s 2>&1 | grep -c "^\[licm\] _g:")
+[ "$lhs" -gt "$lhn" ] && [ "$lgs" = "$lgn" ] && pass || fail "LICM and strict aliasing: f $lhs/$lhn hoisted, g $lgs/$lgn"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
