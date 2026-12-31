@@ -30,9 +30,9 @@ proc _exit
     .reg_clobbers A, X, Y, Z
     .flag_clobbers N, Z
 
+    lda $10                 ; the status in A/X for __exit, with or without the
+    ldx $11                 ; handlers' call (inside the .linkif it went with it, #1329)
 .linkif ___atexit_run       ; (linked only with atexit's handlers: crt0's is empty)
-    lda $10
-    ldx $11
     pha
     phx
     jsr ___atexit_run

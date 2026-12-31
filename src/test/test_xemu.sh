@@ -747,7 +747,8 @@ RET0_TESTS="test_anon_struct test_arrays test_bool test_break_continue:2C_00 tes
  test_short_circuit test_signed_cc test_strchr test_strcmp test_strcpy test_strength_reduction:8E_00
  test_string_literal test_strlen test_struct:96_00 test_sub test_switch test_switch_continue
  test_ternary test_typedef test_type_promotion test_union test_variadic test_variadic_long
- test_volatile test_volatile_dse test_zp_clobber test_cpu_intrinsics_xemu"
+ test_volatile test_volatile_dse test_zp_clobber test_cpu_intrinsics_xemu
+ test_exit_status:2B_01"
 for r0 in $RET0_TESTS $(cd src/test-resources && ls stdlib/*.c | sed 's/\.c$//'); do
     r0name="${r0%%:*}"; r0exp="00 00"
     [ "$r0name" != "$r0" ] && r0exp="${r0#*:}" && r0exp="${r0exp/_/ }"
@@ -757,6 +758,12 @@ for r0 in $RET0_TESTS $(cd src/test-resources && ls stdlib/*.c | sed 's/\.c$//')
         xemu_case "FAIL: $r0name.c $r0m (compilation/linking failed)" "src/test-resources/$r0name.c" "build/test/${r0base}_${r0m}_ret.prg" "$r0flags" -- "${r0base}_$r0m" "build/test/${r0base}_${r0m}_ret.prg" "00FD" 2 "$r0exp"
     done
 done
+
+# exit() takes its status from $10/$11, not from A/X: with no atexit handler
+# the linker dropped the handlers' call and the status's load with it (#1329).
+# ZP convention only: a stack-convention caller's jsr _exit goes through
+# ln45's stack-to-ZP thunk, which wants the argument pushed
+xemu_case "FAIL: test_exit_asm.c zp (compilation/linking failed)" "src/test-resources/test_exit_asm.c" "build/test/test_exit_asm_zp_ret.prg" "" -- "test_exit_asm_zp" "build/test/test_exit_asm_zp_ret.prg" "00FD" 2 "2C 01"
 
 # Test: every <cbm.h> wrapper compiles and links (not run: they would wait
 # for keys and a disk), both conventions
