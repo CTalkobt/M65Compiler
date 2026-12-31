@@ -15,6 +15,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   their callbacks this way, and a function's address passed to a library assembly function stays its own.
 - New tests: `test_exit_ptr`, `test_exit_ptr_data`, `test_exit_ptr_fastcall` (both conventions).
 
+### cc45: `__builtin_frame_address` is a builtin (#1332)
+
+- `__builtin_frame_address(0)` was a call of a library routine returning whatever `$FD/$FE` held. A
+  static-allocation function (the default) keeps no frame there, so the result was another function's frame,
+  or crt0's value. cc45 now compiles it: the function gets a frame on the stack (it is not a static-allocation
+  function, as with `alloca`) and the result is its frame pointer. Nested frames are in order, a callee's
+  below its caller's. Outer levels give 0. It needs no declaration (before: an implicit declaration).
+- Test: `test_frame_address_xemu.c` (ZP, stack, -O0, -O1). GCC torture test `frame-address` stays skipped:
+  the locals it compares belong to static-allocation functions.
+
 ### The C64 target: its benchmarks, the undocumented instructions' test, the C64 Ultimate's random source (#1334)
 
 - `run_bench.py --target c64` builds the 6502 compiler benchmarks with `cc45 --target=c64` and runs them on

@@ -8807,6 +8807,30 @@ void IRBuilder::visit(FunctionCall& node) {
         return;
     }
 
+    // __builtin_frame_address(0): the function's frame pointer ($FD/$FE).
+    // Asking for it gives the function a frame on the stack (not static
+    // allocation, as for alloca: callsRuntimeAlloca). Outer frames give 0, as
+    // for the return address. (The library's ___builtin_frame_address read whatever $FD/$FE
+    // held: a static-allocation function keeps none there, #1332)
+    if (node.name == "__builtin_frame_address" && node.arguments.size() == 1 && currentFunc_) {
+        auto* lit = dynamic_cast<IntegerLiteral*>(node.arguments[0].get());
+        if (lit && lit->value == 0 && !currentFunc_->isNaked) {
+            auto dest = allocVreg(ir::Type::PTR);
+            ir::Inst getFp;
+            getFp.op = ir::Op::GET_FP;
+            getFp.dest = dest;
+            getFp.src1 = ir::Operand::imm(1, ir::Type::I8);   // (the frame's address: a frame on the stack)
+            getFp.resultType = ir::Type::PTR;
+            getFp.loc = loc(node);
+            emit(getFp);
+            lastValue_ = dest;
+        } else {
+            lastValue_ = ir::Operand::imm(0, ir::Type::PTR);
+        }
+        lastValueSigned_ = false;
+        return;
+    }
+
     // alloca / __builtin_alloca intrinsic: allocate frame buffer, return address
     if ((node.name == "alloca" || node.name == "__builtin_alloca") && node.arguments.size() == 1) {
         // Check for constant size before evaluating (avoid emitting a CONST vreg)
