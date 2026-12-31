@@ -11,6 +11,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   stride-1 element's byte index (the IR): AES's rows `i * 4` with `i < 4` and its RoundKey index, not
   the high byte's `pha / rol / rol / rol / and #3 / tax / pla`. aes256 on the MEGA65 at 1 MHz:
   22.59 → 20.96 s, 5,156 → 5,129 bytes. Test `test_counter_scale_xemu.c`.
+- AES's `xtime`, `(x << 1) ^ (((x >> 7) & 1) * K)` (after #1338's rewrite: a shift, an arithmetic
+  shift by 7, an and, an xor, next to each other, each value used once), is `lda x / asl / bcc /
+  eor #K` (5 bytes), not the sign mask's `tay / asl / sta / cpy #$80 / lda #0 / adc #$ff / eor #$ff /
+  and #K / eor` (14). With the above, aes256 on the MEGA65 at 1 MHz: 22.59 → 19.27 s, 5,156 → 4,932
+  bytes; the other benchmarks unchanged.
 
 ### cc45: puff2's bit reader, aes256's InvMixColumns (#1345)
 

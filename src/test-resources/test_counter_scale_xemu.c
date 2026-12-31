@@ -8,7 +8,9 @@
  *   +1 rows of 4 bytes: i < 64 (252 a byte), and i < 65 (256: not)
  *   +2 k << 3 as an index: k < 32 (248), and k < 40 (312: not)
  *   +3 a row of 2-byte elements: i < 128 (254), and i < 129 (258: not)
- *   +4 $AA
+ *   +4 AES's xtime, (x << 1) ^ (((x >> 7) & 1) * 0x1b): asl / bcc / eor #$1b,
+ *      every byte against a branch's result; and one whose x is used after
+ *   +5 $AA
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
 typedef unsigned char u8;
@@ -20,6 +22,12 @@ u8 flat[16];
 u8 rows[65][4];
 u8 big[320];
 unsigned int words[129];
+u8 xt_out[256];
+volatile u8 vsink;
+
+static u8 xtime(u8 x) { return (u8)((x << 1) ^ (((x >> 7) & 1) * 0x1b)); }
+/* (other files may call it: x read again after the xtime) */
+u8 xtime_keep(u8 x) { u8 t = xtime(x); vsink = x; return (u8)(t + x); }
 
 void ark(u8 round, state_t *state, const u8 *rk) {
     u8 i, j;
@@ -111,7 +119,19 @@ int main(void) {
     e += 128 * 300u;
     OUT[3] = ok && words129() == e;
 
-    OUT[4] = 0xAA;
+    /* +4 */
+    ok = 1;
+    n = 0;
+    do {
+        u8 x = (u8)n, want = (u8)(x << 1);
+        if (x & 0x80) want ^= 0x1b;
+        xt_out[n] = xtime(x);
+        if (xt_out[n] != want) ok = 0;
+        if (xtime_keep(x) != (u8)(want + x) || vsink != x) ok = 0;
+    } while (++n < 256);
+    OUT[4] = ok;
+
+    OUT[5] = 0xAA;
     for (;;) {}
     return 0;
 }

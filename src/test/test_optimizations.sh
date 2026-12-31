@@ -125,6 +125,11 @@ out=$($CC -Roptir -S $T/csh.c -o $T/csh.s 2>&1)
 grep -q "^\[counter-shift\] _s32: a counter <= 31 << 3" <<< "$out" && pass || fail "k << 3 with k < 32 is not a byte shift"
 grep -q "^\[counter-shift\] _s40" <<< "$out" && fail "k << 3 with k < 40 is a byte shift" || pass
 awk '/^_ark/,/rts/' $T/csh.s | grep -q "rol" && fail "AES's row i * 4 (i < 4) widens to 16 bits" || pass
+# AES's xtime: asl / bcc / eor #27, not the sign mask's cpy #$80 / adc #$ff
+printf 'typedef unsigned char u8;\nu8 xt(u8 x) { return (u8)((x << 1) ^ (((x >> 7) & 1) * 0x1b)); }\n' > $T/xt.c
+$CC -S $T/xt.c -o $T/xt.s 2>/dev/null
+awk '/^_xt/,/rts/' $T/xt.s | grep -q "eor #27" && ! awk '/^_xt/,/rts/' $T/xt.s | grep -q "adc #255" && pass ||
+    fail "xtime is not asl / bcc / eor #27 ($(awk '/^_xt/,/rts/' $T/xt.s | grep -vE '^ *[.;]' | tr -s ' ' | tr '\n' ';'))"
 
 # ca45 pass: tail calls (JSR + RTS -> JMP)
 printf 'void g(void);\nvoid f(void) { g(); }\n' > $T/tail.c

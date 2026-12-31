@@ -826,6 +826,12 @@ private:
     std::map<const ir::Inst*, StripedRmw> stripedRmw_;
     std::set<const ir::Inst*> stripedSkip_;
     void planStripedRmw(const ir::Function& fn);
+    // AES's xtime (#1345): r = (x << 1) ^ ((x >>a 7) & K), the four next to
+    // each other, each step's value used once: lda x / asl / bcc / eor #K at
+    // the xor (its operand x and K), the shift, the sign and the and skipped
+    std::map<const ir::Inst*, std::pair<ir::Operand, int>> xtime_;
+    std::set<const ir::Inst*> xtimeSkip_;
+    void planXtime(const ir::Function& fn);
     void emitStripedRmw(const ir::Inst& op, const StripedRmw& r);
     // #1052: a function's base-page candidates (zpCandidatesOf), with their
     // uses and loads/stores through them; and each function's, as found

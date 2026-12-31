@@ -7983,6 +7983,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     loopBlocks_ = ir::loopBlocks(fn);
     planLoopRegisters(fn);
     planStripedRmw(fn);
+    planXtime(fn);
     // how often each label is a jump target (inline asm may name any: none
     // counts as single then)
     labelRefs_.clear();
@@ -8810,6 +8811,67 @@ void IRCodeGen::planStripedRmw(const ir::Function& fn) {
     }
 }
 
+void IRCodeGen::planXtime(const ir::Function& fn) {
+    xtime_.clear();
+    xtimeSkip_.clear();
+    if (fn.noOptimize) return;
+    for (const auto& blk : fn.blocks) {
+        const auto& in = blk.insts;
+        // the instructions other than NOPs, in order
+        std::vector<size_t> at;
+        for (size_t i = 0; i < in.size(); i++) if (in[i].op != ir::Op::NOP) at.push_back(i);
+        for (size_t q = 3; q < at.size(); q++) {
+            const ir::Inst& X = in[at[q]];
+            if (X.op != ir::Op::XOR || X.resultType != ir::Type::I8 || !X.dest.isVreg() || !X.src1.isVreg() ||
+                !X.src2.isVreg() || !X.args.empty())
+                continue;
+            // the 3 (or 4, with a copy of the and's value) before it
+            const ir::Inst* sh = nullptr; const ir::Inst* sg = nullptr; const ir::Inst* an = nullptr;
+            const ir::Inst* cp = nullptr;
+            bool other = false;
+            size_t from = q >= 4 && in[at[q - 1]].op == ir::Op::COPY ? q - 4 : q - 3;
+            for (size_t r = from; r < q; r++) {
+                const ir::Inst& I = in[at[r]];
+                if (I.op == ir::Op::SHL && I.src2.isImm() && I.src2.immVal == 1 && !sh) sh = &I;
+                else if (I.op == ir::Op::ASR && I.src2.isImm() && I.src2.immVal == 7 && !sg) sg = &I;
+                else if (I.op == ir::Op::AND && I.src2.isImm() && !an) an = &I;
+                else if (I.op == ir::Op::COPY && !cp) cp = &I;
+                else other = true;
+            }
+            if (other || !sh || !sg || !an) continue;
+            auto byteV = [](const ir::Inst* I) {
+                return I->resultType == ir::Type::I8 && I->dest.isVreg() && I->args.empty();
+            };
+            if (!byteV(sh) || !byteV(sg) || !byteV(an) || !sh->src1.isVreg() || !sg->src1.isVreg() ||
+                sh->src1.vregId != sg->src1.vregId || !an->src1.isVreg() || an->src1.vregId != sg->dest.vregId)
+                continue;
+            if (cp && (!byteV(cp) || !cp->src1.isVreg() || cp->src1.vregId != an->dest.vregId || cp < an)) continue;
+            const ir::Inst* mk = cp ? cp : an;   // (the mask the xor reads)
+            // the xor's operands the shift's and the mask's values; the sign before the and
+            bool order = (X.src1.vregId == sh->dest.vregId && X.src2.vregId == mk->dest.vregId) ||
+                         (X.src2.vregId == sh->dest.vregId && X.src1.vregId == mk->dest.vregId);
+            if (!order || sg > an) continue;
+            const uint32_t x = sh->src1.vregId;
+            if (x == sh->dest.vregId || x == sg->dest.vregId || x == an->dest.vregId || (cp && x == cp->dest.vregId))
+                continue;
+            // each step's value used only where it goes
+            if (vregUsedOutside(sh->dest.vregId, &X, nullptr) || vregUsedOutside(sg->dest.vregId, an, nullptr) ||
+                vregUsedOutside(an->dest.vregId, cp ? cp : &X, nullptr) ||
+                (cp && vregUsedOutside(cp->dest.vregId, &X, nullptr)))
+                continue;
+            if (fn.localSlotVregs.count(sh->dest.vregId) || fn.localSlotVregs.count(sg->dest.vregId) ||
+                fn.localSlotVregs.count(an->dest.vregId) || (cp && fn.localSlotVregs.count(cp->dest.vregId)) ||
+                fn.memoryVregs.count(x))
+                continue;
+            if (cp) xtimeSkip_.insert(cp);
+            xtime_[&X] = {sh->src1, (int)(an->src2.immVal & 0xFF)};
+            xtimeSkip_.insert(sh);
+            xtimeSkip_.insert(sg);
+            xtimeSkip_.insert(an);
+        }
+    }
+}
+
 void IRCodeGen::emitStripedRmw(const ir::Inst& op, const StripedRmw& r) {
     const ir::Inst& L = *r.load;
     const ir::Operand& ix = L.src1;
@@ -8841,6 +8903,22 @@ void IRCodeGen::emitInst(const ir::Inst& inst) {
     if (!f32Skip_.empty() && f32Skip_.count(&inst)) return;
     // a striped element's update in place (planStripedRmw)
     if (!stripedSkip_.empty() && stripedSkip_.count(&inst)) return;
+    // AES's xtime (planXtime): asl, and K added when the top bit was set
+    if (!xtimeSkip_.empty() && xtimeSkip_.count(&inst)) return;
+    if (!xtime_.empty()) {
+        auto xt = xtime_.find(&inst);
+        if (xt != xtime_.end()) {
+            std::string l = "@__xt_" + std::to_string(labelCounter_++);
+            loadOperandA(xt->second.first);
+            emit("asl", "x << 1, ^ " + std::to_string(xt->second.second) + " when its top bit was set");
+            emit("bcc " + l);
+            emit("eor #" + std::to_string(xt->second.second));
+            ms_.invalidateAll();
+            emitLabel(l);
+            storeVreg(inst.dest.vregId);
+            return;
+        }
+    }
     if (!stripedRmw_.empty()) {
         auto rm = stripedRmw_.find(&inst);
         if (rm != stripedRmw_.end()) { emitStripedRmw(inst, rm->second); return; }
