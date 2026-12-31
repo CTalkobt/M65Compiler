@@ -3717,6 +3717,23 @@ void optimizeBranchFold(Module& mod) {
             for (size_t bi = 0; bi < fn.blocks.size(); bi++) {
                 for (auto it = fn.blocks[bi].insts.begin(); it != fn.blocks[bi].insts.end(); ++it) {
                     if (it->op != Op::BR_COND) continue;
+                    // both ways to one block (an if whose arm was emptied: puff2's
+                    // `if (s->incnt == s->inlen) stop();` with stop() inlined
+                    // away): a BR, the condition's computation left dead (#1345)
+                    {
+                        const std::string& f = it->src2.name.empty() && bi + 1 < fn.blocks.size()
+                                                   ? fn.blocks[bi + 1].label : it->src2.name;
+                        if (!it->dest.name.empty() && it->dest.name == f) {
+                            trace("branch", fn.name, "BR_COND both ways to " + f + " → BR");
+                            std::string target = f;
+                            it->op = Op::BR;
+                            it->src1 = Operand::label(target);
+                            it->src2 = Operand::none();
+                            it->dest = Operand::none();
+                            changed = true;
+                            break;
+                        }
+                    }
                     if (!it->src1.isVreg()) continue;
                     auto cv = constVals.find(it->src1.vregId);
                     if (cv == constVals.end()) continue;
@@ -5257,6 +5274,27 @@ void optimizeLICM(Module& mod) {
                             ((inst.op == Op::ADD || inst.op == Op::SUB) && inst.src1.kind == OperandKind::GLOBAL &&
                              inst.src2.isImm()))
                             continue;
+                        // A pointer parameter + a byte constant used only as a
+                        // load's or store's address: the code generator reads it as
+                        // (p),y with Y = the constant, nothing to compute; hoisted, it
+                        // is a pointer of its own made on every call and kept across
+                        // the loop (puff2's s->bitcnt, s->incnt: six in bits(), #1345)
+                        if (inst.op == Op::ADD && inst.src1.isVreg() && inst.src1.vregId < fn.paramTypes.size() &&
+                            fn.paramTypes[inst.src1.vregId] == Type::PTR && inst.src2.isImm() &&
+                            inst.src2.immVal >= 0 && inst.src2.immVal < 256 && inst.dest.isVreg()) {
+                            const uint32_t d = inst.dest.vregId;
+                            bool addrOnly = true;
+                            for (const auto& b2 : fn.blocks)
+                                for (const auto& u : b2.insts) {
+                                    auto is = [&](const Operand& o) { return o.isVreg() && o.vregId == d; };
+                                    bool asAddr = (u.op == Op::LOAD && is(u.src1) && !is(u.src2)) ||
+                                                  (u.op == Op::STORE && is(u.src2) && !is(u.src1));
+                                    if (asAddr) continue;
+                                    if (is(u.src1) || is(u.src2)) addrOnly = false;
+                                    for (const auto& a : u.args) if (is(a)) addrOnly = false;
+                                }
+                            if (addrOnly) continue;
+                        }
                         // An element of a static array by a byte index: the code
                         // generator reads it as name+off,y (a byte stride, or an
                         // array of at most 256 bytes); hoisted, the element's
@@ -8376,8 +8414,26 @@ void removeDeadTemps(Module& mod) {
                     for (const auto& a : i.args) if (a.isVreg()) used.insert(a.vregId);
                     for (const auto& p : i.phiIncoming) if (p.first.isVreg()) used.insert(p.first.vregId);
                 }
+            // addresses through a pointer to nothing volatile (the pointer,
+            // or it + a constant): a load from one whose value nothing uses
+            // reads nothing that matters (an if emptied by inlining: puff2's
+            // s->incnt == s->inlen, #1345)
+            std::set<uint32_t> plainAddr(fn.plainPtrVregs.begin(), fn.plainPtrVregs.end());
+            for (const auto& b : fn.blocks)
+                for (const auto& i : b.insts)
+                    if (i.op == Op::ADD && i.dest.isVreg() && i.src1.isVreg() && fn.plainPtrVregs.count(i.src1.vregId) &&
+                        i.src2.isImm())
+                        plainAddr.insert(i.dest.vregId);
             for (auto& b : fn.blocks)
                 for (auto& i : b.insts) {
+                    if (i.op == Op::LOAD && i.dest.isVreg() && i.src1.isVreg() && plainAddr.count(i.src1.vregId) &&
+                        !i.src2.isVreg() && i.args.empty() && !used.count(i.dest.vregId) &&
+                        !fn.localSlotVregs.count(i.dest.vregId) && !fn.memoryVregs.count(i.dest.vregId)) {
+                        i = Inst();
+                        i.op = Op::NOP;
+                        changed = true;
+                        continue;
+                    }
                     // a read of a local variable (deref of its slot: the value
                     // of x++ when nothing uses it), unless the variable is
                     // volatile or in memory

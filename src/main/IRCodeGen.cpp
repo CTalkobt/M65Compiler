@@ -11664,10 +11664,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     if (!(inst.dest.isVreg() && alloc_.getAlloc(inst.dest.vregId).type == ir::Type::I8 &&
                           alloc_.getAlloc(inst.dest.vregId).loc == VRegAllocator::IN_ZP))
                         emit("ldx #0");
-                } else if (inst.resultType == ir::Type::I32 && yOff == 0 && !ldIdx) {
-                    // Z = 0: (zp),z of LDQ adds Z on the MEGA65 core and xemu
-                    // (the MEGA65 book documents no index): the same either way
-                    emit("ldz #0");
+                } else if (inst.resultType == ir::Type::I32 && yOff >= 0 && yOff <= 252 && !ldIdx) {
+                    // (zp),z of LDQ adds Z on the MEGA65 core (the VHDL) and
+                    // xemu (the MEGA65 book documents no index): a member at
+                    // offset k is ldz #k / ldq (p),z, not four lda (p),y and
+                    // a pha / ply (puff2's s->incnt, #1345)
+                    emit("ldz #" + std::to_string(yOff));
                     emit("ldq (" + zpPair + "),z");
                 } else if (inst.resultType == ir::Type::I32) {
                     // high bytes first; byte 2 waits on the stack while Y indexes

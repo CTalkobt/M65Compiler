@@ -2655,6 +2655,14 @@ for asmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_addr_split_xemu.c $asname (compilation/linking failed)" "src/test-resources/test_addr_split_xemu.c" "build/test/test_addr_split_${asname}_xemu.prg" "$asconv $asopt" -- "test_addr_split_$asname" "build/test/test_addr_split_${asname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: puff2's bits(): long members through a pointer at offsets up to 252
+# (ldz #k / ldq (p),z), an if emptied by inlining (#1345)
+for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r ccname ccconv ccopt <<< "$ccmode"
+    echo "Testing test_long_member_xemu.c ($ccname; #1345)..."
+    xemu_case "FAIL: test_long_member_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_long_member_xemu.c" "build/test/test_long_member_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_long_member_$ccname" "build/test/test_long_member_${ccname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
+done
+
 # Test: a constant argument's static copy, a while loop's stepped pointer
 # against a constant, loops of at most 4 passes unrolled (#1345)
 for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
