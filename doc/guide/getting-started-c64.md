@@ -118,6 +118,12 @@ chips where the MEGA65 has its own:
   on the Ultimate's own storage through its DOS target (`a"/Usb0/scores.dat"`; one file open at a time);
   each returns -1 with errno (`ENOENT`, `EEXIST`, `EACCES`, `ENOSPC`, `EIO`) and `udos_status()` gives the
   Ultimate's text.
+  `uci_random(buf, n)` fills `buf` with the Ultimate's hardware random bytes (the network target's
+  `GET_RANDOM`: the Wi-Fi module's generator, true random only while its radio runs) and returns `n`, or -1
+  when there are none: Wi-Fi off ("87,NO ENTROPY SOURCE"), a Wi-Fi module firmware older than V1.15 (V1.7 on
+  an Ultimate 64), no interface. `c64u_random(buf, n)` always fills it: 1 when the bytes are the Ultimate's,
+  0 when they came from `<crypto.h>`'s `crypto_random` instead (the C64's timers, raster and SID voice 3,
+  hashed by SHA-256: weaker).
 - `<net.h>` on a C64 Ultimate: the Ultimate's own TCP/IP through the Command Interface's network target, so
   the C64 runs no stack. `net_init()` (-1 `EIO` without the interface), `net_info()` (address, mask, gateway,
   MAC), `socket`, `connect`, `send`, `recv` (up to 240 bytes a call; blocking until `net_timeout`'s frames

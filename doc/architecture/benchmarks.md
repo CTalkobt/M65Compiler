@@ -36,7 +36,10 @@ python3 src/bench/run_bench.py --json r.json  # the results as JSON too
 |---|---|
 | `--speed 1\|3\|40` | the CPU's speed while the benchmark runs (`$D031`/`$D054`). 1 (default) compares with the published results, all measured on a C64. |
 | `--cflags=OPTS` | cc45's options (default `-O2`; `-fsigned-default` is always added: the sources are standard C). `-fno-zpcall` links `c45_stack.lib`. |
+| `--target mega65\|c64` | the machine: the MEGA65 on xemu (default), or `cc45 --target=c64` on mmemu's C64 ([below](#the-c64-target-1334)) |
 | `--xemu PATH` | the emulator (default `xemu-xmega65`, or `XEMU`) |
+| `--mmemu PATH` | `--target c64`: the emulator (default `mmemu-cli`, or `MMEMU`) |
+| `--steps N` | `--target c64`: at most N instructions a run (default 2,000,000,000) |
 | `--rom PATH` | the MEGA65 ROM xemu uses, read for the expected values of the benchmarks that read the KERNAL (not passed to xemu; default `MEGA65_ROM`, `/rom/MEGA65.ROM`, `~/.local/share/xemu-lgb/mega65/MEGA65.ROM`). Without one those four are reported `unchecked`. |
 | `--timeout S` | seconds per run (default 900) |
 | `--work DIR` | the download and build directory (default `build/bench`) |
@@ -105,6 +108,72 @@ where cc45 stands, not to a tenth of a second.
 `--compile` (#369): seven BASIC loops timed in frames, built interpreted,
 compiled and with `--speed`; it is run by hand and its results are in
 [../bin/basic45.md](../bin/basic45.md).
+
+## The C64 target (#1334)
+
+`run_bench.py --target c64` builds the same programs with `cc45 --target=c64`
+(and `c64.lib`) and runs them on mmemu's PAL C64 (`mmemu-cli -m c64`, until
+`READY.`; `--mmemu PATH` or `MMEMU`). The harness is the same: CIA 2's timer A
+counts the C64's phi2, 985,248 ticks a second, as on the C64s the published
+results come from; mmemu's VIC-II takes its bad lines' cycles as a real one does.
+The KERNAL readers read the C64's own KERNAL there, so `benchmark_check` knows
+their values, as in the published runs. `--speed` is 1 only.
+
+```bash
+python3 src/bench/run_bench.py --target c64
+python3 src/bench/run_bench.py --target c64 --cflags="-O2 -fundocumented"
+```
+
+The same programs on each machine (2026-12-30, cc45 `-O2`), bytes / seconds;
+cc65, llvm-mos and Oscar64 are c-bench-64's published results (their
+performance builds, on a C64):
+
+| Benchmark | cc45 MEGA65 (1 MHz) | cc45 C64 | cc45 C64 `-fundocumented` | cc65 | llvm-mos | Oscar64 |
+|---|---|---|---|---|---|---|
+| aes256 | 7516 / 40.7 | 8028 / 46.6 | 8028 / 46.6 | 9491 / 203.7 | 10595 / 10.4 | 3585 / 10.4 |
+| crc8 | 1699 / 2.0 | 2055 / 2.4 | 2055 / 2.4 | 3014 / 3.2 | 7627 / 1.0 | 2097 / 0.4 |
+| crc16 | 1780 / 5.1 | 2127 / 5.9 | 2127 / 5.9 | 3056 / 4.3 | 7812 / 1.7 | 2145 / 1.6 |
+| crc32 | 1839 / 7.4 | 2392 / 14.8 | 2392 / 14.8 | 3409 / 40.0 | 8047 / 3.6 | 2244 / 2.5 |
+| dhrystone | 5525 / 4.6 | 5960 / 10.0 | 5941 / 10.0 | 6303 / 8.4 | 8289 / 1.9 | 3483 / 1.6 |
+| fact | 2114 / 36.2 | 2790 / 277.5 | 2789 / 277.5 | 3537 / 237.1 | 8958 / 43.6 | 2872 / 0.0 |
+| pi | 2579 / 9.3 | 3028 / 151.0 | 3027 / 150.9 | 3700 / 105.1 | 9403 / 63.1 | 3335 / 31.5 |
+| pow | 6211 / 8.1 | 6786 / 26.8 | 6786 / 26.8 | - | 33661 / 19.9 | 6713 / 3.3 |
+| puff2 | 10594 / 24.3 | 13922 / 36.7 | 13852 / 36.4 | 12845 / 47.7 | 26045 / 16.0 | 15831 / 7.3 |
+| sieve | 1919 / 16.1 | 2312 / 18.4 | 2312 / 18.4 | 3235 / 20.5 | 7217 / 18.8 | 2600 / 8.7 |
+| sieve_bit | 2050 / 25.4 | 2439 / 28.8 | 2439 / 28.8 | 3437 / 51.2 | 7912 / 20.4 | 2556 / 15.3 |
+
+Every program gives the right result on the C64. They are 7 to 31% larger
+than the MEGA65's (the lowered 45GS02 code: `ldq`/`stq`, `inw`, `phx`, `(zp),z`
+become 6502 sequences), and smaller than cc65's and llvm-mos's in every
+benchmark but puff2 (cc65's). In time cc45 on the C64 is ahead of cc65 in
+six of the ten benchmarks both ran (behind it in crc16, dhrystone, fact and
+pi), and behind llvm-mos and Oscar64 in most.
+
+**Where the time goes.** A sample of the program counter every 10,000 to
+200,000 instructions (mmemu's monitor, `run n` / `regs`) against ln45's map;
+the shares are of the samples in the program (not BASIC's `READY.` after it):
+
+| Benchmark | C64 / MEGA65 time | The most time |
+|---|---|---|
+| pi | 16x | `__udiv32` 59%, `__mul32` 32%: `long` divide and multiply in software (the MEGA65 has the math unit) |
+| fact | 7.7x | `__mul32` 70%: `long` multiply |
+| pow | 3.3x | the BASIC ROM's float routines (at `$B000` and `$E000`) about half, `__fr_enter` / `__fr_leave` (saving and restoring the zero page the ROM uses around each call) about a third |
+| dhrystone | 2.2x | `__mul16k` 25% (indexing by a multiply by a constant), `strcpy` / `strcmp` |
+| crc32 | 2.0x | the CRC loop itself, 99%: its 32-bit shifts and XORs, one 45GS02 Q instruction each, four 6502 instructions each once lowered |
+| puff2 | 1.5x | `bits` 54% (32-bit shifts of the bit buffer), `decode` |
+| aes256, crc8, crc16, sieve, sieve_bit | 1.1-1.2x | byte code the 6502 runs as fast |
+
+So the most costly parts, in order: multiplication and division (the library's
+6502 routines in place of the MEGA65's hardware multiplier and divider), the
+float calls' zero-page save around the ROM, and 32-bit arithmetic lowered from
+the Q instructions. The software stack costs nothing here:
+`-fhw-stack-frames` gives the same sizes and times: these functions' frames
+are static (ln45's `__sac` sections), fact's included.
+
+**`-fundocumented`** saves 0 to 70 bytes (puff2: 70, dhrystone: 19) and up to
+1% of the time: the pairs it replaces (ca45's *The undocumented instructions*)
+are few in compiled code, and the library, where the time goes, is built
+without it.
 
 ## Changing the suite
 

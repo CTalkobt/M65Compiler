@@ -68,6 +68,22 @@ int uci_command(const void *cmd, unsigned char len, void *resp, unsigned int max
                 char *status, unsigned char smax);
 int uci_identify(unsigned char target, char *buf, unsigned int max);
 
+/* Random bytes (#1334). uci_random fills buf with n bytes of the Ultimate's
+ * hardware generator (the network target's GET_RANDOM: the Wi-Fi module's,
+ * true random only while its radio runs) and returns n, or -1 when there is
+ * none: no interface, Wi-Fi off ("87,NO ENTROPY SOURCE"), a Wi-Fi module
+ * firmware older than V1.15 on a C64 Ultimate or V1.7 on an Ultimate 64
+ * ("21,UNKNOWN COMMAND"). A busy generator is asked again; a call can take
+ * a second or so. c64u_random gives n bytes either way: the Ultimate's, and
+ * 1, or without them <crypto.h>'s crypto_random (the C64's timers, raster
+ * and SID voice 3 hashed by SHA-256: weaker), and 0.
+ *
+ *   unsigned char key[32];
+ *   if (!c64u_random(key, sizeof key)) puts("no hardware random source");
+ */
+int uci_random(void *buf, unsigned int n);
+int c64u_random(void *buf, unsigned int n);
+
 /* The Ultimate's DOS (target 1; stdlib/c64u_dos.c): files and directories
  * on its storage (USB sticks, its RAM disk, mounted images), names and paths
  * in ASCII (a"..."), as the Ultimate's menu shows them ("/Usb0/game.prg";
