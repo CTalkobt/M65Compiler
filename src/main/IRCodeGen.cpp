@@ -118,12 +118,17 @@ void IRCodeGen::pushWordAddr(const std::string& sym) {
 
 // A runtime alloca (variable size) lowers SP inside the function: it needs a
 // stack frame and FP so the epilogue can reset SP, and can't use SAC.
+// A function that needs a frame on the stack: it calls alloca, or reads its
+// own frame's address (__builtin_frame_address(0): a GET_FP marked with
+// src1 = 1, #1332). Not a static-allocation function
 static bool callsRuntimeAlloca(const ir::Function& fn) {
     for (const auto& blk : fn.blocks)
-        for (const auto& inst : blk.insts)
+        for (const auto& inst : blk.insts) {
             if (inst.op == ir::Op::CALL && inst.src1.kind == ir::OperandKind::GLOBAL &&
                 (inst.src1.name == "_alloca" || inst.src1.name == "___builtin_alloca"))
                 return true;
+            if (inst.op == ir::Op::GET_FP && inst.src1.isImm() && inst.src1.immVal == 1) return true;
+        }
     return false;
 }
 
@@ -230,7 +235,7 @@ std::string IRCodeGen::inlineVarsWhyNot(const ir::Function& fn) const {
     if (!staticAllocMode_) return "not a static-allocation function (-fno-staticalloc)";
     if (fn.isRecurse) return "not a static-allocation function (#pragma cc45 recurse)";
     if (recursiveFunctions_.count(fn.name)) return "not a static-allocation function (recursive)";
-    if (callsRuntimeAlloca(fn)) return "not a static-allocation function (alloca)";
+    if (callsRuntimeAlloca(fn)) return "not a static-allocation function (alloca or __builtin_frame_address)";
     if (fn.isInterrupt) return "an __interrupt handler";
     if (fn.isNaked) return "a __naked function";
     if (fn.isVariadic) return "a variadic function";
@@ -422,7 +427,7 @@ void IRCodeGen::emitAllocReport(const ir::Function& fn, bool useSAC, bool fnZp) 
         if (!useSAC && !fn.isNaked) {
             if (fn.isInterrupt) h += " (__interrupt)";
             else if (fn.isRecurse) h += " (#pragma cc45 recurse)";
-            else if (callsRuntimeAlloca(fn)) h += " (runtime alloca)";
+            else if (callsRuntimeAlloca(fn)) h += " (runtime alloca or frame address)";
             else if (recursiveFunctions_.count(fn.name)) h += " (recursive)";
             else if (!staticAllocMode_) h += " (-fno-staticalloc)";
         }

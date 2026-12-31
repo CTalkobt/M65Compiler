@@ -14,7 +14,11 @@ cc45.icallinfo = 1
 .segment "code"
 
 ; --- __builtin_frame_address ---
-; Returns the current value in $FD/$FE (the frame pointer used by cc45)
+; Returns the current value in $FD/$FE: the frame pointer of the innermost
+; function that has a frame on the stack. cc45 compiles a call of
+; __builtin_frame_address(0) itself (#1332: the calling function gets a frame
+; and its own frame pointer is the result); this routine is reached only
+; through a pointer or from assembly
 
 ___builtin_frame_address:
     lda $FD
