@@ -166,6 +166,18 @@ c-bench-64 against Oscar64 (#1345):
   arguments and return cost about its body; two copies bound the growth).
   sieve_bit's check_flag and clear_flag: 24.3 → 20.0 s, +124 bytes.
   Test `test_const_clone_xemu.c`.
+- puff2's `bits()`: LICM leaves a pointer parameter + a byte constant used
+  only as addresses in the loop (`(p),y` costs nothing; hoisted, six
+  pointers were made on every call); BranchFolding makes a `br_cond` with
+  both ways to one block a `br`; dead-temp removal drops an unused load
+  through a pointer parameter to nothing volatile (`plainPtrVregs`, or it + a
+  constant); a long at offset k through a pointer is `ldz #k / ldq (p),z`.
+  24.3 → 21.5 s, 261 bytes smaller. Test `test_long_member_xemu.c`.
+- BranchFolding merges an inlined call's join block (`inline_end…`) reached
+  only by falling through into the block before it. CSE carries cheap
+  results (shifts, XORs) only within a block, so before this, each inlined
+  `xtime(a)` of AES's `Multiply(a, k)` made its shift again: aes256's
+  InvMixColumns 1,809 → 491 bytes, aes256 6,511 → 5,156 bytes.
 
 ### Pointers and variables in zero page (leaf functions)
 

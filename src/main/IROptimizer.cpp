@@ -3730,6 +3730,23 @@ void optimizeBranchFold(Module& mod) {
             for (size_t bi = 0; bi < fn.blocks.size(); bi++) {
                 for (auto it = fn.blocks[bi].insts.begin(); it != fn.blocks[bi].insts.end(); ++it) {
                     if (it->op != Op::BR_COND) continue;
+                    // both ways to one block (an if whose arm was emptied: puff2's
+                    // `if (s->incnt == s->inlen) stop();` with stop() inlined
+                    // away): a BR, the condition's computation left dead (#1345)
+                    {
+                        const std::string& f = it->src2.name.empty() && bi + 1 < fn.blocks.size()
+                                                   ? fn.blocks[bi + 1].label : it->src2.name;
+                        if (!it->dest.name.empty() && it->dest.name == f) {
+                            trace("branch", fn.name, "BR_COND both ways to " + f + " → BR");
+                            std::string target = f;
+                            it->op = Op::BR;
+                            it->src1 = Operand::label(target);
+                            it->src2 = Operand::none();
+                            it->dest = Operand::none();
+                            changed = true;
+                            break;
+                        }
+                    }
                     if (!it->src1.isVreg()) continue;
                     auto cv = constVals.find(it->src1.vregId);
                     if (cv == constVals.end()) continue;
@@ -4013,6 +4030,42 @@ void optimizeBranchFold(Module& mod) {
                         ++it;
                     }
                 }
+            }
+
+            // Pass 4: an inlined call's join block reached only by falling
+            // through from the block before it (a body with one return) is
+            // part of that block: the code of two inlined calls on one value
+            // in one block, where CSE reuses even cheap results (AES's
+            // xtime(a) in every Multiply(a, k): the shift was computed again
+            // in each join block, #1345)
+            for (size_t bi = 0; bi + 1 < fn.blocks.size(); bi++) {
+                Block& nb = fn.blocks[bi + 1];
+                if (nb.label.rfind("inline_end", 0) != 0 || fn.addressTakenLabels.count(nb.label)) continue;
+                bool term = false;
+                for (const auto& in : fn.blocks[bi].insts)
+                    if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH || in.op == Op::BR_INDIRECT ||
+                        in.op == Op::RET || in.op == Op::RET_VOID) term = true;
+                if (term) continue;
+                bool named = false;
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts) {
+                        if ((in.op == Op::BR || in.op == Op::ADDR_LABEL) && in.src1.name == nb.label) named = true;
+                        if (in.op == Op::BR_COND && (in.dest.name == nb.label || in.src2.name == nb.label)) named = true;
+                        if (in.op == Op::SWITCH) {
+                            if (in.src2.name == nb.label) named = true;
+                            for (const auto& sc : in.switchCases) if (sc.second == nb.label) named = true;
+                        }
+                        if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src2.kind == OperandKind::LABEL &&
+                            in.src2.name == nb.label) named = true;
+                        for (const auto& pi : in.phiIncoming) if (pi.second == nb.label) named = true;
+                    }
+                if (named) continue;
+                trace("branch", fn.name, "join block " + nb.label + " merged into " + fn.blocks[bi].label);
+                auto& dst = fn.blocks[bi].insts;
+                dst.insert(dst.end(), nb.insts.begin(), nb.insts.end());
+                fn.blocks.erase(fn.blocks.begin() + (long)(bi + 1));
+                changed = true;
+                bi--;   // (the block may take the next join too)
             }
         }
     }
@@ -5270,6 +5323,28 @@ void optimizeLICM(Module& mod) {
                             ((inst.op == Op::ADD || inst.op == Op::SUB) && inst.src1.kind == OperandKind::GLOBAL &&
                              inst.src2.isImm()))
                             continue;
+                        // A pointer parameter + a byte constant used only as a
+                        // load's or store's address: the code generator reads it as
+                        // (p),y with Y = the constant, nothing to compute; hoisted, it
+                        // is a pointer of its own made on every call and kept across
+                        // the loop (puff2's s->bitcnt, s->incnt: six in bits(), #1345)
+                        if (inst.op == Op::ADD && inst.src1.isVreg() && inst.src1.vregId < fn.paramTypes.size() &&
+                            fn.paramTypes[inst.src1.vregId] == Type::PTR && inst.src2.isImm() &&
+                            !fn.restrictVregs.count(inst.src1.vregId) &&   // (a restrict pointer's loads are hoisted: their address with them)
+                            inst.src2.immVal >= 0 && inst.src2.immVal < 256 && inst.dest.isVreg()) {
+                            const uint32_t d = inst.dest.vregId;
+                            bool addrOnly = true;
+                            for (const auto& b2 : fn.blocks)
+                                for (const auto& u : b2.insts) {
+                                    auto is = [&](const Operand& o) { return o.isVreg() && o.vregId == d; };
+                                    bool asAddr = (u.op == Op::LOAD && is(u.src1) && !is(u.src2)) ||
+                                                  (u.op == Op::STORE && is(u.src2) && !is(u.src1));
+                                    if (asAddr) continue;
+                                    if (is(u.src1) || is(u.src2)) addrOnly = false;
+                                    for (const auto& a : u.args) if (is(a)) addrOnly = false;
+                                }
+                            if (addrOnly) continue;
+                        }
                         // An element of a static array by a byte index: the code
                         // generator reads it as name+off,y (a byte stride, or an
                         // array of at most 256 bytes); hoisted, the element's
@@ -8389,8 +8464,31 @@ void removeDeadTemps(Module& mod) {
                     for (const auto& a : i.args) if (a.isVreg()) used.insert(a.vregId);
                     for (const auto& p : i.phiIncoming) if (p.first.isVreg()) used.insert(p.first.vregId);
                 }
+            // addresses through a pointer to nothing volatile (the pointer,
+            // or it + a constant): a load from one whose value nothing uses
+            // reads nothing that matters (an if emptied by inlining: puff2's
+            // s->incnt == s->inlen, #1345)
+            // (pointer parameters only: this pass leaves a local pointer set
+            // from a number alone, unsigned char *p = 0xDC0D; *p; -- a CIA's
+            // interrupt flags acknowledged; declare such registers volatile)
+            std::set<uint32_t> plainAddr;
+            for (uint32_t v : fn.plainPtrVregs)
+                if (v < fn.paramTypes.size()) plainAddr.insert(v);
+            for (const auto& b : fn.blocks)
+                for (const auto& i : b.insts)
+                    if (i.op == Op::ADD && i.dest.isVreg() && i.src1.isVreg() && i.src1.vregId < fn.paramTypes.size() &&
+                        fn.plainPtrVregs.count(i.src1.vregId) && i.src2.isImm())
+                        plainAddr.insert(i.dest.vregId);
             for (auto& b : fn.blocks)
                 for (auto& i : b.insts) {
+                    if (i.op == Op::LOAD && i.dest.isVreg() && i.src1.isVreg() && plainAddr.count(i.src1.vregId) &&
+                        !i.src2.isVreg() && i.args.empty() && !used.count(i.dest.vregId) &&
+                        !fn.localSlotVregs.count(i.dest.vregId) && !fn.memoryVregs.count(i.dest.vregId)) {
+                        i = Inst();
+                        i.op = Op::NOP;
+                        changed = true;
+                        continue;
+                    }
                     // a read of a local variable (deref of its slot: the value
                     // of x++ when nothing uses it), unless the variable is
                     // volatile or in memory

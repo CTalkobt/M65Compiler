@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: puff2's bit reader, aes256's InvMixColumns (#1345)
+
+- A pointer parameter + a byte constant used only as a load's or store's address stays in the loop
+  (LICM): the code generator reads it as `(p),y`; hoisted it was a pointer of its own per call.
+- A conditional branch both of whose ways go to one block (an `if` whose arm inlining emptied) is a
+  plain branch, and a load through a pointer parameter to nothing volatile whose value nothing uses is
+  dropped (a hardware register read for its effect needs `volatile`, as C says).
+- A 32-bit load through a pointer at a byte offset is `ldz #k / ldq (p),z` (Z = 0 only before).
+- puff2 on the MEGA65 at 1 MHz: 24.3 → 21.5 s, 10,590 → 10,329 bytes; the other benchmarks unchanged.
+- An inlined call's join block reached only by falling through from the block before it is merged
+  into that block, so CSE reuses even cheap results between inlined calls: AES's `xtime(a)` in each
+  `Multiply(a, k)` is made once. aes256 on the MEGA65 at 1 MHz: 6,511 → 5,156 bytes, 23.6 → 22.6 s
+  (InvMixColumns 1,809 → 491 bytes).
+
 ### cc45: closer to Oscar64 on c-bench-64's sieve and aes256 (#1345)
 
 - A non-static function called in its file always with the same constant loop bound over a global byte
