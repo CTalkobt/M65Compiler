@@ -8468,10 +8468,9 @@ void removeDeadTemps(Module& mod) {
             // or it + a constant): a load from one whose value nothing uses
             // reads nothing that matters (an if emptied by inlining: puff2's
             // s->incnt == s->inlen, #1345)
-            // (pointer parameters only: a local pointer set from a number,
-            // unsigned char *p = 0xDC0D; *p; -- a CIA's interrupt flags
-            // acknowledged -- keeps its read; declare such registers
-            // volatile)
+            // (pointer parameters only: this pass leaves a local pointer set
+            // from a number alone, unsigned char *p = 0xDC0D; *p; -- a CIA's
+            // interrupt flags acknowledged; declare such registers volatile)
             std::set<uint32_t> plainAddr;
             for (uint32_t v : fn.plainPtrVregs)
                 if (v < fn.paramTypes.size()) plainAddr.insert(v);
