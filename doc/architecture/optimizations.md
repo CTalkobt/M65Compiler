@@ -118,6 +118,13 @@ Two more forms of it (#1338):
   every access. A temporary used in a loop keeps its place over the whole
   loop (`extendLiveRangesAcrossLoops`).
 
+- **A counter times a power of two, a byte** (#1345): where a byte `for`
+  counter's test keeps `k * 2^n` below 256 (`forCounterMax`), an
+  `addr_elem base, k, 2^n` scales by `asl` only (`emitArrayElemAddr`), and
+  AddrElemFusion's `narrowCounterShifts` makes `shl i16 (zext k), n` a byte
+  `shl i8 k, n` zero-extended after, the byte itself a stride-1 element's
+  index. AES's row `i * 4` and RoundKey index: aes256 22.59 → 20.96 s.
+
 AES's SubBytes and AddRoundKey (c-bench-64's aes256) use these. On the MEGA65
 at 1 MHz: 40.7 → 35.3 s and 7,516 → 7,469 bytes. On the C64: 46.6 → 40.2 s and
 8,028 → 7,971 bytes. Test `test_yindex_2d_xemu.c`.

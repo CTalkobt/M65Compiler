@@ -117,6 +117,15 @@ printf 'typedef unsigned char u8;\nstatic u8 xtime(u8 x) { return (u8)((x << 1) 
 $CC -S -Roptir $T/join.c -o $T/join.s 2>&1 | grep -q "^\[branch\] _f: join block inline_end" && pass || fail "an inlined call's join block is not merged"
 [ "$(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl')" = 1 ] && pass || fail "xtime(a) twice: the shift made $(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl') times"
 
+# a byte for-loop counter times a power of two that its test keeps a byte
+# (#1345): AES's row i * 4, i < 4, and k << 3 with k < 32 are byte shifts
+# (no rol); k << 3 with k < 40 keeps 16 bits
+printf 'typedef unsigned char u8;\nu8 big[320];\nvoid ark(u8 round, u8 (*state)[4][4], const u8 *rk) { u8 i, j; for (i = 0; i < 4; ++i) for (j = 0; j < 4; ++j) (*state)[i][j] ^= rk[(round * 16) + (i * 4) + j]; }\nunsigned s32(void) { unsigned s = 0; u8 k; for (k = 0; k < 32; k++) s += big[k << 3]; return s; }\nunsigned s40(void) { unsigned s = 0; u8 k; for (k = 0; k < 40; k++) s += big[k << 3]; return s; }\n' > $T/csh.c
+out=$($CC -Roptir -S $T/csh.c -o $T/csh.s 2>&1)
+grep -q "^\[counter-shift\] _s32: a counter <= 31 << 3" <<< "$out" && pass || fail "k << 3 with k < 32 is not a byte shift"
+grep -q "^\[counter-shift\] _s40" <<< "$out" && fail "k << 3 with k < 40 is a byte shift" || pass
+awk '/^_ark/,/rts/' $T/csh.s | grep -q "rol" && fail "AES's row i * 4 (i < 4) widens to 16 bits" || pass
+
 # ca45 pass: tail calls (JSR + RTS -> JMP)
 printf 'void g(void);\nvoid f(void) { g(); }\n' > $T/tail.c
 $CC -c $T/tail.c -o $T/tail.o45 >/dev/null 2>&1

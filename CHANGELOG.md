@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a byte loop counter times a power of two kept a byte (#1345)
+
+- A byte `for` counter whose test keeps `k * 2^n` below 256 (`ir::forCounterMax`) scales an element's
+  index with `asl` alone (the code generator), and `(int)k << n` is a byte shift whose result is a
+  stride-1 element's byte index (the IR): AES's rows `i * 4` with `i < 4` and its RoundKey index, not
+  the high byte's `pha / rol / rol / rol / and #3 / tax / pla`. aes256 on the MEGA65 at 1 MHz:
+  22.59 → 20.96 s, 5,156 → 5,129 bytes. Test `test_counter_scale_xemu.c`.
+
 ### cc45: puff2's bit reader, aes256's InvMixColumns (#1345)
 
 - A pointer parameter + a byte constant used only as a load's or store's address stays in the loop

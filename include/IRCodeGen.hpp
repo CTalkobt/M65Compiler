@@ -652,6 +652,9 @@ private:
     // the hardware multiplier's 24 bytes (xZero: X is known 0, a byte value);
     // false: the caller multiplies
     bool emitMulAXConst(long c, bool xZero, const std::string& why, int limit = 22);
+    // ir::forCounterMax of the function being emitted: a for-loop counter's
+    // largest value in each block (a byte counter times a stride kept a byte)
+    std::map<size_t, std::map<uint32_t, int64_t>> counterMax_;
     bool justStored(uint32_t vregId) const { return !opts_.isOff(CodegenOptions::STORECACHE) && storeCache_.vreg == vregId && storeCache_.seq == emitSeq_; }
     // A dropped load would have set N/Z from this register ('A' or 'X'): a
     // conditional branch or a label (fall through) gets ora #0 / inx+dex first

@@ -3076,6 +3076,20 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
     const bool plainBase = !baseStr.empty() && baseStr != ".AX" &&
         baseStr.find_first_of(" ,()") == std::string::npos;
 
+    // A byte for-loop counter times a power of two that stays a byte (its
+    // test's bound, ir::forCounterMax): shifted in A, then added as a byte
+    // index -- AES's row i * 4 with i < 4: asl; asl, not the high byte's
+    // pha / rol / rol / rol / and #3 / tax / pla (#1345)
+    if (byteIdx && plainBase && stride > 1 && stride <= 128 && !(stride & (stride - 1)) && indexOp.isVreg()) {
+        auto cb = counterMax_.find(currentBlockIdx_);
+        if (cb != counterMax_.end()) {
+            auto m = cb->second.find(indexOp.vregId);
+            if (m != cb->second.end() && m->second >= 0 && m->second * stride <= 255) {
+                for (int s = stride; s > 1; s >>= 1) emit("asl", s == stride ? "a counter <= " + std::to_string(m->second) + " * " + std::to_string(stride) + ": a byte" : "");
+                stride = 1;
+            }
+        }
+    }
     // A byte index into bytes: the base plus A, X never widened (#1118)
     if (byteIdx && stride == 1 && plainBase) {
         if (!destZP.empty()) {
@@ -8113,6 +8127,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     size_t coldStart = fn.blocks.size();
     if (fn.coldAtEnd)
         while (coldStart > 1 && fn.blocks[coldStart - 1].cold) coldStart--;
+    counterMax_ = ir::forCounterMax(fn);
     for (size_t bi = 0; bi < fn.blocks.size(); bi++) {
         const auto& block = fn.blocks[bi];
         currentBlockIdx_ = bi;
