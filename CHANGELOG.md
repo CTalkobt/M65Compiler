@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Library: exit's status with no atexit handler (#1329)
+
+- `exit(n)` took its status from A/X instead of `$10`/`$11` whenever the program registered no `atexit`
+  handler. The `.linkif ___atexit_run` piece that the linker drops in that case also held the load of
+  `$10`/`$11`. A C caller usually left the status in A/X, so it mostly went unseen; a hand-written caller,
+  or `exit` called through a pointer in the stack convention, exited with whatever A/X held (GCC torture test
+  `pr54937`: `$21E8`). The load now comes before the piece. (A pointer to `exit` in the stack convention
+  still skips ln45's thunk, so its status is lost: #1335.)
+- GCC torture test `frame-address` is skipped: cc45's locals are static, and `__builtin_frame_address` is not
+  the caller's frame (#1332). It passed only while one of its pointer comparisons was signed (until #1233).
+- Tests: `test_exit_status.c` (both conventions), `test_exit_asm.c` (ZP: fails without the fix).
+
 ### cc45: an array cast to a struct pointer, indexed, steps by the struct's size (#1328)
 
 - `((struct S *)buf)[i]`, a cast to a pointer to a struct, union or fixed-point type, indexed: the

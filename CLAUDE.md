@@ -344,8 +344,8 @@ explicit `-O<n>` in ad-hoc test commands too.
   wrote to its disk afterwards. A new test script step (`test_steps.txt`) must
   not glob files other steps may write.
 - GCC torture tests: `src/test/run_gte_all.sh` — 550 pass with the ZP
-  convention, 549 with `-fno-zpcall` (GTE uses `-fsigned-default`); pr54937
-  fails with `-fno-zpcall` (#1329). Failures that could be fixed go in `src/test/known_failures/gte.txt`
+  convention, 550 with `-fno-zpcall` (GTE uses `-fsigned-default`), none
+  failing. Failures that could be fixed go in `src/test/known_failures/gte.txt`
   (empty); tests not reasonable on the platform (a 32-bit `int`, too large,
   stack frames over 64 KB, `mmap`, frames ordered by depth) or of features cc45 will not implement
   (`long long` bitfields, `-finstrument-functions`) are skipped with their
