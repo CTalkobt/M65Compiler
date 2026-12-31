@@ -15,5 +15,11 @@ mkdir -p build/test/c64
 L=build/test/c64/cases.txt
 XEMU_CASE_LIST=$L bash src/test/test_xemu.sh >/dev/null 2>&1
 [ -s "$L" ] || { echo "FAIL: test_xemu.sh listed no cases"; exit 1; }
+# the stable undocumented instructions on mmemu's C64, against undoc6502.py's model (#1334)
+if python3 -I src/test/undoc6502.py --mmemu "$(command -v mmemu-cli || echo "$HOME/.local/bin/mmemu-cli")" > build/test/c64/undoc.log 2>&1; then
+    echo "PASS: the 6502's undocumented instructions ($(tail -1 build/test/c64/undoc.log))"
+else
+    echo "FAIL: the 6502's undocumented instructions (build/test/c64/undoc.log)"; exit 1
+fi
 exec python3 src/test/run_c64_cases.py "$L" --jobs "$(nproc 2>/dev/null || echo 4)" \
     --known-failures src/test/c64_known_failures.txt --extra src/test/c64_cases.txt

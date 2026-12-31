@@ -14,6 +14,7 @@
  */
 #ifdef __C64__
 #include <c64u.h>
+#include <crypto.h>
 
 #define D030  (*(volatile unsigned char *)0xD030)
 #define D031  (*(volatile unsigned char *)0xD031)
@@ -104,5 +105,41 @@ int uci_identify(unsigned char target, char *buf, unsigned int max) {
     n = uci_command(cmd, 2, buf, max - 1, 0, 0);
     buf[n < 0 ? 0 : n] = 0;
     return n;
+}
+
+/* the network target's GET_RANDOM ($03 $20, a length of 1 to 512 bytes;
+ * uci/network_target): the Wi-Fi module's generator, true random only while
+ * its radio runs. 87 "NO ENTROPY SOURCE" (Wi-Fi off, an older module
+ * firmware: 21 "UNKNOWN COMMAND"), 88 "ENTROPY SOURCE BUSY" (retried) */
+int uci_random(void *buf, unsigned int n) {
+    unsigned char cmd[4], tries = 0;
+    char status[8];
+    unsigned char *p = (unsigned char *)buf;
+    unsigned int done = 0, part;
+    int got;
+    cmd[0] = UCI_NETWORK;
+    cmd[1] = 0x20;
+    while (done < n) {
+        part = n - done;
+        if (part > 512) part = 512;
+        cmd[2] = (unsigned char)part;
+        cmd[3] = (unsigned char)(part >> 8);
+        got = uci_command(cmd, 4, p + done, part, status, sizeof status);
+        if (got == (int)part && status[0] == '0' && status[1] == '0') {
+            done += part;
+            tries = 0;
+        } else if (got >= 0 && status[0] == '8' && status[1] == '8' && ++tries < 4) {
+            continue;
+        } else {
+            return -1;
+        }
+    }
+    return (int)n;
+}
+
+int c64u_random(void *buf, unsigned int n) {
+    if (n == 0 || uci_random(buf, n) == (int)n) return 1;
+    crypto_random((unsigned char *)buf, n);
+    return 0;
 }
 #endif
