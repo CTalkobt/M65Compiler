@@ -127,4 +127,6 @@ std::map<size_t, std::set<size_t>> naturalLoops(const Function& fn);
     void optimizeLoopPointerBound(Module& mod);
     // p[i] in a loop stepping p, i invariant: i's offset added to p before it (#1272)
     void optimizeLoopIndexFold(Module& mod);
+    // b[x + j] in a loop, x invariant: (b + x)[j], b + x before the loop (#1338)
+    void optimizeAddrElemSplit(Module& mod);
 }

@@ -131,6 +131,18 @@ generator emits a signed byte's `>>a 7` as its sign mask (`cmp #$80 / lda #0
 `and #$1b`, `eor`: no multiply. With it as well, aes256: 32.0 s and 6,404
 bytes on the MEGA65, 36.4 s and 6,906 bytes on the C64. Test `test_xtime_xemu.c`.
 
+An element whose index is an invariant plus a variable (#1338: AES's
+AddRoundKey, `RoundKey[round*16 + i*4 + j]`): `AddrElemSplit`, after LICM,
+makes `addr_elem b, (x + j), s` in a loop where `b` and `x` do not change
+and `j` does `addr_elem (addr_elem b, x, s), j, s`, the inner address put at
+the end of the loop's preheader (exact: addresses wrap at 16 bits either
+way). Innermost loops first, so the new address in an inner loop's preheader
+is split again by the loop around it (`round*16` leaves both loops). A `j`
+zero-extended from a byte (in the same block, not written between) is the
+index itself, so the access is `(p),y` with `Y = j`. aes256: 36.4 → 30.9 s
+on the C64, 32.0 → 26.9 s on the MEGA65, 13 bytes smaller. Test
+`test_addr_split_xemu.c`.
+
 ### Pointers and variables in zero page (leaf functions)
 
 A pointer dereference needs the pointer in zero page (`lda ($zp),y`); a

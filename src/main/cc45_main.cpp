@@ -602,6 +602,7 @@ int main(int argc, char** argv) {
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
+                std::cout << "  -faddr-elem-split  b[x + j] in a loop, b and x invariant: b + x computed before it" << std::endl;
                 std::cout << "  -fauto-striped A static array used only as a[i] / a[i].m (run-time indexes) kept" << std::endl;
                 std::cout << "                 as __striped: one plane per byte (from -O2, and at -Os)" << std::endl;
                 std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;

@@ -4519,6 +4519,120 @@ void optimizeLoopStrengthReduction(Module& mod) {
     }
 }
 
+// b[x + j] in a loop where b and x do not change and j does (AES's
+// RoundKey[round*16 + i*4 + j]): the element's address is (b + x)[j], b + x
+// computed once in the loop's preheader (#1338). Exact (addresses wrap at 16
+// bits either way). Innermost loops first: b + x in an inner loop's
+// preheader is split again by the loop around it. A byte j (a zero-extended
+// char) is the index itself, so the code generator can put it in Y.
+void optimizeAddrElemSplit(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "AddrElemSplit") || fn.blocks.size() < 2 || fn.staticLinkVreg >= 0) continue;
+        std::set<uint32_t> addrTaken;
+        bool asmAny = false;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) {
+                if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
+                if (in.op == Op::ASM_INLINE) asmAny = true;
+            }
+        if (asmAny) continue;
+        auto loops = naturalLoops(fn);
+        std::vector<std::pair<size_t, std::set<size_t>>> order(loops.begin(), loops.end());
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.second.size() < b.second.size(); });
+        std::vector<std::vector<size_t>> succs, preds;
+        blockGraph(fn, succs, preds);
+        for (const auto& [header, L] : order) {
+            // the preheader: the header's one predecessor outside the loop,
+            // which goes only to it
+            size_t ph = SIZE_MAX;
+            int outside = 0;
+            for (size_t p : preds[header])
+                if (!L.count(p)) { ph = p; outside++; }
+            if (outside != 1 || succs[ph].size() != 1 || succs[ph][0] != header) continue;
+            // what the loop writes, and the definitions (recounted: earlier
+            // splits added some)
+            std::set<uint32_t> written;
+            std::map<uint32_t, int> nDef;
+            std::map<uint32_t, std::pair<size_t, size_t>> defAt;
+            for (size_t bi = 0; bi < fn.blocks.size(); bi++)
+                for (size_t ii = 0; ii < fn.blocks[bi].insts.size(); ii++) {
+                    const auto& in = fn.blocks[bi].insts[ii];
+                    if (in.dest.isVreg()) {
+                        nDef[in.dest.vregId]++;
+                        defAt[in.dest.vregId] = {bi, ii};
+                        if (L.count(bi)) written.insert(in.dest.vregId);
+                    }
+                    if (L.count(bi) && (in.op == Op::STORE || in.op == Op::STORE_ZP) && in.src2.isVreg())
+                        written.insert(in.src2.vregId);
+                }
+            auto invariant = [&](const Operand& o) {
+                if (o.isImm() || o.kind == OperandKind::GLOBAL) return true;
+                if (!o.isVreg()) return false;
+                uint32_t v = o.vregId;
+                return !written.count(v) && !addrTaken.count(v) && !fn.memoryVregs.count(v) && !fn.volatileVregs.count(v);
+            };
+            std::vector<Inst> pre;   // for the preheader
+            for (size_t bi : L) {
+                auto& insts = fn.blocks[bi].insts;
+                for (size_t ii = 0; ii < insts.size(); ii++) {
+                    Inst& in = insts[ii];
+                    if (in.op != Op::ADDR_ELEM || in.resultType != Type::PTR || !in.dest.isVreg() ||
+                        in.args.size() != 1 || !in.args[0].isImm() || !in.src2.isVreg() || !invariant(in.src1))
+                        continue;
+                    if (in.src1.isVreg() && (fn.localSlotVregs.count(in.src1.vregId) && fn.memoryVregs.count(in.src1.vregId)))
+                        continue;
+                    uint32_t x = in.src2.vregId;
+                    if (nDef[x] != 1 || !defAt.count(x) || !L.count(defAt[x].first)) continue;
+                    const Inst& add = fn.blocks[defAt[x].first].insts[defAt[x].second];
+                    if (add.op != Op::ADD || add.resultType != Type::I16) continue;
+                    Operand inv, var;
+                    if (invariant(add.src1) && !invariant(add.src2)) { inv = add.src1; var = add.src2; }
+                    else if (invariant(add.src2) && !invariant(add.src1)) { inv = add.src2; var = add.src1; }
+                    else continue;
+                    if (inv.isImm()) continue;   // (a constant: the element offset's)
+                    // j zero-extended from a byte, in this block before the
+                    // access with no write of j between: j itself
+                    if (var.isVreg() && nDef[var.vregId] == 1 && defAt.count(var.vregId) && defAt[var.vregId].first == bi &&
+                        defAt[var.vregId].second < ii) {
+                        const Inst& z = insts[defAt[var.vregId].second];
+                        if (z.op == Op::ZEXT && z.src1.isVreg() && fn.vregTypes.count(z.src1.vregId) &&
+                            fn.vregTypes[z.src1.vregId] == Type::I8) {
+                            bool clean = true;
+                            for (size_t k = defAt[var.vregId].second + 1; k < ii && clean; k++) {
+                                const Inst& w = insts[k];
+                                if ((w.dest.isVreg() && w.dest.vregId == z.src1.vregId) ||
+                                    ((w.op == Op::STORE || w.op == Op::STORE_ZP) && w.src2.isVreg() && w.src2.vregId == z.src1.vregId) ||
+                                    w.op == Op::CALL || w.op == Op::CALL_VOID || w.op == Op::CALL_INDIRECT)
+                                    clean = false;
+                            }
+                            if (clean) var = Operand::vreg(z.src1.vregId, Type::I8);
+                        }
+                    }
+                    Inst r;
+                    r.op = Op::ADDR_ELEM;
+                    r.resultType = Type::PTR;
+                    r.dest = Operand::vreg(fn.allocVreg(), Type::PTR);
+                    fn.vregTypes[r.dest.vregId] = Type::PTR;
+                    r.src1 = in.src1;
+                    r.src2 = inv;
+                    r.args = in.args;
+                    r.loc = in.loc;
+                    trace("addrsplit", fn.name, "v" + std::to_string(in.dest.vregId) + " = b[x + j] → (b + x)[j], b + x v" +
+                          std::to_string(r.dest.vregId) + " before the loop", in.loc);
+                    in.src1 = r.dest;
+                    in.src2 = var;
+                    pre.push_back(r);
+                }
+            }
+            if (pre.empty()) continue;
+            auto& pi = fn.blocks[ph].insts;
+            size_t at = pi.size();
+            if (at && (pi.back().op == Op::BR || pi.back().op == Op::BR_COND)) at--;
+            pi.insert(pi.begin() + at, pre.begin(), pre.end());
+        }
+    }
+}
+
 // A pointer variable the loop steps by a constant (p = p + c, as
 // LoopStrengthReduction's &b[k][0]) whose every read in it is p[i], one i
 // the loop does not change (b[k][j] in the k loop): i's offset added to p
@@ -9369,6 +9483,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // (after CSE: x / 3 and x % 3 of one x, one divide)
         {"StrengthReduction", optimizeShareDivMod},
         {"LICM",              optimizeLICM},
+        // after it: b[x + j], x invariant, as (b + x)[j] (#1338)
+        {"AddrElemSplit",     optimizeAddrElemSplit},
         // a global the loop reads and writes, in a temp for it (#1128)
         {"LICM",              optimizeLoopGlobals},
         // after LICM: g[r] hoisted out of an inner loop is reduced in the outer one
