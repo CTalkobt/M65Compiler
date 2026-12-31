@@ -20,6 +20,10 @@ struct FuncPtrSignature {
     std::vector<Param> params;
     bool isVariadic = false;   // (..., ...): called in the stack convention
     bool prototyped = true;    // false for (): any arguments (C17 6.7.6.3p14)
+    // __fastcall__ in its declaration (__fastcall__ void (*put)(int)): called
+    // in the ZP convention, and a ZP function's address goes in it as it is
+    // (in a stack-convention file, other pointers get its s2z thunk, #1335)
+    bool isFastcall = false;
 };
 
 class ASTNode {

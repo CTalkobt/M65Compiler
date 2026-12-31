@@ -11,8 +11,8 @@
 #include <stddef.h>
 
 /* __vformat (stdlib_asm/__vformat.s45) and its callbacks use the ZP convention */
-__fastcall__ int __vformat(void (*put)(int c, void *ctx), void *ctx, char *fmt, va_list ap,
-              int (*ffmt)(char *, float, int, int, int));
+__fastcall__ int __vformat(__fastcall__ void (*put)(int c, void *ctx), void *ctx, char *fmt, va_list ap,
+              __fastcall__ int (*ffmt)(char *, float, int, int, int));
 
 struct __vsn_ctx { char *p; int room; };
 

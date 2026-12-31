@@ -748,7 +748,7 @@ RET0_TESTS="test_anon_struct test_arrays test_bool test_break_continue:2C_00 tes
  test_string_literal test_strlen test_struct:96_00 test_sub test_switch test_switch_continue
  test_ternary test_typedef test_type_promotion test_union test_variadic test_variadic_long
  test_volatile test_volatile_dse test_zp_clobber test_cpu_intrinsics_xemu
- test_exit_status:2B_01"
+ test_exit_status:2B_01 test_exit_ptr:2A_00 test_exit_ptr_data:33_01 test_exit_ptr_fastcall:44_01"
 for r0 in $RET0_TESTS $(cd src/test-resources && ls stdlib/*.c | sed 's/\.c$//'); do
     r0name="${r0%%:*}"; r0exp="00 00"
     [ "$r0name" != "$r0" ] && r0exp="${r0#*:}" && r0exp="${r0exp/_/ }"

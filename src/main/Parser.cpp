@@ -1729,6 +1729,8 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             int pTsInner = 0;                // the far pointer's pointee's own levels (#990)
             int pEncoding = -1;              // (#778)
             bool pTsPtrConst = false;        // T *const read with the type (see below)
+            // __fastcall__ void (*put)(int): parseFuncPtrParams reads it (#1335)
+            while (match(TokenType::FASTCALL)) {}
 
             {
                 auto ts = parseTypeSpecifier();
@@ -6212,6 +6214,8 @@ void Parser::parseTypedef() {
     bool isSigned = false;
     int basePtrLevel = 0;
     std::vector<int> typedefArrayDims;
+    // typedef __fastcall__ void (*fn)(int): parseFuncPtrParams reads it (#1335)
+    while (match(TokenType::FASTCALL)) {}
 
     {
         auto ts = parseTypeSpecifier();
@@ -6582,6 +6586,22 @@ std::shared_ptr<FuncPtrSignature> Parser::parseFuncPtrParams(const std::string& 
     sig->returnType = returnType;
     sig->returnPointerLevel = returnPtrLevel;
     sig->returnIsSigned = returnIsSigned;
+    // __fastcall__ in the declaration this list ends (#1335): back over the
+    // declarator, (*name), its brackets, and the type before it, to the start
+    // of the declaration or parameter (; { } , or an unmatched '(')
+    {
+        int depth = 0;
+        for (size_t k = pos; k-- > 0;) {
+            TokenType t = tokens[k].type;
+            if (t == TokenType::CLOSE_PAREN || t == TokenType::CLOSE_SQUARE) depth++;
+            else if (t == TokenType::OPEN_PAREN || t == TokenType::OPEN_SQUARE) {
+                if (depth == 0) break;
+                depth--;
+            } else if (depth == 0 && (t == TokenType::SEMICOLON || t == TokenType::OPEN_BRACE ||
+                                      t == TokenType::CLOSE_BRACE || t == TokenType::COMMA)) break;
+            else if (t == TokenType::FASTCALL) { sig->isFastcall = true; break; }
+        }
+    }
     // Current token should be '(' — the opening paren of the parameter list
     expect(TokenType::OPEN_PAREN, "Expected '(' for function pointer parameter list");
     // (noescape on a parameter, as in Clang, is not the declaration's)

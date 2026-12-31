@@ -308,6 +308,17 @@ private:
     static int zpParamBytes(const std::vector<ir::Type>& types);
     bool usesZpConv(const std::string& fname);
     bool usesZpConvSig(const FuncPtrSignature& sig);
+    // A function's address as a value (#1335): in a stack-convention file a
+    // ZP-convention function's is its s2z thunk's (__thunk_s2z_<label>),
+    // unless it goes where the ZP convention is expected (rawFnValue_: an
+    // argument of a library ZP routine, a __fastcall__ pointer)
+    std::string fnValueLabel(const std::string& name, const std::string& label);
+    bool rawFnValue_ = false;
+    struct RawFnValue {   // rawFnValue_ = v for a scope
+        bool& f; bool old;
+        RawFnValue(bool& flag, bool v) : f(flag), old(flag) { f = v || old; }
+        ~RawFnValue() { f = old; }
+    };
     // Functions the unit declares or defines at file scope (a call without a
     // prototype to one of the library's ZP assembly routines uses the ZP
     // convention only when the unit has no function of that name)
