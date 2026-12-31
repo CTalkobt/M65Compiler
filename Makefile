@@ -225,14 +225,14 @@ $(LIB_DIR)/lib45-c-compile.a: $(addprefix $(OBJ_DIR)/, \
 
 # lib45-ir: Intermediate representation (basic IR structures, no codegen)
 $(LIB_DIR)/lib45-ir.a: $(addprefix $(OBJ_DIR)/, \
-    IRBuilder.o IRBuilderLoopIdiom.o IRBuilderFixed.o IRBuilderFar.o IRBuilderStriped.o IRPrinter.o IROptimizer.o IRInline.o VRegAllocator.o CLint.o UnpackFormats.o)
+    IRBuilder.o IRBuilderLoopIdiom.o IRBuilderFixed.o IRBuilderFar.o IRBuilderStriped.o IRPrinter.o IROptimizer.o WidthNarrowing.o KnownBits.o IRInline.o VRegAllocator.o CLint.o UnpackFormats.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
 	$(AR) rcs $@ $^
 
 # libcc45cg: the back end as a library (#1026: include/cc45cg.hpp; the IR to
 # ca45 assembly, for cc45 and for ln45's link-time code generation)
-$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o cc45cgReport.o IRCodeGen.o KnownBits.o SacSlotShare.o IRSerializer.o BuildId.o)
+$(LIB_DIR)/libcc45cg.a: $(addprefix $(OBJ_DIR)/, cc45cg.o cc45cgReport.o IRCodeGen.o SacSlotShare.o IRSerializer.o BuildId.o)
 	@mkdir -p $(LIB_DIR)
 	@rm -f $@
 	$(AR) rcs $@ $^

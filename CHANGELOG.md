@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: known-bits / demanded-bits width narrowing (#1352)
+
+- **`-fknown-bits`** (from `-O2`): an integer operation is done at the narrowest width (8 or 16 bits) that both
+  the bits its uses read and the bits it can have allow. puff2's `(int)(val & ((1L << need) - 1))` is a
+  16-bit shift, decrement and and instead of 32-bit ones (puff2 24.4 → 21.6 s, 15813 → 15538 bytes; sieve_bit 2757 → 2732, aes256 5374 → 5343 bytes on
+  mmemu's C64). An element index that fits a byte is a byte (sieve_bit's `bitv[k & 7]`). Comparisons of values whose high bytes are known 0 are made on the low bytes, and `x & m`
+  is dropped when m keeps every bit x can have. A result some use still reads at full width is narrowed
+  only when the operation is costly (a multiplication, a shift by a variable count). Test
+  `test_width_narrowing_xemu.c`.
+- TypeNarrowing's demanded bits (#547) read a `trunc`, `zext` or `sext` by its real widths (it took only a
+  byte of the source; nothing narrowed wrongly from it, since only byte narrowing reads them).
+
 ### cc45: scalar promotion and strict aliasing (#1351)
 
 - **`-fscalar-promotion`** (from `-O2`): a scalar at a constant offset from a pointer that a loop does not change
