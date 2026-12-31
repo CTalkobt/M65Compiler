@@ -462,6 +462,13 @@ xemu_case "FAIL: test_sret_xemu.c (compilation/linking failed)" "src/test-resour
 
 # Test: float arguments/results, negative values, ROM math functions
 echo "Testing test_licm_rotate_xemu.c (a value hoisted out of a rotated loop, live across its calls; #464)..."
+# Test: a struct with run-time member sizes in an inlined function (#1359)
+for vsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r vsname vsflags <<< "$vsmode"
+    echo "Testing test_vla_struct_inline_xemu.c ($vsname)..."
+    xemu_case "FAIL: test_vla_struct_inline_xemu.c $vsname (compilation/linking failed)" "src/test-resources/test_vla_struct_inline_xemu.c" "build/test/test_vla_struct_inline_${vsname}_xemu.prg" "$vsflags" -- "test_vla_struct_inline_$vsname" "build/test/test_vla_struct_inline_${vsname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+done
+
 xemu_case "FAIL: test_licm_rotate_xemu.c (compilation/linking failed)" "src/test-resources/test_licm_rotate_xemu.c" "build/test/test_licm_rotate_xemu.prg" -- "test_licm_rotate" "build/test/test_licm_rotate_xemu.prg" "C0C0" 4 "01 02 03 AA"
 xemu_case "FAIL: test_licm_rotate_xemu.c -fno-zpcall (compilation/linking failed)" "src/test-resources/test_licm_rotate_xemu.c" "build/test/test_licm_rotate_stack_xemu.prg" "-fno-zpcall" -- "test_licm_rotate_stack" "build/test/test_licm_rotate_stack_xemu.prg" "C0C0" 4 "01 02 03 AA"
 xemu_case "FAIL: test_licm_rotate_xemu.c -frotate-loops (compilation/linking failed)" "src/test-resources/test_licm_rotate_xemu.c" "build/test/test_licm_rotate_rot_xemu.prg" "-frotate-loops" -- "test_licm_rotate_rot" "build/test/test_licm_rotate_rot_xemu.prg" "C0C0" 4 "01 02 03 AA"
