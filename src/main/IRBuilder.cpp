@@ -12377,12 +12377,16 @@ void IRBuilder::visit(StructDefinition& node) {
             VmStruct vs;
             std::string base = "__vms" + std::to_string(nextLabel_++);
             int k = 0;
+            // (returns the initializer: a member's dimension goes back into
+            // the AST, which is lowered again where the function is inlined
+            // or emitted twice, #1359)
             auto declInt = [&](const std::string& n, std::unique_ptr<Expression> init) {
                 auto d = std::make_unique<VariableDeclaration>("int", n, 0);
                 d->initializer = std::move(init);
                 d->line = node.line; d->column = node.column; d->sourceFile = node.sourceFile;
                 d->accept(*this);
                 usedVregs_.insert(locals_[n].vregId);
+                return std::move(d->initializer);
             };
             std::string running;   // the size so far ("" = 0)
             for (auto& m : node.members) {
@@ -12392,7 +12396,7 @@ void IRBuilder::visit(StructDefinition& node) {
                     std::unique_ptr<Expression> dim;
                     if (j < m.vlaDimExprs.size() && m.vlaDimExprs[j]) {
                         std::string dn = base + "_d" + std::to_string(k) + "_" + std::to_string(j);
-                        declInt(dn, std::move(m.vlaDimExprs[j]));
+                        m.vlaDimExprs[j] = declInt(dn, std::move(m.vlaDimExprs[j]));
                         dim = std::make_unique<VariableReference>(dn);
                         dimVars.push_back(dn);
                     } else {
