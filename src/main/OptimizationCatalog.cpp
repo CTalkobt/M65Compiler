@@ -208,6 +208,18 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "ScalarPromotion", "Scalar Promotion",
+        "A scalar at a constant offset from a pointer a loop does not change (s->bitcnt), read and written in the loop, kept in a temp for it: stored back where something may read it, loaded again where something may write it (#1351)",
+        OptimizationCategory::SPEED, 2, -1, "-fscalar-promotion", true, 3
+    });
+
+    catalog_.push_back({
+        "StrictAliasing", "Strict Aliasing",
+        "C's type rules for memory: a load of one type (short, int, long, float, a pointer) does not read an object of another; a char reads anything. Lets ScalarPromotion keep a value across loads of other types (#1351). Off at -Os; -fno-strict-aliasing for code that reads an object through a pointer to another type",
+        OptimizationCategory::SPEED, 2, -1, "-fstrict-aliasing", true, 3
+    });
+
+    catalog_.push_back({
         "LoopUnrollSmall", "Small Loop Unrolling",
         "A counted loop of at most 4 passes (AES's 4 x 4 state) unrolled when the copies are estimated to fit twice -fmax-unroll-bytes; -floop-unrolling (from -O4) unrolls every loop that fits (off at -Os; #1345)",
         OptimizationCategory::SPEED, 2, -1, "-floop-unroll-small", true, 3
@@ -419,6 +431,8 @@ void OptimizationCatalog::initializeCatalog() {
         {"ConstArgClone",        OptimizationImpl::IR_PASS,   "", 1},
         {"LoopUnrollSmall",      OptimizationImpl::IR_PASS,   "", 1},
         {"StaticInline",         OptimizationImpl::IR_PASS,   "", 1},
+        {"ScalarPromotion",      OptimizationImpl::IR_PASS,   "", 1},
+        {"StrictAliasing",       OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},

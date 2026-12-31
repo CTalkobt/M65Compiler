@@ -235,6 +235,11 @@ private:
     std::map<std::string, std::string> globalTypeNames_;
     std::map<std::string, bool> localSigned_;  // true if variable was declared signed
     std::map<std::string, bool> globalSigned_; // true if global variable was declared signed
+    // a variable's base type written short (#1351's alias classes): 1, 0
+    // another spelling; not in the map: not known
+    std::map<std::string, int8_t> localShort_, globalShort_;
+    int8_t accessShort(Expression* e);
+    void noteShort(std::map<std::string, int8_t>& m, const std::string& name, int8_t v);
     // variables of a plain integer type, unsigned only by cc45's default
     // (VariableDeclaration::isPlainUnsigned): ConstantFolder warns about
     // them, so the "unsigned < 0" warning here skips them
@@ -475,6 +480,7 @@ private:
         bool isConst = false;
         bool isVolatile = false;   // (#825)
         int encoding = -1;         // (#778)
+        int8_t isShort = -1;       // (#1351; -1 not known)
         int offset = 0;
         int size = 0;
         std::vector<int> arrayDims;
@@ -636,6 +642,7 @@ private:
     bool completePointee(const IRTypeInfo& ti, const std::string& file, int line, int col);
 
     IRTypeInfo getExprTypeInfo(Expression* expr);
+    uint8_t aliasClassOf(Expression* e, ir::Type t);   // a load's (#1351)
     // cl45: a wider integer stored in a narrower one without a cast
     // (mega65-implicit-narrowing); what: "'c'" or "the initializer of 'c'"
     IRTypeInfo condArmInfo(Expression* e);   // a ?: operand's type (#612)

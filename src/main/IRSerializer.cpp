@@ -96,6 +96,7 @@ void put(Out& o, const ir::Inst& x) {
     o.s(x.elemOffset);
     o.s(x.stride);
     o.b(x.inSeg);
+    o.u(x.aliasClass);
     o.u(x.args.size());
     for (const auto& a : x.args) put(o, a);
     o.e(x.callConv);
@@ -331,6 +332,7 @@ void get(In& i, ir::Inst& x) {
     x.elemOffset = i.i();
     x.stride = i.i();
     x.inSeg = i.b();
+    x.aliasClass = (uint8_t)i.u();
     x.args.resize(i.n());
     for (auto& a : x.args) get(i, a);
     x.callConv = i.e<ir::CallConv>();

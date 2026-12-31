@@ -4,6 +4,25 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: scalar promotion and strict aliasing (#1351)
+
+- **`-fscalar-promotion`** (from `-O2`): a scalar at a constant offset from a pointer that a loop does not change
+  (`s->bitcnt`, `s->bitbuf`), read and written in the loop, is kept in a temp for it: loaded before the loop,
+  stored on every way out, stored back where the loop may read it through another pointer and loaded again
+  where it may write it (a store through another pointer, a call). Every store back, in the loop and on the
+  way out, is made only when the value changed: a loop that runs no times or does not store the field writes
+  nothing. Done where that costs less than the loads and stores it takes away; never for a volatile, a
+  union's member or a bit-field. puff2 on the MEGA65 at 1 MHz: 16.55 → 16.08 s (10,976 → 11,479 bytes);
+  the other benchmarks unchanged.
+- **`-fstrict-aliasing`** (from `-O2`, not at `-Os`; `-fno-strict-aliasing` to turn it off): C's type rules
+  for memory. A load of one type (`short`, `int`, `long`, `long long`, `float`, `double`, a pointer) is taken
+  not to read an object of another; a character type may read anything. **A program that reads an object
+  through a pointer to another type** (`*(long *)&x` of an `int x`) is undefined C and may now see an old
+  value in a loop: build it with `-fno-strict-aliasing`, or read through a `char` pointer, `memcpy` or a union.
+- Loads carry an alias class in the IR (`Inst::aliasClass`, IR format 14); `short` is told from `int` by its
+  spelling (the parser names both `int`).
+- Tests `test_scalar_promo_xemu.c` and switch tests.
+
 ### Build: the parallel library build's race on c45_stack.lib (#1356)
 
 - ar45 writes an archive beside it and renames it into place, and the library rules no longer delete it first

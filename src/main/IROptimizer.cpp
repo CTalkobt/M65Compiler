@@ -9780,6 +9780,406 @@ void inferPurity(Module& mod) {
     }
 }
 
+// Scalar promotion through pointers (#1351): a scalar at a constant offset
+// from a pointer that does not change in a loop (s->bitcnt), read and
+// written there, kept in a temp for the loop -- loaded before it, its loads
+// and stores copies of the temp, stored on each way out. Where something
+// in the loop may read the object (a load through another pointer, of an
+// alias class that can reach it) the temp is stored first; where something
+// may write it (a store through another pointer, a call, inline asm) it is
+// stored before and loaded again after: done where those cost less than the
+// loads and stores taken away (each loop level counted as 8 passes). Only
+// objects every load of which in the loop is a non-volatile typed one
+// (Inst::aliasClass), not partly overlapped by another access through the
+// pointer. Classes are taken to keep objects apart only under
+// -fstrict-aliasing; without it any load may read the object.
+void optimizeScalarPromotion(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "ScalarPromotion") || fn.staticLinkVreg >= 0) continue;
+        const bool strict = runOn(fn, "StrictAliasing");
+        auto mayAlias = [&](uint8_t a, uint8_t b) {
+            return !strict || a == 0 || b == 0 || a == 8 || b == 8 || a == b;
+        };
+        for (int round = 0; round < 16; round++) {
+            const size_t nb = fn.blocks.size();
+            if (nb < 2) break;
+            std::map<std::string, size_t> blockIndex;
+            for (size_t i = 0; i < nb; i++) blockIndex[fn.blocks[i].label] = i;
+            std::vector<std::vector<size_t>> succs(nb), preds(nb);
+            bool known = true;
+            for (size_t i = 0; i < nb; i++) {
+                std::vector<std::string> targets;
+                collectSuccessors(fn.blocks[i], targets);
+                bool term = false;
+                for (const auto& inst : fn.blocks[i].insts) {
+                    if (inst.op == Op::BR || inst.op == Op::BR_COND || inst.op == Op::BR_INDIRECT ||
+                        inst.op == Op::SWITCH || inst.op == Op::RET || inst.op == Op::RET_VOID) term = true;
+                    if (inst.op == Op::BR_INDIRECT || inst.op == Op::ADDR_LABEL || inst.op == Op::ASM_INLINE ||
+                        inst.op == Op::VA_START || inst.op == Op::TRAMPOLINE) known = false;
+                }
+                if (!term && i + 1 < nb) { succs[i].push_back(i + 1); preds[i + 1].push_back(i); }
+                for (const auto& t : targets) {
+                    auto it = blockIndex.find(t);
+                    if (it == blockIndex.end()) { known = false; continue; }
+                    succs[i].push_back(it->second);
+                    preds[it->second].push_back(i);
+                }
+            }
+            if (!known) break;
+            // the loops: a back edge's header and what reaches its tail without it
+            struct Loop { size_t header; std::set<size_t> blocks; };
+            std::vector<Loop> loops;
+            for (size_t tail = 0; tail < nb; tail++)
+                for (size_t header : succs[tail]) {
+                    if (header > tail) continue;
+                    std::set<size_t> blocks = {header};
+                    std::vector<size_t> work;
+                    if (blocks.insert(tail).second) work.push_back(tail);
+                    while (!work.empty()) {
+                        size_t b = work.back(); work.pop_back();
+                        for (size_t p : preds[b]) if (blocks.insert(p).second) work.push_back(p);
+                    }
+                    bool merged = false;   // (two back edges to one header: one loop)
+                    for (auto& l : loops)
+                        if (l.header == header) { l.blocks.insert(blocks.begin(), blocks.end()); merged = true; }
+                    if (!merged) loops.push_back({header, blocks});
+                }
+            if (loops.empty()) break;
+            // outer loops first
+            std::sort(loops.begin(), loops.end(), [](const Loop& a, const Loop& b) { return a.blocks.size() > b.blocks.size(); });
+            // a loop's way in: a block outside it going only to the header
+            auto preheaderOf = [&](const Loop& l) -> long {
+                long pre = -1;
+                for (size_t p : preds[l.header])
+                    if (!l.blocks.count(p)) { if (pre >= 0) return -1; pre = (long)p; }
+                if (pre < 0 || succs[pre].size() != 1) return -1;
+                return pre;
+            };
+            std::map<uint32_t, int> defCount;
+            std::map<uint32_t, const Inst*> defOf;
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts)
+                    if (in.dest.isVreg() && in.op != Op::BR_COND) { defCount[in.dest.vregId]++; defOf[in.dest.vregId] = &in; }
+            // (a parameter is its value while nothing stores into it)
+            std::set<uint32_t> storedInto;
+            for (const auto& blk : fn.blocks)
+                for (const auto& in : blk.insts)
+                    if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.src2.isVreg()) storedInto.insert(in.src2.vregId);
+            auto plainVreg = [&](uint32_t v) {
+                if (fn.memoryVregs.count(v) || fn.volatileVregs.count(v)) return false;
+                if (v < fn.paramTypes.size()) return !storedInto.count(v);
+                return !fn.localSlotVregs.count(v);
+            };
+            bool did = false;
+            for (const Loop& L : loops) {
+                if (did) break;
+                long pre = preheaderOf(L);
+                if (pre < 0) continue;
+                // ways out: blocks reached from the loop alone
+                std::set<size_t> exits;
+                bool ok = true;
+                for (size_t b : L.blocks)
+                    for (size_t sc : succs[b]) if (!L.blocks.count(sc)) exits.insert(sc);
+                for (size_t e : exits)
+                    for (size_t p : preds[e]) if (!L.blocks.count(p)) ok = false;
+                // (a phi at a way out names the loop's blocks: they would change)
+                for (size_t e : exits)
+                    if (!fn.blocks[e].insts.empty() && fn.blocks[e].insts.front().op == Op::PHI) ok = false;
+                if (!ok || exits.empty()) continue;
+                // a pointer and an offset an address is, the pointer one the
+                // loop does not change: a parameter never written, or a vreg
+                // with one definition outside the loop (through copies and
+                // additions of constants with one definition)
+                std::set<const Inst*> inLoop;
+                for (size_t b : L.blocks) for (const auto& in : fn.blocks[b].insts) inLoop.insert(&in);
+                std::function<bool(const Operand&, uint32_t&, int64_t&, int)> rootOf =
+                    [&](const Operand& o, uint32_t& r, int64_t& off, int depth) -> bool {
+                    if (!o.isVreg() || depth > 8 || !plainVreg(o.vregId)) return false;
+                    uint32_t v = o.vregId;
+                    int dc = defCount.count(v) ? defCount[v] : 0;
+                    if (dc == 0) {
+                        if (v >= fn.paramTypes.size() || fn.paramTypes[v] != Type::PTR) return false;
+                        r = v; return true;
+                    }
+                    if (dc != 1) return false;
+                    const Inst* d = defOf[v];
+                    if (d->op == Op::COPY && d->src1.isVreg()) return rootOf(d->src1, r, off, depth + 1);
+                    if (d->op == Op::ADD && d->src2.isImm() && d->resultType == Type::PTR && d->args.empty()) {
+                        if (!rootOf(d->src1, r, off, depth + 1)) return false;
+                        off += d->src2.immVal;
+                        return true;
+                    }
+                    if (inLoop.count(d)) return false;
+                    if (fn.paramTypes.size() > v || d->resultType != Type::PTR) return false;
+                    r = v; return true;
+                };
+                // what the loop does with memory
+                struct Acc { size_t b; size_t i; bool store; uint32_t r; int64_t off; int w; Type t; uint8_t cls; };
+                std::vector<Acc> accs;
+                struct Other { size_t b; size_t i; bool write; uint8_t cls; };
+                std::vector<Other> others;
+                for (size_t b : L.blocks) {
+                    const auto& insts = fn.blocks[b].insts;
+                    for (size_t i = 0; i < insts.size() && ok; i++) {
+                        const Inst& in = insts[i];
+                        auto slotVar = [&](const Operand& a) {
+                            return a.isVreg() && fn.localSlotVregs.count(a.vregId) && !fn.memoryVregs.count(a.vregId);
+                        };
+                        switch (in.op) {
+                            case Op::LOAD: case Op::STORE: {
+                                bool st = in.op == Op::STORE;
+                                const Operand& a = st ? in.src2 : in.src1;
+                                // (a store into a variable's slot is its assignment; a
+                                // load through one reads where the pointer in it
+                                // points -- the variable itself is read by DEREF)
+                                if (st && slotVar(a)) break;
+                                uint32_t r = 0; int64_t off = 0;
+                                if (in.args.empty() && in.elemOffset == 0 && (st || in.src2.kind == OperandKind::NONE) &&
+                                    (in.resultType == Type::I8 || in.resultType == Type::I16 || in.resultType == Type::I32 ||
+                                     in.resultType == Type::PTR || in.resultType == Type::F32) &&
+                                    rootOf(a, r, off, 0)) {
+                                    accs.push_back({b, i, st, r, off, typeSize(in.resultType), in.resultType, st ? (uint8_t)255 : in.aliasClass});
+                                } else {
+                                    others.push_back({b, i, st, st ? (uint8_t)0 : in.aliasClass});
+                                }
+                                break;
+                            }
+                            case Op::CALL: case Op::CALL_VOID: case Op::CALL_INDIRECT: case Op::CPU_REG_WRITE: {
+                                int p = purityOf(mod, in);
+                                if (p == 2) break;   // (const: no memory)
+                                others.push_back({b, i, p == 0, 0});
+                                break;
+                            }
+                            case Op::PHI: case Op::RET: case Op::RET_VOID: case Op::BR_INDIRECT:
+                                ok = false;
+                                break;
+                            case Op::FAR_LOAD: case Op::LOAD_ZP:
+                                others.push_back({b, i, false, 0});
+                                break;
+                            default:
+                                if (!memoryNeutral(in.op)) others.push_back({b, i, true, 0});
+                                break;
+                        }
+                    }
+                    if (!ok) break;
+                }
+                if (!ok) continue;
+                // the objects: (pointer, offset), their accesses alike
+                struct Obj { uint32_t r; int64_t off; int w; Type t; uint8_t cls = 255; int loads = 0, stores = 0; bool bad = false; };
+                std::vector<Obj> objs;
+                for (const auto& a : accs) {
+                    Obj* o = nullptr;
+                    for (auto& x : objs) if (x.r == a.r && x.off == a.off && x.w == a.w) o = &x;
+                    if (!o) { objs.push_back({a.r, a.off, a.w, a.t}); o = &objs.back(); }
+                    if (o->t != a.t) o->bad = true;
+                    if (a.store) o->stores++;
+                    else {
+                        o->loads++;
+                        if (a.cls == 0) o->bad = true;   // (volatile or not known)
+                        else if (o->cls == 255) o->cls = a.cls;
+                        else if (o->cls != a.cls) o->bad = true;
+                    }
+                }
+                for (auto& x : objs)
+                    for (auto& y : objs)
+                        if (&x != &y && x.r == y.r && x.off < y.off + y.w && y.off < x.off + x.w) x.bad = y.bad = true;
+                // the depth of a block in the loop: the loops inside it it is in
+                std::vector<const Loop*> inner;
+                for (const auto& l2 : loops)
+                    if (&l2 != &L && l2.blocks.size() < L.blocks.size() &&
+                        std::includes(L.blocks.begin(), L.blocks.end(), l2.blocks.begin(), l2.blocks.end()))
+                        inner.push_back(&l2);
+                auto weight = [&](size_t b) {
+                    long w = 1;
+                    for (const Loop* l2 : inner) if (l2->blocks.count(b)) w *= 8;
+                    return w;
+                };
+                for (auto& o : objs) {
+                    if (o.bad || o.loads == 0 || o.cls == 255) continue;
+                    if (o.stores && o.t == Type::F32) continue;   // (stored back only if changed: an integer compare)
+                    // where the temp is stored first (reads) or stored and loaded again (writes)
+                    std::vector<std::pair<size_t, size_t>> flushAt, reloadAt;   // (block, before inst i)
+                    std::set<size_t> flushPre;   // inner loops' ways in
+                    long cost = 0, gain = 0;
+                    for (const auto& a : accs)
+                        if (a.r == o.r && a.off == o.off && a.w == o.w) gain += weight(a.b);
+                    // (through another pointer: may be the object -- a store of any
+                    // class, a load of its own)
+                    std::vector<Other> others2 = others;
+                    for (const auto& a : accs)
+                        if (a.r != o.r) others2.push_back({a.b, a.i, a.store, a.store ? (uint8_t)0 : a.cls});
+                    for (const auto& x : others2) {
+                        if (!x.write) {
+                            if (!mayAlias(x.cls, o.cls) || o.stores == 0) continue;
+                            // in an inner loop that neither stores the object nor writes
+                            // memory: at its way in
+                            const Loop* best = nullptr;
+                            for (const Loop* l2 : inner) {
+                                if (!l2->blocks.count(x.b)) continue;
+                                bool clean = preheaderOf(*l2) >= 0;
+                                for (const auto& a : accs)
+                                    if (a.store && a.r == o.r && a.off == o.off && l2->blocks.count(a.b)) clean = false;
+                                for (const auto& y : others2) if (y.write && l2->blocks.count(y.b)) clean = false;
+                                if (clean && (!best || l2->blocks.size() > best->blocks.size())) best = l2;
+                            }
+                            if (best) {
+                                size_t p = (size_t)preheaderOf(*best);
+                                if (flushPre.insert(p).second) cost += weight(p);
+                            } else {
+                                flushAt.push_back({x.b, x.i});
+                                cost += weight(x.b);
+                            }
+                        } else {
+                            if (o.stores) { flushAt.push_back({x.b, x.i}); cost += weight(x.b); }
+                            reloadAt.push_back({x.b, x.i + 1});
+                            cost += weight(x.b);
+                        }
+                    }
+                    if (gain <= cost) continue;
+                    // the temp
+                    const Type T = o.t;
+                    uint32_t tmp = fn.allocVreg();
+                    fn.vregTypes[tmp] = T;
+                    // what memory holds, as of the last load or store of it: at
+                    // a way out the temp is stored only when it differs, so a
+                    // loop that runs no times or does not store it writes
+                    // nothing (no store the program did not make, through a
+                    // pointer perhaps not valid then). The load before the loop
+                    // is made even so: on the MEGA65 a load cannot fault -- only
+                    // an I/O register with a read side effect would see it
+                    uint32_t held = fn.allocVreg();
+                    fn.vregTypes[held] = T;
+                    auto syncHeld = [&]() {
+                        Inst c;
+                        c.op = Op::COPY; c.dest = Operand::vreg(held, T); c.src1 = Operand::vreg(tmp, T); c.resultType = T;
+                        return c;
+                    };
+                    SourceLoc loc;
+                    for (const auto& a : accs)
+                        if (a.r == o.r && a.off == o.off && a.w == o.w) {
+                            Inst& in = fn.blocks[a.b].insts[a.i];
+                            if (!loc.valid()) loc = in.loc;
+                            if (a.store) {
+                                Operand v = in.src1;
+                                in = Inst();
+                                in.op = Op::COPY; in.dest = Operand::vreg(tmp, T); in.src1 = v; in.resultType = T; in.loc = loc;
+                            } else {
+                                Operand d = in.dest;
+                                SourceLoc l = in.loc;
+                                in = Inst();
+                                in.op = Op::COPY; in.dest = d; in.src1 = Operand::vreg(tmp, T); in.resultType = T; in.loc = l;
+                            }
+                        }
+                    // the object's address, made where it is needed
+                    auto access = [&](bool store) {
+                        std::vector<Inst> v;
+                        // (always a vreg of its own: a parameter's vreg as an address
+                        // is the parameter itself, a store into it its assignment)
+                        Operand addr = Operand::vreg(o.r, Type::PTR);
+                        {
+                            uint32_t a = fn.allocVreg();
+                            fn.vregTypes[a] = Type::PTR;
+                            Inst add;
+                            if (o.off) {
+                                add.op = Op::ADD; add.src2 = Operand::imm(o.off, Type::I16);
+                            } else {
+                                add.op = Op::COPY;
+                            }
+                            add.dest = Operand::vreg(a, Type::PTR); add.src1 = addr;
+                            add.resultType = Type::PTR; add.loc = loc;
+                            v.push_back(add);
+                            addr = add.dest;
+                        }
+                        Inst m;
+                        m.op = store ? Op::STORE : Op::LOAD;
+                        if (store) { m.src1 = Operand::vreg(tmp, T); m.src2 = addr; }
+                        else { m.dest = Operand::vreg(tmp, T); m.src1 = addr; m.aliasClass = o.cls; }
+                        m.resultType = T; m.loc = loc;
+                        v.push_back(m);
+                        v.push_back(syncHeld());
+                        v.back().loc = loc;
+                        return v;
+                    };
+                    // insertions, the last in each block first so indices hold.
+                    // A store back is marked here and made below as a test and a
+                    // store: only when the temp differs from what memory holds --
+                    // then the program has stored it (no store it did not make,
+                    // through a pointer perhaps not valid where it does not)
+                    auto marker = [&]() {
+                        Inst m;
+                        m.op = Op::NOP; m.callSig = "__sp_flush"; m.loc = loc;
+                        return std::vector<Inst>{m};
+                    };
+                    std::map<size_t, std::vector<std::pair<size_t, std::vector<Inst>>>> ins;
+                    for (auto [b, i] : flushAt) ins[b].push_back({i, marker()});
+                    for (auto [b, i] : reloadAt) ins[b].push_back({i, access(false)});
+                    for (size_t p : flushPre) {
+                        auto& pin = fn.blocks[p].insts;
+                        size_t at = pin.size();
+                        if (!pin.empty() && (pin.back().op == Op::BR || pin.back().op == Op::BR_COND)) at--;
+                        ins[p].push_back({at, marker()});
+                    }
+                    {
+                        auto& pin = fn.blocks[pre].insts;
+                        size_t at = pin.size();
+                        if (!pin.empty() && (pin.back().op == Op::BR || pin.back().op == Op::BR_COND)) at--;
+                        ins[pre].push_back({at, access(false)});
+                    }
+                    if (o.stores)   // (each way out: at its start)
+                        for (size_t e : exits) ins[e].push_back({0, marker()});
+                    for (auto& [b, list] : ins) {
+                        std::stable_sort(list.begin(), list.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
+                        auto& v = fn.blocks[b].insts;
+                        for (auto& [i, seq] : list) v.insert(v.begin() + std::min(i, v.size()), seq.begin(), seq.end());
+                    }
+                    // each mark: the block up to it, then the test; the store; the
+                    // rest of the block (its terminator, fall-through and cold
+                    // flag) under a label of its own. Last blocks and marks first
+                    static int spSplit = 0;
+                    const Type ct = T == Type::PTR ? Type::I16 : T;
+                    for (size_t b = fn.blocks.size(); b-- > 0; ) {
+                        for (size_t i = fn.blocks[b].insts.size(); i-- > 0; ) {
+                            const Inst& mk = fn.blocks[b].insts[i];
+                            if (mk.op != Op::NOP || mk.callSig != "__sp_flush") continue;
+                            const std::string n = std::to_string(spSplit++);
+                            const std::string lab = fn.blocks[b].label;
+                            const std::string stLab = lab + "_sps" + n, contLab = lab + "_spc" + n;
+                            Block stb, cont;
+                            stb.label = stLab; cont.label = contLab;
+                            stb.cold = cont.cold = fn.blocks[b].cold;
+                            cont.insts.assign(fn.blocks[b].insts.begin() + i + 1, fn.blocks[b].insts.end());
+                            fn.blocks[b].insts.resize(i);
+                            uint32_t cv = fn.allocVreg();
+                            fn.vregTypes[cv] = ct;
+                            Inst ne;
+                            ne.op = Op::CMP_NE; ne.resultType = ct; ne.loc = loc;
+                            ne.dest = Operand::vreg(cv, ct); ne.src1 = Operand::vreg(tmp, T); ne.src2 = Operand::vreg(held, T);
+                            Inst bc;
+                            bc.op = Op::BR_COND; bc.loc = loc;
+                            bc.src1 = Operand::vreg(cv, ct); bc.dest = Operand::label(stLab); bc.src2 = Operand::label(contLab);
+                            fn.blocks[b].insts.push_back(ne);
+                            fn.blocks[b].insts.push_back(bc);
+                            stb.insts = access(true);   // (the store, then held = the temp)
+                            Inst br;
+                            br.op = Op::BR; br.src1 = Operand::label(contLab); br.loc = loc;
+                            stb.insts.push_back(br);
+                            fn.blocks.insert(fn.blocks.begin() + b + 1, {stb, cont});
+                            // (marks before it in the block: in the first part, still at b)
+                        }
+                    }
+                    trace("scalar-promotion", fn.name, "*(%" + std::to_string(o.r) + " + " + std::to_string(o.off) +
+                          ") kept in a temp for the loop (" + std::to_string(o.loads) + " loads, " +
+                          std::to_string(o.stores) + " stores; " + std::to_string(flushAt.size() + flushPre.size()) +
+                          " stores and " + std::to_string(reloadAt.size()) + " loads kept, #1351)", loc);
+                    did = true;
+                    break;
+                }
+            }
+            if (!did) break;
+        }
+    }
+}
+
 // Scalar promotion (#1128, under LICM): a global a loop reads and writes,
 // in nothing but whole loads and stores of it, kept in a temp for the loop
 // -- loaded before it, stored on each way out. For a loop with no call, no
@@ -10087,6 +10487,9 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // constants: inlined, the bound is a store into its parameter;
         // #1345)
         {"StaticInline",      optimizeStaticInline},
+        // (after it: a callee's loads and stores through its pointer
+        // parameter are the caller's, in its loop; #1351)
+        {"ScalarPromotion",   optimizeScalarPromotion},
         {"CopyPropagation",   optimizeCopyChains},
         // again: copies merged (a ?: result's definitions are one vreg now),
         // and the copies its narrowing leaves

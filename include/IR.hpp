@@ -212,6 +212,13 @@ struct Inst {
     // the pointer's 16 MB segment, so the carry may stop at byte 2 (byte 3
     // kept); not set with -ffar-span / #pragma cc45 far_span
     bool inSeg = false;
+    // A LOAD's type-based alias class (#1351): the C type of a non-volatile
+    // scalar it reads (1 short, 2 int, 3 long, 4 long long, 5 float,
+    // 6 double, 7 a pointer, 8 a byte -- a char, which may read any object);
+    // 0 for anything else -- a union member, a bit-field, a volatile or an
+    // untyped access -- which may read any object. Under -fstrict-aliasing a
+    // load of one class (1-7) does not read an object of another
+    uint8_t aliasClass = 0;
 
     // For CALL/CALL_INDIRECT: argument list and convention
     std::vector<Operand> args;

@@ -1728,6 +1728,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             int pTypeStars = 0;              // the '*'s parseTypeSpecifier took
             int pTsInner = 0;                // the far pointer's pointee's own levels (#990)
             int pEncoding = -1;              // (#778)
+            bool pShort = false;             // (#1351)
             bool pTsPtrConst = false;        // T *const read with the type (see below)
             // __fastcall__ void (*put)(int): parseFuncPtrParams reads it (#1335)
             while (match(TokenType::FASTCALL)) {}
@@ -1736,6 +1737,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             {
                 auto ts = parseTypeSpecifier();
                 pEncoding = ts.encoding;
+                pShort = ts.isShort;
                 if (ts.valid) {
                     paramTypes = true;
                     pSpace = ts.addressSpace;
@@ -1982,6 +1984,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             if (pAliasSig && pPtrLevel == 2) params.back().pointeeFpSig = pAliasSig;   // fp *pp (#1341)
             params.back().isPlainUnsigned = pPlain && pPtrLevel == 0;
             params.back().encoding = pEncoding;
+            params.back().isShort = pShort ? 1 : 0;
             params.back().isMaybeUnused = pendingUnused_;   // (#803)
             pendingUnused_ = false;
             params.back().isInlineVar = takePendingInlineVar();   // (#776)
@@ -3205,7 +3208,9 @@ std::unique_ptr<Expression> Parser::parseCommaExpression() {
 // parseVariableDeclarationImpl, set on each declarator
 std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, bool isConst, bool isStatic, bool isRegister, bool isStriped) {
     int saved = varDeclEncoding_;
+    bool savedShort = varDeclShort_, savedTyped = varDeclTyped_;
     varDeclEncoding_ = -1;
+    varDeclShort_ = varDeclTyped_ = false;
     auto st = parseVariableDeclarationImpl(isVolatile, isConst, isStatic, isRegister, isStriped);
     if (varDeclEncoding_ >= 0) {
         std::function<void(Statement*)> set = [&](Statement* s) {
@@ -3215,7 +3220,17 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
         };
         set(st.get());
     }
+    if (varDeclTyped_) {
+        std::function<void(Statement*)> setShort = [&](Statement* s) {
+            if (auto* vd = dynamic_cast<VariableDeclaration*>(s)) vd->isShort = varDeclShort_ ? 1 : 0;
+            else if (auto* cs = dynamic_cast<CompoundStatement*>(s); cs && cs->isDeclGroup)
+                for (auto& x : cs->statements) setShort(x.get());
+        };
+        setShort(st.get());
+    }
     varDeclEncoding_ = saved;
+    varDeclShort_ = savedShort;
+    varDeclTyped_ = savedTyped;
     return st;
 }
 
@@ -3279,6 +3294,8 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
         size_t preTypePos = pos;
         auto ts = parseTypeSpecifier();
         varDeclEncoding_ = ts.encoding;
+        varDeclShort_ = ts.isShort;
+        varDeclTyped_ = true;
         if (ts.valid) {
             type = ts.name;
             isSigned = ts.isSigned;
@@ -4069,6 +4086,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         // (whichever level it qualified)
         bool mIsVolatile = false;
         int mEncoding = -1;   // (#778)
+        bool mShort = false;   // (#1351)
         bool baseVolatileOf = false;   // (the base type's: before the type, or the typedef's)
         // (__fastcall__ void (*put)(int): parseFuncPtrParams reads it, #1341)
         while (match(TokenType::VOLATILE) || match(TokenType::CONST) || match(TokenType::RESTRICT) ||
@@ -4113,6 +4131,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             if (ts.isConst) mIsConst = true;
             if (ts.isVolatile) mIsVolatile = true;
             mEncoding = ts.encoding;
+            mShort = ts.isShort;
             baseVolatileOf = mIsVolatile;
             // with '*'s in the declarator, only a const after the last one
             // makes the member itself const (and volatile, #840)
@@ -4152,6 +4171,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             StructMember sm;
             sm.type = type; sm.pointerLevel = ptrLevel; sm.isSigned = mIsSigned; sm.isVolatile = mIsVolatile;
             sm.encoding = mEncoding;
+            sm.isShort = mShort ? 1 : 0;
             sm.name = "__unnamed_bf_" + std::to_string(def->members.size());
             sm.bitWidth = bw;
             while (tryParseAttribute()) {}
@@ -4257,6 +4277,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         memberType(sm, ptrLevel);
         sm.name = memberName; sm.isConst = mIsConst; sm.isVolatile = mIsVolatile; sm.alignment = takePendingAlign();
         sm.encoding = mEncoding;
+        sm.isShort = mShort ? 1 : 0;
         takePendingSection(false);
         sm.alignmentExpr = std::move(mAlignmentExpr); sm.isAnonymous = false;
         sm.arrayDims = memberArrayDims; sm.bitWidth = memberBitWidth;
@@ -4312,6 +4333,7 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
             memberType(esm, extraPtr);
             esm.name = extraName; esm.isConst = extraConst; esm.isVolatile = extraVolatile;
             esm.encoding = mEncoding;
+            esm.isShort = mShort ? 1 : 0;
             esm.arrayDims = extraDims; esm.bitWidth = extraBitWidth;
             if (type == "__bit" && extraPtr == 0 && extraDims.empty() && esm.bitWidth == 0) esm.bitWidth = 1;
             esm.isFlexible = extraFlex;
@@ -4725,6 +4747,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
         std::vector<int> castArrayDims;
         bool castVolatile = false, castConst = false;
         int castEncoding = -1;   // (#778)
+        bool castShort = false;   // (#1351)
 
         if (isTypeStartToken()) {
             auto ts = parseTypeSpecifier();
@@ -4735,6 +4758,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
             castVolatile = ts.isVolatile || ts.fromTypedef;
             castConst = ts.isConst;
             castEncoding = ts.encoding;
+            castShort = ts.isShort;
             // (pair __far *) with typedef T pair[N]: a far pointer to the
             // array (#347); (pair *): a pointer to it, cast as void * (a
             // cast keeps no row: assign it to a pair *p to index it)
@@ -4854,6 +4878,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
             auto castNode = std::make_unique<CastExpression>(castType, castPtrLevel, castSigned, std::move(operand));
             castNode->isVolatile = castVolatile;
             castNode->encoding = castEncoding;
+            castNode->isShort = castShort ? 1 : 0;
             castNode->fastcallPtr = castFastcall;
             return setPos(std::move(castNode), startToken);
         } else {
@@ -5705,7 +5730,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
             if (match(TokenType::LONG)) ts.name = "struct __int64";
             else if (match(TokenType::DOUBLE)) { ts.name = match(TokenType::COMPLEX) ? "struct _Complex_float" : "float"; }
             else { ts.name = "long"; match(TokenType::INT); }
-        } else if (match(TokenType::SHORT)) { ts.name = "int"; match(TokenType::INT); }
+        } else if (match(TokenType::SHORT)) { ts.name = "int"; ts.isShort = true; match(TokenType::INT); }
         else if (match(TokenType::INT)) ts.name = "int";
         else if (match(TokenType::CHAR)) ts.name = "char";
         else ts.name = "int"; // bare 'signed'
@@ -5720,13 +5745,14 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
             if (match(TokenType::LONG)) ts.name = "struct __int64";
             else if (match(TokenType::DOUBLE)) { ts.name = match(TokenType::COMPLEX) ? "struct _Complex_float" : "float"; }
             else { ts.name = "long"; match(TokenType::INT); }
-        } else if (match(TokenType::SHORT)) { ts.name = "int"; match(TokenType::INT); }
+        } else if (match(TokenType::SHORT)) { ts.name = "int"; ts.isShort = true; match(TokenType::INT); }
         else if (match(TokenType::INT)) ts.name = "int";
         else if (match(TokenType::CHAR)) ts.name = "char";
         else if (peek().type == TokenType::IDENTIFIER && isTypedef(peek().value)) {
             TypeAlias ta = typedefOf(advance().value);
             ts.name = ta.baseType;
             ts.encoding = ta.encoding;   // (#778)
+            ts.isShort = ta.isShort;
             ts.fromTypedef = true;
         }
         else ts.name = "int"; // bare 'unsigned'
@@ -5743,6 +5769,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
     }
     else if (match(TokenType::SHORT)) {
         ts.name = "int";
+        ts.isShort = true;
         if (match(TokenType::UNSIGNED)) { ts.isUnsigned = true; }
         else if (match(TokenType::SIGNED)) { ts.isSigned = true; }
         match(TokenType::INT);
@@ -5815,6 +5842,7 @@ Parser::TypeSpec Parser::parseTypeSpecifierRaw() {
         ts.fromTypedef = true;
         if (ta.isVolatile) ts.isVolatile = true;   // (typedef volatile T V; #825)
         ts.encoding = ta.encoding;                 // (#778)
+        ts.isShort = ta.isShort;
         ts.pointerLevel = ta.pointerLevel;
         ts.arrayDims = ta.arrayDims;
         ts.vlaDimVars = ta.vlaDimVars;
@@ -6226,6 +6254,7 @@ bool Parser::tryParseAttribute() {
 void Parser::parseTypedef() {
     bool tdVolatile = false;
     int tdEncoding = -1;   // (#778)
+    bool tdShort = false;   // (#1351)
     int tdSpace = 0;   // (3: __far)
     int tdInner = 0;   // the far pointer's pointee's own levels (#990)
     std::string baseType;
@@ -6248,6 +6277,7 @@ void Parser::parseTypedef() {
         tdSpace = ts.addressSpace;
         tdVolatile = ts.isVolatile;
         tdEncoding = ts.encoding;
+        tdShort = ts.isShort;
     }
     // Skip __attribute__ after type: typedef short __attribute__((...)) T;
     while (tryParseAttribute()) {}
@@ -6335,6 +6365,7 @@ void Parser::parseTypedef() {
     TypeAlias ta{declBase, ptrLevel, declSigned, false, nullptr, arrayDims};
     ta.isVolatile = tdVolatile;
     ta.encoding = tdEncoding;
+    ta.isShort = tdShort;
     bool anyVla = false;
     for (const auto& v : vlaDimVars) if (!v.empty()) anyVla = true;
     if (anyVla) {
