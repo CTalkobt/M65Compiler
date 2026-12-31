@@ -156,7 +156,7 @@ c-bench-64 against Oscar64 (#1345):
 - **LoopPointerBound** takes a bound that is a constant in a vreg as well as
   an immediate, and a while loop whose body ends in its step (`k += s`, no
   separate increment block) is given one, its tail split off. sieve on the
-  MEGA65: 16.1 → 10.7 s (+383 bytes, the copy included).
+  MEGA65: 16.1 → 10.7 s (+379 bytes, the copy included).
 - **LoopUnrollSmall** (`-floop-unroll-small`, `-O2`, off at `-Os`): the
   unroller's rule for counted loops of at most 4 passes without calls (AES's 4 x 4 state),
   in twice `-fmax-unroll-bytes`; `-floop-unrolling` (from `-O4`) takes every
@@ -164,7 +164,7 @@ c-bench-64 against Oscar64 (#1345):
 - **Inlining** (IRBuilder): a leaf without a loop, called once or twice in
   its file (not at `-Os`), is a candidate up to twice `-fmax-inline-ir-size` (its call,
   arguments and return cost about its body; two copies bound the growth).
-  sieve_bit's check_flag and clear_flag: 24.3 → 20.0 s, +137 bytes.
+  sieve_bit's check_flag and clear_flag: 24.3 → 20.0 s, +124 bytes.
   Test `test_const_clone_xemu.c`.
 
 ### Pointers and variables in zero page (leaf functions)

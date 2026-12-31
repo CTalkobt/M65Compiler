@@ -10,11 +10,11 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   array gets a static copy with the constant (`ConstArgClone`, `-fconst-arg-clone`, `-O2`, not `-Os`), so
   the fill is a DMA job and the loop a stepped pointer. `LoopPointerBound` takes a bound constant in a
   register and a while loop whose body ends in its step. sieve on the MEGA65 at 1 MHz: 16.1 → 10.7 s,
-  1,919 → 2,302 bytes.
+  1,919 → 2,298 bytes.
 - Counted loops of at most 4 passes without calls are unrolled at `-O2` (`LoopUnrollSmall`, `-floop-unroll-small`, not
   `-Os`): aes256 on the MEGA65 at 1 MHz: 26.9 → 23.6 s, +124 bytes.
 - A leaf function without a loop called once or twice in its file is inlined up to twice
-  `-fmax-inline-ir-size` (not at `-Os`): sieve_bit on the MEGA65 at 1 MHz: 24.3 → 20.0 s, +137 bytes.
+  `-fmax-inline-ir-size` (not at `-Os`): sieve_bit on the MEGA65 at 1 MHz: 24.3 → 20.0 s, +124 bytes.
 - An inlined function's body keeps its own `#pragma cc45 signed_default` mode (it was lowered in the
   caller's).
 
