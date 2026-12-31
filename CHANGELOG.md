@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a struct with run-time member sizes in an inlined function (#1359)
+
+- A struct defined in a function with a member of run-time size (`struct s { char b[n]; }`) took its
+  dimension out of the function's AST the first time the body was lowered. Inlining lowers the body again,
+  found no dimension there and made the struct a fixed one: `sizeof` gave 1 and the member offsets were
+  static (GTE `20041218-2` aborted). The dimension now goes back into the AST. Test
+  `test_vla_struct_inline_xemu.c`.
+
 ### cc45: a pointer's + k through (p),y when the pointer is a temporary (#1345)
 
 - `p + k` (k 0-255) used only as load and store addresses is reached as `(p),y` with `ldy #k`, no pointer
