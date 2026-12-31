@@ -610,6 +610,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -fstrict-aliasing  C's type rules for memory: a load of one type does not read" << std::endl;
                 std::cout << "                     another's object (-O2, not -Os); -fno-strict-aliasing to opt out" << std::endl;
                 std::cout << "  -fknown-bits       integer operations at the width known and demanded bits allow (IR, -O2)" << std::endl;
+                std::cout << "  -fsink-increments  a post-increment after its old value's last use, one location for both (IR, -O1)" << std::endl;
                 std::cout << "  -fauto-striped A static array used only as a[i] / a[i].m (run-time indexes) kept" << std::endl;
                 std::cout << "                 as __striped: one plane per byte (from -O2, and at -Os)" << std::endl;
                 std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;

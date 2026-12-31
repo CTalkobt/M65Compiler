@@ -952,6 +952,96 @@ void VRegAllocator::assignLocations(const ir::Function& fn) {
                     }
                 }
             }
+            // d = copy s with s a temporary in the pool: d on s's bytes, when
+            // every definition of d is a copy of s and no definition of s is
+            // in d's live range (wherever d is live the bytes hold both: no
+            // copy, #1353). The bytes stay taken until the later of the two
+            // ends.
+            if (!isLocal && !isParam && !noCoalesce) {
+                const ir::Inst* d = lr.firstDef >= 0 && lr.firstDef < (int)flatInsts_.size()
+                                    ? flatInsts_[lr.firstDef].inst : nullptr;
+                if (d && d->op == ir::Op::COPY && d->dest.isVreg() && d->dest.vregId == lr.vregId &&
+                    d->src1.isVreg() && d->src1.vregId != lr.vregId) {
+                    uint32_t v = d->src1.vregId;
+                    auto va = allocs_.find(v);
+                    // the bytes' owner (s, or what s shares them with: a chain)
+                    auto zm = zpAllocMap.end();
+                    if (va != allocs_.end() && va->second.loc == IN_ZP) {
+                        zm = zpAllocMap.find(v);
+                        if (zm == zpAllocMap.end())
+                            for (auto it = zpAllocMap.begin(); it != zpAllocMap.end(); ++it)
+                                if (it->second == va->second.offset &&
+                                    ir::typeSize(allocs_[it->first].type) == ir::typeSize(va->second.type)) {
+                                    zm = it; break;
+                                }
+                    }
+                    // s a parameter in the ZP parameter block ($10-$2F, kept to the
+                    // end): d on it when no call is in d's live range (a call
+                    // stages its arguments there)
+                    bool paramBlock = va != allocs_.end() && va->second.loc == IN_ZP && v < paramCount &&
+                                      fixedZpVregs_.count(v) && fixedZpVregs_.at(v) == va->second.offset;
+                    if (paramBlock)
+                        for (int ci : callIndices)
+                            if (ci >= lr.firstDef && ci <= lr.lastUse) { paramBlock = false; break; }
+                    const char* why = va == allocs_.end() ? "s unplaced"
+                                    : va->second.loc != IN_ZP ? "s not in the pool"
+                                    : paramBlock ? (ir::typeSize(va->second.type) != ir::typeSize(lr.type) ||
+                                                    lr.type == ir::Type::F32 ? "sizes"
+                                                    : (fixedZpVregs_.count(lr.vregId) || homeShareVregs_.count(lr.vregId))
+                                                    ? "fixed / home" : nullptr)
+                                    : zm == zpAllocMap.end() ? "s's bytes not its own"
+                                    : ir::typeSize(va->second.type) != ir::typeSize(lr.type) ? "sizes"
+                                    : (lr.type == ir::Type::F32 || va->second.type == ir::Type::F32) ? "a float"
+                                    : v < paramCount ? "s a parameter"
+                                    : localVarVregs.count(v) ? "s a local"
+                                    : (fixedZpVregs_.count(v) || fixedZpVregs_.count(lr.vregId) ||
+                                       homeShareVregs_.count(lr.vregId) || homeShareVregs_.count(v)) ? "fixed / home"
+                                    : nullptr;
+                    bool ok = !why;
+                    // every vreg placed on any of these bytes: none may write them
+                    // while d is live (s at d's last use as below excepted)
+                    std::set<uint32_t> sharers;
+                    if (ok) {
+                        int lo = va->second.offset, hi = lo + ir::typeSize(lr.type);
+                        for (const auto& [w, a] : allocs_)
+                            if (a.loc == IN_ZP && w != lr.vregId && a.offset < hi &&
+                                a.offset + std::max(1, (int)ir::typeSize(a.type)) > lo)
+                                sharers.insert(w);
+                    }
+                    for (int i = 0; ok && i < (int)flatInsts_.size(); i++) {
+                        const ir::Inst* in = flatInsts_[i].inst;
+                        if (!in->dest.isVreg()) continue;
+                        if (in->dest.vregId != v && sharers.count(in->dest.vregId) &&
+                            i >= lr.firstDef && i <= lr.lastUse)
+                            ok = false, why = "the bytes written while d is live";
+                        if (in->dest.vregId == lr.vregId &&
+                            !(in->op == ir::Op::COPY && in->src1.isVreg() && in->src1.vregId == v))
+                            ok = false, why = "d defined otherwise";
+                        // (s's definition at d's last use, as x +/- c of d: read before
+                        // written, as the in-place rule above has it)
+                        if (in->dest.vregId == v && i >= lr.firstDef && i <= lr.lastUse &&
+                            !(i == lr.lastUse && (in->op == ir::Op::ADD || in->op == ir::Op::SUB) &&
+                              in->src1.isVreg() && in->src1.vregId == lr.vregId && in->src2.isImm() &&
+                              !noInplace))
+                            ok = false, why = "s redefined while d is live";
+                    }
+                    if (ok) {
+                        auto vr = std::find_if(ranges_.begin(), ranges_.end(),
+                                               [v](const LiveRange& r) { return r.vregId == v; });
+                        allocs_[lr.vregId] = {IN_ZP, va->second.offset, lr.type};
+                        if (paramBlock) continue;   // (the parameter's bytes are its to the end)
+                        auto orr = std::find_if(ranges_.begin(), ranges_.end(),
+                                                [o = zm->first](const LiveRange& r) { return r.vregId == o; });
+                        (void)vr;
+                        if (orr != ranges_.end() && orr->lastUse < lr.lastUse) {
+                            int off = zm->second;
+                            zpAllocMap.erase(zm);
+                            zpAllocMap[lr.vregId] = off;
+                        }
+                        continue;
+                    }
+                }
+            }
             int zpAddr = allocZpSlot(lr.type);
             if (zpAddr >= 0) {
                 allocs_[lr.vregId] = {IN_ZP, zpAddr, lr.type};

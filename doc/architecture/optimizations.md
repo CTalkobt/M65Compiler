@@ -282,6 +282,16 @@ c-bench-64 against Oscar64 (#1345):
   `trunc`, `zext` or `sext` to read only a byte of its source whatever the
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
+- **IncrementSink** (#1353, IROptimizer.cpp, the last pass, tag
+  `increment-sink`; `-fsink-increments`, from `-O1`): `t = copy x` followed
+  by `x = t + c` (or `- c`), whose `t` is read again later in the block --
+  a post-increment whose old value is used after it, as puff2's
+  `s->in[s->incnt++]` once ScalarPromotion keeps the count in a temporary --
+  has the update moved to just after `t`'s last use, when nothing between
+  mentions `x`, every use of `t` is in the block, the last one is not the
+  block's branch, and `x` is not in memory, volatile or address-taken. `t`
+  and `x` then never live together and the register allocator gives them
+  one location (below). Test `test_coalesce_xemu.c`, `test_optimizations.sh`.
 
 ### Pointers and variables in zero page (leaf functions)
 
@@ -447,6 +457,23 @@ is `inc p+1; bne; inc p+2; bne; inc p+3`. Examples: 284 bytes more; the
 accessors 59 and 147 bytes. (It showed a ca45 bug: the lexer names `inq` /
 `deq` `incq` / `decq`, which the optimizer's register tracking did not
 know, so a load after an in-place `inq $nn` was dropped as A's old value.)
+
+**Copies sharing a location** (#1353, `VRegAllocator`;
+`CC45_NO_COALESCE=1` turns it off): `d = copy s` puts `d` on `s`'s bytes when
+every definition of `d` is a copy of `s` and nothing writes those bytes
+while `d` is live (any vreg placed on them: a chain of copies is followed to
+the bytes' owner; `s` may be written at `d`'s last use as `x +/- c` of `d`,
+read before written, as above). The bytes stay taken until the later of the
+two ends. `s` may be a temporary in the register pool or a parameter in the
+base-page parameter block (`$10`-`$2F`; no call while `d` is live: a call
+stages its arguments there). Not a variable in the frame: a function's
+static block gives each its own label (`f__local_N`), so a temporary at a
+variable's offset would still have storage of its own. The code generator
+makes no code for a copy into its own bytes. puff2: 3754 → 3683
+instructions with IncrementSink, 15555 → 15337 bytes, 21.06 → 20.28 s on
+mmemu's C64. Test `test_coalesce_xemu.c` (a copy of a parameter across a
+call, a local changed while its copy is live, a local changed through its
+address, chains, post-increments of 16 and 32 bits).
 
 **Base-page liveness** (ca45 Pass 1h, `AssemblerOptimizer.cpp`, under
 `RedundantLoad`; `CA45_NO_SPILL_REG=1` turns it off; #350): in a cc45 proc

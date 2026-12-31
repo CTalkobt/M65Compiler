@@ -2590,6 +2590,74 @@ static void sinkByteValues(Function& fn) {
     }
 }
 
+// IncrementSink (#1353): t = copy x; x = t + c; ... t's uses: the update
+// of x moved after t's last use in the block, when nothing between mentions
+// x. t and x then never live together and the register allocator gives
+// them one location (a post-increment whose old value is read after it:
+// puff2's s->incnt++ indexing the input with the old count).
+void optimizeIncrementSink(Module& mod) {
+    auto isTerm = [](Op op) {
+        return op == Op::BR || op == Op::BR_COND || op == Op::BR_INDIRECT || op == Op::SWITCH ||
+               op == Op::RET || op == Op::RET_VOID;
+    };
+    auto mentions = [](const Inst& in, uint32_t v) {
+        auto is = [v](const Operand& o) { return o.isVreg() && o.vregId == v; };
+        if (is(in.dest) || is(in.src1) || is(in.src2)) return true;
+        for (const auto& a : in.args) if (is(a)) return true;
+        for (const auto& ph : in.phiIncoming) if (is(ph.first)) return true;
+        return false;
+    };
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "IncrementSink")) continue;
+        // where each vreg is mentioned: (block, count), and its definitions
+        std::map<uint32_t, std::set<size_t>> blocksOf;
+        std::map<uint32_t, int> defs;
+        std::set<uint32_t> addrTaken;
+        for (size_t bi = 0; bi < fn.blocks.size(); bi++)
+            for (const auto& in : fn.blocks[bi].insts) {
+                auto note = [&](const Operand& o) { if (o.isVreg()) blocksOf[o.vregId].insert(bi); };
+                note(in.dest); note(in.src1); note(in.src2);
+                for (const auto& a : in.args) note(a);
+                for (const auto& ph : in.phiIncoming) note(ph.first);
+                if (in.dest.isVreg()) defs[in.dest.vregId]++;
+                if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.src2.isVreg()) defs[in.src2.vregId] += 2;
+                if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
+            }
+        for (size_t bi = 0; bi < fn.blocks.size(); bi++) {
+            auto& insts = fn.blocks[bi].insts;
+            for (size_t i = 0; i + 1 < insts.size(); i++) {
+                const Inst& c = insts[i];
+                if (c.op != Op::COPY || !c.dest.isVreg() || !c.src1.isVreg() || c.dest.vregId == c.src1.vregId)
+                    continue;
+                uint32_t t = c.dest.vregId, x = c.src1.vregId;
+                if (defs[t] != 1 || blocksOf[t].size() != 1 || fn.memoryVregs.count(x) ||
+                    fn.volatileVregs.count(x) || addrTaken.count(x) || fn.vregSizes.count(x))
+                    continue;
+                size_t j = i + 1;
+                while (j < insts.size() && insts[j].op == Op::NOP) j++;
+                if (j >= insts.size()) continue;
+                const Inst& u = insts[j];
+                if (!(u.op == Op::ADD || u.op == Op::SUB) || !u.dest.isVreg() || u.dest.vregId != x ||
+                    !u.src1.isVreg() || u.src1.vregId != t || !u.src2.isImm() || u.inSeg)
+                    continue;
+                // t's last use, after the update
+                size_t k = j;
+                for (size_t m = j + 1; m < insts.size(); m++) if (mentions(insts[m], t)) k = m;
+                if (k == j || isTerm(insts[k].op)) continue;
+                bool ok = true;
+                for (size_t m = j + 1; m <= k && ok; m++) if (mentions(insts[m], x)) ok = false;
+                if (!ok) continue;
+                Inst moved = insts[j];
+                insts.erase(insts.begin() + j);
+                insts.insert(insts.begin() + k, moved);   // (k moved up by one: after t's last use)
+                trace("increment-sink", fn.name, "v" + std::to_string(x) + " = v" + std::to_string(t) +
+                      (moved.op == Op::ADD ? " + " : " - ") + std::to_string(moved.src2.immVal) +
+                      " moved after v" + std::to_string(t) + "'s last use", moved.loc);
+            }
+        }
+    }
+}
+
 void optimizeAlgebraic(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "AlgebraicSimplify")) continue;
@@ -10551,6 +10619,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // and again: a char's x & x is (zext x) & (zext x), the same operand
         // only after TypeNarrowing / CSE
         {"AlgebraicSimplify", optimizeAlgebraic},
+        // last: a post-increment after its old value's last use (#1353)
+        {"IncrementSink",     optimizeIncrementSink},
     };
 
     optTrace = cfg.trace;

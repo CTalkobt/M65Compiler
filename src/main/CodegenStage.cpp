@@ -239,6 +239,7 @@ static CodegenOptions codegenOptionsFromEnvironment() {
         {"CC45_NO_ZP_POINTERS", CodegenOptions::ZP_POINTERS}, {"CC45_NO_ZP_PARAMS", CodegenOptions::ZP_PARAMS},
         {"CC45_NO_CONST_ADDR", CodegenOptions::CONST_ADDR}, {"CC45_NO_STORECACHE", CodegenOptions::STORECACHE},
         {"CC45_NO_INPLACE", CodegenOptions::INPLACE}, {"CC45_NO_TAIL_CALL", CodegenOptions::TAIL_CALL},
+        {"CC45_NO_COALESCE", CodegenOptions::COALESCE},
     };
     for (const auto& [name, step] : steps)
         if (getenv(name)) o.off |= step;

@@ -84,6 +84,7 @@ struct CodegenOptions {
         LOOP_REGS = 1u << 8, KNOWN_BITS = 1u << 9, ZP_POINTERS = 1u << 10, ZP_PARAMS = 1u << 11,
         CONST_ADDR = 1u << 12, STORECACHE = 1u << 13, INPLACE = 1u << 14,
         TAIL_CALL = 1u << 15,   // a call before the return as jmp (#1122; -fno-tail-call-optimization)
+        COALESCE = 1u << 16,    // copy-related temporaries in one pool slot (#1353)
     };
     uint32_t off = 0;
     bool isOff(Step s) const { return (off & s) != 0; }
