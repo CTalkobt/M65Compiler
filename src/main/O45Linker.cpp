@@ -124,6 +124,9 @@ bool O45Linker::resolveLibraries(std::string& errorMsg) {
     for (const auto& input : objects_) {
         for (const auto& imp : input.obj.imports) {
             if (!defined.count(imp.name)) undefined.insert(imp.name);
+            // __thunk_s2z_<f> (#1335): ln45 makes it, from <f>
+            if (imp.name.rfind("__thunk_s2z_", 0) == 0 && !defined.count(imp.name.substr(12)))
+                undefined.insert(imp.name.substr(12));
         }
     }
     for (const auto& n : forcedUndefined_) undefined.insert(n);   // (the overlay runtime)
@@ -164,6 +167,8 @@ bool O45Linker::resolveLibraries(std::string& errorMsg) {
                 }
                 for (const auto& imp : obj.imports) {
                     if (!defined.count(imp.name)) undefined.insert(imp.name);
+                    if (imp.name.rfind("__thunk_s2z_", 0) == 0 && !defined.count(imp.name.substr(12)))
+                        undefined.insert(imp.name.substr(12));   // (#1335)
                 }
             }
         }
@@ -339,7 +344,12 @@ void O45Linker::gcSections(size_t numRoots) {
     // definition counted only in an object the walk before found live (the
     // first: the roots), until no more objects become live
     std::vector<bool> strongOk(n, false);
-    auto definer = [&](const std::string& name, std::pair<size_t, size_t>& out) {
+    std::function<bool(const std::string&, std::pair<size_t, size_t>&)> definer;
+    definer = [&](const std::string& name, std::pair<size_t, size_t>& out) -> bool {
+        // __thunk_s2z_<f>, a ZP function's address taken in stack-convention
+        // code (#1335): made at link time, it keeps <f>
+        if (name.rfind("__thunk_s2z_", 0) == 0 && !strongDef.count(name) && !weakDef.count(name))
+            return definer(name.substr(12), out);
         auto it = strongDef.find(name);
         auto wk = weakDef.find(name);
         if (it != strongDef.end() && (strongOk[it->second.first] || wk == weakDef.end())) {
@@ -1813,6 +1823,13 @@ bool O45Linker::resolveSymbols(std::string& errorMsg) {
 
             // Check if this symbol exists directly
             if (globalSymbols_.count(imp.name)) {
+                satisfied = true;
+            } else if (imp.name.rfind("__thunk_s2z_", 0) == 0 && globalSymbols_.count(imp.name.substr(12))) {
+                // a ZP function's s2z bridge, its address taken in stack-convention
+                // code (#1335): generateThunks makes it (the function itself, till
+                // then, and for a function that takes the stack convention)
+                globalSymbols_[imp.name] = globalSymbols_[imp.name.substr(12)];
+                addrThunks_.insert(imp.name);
                 satisfied = true;
             } else {
                 // Check if this is an AR symbol with embedded offset (e.g., "_add__ar_2")
@@ -5033,6 +5050,16 @@ void O45Linker::generateThunks() {
                 needed[thunkName] = {callee, callerIsZp};
             }
         }
+    }
+
+    // __thunk_s2z_<f> imported (#1335): a ZP function's address taken in
+    // stack-convention code; a function in the stack convention is its own
+    for (const auto& name : addrThunks_) {
+        if (needed.count(name)) continue;
+        std::string callee = name.substr(12);
+        auto fa = funcAttrs_.find(callee);
+        bool zp = fa != funcAttrs_.end() && (fa->second.flags & FUNC_FLAG_ZP_CONV) != 0;   // (as callNeedsThunk)
+        if (zp) needed[name] = {callee, false};
     }
 
     if (needed.empty()) return;

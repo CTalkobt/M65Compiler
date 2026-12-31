@@ -11,8 +11,8 @@
 
 __fastcall__ int putchar(int c);
 /* __vformat (stdlib_asm/__vformat.s45) and its callbacks use the ZP convention */
-__fastcall__ int __vformat(void (*put)(int c, void *ctx), void *ctx, char *fmt, va_list ap,
-              int (*ffmt)(char *, float, int, int, int));
+__fastcall__ int __vformat(__fastcall__ void (*put)(int c, void *ctx), void *ctx, char *fmt, va_list ap,
+              __fastcall__ int (*ffmt)(char *, float, int, int, int));
 
 /* Prints a character (the context is unused) */
 __fastcall__ void __vformat_con_put(int c, void *ctx) {

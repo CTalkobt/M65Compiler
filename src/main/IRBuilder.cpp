@@ -3086,7 +3086,7 @@ std::string IRBuilder::staticAddressLabel(Expression* e) {
         definedFunctions_.count("_" + v->name)) {
         std::string label = "_" + resolvedFunctionName(v->name);
         calledFunctions_.insert(label);  // extern if defined elsewhere; keeps it alive
-        return label;
+        return fnValueLabel(resolvedFunctionName(v->name), label);   // (#1335)
     }
     return "";
 }
@@ -4445,8 +4445,19 @@ bool IRBuilder::isLibraryZpRoutine(const std::string& fname) {
     return libraryZpRoutines_.count(fname) > 0;
 }
 
+std::string IRBuilder::fnValueLabel(const std::string& name, const std::string& label) {
+    if (zpCallMode || rawFnValue_ || !usesZpConv(name)) return label;
+    auto fit = allFunctions_.find(name);
+    if (fit != allFunctions_.end() && fit->second->isNested) return label;
+    std::string thunk = "__thunk_s2z_" + label;
+    calledFunctions_.insert(label);   // (the function itself, for the thunk's jump)
+    calledFunctions_.insert(thunk);   // extern: ln45 makes it
+    return thunk;
+}
+
 bool IRBuilder::usesZpConvSig(const FuncPtrSignature& sig) {
-    if (!zpCallMode || sig.isVariadic) return false;   // a variadic function takes the stack convention
+    // a __fastcall__ pointer: the ZP convention in either mode (#1335)
+    if (sig.isVariadic || (!zpCallMode && !sig.isFastcall)) return false;   // a variadic function takes the stack convention
     std::vector<ir::Type> types;
     if (sig.returnPointerLevel == 0 && (mapType(sig.returnType, 0) == ir::Type::F32 ||
                                         structs_.count(getAggregateName(sig.returnType))))
@@ -4868,6 +4879,8 @@ bool IRBuilder::rangeArrayShape(Expression* e, std::string& elemType, int& elemP
 
 void IRBuilder::visit(VariableDeclaration& node) {
     if (packedBitDecls_.count(&node)) return;   // (a bit of a __bitvars byte)
+    // a __fastcall__ pointer's initializer: a function's own address (#1335)
+    RawFnValue rawInit(rawFnValue_, node.funcPtrSig && node.funcPtrSig->isFastcall);
     // __inline_var (#776) on what is not a local scalar: a file-scope,
     // static or extern variable, or one kept in the frame (an array, a
     // struct); a local scalar is recorded where its vreg is made
@@ -6011,7 +6024,7 @@ void IRBuilder::visit(VariableReference& node) {
         } else {
             // Global function pointer — track reference for extern emission
             calledFunctions_.insert("_" + node.name);
-            lastValue_ = ir::Operand::global("_" + node.name);
+            lastValue_ = ir::Operand::global(fnValueLabel(node.name, "_" + node.name));   // (#1335)
             lastValueSigned_ = false;
             return;
         }
@@ -6221,6 +6234,13 @@ bool IRBuilder::pointerNeverChanges(const std::string& name) {
 }
 
 void IRBuilder::visit(Assignment& node) {
+    // stored in a __fastcall__ pointer: a function's own address (#1335)
+    bool fcTarget = false;
+    if (auto* tv = dynamic_cast<VariableReference*>(node.target.get())) {
+        auto sit = fnPtrSigs_.find(tv->name);
+        fcTarget = sit != fnPtrSigs_.end() && sit->second && sit->second->isFastcall;
+    }
+    RawFnValue rawStore(rawFnValue_, fcTarget);
     if (lintReport && node.op == "=" && !lintSeen_.count(&node)) {
         lintSeen_.insert(&node);
         std::string tn;
@@ -9040,6 +9060,19 @@ normal_call:
             if (ai.type != ir::Type::PTR || isAggCopyParam(arg.get()))
                 agg = aggregateBlockSize(ai.typeName, 0);
         }
+        // A function's address as the argument stays the function's (no s2z
+        // thunk, #1335) for a library ZP routine (its assembly calls it in the
+        // ZP convention) or a __fastcall__ pointer parameter
+        bool rawArg = false;
+        if (!zpCallMode && !fpSig) {
+            size_t pi = args.size() - (isSret ? 1 : 0);
+            if (isLibraryZpRoutine(calleeName) && !unitFunctionNames_.count(calleeName)) rawArg = true;
+            auto cfit = allFunctions_.find(calleeName);
+            if (cfit != allFunctions_.end() && pi < cfit->second->parameters.size() &&
+                cfit->second->parameters[pi].funcPtrSig && cfit->second->parameters[pi].funcPtrSig->isFastcall)
+                rawArg = true;
+        }
+        RawFnValue raw(rawFnValue_, rawArg);
         args.push_back(evalArgument(arg.get(), agg, loc(node)));
     }
 

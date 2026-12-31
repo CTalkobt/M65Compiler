@@ -705,6 +705,9 @@ private:
     // Maps callee name → thunk address (for mismatched call sites)
     std::map<std::string, uint32_t> thunkAddresses_;
     // Per-call-site override: (objectIdx, relocIdx) → thunk target address
+    // __thunk_s2z_<f> names imported: ZP functions' addresses taken in
+    // stack-convention code (#1335), made by generateThunks
+    std::set<std::string> addrThunks_;
     std::map<std::pair<int,int>, uint32_t> callSiteOverrides_;
 
     // SAC overlay: per object, the SAC blocks moved into the overlay area

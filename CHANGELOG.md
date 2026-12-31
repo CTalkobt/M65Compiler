@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45/ln45: ZP functions called through plain pointers in stack-convention code (#1335)
+
+- In a `-fno-zpcall` file, `void (*p)(int) = exit; p(42);` pushed 42 on the stack and jumped to the
+  ZP-convention `exit`, which read its status from `$10`/`$11`. Direct calls went through the linker's
+  `__thunk_s2z_` bridge, but calls through a pointer did not. A ZP function's address taken for a plain
+  pointer is now its bridge's, `__thunk_s2z_<f>`, which ln45 makes on demand.
+- `__fastcall__` on a function pointer (variable, parameter, typedef) is kept: calls through it use the
+  ZP convention and a ZP function's own address goes in it. The library's `__vformat` prototypes declare
+  their callbacks this way, and a function's address passed to a library assembly function stays its own.
+- New tests: `test_exit_ptr`, `test_exit_ptr_data`, `test_exit_ptr_fastcall` (both conventions).
+
 ### Library: exit's status with no atexit handler (#1329)
 
 - `exit(n)` took its status from A/X instead of `$10`/`$11` whenever the program registered no `atexit`
