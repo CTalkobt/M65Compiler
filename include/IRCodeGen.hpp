@@ -295,7 +295,13 @@ private:
     bool indexNoWrap(uint32_t vreg, int stride) const;
     // (hasIdx: + idx * scale, idx a for-loop counter whose largest value
     // keeps the access within (p),255: Y = idx * scale + offset)
-    struct FoldedAddr { uint32_t base; int offset; bool hasIdx = false; uint32_t idx = 0; int scale = 1; };
+    // (idx2 / scale2: a second index, the row of a 2D element reached
+    // through a pointer, (*p)[j][i]: Y = (j * scale2 + i * scale) + offset)
+    struct FoldedAddr { uint32_t base; int offset; bool hasIdx = false; uint32_t idx = 0; int scale = 1;
+                        uint32_t idx2 = 0; int scale2 = 0; };
+    // The row addresses of such folds (addr_elem p, j, scale2): not emitted,
+    // their one use the folded element's
+    std::set<uint32_t> chainSkip_;
     std::map<uint32_t, FoldedAddr> foldedAddrs_;  // vreg = base + offset, used only as load/store address
     // An element address of a global used only as load/store addresses, its
     // index in the base page (#318): each access is base+off,y (Y = the

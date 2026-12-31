@@ -1829,6 +1829,66 @@ void optimizeStrengthReduction(Module& mod) {
         // (for looking up CONST operands of MUL/DIV/MOD)
         std::map<uint32_t, int64_t> constVals = singleDefConsts(fn);
 
+        // A byte's top bit times a constant (#1338: AES's xtime,
+        // ((x >> 7) & 1) * 0x1b): b = x >> 7 is 0 or 1, so b * K is the
+        // sign mask and K: b = x >>a 7 (0 or $FF), (b & 1) * K = b & K. In
+        // place, when each step's result has that one use: no multiply.
+        {
+            std::map<uint32_t, int> nDef, nUse;
+            std::map<uint32_t, Inst*> defAt;
+            for (auto& blk : fn.blocks)
+                for (auto& in : blk.insts) {
+                    if (in.dest.isVreg() && in.op != Op::STORE) { nDef[in.dest.vregId]++; defAt[in.dest.vregId] = &in; }
+                    for (const Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUse[o->vregId]++;
+                    for (const auto& a : in.args) if (a.isVreg()) nUse[a.vregId]++;
+                    for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) nUse[ph.first.vregId] += 2;
+                }
+            auto temp = [&](const Operand& o) {
+                return o.isVreg() && o.vregId >= fn.paramTypes.size() && nDef[o.vregId] == 1 && nUse[o.vregId] == 1 &&
+                       !fn.localSlotVregs.count(o.vregId) && !fn.memoryVregs.count(o.vregId) && defAt.count(o.vregId);
+            };
+            auto constOf = [&](const Operand& o, int64_t& v) {
+                if (o.isImm()) { v = o.immVal; return true; }
+                auto it = o.isVreg() ? constVals.find(o.vregId) : constVals.end();
+                if (it == constVals.end()) return false;
+                v = it->second;
+                return true;
+            };
+            for (auto& blk : fn.blocks)
+                for (auto& in : blk.insts) {
+                    if ((in.op != Op::MUL && in.op != Op::MUL_U) || in.resultType != Type::I8 || !in.dest.isVreg()) continue;
+                    int64_t k = 0;
+                    Operand b;
+                    if (constOf(in.src2, k)) b = in.src1;
+                    else if (constOf(in.src1, k)) b = in.src2;
+                    else continue;
+                    if (!temp(b)) continue;
+                    Inst* bd = defAt[b.vregId];
+                    Inst* andI = nullptr;
+                    int64_t one = 0;
+                    if (bd->op == Op::AND && bd->resultType == Type::I8 && constOf(bd->src2, one) && one == 1 && temp(bd->src1)) {
+                        andI = bd;
+                        bd = defAt[bd->src1.vregId];
+                    }
+                    if (bd->op != Op::SHR || bd->resultType != Type::I8 || !bd->src2.isImm() || bd->src2.immVal != 7 ||
+                        (bd->src1.isVreg() && bd->src1.type != Type::I8 && bd->src1.type != Type::VOID && bd->src1.type != Type::I_N))
+                        continue;
+                    trace("strength", fn.name, "v" + std::to_string(in.dest.vregId) + " = (x >> 7) * " + std::to_string(k) +
+                          " → (x >>a 7) & " + std::to_string(k), in.loc);
+                    bd->op = Op::ASR;                         // 0 or $FF
+                    if (andI) {
+                        andI->src2 = Operand::imm(k & 0xFF, Type::I8);
+                        in.op = Op::COPY;
+                        in.src1 = andI->dest;
+                        in.src2 = Operand::none();
+                    } else {
+                        in.op = Op::AND;
+                        in.src1 = b;
+                        in.src2 = Operand::imm(k & 0xFF, Type::I8);
+                    }
+                }
+        }
+
         // Signed x / 2^k and x % 2^k (C rounds toward zero): a negative x
         // gets the bias 2^k - 1 first, taken from its sign by an arithmetic
         // shift:  b = (x >>a (w-1)) & (2^k - 1);  x / 2^k = (x + b) >>a k;
