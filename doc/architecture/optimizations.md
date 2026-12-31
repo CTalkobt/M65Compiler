@@ -251,6 +251,37 @@ c-bench-64 against Oscar64 (#1345):
   `short` from the spelling the parser keeps beside "int",
   `accessShort`); a union's member, a member of an anonymous member, a
   bit-field, a volatile and anything not recognised are 0.
+- **KnownBits** (#1352, `WidthNarrowing.cpp`, after the second
+  TypeNarrowing, tag `known-bits`; `-fknown-bits`, from `-O2`): two facts
+  per temporary (a vreg defined once, not a variable): the bits that can be
+  nonzero (`computeKnownBits`, KnownBits.cpp, #350: constants, zero
+  extensions, masks, constant shifts, sums and products that cannot carry
+  out) and the bits its uses read (worked out backwards: `(int)x` reads 16
+  bits, `x & 0xFF` a byte, `x + y` every bit up to the highest one read, a
+  carry going up only; `x << k` / `x >> k` by a constant move them, a
+  variable `>>` reads all). An operation whose low w bits come from its
+  operands' low w bits alone (`+ - * & | ^ ~`, negation, `<<` by any count:
+  cc45's shift loops run n times, so a count of w or more gives 0, as the
+  wide result's low bits are; `>>` by a constant when the bits read come
+  from below w, or by a variable count of a value that fits w bits) is done
+  at w = 8 or 16 when no bit above w is both read and possibly nonzero:
+  its operands are their low bits (a constant masked, an extended value's
+  own vreg, else a `trunc`), its result zero-extended back, and a `trunc`
+  of it reads the narrow value. Only where it pays: one whose result a use
+  still reads at the full width (a store, a call, a 32-bit comparison)
+  keeps its extension, so it is narrowed only if costly at its width (a
+  multiplication, a shift by a variable count). Comparisons of values whose
+  high bytes are known 0 are made on the low bytes (signed ones only when
+  both are known non-negative at the narrow width); `x & m` is `x` when m
+  keeps every bit x can have. Functions with a phi are left alone. puff2's
+  `(int)(val & ((1L << need) - 1))` -- a 32-bit shift loop, decrement and
+  and -- is a 16-bit one: 24.4 → 21.6 s on mmemu's C64; sieve_bit's `flags[k / 8] &= ~bitv[k & 7]` indexes by a byte. A shift's count is never replaced by a narrowed value (the code generator reads a count at the shift's width). Tests
+  `test_width_narrowing_xemu.c` (carries, borrows, shift counts 0/15/16/31,
+  signed values, masks; -O0/-O2/-Os/-fsigned-default/-fno-zpcall) and
+  `test_optimizations.sh`. TypeNarrowing's own demanded bits (#547) took a
+  `trunc`, `zext` or `sext` to read only a byte of its source whatever the
+  widths; they read the real widths now (no wrong code came of it: only
+  byte narrowing reads those facts).
 
 ### Pointers and variables in zero page (leaf functions)
 

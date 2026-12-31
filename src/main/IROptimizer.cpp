@@ -3335,14 +3335,22 @@ void optimizeTypeNarrowing(Module& mod) {
                         bool k2 = in.src2.isImm() && in.src2.immVal >= 0 && in.src2.immVal < 64;
                         int k = k2 ? (int)in.src2.immVal : 0;
                         switch (in.op) {
-                            case Op::TRUNC: case Op::ZEXT:
-                                need(in.src1, D & 0xFF & widthMask(in.src1.type));
+                            // (by the real widths: a trunc to 16 bits reads 16, a
+                            // zext of a word its 16 -- not only a byte, #1352)
+                            case Op::TRUNC:
+                                need(in.src1, D);
+                                break;
+                            case Op::ZEXT:
+                                need(in.src1, D & widthMask(in.src1.type));
                                 break;
                             case Op::COPY:
                                 need(in.src1, D);
                                 break;
                             case Op::SEXT:
-                                need(in.src1, (D & 0xFF) | ((D & ~0xFFULL) ? 0x80 : 0));
+                                {
+                                    uint64_t sm = widthMask(in.src1.type);
+                                    need(in.src1, (D & sm) | ((D & ~sm) ? ((sm >> 1) + 1) : 0));
+                                }
                                 break;
                             case Op::ADD: case Op::SUB: case Op::MUL: case Op::MUL_U: case Op::NEG:
                                 need(in.src1, upTo(D));
@@ -10494,6 +10502,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // again: copies merged (a ?: result's definitions are one vreg now),
         // and the copies its narrowing leaves
         {"TypeNarrowing",     optimizeTypeNarrowing},
+        // the widths the known and demanded bits allow (#1352)
+        {"KnownBits",         optimizeKnownBits},
         {"CopyPropagation",   optimizeCopyChains},
         // a counted loop's counter alone: down to 0 (#1251; after
         // LoopStrengthReduction, which can leave the index only counting)
