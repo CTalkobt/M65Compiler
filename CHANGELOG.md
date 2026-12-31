@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a pointer's + k through (p),y when the pointer is a temporary (#1345)
+
+- `p + k` (k 0-255) used only as load and store addresses is reached as `(p),y` with `ldy #k`, no pointer
+  built, now also when p is a temporary: the register allocator keeps p live as long as `p + k`, and a store
+  through p no longer counts as an assignment of it. AES's MixColumns reads and writes a row's four bytes
+  through one pointer instead of four. aes256 on the MEGA65 at 1 MHz: 17.33 → 16.04 s (4,885 → 4,789 bytes);
+  the other benchmarks unchanged.
+
 ### ln45 / lib: a 6502's `jmp ($xxFF)` a link error; the library's vectors even
 
 - The 6502 takes `jmp ($xxFF)`'s high byte from `$xx00`, not the next page (the 45GS02 has no such bug): a

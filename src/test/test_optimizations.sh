@@ -878,5 +878,11 @@ grep -q 'adc _m,y' $T/stmob.s && grep -q 'adc _m+64,y' $T/stmob.s && grep -q 'eo
     grep -q 'sta _m+64,y' $T/stmob.s && ! grep -q '__local' $T/stmob.s && pass ||
     fail "#1272: a striped element updated in place (adc / eor a,y; sta a,y)"
 
+# a row pointer's + 1, + 2, + 3 reached as (p),y with ldy #k, not each a
+# pointer built, though the row is stored through between them (#1345)
+printf 'typedef unsigned char u8;\nvoid mix(u8 (*s)[4]) { u8 i, t; for (i = 0; i < 4; i++) { t = s[i][0] ^ s[i][1] ^ s[i][2] ^ s[i][3]; s[i][0] ^= t; s[i][1] ^= t; s[i][2] ^= t; s[i][3] ^= t; } }\n' > $T/mix.c
+./bin/cc45 -O2 -S $T/mix.c -o $T/mix.s 2> /dev/null
+[ "$(awk '/^_mix__sac:/,/rts/' $T/mix.s | grep -cE 'adc #[123]$')" = 0 ] && pass || fail "the row's + 1 .. + 3 each a pointer built"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

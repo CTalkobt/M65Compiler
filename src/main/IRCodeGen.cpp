@@ -5827,6 +5827,45 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         for (const auto& [root, bj] : byteJoins_)
             for (const auto& b : bj.bytes) if (b.kind == 1) live.push_back({b.vreg, root});
         alloc_.setLiveUntil(live);
+        // p + k (0..255, a temporary p defined once) reached only as a load's
+        // or a store's address in its block: p kept live as long as p + k,
+        // so the access can be (p),y with ldy #k (planFoldedAddrs' tempCovers;
+        // MixColumns' row + 1, + 2, + 3, #1345)
+        std::vector<std::pair<uint32_t, uint32_t>> with;
+        if (!fn.noOptimize) {
+            std::map<uint32_t, int> defs;
+            for (const auto& bk : fn.blocks)
+                for (const auto& x : bk.insts)
+                    if (x.dest.isVreg() && x.op != ir::Op::STORE) defs[x.dest.vregId]++;
+            for (const auto& bk : fn.blocks)
+                for (size_t i = 0; i < bk.insts.size(); i++) {
+                    const auto& in = bk.insts[i];
+                    if (in.op != ir::Op::ADD || in.resultType != ir::Type::PTR || !in.dest.isVreg() || !in.src1.isVreg() ||
+                        !in.src2.isImm() || in.src2.immVal < 1 || in.src2.immVal > 255)
+                        continue;
+                    uint32_t d = in.dest.vregId, base = in.src1.vregId;
+                    if (fn.localSlotVregs.count(d) || fn.memoryVregs.count(d) || fn.localSlotVregs.count(base) ||
+                        fn.memoryVregs.count(base) || base < fn.paramTypes.size() || defs[base] != 1 || defs[d] != 1)
+                        continue;
+                    // every use of d: a load's or a store's address after it in this block
+                    bool ok = true;
+                    int n = 0;
+                    for (size_t bi = 0; bi < fn.blocks.size() && ok; bi++)
+                        for (size_t j = 0; j < fn.blocks[bi].insts.size() && ok; j++) {
+                            const auto& x = fn.blocks[bi].insts[j];
+                            auto is = [&](const ir::Operand& o) { return o.isVreg() && o.vregId == d; };
+                            bool addr = (x.op == ir::Op::LOAD && is(x.src1) && x.args.empty()) ||
+                                        (x.op == ir::Op::STORE && is(x.src2) && !is(x.src1) && x.args.empty());
+                            bool any = is(x.src1) || is(x.src2) || (x.op == ir::Op::STORE && is(x.dest));
+                            for (const auto& a : x.args) if (is(a)) any = true;
+                            if (!any) continue;
+                            if (!addr || &fn.blocks[bi] != &bk || j <= i) ok = false;
+                            n++;
+                        }
+                    if (ok && n > 0) with.push_back({base, d});
+                }
+        }
+        alloc_.setLiveWith(with);
     }
     // (a stack frame's locals never live together share bytes, #65; a SAC
     // function's are shared in its block by SacSlotShare)
@@ -6100,13 +6139,21 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                     for (size_t k = i + 1; k < at; k++) if (insts[k].op != ir::Op::NOP) return false;
                     return at > i;
                 };
+                // (or one whose live range reaches the last access: its byte
+                // not given to another value before it -- MixColumns' row
+                // pointer, rows + 1, + 2, + 3 each a pointer built, #1345)
                 if ((!fn.localSlotVregs.count(base) || regVregs_.count(base)) &&
-                    (uit->second.size() != 1 || !nextUse(uit->second[0].idx))) continue;
-                // The base keeps its value up to the last use
+                    (uit->second.size() != 1 || !nextUse(uit->second[0].idx)) &&
+                    (regVregs_.count(base) || !tempCovers(base, b, i, last))) continue;
+                // The base keeps its value up to the last use (a store into
+                // a variable's slot assigns it; one through a temporary
+                // pointer, (*state)[i][0] ^= in MixColumns, does not, #1345)
                 for (size_t j = i + 1; j <= last && ok; j++) {
                     const auto& x = insts[j];
                     if (x.dest.isVreg() && x.dest.vregId == base) ok = false;
-                    if (x.op == ir::Op::STORE && x.src2.isVreg() && x.src2.vregId == base) ok = false;
+                    if (x.op == ir::Op::STORE && x.src2.isVreg() && x.src2.vregId == base &&
+                        (fn.localSlotVregs.count(base) || fn.memoryVregs.count(base)))
+                        ok = false;
                 }
                 if (!ok) continue;
                 foldedAddrs_[d] = {base, isCopy ? 0 : (int)in.src2.immVal};

@@ -41,6 +41,10 @@ public:
 
     // (vreg, until): vreg stays live up to the definition of until
     void setLiveUntil(const std::vector<std::pair<uint32_t, uint32_t>>& v) { liveUntil_ = v; }
+    // (vreg, with): vreg stays live as long as with is (a pointer p whose
+    // p + k is reached as (p),y with ldy #k: p's byte kept up to the last
+    // access, #1345)
+    void setLiveWith(const std::vector<std::pair<uint32_t, uint32_t>>& v) { liveWith_ = v; }
 
     // A stack-frame function's named locals never live at the same time
     // share their frame bytes (#65: an interference graph of their liveness,
@@ -97,6 +101,7 @@ private:
     // vRegs marked for Z-register residency (deeply nested loop counters)
     std::set<uint32_t> registerZVregs_;
     std::vector<std::pair<uint32_t, uint32_t>> liveUntil_;
+    std::vector<std::pair<uint32_t, uint32_t>> liveWith_;
 
     // ZP pool
     uint8_t zpStart_ = 0x20;
