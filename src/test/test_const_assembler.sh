@@ -2,8 +2,12 @@
 # Test for .const directive in assembler
 
 ASM="./bin/ca45"
-TEMP_ASM="test_const.s45"
-TEMP_BIN="test_const.bin"
+# (a directory of its own: make test runs test_const_compiler.sh beside it,
+# which wrote the same test_const.s45 in the working directory)
+TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test_const_asm.XXXXXX")
+trap 'rm -rf "$TEMP_DIR"' EXIT
+TEMP_ASM="$TEMP_DIR/test_const.s45"
+TEMP_BIN="$TEMP_DIR/test_const.bin"
 
 echo "Testing .const directive..."
 
@@ -70,6 +74,4 @@ if [ $? -ne 0 ]; then
 fi
 echo "PASSED: Redefinition of .const with .var fails"
 
-# Clean up
-rm $TEMP_ASM $TEMP_BIN
 echo "All assembler .const tests passed!"

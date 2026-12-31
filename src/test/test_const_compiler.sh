@@ -2,8 +2,12 @@
 # Test for const keyword in compiler
 
 CC="./bin/cc45 -O2"
-TEMP_C="test_const.c"
-TEMP_S="test_const.s45"
+# (a directory of its own: make test runs test_const_assembler.sh beside it,
+# which wrote the same test_const.s45 in the working directory)
+TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test_const_cc.XXXXXX")
+trap 'rm -rf "$TEMP_DIR"' EXIT
+TEMP_C="$TEMP_DIR/test_const.c"
+TEMP_S="$TEMP_DIR/test_const.s45"
 
 echo "Testing const keyword in compiler..."
 
@@ -269,6 +273,4 @@ if [ $? -ne 0 ]; then
 fi
 echo "PASSED: const int *const p prevents write through pointer"
 
-# Clean up
-rm -f $TEMP_C $TEMP_S
 echo "All compiler const tests passed!"
