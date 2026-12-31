@@ -11668,7 +11668,10 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     // (zp),z of LDQ adds Z on the MEGA65 core (the VHDL) and
                     // xemu (the MEGA65 book documents no index): a member at
                     // offset k is ldz #k / ldq (p),z, not four lda (p),y and
-                    // a pha / ply (puff2's s->incnt, #1345)
+                    // a pha / ply (puff2's s->incnt, #1345). LDQ alone: STQ,
+                    // ADCQ, CMPQ ... through (zp) ignore Z (the VHDL, xemu,
+                    // mmemu), so not for a store
+
                     emit("ldz #" + std::to_string(yOff));
                     emit("ldq (" + zpPair + "),z");
                 } else if (inst.resultType == ir::Type::I32) {

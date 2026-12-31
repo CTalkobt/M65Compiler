@@ -9,7 +9,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - A pointer parameter + a byte constant used only as a load's or store's address stays in the loop
   (LICM): the code generator reads it as `(p),y`; hoisted it was a pointer of its own per call.
 - A conditional branch both of whose ways go to one block (an `if` whose arm inlining emptied) is a
-  plain branch, and a load through a pointer to nothing volatile whose value nothing uses is dropped.
+  plain branch, and a load through a pointer parameter to nothing volatile whose value nothing uses is
+  dropped (a hardware register read for its effect needs `volatile`, as C says).
 - A 32-bit load through a pointer at a byte offset is `ldz #k / ldq (p),z` (Z = 0 only before).
 - puff2 on the MEGA65 at 1 MHz: 24.3 → 21.5 s, 10,590 → 10,329 bytes; the other benchmarks unchanged.
 - An inlined call's join block reached only by falling through from the block before it is merged
