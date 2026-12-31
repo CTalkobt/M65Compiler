@@ -231,6 +231,7 @@ public:
     bool isSigned = false;
     bool isVolatile = false;    // (volatile T *): what the pointer reaches is volatile (cl45)
     int encoding = -1;          // (__petscii char *) ... (#778); -1 a plain char
+    int8_t isShort = -1;   // its base type written short (#1351): 1; 0 another spelling; -1 not known
     // (__fastcall__ void (*)(int)) f: a ZP function's own address (#1341)
     bool fastcallPtr = false;
     std::unique_ptr<Expression> expression;
@@ -275,6 +276,7 @@ public:
     // the encoding of its characters (#778): __petscii 0, __ascii 1, __screen 2,
     // -1 a plain char (or not a character type); any pointer level
     int encoding = -1;
+    int8_t isShort = -1;   // its base type written short (#1351): 1; 0 another spelling; -1 not known
     bool pointeeVolatile = false;   // volatile T *p: what p points to is volatile (cl45)
     bool isConst = false;        // const on the base type (pointed-to data is const)
     bool isPointerConst = false; // const on the pointer itself (pointer variable is const)
@@ -521,6 +523,7 @@ struct StructMember {
     bool isConst = false;
     bool isVolatile = false;    // volatile anywhere in its type (volatile int x, int *volatile p; #825)
     int encoding = -1;          // __petscii / __ascii / __screen (#778)
+    int8_t isShort = -1;   // its base type written short (#1351): 1; 0 another spelling; -1 not known
     int alignment = 0;
     std::unique_ptr<Expression> alignmentExpr;
     bool isAnonymous = false;
@@ -585,6 +588,7 @@ struct Parameter {
     bool isMaybeUnused = false;   // [[maybe_unused]] / __attribute__((unused)) (#803)
     bool isInlineVar = false;     // __inline_var (#776)
     int encoding = -1;            // __petscii / __ascii / __screen (#778)
+    int8_t isShort = -1;   // its base type written short (#1351): 1; 0 another spelling; -1 not known
 };
 
 class FunctionDeclaration : public Statement {

@@ -414,6 +414,7 @@ public:
         } else {
             auto c = std::make_unique<CastExpression>(node.targetType, node.pointerLevel, node.isSigned, std::move(operand));
             c->encoding = node.encoding;   // (#778)
+            c->isShort = node.isShort;   // (#1351)
             c->isVolatile = node.isVolatile;   // ((volatile T *)e: #1230)
             c->fastcallPtr = node.fastcallPtr;   // (#1341)
             lastExpr = copyPos(std::move(c), node);
@@ -502,6 +503,7 @@ public:
         decl->isVolatile = node.isVolatile;
         decl->pointeeVolatile = node.pointeeVolatile;   // (volatile T *p: #1230)
         decl->encoding = node.encoding;   // (#778)
+        decl->isShort = node.isShort;   // (#1351)
         decl->isConst = node.isConst;
         decl->isPointerConst = node.isPointerConst;
         decl->isGlobal = node.isGlobal;
@@ -742,6 +744,7 @@ public:
             sm.type = m.type; sm.pointerLevel = m.pointerLevel; sm.isSigned = m.isSigned;
             sm.name = m.name; sm.isConst = m.isConst; sm.isVolatile = m.isVolatile;
             sm.encoding = m.encoding;   // (#778)
+            sm.isShort = m.isShort;   // (#1351)
             sm.alignment = m.alignment > 1 ? m.alignment : 1;
             if (auto* lit = dynamic_cast<IntegerLiteral*>(alignExprs[i].get()))
                 if (litValue(*lit) > sm.alignment) sm.alignment = (int)litValue(*lit);

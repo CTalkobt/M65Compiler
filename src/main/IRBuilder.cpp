@@ -403,6 +403,86 @@ std::string IRBuilder::newLabel(const std::string& prefix) {
     return prefix + std::to_string(nextLabel_++);
 }
 
+// A variable's short-ness (#1351): set two ways in one function (a name
+// declared again in an inner block), not known
+void IRBuilder::noteShort(std::map<std::string, int8_t>& m, const std::string& name, int8_t v) {
+    auto it = m.find(name);
+    if (it == m.end()) m[name] = v;
+    else if (it->second != v) it->second = -1;
+}
+
+// Whether access expression e reaches an object whose type was written
+// short (#1351): 1; 0 written otherwise; -1 not known. Through a member, a
+// variable (a pointer to one, an array of them) or a cast pointer
+int8_t IRBuilder::accessShort(Expression* e) {
+    // the expression that names the object or the pointer to it
+    Expression* x = e;
+    if (auto* a = dynamic_cast<ArrayAccess*>(e)) {
+        x = a->arrayExpr.get();
+        while (auto* inner = dynamic_cast<ArrayAccess*>(x)) x = inner->arrayExpr.get();
+    } else if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
+        if (u->op != "*") return -1;
+        x = u->operand.get();
+    }
+    if (auto* c = dynamic_cast<CastExpression*>(x)) return c->isShort;
+    if (auto* m = dynamic_cast<MemberAccess*>(x)) {
+        IRTypeInfo bi = getExprTypeInfo(m->structExpr.get());
+        std::string sName = getAggregateName(bi.typeName);
+        if (sName.find("struct ") != 0 && sName.find("union ") != 0) {
+            std::string r = resolveTypedefToStruct(sName);
+            if (r != sName) sName = getAggregateName(r);
+            else if (structs_.count("struct " + sName)) sName = "struct " + sName;
+        }
+        int off = 0;
+        auto* mi = findStructMember(sName, m->memberName, off);
+      
+        return mi ? mi->isShort : -1;
+    }
+    if (auto* v = dynamic_cast<VariableReference*>(x)) {
+        auto& m = locals_.count(v->name) ? localShort_ : globalShort_;
+        auto it = m.find(v->name);
+        return it == m.end() ? -1 : it->second;
+    }
+    return -1;
+}
+
+// The alias class (#1351, Inst::aliasClass) of the load of access
+// expression e (*p, a[i], s.m, p->m), of type t: its C type when e is a
+// non-volatile scalar of a type named here, else 0 (may read anything).
+// (signed and unsigned of a type are one class, as C has it; a name not
+// known here -- a typedef the parser kept -- is 0)
+uint8_t IRBuilder::aliasClassOf(Expression* e, ir::Type t) {
+    if (t == ir::Type::I8 || readsVolatile(e)) return 0;
+    if (t == ir::Type::PTR) return 7;
+    IRTypeInfo ti = getExprTypeInfo(e);
+    if (ti.type != t || ti.ptrDepth > 0) return 0;
+    std::string n;
+    {
+        std::istringstream ss(ti.typeName);
+        std::string w;
+        while (ss >> w)
+            if (w != "const" && w != "volatile" && w != "signed" && w != "unsigned" && w != "restrict")
+                n += (n.empty() ? "" : " ") + w;
+    }
+    if (n == "short int") n = "short";
+    if (n == "long int") n = "long";
+    if (n == "long long int") n = "long long";
+    if (n.empty()) n = "int";   // (plain unsigned)
+    if (n == "int" && t == ir::Type::I16) {
+        // (the parser names short "int": what the declaration wrote)
+        int8_t sh = accessShort(e);
+        if (sh < 0) return 0;
+        if (sh) n = "short";
+    }
+    if (n == "short" && t == ir::Type::I16) return 1;
+    if (n == "int" && t == ir::Type::I16) return 2;
+    if (n == "long" && t == ir::Type::I32) return 3;
+    if (n == "long long" && t == ir::Type::I32) return 4;
+    if (n == "float" && t == ir::Type::F32) return 5;
+    if (n == "double" && t == ir::Type::F32) return 6;
+    return 0;
+}
+
 void IRBuilder::emit(ir::Inst inst) {
     if (inlineCallLoc_.valid() && !inst.callLoc.valid()) inst.callLoc = inlineCallLoc_;
     if (!zpCallMode && (inst.op == ir::Op::CALL || inst.op == ir::Op::CALL_VOID) &&
@@ -2659,6 +2739,7 @@ void IRBuilder::visit(FunctionDeclaration& node) {
             paramArrayDims_.erase(p.name);
         }
         localSigned_[p.name] = p.isSigned;
+        noteShort(localShort_, p.name, p.isShort);
         // For non-pointers: const int x → isConst=true, variable is read-only
         // For pointers: const int *p → isConst=true, pointed-to is read-only, pointer itself is writable
         //               int * const p → isPointerConst=true, pointer is read-only
@@ -4715,6 +4796,7 @@ void IRBuilder::resetFunctionLocalState() {
     localTypeNames_.clear();
     localEnc_.clear();
     localSigned_.clear();
+    localShort_.clear();
     localPlainUnsigned_.clear();
     localConst_.clear();
     localPointsToConst_.clear();
@@ -5288,6 +5370,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
                 paramArrayDims_[node.name] = d;
             }
             globalSigned_[node.name] = node.isSigned;
+            noteShort(globalShort_, node.name, node.isShort);
             globalPlainUnsigned_[node.name] = node.isPlainUnsigned;
             globalRegister_[node.name] = node.isRegister;
         };
@@ -5576,6 +5659,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         localTypeNames_[node.name] = resolvedGlobalTypeName;
         localPtrLevel_[node.name] = node.pointerLevel;
         localSigned_[node.name] = node.isSigned;
+        noteShort(localShort_, node.name, node.isShort);
         localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name); lintParamAt_.erase(node.name);
         localConst_[node.name] = node.isConst && node.pointerLevel == 0;
         localEnc_[node.name] = node.encoding;   // (#778)
@@ -5626,6 +5710,7 @@ void IRBuilder::visit(VariableDeclaration& node) {
         paramArrayDims_.erase(node.name);
     }
     localSigned_[node.name] = node.isSigned;
+    noteShort(localShort_, node.name, node.isShort);
     localPlainUnsigned_[node.name] = node.isPlainUnsigned; lintPlainParams_.erase(node.name); lintParamAt_.erase(node.name);
     localConst_[node.name] = node.isConst && node.pointerLevel == 0;
     localEnc_[node.name] = node.encoding;   // (#778)
@@ -8137,6 +8222,7 @@ void IRBuilder::visit(UnaryOperation& node) {
         inst.resultType = loadType;
         inst.src1 = src;
         inst.loc = loc(node);
+        inst.aliasClass = aliasClassOf(&node, loadType);
         emit(inst);
         lastValue_ = dest;
     } else if (node.op == "++" || node.op == "--" || node.op == "++_POST" || node.op == "--_POST") {
@@ -9468,6 +9554,7 @@ normal_call:
             localEnc_.clear();
             localTypes_.clear();
             localSigned_.clear();
+            localShort_.clear();
             localConst_.clear();
             localTypeNames_.clear();
             localPointsToConst_.clear();
@@ -9529,6 +9616,7 @@ normal_call:
                     paramArrayDims_.erase(p.name);
                 }
                 localSigned_[p.name] = p.isSigned;
+                noteShort(localShort_, p.name, p.isShort);
                 localConst_[p.name] = (p.pointerLevel == 0 && p.isConst);
                 localEnc_[p.name] = p.encoding;   // (#778)
                 if (p.pointerLevel > 0) {
@@ -11148,6 +11236,7 @@ void IRBuilder::visit(ArrayAccess& node) {
         load.resultType = finalType;
         load.src1 = addr;
         load.loc = loc(node);
+        load.aliasClass = aliasClassOf(&node, finalType);
         emit(load);
         lastValue_ = val;
     } else {
@@ -11270,6 +11359,7 @@ void IRBuilder::visit(MemberAccess& node) {
     load.resultType = loadType;
     load.src1 = addr;
     load.loc = loc(node);
+    if (bitWidth == 0 && sName.rfind("union ", 0) != 0) load.aliasClass = aliasClassOf(&node, loadType);
     emit(load);
 
     if (bitWidth > 0) {
@@ -12235,6 +12325,7 @@ void IRBuilder::visit(StructDefinition& node) {
         mi.isConst = m.isConst;
         mi.isVolatile = m.isVolatile;
         mi.encoding = m.encoding;
+        mi.isShort = m.isShort;
         mi.arrayDims = m.arrayDims;
         mi.bitWidth = m.bitWidth;
         mi.funcPtrSig = m.funcPtrSig;

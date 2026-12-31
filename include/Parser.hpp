@@ -30,6 +30,7 @@ public:
         // variable or pointer target of the type is volatile (#825)
         bool isVolatile = false;
         int encoding = -1;             // typedef __screen char scr_t; (#778)
+        bool isShort = false;          // typedef short s16 (#1351: short and int are other alias classes)
     };
 
     Parser(const std::vector<Token>& tokens);
@@ -85,6 +86,7 @@ private:
     // parseTypeSpecifier; the type parseVariableDeclaration read
     int pendingEncoding_ = -1;
     int varDeclEncoding_ = -1;
+    bool varDeclShort_ = false, varDeclTyped_ = false;   // (#1351)
     static int encodingOf(const std::string& word);   // __petscii 0, __ascii 1, __screen 2, else -1
     bool isEncodingAt(size_t i) const {
         return i < tokens.size() && tokens[i].type == TokenType::ATTRIBUTE && encodingOf(tokens[i].value) >= 0;
@@ -241,6 +243,7 @@ private:
         bool isUnsigned = false;
         bool isConst = false;
         bool isVolatile = false;
+        bool isShort = false;   // written short (named "int"; #1351's alias classes tell them apart)
         int pointerLevel = 0;
         std::vector<int> arrayDims;  // from typedef
         std::vector<std::string> vlaDimVars;  // run-time typedef dimensions (see TypeAlias)
