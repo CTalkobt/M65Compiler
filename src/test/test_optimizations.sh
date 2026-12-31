@@ -117,6 +117,25 @@ printf 'typedef unsigned char u8;\nstatic u8 xtime(u8 x) { return (u8)((x << 1) 
 $CC -S -Roptir $T/join.c -o $T/join.s 2>&1 | grep -q "^\[branch\] _f: join block inline_end" && pass || fail "an inlined call's join block is not merged"
 [ "$(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl')" = 1 ] && pass || fail "xtime(a) twice: the shift made $(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl') times"
 
+# a shift count passed a constant by some calls (#1345: puff2's bits(s, 1)):
+# those of the most frequent constant go to a static copy with it, the shift
+# by a constant there; none at -Os
+printf 'static unsigned long acc;\nstatic unsigned int take(unsigned char need) { unsigned int r = (unsigned int)(acc & ((1UL << need) - 1)); acc >>= need; return r; }\nunsigned int f(unsigned char k) { return take(1) + take(1) + take(5) + take(k); }\n' > $T/shc.c
+$CC -Roptir -S $T/shc.c -o $T/shc.s 2>&1 | grep -q "static copy _take__shc__shc for the 2 calls whose shift count need is 1" && pass || fail "a shift count's constant gets no static copy"
+$CC -Os -Roptir -S $T/shc.c -o $T/shc2.s 2>&1 | grep -q "shift count" && fail "-Os copies a function for a shift count" || pass
+
+# StaticInline (#1345): a static function called once is inlined on the IR
+# and removed; one called twice is not; a leaf with a loop stays out of a
+# caller that calls something else; none at -Os
+printf 'unsigned char a[8], b, c, d;\nvoid ext(void);\n#define BODY(k) b = (unsigned char)(k * 3 + a[k]); c = (unsigned char)(b ^ a[k + 1]); d = (unsigned char)(c + a[k + 2]); b ^= a[d & 7]; c += a[b & 7]; d ^= a[c & 7]; b += a[d & 7]; c ^= a[b & 7]; d += a[c & 7]; b ^= a[d & 7]; c += a[b & 7]; d ^= a[c & 7];\nstatic void once(unsigned char k) { BODY(k) }\nstatic void twice(unsigned char k) { BODY(k) }\nstatic void fill(void) { unsigned char i; for (i = 0; i < 8; i++) { a[i] = (unsigned char)(i * 5); b ^= a[i]; c += b; d ^= c; } }\nstatic void __attribute__((noinline)) kept(unsigned char k) { BODY(k) }\nvoid f(unsigned char k) { once(k); twice(k); twice(1); kept(k); }\nvoid g(void) { fill(); ext(); }\n' > $T/si.c
+out=$($CC -Roptir -S $T/si.c -o $T/si.s 2>&1)
+grep -q "^\[staticinline\] _kept__si" <<< "$out" && fail "a noinline function is inlined on the IR" || pass
+$CC -fno-inline-small-functions -Roptir -S $T/si.c -o $T/si3.s 2>&1 | grep -q "^\[staticinline\]" && fail "-fno-inline-small-functions inlines on the IR" || pass
+grep -q "^\[staticinline\] _once__si: removed" <<< "$out" && pass || fail "a static function called once is not inlined and removed"
+grep -q "^\[staticinline\] _twice__si" <<< "$out" && fail "a static function called twice is inlined" || pass
+grep -q "^\[staticinline\] _fill__si" <<< "$out" && fail "a leaf with a loop is inlined into a caller with other calls" || pass
+$CC -Os -Roptir -S $T/si.c -o $T/si2.s 2>&1 | grep -q "^\[staticinline\]" && fail "-Os inlines a static function on the IR" || pass
+
 # ca45 pass: tail calls (JSR + RTS -> JMP)
 printf 'void g(void);\nvoid f(void) { g(); }\n' > $T/tail.c
 $CC -c $T/tail.c -o $T/tail.o45 >/dev/null 2>&1

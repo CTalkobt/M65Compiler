@@ -287,6 +287,9 @@ struct Function {
     // inlining's rule: -fmax-inline-ir-size, no asm, labels, static locals
     // ...): ln45 inlines it into other files' code by the same rule (#1056)
     bool inlineCandidate = false;
+    // noinline, __far, optimize(off), a budget or an __inline_var: never
+    // copied into a caller, on the IR either (StaticInline, #1345)
+    bool noInline = false;
     // #pragma cc45 optimize(...) in effect at the definition: catalog name -> on/off
     std::map<std::string, bool> optOverrides;
     // The SAC entry copies the parameters through __zp_args / __sac_args and

@@ -154,6 +154,7 @@ void put(Out& o, const ir::Function& f) {
     putSet(o, f.asmRefs);
     o.b(f.isRecurse);
     o.b(f.inlineCandidate);
+    o.b(f.noInline);
     o.u(f.optOverrides.size());
     for (const auto& [k, v] : f.optOverrides) { o.str(k); o.b(v); }
     o.b(f.argLists);
@@ -388,6 +389,7 @@ void get(In& i, ir::Function& f) {
     getSet(i, f.asmRefs);
     f.isRecurse = i.b();
     f.inlineCandidate = i.b();
+    f.noInline = i.b();
     for (uint64_t n = i.u(); n; n--) { std::string k = i.str(); f.optOverrides[k] = i.b(); }
     f.argLists = i.b();
     f.inlineVars = i.b();

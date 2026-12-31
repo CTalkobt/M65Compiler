@@ -1,3 +1,4 @@
+#include "IRInline.hpp"
 #include <cstdio>
 #include "Logger.hpp"
 #include <functional>
@@ -1540,7 +1541,128 @@ void optimizeConstVariables(Module& mod) {
     }
 }
 
+// the static copies ConstArgClone made in this file (StaticInline inlines
+// one called twice as well, #1345)
+static std::set<std::string> constArgCopies;
+
+// A static function called once in its file (or a static copy of
+// ConstArgClone's called at most twice): its IR spliced into the caller
+// (IRInline's inlineCalls, ln45's across files), after ConstArgs put its
+// constants in, so the caller's passes see its code and constants (puff2's
+// bits(s, 1) copy in decode: no call, no argument list). IRBuilder inlines
+// on the syntax tree, up to -fmax-inline-ir-size, before the copies exist
+// (#1345)
+void optimizeStaticInline(Module& mod) {
+    std::set<std::string> addressTaken = addressTakenFunctions(mod);
+    std::map<std::string, int> calls;
+    std::set<std::string> named;   // (named other than by a direct call)
+    bool anyAsm = false;
+    for (const auto& fn : mod.functions)
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                bool call = (in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL;
+                if (call) calls[in.src1.name]++;
+                for (const Operand* o : {&in.dest, &in.src1, &in.src2})
+                    if (o->kind == OperandKind::GLOBAL && !(call && o == &in.src1)) named.insert(operandSymbol(o->name));
+                for (const auto& a : in.args) if (a.kind == OperandKind::GLOBAL) named.insert(operandSymbol(a.name));
+                if (in.op == Op::ASM_INLINE) anyAsm = true;
+            }
+    if (anyAsm) return;   // (asm may name a function)
+    for (const auto& g : mod.globals) {
+        for (const auto& l : g.initLabels) named.insert(l);
+        for (const auto& m : g.vtableMethodNames) named.insert(m);
+        for (const auto& [off, w] : g.initWords) named.insert(operandSymbol(w));
+    }
+    // a nested function's parent (its frame reached through the static
+    // chain: ADDR_UPLEVEL's operand names it) or a function that calls or
+    // names one (it passes its frame as the static link) stays: inlined,
+    // its frame would be its caller's
+    std::set<std::string> nestedNames, chained;
+    for (const auto& fn : mod.functions) if (fn.isNested) nestedNames.insert(fn.name);
+    for (const auto& fn : mod.functions)
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                bool touches = false;
+                auto see = [&](const Operand& o) {
+                    if (o.kind == OperandKind::FRAME_RELATIVE) chained.insert(o.name);
+                    if (o.kind == OperandKind::GLOBAL && nestedNames.count(operandSymbol(o.name))) touches = true;
+                };
+                see(in.dest); see(in.src1); see(in.src2);
+                for (const auto& a : in.args) see(a);
+                if (in.op == Op::ADDR_UPLEVEL) touches = true;
+                if (touches) chained.insert(fn.name);
+            }
+    std::map<std::string, const Function*> callees;
+    for (const auto& fn : mod.functions) {
+        if (chained.count(fn.name)) continue;
+        if (!fn.isStatic || fn.isWeak || fn.isMethod || fn.isNested || fn.isVariadic || fn.isInterrupt || fn.isNaked ||
+            fn.isRegparm || fn.isFar || fn.noOptimize || fn.noInline || fn.blocks.empty() || fn.name == "_main" ||
+            addressTaken.count(fn.name) || named.count(fn.name) || !runOn(fn, "StaticInline") ||
+            !runOn(fn, "InlineSmallFunctions"))
+            continue;
+        auto c = calls.find(fn.name);
+        if (c == calls.end()) continue;
+        if (c->second > (constArgCopies.count(fn.name) ? 2 : 1)) continue;
+        size_t n = 0;
+        bool ok = true;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                if (in.op != Op::NOP) n++;
+                if (in.op == Op::BR_INDIRECT || in.op == Op::VA_START || in.op == Op::TRAMPOLINE || in.op == Op::ADDR_LABEL)
+                    ok = false;
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL && in.src1.name == fn.name)
+                    ok = false;
+            }
+        if (!ok || n > 200 || !fn.addressTakenLabels.empty()) continue;
+        callees[fn.name] = &fn;
+    }
+    if (callees.empty()) return;
+    for (auto& fn : mod.functions) {
+        if (callees.count(fn.name) || fn.noOptimize || fn.isNested) continue;
+        std::map<std::string, const Function*> mine;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL && callees.count(in.src1.name))
+                    mine[in.src1.name] = callees[in.src1.name];
+        // a leaf with a loop stays out of a caller that still calls
+        // something else: a leaf's locals are zero-page registers, a
+        // non-leaf's not (sieve's loop in benchmark(): 10.7 -> 16.7 s)
+        bool otherCalls = false;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT) &&
+                    !(in.src1.kind == OperandKind::GLOBAL && mine.count(in.src1.name)))
+                    otherCalls = true;
+        if (otherCalls)
+            for (auto it = mine.begin(); it != mine.end();) {
+                const Function& c = *it->second;
+                bool leaf = true;
+                for (const auto& b : c.blocks)
+                    for (const auto& in : b.insts)
+                        if (in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT) leaf = false;
+                if (leaf && !naturalLoops(c).empty()) it = mine.erase(it);
+                else ++it;
+            }
+        if (mine.empty()) continue;
+        int k = inlineCalls(fn, mine);
+        if (k) trace("staticinline", fn.name, std::to_string(k) + " call(s) inlined");
+    }
+    // the inlined functions nothing calls now
+    std::set<std::string> left;
+    for (const auto& fn : mod.functions)
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL) left.insert(in.src1.name);
+    for (auto it = mod.functions.begin(); it != mod.functions.end();) {
+        if (callees.count(it->name) && !left.count(it->name)) {
+            trace("staticinline", it->name, "removed (every call inlined)");
+            it = mod.functions.erase(it);
+        } else ++it;
+    }
+}
+
 void optimizeConstArgs(Module& mod) {
+    constArgCopies.clear();
     for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
     std::set<std::string> addressTaken = addressTakenFunctions(mod);
     // A function other files may call, called in this one with the same
@@ -1653,7 +1775,139 @@ void optimizeConstArgs(Module& mod) {
                         if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
                             in.src1.name == name)
                             in.src1.name = copy.name;
+            constArgCopies.insert(copy.name);
             trace("constarg", name, "a static copy " + copy.name + " for this file's calls (a constant parameter)");
+            mod.functions.push_back(std::move(copy));
+        }
+    }
+    // A parameter that is a shift's count, passed a constant by some calls
+    // but not by all with one value (puff2's bits(s, need): bits(s, 1) for
+    // every bit of a Huffman code, bits(s, 5) ... elsewhere): the calls
+    // with its most frequent constant go to a static copy, which ConstArgs
+    // gives the constant, its shifts by a variable count then by a
+    // constant (one copy a function: the code is that much larger; #1345)
+    {
+        size_t n = mod.functions.size();
+        auto fit = mod.functions.begin();
+        for (size_t fi = 0; fi < n; fi++, ++fit) {
+            Function& fn = *fit;
+            if (fn.isWeak || fn.isMethod || fn.blocks.empty() || fn.isVariadic || fn.isInterrupt || fn.isNaked ||
+                fn.isRegparm || fn.isFar || fn.noOptimize || fn.name == "_main" || addressTaken.count(fn.name) ||
+                fn.paramTypes.empty() || !runOn(fn, "ConstArgClone"))
+                continue;
+            bool self = false;
+            size_t insts = 0;
+            for (const auto& b : fn.blocks)
+                for (const auto& in : b.insts) {
+                    insts++;
+                    if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                        in.src1.name == fn.name) self = true;
+                    if (in.op == Op::ASM_INLINE) self = true;
+                }
+            if (self || insts > 400) continue;
+            const std::string name = fn.name;
+            const size_t np = fn.paramTypes.size();
+            // the parameters a shift counts by (directly or through a
+            // conversion or copy)
+            std::set<uint32_t> shiftParams;
+            for (size_t p = 0; p < np; p++) {
+                std::set<uint32_t> from = {(uint32_t)p};
+                // (a variable set from it alone: a byte parameter kept in its slot)
+                std::set<uint32_t> slots;
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if (in.op == Op::STORE && in.src1.isVreg() && in.src1.vregId == p && in.src2.isVreg() &&
+                            fn.localSlotVregs.count(in.src2.vregId)) {
+                            int stores = 0;
+                            for (const auto& b2 : fn.blocks)
+                                for (const auto& i2 : b2.insts)
+                                    if ((i2.op == Op::STORE || i2.op == Op::STORE_ZP) && i2.src2.isVreg() &&
+                                        i2.src2.vregId == in.src2.vregId) stores++;
+                            if (stores == 1) slots.insert(in.src2.vregId);
+                        }
+                for (int round = 0; round < 3; round++)
+                    for (const auto& b : fn.blocks)
+                        for (const auto& in : b.insts) {
+                            if ((in.op == Op::SEXT || in.op == Op::ZEXT || in.op == Op::TRUNC || in.op == Op::COPY) &&
+                                in.dest.isVreg() && in.src1.isVreg() && from.count(in.src1.vregId))
+                                from.insert(in.dest.vregId);
+                            if ((in.op == Op::DEREF || in.op == Op::LOAD) && in.dest.isVreg() && in.src1.isVreg() &&
+                                slots.count(in.src1.vregId))
+                                from.insert(in.dest.vregId);
+                        }
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts)
+                        if ((in.op == Op::SHL || in.op == Op::SHR || in.op == Op::ASR || in.op == Op::LSL ||
+                             in.op == Op::LSR) && in.src2.isVreg() && from.count(in.src2.vregId))
+                            shiftParams.insert((uint32_t)p);
+            }
+            if (shiftParams.empty()) continue;
+            // (an immediate, or a vreg set once from a constant, through
+            // conversions and copies: take(1) for a byte is trunc(const 1))
+            auto constArg = [&](const Function& caller, const Inst& in, size_t p, int64_t& v) {
+                if (p >= in.args.size()) return false;
+                Operand a = in.args[p];
+                bool conv = false;   // (through a conversion: only a value it keeps, 0 .. 127)
+                for (int depth = 0; depth < 4; depth++) {
+                    if (a.isImm()) { v = a.immVal; return !conv || (v >= 0 && v <= 127); }
+                    if (!a.isVreg() || caller.localSlotVregs.count(a.vregId)) return false;
+                    int defs = 0;
+                    const Inst* d = nullptr;
+                    for (const auto& b2 : caller.blocks)
+                        for (const auto& i2 : b2.insts)
+                            if (i2.dest.isVreg() && i2.dest.vregId == a.vregId && i2.op != Op::BR_COND) { defs++; d = &i2; }
+                    if (defs != 1) return false;
+                    if (d->op == Op::CONST && d->src1.isImm()) { v = d->src1.immVal; return !conv || (v >= 0 && v <= 127); }
+                    if (d->op != Op::TRUNC && d->op != Op::ZEXT && d->op != Op::SEXT && d->op != Op::COPY) return false;
+                    if (d->op != Op::COPY) conv = true;
+                    a = d->src1;
+                }
+                return false;
+            };
+            size_t bestP = 0;
+            int64_t bestV = 0;
+            int bestN = 0;
+            for (uint32_t p : shiftParams) {
+                std::map<int64_t, int> byVal;
+                int calls = 0;
+                for (const auto& caller : mod.functions)
+                    for (const auto& b : caller.blocks)
+                        for (const auto& in : b.insts)
+                            if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                                in.src1.name == name) {
+                                calls++;
+                                int64_t v;
+                                if (constArg(caller, in, p, v)) byVal[v]++;
+                            }
+                // (all with one constant: ConstArgs' own, or ConstArgClone's)
+                if (byVal.size() == 1 && byVal.begin()->second == calls) continue;
+                for (const auto& [v, k] : byVal)
+                    if (k > bestN) { bestN = k; bestV = v; bestP = p; }
+            }
+            if (!bestN) continue;
+            std::string tag = mod.sourceFile;
+            size_t slash = tag.find_last_of("/\\");
+            if (slash != std::string::npos) tag = tag.substr(slash + 1);
+            size_t dot = tag.find('.');
+            if (dot != std::string::npos) tag = tag.substr(0, dot);
+            for (auto& c : tag) if (!isalnum((unsigned char)c)) c = '_';
+            Function copy = fn;
+            copy.name = name + "__" + (tag.empty() ? std::string("k") : tag);
+            bool clash = false;
+            for (const auto& g : mod.functions) if (g.name == copy.name) clash = true;
+            if (clash) continue;
+            copy.isStatic = true;
+            for (auto& caller : mod.functions)
+                for (auto& b : caller.blocks)
+                    for (auto& in : b.insts) {
+                        int64_t v;
+                        if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
+                            in.src1.name == name && constArg(caller, in, bestP, v) && v == bestV)
+                            in.src1.name = copy.name;
+                    }
+            constArgCopies.insert(copy.name);
+            trace("constarg", name, "a static copy " + copy.name + " for the " + std::to_string(bestN) +
+                  " calls whose shift count " + fn.paramNames[bestP] + " is " + std::to_string(bestV));
             mod.functions.push_back(std::move(copy));
         }
     }
@@ -2369,13 +2623,16 @@ void optimizeAlgebraic(Module& mod) {
                     (inst.src1.isVreg() && !fn.localSlotVregs.count(inst.src1.vregId) &&
                      !fn.memoryVregs.count(inst.src1.vregId));
                 if (!baseOk) continue;
-                int64_t off = idx * inst.args[0].immVal;
+                // (its elemOffset too: a member's offset in the global, as
+                // LoopStrengthReduction's start value carries it at link time)
+                int64_t off = idx * inst.args[0].immVal + inst.elemOffset;
                 trace("algebraic", fn.name, "v" + std::to_string(inst.dest.vregId) +
                       " = ADDR_ELEM [const " + std::to_string(idx) + "] → ADD +" + std::to_string(off), inst.loc);
                 inst.op = Op::ADD;
                 inst.resultType = Type::PTR;
                 inst.src2 = Operand::imm(off & 0xFFFF, Type::I16);
                 inst.args.clear();
+                inst.elemOffset = 0;
             }
         }
 
@@ -9759,6 +10016,10 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         {"LoopStrengthReduction", optimizeLoopStrengthReduction},
         // after it: its pointers' invariant indices into their starts (#1272)
         {"LoopIndexFold",     optimizeLoopIndexFold},
+        // (after the loop passes, which a callee's loops had with its
+        // constants: inlined, the bound is a store into its parameter;
+        // #1345)
+        {"StaticInline",      optimizeStaticInline},
         {"CopyPropagation",   optimizeCopyChains},
         // again: copies merged (a ?: result's definitions are one vreg now),
         // and the copies its narrowing leaves

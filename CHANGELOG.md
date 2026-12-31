@@ -4,6 +4,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a static copy for a constant shift count; static functions inlined on the IR (#1345)
+
+- `StaticInline` (`-fstatic-inline`, `-O2`, not `-Os`): a static function called once in its file (or
+  a `ConstArgClone` copy called at most twice), up to 200 IR instructions, is spliced into its caller
+  on the IR (ln45's inliner, `IRInline`) after the loop passes, and removed. A leaf with a loop is not
+  inlined into a caller that calls anything else (its locals would leave zero page), nor is a nested
+  function's parent or a function that calls one (the static chain), nor `noinline`, nor anything with
+  `-fno-inline-small-functions`. MEGA65 at 1 MHz:
+  crc8 2.00 → 1.46 s, puff2 17.0 → 16.2 s (+373 bytes), aes256 22.6 → 22.5 s.
+- Fix: an element address with a constant index (`ADDR_ELEM @g, 0, size`) became `g + index * size`
+  without the member's offset it carried (`elemOffset`): a loop over `s.items[i]` that ln45's
+  link-time passes strength-reduced started its pointer at `&s`, not `&s.items[0]`.
+
+- A function whose parameter is a shift's count, passed a constant by some calls but not by all with
+  one value, gets a static copy for the calls with its most frequent constant, where ConstArgs makes
+  the shifts constant (part of `ConstArgClone`, `-O2`, not `-Os`): puff2's `bits(s, 1)` for each bit
+  of a Huffman code. puff2 on the MEGA65 at 1 MHz: 21.5 → 17.0 s, +262 bytes.
+
 ### cc45: puff2's bit reader, aes256's InvMixColumns (#1345)
 
 - A pointer parameter + a byte constant used only as a load's or store's address stays in the loop

@@ -202,6 +202,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "StaticInline", "Static Function Inlining (IR)",
+        "A static function called once in its file (or a ConstArgClone copy called at most twice), up to 200 IR instructions, spliced into its caller after ConstArgs (#1345)",
+        OptimizationCategory::SPEED, 2, -1, "-fstatic-inline", true, 3
+    });
+
+    catalog_.push_back({
         "LoopUnrollSmall", "Small Loop Unrolling",
         "A counted loop of at most 4 passes (AES's 4 x 4 state) unrolled when the copies are estimated to fit twice -fmax-unroll-bytes; -floop-unrolling (from -O4) unrolls every loop that fits (off at -Os; #1345)",
         OptimizationCategory::SPEED, 2, -1, "-floop-unroll-small", true, 3
@@ -412,6 +418,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"LoopIndexFold",        OptimizationImpl::IR_PASS,   "", 1},
         {"ConstArgClone",        OptimizationImpl::IR_PASS,   "", 1},
         {"LoopUnrollSmall",      OptimizationImpl::IR_PASS,   "", 1},
+        {"StaticInline",         OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
