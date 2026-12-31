@@ -226,6 +226,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "IncrementSink", "Post-Increment Sinking",
+        "x++ whose old value is read after it (t = x; x = t + 1; ...t...): the update moved after the old value's last use in the block, so the two share one location (#1353)",
+        OptimizationCategory::SPEED, 1, -1, "-fsink-increments", true, 3
+    });
+
+    catalog_.push_back({
         "LoopUnrollSmall", "Small Loop Unrolling",
         "A counted loop of at most 4 passes (AES's 4 x 4 state) unrolled when the copies are estimated to fit twice -fmax-unroll-bytes; -floop-unrolling (from -O4) unrolls every loop that fits (off at -Os; #1345)",
         OptimizationCategory::SPEED, 2, -1, "-floop-unroll-small", true, 3
@@ -440,6 +446,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"ScalarPromotion",      OptimizationImpl::IR_PASS,   "", 1},
         {"StrictAliasing",       OptimizationImpl::IR_PASS,   "", 1},
         {"KnownBits",            OptimizationImpl::IR_PASS,   "", 1},
+        {"IncrementSink",        OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
