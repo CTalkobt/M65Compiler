@@ -299,6 +299,7 @@ private:
     void emitMethodCall(const std::string& mangledName, std::vector<ir::Operand> args, const ir::SourceLoc& sl,
                         const ir::Operand* sretBuf = nullptr, const ir::Operand* sretAddr = nullptr);
     std::map<std::string, std::shared_ptr<FuncPtrSignature>> fnPtrSigs_;  // function-pointer variables
+    std::map<std::string, std::shared_ptr<FuncPtrSignature>> fnPtrPointeeSigs_;  // fp *p: what *p is (#1341)
     std::map<std::string, std::vector<int>> paramAggSizes_;  // per function: by-copy aggregate param sizes (0 = scalar)
     std::set<std::string> aggCopyParams_;  // current function's by-copy aggregate params
     ir::Operand evalArgument(Expression* arg, int aggSize, const ir::SourceLoc& sl);
@@ -314,11 +315,18 @@ private:
     // argument of a library ZP routine, a __fastcall__ pointer)
     std::string fnValueLabel(const std::string& name, const std::string& label);
     bool rawFnValue_ = false;
-    struct RawFnValue {   // rawFnValue_ = v for a scope
+    // rawFnValue_ for a scope: exactly v where a value's destination type is
+    // known (a declaration, an assignment, a call's argument, a struct member:
+    // a plain pointer there is not raw whatever encloses it, #1341); else v
+    // or the enclosing scope's (a cast to a __fastcall__ pointer)
+    struct RawFnValue {
         bool& f; bool old;
-        RawFnValue(bool& flag, bool v) : f(flag), old(flag) { f = v || old; }
+        RawFnValue(bool& flag, bool v, bool exact = true) : f(flag), old(flag) { f = exact ? v : (v || old); }
         ~RawFnValue() { f = old; }
     };
+    // the function-pointer signature of an lvalue (a variable, a struct
+    // member, an element of an array of them), nullptr when not known
+    std::shared_ptr<FuncPtrSignature> lvalueFpSig(Expression* e);
     // Functions the unit declares or defines at file scope (a call without a
     // prototype to one of the library's ZP assembly routines uses the ZP
     // convention only when the unit has no function of that name)

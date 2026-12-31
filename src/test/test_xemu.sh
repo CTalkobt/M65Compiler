@@ -6249,6 +6249,14 @@ for fa in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
     xemu_case "FAIL: test_frame_address_xemu.c $faname (compilation/linking failed)" "src/test-resources/test_frame_address_xemu.c" "build/test/test_frame_address_${faname}_xemu.prg" "$faflags" -- "test_frame_address_$faname" "build/test/test_frame_address_${faname}_xemu.prg" "C0C0" 4 "01 01 01 AA"
 done
 
+# A ZP function's address reaches a __fastcall__ pointer as itself wherever it
+# gets it (member, element, *pp, a pointer parameter, initializer lists, casts)
+# and a plain pointer the s2z bridge, also inside a ZP routine's argument (#1341)
+for fd in "zp|" "stack|-fno-zpcall" "stackO0|-fno-zpcall -O0" "stackO1|-fno-zpcall -O1"; do
+    fdname=${fd%%|*}; fdflags=${fd#*|}
+    xemu_case "FAIL: test_fastcall_dest_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fastcall_dest_xemu.c" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "$fdflags" -- "test_fastcall_dest_$fdname" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: ca45 simulated instructions (assembled directly with ca45, no linker)
 # Test: ca45 forgets register/base-page knowledge after Q, indexed/indirect and RMW instructions
 echo "Testing test_ca45_tracking_xemu.s45 (ca45 machine-state tracking)..."

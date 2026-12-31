@@ -231,6 +231,8 @@ public:
     bool isSigned = false;
     bool isVolatile = false;    // (volatile T *): what the pointer reaches is volatile (cl45)
     int encoding = -1;          // (__petscii char *) ... (#778); -1 a plain char
+    // (__fastcall__ void (*)(int)) f: a ZP function's own address (#1341)
+    bool fastcallPtr = false;
     std::unique_ptr<Expression> expression;
     CastExpression(const std::string& t, int p, bool s, std::unique_ptr<Expression> e)
         : targetType(t), pointerLevel(p), isSigned(s), expression(std::move(e)) {}
@@ -305,6 +307,8 @@ public:
     int arraySize() const { if (arrayDims.empty()) return -1; int s=1; for (int d:arrayDims) s*=d; return s; }
     bool isFunctionPointer = false;
     std::shared_ptr<FuncPtrSignature> funcPtrSig; // non-null when isFunctionPointer
+    // fp *p, fp a function pointer type: fp's signature (what *p is, #1341)
+    std::shared_ptr<FuncPtrSignature> pointeeFpSig;
     int addressSpace = 0;  // Phase 97: Address space (0=DEFAULT, 1=ZP, 2=ABS, 3=FAR)
     // __noescape (__attribute__((noescape))): a constant whose address
     // is used only by its object's code: kept with that code (an overlay's)
@@ -564,6 +568,7 @@ struct Parameter {
     bool isPointerConst = false;
     bool isFunctionPointer = false;
     std::shared_ptr<FuncPtrSignature> funcPtrSig;
+    std::shared_ptr<FuncPtrSignature> pointeeFpSig;   // fp *pp: fp's signature (#1341)
     // int a[n++]: a non-constant array size, evaluated on entry for its side
     // effects (C11 6.9.1p10); the parameter itself is a pointer
     std::shared_ptr<Expression> vlaSizeExpr;

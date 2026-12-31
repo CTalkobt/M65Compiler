@@ -2592,6 +2592,8 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     signedDefault_ = node.signedDefault;
     for (const auto& p : node.parameters) {
         if (p.isFunctionPointer && p.funcPtrSig) fnPtrSigs_[p.name] = p.funcPtrSig;
+        if (p.pointeeFpSig) fnPtrPointeeSigs_[p.name] = p.pointeeFpSig;   // (#1341)
+        else fnPtrPointeeSigs_.erase(p.name);
         bool byCopy = aggregateBlockSize(p.type, p.pointerLevel) > 0;
         if (byCopy) aggCopyParams_.insert(p.name);
         ir::Type pt = byCopy ? ir::Type::PTR : mapType(p.type, p.pointerLevel);
@@ -3069,7 +3071,9 @@ int IRBuilder::aggregateBlockSize(const std::string& typeName, int pointerLevel)
 // a global array or a function (optionally cast). Returns the assembler label,
 // or "" when the expression isn't such an address.
 std::string IRBuilder::staticAddressLabel(Expression* e) {
-    while (auto* c = dynamic_cast<CastExpression*>(e)) e = c->expression.get();
+    bool fcCast = false;   // (__fastcall__ void (*)(int))f: f's own address (#1341)
+    while (auto* c = dynamic_cast<CastExpression*>(e)) { fcCast = fcCast || c->fastcallPtr; e = c->expression.get(); }
+    RawFnValue rawCast(rawFnValue_, fcCast, false);
     bool addrOf = false;
     if (auto* u = dynamic_cast<UnaryOperation*>(e)) {
         if (u->op != "&") return "";
@@ -3241,7 +3245,9 @@ int IRBuilder::pointeeStride(Expression* e) {
 // a function or array name, &x (globals and local statics)
 bool IRBuilder::constAddress(Expression* e, std::string& label, int& off) {
     Expression* inner = e;
-    while (auto* c = dynamic_cast<CastExpression*>(inner)) inner = c->expression.get();
+    bool fcCast = false;   // (__fastcall__ void (*)(int))f: f's own address (#1341)
+    while (auto* c = dynamic_cast<CastExpression*>(inner)) { fcCast = fcCast || c->fastcallPtr; inner = c->expression.get(); }
+    RawFnValue rawCast(rawFnValue_, fcCast, false);
     // A pointer made from an integer ((T *)0 in offsetof): no label
     if (auto* il = dynamic_cast<IntegerLiteral*>(inner); il && (il->castPointerLevel > 0 || inner != e)) {
         label.clear();
@@ -3735,6 +3741,8 @@ bool IRBuilder::fillAggregate(InitImageCtx& c, int off, const std::string& type,
         }
         const IRMemberInfo& mi = si->members.at(order[m]);
         size_t before = idx;
+        // a __fastcall__ pointer member: a function's own address (#1341)
+        RawFnValue rawMember(rawFnValue_, mi.funcPtrSig && mi.funcPtrSig->isFastcall);
         if (mi.bitWidth > 0) {
             if (!initScalar(c, off + mi.offset, mi.type, 0, mi.bitWidth, mi.bitOffset, list.elements[idx].get()))
                 return false;
@@ -5026,6 +5034,8 @@ void IRBuilder::visit(VariableDeclaration& node) {
     }
     if (node.isMaybeUnused && currentFunc_) maybeUnused_.insert(node.name);   // (#803)
     if (node.isFunctionPointer && node.funcPtrSig) fnPtrSigs_[node.name] = node.funcPtrSig;
+    if (node.pointeeFpSig) fnPtrPointeeSigs_[node.name] = node.pointeeFpSig;   // (#1341)
+    else fnPtrPointeeSigs_.erase(node.name);
     // a run-time array size needs automatic storage
     if ((!currentFunc_ || node.isStatic) && !node.isExtern) {
         for (const auto& d : node.vlaDimExprs)
@@ -6234,13 +6244,10 @@ bool IRBuilder::pointerNeverChanges(const std::string& name) {
 }
 
 void IRBuilder::visit(Assignment& node) {
-    // stored in a __fastcall__ pointer: a function's own address (#1335)
-    bool fcTarget = false;
-    if (auto* tv = dynamic_cast<VariableReference*>(node.target.get())) {
-        auto sit = fnPtrSigs_.find(tv->name);
-        fcTarget = sit != fnPtrSigs_.end() && sit->second && sit->second->isFastcall;
-    }
-    RawFnValue rawStore(rawFnValue_, fcTarget);
+    // stored in a __fastcall__ pointer (a variable, a member, an element): a
+    // function's own address (#1335, #1341)
+    auto tsig = lvalueFpSig(node.target.get());
+    RawFnValue rawStore(rawFnValue_, tsig && tsig->isFastcall);
     if (lintReport && node.op == "=" && !lintSeen_.count(&node)) {
         lintSeen_.insert(&node);
         std::string tn;
@@ -8259,6 +8266,7 @@ void IRBuilder::visit(UnaryOperation& node) {
 }
 
 void IRBuilder::visit(CastExpression& node) {
+    RawFnValue rawCast(rawFnValue_, node.fastcallPtr, false);   // (#1341)
     if (farUsed_ && emitNearCast(node)) return;
     // (wide)integer: the integer converted, as `__int128 z = k;` converts it
     // (the integer was taken as the struct's address: (__int128)0 copied the
@@ -8344,6 +8352,29 @@ void IRBuilder::visit(CastExpression& node) {
 // The signature of the function pointer a call goes through (a variable, an
 // array element, a struct member; (*fp)(...) too), or null for a direct call
 // or an unknown one; calleeName is the function or variable called
+std::shared_ptr<FuncPtrSignature> IRBuilder::lvalueFpSig(Expression* e) {
+    // *pp = f, pp[0] = f: what pp reaches (fp *pp)
+    Expression* p = nullptr;
+    if (auto* u = dynamic_cast<UnaryOperation*>(e); u && u->op == "*") p = u->operand.get();
+    if (auto* aa = dynamic_cast<ArrayAccess*>(e)) p = aa->arrayExpr.get();
+    if (auto* pv = dynamic_cast<VariableReference*>(p)) {
+        auto fit = fnPtrPointeeSigs_.find(pv->name);
+        if (fit != fnPtrPointeeSigs_.end()) return fit->second;
+    }
+    if (auto* vr = dynamic_cast<VariableReference*>(e)) {
+        auto fit = fnPtrSigs_.find(vr->name);
+        return fit != fnPtrSigs_.end() ? fit->second : nullptr;
+    }
+    if (auto* ma = dynamic_cast<MemberAccess*>(e))
+        if (const IRMemberInfo* mi = arrayMemberOf(ma)) return mi->funcPtrSig;
+    if (auto* aa = dynamic_cast<ArrayAccess*>(e)) {
+        Expression* b = aa->arrayExpr.get();
+        while (auto* inner = dynamic_cast<ArrayAccess*>(b)) b = inner->arrayExpr.get();
+        return lvalueFpSig(b);
+    }
+    return nullptr;
+}
+
 std::shared_ptr<FuncPtrSignature> IRBuilder::callSignature(FunctionCall& node, std::string& calleeName) {
     calleeName = node.name;
     Expression* e = node.callExpr.get();

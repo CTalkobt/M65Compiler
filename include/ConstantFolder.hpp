@@ -415,6 +415,7 @@ public:
             auto c = std::make_unique<CastExpression>(node.targetType, node.pointerLevel, node.isSigned, std::move(operand));
             c->encoding = node.encoding;   // (#778)
             c->isVolatile = node.isVolatile;   // ((volatile T *)e: #1230)
+            c->fastcallPtr = node.fastcallPtr;   // (#1341)
             lastExpr = copyPos(std::move(c), node);
         }
     }
@@ -514,6 +515,7 @@ public:
         decl->ptrArrayDims = node.ptrArrayDims;
         decl->isFunctionPointer = node.isFunctionPointer;
         decl->funcPtrSig = node.funcPtrSig;
+        decl->pointeeFpSig = node.pointeeFpSig;   // (#1341)
         decl->addressSpace = node.addressSpace;  // Phase 97: Preserve address space qualifier
         decl->isNoescape = node.isNoescape;
         decl->section = node.section;

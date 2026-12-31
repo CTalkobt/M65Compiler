@@ -1731,6 +1731,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             bool pTsPtrConst = false;        // T *const read with the type (see below)
             // __fastcall__ void (*put)(int): parseFuncPtrParams reads it (#1335)
             while (match(TokenType::FASTCALL)) {}
+            std::shared_ptr<FuncPtrSignature> pAliasSig;   // fp *pp: fp's signature (#1341)
 
             {
                 auto ts = parseTypeSpecifier();
@@ -1758,6 +1759,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                         pTypedefDims = ts.arrayDims;
                         pTypeStars = ts.starsParsed;
                     }
+                    if (ts.fnPtrAlias) pAliasSig = ts.funcPtrSig;
                     if (ts.isFunctionPointer) {
                         // Typedef'd function pointer parameter (the name optional in a
                         // prototype: void g(fp);, #402)
@@ -1977,6 +1979,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                 pIsVolatile = pIsPointerConst = false;
             }
             params.push_back({pType, pPtrLevel, pIsSigned, pName, pIsVolatile, pIsConst, pIsPointerConst, false, nullptr});
+            if (pAliasSig && pPtrLevel == 2) params.back().pointeeFpSig = pAliasSig;   // fp *pp (#1341)
             params.back().isPlainUnsigned = pPlain && pPtrLevel == 0;
             params.back().encoding = pEncoding;
             params.back().isMaybeUnused = pendingUnused_;   // (#803)
@@ -3217,6 +3220,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclaration(bool isVolatile, boo
 }
 
 std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile, bool isConst, bool isStatic, bool isRegister, bool isStriped) {
+    std::shared_ptr<FuncPtrSignature> fpPointeeSig;   // fp *p: fp's signature (#1341)
     int constexprSign = -1;
     const bool isConstexpr = declIsConstexpr(pos, constexprSign);   // (#804)
     std::unique_ptr<Expression> alignmentExpr = nullptr;
@@ -3329,6 +3333,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
                             ts.isFunctionPointer = false;
                             type = "void";
                             basePtrLevel = 1;
+                            fpPointeeSig = ts.funcPtrSig;   // (what *p is, #1341)
                         } else {
                             ts.isFunctionPointer = true;
                             type = "void";
@@ -3602,6 +3607,7 @@ std::unique_ptr<Statement> Parser::parseVariableDeclarationImpl(bool isVolatile,
     bool declSigned = isSigned;
     bool farPtr = farPointer(declType, ptrLevel, addressSpace, declSigned, farInner);
     auto decl = setPos(std::make_unique<VariableDeclaration>(declType, name, ptrLevel), typeToken);
+    if (ptrLevel == 2) decl->pointeeFpSig = fpPointeeSig;   // fp *p: void ** (#1341)
     hideEnumConstant(name);
     if (!rowDims.empty()) decl->ptrArrayDims = rowDims;
     if (isVla) {
@@ -4064,7 +4070,9 @@ std::unique_ptr<StructDefinition> Parser::parseStructDefinition(bool isUnion) {
         bool mIsVolatile = false;
         int mEncoding = -1;   // (#778)
         bool baseVolatileOf = false;   // (the base type's: before the type, or the typedef's)
-        while (match(TokenType::VOLATILE) || match(TokenType::CONST) || match(TokenType::RESTRICT)) {
+        // (__fastcall__ void (*put)(int): parseFuncPtrParams reads it, #1341)
+        while (match(TokenType::VOLATILE) || match(TokenType::CONST) || match(TokenType::RESTRICT) ||
+               match(TokenType::FASTCALL)) {
             if (tokens[pos-1].type == TokenType::CONST) mIsConst = true;
             if (tokens[pos-1].type == TokenType::VOLATILE) mIsVolatile = true;
         }
@@ -4701,6 +4709,15 @@ std::unique_ptr<Expression> Parser::parseUnary() {
         size_t savedPos = pos;
         const Token& startToken = tokens[pos];
         advance(); // consume '('
+        // (__fastcall__ void (*)(int)): a __fastcall__ function pointer (#1341)
+        bool castFastcall = false;
+        if (peek().type == TokenType::FASTCALL) {
+            size_t q = pos;
+            while (q < tokens.size() && tokens[q].type == TokenType::FASTCALL) q++;
+            pos = q;
+            if (isTypeStartToken()) castFastcall = true;
+            else pos = savedPos + 1;
+        }
         bool isCast = false;
         std::string castType;
         bool castSigned = false;
@@ -4837,6 +4854,7 @@ std::unique_ptr<Expression> Parser::parseUnary() {
             auto castNode = std::make_unique<CastExpression>(castType, castPtrLevel, castSigned, std::move(operand));
             castNode->isVolatile = castVolatile;
             castNode->encoding = castEncoding;
+            castNode->fastcallPtr = castFastcall;
             return setPos(std::move(castNode), startToken);
         } else {
             pos = savedPos; // backtrack, let parsePrimary handle it as parenthesized expr
