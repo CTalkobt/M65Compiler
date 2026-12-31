@@ -23,6 +23,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   spelling (the parser names both `int`).
 - Tests `test_scalar_promo_xemu.c` and switch tests.
 
+### Build: the parallel library build's race on c45_stack.lib (#1356)
+
+- ar45 writes an archive beside it and renames it into place, and the library rules no longer delete it first
+  (`c45_zp.lib` is copied the same way): a cc45 job still compiling while the library is made again, which
+  reads it for `--call-times`, sees the whole old library or the whole new one. It failed now and then with
+  `ca45: error: --call-times=…/c45_stack.lib: cannot be read`. Tested in `test_ar45.sh`.
+
 ### cc45: a byte load read in the op after it (#1345)
 
 - A byte load whose one use is the `xor` / `and` / `or` / `add` right after it is read by the op itself,
