@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a ZP function's address into every kind of `__fastcall__` destination (#1341)
+
+- In a `-fno-zpcall` file a `__fastcall__` pointer set through a struct member, an array element, `*pp`, a
+  struct or array initializer list or a cast got the s2z bridge, and a call through it lost its arguments.
+  These now get the function's own address. Each value goes by its own destination: a plain pointer
+  argument of a call nested in a ZP routine's argument gets the bridge (the raw rule leaked into it).
+- `__fastcall__` is accepted on struct members and before the type in a cast; the constant folder keeps
+  it. The two kinds of address comparing unequal is documented as a limitation in `doc/bin/cc45.md`.
+- New test `test_fastcall_dest_xemu.c` (ZP, stack, stack -O0, stack -O1).
+
 ### cc45/ln45: ZP functions called through plain pointers in stack-convention code (#1335)
 
 - In a `-fno-zpcall` file, `void (*p)(int) = exit; p(42);` pushed 42 on the stack and jumped to the
