@@ -15,7 +15,8 @@
  *       initializer of a plain-typed object)
  *   [6] a plain pointer parameter of a call that is itself an argument of a
  *       __fastcall__ function: the bridge (the call is stack-convention)
- *   [7] $AA sentinel
+ *   [7] assigned through a pointer parameter (void set(zp_fn *pp) { *pp = rec; })
+ *   [8] $AA sentinel
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
 #define N __attribute__((noinline))
@@ -39,6 +40,9 @@ N static int via(zp_fn f, int v) { got = 0; f(v); return got == v; }
 /* a plain (stack-convention) pointer parameter: called with stack arguments */
 N static int plain_call(void (*f)(int), int v) { got = 0; f(v); return got == v; }
 N __fastcall__ int zp_and(int a, int b) { return a && b; }
+
+/* hands a callback back through a pointer parameter */
+N static void set(zp_fn *pp) { *pp = rec; }
 
 int main(void) {
     struct ops s;
@@ -73,6 +77,10 @@ int main(void) {
        is an argument of the __fastcall__ zp_and */
     OUT[6] = zp_and(plain_call(rec, 0x780B), 1);
 
-    OUT[7] = 0xAA;
+    one = 0;
+    set(&one);
+    OUT[7] = via(one, 0x890C);
+
+    OUT[8] = 0xAA;
     return 0;
 }

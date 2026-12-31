@@ -6242,11 +6242,11 @@ for fa in "zp|" "stack|-fno-zpcall" "O0|-O0" "O1|-O1"; do
 done
 
 # A ZP function's address reaches a __fastcall__ pointer as itself wherever it
-# gets it (member, element, *pp, initializer lists, casts) and a plain pointer
-# the s2z bridge, also inside a ZP routine's argument (#1341)
+# gets it (member, element, *pp, a pointer parameter, initializer lists, casts)
+# and a plain pointer the s2z bridge, also inside a ZP routine's argument (#1341)
 for fd in "zp|" "stack|-fno-zpcall" "stackO0|-fno-zpcall -O0" "stackO1|-fno-zpcall -O1"; do
     fdname=${fd%%|*}; fdflags=${fd#*|}
-    xemu_case "FAIL: test_fastcall_dest_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fastcall_dest_xemu.c" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "$fdflags" -- "test_fastcall_dest_$fdname" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_fastcall_dest_xemu.c $fdname (compilation/linking failed)" "src/test-resources/test_fastcall_dest_xemu.c" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "$fdflags" -- "test_fastcall_dest_$fdname" "build/test/test_fastcall_dest_${fdname}_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
 done
 
 # Test: ca45 simulated instructions (assembled directly with ca45, no linker)

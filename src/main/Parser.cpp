@@ -1731,6 +1731,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
             bool pTsPtrConst = false;        // T *const read with the type (see below)
             // __fastcall__ void (*put)(int): parseFuncPtrParams reads it (#1335)
             while (match(TokenType::FASTCALL)) {}
+            std::shared_ptr<FuncPtrSignature> pAliasSig;   // fp *pp: fp's signature (#1341)
 
             {
                 auto ts = parseTypeSpecifier();
@@ -1758,6 +1759,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                         pTypedefDims = ts.arrayDims;
                         pTypeStars = ts.starsParsed;
                     }
+                    if (ts.fnPtrAlias) pAliasSig = ts.funcPtrSig;
                     if (ts.isFunctionPointer) {
                         // Typedef'd function pointer parameter (the name optional in a
                         // prototype: void g(fp);, #402)
@@ -1977,6 +1979,7 @@ std::unique_ptr<FunctionDeclaration> Parser::parseFunctionDeclaration() {
                 pIsVolatile = pIsPointerConst = false;
             }
             params.push_back({pType, pPtrLevel, pIsSigned, pName, pIsVolatile, pIsConst, pIsPointerConst, false, nullptr});
+            if (pAliasSig && pPtrLevel == 2) params.back().pointeeFpSig = pAliasSig;   // fp *pp (#1341)
             params.back().isPlainUnsigned = pPlain && pPtrLevel == 0;
             params.back().encoding = pEncoding;
             params.back().isMaybeUnused = pendingUnused_;   // (#803)

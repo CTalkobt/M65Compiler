@@ -2592,6 +2592,8 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     signedDefault_ = node.signedDefault;
     for (const auto& p : node.parameters) {
         if (p.isFunctionPointer && p.funcPtrSig) fnPtrSigs_[p.name] = p.funcPtrSig;
+        if (p.pointeeFpSig) fnPtrPointeeSigs_[p.name] = p.pointeeFpSig;   // (#1341)
+        else fnPtrPointeeSigs_.erase(p.name);
         bool byCopy = aggregateBlockSize(p.type, p.pointerLevel) > 0;
         if (byCopy) aggCopyParams_.insert(p.name);
         ir::Type pt = byCopy ? ir::Type::PTR : mapType(p.type, p.pointerLevel);

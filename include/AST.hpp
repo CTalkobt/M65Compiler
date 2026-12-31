@@ -568,6 +568,7 @@ struct Parameter {
     bool isPointerConst = false;
     bool isFunctionPointer = false;
     std::shared_ptr<FuncPtrSignature> funcPtrSig;
+    std::shared_ptr<FuncPtrSignature> pointeeFpSig;   // fp *pp: fp's signature (#1341)
     // int a[n++]: a non-constant array size, evaluated on entry for its side
     // effects (C11 6.9.1p10); the parameter itself is a pointer
     std::shared_ptr<Expression> vlaSizeExpr;
