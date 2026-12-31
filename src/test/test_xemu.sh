@@ -2660,7 +2660,7 @@ done
 for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
     IFS='|' read -r ccname ccconv ccopt <<< "$ccmode"
     echo "Testing test_const_clone_xemu.c ($ccname; #1345)..."
-    xemu_case "FAIL: test_const_clone_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_const_clone_xemu.c" "build/test/test_const_clone_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_const_clone_$ccname" "build/test/test_const_clone_${ccname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+    xemu_case "FAIL: test_const_clone_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_const_clone_xemu.c" "build/test/test_const_clone_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_const_clone_$ccname" "build/test/test_const_clone_${ccname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
 # Test: dispatch's size: sei / cli asm leaves parameters in the parameter

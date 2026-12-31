@@ -9,7 +9,8 @@
  *   +1 fill(n) of a byte array: the fill (a DMA job) and n returned
  *   +2 a 4 x 4 state through a table, loops of 4 (unrolled), one of 5
  *   +3 a 3-pass loop with a break, and one whose count is a variable
- *   +4 $AA
+ *   +4 bit flags through two leaves called twice each (inlined at -O2)
+ *   +5 $AA
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
 typedef unsigned char u8;
@@ -20,6 +21,10 @@ u8 big[700];
 u8 tab[256];
 u8 st[4][4];
 volatile u8 vthree = 3;
+u8 bits[64];
+
+static u8 bit_get(unsigned int i) { return (bits[i >> 3] & (u8)(1 << (i & 7))) != 0; }
+static void bit_clr(unsigned int i) { bits[i >> 3] &= (u8)~(1 << (i & 7)); }
 
 unsigned int sieve(unsigned int n) {
     unsigned int i, prime, k, count;
@@ -53,7 +58,7 @@ static void sub4(void) {
 }
 
 int main(void) {
-    u8 r[4] = {1, 1, 1, 1};
+    u8 r[5] = {1, 1, 1, 1, 1};
     unsigned int n, c;
     /* +0 */
     if (sieve(SIZE) != 1900) r[0] = 0;
@@ -84,7 +89,14 @@ int main(void) {
         for (i = 0; i < vthree; i++) s += i + 1;
         if (s != 6) r[3] = 0;
     }
-    for (n = 0; n < 4; n++) OUT[n] = r[n];
-    OUT[4] = 0xAA;
+    /* +4: multiples of 3 cleared, then counted */
+    for (n = 0; n < 64; n++) bits[n] = 0xFF;
+    for (n = 0; n < 512; n += 3) if (bit_get(n)) bit_clr(n);
+    c = 0;
+    for (n = 0; n < 512; n++) if (bit_get(n)) c++;
+    if (c != 512 - 171) r[4] = 0;
+    if (bits[0] != 0xB6 || bits[63] != 0xB6) r[4] = 0;   /* (bits 0, 3, 6 clear; 504, 507, 510) */
+    for (n = 0; n < 5; n++) OUT[n] = r[n];
+    OUT[5] = 0xAA;
     return 0;
 }

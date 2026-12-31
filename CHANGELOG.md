@@ -13,6 +13,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   1,919 → 2,302 bytes.
 - Counted loops of at most 4 passes are unrolled at `-O2` (`LoopUnrollSmall`, `-floop-unroll-small`, not
   `-Os`): aes256 on the MEGA65 at 1 MHz: 26.9 → 23.6 s, +124 bytes.
+- A leaf function without a loop called at most twice in its file is inlined up to twice
+  `-fmax-inline-ir-size`: sieve_bit on the MEGA65 at 1 MHz: 24.3 → 20.0 s, +137 bytes.
 
 ### cc45: an element's invariant index part added before the loop (#1338)
 

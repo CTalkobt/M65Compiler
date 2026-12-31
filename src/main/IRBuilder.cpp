@@ -1,6 +1,7 @@
 #include "CompilerLog.hpp"
 #include "StructLayout.hpp"
 #include "IRBuilder.hpp"
+#include "IROptimizer.hpp"
 #include "FixedType.hpp"
 #include "OptimizationCatalog.hpp"
 #include "CBMFloat.hpp"
@@ -1860,7 +1861,27 @@ void IRBuilder::scanNoOptimize(TranslationUnit& node) {
     }
 }
 
+namespace {
+// how many direct calls of each function the unit makes (the inliner's
+// growth bound, #1345)
+class CallCounter : public ASTWalker {
+public:
+    explicit CallCounter(std::map<std::string, int>& n) : n_(n) {}
+    using ASTWalker::visit;
+    void visit(FunctionCall& node) override {
+        if (!node.callExpr) n_[node.name]++;
+        ASTWalker::visit(node);
+    }
+private:
+    std::map<std::string, int>& n_;
+};
+}
+
 void IRBuilder::visit(TranslationUnit& node) {
+    {
+        CallCounter cc(unitCallCounts_);
+        node.accept(cc);
+    }
     packBitVariables(node);
     scanNoOptimize(node);
     // #pragma encoding (asm(".encoding ...")) takes effect where it appears:
@@ -2788,7 +2809,20 @@ void IRBuilder::visit(FunctionDeclaration& node) {
     if (inlineCandidates_.count(node.name) && !alwaysInlineNames_.count(node.name)) {
         int irCount = 0;
         for (const auto& blk : currentFunc_->blocks) irCount += (int)blk.insts.size();
-        if (irCount > maxInlineIRSize) inlineCandidates_.erase(node.name);
+        // a leaf without a loop called at most twice in the unit (a bit
+        // test, a flag set: c-bench-64's sieve_bit) may be twice the size:
+        // its call, arguments and return cost about as much as its body,
+        // and two copies bound the growth (#1345)
+        int calls = 0;
+        for (const auto& [n, k] : unitCallCounts_)
+            if (n == node.name || resolvedFunctionName(n) == node.name) calls += k;
+        bool leaf = irCount <= 2 * maxInlineIRSize && calls <= 2;
+        for (const auto& blk : currentFunc_->blocks)
+            for (const auto& in : blk.insts)
+                if (in.op == ir::Op::CALL || in.op == ir::Op::CALL_VOID || in.op == ir::Op::CALL_INDIRECT ||
+                    in.op == ir::Op::ASM_INLINE) leaf = false;
+        if (leaf && !ir::naturalLoops(*currentFunc_).empty()) leaf = false;
+        if (irCount > (leaf ? 2 * maxInlineIRSize : maxInlineIRSize)) inlineCandidates_.erase(node.name);
     }
     // A goto in a nested function to a label of the enclosing function (a
     // non-local goto): the parent's frame is restored (FP from the static
