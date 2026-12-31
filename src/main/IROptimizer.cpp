@@ -9882,6 +9882,9 @@ void optimizeScalarPromotion(Module& mod) {
                     for (size_t sc : succs[b]) if (!L.blocks.count(sc)) exits.insert(sc);
                 for (size_t e : exits)
                     for (size_t p : preds[e]) if (!L.blocks.count(p)) ok = false;
+                // (a phi at a way out names the loop's blocks: they would change)
+                for (size_t e : exits)
+                    if (!fn.blocks[e].insts.empty() && fn.blocks[e].insts.front().op == Op::PHI) ok = false;
                 if (!ok || exits.empty()) continue;
                 // a pointer and an offset an address is, the pointer one the
                 // loop does not change: a parameter never written, or a vreg
@@ -10097,15 +10100,24 @@ void optimizeScalarPromotion(Module& mod) {
                         v.back().loc = loc;
                         return v;
                     };
-                    // insertions, the last in each block first so indices hold
+                    // insertions, the last in each block first so indices hold.
+                    // A store back is marked here and made below as a test and a
+                    // store: only when the temp differs from what memory holds --
+                    // then the program has stored it (no store it did not make,
+                    // through a pointer perhaps not valid where it does not)
+                    auto marker = [&]() {
+                        Inst m;
+                        m.op = Op::NOP; m.callSig = "__sp_flush"; m.loc = loc;
+                        return std::vector<Inst>{m};
+                    };
                     std::map<size_t, std::vector<std::pair<size_t, std::vector<Inst>>>> ins;
-                    for (auto [b, i] : flushAt) ins[b].push_back({i, access(true)});
+                    for (auto [b, i] : flushAt) ins[b].push_back({i, marker()});
                     for (auto [b, i] : reloadAt) ins[b].push_back({i, access(false)});
                     for (size_t p : flushPre) {
                         auto& pin = fn.blocks[p].insts;
                         size_t at = pin.size();
                         if (!pin.empty() && (pin.back().op == Op::BR || pin.back().op == Op::BR_COND)) at--;
-                        ins[p].push_back({at, access(true)});
+                        ins[p].push_back({at, marker()});
                     }
                     {
                         auto& pin = fn.blocks[pre].insts;
@@ -10113,25 +10125,30 @@ void optimizeScalarPromotion(Module& mod) {
                         if (!pin.empty() && (pin.back().op == Op::BR || pin.back().op == Op::BR_COND)) at--;
                         ins[pre].push_back({at, access(false)});
                     }
+                    if (o.stores)   // (each way out: at its start)
+                        for (size_t e : exits) ins[e].push_back({0, marker()});
                     for (auto& [b, list] : ins) {
                         std::stable_sort(list.begin(), list.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
                         auto& v = fn.blocks[b].insts;
                         for (auto& [i, seq] : list) v.insert(v.begin() + std::min(i, v.size()), seq.begin(), seq.end());
                     }
-                    // each way out (reached from the loop alone): under its label
-                    // the test, then the store, then the block as it was
-                    static int spExit = 0;
-                    if (o.stores) {
-                        std::vector<size_t> ex(exits.begin(), exits.end());
-                        std::sort(ex.rbegin(), ex.rend());
-                        const Type ct = T == Type::PTR ? Type::I16 : T;
-                        for (size_t e : ex) {
-                            const std::string lab = fn.blocks[e].label;
-                            const std::string n = std::to_string(spExit++);
+                    // each mark: the block up to it, then the test; the store; the
+                    // rest of the block (its terminator, fall-through and cold
+                    // flag) under a label of its own. Last blocks and marks first
+                    static int spSplit = 0;
+                    const Type ct = T == Type::PTR ? Type::I16 : T;
+                    for (size_t b = fn.blocks.size(); b-- > 0; ) {
+                        for (size_t i = fn.blocks[b].insts.size(); i-- > 0; ) {
+                            const Inst& mk = fn.blocks[b].insts[i];
+                            if (mk.op != Op::NOP || mk.callSig != "__sp_flush") continue;
+                            const std::string n = std::to_string(spSplit++);
+                            const std::string lab = fn.blocks[b].label;
                             const std::string stLab = lab + "_sps" + n, contLab = lab + "_spc" + n;
-                            Block chk, stb;
-                            chk.label = lab; stb.label = stLab;
-                            chk.cold = stb.cold = fn.blocks[e].cold;
+                            Block stb, cont;
+                            stb.label = stLab; cont.label = contLab;
+                            stb.cold = cont.cold = fn.blocks[b].cold;
+                            cont.insts.assign(fn.blocks[b].insts.begin() + i + 1, fn.blocks[b].insts.end());
+                            fn.blocks[b].insts.resize(i);
                             uint32_t cv = fn.allocVreg();
                             fn.vregTypes[cv] = ct;
                             Inst ne;
@@ -10140,14 +10157,14 @@ void optimizeScalarPromotion(Module& mod) {
                             Inst bc;
                             bc.op = Op::BR_COND; bc.loc = loc;
                             bc.src1 = Operand::vreg(cv, ct); bc.dest = Operand::label(stLab); bc.src2 = Operand::label(contLab);
-                            chk.insts = {ne, bc};
-                            stb.insts = access(true);
-                            stb.insts.pop_back();   // (no held copy needed)
+                            fn.blocks[b].insts.push_back(ne);
+                            fn.blocks[b].insts.push_back(bc);
+                            stb.insts = access(true);   // (the store, then held = the temp)
                             Inst br;
                             br.op = Op::BR; br.src1 = Operand::label(contLab); br.loc = loc;
                             stb.insts.push_back(br);
-                            fn.blocks[e].label = contLab;
-                            fn.blocks.insert(fn.blocks.begin() + e, {chk, stb});
+                            fn.blocks.insert(fn.blocks.begin() + b + 1, {stb, cont});
+                            // (marks before it in the block: in the first part, still at b)
                         }
                     }
                     trace("scalar-promotion", fn.name, "*(%" + std::to_string(o.r) + " + " + std::to_string(o.off) +

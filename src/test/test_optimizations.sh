@@ -148,6 +148,10 @@ sp sh -Os | grep -q "1 stores and 0 loads kept" && pass || fail "-Os: the int no
 printf 'struct S { int pad[10]; int n; };\nvoid f(struct S *s, int k, const int *w) { int i; for (i = 0; i < k; i++) if (w[i]) s->n++; }\n' > $T/sp2.c
 ./bin/cc45 -O2 -S $T/sp2.c -o $T/sp2.s 2> /dev/null
 awk '/^_f__sac:/,/rts/' $T/sp2.s | grep -B3 "_sps[0-9]*$" | grep -q "cmp" && pass || fail "the field is stored on the way out without a test"
+# (and in the loop, before the w[i] read that may read it: every store of it
+# in a block reached only by that test)
+[ "$(awk '/^_f__sac:/,/rts/' $T/sp2.s | awk '/^@/ {lab = $1} /ldy #20/ && lab !~ /_sps[0-9]*:$/ {n++} END {print n + 0}')" = 0 ] && pass ||
+    fail "the field is stored back in the loop without a test"
 # a byte load read in the op after it (#1345): AES's AddRoundKey is
 # lda (key),y / eor (state),y / sta (state),y; a constant address stays lda $D012
 printf 'typedef unsigned char u8;\nvoid ark(u8 (*s)[4][4], const u8 *rk) { u8 i, j; for (i = 0; i < 4; ++i) for (j = 0; j < 4; ++j) (*s)[i][j] ^= rk[i * 4 + j]; }\nu8 rl(void) { return *(volatile u8 *)0xD012 ^ 0x55; }\n' > $T/lo.c
