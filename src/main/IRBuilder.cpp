@@ -8757,6 +8757,7 @@ void IRBuilder::visit(FunctionCall& node) {
                         auto savedLocalTypes = localTypes_;
                         auto savedLocalTypeNames = localTypeNames_;
                         auto savedLocalSigned = localSigned_;
+                        auto savedLocalShort = localShort_;   // (#1351)
                         auto savedLocalConst = localConst_;
 
                         // Bind this + args to param names
@@ -8815,6 +8816,7 @@ void IRBuilder::visit(FunctionCall& node) {
                         localTypes_ = savedLocalTypes;
                         localTypeNames_ = savedLocalTypeNames;
                         localSigned_ = savedLocalSigned;
+                        localShort_ = savedLocalShort;
                         localConst_ = savedLocalConst;
                         inlineExpansionStack_.erase(mangledName);
                         return;
@@ -9550,6 +9552,7 @@ normal_call:
             auto savedLocals = locals_;
             auto savedLocalTypes = localTypes_;
             auto savedLocalSigned = localSigned_;
+            auto savedLocalShort = localShort_;   // (#1351)
             auto savedLocalConst = localConst_;
             auto savedLocalTypeNames = localTypeNames_;
             auto savedLocalPointsToConst = localPointsToConst_;
@@ -9713,6 +9716,7 @@ normal_call:
             locals_ = savedLocals;
             localTypes_ = savedLocalTypes;
             localSigned_ = savedLocalSigned;
+            localShort_ = savedLocalShort;
             localConst_ = savedLocalConst;
             localTypeNames_ = savedLocalTypeNames;
             localPointsToConst_ = savedLocalPointsToConst;

@@ -9,9 +9,10 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - **`-fscalar-promotion`** (from `-O2`): a scalar at a constant offset from a pointer that a loop does not change
   (`s->bitcnt`, `s->bitbuf`), read and written in the loop, is kept in a temp for it: loaded before the loop,
   stored on every way out, stored back where the loop may read it through another pointer and loaded again
-  where it may write it (a store through another pointer, a call). Done where that costs less than the loads
-  and stores it takes away; never for a volatile, a union's member or a bit-field. puff2 on the MEGA65 at
-  1 MHz: 16.55 → 14.73 s (10,976 → 11,195 bytes); the other benchmarks unchanged.
+  where it may write it (a store through another pointer, a call), and stored on the way out only when it
+  changed (a loop that runs no times or does not store it writes nothing). Done where that costs less than
+  the loads and stores it takes away; never for a volatile, a union's member or a bit-field. puff2 on the
+  MEGA65 at 1 MHz: 16.55 → 15.89 s (10,976 → 11,383 bytes); the other benchmarks unchanged.
 - **`-fstrict-aliasing`** (from `-O2`, not at `-Os`; `-fno-strict-aliasing` to turn it off): C's type rules
   for memory. A load of one type (`short`, `int`, `long`, `long long`, `float`, `double`, a pointer) is taken
   not to read an object of another; a character type may read anything. **A program that reads an object

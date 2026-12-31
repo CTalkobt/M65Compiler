@@ -10,7 +10,11 @@
  *   +3 a call that changes the field in the loop is seen
  *   +4 a break and a return out of the loop store the field
  *   +5 two fields at other offsets, one read only
- *   +6 $AA
+ *   +6 *p read through a pointer variable, p the field (a load through a
+ *      variable's slot is a load through the pointer in it)
+ *   +7 a callee's short parameter inlined: the caller's pointer of its
+ *      name still an int's
+ *   +8 $AA
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
 typedef unsigned char u8;
@@ -73,6 +77,22 @@ int two(struct cnt *c, u8 k) {
     return c->n;
 }
 
+struct s2 { int a; int n; };
+int deref(int *p, struct cnt *q, u8 n) {
+    int t = 0;
+    u8 i;
+    for (i = 0; i < n; i++) { q->n += 1; t += *p; }
+    return t;
+}
+static int get(short *p) { return *p; }
+int shadow(int *p, struct s2 *q, u8 n) {
+    short s = 7;
+    int t = get(&s);
+    u8 i;
+    for (i = 0; i < n; i++) { q->n += 1; t += p[1]; }
+    return t;
+}
+
 int main(void) {
     struct st s = { data, 0, 0, 0 };
     struct cnt c;
@@ -122,6 +142,18 @@ int main(void) {
     r = two(&c, 5);
     OUT[5] = r == 23 && c.seen == 23 && c.tag == 4;
 
-    OUT[6] = 0xAA;
+    /* +6: p is &c.n, from 1: reads 2, 3, 4 */
+    c.n = 1;
+    r = deref(&c.n, &c, 3);
+    OUT[6] = r == 9 && c.n == 4;
+
+    /* +7: p + 1 is &q->n, from 1: 7 + reads 2, 3, 4 */
+    {
+        struct s2 q2 = { 0, 1 };
+        r = shadow(&q2.a, &q2, 3);
+        OUT[7] = r == 7 + 9 && q2.n == 4;
+    }
+
+    OUT[8] = 0xAA;
     return 0;
 }

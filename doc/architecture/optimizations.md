@@ -225,12 +225,18 @@ c-bench-64 against Oscar64 (#1345):
   loop, every load of it in the loop a non-volatile typed one
   (`Inst::aliasClass` != 0), not partly overlapped by another access through
   p, is kept in a temp for the loop (outer loops first): loaded in the
-  preheader, its loads and stores copies of the temp, stored at the start of
-  each exit (exits reached only from the loop; one preheader). Something in
+  preheader, its loads and stores copies of the temp, stored at each exit
+  (exits reached only from the loop; one preheader) only when it differs
+  from a second temp holding what memory holds (set at that load and after
+  each store back and load again): a loop that runs no times or does not
+  store it writes nothing. The preheader load is made even then (on the
+  MEGA65 a load cannot fault; only an I/O register with a read side effect,
+  $DC0D, $D610, would notice, through a non-volatile pointer). Something in
   the loop that may read the object -- a load through another pointer, a
   global or an exposed variable, whose class may alias the object's (any
   class under -fno-strict-aliasing; 0 and 8, a byte, alias every class) --
-  gets the temp stored before it, at an inner loop's preheader when that
+  (a load through a variable's slot -- `*p` -- is a load through the
+  pointer in it) gets the temp stored before it, at an inner loop's preheader when that
   loop neither stores the object nor writes memory; something that may write
   it (any store through another pointer, a call, `CPU_REG_WRITE`) gets it
   stored before and loaded after. Done when the accesses removed outweigh

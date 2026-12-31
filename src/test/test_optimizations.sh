@@ -144,6 +144,10 @@ sp() { ./bin/cc45 $2 -Roptir -S $T/sp.c -o $T/sp.s 2>&1 | grep "scalar-promotion
 sp sh -O2 | grep -q "0 stores and 0 loads kept" && pass || fail "-O2: a short load stores the int back: $(sp sh -O2)"
 sp sh '-O2 -fno-strict-aliasing' | grep -q "1 stores and 0 loads kept" && pass || fail "-fno-strict-aliasing: $(sp sh '-O2 -fno-strict-aliasing')"
 sp sh -Os | grep -q "1 stores and 0 loads kept" && pass || fail "-Os: the int not stored back before the short load (strict aliasing is off at -Os): $(sp sh -Os)"
+# stored on the way out only when changed: no store where the loop did not store
+printf 'struct S { int pad[10]; int n; };\nvoid f(struct S *s, int k, const int *w) { int i; for (i = 0; i < k; i++) if (w[i]) s->n++; }\n' > $T/sp2.c
+./bin/cc45 -O2 -S $T/sp2.c -o $T/sp2.s 2> /dev/null
+awk '/^_f__sac:/,/rts/' $T/sp2.s | grep -B3 "_sps[0-9]*$" | grep -q "cmp" && pass || fail "the field is stored on the way out without a test"
 # a byte load read in the op after it (#1345): AES's AddRoundKey is
 # lda (key),y / eor (state),y / sta (state),y; a constant address stays lda $D012
 printf 'typedef unsigned char u8;\nvoid ark(u8 (*s)[4][4], const u8 *rk) { u8 i, j; for (i = 0; i < 4; ++i) for (j = 0; j < 4; ++j) (*s)[i][j] ^= rk[i * 4 + j]; }\nu8 rl(void) { return *(volatile u8 *)0xD012 ^ 0x55; }\n' > $T/lo.c

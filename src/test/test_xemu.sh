@@ -2669,7 +2669,7 @@ done
 for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0" "zp_nsa||-O2 -fno-strict-aliasing"; do
     IFS='|' read -r ccname ccconv ccopt <<< "$ccmode"
     echo "Testing test_scalar_promo_xemu.c ($ccname; #1351)..."
-    xemu_case "FAIL: test_scalar_promo_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_scalar_promo_xemu.c" "build/test/test_scalar_promo_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_scalar_promo_$ccname" "build/test/test_scalar_promo_${ccname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
+    xemu_case "FAIL: test_scalar_promo_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_scalar_promo_xemu.c" "build/test/test_scalar_promo_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_scalar_promo_$ccname" "build/test/test_scalar_promo_${ccname}_xemu.prg" "C0C0" 9 "01 01 01 01 01 01 01 01 AA"
 done
 
 # Test: a byte load read in the xor / and / or / add after it, eor (p),y;

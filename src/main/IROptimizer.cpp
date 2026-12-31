@@ -9926,7 +9926,10 @@ void optimizeScalarPromotion(Module& mod) {
                             case Op::LOAD: case Op::STORE: {
                                 bool st = in.op == Op::STORE;
                                 const Operand& a = st ? in.src2 : in.src1;
-                                if (slotVar(a)) break;   // (a variable)
+                                // (a store into a variable's slot is its assignment; a
+                                // load through one reads where the pointer in it
+                                // points -- the variable itself is read by DEREF)
+                                if (st && slotVar(a)) break;
                                 uint32_t r = 0; int64_t off = 0;
                                 if (in.args.empty() && in.elemOffset == 0 && (st || in.src2.kind == OperandKind::NONE) &&
                                     (in.resultType == Type::I8 || in.resultType == Type::I16 || in.resultType == Type::I32 ||
@@ -9990,6 +9993,7 @@ void optimizeScalarPromotion(Module& mod) {
                 };
                 for (auto& o : objs) {
                     if (o.bad || o.loads == 0 || o.cls == 255) continue;
+                    if (o.stores && o.t == Type::F32) continue;   // (stored back only if changed: an integer compare)
                     // where the temp is stored first (reads) or stored and loaded again (writes)
                     std::vector<std::pair<size_t, size_t>> flushAt, reloadAt;   // (block, before inst i)
                     std::set<size_t> flushPre;   // inner loops' ways in
@@ -10033,6 +10037,20 @@ void optimizeScalarPromotion(Module& mod) {
                     const Type T = o.t;
                     uint32_t tmp = fn.allocVreg();
                     fn.vregTypes[tmp] = T;
+                    // what memory holds, as of the last load or store of it: at
+                    // a way out the temp is stored only when it differs, so a
+                    // loop that runs no times or does not store it writes
+                    // nothing (no store the program did not make, through a
+                    // pointer perhaps not valid then). The load before the loop
+                    // is made even so: on the MEGA65 a load cannot fault -- only
+                    // an I/O register with a read side effect would see it
+                    uint32_t held = fn.allocVreg();
+                    fn.vregTypes[held] = T;
+                    auto syncHeld = [&]() {
+                        Inst c;
+                        c.op = Op::COPY; c.dest = Operand::vreg(held, T); c.src1 = Operand::vreg(tmp, T); c.resultType = T;
+                        return c;
+                    };
                     SourceLoc loc;
                     for (const auto& a : accs)
                         if (a.r == o.r && a.off == o.off && a.w == o.w) {
@@ -10075,6 +10093,8 @@ void optimizeScalarPromotion(Module& mod) {
                         else { m.dest = Operand::vreg(tmp, T); m.src1 = addr; m.aliasClass = o.cls; }
                         m.resultType = T; m.loc = loc;
                         v.push_back(m);
+                        v.push_back(syncHeld());
+                        v.back().loc = loc;
                         return v;
                     };
                     // insertions, the last in each block first so indices hold
@@ -10093,12 +10113,42 @@ void optimizeScalarPromotion(Module& mod) {
                         if (!pin.empty() && (pin.back().op == Op::BR || pin.back().op == Op::BR_COND)) at--;
                         ins[pre].push_back({at, access(false)});
                     }
-                    if (o.stores)
-                        for (size_t e : exits) ins[e].push_back({0, access(true)});
                     for (auto& [b, list] : ins) {
                         std::stable_sort(list.begin(), list.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
                         auto& v = fn.blocks[b].insts;
                         for (auto& [i, seq] : list) v.insert(v.begin() + std::min(i, v.size()), seq.begin(), seq.end());
+                    }
+                    // each way out (reached from the loop alone): under its label
+                    // the test, then the store, then the block as it was
+                    static int spExit = 0;
+                    if (o.stores) {
+                        std::vector<size_t> ex(exits.begin(), exits.end());
+                        std::sort(ex.rbegin(), ex.rend());
+                        const Type ct = T == Type::PTR ? Type::I16 : T;
+                        for (size_t e : ex) {
+                            const std::string lab = fn.blocks[e].label;
+                            const std::string n = std::to_string(spExit++);
+                            const std::string stLab = lab + "_sps" + n, contLab = lab + "_spc" + n;
+                            Block chk, stb;
+                            chk.label = lab; stb.label = stLab;
+                            chk.cold = stb.cold = fn.blocks[e].cold;
+                            uint32_t cv = fn.allocVreg();
+                            fn.vregTypes[cv] = ct;
+                            Inst ne;
+                            ne.op = Op::CMP_NE; ne.resultType = ct; ne.loc = loc;
+                            ne.dest = Operand::vreg(cv, ct); ne.src1 = Operand::vreg(tmp, T); ne.src2 = Operand::vreg(held, T);
+                            Inst bc;
+                            bc.op = Op::BR_COND; bc.loc = loc;
+                            bc.src1 = Operand::vreg(cv, ct); bc.dest = Operand::label(stLab); bc.src2 = Operand::label(contLab);
+                            chk.insts = {ne, bc};
+                            stb.insts = access(true);
+                            stb.insts.pop_back();   // (no held copy needed)
+                            Inst br;
+                            br.op = Op::BR; br.src1 = Operand::label(contLab); br.loc = loc;
+                            stb.insts.push_back(br);
+                            fn.blocks[e].label = contLab;
+                            fn.blocks.insert(fn.blocks.begin() + e, {chk, stb});
+                        }
                     }
                     trace("scalar-promotion", fn.name, "*(%" + std::to_string(o.r) + " + " + std::to_string(o.off) +
                           ") kept in a temp for the loop (" + std::to_string(o.loads) + " loads, " +
