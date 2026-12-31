@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an unrolled loop's copies share their index arithmetic (#1345)
+
+- Loop unrolling's size estimate counts arithmetic that doesn't depend on the counter once, not in every copy:
+  AES's AddRoundKey (`rk[round * 16 + i * 4 + j]`) now unrolls over `j` at -O2.
+- `&b[x + c]` becomes `&b[x] + c` before CSE, and CSE carries cheap values from one unrolled copy into the
+  next: the copies share `&b[x]`, and each access is an `ldy #c`. CSE also runs again after AddrElemSplit and
+  after KnownBits.
+- mmemu's C64: aes256 18.34 → 17.27 s, puff2 20.51 → 19.87 s, dhrystone 9.99 → 9.15 s. Test:
+  `test_unroll_cse_xemu.c`.
+
 ### cc45: loop strength reduction through a pointer the loop doesn't change (#1345)
 
 - `p[i]` with 1- or 2-byte elements and a 16-bit `i` becomes a pointer stepped with `i` when `p` is a

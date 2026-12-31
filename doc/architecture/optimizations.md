@@ -185,6 +185,14 @@ c-bench-64 against Oscar64 (#1345):
   unroller's rule for counted loops of at most 4 passes without calls (AES's 4 x 4 state),
   in twice `-fmax-unroll-bytes`; `-floop-unrolling` (from `-O4`) takes every
   loop that fits. aes256 on the MEGA65: 26.9 → 23.6 s, +124 bytes.
+  The estimate counts arithmetic that does not depend on the counter once, not
+  in every copy (CSE shares it and LICM hoists it): AES's AddRoundKey,
+  `rk[round * 16 + i * 4 + j]`, unrolls over `j` (#1345). Its copies' `&b[x + c]`
+  become `&b[x] + c` (`optimizeAddrElemConstIndex`, before CSE), and CSE carries
+  cheap values from one unrolled copy into the next (a block `..._uN` entered
+  only from the copy before it): the copies share `&b[x]`, each access an
+  `ldy #c`. CSE also runs again after `AddrElemSplit` and after `KnownBits`.
+  Test `test_unroll_cse_xemu.c`.
 - **Inlining** (IRBuilder): a leaf without a loop, called once or twice in
   its file (not at `-Os`), is a candidate up to twice `-fmax-inline-ir-size` (its call,
   arguments and return cost about its body; two copies bound the growth).
