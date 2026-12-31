@@ -6,7 +6,9 @@
  * counted into timer B: 32 bits of ticks.
  *
  * BENCH_SPEED: 1 (the C64's speed, as the published results), 3 (3.5 MHz),
- * or 40 (the MEGA65's full speed), set before the benchmark runs.
+ * or 40 (the MEGA65's full speed), set before the benchmark runs. With
+ * cc45 --target=c64 (run_bench.py --target c64, on mmemu's PAL C64) the
+ * speed is the C64's and the ticks are its phi2, 985,248 a second.
  *
  * Results at $C0C0 (run_bench.py reads them from xemu's memory dump):
  *   [0]    benchmark_check(): 0 pass, 1 fail
@@ -43,6 +45,7 @@ static void hex2(unsigned char b) {
 }
 
 static void set_speed(void) {
+#ifndef __C64__   /* (a C64 runs at its 1 MHz; $D031/$D054 are the VIC-II's $D011/$D014 there) */
     unsigned char d031 = PEEK(0xD031) & 0xBF, d054 = PEEK(0xD054) & 0xBF;
 #if BENCH_SPEED == 40
     d031 |= 0x40;
@@ -52,6 +55,7 @@ static void set_speed(void) {
 #endif
     POKE(0xD031, d031);
     POKE(0xD054, d054);
+#endif
 }
 
 int main(void) {
@@ -80,7 +84,7 @@ int main(void) {
     RESULT[4] = ~t3;
     RESULT[5] = 0xAA;
     /* (putchar, not printf: printf would add 2 KB to the program's size) */
-    say(check ? "CHECK 1, $" : "CHECK 0, $");   /* (the KERNAL readers: 1 on a MEGA65) */
+    say(check ? "CHECK 1, $" : "CHECK 0, $");   /* (the KERNAL readers: 1 on a MEGA65, 0 on a C64) */
     hex2(~t3); hex2(~t2); hex2(~t1); hex2(~t0);   /* ($C0C0 reads as ROM here) */
     say(" TICKS\n");
     return 0;

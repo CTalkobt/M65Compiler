@@ -14,6 +14,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Test: `test_frame_address_xemu.c` (ZP, stack, -O0, -O1). GCC torture test `frame-address` stays skipped:
   the locals it compares belong to static-allocation functions.
 
+### The C64 target: its benchmarks, the undocumented instructions' test, the C64 Ultimate's random source (#1334)
+
+- `run_bench.py --target c64` builds the 6502 compiler benchmarks with `cc45 --target=c64` and runs them on
+  mmemu's PAL C64 (its phi2, bad lines taken). Every one gives the right result. The report (sizes and times
+  on the MEGA65 and the C64, with `-fundocumented`, beside cc65, llvm-mos and Oscar64; where the time goes) is in
+  `doc/architecture/benchmarks.md`: the C64's programs are 7-31% larger than the MEGA65's, smaller than cc65's
+  in every benchmark but puff2, faster than cc65's in six of ten. Most of the C64's extra time is the
+  library's 32-bit multiply and divide (pi 16x the MEGA65's time, fact 7.7x), the float calls' zero-page save
+  around the BASIC ROM, and the lowered 32-bit arithmetic. `-fundocumented` saves at most 70 bytes and 1%.
+- `src/test/undoc6502.py`: each stable undocumented instruction in each mode ca45 assembles (13
+  instructions, 61 opcodes, 267 cases) run on a C64 and checked against a model of the NMOS 6502; on mmemu
+  (`--mmemu`) or a C64 Ultimate through its REST API (`--c64u HOST`). All 267 pass on mmemu and on a real C64
+  Ultimate (firmware 3.14, core 1.47): it runs them as an NMOS 6510 does. `test_c64.sh` runs it on mmemu.
+- `<c64u.h>`: `uci_random(buf, n)`, the Ultimate's hardware random bytes (the network target's `GET_RANDOM`,
+  the Wi-Fi module's generator: -1 with Wi-Fi off or an older module firmware), and `c64u_random(buf, n)`,
+  which falls back to `crypto_random` without them (and says which it gave). Test: `test_c64u.c`'s new check
+  (the fallback, on mmemu's Ultimate and a C64).
+
 ### Library: exit's status with no atexit handler (#1329)
 
 - `exit(n)` took its status from A/X instead of `$10`/`$11` whenever the program registered no `atexit`

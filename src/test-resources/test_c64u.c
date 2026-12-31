@@ -6,7 +6,8 @@
 // a loop timed by CIA 1 (its 1 MHz) at 1 and 48 MHz, bad lines off and on.
 // -DUCI: the Command Interface is on: the control and DOS targets'
 // names, the hardware's, an unknown command's status (ASCII: a"" literals). Without them (a C64,
-// or a C64 Ultimate with both off) every call finds nothing.
+// or a C64 Ultimate with both off) every call finds nothing. Then the random
+// source (#1334): the Ultimate's, or c64u_random's fallback.
 #include <c64u.h>
 #include <string.h>
 
@@ -80,6 +81,16 @@ int main(void) {
     OUT[6] = uci_identify(UCI_CONTROL, buf, sizeof buf) == -1 && buf[0] == 0;
     OUT[7] = 1;
 #endif
-    OUT[8] = 0xAA;
+    {
+        /* the random source (#1334): mmemu's Ultimate has no GET_RANDOM, a C64 no
+         * interface: the fallback; on an Ultimate with Wi-Fi on, its bytes */
+        static unsigned char r1[16], r2[16];
+        int u = uci_random(r1, sizeof r1);
+        unsigned char c = c64u_random(r1, sizeof r1);
+        c64u_random(r2, sizeof r2);
+        OUT[8] = ((u == -1 && c == 0) || (u == 16 && c == 1)) && memcmp(r1, r2, sizeof r1) &&
+                 c64u_random(r2, 0) == 1;
+    }
+    OUT[9] = 0xAA;
     return 0;
 }
