@@ -1465,6 +1465,7 @@ __bas_er: .res 2
 __bas_el: .res 2
 __bas_sp0: .res 2
 .global __bas_trapv
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __bas_trapv: .res 2
 .global __bas_spc
 __bas_spc: .res 2
@@ -1482,6 +1483,7 @@ __bas_bankx: .res 1
 ; the routines for it
 .global __bas_chan
 __bas_chan: .res 1
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __bas_outv: .res 2
 __bas_relv: .res 2
 __bas_fy: .res 5

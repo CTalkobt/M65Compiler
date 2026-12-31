@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ln45 / lib: a 6502's `jmp ($xxFF)` a link error; the library's vectors even
+
+- The 6502 takes `jmp ($xxFF)`'s high byte from `$xx00`, not the next page (the 45GS02 has no such bug): a
+  vector the link placed at `$xxFF` sent a C64 program to a wrong address, silently, by layout alone
+  (`test_c64_tgi_stack` failed when 4 bytes of the program's code went: `tgi_gen.s45`'s `___tgi_gv` at `$46FF`).
+  ln45 now makes it a link error for a 6502 target (`jmp ($46FF) in x.o45: a 6502 takes the vector's high
+  byte from $4600 ...`), and the library's vectors in data or BSS that its own files jump through have `.align 2` (13 files; the link check catches any other).
+  Test: `src/test/test_ln45_jmpind.sh`.
+
 ### cc45: known-bits / demanded-bits width narrowing (#1352)
 
 - **`-fknown-bits`** (from `-O2`): an integer operation is done at the narrowest width (8 or 16 bits) that both

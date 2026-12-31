@@ -12,6 +12,7 @@ cc45.icallinfo = 1
 .global __bas_dirsdp, __bas_sdcall, __bas_sdlen, __bas_sdpage
 
 .segment "bss"
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __bas_dirsdp:   .res 2      ; __bas_dirsd, once a DIR set it (0: none)
 __bas_sdlen:    .res 1      ; the pattern's length (0: none)
 __bas_sdpage:   .res 1      ; bit 7: page mode; bit 6: stop (pagemo's)

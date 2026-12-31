@@ -113,6 +113,7 @@ __ovl_iy:   .res 1
 ; done moving BSS, and the code does not move)
 __ovl_sa:   .byte 0         ; A across the call
 __ovl_want: .byte 0         ; the overlay the stub calls into
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __ovl_tgt:  .word 0         ; the function
 ; An enhanced (F018B) DMA job: options (source and destination megabyte),
 ; then the copy

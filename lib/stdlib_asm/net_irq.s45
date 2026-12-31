@@ -62,6 +62,7 @@ S_LOST = 24
 __ni_on:    .byte 0         ; net_irq on
 __ni_in:    .byte 0         ; __ni_irq in the IRQ chain
 __ni_ax:    .byte 0         ; __net_irq_off given to atexit
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __ni_old:   .word 0         ; the vector before
 __ni_head:  .word 0
 __ni_tail:  .word 0

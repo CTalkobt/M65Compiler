@@ -29,6 +29,7 @@
 .extern ___tgi_gen_link
 
 .segment "data"
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 ___tgi_gv:  .res 14         ; the driver's routines (its table)
 __tg_link:  .word ___tgi_gen_link   ; (tgi_gendraw.c)
 

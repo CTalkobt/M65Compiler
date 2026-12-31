@@ -576,4 +576,5 @@ posy: .res 2
 irqf: .res 1
 irqn: .res 1
 __bas_irqon: .res 1
+    .align 2                ; (even: a 6502's jmp (abs) never reads across a page)
 __bas_oirq: .res 2
