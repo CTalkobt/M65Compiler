@@ -11,10 +11,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   the fill is a DMA job and the loop a stepped pointer. `LoopPointerBound` takes a bound constant in a
   register and a while loop whose body ends in its step. sieve on the MEGA65 at 1 MHz: 16.1 → 10.7 s,
   1,919 → 2,302 bytes.
-- Counted loops of at most 4 passes are unrolled at `-O2` (`LoopUnrollSmall`, `-floop-unroll-small`, not
+- Counted loops of at most 4 passes without calls are unrolled at `-O2` (`LoopUnrollSmall`, `-floop-unroll-small`, not
   `-Os`): aes256 on the MEGA65 at 1 MHz: 26.9 → 23.6 s, +124 bytes.
-- A leaf function without a loop called at most twice in its file is inlined up to twice
-  `-fmax-inline-ir-size`: sieve_bit on the MEGA65 at 1 MHz: 24.3 → 20.0 s, +137 bytes.
+- A leaf function without a loop called once or twice in its file is inlined up to twice
+  `-fmax-inline-ir-size` (not at `-Os`): sieve_bit on the MEGA65 at 1 MHz: 24.3 → 20.0 s, +137 bytes.
+- An inlined function's body keeps its own `#pragma cc45 signed_default` mode (it was lowered in the
+  caller's).
+
+### cc45: a ZP function's address into every kind of `__fastcall__` destination (#1341)
+
+- In a `-fno-zpcall` file a `__fastcall__` pointer set through a struct member, an array element, `*pp` (a
+  variable or a parameter), a struct or array initializer list or a cast got the s2z bridge, and a call through it lost its arguments.
+  These now get the function's own address. Each value goes by its own destination: a plain pointer
+  argument of a call nested in a ZP routine's argument gets the bridge (the raw rule leaked into it).
+- `__fastcall__` is accepted on struct members and before the type in a cast; the constant folder keeps
+  it. The two kinds of address comparing unequal, and `return f;` from a function returning a
+  `__fastcall__` pointer (still the bridge), are documented as limitations in `doc/bin/cc45.md`.
+- New test `test_fastcall_dest_xemu.c` (ZP, stack, stack -O0, stack -O1).
 
 ### cc45: an element's invariant index part added before the loop (#1338)
 
