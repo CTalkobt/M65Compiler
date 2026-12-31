@@ -29,10 +29,11 @@ cat > "$TEMP_C" <<END
 volatile char *r = (char *)0xC010;
 static inline int big(int c) $BIG
 static inline int small(int c) { return c; }
-void main() { r[0] = big(r[9]); r[1] = small(r[9]); }
+void main() { r[0] = big(r[9]); r[1] = small(r[9]); r[2] = big(r[8]); r[3] = big(r[7]); }
 END
+# (three calls: a leaf called once or twice may be twice the limit, #1345)
 $CC -S -O1 "$TEMP_C" -o "$TEMP_S" 2>/dev/null
-check big 1 "inline function over default IR limit is called"
+check big 3 "inline function over default IR limit is called"
 check small 0 "inline function under default IR limit is inlined"
 $CC -S -O1 -fmax-inline-ir-size=100 "$TEMP_C" -o "$TEMP_S" 2>/dev/null
 check big 0 "-fmax-inline-ir-size=100 inlines larger function"

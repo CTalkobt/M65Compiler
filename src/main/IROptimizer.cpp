@@ -7759,7 +7759,10 @@ void optimizeLoopUnroll(Module& mod) {
         // (-O2: only loops of at most 4 passes, as AES's 4 x 4 state's, in
         // twice the budget: -floop-unrolling's every loop from -O4, #1345)
         const bool full = runOn(fn, "LoopUnrolling");
-        const bool small = !full && runOn(fn, "LoopUnrollSmall");
+        // (-fno-loop-unrolling, optimize(no-loop-unrolling): none at all)
+        auto noUnroll = fn.optOverrides.find("LoopUnrolling");
+        const bool small = !full && !(noUnroll != fn.optOverrides.end() && !noUnroll->second) &&
+                           runOn(fn, "LoopUnrollSmall");
         if (!full && !small) continue;
         bool changed = true;
         int guard = 64;
@@ -7786,13 +7789,14 @@ void optimizeLoopUnroll(Module& mod) {
                 // labels only reached from inside the loop
                 std::set<std::string> bodyLabels;
                 for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
-                bool ok = true, breaks = false;
+                bool ok = true, breaks = false, calls = false;
                 int size = 0;
                 for (size_t b = L.body; b < L.inc && ok; b++) {
                     if (fn.addressTakenLabels.count(fn.blocks[b].label)) ok = false;
                     for (const auto& i : fn.blocks[b].insts) {
                         if (i.op == Op::NOP) continue;
                         size++;
+                        if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT) calls = true;
                         if (i.op == Op::ASM_INLINE || i.op == Op::ADDR_LABEL || i.op == Op::BR_INDIRECT) ok = false;
                         if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg() && i.src2.vregId == L.var) ok = false;
                         if (i.op == Op::ADDR_LOCAL && i.src1.isVreg() && i.src1.vregId == L.var) ok = false;
@@ -7816,7 +7820,8 @@ void optimizeLoopUnroll(Module& mod) {
                 if (!ok) continue;
                 // Estimate: about 4 bytes per IR instruction (and 2 per copy for a CONST/store)
                 int64_t bytes = (int64_t)L.values.size() * (size * 4 + (breaks ? 6 : 2));
-                if (small && (L.values.size() > 4 || bytes > 2 * (int64_t)unrollMaxBytes)) continue;
+                // (-O2's: a loop without calls, whose overhead is what unrolling saves)
+                if (small && (calls || L.values.size() > 4 || bytes > 2 * (int64_t)unrollMaxBytes)) continue;
                 if (!small && bytes > unrollMaxBytes) continue;
 
                 // Temporaries the body defines get fresh vregs in each copy, so

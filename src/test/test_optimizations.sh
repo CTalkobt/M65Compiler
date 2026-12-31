@@ -89,7 +89,12 @@ UN=src/test-resources/test_unroll_xemu.c
 un() { $CC -S -Roptir "$@" $UN -o $T/un.s 2>&1 >/dev/null | grep "^\[unroll\]" | sed -E 's/^\[unroll\] _([a-z_]+)__test_unroll_xemu: .* unrolled ([0-9]+) times/\1x\2/' | tr '\n' ' '; }
 want="simplex8 simplex4 cont_breakx6 cont_breakx6 nested_down_stepx4 nested_down_stepx4 nested_down_stepx5 nested_down_stepx4 char_ifx5 zero_callsx0 zero_callsx3 "
 [ "$(un -floop-unrolling)" = "$want" ] && pass || fail "-floop-unrolling unrolled: '$(un -floop-unrolling)'"
-[ -z "$(un)" ] && pass || fail "loop unrolling runs at the default -O2"
+# (-O2: only loops of at most 4 passes, -floop-unroll-small; #1345)
+small="simplex4 nested_down_stepx4 nested_down_stepx4 nested_down_stepx4 zero_callsx0 zero_callsx3 "
+[ "$(un)" = "$small" ] && pass || fail "the default -O2 unrolled: '$(un)' (expected $small)"
+[ -z "$(un -fno-loop-unrolling)" ] && pass || fail "-fno-loop-unrolling does not stop -O2's small loops"
+[ -z "$(un -fno-loop-unroll-small)" ] && pass || fail "-fno-loop-unroll-small does not stop them"
+[ -z "$(un -Os)" ] && pass || fail "-Os unrolls"
 [ "$(un -O4)" = "$want" ] && pass || fail "loop unrolling does not run at -O4"
 [ -z "$(un -O4 -fno-loop-unrolling)" ] && pass || fail "-fno-loop-unrolling does not stop it"
 printf 'int a[4];\nvoid f(void) {\n#pragma cc45 optimize(no-loop-unrolling)\n    for (int i = 0; i < 4; i++) a[i] = i; }\n' > $T/un2.c
@@ -231,8 +236,9 @@ TCC -Os -Roptir -c rot2.c -o rot2.o45 2>&1 | grep -q "^\[rotate\]" && fail "-Os 
 TCC -Os -frotate-loops -Roptir -c rot2.c -o rot2.o45 2>&1 | grep -q "^\[rotate\] _count .*@while_cond0 after" && pass || fail "-Os -frotate-loops does not rotate"
 ls $T/temp_*_trial* >/dev/null 2>&1 && fail "trial files left behind" || pass
 # ... entered at the body when its first test is known to pass (#1272): the
-# counter set to a constant before it, i = 0 < 4: no bra, one bcc back
-printf 'unsigned char buf[100];\nvoid fill4(void) { unsigned char i; for (i = 0; i < 4; i++) buf[i] = i; }\n' > $T/rot3.c
+# counter set to a constant before it, i = 0 < 5: no bra, one bcc back
+# (5: a loop of at most 4 passes is unrolled at -O2, #1345)
+printf 'unsigned char buf[100];\nvoid fill4(void) { unsigned char i; for (i = 0; i < 5; i++) buf[i] = i; }\n' > $T/rot3.c
 TCC -O2 -Roptir -c rot3.c -o rot3.o45 2>&1 | grep -q "^\[rotate\] _fill4: kept (14 -> 12 bytes)" && pass || fail "fill4's rotation not kept at 12 bytes"
 dis=$(./bin/objdump45 -d $T/rot3.o45 | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | awk '{print $1}' | tr '\n' ' ')
 [ "$dis" = "ldy tya sta iny cpy bcc rts " ] && pass || fail "fill4's loop entered by a branch: $dis"

@@ -907,6 +907,8 @@ int main(int argc, char** argv) {
                 config.optOverrides[o->name] = enable;
                 if (o->name == std::string("LoopRotation")) config.osNoRotate = false;   // (-f / -fno- wins over -Os's, #1166)
                 if (o->name == std::string("InlineVars")) config.osNoInlineVars = false;   // (#776: likewise)
+                // (-fno-loop-unrolling: no unrolling at all, -O2's small loops' either; #1345)
+                if (o->name == std::string("LoopUnrolling") && !enable) config.optOverrides["LoopUnrollSmall"] = false;
                 requestedOpts.push_back(o->name);
             } else {
                 std::cerr << programName << ": warning: unknown option '" << arg << "' ignored" << std::endl;
