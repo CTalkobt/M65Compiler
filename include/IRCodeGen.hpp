@@ -652,6 +652,9 @@ private:
     // the hardware multiplier's 24 bytes (xZero: X is known 0, a byte value);
     // false: the caller multiplies
     bool emitMulAXConst(long c, bool xZero, const std::string& why, int limit = 22);
+    // ir::forCounterMax of the function being emitted: a for-loop counter's
+    // largest value in each block (a byte counter times a stride kept a byte)
+    std::map<size_t, std::map<uint32_t, int64_t>> counterMax_;
     bool justStored(uint32_t vregId) const { return !opts_.isOff(CodegenOptions::STORECACHE) && storeCache_.vreg == vregId && storeCache_.seq == emitSeq_; }
     // A dropped load would have set N/Z from this register ('A' or 'X'): a
     // conditional branch or a label (fall through) gets ora #0 / inx+dex first
@@ -823,6 +826,12 @@ private:
     std::map<const ir::Inst*, StripedRmw> stripedRmw_;
     std::set<const ir::Inst*> stripedSkip_;
     void planStripedRmw(const ir::Function& fn);
+    // AES's xtime (#1345): r = (x << 1) ^ ((x >>a 7) & K), the four next to
+    // each other, each step's value used once: lda x / asl / bcc / eor #K at
+    // the xor (its operand x and K), the shift, the sign and the and skipped
+    std::map<const ir::Inst*, std::pair<ir::Operand, int>> xtime_;
+    std::set<const ir::Inst*> xtimeSkip_;
+    void planXtime(const ir::Function& fn);
     void emitStripedRmw(const ir::Inst& op, const StripedRmw& r);
     // #1052: a function's base-page candidates (zpCandidatesOf), with their
     // uses and loads/stores through them; and each function's, as found

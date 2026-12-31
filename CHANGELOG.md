@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a byte loop counter times a power of two kept a byte (#1345)
+
+- A byte `for` counter whose test keeps `k * 2^n` below 256 (`ir::forCounterMax`) scales an element's
+  index with `asl` alone (the code generator), and `(int)k << n` is a byte shift whose result is a
+  stride-1 element's byte index (the IR): AES's rows `i * 4` with `i < 4` and its RoundKey index, not
+  the high byte's `pha / rol / rol / rol / and #3 / tax / pla`. aes256 on the MEGA65 at 1 MHz:
+  22.59 → 20.96 s, 5,156 → 5,129 bytes. Test `test_counter_scale_xemu.c`.
+- AES's `xtime`, `(x << 1) ^ (((x >> 7) & 1) * K)` (after #1338's rewrite: a shift, an arithmetic
+  shift by 7, an and, an xor, next to each other, each value used once), is `lda x / asl / bcc /
+  eor #K` (5 bytes), not the sign mask's `tay / asl / sta / cpy #$80 / lda #0 / adc #$ff / eor #$ff /
+  and #K / eor` (14). With the above, aes256 on the MEGA65 at 1 MHz: 22.59 → 19.27 s, 5,156 → 4,932
+  bytes; the other benchmarks unchanged.
+- Fix: a constant expression with a `char` operand kept the char's type after C's promotion:
+  `300 + (unsigned char)200` folded to the char 244, not the int 500 (also in `_Static_assert`).
 ### cc45: a static copy for a constant shift count; static functions inlined on the IR (#1345)
 
 - `StaticInline` (`-fstatic-inline`, `-O2`, not `-Os`): a static function called once in its file (or

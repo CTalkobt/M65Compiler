@@ -2931,7 +2931,74 @@ void optimizeAlgebraic(Module& mod) {
 // ADDR_ELEM Fusion with LOAD/STORE
 // ============================================================================
 
+// shl i16 (zext i8 k), c with k a byte for-loop counter whose test keeps
+// k << c within a byte (forCounterMax): shl i8 k, c, zero-extended after --
+// and a stride-1 addr_elem's index the byte itself (index + base, X never
+// widened). AES's RoundKey[round * 16 + i * 4 + j]: asl; asl, not the high
+// byte's rol / rol / rol / and #3 (#1345)
+static void narrowCounterShifts(Function& fn) {
+    const auto cmax = forCounterMax(fn);
+    for (size_t b = 0; b < fn.blocks.size(); b++) {
+        auto cb = cmax.find(b);
+        if (cb == cmax.end()) continue;
+        auto& insts = fn.blocks[b].insts;
+        for (size_t i = 0; i < insts.size(); i++) {
+            const Inst sh = insts[i];   // (a copy: insts changes below)
+            if (sh.op != Op::SHL || !sh.dest.isVreg() || !sh.src1.isVreg() || !sh.src2.isImm() ||
+                sh.resultType != Type::I16 || sh.src2.immVal < 1 || sh.src2.immVal > 7)
+                continue;
+            // the zext before it in this block, its counter not written between
+            size_t z = i;
+            while (z > 0) {
+                --z;
+                if (insts[z].dest.isVreg() && insts[z].dest.vregId == sh.src1.vregId) break;
+            }
+            if (z == i || !(insts[z].dest.isVreg() && insts[z].dest.vregId == sh.src1.vregId)) continue;
+            const Inst ze = insts[z];
+            if (ze.op != Op::ZEXT || !ze.src1.isVreg() || ze.src1.type != Type::I8) continue;
+            const uint32_t k = ze.src1.vregId;
+            auto m = cb->second.find(k);
+            if (m == cb->second.end() || m->second < 0 || (m->second << sh.src2.immVal) > 255) continue;
+            bool ok = true;
+            for (size_t j = z + 1; j < i && ok; j++) {
+                const Inst& x = insts[j];
+                if (x.dest.isVreg() && x.dest.vregId == k) ok = false;
+                if ((x.op == Op::STORE || x.op == Op::STORE_ZP) && x.src2.isVreg() && x.src2.vregId == k) ok = false;
+                if (x.op == Op::CALL || x.op == Op::CALL_VOID || x.op == Op::CALL_INDIRECT || x.op == Op::ASM_INLINE) ok = false;
+            }
+            if (!ok) continue;
+            // t = shl i8 k, c; d = zext i16 t
+            const uint32_t d = sh.dest.vregId, t = fn.allocVreg();
+            fn.vregTypes[t] = Type::I8;
+            Inst bs = sh;
+            bs.dest = Operand::vreg(t, Type::I8);
+            bs.src1 = ze.src1;
+            bs.src2 = Operand::imm(sh.src2.immVal, Type::I8);
+            bs.resultType = Type::I8;
+            Inst zx = ze;
+            zx.dest = sh.dest;
+            zx.src1 = Operand::vreg(t, Type::I8);
+            insts[i] = zx;
+            insts.insert(insts.begin() + (long)i, bs);
+            i++;
+            // a stride-1 addr_elem reads the byte
+            int n = 0;
+            for (auto& blk : fn.blocks)
+                for (auto& x : blk.insts)
+                    if (x.op == Op::ADDR_ELEM && x.src2.isVreg() && x.src2.vregId == d && !x.args.empty() &&
+                        x.args[0].isImm() && x.args[0].immVal == 1) {
+                        x.src2 = Operand::vreg(t, Type::I8);
+                        n++;
+                    }
+            trace("counter-shift", fn.name, "a counter <= " + std::to_string(m->second) + " << " +
+                  std::to_string(sh.src2.immVal) + ": a byte shift" + (n ? " (an element's byte index)" : ""));
+        }
+    }
+}
+
 void optimizeAddrElemFusion(Module& mod) {
+    for (auto& fn : mod.functions)
+        if (runOn(fn, "AddrElemFusion") && !fn.noOptimize) narrowCounterShifts(fn);
     // When ADDR_ELEM result is used exactly once by the immediately following
     // LOAD or STORE, embed the ADDR_ELEM info into the LOAD/STORE instruction's
     // args and remove the ADDR_ELEM. This allows the codegen to compute the
