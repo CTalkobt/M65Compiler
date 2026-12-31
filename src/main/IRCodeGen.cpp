@@ -8873,6 +8873,36 @@ void IRCodeGen::planXtime(const ir::Function& fn) {
     }
 }
 
+// A pointer the code computes into its place: a parameter or a variable,
+// or the value of an add, an element address, a load, a call or a phi --
+// not an address the code generator knows as a symbol or a number
+// (addr_local, addr_global, a constant: an absolute load reads those)
+bool IRCodeGen::ptrComputed(uint32_t v) const {
+    if (!currentFn_) return false;
+    if (v < currentFn_->paramTypes.size() || localSlotVregs_.count(v)) return true;
+    int defs = 0;
+    bool ok = true;
+    for (const auto& blk : currentFn_->blocks)
+        for (const auto& in : blk.insts) {
+            if (!in.dest.isVreg() || in.dest.vregId != v || in.op == ir::Op::STORE) continue;
+            defs++;
+            switch (in.op) {
+                case ir::Op::ADD: case ir::Op::SUB: case ir::Op::ADDR_ELEM: case ir::Op::LOAD:
+                case ir::Op::DEREF: case ir::Op::CALL: case ir::Op::CALL_INDIRECT: case ir::Op::PHI:
+                    if (in.src1.kind == ir::OperandKind::GLOBAL || in.src1.kind == ir::OperandKind::NONE) {
+                        if (in.op != ir::Op::CALL && in.op != ir::Op::LOAD) ok = false;
+                    }
+                    break;
+                case ir::Op::COPY:
+                    if (!in.src1.isVreg()) ok = false;
+                    break;
+                default:
+                    ok = false;
+            }
+        }
+    return ok && defs > 0;
+}
+
 // The (zp),y a byte load's address is, with the ldy that sets Y without A:
 // a pointer in zero page (ldy #0), a folded one in zero page at offset k
 // (ldy #k), or with a byte index in zero page, scale 1, no offset (ldy i)
@@ -8881,8 +8911,8 @@ bool IRCodeGen::loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy) {
     if (fa == foldedAddrs_.end()) {
         // (not a constant address, lda $D031, nor one kept elsewhere: as
         // the load itself would read them)
-        if (elemAbsY_.count(addr) || chainSkip_.count(addr) ||
-            (vregConstVal_.count(addr) && !localSlotVregs_.count(addr)))
+        if (elemAbsY_.count(addr) || chainSkip_.count(addr) || localDirect_.count(addr) ||
+            (vregConstVal_.count(addr) && !localSlotVregs_.count(addr)) || !ptrComputed(addr))
             return false;
         auto a = alloc_.getAlloc(addr);
         if (a.loc != VRegAllocator::IN_ZP || a.type != ir::Type::PTR) return false;
@@ -8892,7 +8922,7 @@ bool IRCodeGen::loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy) {
     }
     const FoldedAddr& f = fa->second;
     auto b = alloc_.getAlloc(f.base);
-    if (b.loc != VRegAllocator::IN_ZP) return false;
+    if (b.loc != VRegAllocator::IN_ZP || localDirect_.count(f.base) || !ptrComputed(f.base)) return false;
     zp = "$" + hex8((uint8_t)b.offset);
     if (!f.hasIdx) {
         if (f.offset < 0 || f.offset > 255) return false;
@@ -8928,8 +8958,12 @@ void IRCodeGen::planLoadOp(const ir::Function& fn) {
             bool s1 = X.src1.isVreg() && X.src1.vregId == v, s2 = X.src2.isVreg() && X.src2.vregId == v;
             if (s1 == s2) continue;   // (x op x, or not its use)
             const ir::Operand& o = s1 ? X.src2 : X.src1;
-            if (!o.isImm() && !o.isVreg()) continue;
-            if (o.isVreg() && (o.vregId == L.src1.vregId || fn.localSlotVregs.count(v))) continue;
+            // (the other operand a computed value, often in A already: with a
+            // variable or a constant, lda k / eor (p),y is no shorter than
+            // lda (p),y / eor k, and an __inline_var k belongs in eor #k)
+            if (!o.isVreg() || o.vregId == L.src1.vregId || fn.localSlotVregs.count(v) ||
+                fn.localSlotVregs.count(o.vregId) || fn.memoryVregs.count(o.vregId) || o.vregId < fn.paramTypes.size())
+                continue;
             if (vregUsedOutside(v, &X, nullptr) || xtimeSkip_.count(&X) || xtime_.count(&X) ||
                 stripedSkip_.count(&L) || stripedSkip_.count(&X) || stripedRmw_.count(&X))
                 continue;

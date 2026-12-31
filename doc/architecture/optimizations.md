@@ -130,8 +130,12 @@ Two more forms of it (#1338):
   Only where the load would read `(p),y` with p in zero page and Y set
   without A (`loadOpAddr`): a pointer in zero page, a folded pointer + k, or
   one with a byte index in zero page (scale 1, no offset) -- not a constant
-  address (`lda $D012`), an element of a global by Y, or an `-finline-vars`
-  site.
+  address (`lda $D012`), an element of a global by Y, an `-finline-vars`
+  site, or a local's address read directly (`localDirect_`); the pointer
+  computed at run time (`ptrComputed`: a parameter, a variable, an add, an
+  element address, a load, a call, a phi). The other operand a computed
+  value: with a variable or a constant nothing is saved, and an
+  `__inline_var` belongs in the op's immediate.
 - **AES's xtime** (#1345, IRCodeGen's `planXtime`): `shl x, 1`, `asr x, 7`,
   `and _, K` (a copy of it allowed) and their `xor`, next to each other in
   a block with each value used once, are emitted at the xor as `lda x /
