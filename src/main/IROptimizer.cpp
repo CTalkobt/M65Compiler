@@ -4777,19 +4777,25 @@ void optimizeLoopStrengthReduction(Module& mod) {
                         if (k < 1 || (k > 2 && isPow2(k)) || !invariant(in.src1) || !varOf(in.src2, v, widened)) continue;
                         if (k <= 2) {
                             auto vt1 = fn.vregTypes.find(v);
-                            if (widened || vt1 == fn.vregTypes.end() || vt1->second != Type::I16 ||
-                                in.src1.kind != OperandKind::GLOBAL) continue;
-                            auto gv = std::find_if(mod.globals.begin(), mod.globals.end(),
-                                                   [&](const Module::GlobalVar& g) { return g.name == in.src1.name; });
-                            if (gv == mod.globals.end() || gv->size <= 256) continue;
+                            if (widened || vt1 == fn.vregTypes.end() || vt1->second != Type::I16) continue;
+                            // (a global of more than 256 bytes, or a pointer
+                            // the loop does not change -- a temporary, its
+                            // load hoisted: puff2's h->count[len], #1345)
+                            const bool tempBase = in.src1.isVreg();
+                            if (!tempBase) {
+                                auto gv = std::find_if(mod.globals.begin(), mod.globals.end(),
+                                                       [&](const Module::GlobalVar& g) { return g.name == in.src1.name; });
+                                if (gv == mod.globals.end() || gv->size <= 256) continue;
+                            }
                             // (16-bit elements: only where the loop reaches the
                             // array by v alone; a[j - 1] beside a[j] shares
                             // one address computed each pass, a[j] at +2)
                             bool other = false;
                             for (size_t b2 : L)
                                 for (const auto& o : fn.blocks[b2].insts)
-                                    if (o.op == Op::ADDR_ELEM && o.src1.kind == OperandKind::GLOBAL &&
-                                        o.src1.name == in.src1.name && !(o.src2.isVreg() && o.src2.vregId == in.src2.vregId) &&
+                                    if (o.op == Op::ADDR_ELEM && o.src1.kind == in.src1.kind &&
+                                        (tempBase ? o.src1.vregId == in.src1.vregId : o.src1.name == in.src1.name) &&
+                                        !(o.src2.isVreg() && o.src2.vregId == in.src2.vregId) &&
                                         !(o.src2.isVreg() && o.src2.vregId == v))
                                         other = true;
                             if (k == 2 && other) continue;

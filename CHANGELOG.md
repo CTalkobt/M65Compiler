@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: loop strength reduction through a pointer the loop doesn't change (#1345)
+
+- `p[i]` with 1- or 2-byte elements and a 16-bit `i` becomes a pointer stepped with `i` when `p` is a
+  temporary the loop does not change (a pointer loaded before it: LICM's), as it was for a global of more
+  than 256 bytes: no doubling and add each pass. puff2's decode steps `h->count[len]` by 2. puff2 on
+  mmemu's C64: 21.06 → 20.51 s. Test: `test_lsr_xemu.c` [6].
+- ca45: `struct_elem.16 dest, name, #k` with a base-page name as its base (`__zp_scratch2`) read it as absolute
+  (`lda $000A`), bank 0's byte, not the relocated base page's: a MEGA65 program's pointer read there was
+  garbage (`test_lsr_xemu.c` [0] at -O2 with the change above: an inlined loop's row pointer). Now read from
+  the base page. Test in `test_optimizations.sh`.
+
 ### cc45: loads hoisted past stores of other types; signed compares high bytes first (#1345)
 
 - A STORE through an address carries the alias class of what it writes (`Inst::aliasClass`, as a load's).
