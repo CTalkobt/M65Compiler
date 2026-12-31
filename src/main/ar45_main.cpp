@@ -4,6 +4,8 @@
 #include <string>
 #include <algorithm>
 #include <iterator>
+#include <cstdio>
+#include <unistd.h>
 #include "O45Archive.hpp"
 #include "O45Reader.hpp"
 #include "Version.hpp"
@@ -16,10 +18,19 @@ static std::vector<uint8_t> readFile(const std::string& path) {
                                  std::istreambuf_iterator<char>());
 }
 
+// Written beside it and renamed into place (#1356): a reader -- cc45's
+// --call-times of the library while a parallel build makes it again -- sees
+// the whole old archive or the whole new one, never a missing or half-written one
 static bool writeFile(const std::string& path, const std::vector<uint8_t>& data) {
-    std::ofstream out(path, std::ios::binary);
-    if (!out.is_open()) return false;
-    out.write(reinterpret_cast<const char*>(data.data()), data.size());
+    std::string tmp = path + ".tmp" + std::to_string((long)getpid());
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        if (!out.is_open()) return false;
+        out.write(reinterpret_cast<const char*>(data.data()), data.size());
+        out.close();
+        if (!out) { std::remove(tmp.c_str()); return false; }
+    }
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) { std::remove(tmp.c_str()); return false; }
     return true;
 }
 
