@@ -16,6 +16,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - TypeNarrowing's demanded bits (#547) read a `trunc`, `zext` or `sext` by its real widths (it took only a
   byte of the source; nothing narrowed wrongly from it, since only byte narrowing reads them).
 
+### ca45: `ldy #K` made once before a loop (#1345)
+
+- A loop whose every write of Y is the same `ldy #K`, Y otherwise only an index (cc45's `ldy #0` before each
+  store or load through a pointer), gets the `ldy` once on each way in instead of each pass (with `LoopRegs`,
+  cc45's `.loop` tags). sieve on the MEGA65 at 1 MHz: 10.72 → 10.04 s; the other benchmarks unchanged. Tested in
+  `test_optimizations.sh`; `-Roptimizer` names it `[loop-ldy-hoist]`.
+
 ### cc45: scalar promotion and strict aliasing (#1351)
 
 - **`-fscalar-promotion`** (from `-O2`): a scalar at a constant offset from a pointer that a loop does not change

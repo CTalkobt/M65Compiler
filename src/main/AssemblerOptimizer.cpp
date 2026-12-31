@@ -74,6 +74,175 @@ static bool isLocDirective(const AssemblerParser::Statement* s) {
 // before it is written again. Z: on the 45GS02 only, loaded as pha / lda b /
 // taz / pla (ldz has no base-page form). A dead ld<R> #imm in the loop (a
 // byte's zero extension cc45 leaves for Pass 2b) is dropped
+// A loop whose every write of Y is the same ldy #K (sta (p),y's ldy #0 each
+// pass, cc45's pointer stores and loads) and nothing else in it touching Y
+// but as an index (no call, no Q instruction, no simulated op but cmp.16 .AX
+// and sxt.8): the ldy made once, on each way in -- before the loop where it
+// is fallen into, before each unconditional branch from outside to it --
+// and taken out of the loop. Every way in an unconditional branch or the
+// fall into it; ldy changes N and Z, so at each such entry the loop's code
+// sets them before reading them. sieve's mark loop: lda #0 / ldy #0 / sta
+// (p),y each pass (#1345)
+static bool hoistLoopYConst(AssemblerParser* parser,
+                            const std::function<void(const char*, const AssemblerParser::Statement*, const std::string&)>& report) {
+    using S = AssemblerParser::Statement;
+    auto& st = parser->statements;
+    auto upper = [](std::string m) { std::transform(m.begin(), m.end(), m.begin(), ::toupper); return m; };
+    auto lowerDir = [](const S* t) { std::string d = t->dir.name; std::transform(d.begin(), d.end(), d.begin(), ::tolower); return d; };
+    auto bare = [](const std::string& l) { size_t c = l.find(':'); return c == std::string::npos ? l : l.substr(c + 1); };
+    auto isLoopMark = [&](const S* t) { return !t->deleted && t->type == S::DIRECTIVE && lowerDir(t) == "loop"; };
+    auto live = [](const S* t) { return !t->deleted && t->type != S::NONE && !(t->type == S::DIRECTIVE && t->size == 0); };
+    auto isCondBranch = [&](const std::string& m) {
+        return (m.size() == 3 && m[0] == 'B' && m != "BIT" && m != "BRK" && m != "BRA" && m != "BSR") ||
+               (m.size() == 4 && m[0] == 'L' && m[1] == 'B' && m != "LBRA");
+    };
+    auto isUncond = [&](const std::string& m) { return m == "BRA" || m == "LBRA" || m == "JMP" || m == "BRL"; };
+    auto target = [&](const S* t) {
+        std::string o = t->instr.operand;
+        if (!o.empty() && o[0] == '@') return o;
+        return std::string();
+    };
+    // N / Z: 1 written first, -1 read first (or not known), scanning from k
+    // through the statements in [a, b]
+    auto nzWrittenFirst = [&](size_t k, size_t a, size_t b) -> bool {
+        for (size_t q = k; q <= b && q >= a; ++q) {
+            const S* t = st[q].get();
+            if (!live(t)) continue;
+            if (t->type == S::DIRECTIVE) return false;
+            if (t->type == S::CMP16 || t->type == S::SXT8) return true;
+            if (t->type != S::INSTRUCTION || t->isSimulatedOp()) return false;
+            std::string m = upper(t->instr.mnemonic);
+            if (isCondBranch(m) || isUncond(m) || m == "PHP" || m == "RTS" || m == "JSR") return false;
+            static const std::set<std::string> w = {
+                "LDA", "LDX", "LDY", "LDZ", "ADC", "SBC", "AND", "ORA", "EOR", "CMP", "CPX", "CPY", "CPZ",
+                "INC", "DEC", "INX", "DEX", "INY", "DEY", "INZ", "DEZ", "ASL", "LSR", "ROL", "ROR", "ASR", "BIT",
+                "TAX", "TXA", "TAY", "TYA", "TAZ", "TZA", "PLA", "PLX", "PLY", "PLZ", "INW", "DEW", "NEG"};
+            if (w.count(m)) return true;
+            static const std::set<std::string> n = {"STA", "STX", "STY", "STZ", "CLC", "SEC", "CLV", "NOP", "PHA",
+                                                    "PHX", "PHY", "PHZ", "PHW"};
+            if (!n.count(m)) return false;
+        }
+        return false;
+    };
+    bool changed = false;
+    for (size_t p = 0; p < st.size(); ++p) {
+        auto* ps = st[p].get();
+        if (ps->deleted || ps->type != S::INSTRUCTION || ps->instr.mnemonic != "proc") continue;
+        size_t end = p + 1;
+        while (end < st.size() && !(st[end]->type == S::INSTRUCTION &&
+                                    (st[end]->instr.mnemonic == "endproc" || st[end]->instr.mnemonic == "proc")))
+            ++end;
+        // the runs of one loop id: (mark index, first, last)
+        for (size_t k = p + 1; k < end; ++k) {
+            if (!isLoopMark(st[k].get())) continue;
+            const S* mk = st[k].get();
+            std::string a0 = mk->dir.arguments.empty() ? "" : mk->dir.arguments[0];
+            a0 = a0.substr(0, a0.find_first_of(" ,\t"));
+            if (a0.empty() || a0 == "0") continue;
+            // (each block of the loop has its own .loop N: the run goes on
+            // through marks of the same N)
+            auto markId = [&](const S* t) {
+                std::string x = t->dir.arguments.empty() ? "" : t->dir.arguments[0];
+                return x.substr(0, x.find_first_of(" ,\t"));
+            };
+            size_t a = k + 1, b = a;
+            while (b < end && !(isLoopMark(st[b].get()) && markId(st[b].get()) != a0)) ++b;
+            if (b == a) continue;
+            --b;   // [a, b]
+            // the loop's labels, its ldy #K, the back edge
+            std::set<std::string> labels;
+            for (size_t q = a; q <= b; ++q)
+                if (!st[q]->deleted && !st[q]->label.empty()) labels.insert(bare(st[q]->label));
+            std::vector<size_t> ldys;
+            std::string K;
+            bool ok = !labels.empty(), back = false;
+            std::map<std::string, size_t> labelAt;
+            for (size_t q = a; q <= b; ++q)
+                if (!st[q]->deleted && !st[q]->label.empty()) labelAt[bare(st[q]->label)] = q;
+            for (size_t q = a; q <= b && ok; ++q) {
+                const S* t = st[q].get();
+                if (!live(t)) continue;
+                if (t->noOpt) { ok = false; break; }
+                if (t->type == S::DIRECTIVE) { ok = false; break; }
+                if (t->type == S::CMP16) { if (t->instr.operand != ".AX") ok = false; continue; }
+                if (t->type == S::SXT8) continue;
+                if (t->type != S::INSTRUCTION || t->isSimulatedOp()) { ok = false; break; }
+                std::string m = upper(t->instr.mnemonic);
+                if (m == "JSR" || m == "BSR" || m == "RTS" || m == "RTI" || m == "BRK" || m == "MAP" || m == "JMP")
+                    { ok = false; break; }
+                if (m.size() >= 3 && m.back() == 'Q' && m != "BEQ" && m != "LBEQ") { ok = false; break; }
+                if (m == "LDY") {
+                    if (t->instr.mode != AddressingMode::IMMEDIATE) { ok = false; break; }
+                    if (K.empty()) K = t->instr.operand;
+                    else if (K != t->instr.operand) { ok = false; break; }
+                    ldys.push_back(q);
+                    continue;
+                }
+                if (m.find('Y') != std::string::npos && m != "STY" && m != "CPY") { ok = false; break; }
+                if (isCondBranch(m) || isUncond(m)) {
+                    std::string tg = target(t);
+                    auto la = labelAt.find(tg);
+                    if (la != labelAt.end() && la->second <= q) back = true;
+                }
+            }
+            const size_t runEnd = b;
+            if (!ok || !back || ldys.empty()) { k = runEnd; continue; }
+            // the ways in from outside (the proc's other statements): unconditional
+            // branches only; any other reference to a loop label: not
+            std::vector<size_t> entries;   // (branch statements to put the ldy before)
+            for (size_t q = p + 1; q < end && ok; ++q) {
+                if (q >= a && q <= b) continue;
+                const S* t = st[q].get();
+                if (t->deleted) continue;
+                if (labels.count(t->instr.operand)) {
+                    std::string m = upper(t->instr.mnemonic);
+                    if (t->type != S::INSTRUCTION || !isUncond(m) || m == "JMP") { ok = false; break; }
+                    // (N / Z set before read where it lands)
+                    if (!nzWrittenFirst(labelAt[t->instr.operand], a, b)) { ok = false; break; }
+                    entries.push_back(q);
+                }
+            }
+            if (!ok) { k = runEnd; continue; }
+            // falling in: the statement before the mark not an unconditional way elsewhere
+            bool fallsIn = false;
+            {
+                size_t q = k;
+                while (q > p + 1 && !live(st[q - 1].get())) --q;
+                const S* pv = st[q - 1].get();
+                std::string m = pv->type == S::INSTRUCTION ? upper(pv->instr.mnemonic) : "";
+                fallsIn = !(m == "BRA" || m == "LBRA" || m == "JMP" || m == "RTS" || m == "RTI" || m == "BRL");
+            }
+            if ((fallsIn && !nzWrittenFirst(a, a, b)) || (!fallsIn && entries.empty())) { k = runEnd; continue; }
+            // the ldy on each way in, out of the loop
+            S proto = *st[ldys[0]];
+            proto.label.clear();
+            for (size_t q : ldys) { st[q]->deleted = true; st[q]->size = 0; }
+            std::vector<size_t> at = entries;
+            if (fallsIn) at.push_back(k);
+            std::sort(at.rbegin(), at.rend());
+            for (size_t q : at) {
+                auto ns = std::make_unique<S>(proto);
+                // (a label on the branch stays on it: the ldy goes after the label)
+                if (!st[q]->label.empty() && q != k) {
+                    ns->label = st[q]->label;
+                    st[q]->label.clear();
+                }
+                ns->line = st[q]->line;
+                ns->scopePrefix = st[q]->scopePrefix;
+                ns->localLabelScope = st[q]->localLabelScope;
+                ns->segmentName = st[q]->segmentName;
+                st.insert(st.begin() + (long)q, std::move(ns));
+                if (q < end) ++end;
+            }
+            report("loop-ldy-hoist", st[k]->label.empty() ? st[a]->label.empty() ? st[k].get() : st[a].get() : st[k].get(),
+                   "ldy " + K + " made once before the loop (" + std::to_string(ldys.size()) + " in it, #1345)");
+            changed = true;
+            k = b + at.size();
+        }
+    }
+    return changed;
+}
+
 using LoopRegRtsReads = std::function<int(size_t)>;
 using LoopRegReport = std::function<void(const char*, const AssemblerParser::Statement*, const std::string&)>;
 using LoopRegEval = std::function<bool(const AssemblerParser::Statement*, uint32_t&)>;
@@ -6086,6 +6255,7 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             return k;
         };
+        if (hoistLoopYConst(parser, report)) changed = true;   // (before the .loop tags go)
         if (promoteLoopRegisters(parser, rtsReads, report, evalOp, nameToken, tokensOf)) changed = true;
     } else {
         for (auto& t : parser->statements)
