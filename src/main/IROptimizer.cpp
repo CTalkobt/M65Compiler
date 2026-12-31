@@ -1,3 +1,4 @@
+#include "IRInline.hpp"
 #include <cstdio>
 #include "Logger.hpp"
 #include <functional>
@@ -1540,7 +1541,108 @@ void optimizeConstVariables(Module& mod) {
     }
 }
 
+// the static copies ConstArgClone made in this file (StaticInline inlines
+// one called twice as well, #1345)
+static std::set<std::string> constArgCopies;
+
+// A static function called once in its file (or a static copy of
+// ConstArgClone's called at most twice): its IR spliced into the caller
+// (IRInline's inlineCalls, ln45's across files), after ConstArgs put its
+// constants in, so the caller's passes see its code and constants (puff2's
+// bits(s, 1) copy in decode: no call, no argument list). IRBuilder inlines
+// on the syntax tree, up to -fmax-inline-ir-size, before the copies exist
+// (#1345)
+void optimizeStaticInline(Module& mod) {
+    std::set<std::string> addressTaken = addressTakenFunctions(mod);
+    std::map<std::string, int> calls;
+    std::set<std::string> named;   // (named other than by a direct call)
+    bool anyAsm = false;
+    for (const auto& fn : mod.functions)
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                bool call = (in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL;
+                if (call) calls[in.src1.name]++;
+                for (const Operand* o : {&in.dest, &in.src1, &in.src2})
+                    if (o->kind == OperandKind::GLOBAL && !(call && o == &in.src1)) named.insert(operandSymbol(o->name));
+                for (const auto& a : in.args) if (a.kind == OperandKind::GLOBAL) named.insert(operandSymbol(a.name));
+                if (in.op == Op::ASM_INLINE) anyAsm = true;
+            }
+    if (anyAsm) return;   // (asm may name a function)
+    for (const auto& g : mod.globals) {
+        for (const auto& l : g.initLabels) named.insert(l);
+        for (const auto& m : g.vtableMethodNames) named.insert(m);
+        for (const auto& [off, w] : g.initWords) named.insert(operandSymbol(w));
+    }
+    std::map<std::string, const Function*> callees;
+    for (const auto& fn : mod.functions) {
+        if (!fn.isStatic || fn.isWeak || fn.isMethod || fn.isNested || fn.isVariadic || fn.isInterrupt || fn.isNaked ||
+            fn.isRegparm || fn.isFar || fn.noOptimize || fn.noInline || fn.blocks.empty() || fn.name == "_main" ||
+            addressTaken.count(fn.name) || named.count(fn.name) || !runOn(fn, "StaticInline") ||
+            !runOn(fn, "InlineSmallFunctions"))
+            continue;
+        auto c = calls.find(fn.name);
+        if (c == calls.end()) continue;
+        if (c->second > (constArgCopies.count(fn.name) ? 2 : 1)) continue;
+        size_t n = 0;
+        bool ok = true;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                if (in.op != Op::NOP) n++;
+                if (in.op == Op::BR_INDIRECT || in.op == Op::VA_START || in.op == Op::TRAMPOLINE || in.op == Op::ADDR_LABEL)
+                    ok = false;
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL && in.src1.name == fn.name)
+                    ok = false;
+            }
+        if (!ok || n > 200 || !fn.addressTakenLabels.empty()) continue;
+        callees[fn.name] = &fn;
+    }
+    if (callees.empty()) return;
+    for (auto& fn : mod.functions) {
+        if (callees.count(fn.name) || fn.noOptimize) continue;
+        std::map<std::string, const Function*> mine;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL && callees.count(in.src1.name))
+                    mine[in.src1.name] = callees[in.src1.name];
+        // a leaf with a loop stays out of a caller that still calls
+        // something else: a leaf's locals are zero-page registers, a
+        // non-leaf's not (sieve's loop in benchmark(): 10.7 -> 16.7 s)
+        bool otherCalls = false;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT) &&
+                    !(in.src1.kind == OperandKind::GLOBAL && mine.count(in.src1.name)))
+                    otherCalls = true;
+        if (otherCalls)
+            for (auto it = mine.begin(); it != mine.end();) {
+                const Function& c = *it->second;
+                bool leaf = true;
+                for (const auto& b : c.blocks)
+                    for (const auto& in : b.insts)
+                        if (in.op == Op::CALL || in.op == Op::CALL_VOID || in.op == Op::CALL_INDIRECT) leaf = false;
+                if (leaf && !naturalLoops(c).empty()) it = mine.erase(it);
+                else ++it;
+            }
+        if (mine.empty()) continue;
+        int k = inlineCalls(fn, mine);
+        if (k) trace("staticinline", fn.name, std::to_string(k) + " call(s) inlined");
+    }
+    // the inlined functions nothing calls now
+    std::set<std::string> left;
+    for (const auto& fn : mod.functions)
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL) left.insert(in.src1.name);
+    for (auto it = mod.functions.begin(); it != mod.functions.end();) {
+        if (callees.count(it->name) && !left.count(it->name)) {
+            trace("staticinline", it->name, "removed (every call inlined)");
+            it = mod.functions.erase(it);
+        } else ++it;
+    }
+}
+
 void optimizeConstArgs(Module& mod) {
+    constArgCopies.clear();
     for (const auto& fn : mod.functions) if (fn.isNested || fn.staticLinkVreg != -1) return;
     std::set<std::string> addressTaken = addressTakenFunctions(mod);
     // A function other files may call, called in this one with the same
@@ -1653,6 +1755,7 @@ void optimizeConstArgs(Module& mod) {
                         if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.kind == OperandKind::GLOBAL &&
                             in.src1.name == name)
                             in.src1.name = copy.name;
+            constArgCopies.insert(copy.name);
             trace("constarg", name, "a static copy " + copy.name + " for this file's calls (a constant parameter)");
             mod.functions.push_back(std::move(copy));
         }
@@ -1782,6 +1885,7 @@ void optimizeConstArgs(Module& mod) {
                             in.src1.name == name && constArg(caller, in, bestP, v) && v == bestV)
                             in.src1.name = copy.name;
                     }
+            constArgCopies.insert(copy.name);
             trace("constarg", name, "a static copy " + copy.name + " for the " + std::to_string(bestN) +
                   " calls whose shift count " + fn.paramNames[bestP] + " is " + std::to_string(bestV));
             mod.functions.push_back(std::move(copy));
@@ -9884,6 +9988,10 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         {"LoopStrengthReduction", optimizeLoopStrengthReduction},
         // after it: its pointers' invariant indices into their starts (#1272)
         {"LoopIndexFold",     optimizeLoopIndexFold},
+        // (after the loop passes, which a callee's loops had with its
+        // constants: inlined, the bound is a store into its parameter;
+        // #1345)
+        {"StaticInline",      optimizeStaticInline},
         {"CopyPropagation",   optimizeCopyChains},
         // again: copies merged (a ?: result's definitions are one vreg now),
         // and the copies its narrowing leaves

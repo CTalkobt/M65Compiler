@@ -184,6 +184,15 @@ c-bench-64 against Oscar64 (#1345):
   most frequent constant go to the copy, ConstArgs puts it in, the shift
   by a variable count (a loop) is then one by a constant. One copy a
   function. puff2's `bits(s, 1)`: 21.5 → 17.0 s, +262 bytes.
+- **StaticInline** (after LoopIndexFold): a static function called once in
+  its file, or a ConstArgClone copy called at most twice, up to 200
+  instructions, no asm in the file, its address never taken, no computed
+  goto / `va_start` / trampoline / self-call: `IRInline::inlineCalls` (ln45's
+  inliner across files) splices it into the callers and it is removed.
+  After the loop passes: inlined first, a callee's constant loop bound is a
+  store into its parameter and LoopFill / LoopPointerBound no longer see it
+  (sieve 10.7 → 16.7 s). A leaf with a loop is not inlined into a caller
+  that calls anything else: a leaf's locals are zero-page registers.
 
 ### Pointers and variables in zero page (leaf functions)
 

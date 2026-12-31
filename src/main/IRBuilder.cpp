@@ -73,6 +73,11 @@ void IRBuilder::generate(TranslationUnit& unit) {
     for (auto& fn : module_.functions)
         fn.inlineCandidate = inlineCandidates_.count(fn.name) ||
                              (!fn.name.empty() && fn.name[0] == '_' && inlineCandidates_.count(fn.name.substr(1)));
+    for (const auto& n : noInlineNames_) {
+        std::string plain = "_" + n, stat = "_" + staticFunctionName(n);
+        for (auto& fn : module_.functions)
+            if (fn.name == plain || fn.name == stat) fn.noInline = true;
+    }
     // what was declared volatile (by name: a local of the same name only
     // makes CSE keep more loads)
     for (const auto& n : volatileNames_) module_.volatileGlobals.insert("_" + n);

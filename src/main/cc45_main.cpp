@@ -605,6 +605,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -faddr-elem-split  b[x + j] in a loop, b and x invariant: b + x computed before it" << std::endl;
                 std::cout << "  -fconst-arg-clone  a static copy of a function called with one constant loop bound" << std::endl;
                 std::cout << "  -floop-unroll-small  unroll loops of at most 4 passes (-O2)" << std::endl;
+                std::cout << "  -fstatic-inline    inline a static function called once (IR, -O2)" << std::endl;
                 std::cout << "  -fauto-striped A static array used only as a[i] / a[i].m (run-time indexes) kept" << std::endl;
                 std::cout << "                 as __striped: one plane per byte (from -O2, and at -Os)" << std::endl;
                 std::cout << "  -floop-count-down  A counted loop whose variable only counts, counted down to 0" << std::endl;
@@ -853,6 +854,7 @@ int main(int argc, char** argv) {
                 config.optOverrides.emplace("ConstArgClone", false);
                 // (larger: the copies, #1345)
                 config.optOverrides.emplace("LoopUnrollSmall", false);
+                config.optOverrides.emplace("StaticInline", false);
             } else if (levelStr == "speed") {
                 // -Ospeed: -O3 and -ffast-float (unless -fno-fast-float)
                 config.optimizationLevel = 3;
