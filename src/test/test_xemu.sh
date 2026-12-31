@@ -2672,6 +2672,14 @@ for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0
     xemu_case "FAIL: test_scalar_promo_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_scalar_promo_xemu.c" "build/test/test_scalar_promo_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_scalar_promo_$ccname" "build/test/test_scalar_promo_${ccname}_xemu.prg" "C0C0" 7 "01 01 01 01 01 01 AA"
 done
 
+# Test: a byte load read in the xor / and / or / add after it, eor (p),y;
+# a constant address still an absolute load (#1345)
+for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do
+    IFS='|' read -r ccname ccconv ccopt <<< "$ccmode"
+    echo "Testing test_load_op_xemu.c ($ccname; #1345)..."
+    xemu_case "FAIL: test_load_op_xemu.c $ccname (compilation/linking failed)" "src/test-resources/test_load_op_xemu.c" "build/test/test_load_op_${ccname}_xemu.prg" "$ccconv $ccopt" -- "test_load_op_$ccname" "build/test/test_load_op_${ccname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: a byte for-loop counter times a power of two kept a byte where its
 # test allows, 16 bits where not (#1345)
 for ccmode in "zp||-O2" "stack|-fno-zpcall|-O2" "zp_O3||-O3" "zp_Os||-Os" "zp_O0||-O0"; do

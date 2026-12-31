@@ -7984,6 +7984,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     planLoopRegisters(fn);
     planStripedRmw(fn);
     planXtime(fn);
+    planLoadOp(fn);
     // how often each label is a jump target (inline asm may name any: none
     // counts as single then)
     labelRefs_.clear();
@@ -8872,6 +8873,108 @@ void IRCodeGen::planXtime(const ir::Function& fn) {
     }
 }
 
+// A pointer the code computes into its place: a parameter or a variable,
+// or the value of an add, an element address, a load, a call or a phi --
+// not an address the code generator knows as a symbol or a number
+// (addr_local, addr_global, a constant: an absolute load reads those)
+bool IRCodeGen::ptrComputed(uint32_t v) const {
+    if (!currentFn_) return false;
+    if (v < currentFn_->paramTypes.size() || localSlotVregs_.count(v)) return true;
+    int defs = 0;
+    bool ok = true;
+    for (const auto& blk : currentFn_->blocks)
+        for (const auto& in : blk.insts) {
+            if (!in.dest.isVreg() || in.dest.vregId != v || in.op == ir::Op::STORE) continue;
+            defs++;
+            switch (in.op) {
+                case ir::Op::ADD: case ir::Op::SUB: case ir::Op::ADDR_ELEM: case ir::Op::LOAD:
+                case ir::Op::DEREF: case ir::Op::CALL: case ir::Op::CALL_INDIRECT: case ir::Op::PHI:
+                    if (in.src1.kind == ir::OperandKind::GLOBAL || in.src1.kind == ir::OperandKind::NONE) {
+                        if (in.op != ir::Op::CALL && in.op != ir::Op::LOAD) ok = false;
+                    }
+                    break;
+                case ir::Op::COPY:
+                    if (!in.src1.isVreg()) ok = false;
+                    break;
+                default:
+                    ok = false;
+            }
+        }
+    return ok && defs > 0;
+}
+
+// The (zp),y a byte load's address is, with the ldy that sets Y without A:
+// a pointer in zero page (ldy #0), a folded one in zero page at offset k
+// (ldy #k), or with a byte index in zero page, scale 1, no offset (ldy i)
+bool IRCodeGen::loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy) {
+    auto fa = foldedAddrs_.find(addr);
+    if (fa == foldedAddrs_.end()) {
+        // (not a constant address, lda $D031, nor one kept elsewhere: as
+        // the load itself would read them)
+        if (elemAbsY_.count(addr) || chainSkip_.count(addr) || localDirect_.count(addr) ||
+            (vregConstVal_.count(addr) && !localSlotVregs_.count(addr)) || !ptrComputed(addr))
+            return false;
+        auto a = alloc_.getAlloc(addr);
+        if (a.loc != VRegAllocator::IN_ZP || a.type != ir::Type::PTR) return false;
+        zp = "$" + hex8((uint8_t)a.offset);
+        ldy = "ldy #0";
+        return true;
+    }
+    const FoldedAddr& f = fa->second;
+    auto b = alloc_.getAlloc(f.base);
+    if (b.loc != VRegAllocator::IN_ZP || localDirect_.count(f.base) || !ptrComputed(f.base)) return false;
+    zp = "$" + hex8((uint8_t)b.offset);
+    if (!f.hasIdx) {
+        if (f.offset < 0 || f.offset > 255) return false;
+        ldy = "ldy #" + std::to_string(f.offset);
+        return true;
+    }
+    if (f.scale2 || f.scale != 1 || f.offset != 0) return false;
+    std::string ib = directByte(ir::Operand::vreg(f.idx, ir::Type::I8), 0);
+    if (ib.empty()) return false;
+    ldy = "ldy " + ib;
+    return true;
+}
+
+void IRCodeGen::planLoadOp(const ir::Function& fn) {
+    loadOp_.clear();
+    loadOpSkip_.clear();
+    if (fn.noOptimize) return;
+    for (const auto& blk : fn.blocks) {
+        const auto& in = blk.insts;
+        for (size_t i = 0; i < in.size(); i++) {
+            const ir::Inst& L = in[i];
+            if (L.op != ir::Op::LOAD || L.resultType != ir::Type::I8 || !L.dest.isVreg() || !L.src1.isVreg() ||
+                !L.args.empty() || L.elemOffset != 0 || !L.asmText.empty())
+                continue;
+            size_t j = i + 1;
+            while (j < in.size() && in[j].op == ir::Op::NOP) j++;
+            if (j >= in.size()) continue;
+            const ir::Inst& X = in[j];
+            if ((X.op != ir::Op::XOR && X.op != ir::Op::AND && X.op != ir::Op::OR && X.op != ir::Op::ADD) ||
+                X.resultType != ir::Type::I8 || !X.dest.isVreg() || !X.args.empty())
+                continue;
+            const uint32_t v = L.dest.vregId;
+            bool s1 = X.src1.isVreg() && X.src1.vregId == v, s2 = X.src2.isVreg() && X.src2.vregId == v;
+            if (s1 == s2) continue;   // (x op x, or not its use)
+            const ir::Operand& o = s1 ? X.src2 : X.src1;
+            // (the other operand a computed value, often in A already: with a
+            // variable or a constant, lda k / eor (p),y is no shorter than
+            // lda (p),y / eor k, and an __inline_var k belongs in eor #k)
+            if (!o.isVreg() || o.vregId == L.src1.vregId || fn.localSlotVregs.count(v) ||
+                fn.localSlotVregs.count(o.vregId) || fn.memoryVregs.count(o.vregId) || o.vregId < fn.paramTypes.size())
+                continue;
+            if (vregUsedOutside(v, &X, nullptr) || xtimeSkip_.count(&X) || xtime_.count(&X) ||
+                stripedSkip_.count(&L) || stripedSkip_.count(&X) || stripedRmw_.count(&X))
+                continue;
+            std::string zp, ldy;
+            if (inlineSites_.count(&L) || !loadOpAddr(L.src1.vregId, zp, ldy)) continue;
+            loadOp_[&X] = &L;
+            loadOpSkip_.insert(&L);
+        }
+    }
+}
+
 void IRCodeGen::emitStripedRmw(const ir::Inst& op, const StripedRmw& r) {
     const ir::Inst& L = *r.load;
     const ir::Operand& ix = L.src1;
@@ -8905,6 +9008,27 @@ void IRCodeGen::emitInst(const ir::Inst& inst) {
     if (!stripedSkip_.empty() && stripedSkip_.count(&inst)) return;
     // AES's xtime (planXtime): asl, and K added when the top bit was set
     if (!xtimeSkip_.empty() && xtimeSkip_.count(&inst)) return;
+    // a byte load read by the op after it (planLoadOp)
+    if (!loadOpSkip_.empty() && loadOpSkip_.count(&inst)) return;
+    if (!loadOp_.empty()) {
+        auto lo = loadOp_.find(&inst);
+        if (lo != loadOp_.end()) {
+            const ir::Inst& L = *lo->second;
+            std::string zp, ldy;
+            if (loadOpAddr(L.src1.vregId, zp, ldy)) {
+                const uint32_t v = L.dest.vregId;
+                const ir::Operand& o = inst.src1.isVreg() && inst.src1.vregId == v ? inst.src2 : inst.src1;
+                const char* mn = inst.op == ir::Op::XOR ? "eor" : inst.op == ir::Op::AND ? "and"
+                               : inst.op == ir::Op::OR ? "ora" : "adc";
+                loadOperandA(o);
+                emit(ldy, std::string(ir::opName(inst.op)) + " of the byte at (" + zp + "),y read in place");
+                if (inst.op == ir::Op::ADD) emit("clc");
+                emit(std::string(mn) + " (" + zp + "),y");
+                storeVreg(inst.dest.vregId);
+                return;
+            }
+        }
+    }
     if (!xtime_.empty()) {
         auto xt = xtime_.find(&inst);
         if (xt != xtime_.end()) {

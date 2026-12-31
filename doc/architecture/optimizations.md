@@ -124,6 +124,18 @@ Two more forms of it (#1338):
   AddrElemFusion's `narrowCounterShifts` makes `shl i16 (zext k), n` a byte
   `shl i8 k, n` zero-extended after, the byte itself a stride-1 element's
   index. AES's row `i * 4` and RoundKey index: aes256 22.59 → 20.96 s.
+- **A byte load read in the op** (#1345, IRCodeGen's `planLoadOp`): a
+  byte load whose one use is the xor / and / or / add right after it (NOPs
+  between) is skipped, and the op emits `lda other / ldy #k / eor (p),y`.
+  Only where the load would read `(p),y` with p in zero page and Y set
+  without A (`loadOpAddr`): a pointer in zero page, a folded pointer + k, or
+  one with a byte index in zero page (scale 1, no offset) -- not a constant
+  address (`lda $D012`), an element of a global by Y, an `-finline-vars`
+  site, or a local's address read directly (`localDirect_`); the pointer
+  computed at run time (`ptrComputed`: a parameter, a variable, an add, an
+  element address, a load, a call, a phi). The other operand a computed
+  value: with a variable or a constant nothing is saved, and an
+  `__inline_var` belongs in the op's immediate.
 - **AES's xtime** (#1345, IRCodeGen's `planXtime`): `shl x, 1`, `asr x, 7`,
   `and _, K` (a copy of it allowed) and their `xor`, next to each other in
   a block with each value used once, are emitted at the xor as `lda x /

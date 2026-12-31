@@ -144,6 +144,12 @@ sp() { ./bin/cc45 $2 -Roptir -S $T/sp.c -o $T/sp.s 2>&1 | grep "scalar-promotion
 sp sh -O2 | grep -q "0 stores and 0 loads kept" && pass || fail "-O2: a short load stores the int back: $(sp sh -O2)"
 sp sh '-O2 -fno-strict-aliasing' | grep -q "1 stores and 0 loads kept" && pass || fail "-fno-strict-aliasing: $(sp sh '-O2 -fno-strict-aliasing')"
 sp sh -Os | grep -q "1 stores and 0 loads kept" && pass || fail "-Os: the int not stored back before the short load (strict aliasing is off at -Os): $(sp sh -Os)"
+# a byte load read in the op after it (#1345): AES's AddRoundKey is
+# lda (key),y / eor (state),y / sta (state),y; a constant address stays lda $D012
+printf 'typedef unsigned char u8;\nvoid ark(u8 (*s)[4][4], const u8 *rk) { u8 i, j; for (i = 0; i < 4; ++i) for (j = 0; j < 4; ++j) (*s)[i][j] ^= rk[i * 4 + j]; }\nu8 rl(void) { return *(volatile u8 *)0xD012 ^ 0x55; }\n' > $T/lo.c
+$CC -S $T/lo.c -o $T/lo.s 2>/dev/null
+awk '/^_ark/,/rts/' $T/lo.s | grep -qE 'eor \(\$[0-9A-F]+\),y' && pass || fail "AddRoundKey's xor does not read its byte in place"
+awk '/^_rl/,/rts/' $T/lo.s | grep -q "D012" && pass || fail "a constant address is not read as an absolute load"
 # AES's xtime: asl / bcc / eor #27, not the sign mask's cpy #$80 / adc #$ff
 printf 'typedef unsigned char u8;\nu8 xt(u8 x) { return (u8)((x << 1) ^ (((x >> 7) & 1) * 0x1b)); }\n' > $T/xt.c
 $CC -S $T/xt.c -o $T/xt.s 2>/dev/null
