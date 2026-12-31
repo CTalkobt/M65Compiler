@@ -4920,6 +4920,13 @@ for lsmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_lsr_xemu.c $lsname (compilation/linking failed)" "src/test-resources/test_lsr_xemu.c" "build/test/test_lsr_${lsname}_xemu.prg" "$lsflags" -- "test_lsr_$lsname" "build/test/test_lsr_${lsname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: an unrolled loop's b[k + j] as &b[k] + j, shared by its copies (#1345)
+for ucmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r ucname ucflags <<< "$ucmode"
+    echo "Testing test_unroll_cse_xemu.c ($ucname)..."
+    xemu_case "FAIL: test_unroll_cse_xemu.c $ucname (compilation/linking failed)" "src/test-resources/test_unroll_cse_xemu.c" "build/test/test_unroll_cse_${ucname}_xemu.prg" "$ucflags" -- "test_unroll_cse_$ucname" "build/test/test_unroll_cse_${ucname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"
