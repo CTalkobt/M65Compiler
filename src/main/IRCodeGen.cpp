@@ -3127,7 +3127,9 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
         if (byteIndex && mulcUse_.count(stride) && baseStr.find("__zp_scratch") == std::string::npos) {
             emit("jsr __mulc_" + std::to_string(stride), why + ": a routine (#552)");   // (Y kept)
             ms_.invalidateAll();
-        } else if (emitMulAXConst(stride, byteIndex, why, call || opts_.target == "c64" ? (byteFactor ? 5 : 11) : 22)) {
+        } else if (emitMulAXConst(stride, byteIndex, why,
+                                         opts_.target == "c64" ? c64MulInlineLimit(byteFactor)
+                                         : call ? (byteFactor ? 5 : 11) : 22)) {
         } else if (opts_.target == "c64" && !call) {
             // (the 6502: no multiplier; __zp_scratch2 kept, the base there)
             if (byteFactor) {
@@ -10806,7 +10808,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     loadOperand(v);
                     if (byteVal) emit("ldx #0");
                     bool byteFactor = !(c & 0xFF00);
-                    if (!emitMulAXConst(c, byteVal, "* " + std::to_string(c), mulCallHere ? (byteFactor ? 5 : 11) : 22)) {
+                    if (!emitMulAXConst(c, byteVal, "* " + std::to_string(c),
+                                        noMul ? c64MulInlineLimit(byteFactor) : mulCallHere ? (byteFactor ? 5 : 11) : 22)) {
                         if (mulCallHere && byteFactor) {
                             emit("ldy #" + std::to_string((int)(c & 0xFF)), "* " + std::to_string(c));
                             emit(".extern __mul16y");

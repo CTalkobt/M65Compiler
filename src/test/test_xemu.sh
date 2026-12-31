@@ -469,6 +469,13 @@ for comode in "zp|" "stack|-fno-zpcall" "off|-fno-sink-increments"; do
     xemu_case "FAIL: test_coalesce_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_coalesce_xemu.c" "build/test/test_coalesce_${coname}_xemu.prg" "$coflags" -- "test_coalesce_$coname" "build/test/test_coalesce_${coname}_xemu.prg" "C0C0" 11 "01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: multiplies by constants and variables (#1368)
+for mrmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r mrname mrflags <<< "$mrmode"
+    echo "Testing test_mulrounds_xemu.c ($mrname)..."
+    xemu_case "FAIL: test_mulrounds_xemu.c $mrname (compilation/linking failed)" "src/test-resources/test_mulrounds_xemu.c" "build/test/test_mulrounds_${mrname}_xemu.prg" "$mrflags" -- "test_mulrounds_$mrname" "build/test/test_mulrounds_${mrname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a struct with run-time member sizes in an inlined function (#1359)
 for vsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vsname vsflags <<< "$vsmode"
