@@ -125,6 +125,25 @@ out=$($CC -Roptir -S $T/csh.c -o $T/csh.s 2>&1)
 grep -q "^\[counter-shift\] _s32: a counter <= 31 << 3" <<< "$out" && pass || fail "k << 3 with k < 32 is not a byte shift"
 grep -q "^\[counter-shift\] _s40" <<< "$out" && fail "k << 3 with k < 40 is a byte shift" || pass
 awk '/^_ark/,/rts/' $T/csh.s | grep -q "rol" && fail "AES's row i * 4 (i < 4) widens to 16 bits" || pass
+# scalar promotion (#1351): a field read and written in a loop through a
+# pointer kept in a temp (puff's bits()); not a volatile or a union's member;
+# across a short load only under -fstrict-aliasing (on at -O2, off at -Os)
+cat > $T/sp.c <<'EOF'
+struct st { const unsigned char *in; int bitbuf; int bitcnt; };
+struct vs { volatile int n; };
+union un { int i; unsigned u; };
+int rd(struct st *s, int need) { long val = s->bitbuf; while (s->bitcnt < need) { val |= (long)(*s->in) << s->bitcnt; s->bitcnt += 8; } return (int)val; }
+int vol(struct vs *p, unsigned char k) { unsigned char i; for (i = 0; i < k; i++) p->n += 1; return 0; }
+int uni(union un *p, unsigned char k) { unsigned char i; for (i = 0; i < k; i++) p->i += 1; return 0; }
+int sh(struct st *s, const short *t, unsigned char k) { unsigned char i; int r = 0; for (i = 0; i < k; i++) { s->bitcnt += 1; r += t[i]; } return r; }
+EOF
+sp() { ./bin/cc45 $2 -Roptir -S $T/sp.c -o $T/sp.s 2>&1 | grep "scalar-promotion\] _$1 "; }
+[ "$(sp rd -O2 | grep -c '(%0 + 4) kept in a temp')" = 1 ] && pass || fail "the bit reader's bitcnt is not kept in a temp"
+[ -z "$(sp rd '-O2 -fno-scalar-promotion')" ] && pass || fail "-fno-scalar-promotion: $(sp rd '-O2 -fno-scalar-promotion')"
+[ -z "$(sp vol -O2)" ] && [ -z "$(sp uni -O2)" ] && pass || fail "a volatile or a union's member kept in a temp"
+sp sh -O2 | grep -q "0 stores and 0 loads kept" && pass || fail "-O2: a short load stores the int back: $(sp sh -O2)"
+sp sh '-O2 -fno-strict-aliasing' | grep -q "1 stores and 0 loads kept" && pass || fail "-fno-strict-aliasing: $(sp sh '-O2 -fno-strict-aliasing')"
+sp sh -Os | grep -q "1 stores and 0 loads kept" && pass || fail "-Os: the int not stored back before the short load (strict aliasing is off at -Os): $(sp sh -Os)"
 # AES's xtime: asl / bcc / eor #27, not the sign mask's cpy #$80 / adc #$ff
 printf 'typedef unsigned char u8;\nu8 xt(u8 x) { return (u8)((x << 1) ^ (((x >> 7) & 1) * 0x1b)); }\n' > $T/xt.c
 $CC -S $T/xt.c -o $T/xt.s 2>/dev/null

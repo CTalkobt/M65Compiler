@@ -452,7 +452,23 @@ int8_t IRBuilder::accessShort(Expression* e) {
 // (signed and unsigned of a type are one class, as C has it; a name not
 // known here -- a typedef the parser kept -- is 0)
 uint8_t IRBuilder::aliasClassOf(Expression* e, ir::Type t) {
-    if (t == ir::Type::I8 || readsVolatile(e)) return 0;
+    if (!e || readsVolatile(e)) return 0;
+    // (a union's member, read as another: any; a bit-field shares its unit)
+    if (auto* m = dynamic_cast<MemberAccess*>(e)) {
+        IRTypeInfo bi = getExprTypeInfo(m->structExpr.get());
+        std::string sName = getAggregateName(bi.typeName);
+        if (sName.find("struct ") != 0 && sName.find("union ") != 0) {
+            std::string r = resolveTypedefToStruct(sName);
+            if (r != sName) sName = getAggregateName(r);
+            else if (structs_.count("struct " + sName)) sName = "struct " + sName;
+        }
+        // (one in an anonymous member -- perhaps a union's -- any too)
+        auto si = structs_.find(sName);
+        if (si == structs_.end() || si->second.isUnion) return 0;
+        auto mi = si->second.members.find(m->memberName);
+        if (mi == si->second.members.end() || mi->second.bitWidth > 0) return 0;
+    }
+    if (t == ir::Type::I8) return 8;   // (a byte: it may read anything, and be kept)
     if (t == ir::Type::PTR) return 7;
     IRTypeInfo ti = getExprTypeInfo(e);
     if (ti.type != t || ti.ptrDepth > 0) return 0;
@@ -6738,6 +6754,7 @@ void IRBuilder::visit(Assignment& node) {
             ld.resultType = onceInfo.type;
             ld.src1 = onceAddr;
             ld.loc = loc(node);
+            ld.aliasClass = aliasClassOf(node.target.get(), onceInfo.type);
             emit(ld);
             lastValue_ = v;
             lastValueSigned_ = onceInfo.isSigned;
@@ -7995,6 +8012,7 @@ void IRBuilder::visit(UnaryOperation& node) {
             auto oldV = allocVreg(info.type);
             ir::Inst ld;
             ld.op = ir::Op::LOAD; ld.dest = oldV; ld.resultType = info.type; ld.src1 = addr; ld.loc = loc(node);
+            ld.aliasClass = aliasClassOf(opnd, info.type);
             emit(ld);
             auto newV = allocVreg(info.type);
             ir::Inst ar;
@@ -11359,7 +11377,7 @@ void IRBuilder::visit(MemberAccess& node) {
     load.resultType = loadType;
     load.src1 = addr;
     load.loc = loc(node);
-    if (bitWidth == 0 && sName.rfind("union ", 0) != 0) load.aliasClass = aliasClassOf(&node, loadType);
+    load.aliasClass = aliasClassOf(&node, loadType);   // (0 for a union's member, a bit-field)
     emit(load);
 
     if (bitWidth > 0) {

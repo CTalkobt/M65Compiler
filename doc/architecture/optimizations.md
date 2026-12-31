@@ -207,6 +207,28 @@ c-bench-64 against Oscar64 (#1345):
   that calls anything else: a leaf's locals are zero-page registers. A
   nested function's parent, or a function that calls or names a nested
   function, is not inlined (its frame is the static link), nor inlined into.
+- **ScalarPromotion** (#1351, after StaticInline, so a callee's accesses
+  through its pointer parameter are the caller's): an object `*(p + c)`, p a
+  parameter nothing assigns or a pointer with one definition outside the
+  loop, every load of it in the loop a non-volatile typed one
+  (`Inst::aliasClass` != 0), not partly overlapped by another access through
+  p, is kept in a temp for the loop (outer loops first): loaded in the
+  preheader, its loads and stores copies of the temp, stored at the start of
+  each exit (exits reached only from the loop; one preheader). Something in
+  the loop that may read the object -- a load through another pointer, a
+  global or an exposed variable, whose class may alias the object's (any
+  class under -fno-strict-aliasing; 0 and 8, a byte, alias every class) --
+  gets the temp stored before it, at an inner loop's preheader when that
+  loop neither stores the object nor writes memory; something that may write
+  it (any store through another pointer, a call, `CPU_REG_WRITE`) gets it
+  stored before and loaded after. Done when the accesses removed outweigh
+  those added, each loop level counting 8. Loops with a phi or a return in
+  them, functions with asm, computed gotos or a static link are left alone.
+  The classes: IRBuilder tags the load an access expression (`*p`, `a[i]`,
+  `s.m`, `p->m`, `++`/`--`, `op=`) makes with its C type (`aliasClassOf`;
+  `short` from the spelling the parser keeps beside "int",
+  `accessShort`); a union's member, a member of an anonymous member, a
+  bit-field, a volatile and anything not recognised are 0.
 
 ### Pointers and variables in zero page (leaf functions)
 
