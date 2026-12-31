@@ -36,5 +36,17 @@ $AR t $T/t.lib | grep -q "^more.txt " && pass "a stores the non-object" || fail 
 $AR c $T/o.lib $T/addm.o45 > /dev/null 2> $T/o.err
 [ -s $T/o.err ] && fail "c with objects only writes to stderr: $(head -1 $T/o.err)" || pass "no warning for objects"
 
+# a library made again is renamed into place, not written over (#1356): a
+# reader that opened the old one (cc45's --call-times during a parallel
+# library build) reads all of it, and no temporary file is left
+exec 3< $T/o.lib
+old=$(stat -c %i $T/o.lib); size=$(stat -c %s $T/o.lib)
+$AR c $T/o.lib $T/addm.o45 $T/notes.txt > /dev/null 2>&1
+[ "$(stat -c %i $T/o.lib)" != "$old" ] && pass "c replaces the library by renaming" || fail "c wrote the library in place"
+[ "$(wc -c <&3)" = "$size" ] && pass "a reader of the old library reads all of it" || fail "the old library changed under its reader"
+exec 3<&-
+ls $T | grep -q "\.tmp" && fail "a temporary file is left: $(ls $T | grep tmp)" || pass "no temporary file left"
+$AR t $T/o.lib | grep -q "^notes.txt " && pass "the new library is complete" || fail "the new library lacks notes.txt"
+
 echo "ar45 tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
