@@ -1632,7 +1632,20 @@ void optimizeConstArgs(Module& mod) {
             }
             if (!calls || !any) continue;
             Function copy = fn;
-            copy.name = name + "__k";
+            // named as a static function of this file would be (IRBuilder's
+            // staticFunctionName: name__<file>): unique in the link, since
+            // no static of this name is in this file (the name is f's own);
+            // a bare tag such as __k would be another file k.c's statics'
+            std::string tag = mod.sourceFile;
+            size_t slash = tag.find_last_of("/\\");
+            if (slash != std::string::npos) tag = tag.substr(slash + 1);
+            size_t dot = tag.find('.');
+            if (dot != std::string::npos) tag = tag.substr(0, dot);
+            for (auto& c : tag) if (!isalnum((unsigned char)c)) c = '_';
+            copy.name = name + "__" + (tag.empty() ? std::string("k") : tag);
+            bool clash = false;
+            for (const auto& g : mod.functions) if (g.name == copy.name) clash = true;
+            if (clash) continue;
             copy.isStatic = true;
             for (auto& caller : mod.functions)
                 for (auto& b : caller.blocks)

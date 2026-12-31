@@ -148,7 +148,7 @@ c-bench-64 against Oscar64 (#1345):
 - **ConstArgClone** (start of ConstArgs, `-fconst-arg-clone`, `-O2`, off at
   `-Os`): a function other files may call (so not specialized by ConstArgs),
   called in this file always with the same constant for a parameter, gets a
-  static copy `f__k` that the calls go to; ConstArgs then puts the constant
+  static copy `f__<file>` (as a static of the file would be named) that the calls go to; ConstArgs then puts the constant
   in the copy. Only when the constant bounds a loop over a global byte array
   (the parameter, or a variable stored once from it, compared with what
   indexes the array): the copy is what LoopFill and LoopPointerBound need.

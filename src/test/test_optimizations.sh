@@ -100,6 +100,17 @@ small="simplex4 nested_down_stepx4 nested_down_stepx4 nested_down_stepx4 zero_ca
 printf 'int a[4];\nvoid f(void) {\n#pragma cc45 optimize(no-loop-unrolling)\n    for (int i = 0; i < 4; i++) a[i] = i; }\n' > $T/un2.c
 $CC -S -Roptir -floop-unrolling $T/un2.c -o $T/un2.s 2>&1 | grep -q "^\[unroll\]" && fail "#pragma cc45 optimize(no-loop-unrolling) does not stop it" || pass
 
+# ConstArgClone (#1345): the copy is named as a static of its file would be
+# (_sieve__ck), so it links beside a file k.c's own static sieve (_sieve__k)
+mkdir -p $T/clone
+printf 'static unsigned char buf[300];\nstatic unsigned int sieve(unsigned int n) { unsigned int i; for (i = 0; i < n; i++) buf[i] = 1; return buf[n - 1]; }\nunsigned int kfun(unsigned int n) { return sieve(n) + sieve(n + 1); }\n' > $T/clone/k.c
+printf 'char flags[400];\nunsigned int kfun(unsigned int n);\nunsigned int sieve(unsigned int n) { unsigned int i, s = n; for (i = 0; i < s; i++) flags[i] = 1; return flags[0]; }\nint main(void) { volatile unsigned int r = sieve(400) + kfun(10); return 0; }\n' > $T/clone/ck.c
+$CC -Roptir -c $T/clone/ck.c -o $T/clone/ck.o45 2>&1 | grep -q "static copy _sieve__ck " && pass || fail "ConstArgClone: no copy _sieve__ck"
+$CC -Os -Roptir -c $T/clone/ck.c -o $T/clone/os.o45 2>&1 | grep -q "static copy" && fail "ConstArgClone runs at -Os" || pass
+$CC -c $T/clone/k.c -o $T/clone/k.o45 2>/dev/null &&
+    ./bin/ln45 -basic -o $T/clone/p.prg $T/clone/ck.o45 $T/clone/k.o45 lib/build/c45.lib >/dev/null 2>&1 && pass ||
+    fail "ConstArgClone's copy does not link beside k.c's static sieve"
+
 # ca45 pass: tail calls (JSR + RTS -> JMP)
 printf 'void g(void);\nvoid f(void) { g(); }\n' > $T/tail.c
 $CC -c $T/tail.c -o $T/tail.o45 >/dev/null 2>&1
