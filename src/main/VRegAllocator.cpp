@@ -87,6 +87,11 @@ void VRegAllocator::computeLiveRanges(const ir::Function& fn) {
         if (u != map.end() && it != map.end() && it->second.lastUse < u->second.firstDef)
             it->second.lastUse = u->second.firstDef;
     }
+    for (const auto& [v, with] : liveWith_) {
+        auto w = map.find(with), it = map.find(v);
+        if (w != map.end() && it != map.end() && it->second.lastUse < w->second.lastUse)
+            it->second.lastUse = w->second.lastUse;
+    }
 
     ranges_.clear();
     for (auto& [id, lr] : map) {
