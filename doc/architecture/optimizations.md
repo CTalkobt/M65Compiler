@@ -173,6 +173,11 @@ c-bench-64 against Oscar64 (#1345):
   through a pointer to nothing volatile (`plainPtrVregs`, or it + a
   constant); a long at offset k through a pointer is `ldz #k / ldq (p),z`.
   24.3 → 21.5 s, 261 bytes smaller. Test `test_long_member_xemu.c`.
+- BranchFolding merges an inlined call's join block (`inline_end…`) reached
+  only by falling through into the block before it. CSE carries cheap
+  results (shifts, XORs) only within a block, so before this, each inlined
+  `xtime(a)` of AES's `Multiply(a, k)` made its shift again: aes256's
+  InvMixColumns 1,809 → 491 bytes, aes256 6,511 → 5,156 bytes.
 
 ### Pointers and variables in zero page (leaf functions)
 

@@ -4031,6 +4031,42 @@ void optimizeBranchFold(Module& mod) {
                     }
                 }
             }
+
+            // Pass 4: an inlined call's join block reached only by falling
+            // through from the block before it (a body with one return) is
+            // part of that block: the code of two inlined calls on one value
+            // in one block, where CSE reuses even cheap results (AES's
+            // xtime(a) in every Multiply(a, k): the shift was computed again
+            // in each join block, #1345)
+            for (size_t bi = 0; bi + 1 < fn.blocks.size(); bi++) {
+                Block& nb = fn.blocks[bi + 1];
+                if (nb.label.rfind("inline_end", 0) != 0 || fn.addressTakenLabels.count(nb.label)) continue;
+                bool term = false;
+                for (const auto& in : fn.blocks[bi].insts)
+                    if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH || in.op == Op::BR_INDIRECT ||
+                        in.op == Op::RET || in.op == Op::RET_VOID) term = true;
+                if (term) continue;
+                bool named = false;
+                for (const auto& b : fn.blocks)
+                    for (const auto& in : b.insts) {
+                        if ((in.op == Op::BR || in.op == Op::ADDR_LABEL) && in.src1.name == nb.label) named = true;
+                        if (in.op == Op::BR_COND && (in.dest.name == nb.label || in.src2.name == nb.label)) named = true;
+                        if (in.op == Op::SWITCH) {
+                            if (in.src2.name == nb.label) named = true;
+                            for (const auto& sc : in.switchCases) if (sc.second == nb.label) named = true;
+                        }
+                        if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src2.kind == OperandKind::LABEL &&
+                            in.src2.name == nb.label) named = true;
+                        for (const auto& pi : in.phiIncoming) if (pi.second == nb.label) named = true;
+                    }
+                if (named) continue;
+                trace("branch", fn.name, "join block " + nb.label + " merged into " + fn.blocks[bi].label);
+                auto& dst = fn.blocks[bi].insts;
+                dst.insert(dst.end(), nb.insts.begin(), nb.insts.end());
+                fn.blocks.erase(fn.blocks.begin() + (long)(bi + 1));
+                changed = true;
+                bi--;   // (the block may take the next join too)
+            }
         }
     }
 }
@@ -5294,6 +5330,7 @@ void optimizeLICM(Module& mod) {
                         // the loop (puff2's s->bitcnt, s->incnt: six in bits(), #1345)
                         if (inst.op == Op::ADD && inst.src1.isVreg() && inst.src1.vregId < fn.paramTypes.size() &&
                             fn.paramTypes[inst.src1.vregId] == Type::PTR && inst.src2.isImm() &&
+                            !fn.restrictVregs.count(inst.src1.vregId) &&   // (a restrict pointer's loads are hoisted: their address with them)
                             inst.src2.immVal >= 0 && inst.src2.immVal < 256 && inst.dest.isVreg()) {
                             const uint32_t d = inst.dest.vregId;
                             bool addrOnly = true;

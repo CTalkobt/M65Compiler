@@ -111,6 +111,12 @@ $CC -c $T/clone/k.c -o $T/clone/k.o45 2>/dev/null &&
     ./bin/ln45 -basic -o $T/clone/p.prg $T/clone/ck.o45 $T/clone/k.o45 lib/build/c45.lib >/dev/null 2>&1 && pass ||
     fail "ConstArgClone's copy does not link beside k.c's static sieve"
 
+# an inlined call's join block merged into the block before it (#1345): two
+# xtime(a) in one block, the shift made once
+printf 'typedef unsigned char u8;\nstatic u8 xtime(u8 x) { return (u8)((x << 1) ^ (((x >> 7) & 1) * 0x1b)); }\nu8 out[2];\nvoid f(u8 a) { out[0] = xtime(a); out[1] = xtime(a); }\n' > $T/join.c
+$CC -S -Roptir $T/join.c -o $T/join.s 2>&1 | grep -q "^\[branch\] _f: join block inline_end" && pass || fail "an inlined call's join block is not merged"
+[ "$(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl')" = 1 ] && pass || fail "xtime(a) twice: the shift made $(awk '/proc _f/,/endproc/' $T/join.s | grep -cE '^\s+asl') times"
+
 # ca45 pass: tail calls (JSR + RTS -> JMP)
 printf 'void g(void);\nvoid f(void) { g(); }\n' > $T/tail.c
 $CC -c $T/tail.c -o $T/tail.o45 >/dev/null 2>&1
