@@ -3313,7 +3313,11 @@ void AssemblerSimulatedOps::dispatch_StructElem(AssemblerParser* p, M65Emitter& 
         if (baseIsImmediate) {
             emitLoadAddrConst(p, e, baseSymName, offsetVal, 'X', s->scopePrefix);
         } else {
-            bool isZP = (!baseSymName.empty() && baseSymName[0] == '$');
+            // (a base-page name too, __zp_scratch2: read as absolute it is
+            // bank 0's byte, not the relocated base page's -- the MEGA65
+            // program's base page is not page 0, #1345)
+            bool isZP = (!baseSymName.empty() && baseSymName[0] == '$') ||
+                        (baseSym && !baseSym->isAddress && baseAddr <= 0xFF);
             if (isZP) {
                 e.lda_zp(baseAddr & 0xFF);
                 e.ldx_zp((baseAddr + 1) & 0xFF);

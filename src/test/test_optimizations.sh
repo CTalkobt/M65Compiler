@@ -899,5 +899,13 @@ lgs=$(./bin/cc45 -O2 -Roptir -S $T/lh.c -o $T/lh.s 2>&1 | grep -c "^\[licm\] _g:
 lgn=$(./bin/cc45 -O2 -fno-strict-aliasing -Roptir -S $T/lh.c -o $T/lh.s 2>&1 | grep -c "^\[licm\] _g:")
 [ "$lhs" -gt "$lhn" ] && [ "$lgs" = "$lgn" ] && pass || fail "LICM and strict aliasing: f $lhs/$lhn hoisted, g $lgs/$lgn"
 
+# struct_elem.16 with a base-page name as its base reads it from the base
+# page (lda $0A), not as absolute $000A: a MEGA65 program's base page is not
+# page 0 (an inner loop's pointer set from a row pointer copied into
+# __zp_scratch2 read bank 0's bytes, #1345)
+printf 'zs = $0A\n.segment "code"\nproc _f\n    struct_elem.16 $30, zs, #0\n    rts\nendproc\n' > $T/se.s45
+./bin/ca45 -c $T/se.s45 -o $T/se.o45 > /dev/null 2>&1
+./bin/objdump45 -d $T/se.o45 2>/dev/null | grep -q "a5 0a" && pass || fail "struct_elem.16's base-page name read as absolute"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]

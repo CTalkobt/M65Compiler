@@ -12,7 +12,9 @@
  *       iteration (a while loop), and the counter's value after the loop
  *   [5] local arrays of 3-byte elements, a fixed one and a variable-length
  *       one, filled in a loop (their address is the base, not a value)
- *   [6] 01
+ *   [6] a pointer read from a struct, its 16-bit elements over an int
+ *       counter (puff2's decode: h->count[len], the pointer stepped by 2,
+ *       #1345): a symbol decoded, and the counts summed
  *   [7] $AA sentinel
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
@@ -99,6 +101,36 @@ static int fill_local(signed int n) {
     return (int)s;   /* sum of 4 i + 100 over i < 9: 144 + 900 */
 }
 
+struct Huff { signed short *count; signed short *symbol; };  /* (signed: cc45's plain int is unsigned) */
+static signed short hcount[16] = {0, 0, 1, 2, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static signed short hsym[16] = {10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25};
+static volatile signed int vcode;
+__attribute__((noinline)) static signed int hdecode(const struct Huff *h, signed int code) {
+    signed int len, first = 0, count, index = 0;
+    for (len = 1; len <= 15; len++) {
+        count = h->count[len];
+        if (code - count < first) return h->symbol[index + (code - first)];
+        index += count; first += count; first <<= 1; code <<= 1;
+    }
+    return -10;
+}
+__attribute__((noinline)) static signed int hsum(const struct Huff *h, signed int n) {
+    signed int i, s = 0;
+    for (i = 1; i < n; i++) s += h->count[i] * i;
+    return s;
+}
+static unsigned char t6(void) {
+    struct Huff h;
+    h.count = hcount; h.symbol = hsym;
+    /* (the expected symbols worked out by hand: code 0 at length 2, code 1 at length 4) */
+    vcode = 0; if (hdecode(&h, vcode) != 10) return 2;
+    vcode = 1; if (hdecode(&h, vcode) != 13) return 2;
+    if (hsum(&h, 16) != 1 * 0 + 2 * 1 + 3 * 2 + 4 * 3 + 5 * 1) return 3;   /* 25 */
+    if (hsum(&h, 4) != 2 + 6) return 4;
+    if (hsum(&h, 1) != 0) return 5;
+    return 1;
+}
+
 int main(void) {
     unsigned char i;
     for (i = 0; i < 8; i++) OUT[i] = 0;
@@ -108,7 +140,7 @@ int main(void) {
     OUT[3] = test_byte_255() ? 1 : 0;
     OUT[4] = test_while() ? 1 : 0;
     OUT[5] = fill_local(9) == 1044 ? 1 : 0;
-    OUT[6] = 1;
+    OUT[6] = t6();
     OUT[7] = 0xAA;
     return 0;
 }
