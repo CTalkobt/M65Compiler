@@ -383,6 +383,17 @@ grep -q 'loop-count-down\] _decode.*15 trips.*(a byte)' <<< "$plr" && pass || fa
 grep -q 'loadopsink\] _sieveb__.*moved down to the load' <<< "$plr" && pass || fail "sieveb's mask is not moved down to its load (#1345)"
 ./bin/objdump45 -d $T/pl.o45 | awk '/<_sieveb__/,/<_orxor__/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | grep -A2 -E '^eor\s+#\$ff' | tr '\n' ' ' | grep -qE 'and\s+\(\$[0-9a-f]{2}\),y sta\s+\(\$[0-9a-f]{2}\),y' && pass || fail "sieveb's &= ~mask is not eor / and (p),y / sta (p),y (#1345)"
 ./bin/cc45 -O2 -fno-sink-load-ops -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pls.s 2>&1 | grep -q 'loadopsink\]' && fail "-fno-sink-load-ops still moves the mask" || pass
+# (#1407: an if's arm in a loop that holds a loop of its own goes after the
+# expected code; both arms of an if / else with loops stay; not at -O1,
+# -Os nor with -fno-cold-loop-arms)
+car=$(./bin/cc45 -O2 -Roptir -S src/test-resources/test_cold_arm_xemu.c -o $T/ca.s 2>&1)
+[ "$(grep -c 'coldarm\] _\(sieve\|findrun\|nested\)__' <<< "$car")" -eq 3 ] && pass || fail "sieve / findrun / nested: the arm with a loop is not moved out (#1407)"
+grep -q 'coldarm\] _twoarms__' <<< "$car" && fail "twoarms: an arm of an if / else is moved out" || pass
+./bin/cc45 -O2 -c src/test-resources/test_cold_arm_xemu.c -o $T/ca.o45 >/dev/null 2>&1
+./bin/objdump45 -d $T/ca.o45 | awk '/<_sieve__/,/<_findrun__/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | grep -A1 -E '^lda\s+\(\$[0-9a-f]{2}\),y' | head -2 | tail -1 | grep -qE '^bne' && pass || fail "sieve: flags[i]'s test does not branch straight to the arm (#1407)"
+for o in "-O1" "-Os" "-O2 -fno-cold-loop-arms"; do
+    ./bin/cc45 $o -Roptir -S src/test-resources/test_cold_arm_xemu.c -o $T/ca2.s 2>&1 | grep -q 'coldarm\]' && fail "cold loop arms with $o" || pass
+done
 # (decode's per-bit code as Oscar64's, #1345: a sum or difference read
 # only by the compare after it in A:X, no store and load; x = (x + y) << k
 # with the high byte shifted in A; t = x & 1 as x >>= 1's carry; x >>= 1

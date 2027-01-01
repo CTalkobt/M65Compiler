@@ -602,6 +602,7 @@ int main(int argc, char** argv) {
                 std::cout << "                 (from -O2, not at -Os or with -g)" << std::endl;
                 std::cout << "  -fcount-down-byte  A counted-down int loop of at most 255 trips counts in a byte" << std::endl;
                 std::cout << "  -fsink-load-ops    (load p) op m on bytes: m made just before the load, the byte read in place" << std::endl;
+                std::cout << "  -fcold-loop-arms   An if's arm in a loop that holds a loop: after the expected code" << std::endl;
                 std::cout << "                 (from -O1, not with -g)" << std::endl;
                 std::cout << "  -floop-pointer-bound  An array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
@@ -872,6 +873,8 @@ int main(int argc, char** argv) {
                 config.optOverrides.emplace("LoopUnrollSmall", false);
                 // (larger: the exit block's copy, #1345)
                 config.optOverrides.emplace("ExitPeel", false);
+                // (larger: a jump into the arm and one back, #1407)
+                config.optOverrides.emplace("ColdLoopArms", false);
                 config.optOverrides.emplace("StaticInline", false);
                 // (C's type rules for memory: only where asked, #1351)
                 config.optOverrides.emplace("StrictAliasing", false);
