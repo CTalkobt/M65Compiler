@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
+
+- A byte table read at a byte index held in the base page is `ldx k / lda tbl,x`, not Y. Y stays for the loop's
+  `(p),y` accesses, and `ldy #0` can move out of a loop.
+- `p[k]` through `(p),y` with Y = k now also applies when the address is used more than once (read and written)
+  and `p` is a register variable. This needs the access to be in a loop that never writes `p` and has no call,
+  so `p` is live all round the loop.
+- SubBytes written as one loop is now `ldy #0 / lda (p),y / tax / lda sbox,x / sta (p),y / iny / cpy #16 / bcc`.
+- Benchmarks on the MEGA65: aes256 12.34 → 12.23 s (−64 bytes), sieve_bit 20.00 → 19.68 s. The others are
+  unchanged.
+- New test `test_table_x_xemu.c`.
+
 ### cc45: puff2's decode: the length loop counted down, bitbuf shifted in place, code |= bit on its low byte (#1345)
 
 - LoopCountDown now also applies when:

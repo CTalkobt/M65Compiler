@@ -321,6 +321,14 @@ c-bench-64 against Oscar64 (#1345):
   that do not touch the counter, each entered only by falling or branching
   from the one before (puff2's decode: `len = 1` in the entry block, an empty
   preheader between).
+- **Byte tables through X; p[k] read and written** (#1345, IRCodeGen.cpp):
+  a byte LOAD of a global table of at most 256 bytes (`arrayYOk`) at a byte
+  index kept in the base page is `ldx k / lda tbl,x / ldx #0`, leaving Y to
+  the loop's `(p),y` accesses. The `p[k]` fold (Y = k, `lda (p),y`) takes an
+  address used by several accesses of its block when the base is a register
+  variable: only when the access is in a natural loop that writes the base
+  nowhere and calls nothing, so the base's slot is live all round the loop
+  (before, one access right after the ADDR_ELEM only).
 - **In-place int shifts and or/xor** (#1345, IRCodeGen.cpp): `emitWShiftInPlace`
   takes right shifts too (asr/lsr high, ror low per bit) and, when the
   result's one use is the next instruction copying it into a variable kept
