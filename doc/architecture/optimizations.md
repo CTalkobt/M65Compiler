@@ -546,8 +546,10 @@ one call. Examples: 311 bytes. Test: `test_divmod8_xemu.c`.
 the forms with subtracts are `x + (c1 + c2)`, the constant wrapped to the
 type (modular arithmetic: the same result at every width). Only when the
 inner operation is defined once and its own operand is a global, a constant
-or a value defined once (a local's slot could change between them).
-`pl.items[7]` (`@_pl + 11 + 7`) is then `@_pl + 18`, which
+or a value defined once (a local's slot could change between them), or a
+parameter nothing writes (no assignment, no store into it, its address not
+taken; #1371: `p->v.b` is `p + 6`, so every member of `p->v` is `(p),y`
+and no `p + 4` is built). `pl.items[7]` (`@_pl + 11 + 7`) is then `@_pl + 18`, which
 `foldGlobalOffsetAccess` makes the load's address: `lda _pl+18` (22 bytes
 → 7); `x - 25 + 23` is `x - 2`. Likewise `(x & c1) & c2` is `x & (c1 &
 c2)` (and `|`, `^`), and `(x << c1) << c2` is `x << (c1 + c2)` (and `>>`,

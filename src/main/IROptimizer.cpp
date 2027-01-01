@@ -2789,17 +2789,25 @@ void optimizeAlgebraic(Module& mod) {
         // constant wrapped to the type. Only when the inner operation is
         // defined once and its own operand (x) is a global, a constant or a
         // value defined once: a local's slot could change between the two.
+        // A parameter nothing writes (no definition, no store into it, its
+        // address not taken) is as stable: p->in.b is p + 4 + 2, p + 6
+        // (#1371: then every member of p->in is (p),y, no p + 4 kept)
         {
             std::map<uint32_t, Inst*> def1;
+            std::set<uint32_t> written;   // (parameters stored into)
             for (auto& b : fn.blocks)
-                for (auto& in : b.insts)
+                for (auto& in : b.insts) {
                     if (in.dest.isVreg() && defCount[in.dest.vregId] == 1 && !fn.localSlotVregs.count(in.dest.vregId) &&
                         !fn.memoryVregs.count(in.dest.vregId))
                         def1[in.dest.vregId] = &in;
+                    if (in.op == Op::STORE && in.src2.isVreg()) written.insert(in.src2.vregId);
+                }
             auto stable = [&](const Operand& o) {
-                return o.kind == OperandKind::GLOBAL || o.isImm() ||
-                       (o.isVreg() && defCount[o.vregId] == 1 && !fn.localSlotVregs.count(o.vregId) &&
-                        !fn.memoryVregs.count(o.vregId) && o.vregId >= fn.paramTypes.size());
+                if (o.kind == OperandKind::GLOBAL || o.isImm()) return true;
+                if (!o.isVreg() || fn.memoryVregs.count(o.vregId) || fn.volatileVregs.count(o.vregId)) return false;
+                if (o.vregId < fn.paramTypes.size())
+                    return defCount[o.vregId] == 0 && !written.count(o.vregId);
+                return defCount[o.vregId] == 1 && !fn.localSlotVregs.count(o.vregId);
             };
             // an add / sub of a constant: its operand and the signed constant
             auto split = [&](const Inst& in, Operand& x, int64_t& c) {
