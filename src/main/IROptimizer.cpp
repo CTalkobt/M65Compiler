@@ -8193,7 +8193,9 @@ void markLoopBounds(Module& mod) {
 // test (block h) compares with a constant was set to a constant on the way
 // in -- in block pred, the one the loop is entered from, or in the blocks
 // only falling into it. A rotated loop's entry then goes to the body, not
-// to the test (optimizeLoopRotation; forCounterMax takes that entry).
+// to the test (optimizeLoopRotation; forCounterMax takes that entry). The
+// test may also be the variable itself, with no compare (for (j = 8; j;
+// j--): not zero, at the width it was stored with, #1379).
 static bool loopEntryTestHolds(const Function& fn, size_t h, size_t pred, const std::string& bodyLabel) {
     const Block& H = fn.blocks[h];
     const Inst* cmp = nullptr;
@@ -8204,18 +8206,24 @@ static bool loopEntryTestHolds(const Function& fn, size_t h, size_t pred, const 
         cmp = &in;
     }
     const Inst& bc = H.insts.back();
-    if (!cmp || !bc.src1.isVreg() || !cmp->dest.isVreg() || cmp->dest.vregId != bc.src1.vregId) return false;
-    switch (cmp->op) {
-        case Op::CMP_EQ: case Op::CMP_NE: case Op::CMP_LT: case Op::CMP_LE: case Op::CMP_GT: case Op::CMP_GE:
-        case Op::CMP_LTU: case Op::CMP_LEU: case Op::CMP_GTU: case Op::CMP_GEU:
-            break;
-        default:
-            return false;
+    if (!bc.src1.isVreg()) return false;
+    const bool bare = !cmp;             // (br_cond %j: j != 0)
+    uint32_t v = bc.src1.vregId;
+    int bytes = 0;
+    if (!bare) {
+        if (!cmp->dest.isVreg() || cmp->dest.vregId != bc.src1.vregId) return false;
+        switch (cmp->op) {
+            case Op::CMP_EQ: case Op::CMP_NE: case Op::CMP_LT: case Op::CMP_LE: case Op::CMP_GT: case Op::CMP_GE:
+            case Op::CMP_LTU: case Op::CMP_LEU: case Op::CMP_GTU: case Op::CMP_GEU:
+                break;
+            default:
+                return false;
+        }
+        if (!cmp->src1.isVreg() || !cmp->src2.isImm()) return false;
+        v = cmp->src1.vregId;
+        bytes = typeSize(cmp->resultType);
+        if (bytes != 1 && bytes != 2 && bytes != 4) return false;
     }
-    if (!cmp->src1.isVreg() || !cmp->src2.isImm()) return false;
-    const uint32_t v = cmp->src1.vregId;
-    int bytes = typeSize(cmp->resultType);
-    if (bytes != 1 && bytes != 2 && bytes != 4) return false;
     // the blocks' entries: one from a block that falls or branches into
     // the next is the only one (labels taken, switches: no)
     std::map<std::string, int> refs;
@@ -8245,6 +8253,10 @@ static bool loopEntryTestHolds(const Function& fn, size_t h, size_t pred, const 
             if (in.op == Op::CONST && in.dest.isVreg()) consts[in.dest.vregId] = in.src1.immVal;
             if (in.op == Op::STORE && in.src2.isVreg() && in.src2.vregId == v) {
                 stored = true;
+                if (bare) {
+                    bytes = typeSize(in.resultType);
+                    if (bytes != 1 && bytes != 2 && bytes != 4) return false;
+                }
                 if (in.src1.isImm()) val = in.src1.immVal;
                 else if (in.src1.isVreg() && consts.count(in.src1.vregId)) val = consts[in.src1.vregId];
                 else return false;          // (set to what is not known)
@@ -8262,6 +8274,10 @@ static bool loopEntryTestHolds(const Function& fn, size_t h, size_t pred, const 
     }
     if (!known) return false;
     uint64_t mask = bytes == 4 ? 0xFFFFFFFFull : (1ull << (8 * bytes)) - 1;
+    if (bare) {
+        bool nz = ((uint64_t)val & mask) != 0;
+        return bc.dest.name == bodyLabel ? nz : (bc.src2.name == bodyLabel && !nz);
+    }
     uint64_t a = (uint64_t)val & mask, b = (uint64_t)cmp->src2.immVal & mask;
     int64_t sa = (int64_t)a, sb = (int64_t)b;
     uint64_t sign = 1ull << (8 * bytes - 1);

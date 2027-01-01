@@ -176,6 +176,24 @@ grep -q "known-bits\] _m2.*the mask keeps every bit" <<< "$kbt" && pass || fail 
 grep -q "known-bits\] _a32" <<< "$kbt" && fail "a sum returned as a long was narrowed" || pass
 grep -q "known-bits\] _cf.*computed in 8 bits (of 16)" <<< "$kbt" && pass || fail "sieve_bit's k & 7 index is not a byte"
 [ -z "$(./bin/cc45 -O2 -fno-known-bits -Roptir -S $T/kb.c -o $T/kb2.s 2>&1 | grep 'known-bits')" ] && pass || fail "-fno-known-bits still narrows"
+# crc8's bit loop (#1379): for (j = 8; j; j--) entered at its body (the
+# first test known to pass, with no compare), the counter's dec its own
+# test (no reload: .param_sizes no longer hides the flags; entered at the
+# test, the reload would stay for that entry), and on the C64
+# bmi + bra inverted to bpl though .loop tags stand between
+cat > $T/c8.c <<'EOF2'
+unsigned char crc8(const unsigned char *d, unsigned int n) {
+    unsigned char c = 0, j; unsigned int i;
+    for (i = 0; i < n; i++) { c ^= d[i]; for (j = 8; j; j--) { if (c & 0x80) c = (c << 1) ^ 0x1d; else c <<= 1; } }
+    return c;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c8.c -o $T/c8.o45 2>/dev/null; ./bin/objdump45 -d $T/c8.o45 > $T/c8.d
+    grep -A1 -E 'de[cz]\s' $T/c8.d | grep -qE 'bne' && pass || fail "${tg:-mega65}: crc8's counter reloaded after its dec (#1379)"
+    grep -B3 -E 'asl\s+a' $T/c8.d | grep -qE 'bpl' && pass || fail "${tg:-mega65}: crc8's bit test not one bpl (#1379)"
+done
+
 # Nested members from a parameter (#1371): p->v.b = 5 is ($10),y with
 # ldy #6 (p + 4 + 2 as p + 6), no p + 4 built
 printf 'struct in { int a; int b; };\nstruct rec { struct rec *next; int k; struct in v; };\nvoid f(struct rec *p) { p->v.b = 5; p->v.a = 7; }\n' > $T/mch.c
