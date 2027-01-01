@@ -77,22 +77,22 @@ Each program is the benchmark's file, compiled with cc45, and cc45's own
 
 ## Results
 
-cc45 (2027-01-01, `-O2 -ffunction-sections`) in xemu at 1 MHz, beside the published results of
+cc45 (2027-01-01, `-O2 -ffunction-sections`, at a54ec231) in xemu at 1 MHz, beside the published results of
 each compiler's performance build (bytes / seconds; `!` a wrong result):
 
 | Benchmark | cc45 | cc65 | llvm-mos | Oscar64 | sdcc | vbcc | Calypsi |
 |---|---|---|---|---|---|---|---|
-| aes256 | 3475 / 12.3 | 9491 / 203.7 | 10595 / 10.4 | 3585 / 10.4 | 5825 / 62.5 | 13573 / 38.6 | 6757 / - |
-| crc8 | 1485 / 1.2 | 3014 / 3.2 | 7627 / 1.0 | 2097 / 0.4 | 2053 / 1.2 | 5490 / 1.2 | 4229 / 1.9 |
-| crc16 | 1532 / 2.1 | 3056 / 4.3 | 7812 / 1.7 | 2145 / 1.6 | 2113 / 2.6 | 5715 / 2.6 | 4281 / 2.5 |
-| crc32 | 1590 / 3.1 | 3409 / 40.0 | 8047 / 3.6 | 2244 / 2.5 | 2254 / 4.2 | 6026 / 5.0 | 4379 / 4.7 |
-| dhrystone | 5133 / 3.5 | 6303 / 8.4 | 8289 / 1.9 | 3483 / 1.6 | 4680 / 5.6 | 11479 / 2.3 | 7028 / 10.5 |
-| fact | 1972 / 33.5 | 3537 / 237.1 | 8958 / 43.6 | 2872 / 0.0 | 2761 / 112.3 | 7013 / 187.4 | 4666 / 209.0 |
-| pi | 2408 / 9.2 | 3700 / 105.1 | 9403 / 63.1 | 3335 / 31.5 | 2843 / 81.1 | 5970 / 96.3 | 4788 / 122.0 |
-| pow | 5665 / 8.0 | - | 33661 / 19.9 | 6713 / 3.3 | 8216 / 8.0 | 16235 / 23.6 | 13850 / 13.3 |
-| puff2 | 11072 / 9.9 | 12845 / 47.7 | 26045 / 16.0 | 15831 / 7.3 | 11537 / 16.5 | 25411 / 19.8 | 12269 / 25.0! |
-| sieve | 1976 / 10.0 | 3235 / 20.5 | 7217 / 18.8 | 2600 / 8.7 | 2291 / 20.8 | 5948 / 13.5 | 4285 / 21.2 |
-| sieve_bit | 1840 / 20.0 | 3437 / 51.2 | 7912 / 20.4 | 2556 / 15.3 | 2414 / 29.5 | 6194 / 20.3 | 4406 / 27.7 |
+| aes256 | 3430 / 12.2 | 9491 / 203.7 | 10595 / 10.4 | 3585 / 10.4 | 5825 / 62.5 | 13573 / 38.6 | 6757 / - |
+| crc8 | 1476 / 1.0 | 3014 / 3.2 | 7627 / 1.0 | 2097 / 0.4 | 2053 / 1.2 | 5490 / 1.2 | 4229 / 1.9 |
+| crc16 | 1530 / 2.1 | 3056 / 4.3 | 7812 / 1.7 | 2145 / 1.6 | 2113 / 2.6 | 5715 / 2.6 | 4281 / 2.5 |
+| crc32 | 1584 / 3.0 | 3409 / 40.0 | 8047 / 3.6 | 2244 / 2.5 | 2254 / 4.2 | 6026 / 5.0 | 4379 / 4.7 |
+| dhrystone | 5104 / 3.5 | 6303 / 8.4 | 8289 / 1.9 | 3483 / 1.6 | 4680 / 5.6 | 11479 / 2.3 | 7028 / 10.5 |
+| fact | 1967 / 33.4 | 3537 / 237.1 | 8958 / 43.6 | 2872 / 0.0 | 2761 / 112.3 | 7013 / 187.4 | 4666 / 209.0 |
+| pi | 2400 / 9.0 | 3700 / 105.1 | 9403 / 63.1 | 3335 / 31.5 | 2843 / 81.1 | 5970 / 96.3 | 4788 / 122.0 |
+| pow | 5670 / 6.5 | - | 33661 / 19.9 | 6713 / 3.3 | 8216 / 8.0 | 16235 / 23.6 | 13850 / 13.3 |
+| puff2 | 10899 / 9.3 | 12845 / 47.7 | 26045 / 16.0 | 15831 / 7.3 | 11537 / 16.5 | 25411 / 19.8 | 12269 / 25.0! |
+| sieve | 1972 / 9.3 | 3235 / 20.5 | 7217 / 18.8 | 2600 / 8.7 | 2291 / 20.8 | 5948 / 13.5 | 4285 / 21.2 |
+| sieve_bit | 1827 / 18.5 | 3437 / 51.2 | 7912 / 20.4 | 2556 / 15.3 | 2414 / 29.5 | 6194 / 20.3 | 4406 / 27.7 |
 
 (With `--cflags=-O2`, every function kept: aes256 4891 bytes, sieve 2224, sieve_bit 2267, puff2 11101; the
 times the same.)
@@ -127,32 +127,35 @@ python3 src/bench/run_bench.py --target c64
 python3 src/bench/run_bench.py --target c64 --cflags="-O2 -fundocumented"
 ```
 
-The same programs on each machine (2026-12-30, cc45 `-O2`), bytes / seconds;
-cc65, llvm-mos and Oscar64 are c-bench-64's published results (their
+The same programs on each machine (2027-01-01, cc45 `-O2 -ffunction-sections`
+at a54ec231; the `-fundocumented` column was not measured again), bytes /
+seconds; cc65, llvm-mos and Oscar64 are c-bench-64's published results (their
 performance builds, on a C64):
 
 | Benchmark | cc45 MEGA65 (1 MHz) | cc45 C64 | cc45 C64 `-fundocumented` | cc65 | llvm-mos | Oscar64 |
 |---|---|---|---|---|---|---|
-| aes256 | 7516 / 40.7 | 8028 / 46.6 | 8028 / 46.6 | 9491 / 203.7 | 10595 / 10.4 | 3585 / 10.4 |
-| crc8 | 1699 / 2.0 | 2055 / 2.4 | 2055 / 2.4 | 3014 / 3.2 | 7627 / 1.0 | 2097 / 0.4 |
-| crc16 | 1780 / 5.1 | 2127 / 5.9 | 2127 / 5.9 | 3056 / 4.3 | 7812 / 1.7 | 2145 / 1.6 |
-| crc32 | 1839 / 7.4 | 2392 / 14.8 | 2392 / 14.8 | 3409 / 40.0 | 8047 / 3.6 | 2244 / 2.5 |
-| dhrystone | 5525 / 4.6 | 5960 / 10.0 | 5941 / 10.0 | 6303 / 8.4 | 8289 / 1.9 | 3483 / 1.6 |
-| fact | 2114 / 36.2 | 2790 / 277.5 | 2789 / 277.5 | 3537 / 237.1 | 8958 / 43.6 | 2872 / 0.0 |
-| pi | 2579 / 9.3 | 3028 / 151.0 | 3027 / 150.9 | 3700 / 105.1 | 9403 / 63.1 | 3335 / 31.5 |
-| pow | 6211 / 8.1 | 6786 / 26.8 | 6786 / 26.8 | - | 33661 / 19.9 | 6713 / 3.3 |
-| puff2 | 10594 / 24.3 | 13922 / 36.7 | 13852 / 36.4 | 12845 / 47.7 | 26045 / 16.0 | 15831 / 7.3 |
-| sieve | 1919 / 16.1 | 2312 / 18.4 | 2312 / 18.4 | 3235 / 20.5 | 7217 / 18.8 | 2600 / 8.7 |
-| sieve_bit | 2050 / 25.4 | 2439 / 28.8 | 2439 / 28.8 | 3437 / 51.2 | 7912 / 20.4 | 2556 / 15.3 |
+| aes256 | 3430 / 12.2 | 3951 / 14.2 | - | 9491 / 203.7 | 10595 / 10.4 | 3585 / 10.4 |
+| crc8 | 1476 / 1.0 | 1938 / 1.1 | - | 3014 / 3.2 | 7627 / 1.0 | 2097 / 0.4 |
+| crc16 | 1530 / 2.1 | 1994 / 2.3 | - | 3056 / 4.3 | 7812 / 1.7 | 2145 / 1.6 |
+| crc32 | 1584 / 3.0 | 2115 / 3.4 | - | 3409 / 40.0 | 8047 / 3.6 | 2244 / 2.5 |
+| dhrystone | 5104 / 3.5 | 5947 / 5.2 | - | 6303 / 8.4 | 8289 / 1.9 | 3483 / 1.6 |
+| fact | 1967 / 33.4 | 2969 / 86.2 | - | 3537 / 237.1 | 8958 / 43.6 | 2872 / 0.0 |
+| pi | 2400 / 9.0 | 3179 / 49.1 | - | 3700 / 105.1 | 9403 / 63.1 | 3335 / 31.5 |
+| pow | 5670 / 6.5 | 6447 / 11.1 | - | - | 33661 / 19.9 | 6713 / 3.3 |
+| puff2 | 10899 / 9.3 | 14959 / 13.1 | - | 12845 / 47.7 | 26045 / 16.0 | 15831 / 7.3 |
+| sieve | 1972 / 9.3 | 2426 / 11.2 | - | 3235 / 20.5 | 7217 / 18.8 | 2600 / 8.7 |
+| sieve_bit | 1827 / 18.5 | 2373 / 20.7 | - | 3437 / 51.2 | 7912 / 20.4 | 2556 / 15.3 |
 
-Every program gives the right result on the C64. They are 7 to 31% larger
+Every program gives the right result on the C64. They are 14 to 51% larger
 than the MEGA65's (the lowered 45GS02 code: `ldq`/`stq`, `inw`, `phx`, `(zp),z`
 become 6502 sequences), and smaller than cc65's and llvm-mos's in every
 benchmark but puff2 (cc65's). In time cc45 on the C64 is ahead of cc65 in
-six of the ten benchmarks both ran (behind it in crc16, dhrystone, fact and
-pi), and behind llvm-mos and Oscar64 in most.
+all ten benchmarks both ran, ahead of llvm-mos in five of eleven (crc32, pi,
+pow, puff2, sieve), and behind Oscar64 in all.
 
-**Where the time goes.** A sample of the program counter every 10,000 to
+**Where the time goes** (profiled with the 2026-12-30 builds; the ratios are
+those builds', now smaller: pi 5.5x, fact 2.6x, pow 1.7x, dhrystone 1.5x,
+puff2 1.4x, the others 1.1-1.2x). A sample of the program counter every 10,000 to
 200,000 instructions (mmemu's monitor, `run n` / `regs`) against ln45's map;
 the shares are of the samples in the program (not BASIC's `READY.` after it):
 

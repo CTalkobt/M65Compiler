@@ -64,7 +64,7 @@ static void printUsage(const char* progName) {
     std::cout << "  --stack-page=P The CPU stack in page P ($02-$FF: $17 is $1700-$17FF, from $17FF down;" << std::endl;
     std::cout << "                 0x17 or decimal), below the program or above it, or 'basic': BASIC's" << std::endl;
     std::cout << "                 own page-1 stack (the caller's). Overrides __stack_top. Default: the" << std::endl;
-    std::cout << "                 16-bit stack from __stack_top ($BFFF; cc45 -fstack-top) down" << std::endl;
+    std::cout << "                 16-bit stack from __stack_top ($CFFF; cc45 -fstack-top) down" << std::endl;
     std::cout << "  --section NAME=ADDR, --section=NAME=ADDR" << std::endl;
     std::cout << "                 The address of section NAME (cc45 __section variables; overrides #pragma section)" << std::endl;
     std::cout << "  --ram-top=ADDR End of the RAM a C program may use in bank 0 (default $C000: $C000-$CFFF" << std::endl;

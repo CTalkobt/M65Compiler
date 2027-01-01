@@ -103,7 +103,7 @@ Done since v1.1.0 and formerly listed here: `__zp` globals (#67), `break N` (#71
 
 ## Language Extension Candidates
 
-Extensions that would make C convert to shorter or faster 45GS02 code. Open ones are not assigned to a release (milestone `Future`); in the order they would pay. Done since the list was made (in the next release, see `CHANGELOG.md`): `__striped` arrays (#767), `__assume` (#768), results in flags and registers (`__carry` and `__regs`, #770), the BCD type `__bcd(D)` (#771), budgets (#773, with #774) and encoding-typed characters (#778).
+Extensions that would make C convert to shorter or faster 45GS02 code. Open ones are not assigned to a release (milestone `Future`); in the order they would pay. Done since the list was made (in the next release, see `CHANGELOG.md`): `__striped` arrays (#767), `__assume` (#768), results in flags and registers (`__carry` and `__regs`, #770), the BCD type `__bcd(D)` (#771), budgets (#773, with #774), variables in instruction operands (#776) and encoding-typed characters (#778).
 
 | Extension | What it gives | Notes |
 |-----------|---------------|-------|
@@ -120,7 +120,7 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 | Coroutines on static frames (`yield`) (#772) | A function that suspends and resumes: game entities, music drivers and scripted sequences as straight-line code instead of hand-written state machines | A non-recursive function's locals are already in fixed storage (SAC): suspending costs two bytes for the resume address |
 | Budgets (`__budget(cycles = n, bytes = n, exact)`) (#773, with #774) | Moved to v2.0 (2026-12-15); see the v2.0 table | **Done** |
 | Compile-time functions (#775) | A C function evaluated by the compiler when its arguments are constant | Generalises the generated tables; `ConstEval` |
-| Variables in instruction operands (#776) | A variable kept in the immediate operand of the instruction that reads it (`lda #imm`, no storage of its own): the hand-coder's trick for inner loops | Safe for non-recursive functions, whose every read and write the compiler knows; not for code run from ROM |
+| Variables in instruction operands (#776) | A variable kept in the immediate operand of the instruction that reads it (`lda #imm`, no storage of its own): the hand-coder's trick for inner loops | **Done**: `-finline-vars` (on at `-O2` / `-O3`) and `__inline_var` ([inline-vars](doc/architecture/inline-vars.md)) |
 | Atomic blocks (`__atomic { ... }`) (#777) | Interrupts off around a block and the state before restored, nesting correctly | Replaces inline `sei` / `cli` |
 | Encoding-typed characters (#778) | PETSCII, screen codes and ASCII as distinct character types: a screen-code string passed to a PETSCII routine is a compile error | **Done** ([cc45](doc/bin/cc45.md)) |
 
@@ -142,7 +142,7 @@ Less conventional ones, which fit what cc45 already has (static frames, ln45's c
 - [x] mega65.h hardware register overlays complete (VIC-IV, SID, CIA, DMA, math accel, audio mixer, FDC, SD, Ethernet, Hypervisor)
 - [x] Calling convention enforcement implemented (FUNC_FLAG_ZP_CONV bit, linker safety checks, thunk generation)
 - [x] _Alignas support Phase 1 complete (alignment computation, .align directives)
-- [ ] Final QA on real MEGA65 hardware (the runtime tests run on xemu) — #782
+- [x] Final QA on real MEGA65 hardware — #782 (v1.7.0: the xemu runtime tests run on a MEGA65, `src/test/hw/run_xemu_hw.sh`)
 - [x] Release notes finalized (CHANGELOG.md)
 - [x] Man pages generated (`make man`, requires pandoc)
 

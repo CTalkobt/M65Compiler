@@ -19,8 +19,8 @@ project that uses several of them together. Every command here is run as written
 
 ## Assembly: ca45, ln45 and ar45
 
-**ca45** assembles 45GS02 code (the MEGA65's CPU: the 6502's instructions and the 65CE02's and its own). A
-program in assembly alone:
+**ca45** assembles 45GS02 code (the MEGA65's CPU: the 6502's instructions and the 65CE02's and its own; `--cpu 6502`
+for the 6502's alone, `--target=c64` to lower 45GS02 code to the 6502's for a C64). A program in assembly alone:
 
 `hello.s45`:
 
@@ -288,7 +288,8 @@ the audio DMA ([pack45.md](../bin/pack45.md)). The program at the end of this pa
 ## Fonts: font45
 
 **font45** turns fonts (BDF, PSF, TrueType, C64 character sets, images, or glyphs drawn in a text file) into 8x8
-character sets for the text screen, or into fonts for `<font.h>`, which draws proportional text into bitmaps:
+character sets for the text screen, into fonts for `<font.h>`, which draws proportional text into bitmaps, or into
+`<tgi.h>`'s vector fonts (`--vfn`):
 
 `arrows.txt`:
 
@@ -317,7 +318,8 @@ font45: arrows.txt: 2 glyphs -> arrows.png
 ## Music: tune45
 
 **tune45** makes music for the library's tune player (`<audio_tune.h>`) from a text of notes or from MIDI, MOD
-and C64 SID files, and plays it on the PC (a SID emulation) or in xemu:
+and C64 SID files, and plays it on the PC (a SID emulation) or in xemu (`convert --sid` writes a PSID file for a
+C64 instead):
 
 `tune.txt`:
 
@@ -385,8 +387,8 @@ Object file: wait.o45 (165 bytes)
 
 ## Debugging and real hardware: dbg45 and deploy45
 
-**dbg45** debugs a cc45 program by its C source in xemu: [Getting Started with C](getting-started-c.md#8-debugging)
-has a session. **deploy45** sends a program or a disk image to a MEGA65 (over Ethernet or the JTAG adapter's
+**dbg45** debugs a cc45 program by its C source in xemu (or a C64 program on a C64 Ultimate, `--u64`):
+[Getting Started with C](getting-started-c.md#8-debugging) has a session. **deploy45** sends a program or a disk image to a MEGA65 (over Ethernet or the JTAG adapter's
 serial port, through mega65-tools) or to an Ultimate 64 (over the network). `--dry-run` prints what it would do:
 
 <!-- guide: run -->

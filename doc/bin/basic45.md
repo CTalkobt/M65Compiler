@@ -14,11 +14,12 @@
 - **Long variable names** — renamed to unique two-character BASIC names ([Variable Names](#variable-names))
 - **Block IF, select and procedures** — `if ... then` / `else` / `endif`, `select` / `case`, `proc name(params)` / `call`, local `.labels` ([Block IF and Procedures](#block-if-and-procedures))
 - **Assembly and binary data** — `asm` … `endasm`, `incbin`, `datainc` ([Assembly and Binary Data](#assembly-and-binary-data))
-- **Calling C** — `--link file.c`: C functions called with `SYS {name}` ([Calling C Functions](#calling-c-functions-link))
+- **Calling C** — `--link file.c`: C functions called with `SYS {name}` ([Calling C Functions](#calling-c-functions---link))
 - **Compiled procs** — `proc name(a, b%) compiled`: chosen procs machine code, the rest of the program interpreted ([Compiled Procs](#compiled-procs-proc--compiled))
-- **Compiling** — `--compile`: the program as machine code, through cc45's IR and code generator; BASIC 65 but for the statements that work on the program's text ([Compiling](#compiling-compile))
+- **Compiling** — `--compile`: the program as machine code, through cc45's IR and code generator; BASIC 65 but for the statements that work on the program's text ([Compiling](#compiling---compile))
 - **Listing, source map, decompiler** — `--list`, `--source-map`, `--decompile` ([Listing, Source Map and Decompiling](#listing-source-map-and-decompiling))
-- **Converting other dialects** — `--convert=basic7`, `basic35`, `simons`, `tsbneo`, `basic8`: a BASIC 7.0 (C128), BASIC 3.5 (C16 / Plus/4), Simons' BASIC / TSB (C64), TSBneo or BASIC 8 (C128) program as BASIC 65 source ([Converting BASIC 7.0 Programs](#converting-basic-70-programs-convertbasic7))
+- **Converting other dialects** — `--convert=basic7`, `basic35`, `simons`, `tsbneo`, `basic8`: a BASIC 7.0 (C128), BASIC 3.5 (C16 / Plus/4), Simons' BASIC / TSB (C64), TSBneo or BASIC 8 (C128) program as BASIC 65 source ([Converting BASIC 7.0 Programs](#converting-basic-70-programs---convertbasic7))
+- **The C64's BASIC V2** — `--c64`: V2's tokens only, loaded at `$0801`, for a C64, a C64 Ultimate or a MEGA65 in C64 mode ([The C64's BASIC V2](#the-c64s-basic-v2---c64))
 - **Disk image, emulator, hardware** — `--disk`, `--emulator` (xemu), `--send` (a MEGA65), `--watch`
 - **Formatting** — `--format` ([Formatting](#formatting))
 - **Markdown documentation** of labeled sections (`--docs`)
@@ -68,14 +69,14 @@ Without `-o` the output is the input name with its extension replaced by `.prg` 
 | `--encoding <e>` | Encoding of strings without a prefix: `upper` (default), `petscii`, `screencode`, `ascii` ([Strings and Escape Sequences](#strings-and-escape-sequences)) |
 | `--report` | Print the memory use: the BASIC program's range and size, the linked code, the free program space up to `$F6FF`, the longest line, the number of scalar variables (of 256) and arrays |
 | `--format` | Print the source re-laid out (to standard output, or to the `-o` file) and build nothing ([Formatting](#formatting)) |
-| `--link <file>` | Link a C (`.c`, compiled with `cc45 -c -O2`), assembly (`.s45`, `.s`, `.asm`: `ca45 -c`) or object (any other name: given to ln45 as it is) file after the program; repeatable ([Calling C Functions](#calling-c-functions-link)) |
+| `--link <file>` | Link a C (`.c`, compiled with `cc45 -c -O2`), assembly (`.s45`, `.s`, `.asm`: `ca45 -c`) or object (any other name: given to ln45 as it is) file after the program; repeatable ([Calling C Functions](#calling-c-functions---link)) |
 | `--lib <file>` | The library for `--link` and `--compile` (default: `c45.lib` next to the tools, `bin/../lib/build` or `bin/../lib/cc45`, else `ln45`'s `CC45_LIB` search) |
 | `--map <file>` | Write the link map of a `--link` or `--compile` build: `ln45 -M` (segments, objects, symbols with their addresses, the call graph, calls through pointers, base-page blocks; see [ln45's map](ln45.md#map-file-format)). A warning without either option (nothing is linked) |
-| `--link-align=N` | Start the `--link` code at the first multiple of `N` after the program: a power of 2 from 1 to 32768, default 256 (a page boundary); 1 puts it right after the program, saving up to 255 bytes of bank 0 ([Calling C Functions](#calling-c-functions-link)). Not used with `--compile` |
+| `--link-align=N` | Start the `--link` code at the first multiple of `N` after the program: a power of 2 from 1 to 32768, default 256 (a page boundary); 1 puts it right after the program, saving up to 255 bytes of bank 0 ([Calling C Functions](#calling-c-functions---link)). Not used with `--compile` |
 | `--stack-page=P` | The CPU stack of a `--link` or `--compile` build in page `P` (`$17`: `$1700`-`$17FF`) or `basic` (BASIC's own page-1 stack): passed to `ln45 --stack-page` ([ln45](ln45.md)). Without it: as before |
 | `--overlay-store=R`, `--overlay-staging=B`, `--overlay-name=N`, `--overlay-region=R`, `--pack-overlays`, `--overlay-fast-stubs`, `--overlay-no-load`, `--overlay-depth=N` | The [code overlays](#code-overlays) of a `--link` or `--compile` build: passed to ln45 ([ln45](ln45.md#code-overlays)); the files written next to the output (`.ov1`, …, `.ovd`), and with `--disk` added to the disk. An error without `--link` or `--compile`; a warning when the linked code has no overlays |
 | `--decompile` | Turn a tokenized BASIC `.prg` into basic45 source ([Listing, Source Map and Decompiling](#listing-source-map-and-decompiling)) |
-| `--compile` | Compile the program (the source, or a tokenized BASIC 65 `.prg`) to machine code: a `.prg` started with `RUN` ([Compiling](#compiling-compile)) |
+| `--compile` | Compile the program (the source, or a tokenized BASIC 65 `.prg`) to machine code: a `.prg` started with `RUN` ([Compiling](#compiling---compile)) |
 | `-O0` … `-O4` | `--compile` (and the [compiled procs](#compiled-procs-proc--compiled)): cc45's optimization level (default `-O2`); another `-O` is ignored with a warning (`-Ofast`: did you mean `-Ospeed`?, #1004) |
 | `--asm <file>` | `--compile` (and the compiled procs): also write the generated ca45 assembly |
 | `--import-map FILE` | `--compile`: the map file of `REM PRAGMA IMPORT` without one (the exporting program's `<output>.map`; see Chaining) |
@@ -84,9 +85,9 @@ Without `-o` the output is the input name with its extension replaced by `.prg` 
 | `--bank=N` | `--compile`: the arrays and the string variables in bank N (1, 4 or 5) instead of the program's heap in bank 0 (`--bank=0`, the default): room for 53 KB (bank 1) or 65 KB of them whatever the program's size, an element's access some 10 % slower (see Compiling, #580) |
 | `-g` | `--compile`, the [compiled procs](#compiled-procs-proc--compiled) and `--link`: also write `<output>.dbg`, the linked code's debug information (`ln45 -g`): source lines, procs, variables, for [dbg45](dbg45.md) ([Debugging Compiled Code](#debugging-compiled-code--g), #1201) |
 | `--speed`, `-Ospeed` | `--compile`: `-O3` and float `+ - * /` and comparisons by the library's RAM routines (`float_fast.s45`) instead of the ROM's: faster, with the ROM's rounding fixes (see Compiling) |
-| `--convert=<dialect>` (or `--convert <dialect>`) | Another BASIC's `.prg` or text listing as BASIC 65 basic45 source (`-o`: default the input name with `.bas`; `-o -` standard output), with warnings for what needs a hand: `basic7` (C128 BASIC 7.0), `basic35` (C16 / Plus/4 BASIC 3.5), `simons` (C64 Simons' BASIC and TSB), `tsbneo` (TSBneo: `AT(row, column)`), `basic8` (C128 BASIC 8) ([Converting BASIC 7.0 Programs](#converting-basic-70-programs-convertbasic7)) |
+| `--convert=<dialect>` (or `--convert <dialect>`) | Another BASIC's `.prg` or text listing as BASIC 65 basic45 source (`-o`: default the input name with `.bas`; `-o -` standard output), with warnings for what needs a hand: `basic7` (C128 BASIC 7.0), `basic35` (C16 / Plus/4 BASIC 3.5), `simons` (C64 Simons' BASIC and TSB), `tsbneo` (TSBneo: `AT(row, column)`), `basic8` (C128 BASIC 8) ([Converting BASIC 7.0 Programs](#converting-basic-70-programs---convertbasic7)) |
 | `--ntsc`, `--pal` | With `--convert`: the source machine's video timing, for `TEMPO` and BASIC 3.5's `SOUND` (default `--pal`) |
-| `--data-loader` | The input is machine code (a `.prg`, or a binary with `--load-at`): write a BASIC program that POKEs it from `DATA` lines and SYSes it, a type-in listing ([DATA Loaders](#data-loaders-data-loader)); with `--hex`, `--checksum`, `--per-line <n>`, `--start <line>`, `--increment <n>`, `--no-sys`, `--load-at <addr>` |
+| `--data-loader` | The input is machine code (a `.prg`, or a binary with `--load-at`): write a BASIC program that POKEs it from `DATA` lines and SYSes it, a type-in listing ([DATA Loaders](#data-loaders---data-loader)); with `--hex`, `--checksum`, `--per-line <n>`, `--start <line>`, `--increment <n>`, `--no-sys`, `--load-at <addr>` |
 | `--list-tokens` | List all keywords with their token values and exit |
 | `-v`, `--verbose` (… `-vvvv`, `-v0`) | Log on stderr as `[basic45:LEVEL] …` (the toolchain's format, `include/Logger.hpp`); cumulative, at most `-vvvv`; `-v0` off: the files, load address, included files, the ca45/ln45 commands of `--link`, the variable renames (`--list` prints those on stdout instead); notes for unused labels |
 | `-V`, `--version` | Show version |
@@ -348,7 +349,7 @@ basic45 --link main.c --link cold.c --overlay-store=0x40000-0x4FFFF \
 
 A proc marked `compiled` is machine code; the rest of the program stays BASIC 65, run by the interpreter, so it can
 still be listed and edited on the MEGA65 (#577). The slow parts get the compiler's speed (`--compile`'s code
-generator, [Compiling](#compiling-compile)); the rest can use what `--compile` does not compile.
+generator, [Compiling](#compiling---compile)); the rest can use what `--compile` does not compile.
 
 ```basic
 start: input "n"; n
@@ -1115,7 +1116,7 @@ differs — checked against BASIC 65's own source and the C128 System Guide, the
 | `SCALE n [, xmax, ymax]` | coordinates 0–`xmax` / 0–`ymax` (default 1023) across the bit map | the screen's pixels | the drawing statements' coordinates (and radii) times two factors `SCALE` sets (320 or, in multicolour, 160 / (xmax + 1); 200 / (ymax + 1); 1 after `SCALE 0`) |
 | `POKE 53265, v` (`$D011`) | bit 7 written: the raster compare's bit 8 (read, the raster line's; the C128's KERNAL runs on its own raster IRQ, the C64's on a CIA timer) | the KERNAL's IRQ is the raster IRQ at line 255: a compare of 256 or more (a `PEEK(53265)` written back while the raster is past line 255) is a line that never comes, and every IRQ stops — `PLAY`, `TI`'s clock, the keyboard | `POKE 53265, (v) and 127` (a number: its value and 127); the conversion's own `$D011` writes too |
 | `SSHAPE a$, x1, y1 [, x2, y2]` / `GSHAPE a$ [, x, y] [, mode]` | an area saved in a string / drawn back (mode 0 as it is, 1 inverted, 2 OR, 3 AND, 4 XOR) | `GCOPY x, y, width, height` / `PASTE x, y`: one buffer, under 1024 pixels on a 16-colour screen (`?ILLEGAL QUANTITY`) | when the program keeps one shape (one string): `GCOPY` / `PASTE` (the pixel cursor for an omitted corner or place); a mode other than 0, an area known to be too large, several shapes warned |
-| No counterpart | `WIDTH` (BASIC 65's `DMODE` thickness is not used: lines are one pixel wide, see [Compiling](#compiling-compile)), `PUDEF`, `SPRDEF`, `QUIT` | | left as written, warned |
+| No counterpart | `WIDTH` (BASIC 65's `DMODE` thickness is not used: lines are one pixel wide, see [Compiling](#compiling---compile)), `PUDEF`, `SPRDEF`, `QUIT` | | left as written, warned |
 | `MOVSPR n, distance;angle` | a move by a distance at an angle (0 up, clockwise) | `MOVSPR n, +dx, +dy` | `+(INT(d * SIN(a) + .5)), +(INT(-d * COS(a) + .5))`: BASIC 65's relative move (from where the sprite is going) |
 | `RWINDOW(0)` / `RWINDOW(1)` | the window's lines / columns | `RWINDOW(1)` / `RWINDOW(0)` | swapped (BASIC 65: 0 the width, 1 the height); of an expression warned |
 | Other arguments | `BANK` (the C128's bank numbers), `PLAY` of a string variable (its voices timed together only for a literal) | | warned |
@@ -1501,7 +1502,7 @@ A label is recognised when `name:` is followed by a space or the end of the line
 
 - `--link` uses the ZP calling convention and `c45.lib`; for stack-convention C, declare the called functions `__fastcall__`.
 - `--send`'s default commands (`etherload -r`, `m65 -F -r`) are untested; use `--send-cmd` with the options your tools need.
-- `--compile` does not compile the statements that work on the program's text, `MERGE` among them, or a value given to a reserved variable (`TI$ = "000000"`; [Compiling](#compiling-compile)).
+- `--compile` does not compile the statements that work on the program's text, `MERGE` among them, or a value given to a reserved variable (`TI$ = "000000"`; [Compiling](#compiling---compile)).
 - A label named as a keyword that can be a statement alone is the statement: `end: print` is `END` and `PRINT` (see [Lines and Labels](#lines-and-labels)).
 
 `test_basic45_xemu.bas` (as is, `--minify` and `--preserve-spaces`), `test_basic45_struct_xemu.bas` (block IF, select, procs with local labels, comments; as is, `--minify` and `--compile`), `test_basic45_features_xemu.bas` (as is, decompiled and rebuilt, and formatted), `test_basic45_link_xemu.bas` (C, asm, incbin, datainc) and `test_basic45_numbered_xemu.bas` (a numbered program; `MOD`, `LOG10`, `WPEEK`, `POINTER`, `WPOKE`, `<<`, `>>`) are run by BASIC 65 on xemu; `src/test/test_basic45.sh` (`make test`) checks the tokens and messages.

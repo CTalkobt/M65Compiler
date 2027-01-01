@@ -4215,7 +4215,7 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
         if (namesRomCalli) emit(".extern __rom_calli");
 
         // The module defining main chooses the CPU stack: crt0's weak
-        // __stack_top ($BFFF, 16-bit stack) is overridden here; 0 keeps the
+        // __stack_top ($CFFF, 16-bit stack) is overridden here; 0 keeps the
         // ROM's 8-bit page-1 stack (-fno-stack16)
         if (mod.stackTop >= 0) {
             for (const auto& fn : mod.functions) {

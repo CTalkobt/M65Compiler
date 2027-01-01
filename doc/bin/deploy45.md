@@ -1,7 +1,7 @@
 # deploy45 — Programs and disk images to a MEGA65 or an Ultimate 64
 
 `deploy45` sends a program (or a disk image) to real hardware: a MEGA65 over its Ethernet port or through the
-serial port of its JTAG adapter, or an Ultimate 64 over the network. For the MEGA65 it runs the
+serial port of its JTAG adapter, or an Ultimate 64 (or a C64 Ultimate: the same HTTP API) over the network. For the MEGA65 it runs the
 [mega65-tools](https://github.com/mega65/mega65-tools) programs (`etherload`, `m65`, `mega65_ftp`), so their
 protocols stay theirs; for the Ultimate 64 it speaks the device's HTTP API itself.
 
@@ -34,6 +34,7 @@ deploy45 -h | --help
 | `--song N` | `u64`: the song of a SID to play |
 | `--info` | `u64`: print the device's information (`GET v1/info`) |
 | `--reset` | `u64`: reset the machine (`PUT v1/machine:reset`), with no file |
+| `--keep-temp` | `u64`: leave a PRG's upload in the Ultimate's `/Temp` (by default it is deleted over FTP once the program is in; [The Ultimate's /Temp](#ultimate-64-u64)) |
 | `--tool PATH` | The mega65-tools program to run. Default: `$ETHERLOAD`, `$M65` or `$MEGA65_FTP`, else the one on the `PATH`, else `~/mega65-tools/bin/` or `~/mega65-tools/` |
 | `--timeout SEC` | Give up after SEC seconds (exit status 124); 0: never (for `u64` it is the wait for each step of the request: connecting, sending, each part of the answer). SEC is a whole number from 0 to 86400 (anything else an error). Default 60 for loading (`etherload` waits forever for a MEGA65 that is off), 30 for `u64`, none for `m65mount` (an upload over serial runs at about 5 KB/s) . With a limit the tool runs in a process group of its own, so a timeout stops what it started too (a wrapper script's children), and Ctrl-C is passed on to it (#895) |
 | `-n`, `--dry-run` | Print the command (or the HTTP request: method, URL, the body's size) instead of running it; the file must still be readable |

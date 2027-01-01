@@ -1,6 +1,8 @@
 # Link-Time Code Generation and the Base-Page Plan (#1026)
 
-**Status:** Design, approved 2026-12-06 (the review's decisions in section 4). **Not implemented.**
+**Status:** Design, approved 2026-12-06 (the review's decisions in section 4). **Implemented**: A1 (#1026), B1, B2
+(#1051), B3 (#1052: LTO on by default from `-O1`), B5 (#1054), B6 (#1055), B7 (#1056); B4 (#1053) closed as won't do
+for now (it changed no program's code).
 **Issue:** #1026 (from #304's two-pass base-page plan, measured on astrocrash in #1013)
 **Date:** 2026-12-06
 
@@ -290,6 +292,9 @@ the payoff of the whole design for #1026, and needs only B1, B2 and the record.
 
 **B4: real clobbers across files.**
 
+*Status:* not done (#1053, closed 2027-01-01: alone it left every xemu test program and astrocrash byte-identical;
+worth it only with a code-generation change that uses the clobbers).
+
 - Today cc45 keeps values in registers across a call to another file's function only as far as that function's
   declared clobbers allow; otherwise it assumes the worst.
 - With LTO, ln45 generates callees first (bottom-up over the call graph), then gives callers the clobbers measured.
@@ -512,7 +517,7 @@ In astrocrash's serial link, the plan's share fell from 14 s to 4 s. The PRG, ov
 | B1 | `CodegenOptions`, no globals in IRCodeGen, the back end as `libcc45cg.a` | no | medium |
 | B2 | `OPT_IR` record, `IRSerializer`, round-trip test, LTO opt-in (`-flto`) regenerating with no facts | no | large |
 | B3 | base-page blocks chosen at link time from the IR; LTO on by default except `-O0` | yes (smaller programs) | medium |
-| B4 | real clobbers across files | yes | medium |
+| B4 | real clobbers across files (not done, #1053) | yes | medium |
 | B5 | cross-module recursion under SAC | yes (links that failed now succeed) | medium |
 | B6 | conventions without thunks (done, #1055) | yes | small |
 | B7 | inlining across files (done, #1056: per unit, link-time IR passes) | yes | large |

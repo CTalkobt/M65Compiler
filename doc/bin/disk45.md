@@ -986,7 +986,7 @@ auto prg = disk->readFile("GAME");
 | `create` | — | Create image (`-n`, `-i`, `-t`) |
 | `list` | `ls`, `dir` | List directory (wildcards, subdirs) |
 | `info` | — | Show disk/tape/GEOS metadata |
-| `add` | `write` | Add file (`-p` for SEQ) |
+| `add` | `write` | Add file (`-t prg\|seq\|usr`, `-p` for SEQ, placement `-s`, `-b`, `-e`, `--track`) |
 | `extract` | `read` | Extract file (`-p`) |
 | `extract-all` | `extractall` | Extract all files to a directory (`-p`) |
 | `copy` | `cp` | Copy files between existing images |
