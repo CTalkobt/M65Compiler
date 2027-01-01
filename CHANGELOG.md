@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: dead base-page stores across the 32-bit ops (#1345)
+
+- The optimizer's per-proc base-page liveness understands more of the simulated ops. Any op it didn't know
+  made every byte live, so the stores before it stayed.
+  - `cmp.32` / `add.32` / `sub.32` / `and.32` / `ora.32` / `eor.32` (and the signed forms) `.AXYZ, mem` read
+    mem's four bytes. An immediate operand reads none.
+  - The 16- and 32-bit shifts, `neg` and `not` on `.AX` / `.AXYZ` / `.Q` alone read no byte.
+  - The `.AX` 16-bit ops' memory operand is now taken from the operand's own tokens, so `cmp.16 .AX, $34`
+    reads just `$34`/`$35` (before, the operand often didn't evaluate and every byte was live).
+- puff2's decode keeps `h->count[len]` in a temporary it never reads again; its `sta / stx` pair and 100
+  other dead stores in puff2 go. puff2 on the MEGA65: 9.77 → 9.43 s, 11060 → 10919 bytes. The other
+  benchmarks are unchanged.
+- New test in `test_assembler.sh`.
+
 ### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
 
 - A byte table read at a byte index held in the base page is `ldx k / lda tbl,x` (not Y) when a later access
