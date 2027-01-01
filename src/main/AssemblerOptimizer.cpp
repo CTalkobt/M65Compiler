@@ -6277,6 +6277,161 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (in != liveIn[k]) { liveIn[k] = in; more = true; }
             }
         }
+        // a 16-bit unsigned compare, the high byte in A already (#1407):
+        //   sta H / lda M / cmp N / lda H / sbc NH / bcc L
+        //   -> sta H / cmp NH / bne x / lda M / cmp N / x: bcc L
+        // (C as before; A and N/Z not read after the branch, V not at its
+        // successors). sieve's while (k < size): 6 cycles less a pass when
+        // the high bytes differ
+        if (reg == 'A') {
+            bool did = false;
+            auto code = [&](size_t k) {
+                auto* t = st[k].get();
+                return !t->deleted && t->type == AssemblerParser::Statement::INSTRUCTION && !t->noOpt &&
+                       t->label.empty() && cc45At[k];
+            };
+            auto nextCode = [&](long j) -> long {
+                while (j >= 0 && (size_t)j < n) {
+                    auto* t = st[j].get();
+                    if (t->deleted || (t->type == AssemblerParser::Statement::DIRECTIVE && t->label.empty() &&
+                                       quietDirs.count(lower(t->dir.name)))) { j++; continue; }
+                    if (t->type == AssemblerParser::Statement::NONE && t->label.empty()) { j++; continue; }
+                    if (t->type == AssemblerParser::Statement::NONE) { j++; continue; }   // (a label: its code)
+                    return t->type == AssemblerParser::Statement::INSTRUCTION ? j : -1;
+                }
+                return -1;
+            };
+            auto isIO = [](const std::string& op) {
+                return op.size() == 5 && op[0] == '$' && (op[1] == 'd' || op[1] == 'D');
+            };
+            // A = H on every way in: back from i to sta H / lda H over
+            // instructions that leave A and H as they are; at a label
+            // (the loop's test, entered by a bra too) each of its branches
+            // the same way, one label deep
+            std::function<bool(long, int, const std::string&, AddressingMode)> holds = [&](long j, int depth, const std::string& hop, AddressingMode hmode) -> bool {
+                static const std::set<std::string> keep = {"ldx", "ldy", "stx", "sty", "inx", "iny", "dex", "dey",
+                    "tax", "tay", "clc", "sec", "cpx", "cpy", "bcc", "bcs", "bne", "beq", "bpl", "bmi", "bvc", "bvs"};
+                while (j >= 0) {
+                    auto* t = st[j].get();
+                    if (t->deleted) { --j; continue; }
+                    if (t->type == AssemblerParser::Statement::DIRECTIVE && t->label.empty() &&
+                        quietDirs.count(lower(t->dir.name))) { --j; continue; }
+                    if (!t->label.empty()) {
+                        if (t->type != AssemblerParser::Statement::NONE || depth > 0) return false;
+                        int refs = 0, preds = 0;
+                        // (a local label is stored with its proc, _f:@l)
+                        size_t colon = t->label.rfind(':');
+                        std::string shortName = colon == std::string::npos ? t->label : t->label.substr(colon + 1);
+                        auto names = [&](const std::string& op) { return op == t->label || op == shortName; };
+                        for (size_t k = 0; k < n; ++k) {
+                            if (st[k]->deleted || st[k]->type != AssemblerParser::Statement::INSTRUCTION) continue;
+                            if (names(st[k]->instr.operand) || names(st[k]->instr.bitBranchTarget)) ++refs;
+                            if (jump[k] == j) {
+                                ++preds;
+                                std::string km = lower(st[k]->instr.mnemonic);
+                                if (km != "bra" && km != "jmp" && !keep.count(km)) return false;
+                                if (!holds((long)k - 1, depth + 1, hop, hmode)) return false;
+                            }
+                        }
+                        if (refs != preds) return false;   // (a use that is not a branch)
+                        // the way in by falling through, unless the code before ends the path
+                        long q = j - 1;
+                        while (q >= 0 && (st[q]->deleted || (st[q]->type == AssemblerParser::Statement::DIRECTIVE &&
+                                                             st[q]->label.empty() && quietDirs.count(lower(st[q]->dir.name)))))
+                            --q;
+                        if (q >= 0 && st[q]->type == AssemblerParser::Statement::INSTRUCTION && st[q]->label.empty()) {
+                            std::string qm = lower(st[q]->instr.mnemonic);
+                            if (qm == "bra" || qm == "jmp" || qm == "rts" || qm == "rti") return true;
+                        }
+                        j = q;
+                        continue;
+                    }
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || t->noOpt || !cc45At[j]) return false;
+                    std::string m = lower(t->instr.mnemonic);
+                    if ((m == "sta" || m == "lda") && t->instr.mode == hmode && t->instr.operand == hop)
+                        return true;
+                    if (!keep.count(m)) return false;
+                    if ((m == "stx" || m == "sty") &&
+                        (t->instr.operand == hop || (t->instr.mode != AddressingMode::BASE_PAGE &&
+                                                            t->instr.mode != AddressingMode::ABSOLUTE)))
+                        return false;
+                    --j;
+                }
+                return false;
+            };
+            // a load of what A holds on every way in, at a loop's test
+            // (lda H after a label whose branches all come with A = H), its
+            // N/Z not read: gone (#1407)
+            for (size_t i = 1; i < n; ++i) {
+                if (!code(i)) continue;
+                auto* t = st[i].get();
+                if (lower(t->instr.mnemonic) != "lda" || isIO(t->instr.operand) ||
+                    (t->instr.mode != AddressingMode::BASE_PAGE && t->instr.mode != AddressingMode::ABSOLUTE))
+                    continue;
+                long p = (long)i - 1;
+                while (p >= 0 && (st[p]->deleted || (st[p]->type == AssemblerParser::Statement::DIRECTIVE &&
+                                                     st[p]->label.empty() && quietDirs.count(lower(st[p]->dir.name)))))
+                    --p;
+                if (p < 0 || st[p]->type != AssemblerParser::Statement::NONE || st[p]->label.empty()) continue;
+                if ((liveOut(i) & 2) || !holds((long)i - 1, 0, t->instr.operand, t->instr.mode)) continue;
+                report("join-reload", t, "LDA " + t->instr.operand + " eliminated (A holds it on every way in)");
+                t->deleted = true;
+                t->size = 0;
+                did = true;
+                changed = true;
+            }
+            for (size_t i = 1; i + 4 < n; ++i) {
+                if (!code(i) || !code(i + 1) || !code(i + 2) || !code(i + 3) || !code(i + 4)) continue;
+                auto mn = [&](size_t k) { return lower(st[k]->instr.mnemonic); };
+                std::string br = mn(i + 4);
+                if (mn(i) != "lda" || mn(i + 1) != "cmp" || mn(i + 2) != "lda" || mn(i + 3) != "sbc" ||
+                    (br != "bcc" && br != "bcs"))
+                    continue;
+                const auto& hi = st[i + 2]->instr;
+                if ((hi.mode != AddressingMode::BASE_PAGE && hi.mode != AddressingMode::ABSOLUTE) || isIO(hi.operand) ||
+                    isIO(st[i]->instr.operand))
+                    continue;
+                if (!holds((long)i - 1, 0, hi.operand, hi.mode)) continue;
+                if (liveOut(i + 4) & 3) continue;
+                long f = nextCode((long)i + 5), t = target(st[i + 4].get(), st[i + 4]->instr.operand);
+                if (t < 0) continue;
+                long tc = nextCode(t);
+                auto readsV = [&](long k) {
+                    if (k < 0) return true;
+                    std::string m = lower(st[k]->instr.mnemonic);
+                    return m == "bvc" || m == "bvs" || m == "php";
+                };
+                if (readsV(f) || readsV(tc)) continue;
+                report("cmp16-hi", st[i].get(), "LDA " + st[i]->instr.operand + " / CMP / LDA " + hi.operand +
+                                                    " / SBC / " + upper(br) + " -> CMP " + st[i + 3]->instr.operand +
+                                                    " / BNE first (the high byte in A)");
+                static int cmpHiCounter = 0;
+                std::string lbl = "__cmp16_hi_" + std::to_string(cmpHiCounter++);
+                bool up = !st[i + 3]->instr.mnemonic.empty() && isupper((unsigned char)st[i + 3]->instr.mnemonic[0]);
+                st[i + 3]->instr.mnemonic = up ? "CMP" : "cmp";           // sbc NH -> cmp NH
+                auto& b = st[i + 2];                                       // lda H -> bne x
+                b->instr = Instruction();
+                b->instr.mnemonic = up ? "BNE" : "bne";
+                b->instr.mode = AddressingMode::RELATIVE;
+                b->instr.operand = lbl;
+                {
+                    AssemblerToken tk; tk.type = AssemblerTokenType::IDENTIFIER; tk.value = lbl; tk.line = 0;
+                    AssemblerToken nl; nl.type = AssemblerTokenType::NEWLINE; nl.value = "\n"; nl.line = 0;
+                    b->instr.operandTokenIndex = (int)parser->tokens.size();
+                    parser->tokens.push_back(tk);
+                    parser->tokens.push_back(nl);
+                }
+                b->size = 2;
+                st[i + 4]->label = lbl;
+                // lda M / cmp N / bne x / cmp NH -> cmp NH / bne x / lda M / cmp N
+                std::rotate(st.begin() + i, st.begin() + i + 2, st.begin() + i + 4);
+                std::swap(st[i], st[i + 1]);
+                did = true;
+                changed = true;
+                i += 4;
+            }
+            if (did) continue;   // (the liveness above is stale: the next register's)
+        }
         if (reg == 'X' || reg == 'A') {
             for (size_t i = 0; i < n; ++i) {
                 auto* s = st[i].get();

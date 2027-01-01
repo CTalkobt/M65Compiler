@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: a 16-bit loop test compares the high byte first when A holds it (#1407)
+
+- `sta H / lda M / cmp N / lda H / sbc NH / bcc L` becomes `sta H / cmp NH / bne x / lda M / cmp N / x: bcc L`
+  (and `bcs`), with C as before, A and N/Z unread after the branch, and V unread at its successors.
+  That saves 6 cycles when the high bytes differ.
+- A is checked to hold H on every way in: back over instructions that leave A and H alone, and at a
+  loop's test label, along each branch to it (sieve's `while (k < size)`, entered by a `bra`).
+- A `lda H` right after such a label, with its N/Z unread, is dropped.
+- `test_cmp16_hi_xemu.c` (zp / stack); a test_optimizations check.
+
 ### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
 
 - A byte table read at a byte index held in the base page is `ldx k / lda tbl,x` (not Y) when a later access
