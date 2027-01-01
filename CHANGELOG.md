@@ -44,6 +44,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - ca45 no longer keeps a register across a call of a weak function on the strength of its body in the same
   file: another object may replace it (`cbm_open` lost its file name after `__lfn_keep`, an empty weak stub).
 
+### cc45: nested members of a parameter from the parameter (#1371)
+
+- `(x + c1) + c2` becomes `x + (c1 + c2)` also when `x` is a parameter nothing writes (no assignment, no
+  store into it, its address not taken): `p->v.b = 5` is `sta ($10),y` with `ldy #6`, no `p + 4` built and
+  kept. Test `test_member_chain_xemu.c` (a parameter changed between the members, one whose address is taken).
+
 
 ### cc45: an unrolled loop's copies share their index arithmetic (#1345)
 
