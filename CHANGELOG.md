@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: parameters copied inline at -O1 / -O2 (#1369)
+
+- A ZP-convention function's entry copies its parameters into its storage with `lda` / `sta` at `-O1` and
+  `-O2`, as at `-O3`: the `__zp_args` list (`-fzp-args`) is kept for `-Os` (and the switch or
+  `optimize(zp-args)`). About 160 cycles a call faster, and with `__zp_args` no longer linked smaller too:
+  MEGA65 dhrystone 4.442 → 4.064 s and 39 bytes smaller, fact 36.15 → 33.56 s; 10 of the 11 benchmarks
+  33-48 bytes smaller (pow 61 larger), none slower. The stack convention's `__sac_args` lists are as before.
+
 ### cc45: an unrolled loop's copies share their index arithmetic (#1345)
 
 - Loop unrolling's size estimate counts arithmetic that doesn't depend on the counter once, not in every copy:
