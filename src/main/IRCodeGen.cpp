@@ -1217,6 +1217,148 @@ std::string IRCodeGen::directBase(uint32_t vregId) const {
     return "";
 }
 
+// A pointer walk that stores a byte (#1407: sieve's mark loop, as
+// LoopPointerBound leaves it), a block that loops to itself:
+//     t = p; store c, (t); p = p + s; c = p <= E (p < E); br c, self, X
+// with p on the base page, E a constant address, s and c unchanged in the
+// loop. p's low byte is kept in Y and p's own low byte is 0 in the loop, so
+// sta (p),y adds it in the hardware and the step is tya / adc / tay:
+//         ldy p / lda #0 / sta p
+//     L:  lda #c / sta (p),y / tya / clc / adc s / tay
+//         lda p+1 / adc s+1 / sta p+1 / cmp #>E / bcc L / bne X'
+//         cpy #<E / bcc L (/ beq L)
+//     X': sty p
+// 31 cycles a pass on the 6502, not 36 (C64 sieve: 15,000 passes a run)
+bool IRCodeGen::emitPtrWalkLoop(const ir::Function& fn, const ir::Block& block) {
+    if (fn.noOptimize) return false;
+    // (the body and the step in one block, or the body falling into the
+    // step's block, reached from nothing else: both emitted here)
+    std::vector<const ir::Inst*> in;
+    for (const auto& x : block.insts) in.push_back(&x);
+    const ir::Block* stepBlk = nullptr;
+    size_t bodyLen = in.size();
+    if (currentBlockIdx_ + 1 < fn.blocks.size()) {
+        const ir::Block& nb = fn.blocks[currentBlockIdx_ + 1];
+        // (a br to the step's block: the way in that is not a fall-through)
+        int refs = 0;
+        if (!in.empty() && in.back()->op == ir::Op::BR && in.back()->src1.kind == ir::OperandKind::LABEL &&
+            in.back()->src1.name == nb.label) {
+            in.pop_back();
+            bodyLen--;
+            refs = 1;
+        }
+        auto lr = labelRefs_.find(nb.label);
+        if (bodyLen >= 3 && bodyLen <= 4 && nb.insts.size() == 4 && nb.cold == block.cold &&
+            (lr == labelRefs_.end() ? 0 : lr->second) == refs && !fn.addressTakenLabels.count(nb.label)) {
+            stepBlk = &nb;
+            for (const auto& x : nb.insts) in.push_back(&x);
+        }
+    }
+    size_t k = 0;
+    int64_t cval = -1;
+    // (the loop's bound, as LoopPointerBound copies it: on the loop's own label)
+    const ir::Inst* bound = nullptr;
+    if (k < in.size() && in[k]->op == ir::Op::MARK && in[k]->asmText.compare(0, 11, ".loopbound ") == 0) bound = in[k++];
+    uint32_t cv = UINT32_MAX;
+    if (k < in.size() && in[k]->op == ir::Op::CONST && in[k]->dest.isVreg() && in[k]->src1.isImm()) {
+        cv = in[k]->dest.vregId;
+        cval = in[k]->src1.immVal & 0xFF;
+        k++;
+    }
+    if (in.size() != k + 6 || (stepBlk && k + 2 != bodyLen)) return false;
+    const ir::Inst &cp = *in[k], &st = *in[k + 1], &ad = *in[k + 2], &sb = *in[k + 3], &cm = *in[k + 4], &br = *in[k + 5];
+    if (cp.op != ir::Op::COPY || !cp.dest.isVreg() || !cp.src1.isVreg()) return false;
+    const uint32_t P = cp.src1.vregId, T = cp.dest.vregId;
+    if (st.op != ir::Op::STORE || st.resultType != ir::Type::I8 || !st.args.empty() || st.elemOffset != 0 ||
+        !st.src2.isVreg() || st.src2.vregId != T)
+        return false;
+    // (the byte stored: a constant)
+    if (st.src1.isImm()) cval = st.src1.immVal & 0xFF;
+    else if (st.src1.isVreg() && st.src1.vregId == cv) {}
+    else if (st.src1.isVreg() && vregConstVal_.count(st.src1.vregId)) cval = vregConstVal_.at(st.src1.vregId) & 0xFF;
+    else return false;
+    if (cval < 0) return false;
+    if (ad.op != ir::Op::ADD || !ad.dest.isVreg() || !ad.src1.isVreg() || ad.src1.vregId != P ||
+        (ad.resultType != ir::Type::PTR && ad.resultType != ir::Type::I16))
+        return false;
+    const uint32_t Q = ad.dest.vregId;
+    if (sb.op != ir::Op::STORE || !sb.args.empty() || !sb.src1.isVreg() || sb.src1.vregId != Q || !sb.src2.isVreg() ||
+        sb.src2.vregId != P)
+        return false;
+    if ((cm.op != ir::Op::CMP_LEU && cm.op != ir::Op::CMP_LTU) || !cm.dest.isVreg() || !cm.src1.isVreg() ||
+        (cm.src1.vregId != P && cm.src1.vregId != Q))
+        return false;
+    if (br.op != ir::Op::BR_COND || !br.src1.isVreg() || br.src1.vregId != cm.dest.vregId ||
+        br.dest.kind != ir::OperandKind::LABEL || br.dest.name != block.label ||
+        br.src2.kind != ir::OperandKind::LABEL || br.src2.name == block.label || br.src2.name == "__return")
+        return false;
+    // p on the base page, its bytes where they are kept
+    if (!localSlotVregs_.count(P) || suppressedVregs_.count(P) || vregConstVal_.count(P)) return false;
+    auto a = alloc_.getAlloc(P);
+    if (!zarVregs_.count(P) && a.loc != VRegAllocator::IN_ZP) return false;
+    const std::string p0 = directByte(ir::Operand::vreg(P, ir::Type::PTR), 0),
+                      p1 = directByte(ir::Operand::vreg(P, ir::Type::PTR), 1);
+    if (p0.empty() || p1.empty() || p0[0] == '#') return false;
+    // the step: a constant or a variable the loop does not write
+    const std::string s0 = directByte(ad.src2, 0), s1 = directByte(ad.src2, 1);
+    if (s0.empty() || s1.empty() || (ad.src2.isVreg() && (ad.src2.vregId == P || ad.src2.vregId == Q))) return false;
+    if (s0 == p0 || s0 == p1 || s1 == p0 || s1 == p1) return false;
+    // the bound: a constant address
+    const std::string e0 = addCarryByte(cm.src2, 0), e1 = addCarryByte(cm.src2, 1);
+    if (e0.empty() || e1.empty() || e0[0] != '#' || e1[0] != '#') return false;
+    // the temporaries read nowhere else
+    for (const auto& b2 : fn.blocks) {
+        if (&b2 == &block || &b2 == stepBlk) continue;
+        for (const auto& i2 : b2.insts)
+            for (const ir::Operand* o : {&i2.src1, &i2.src2, &i2.dest}) {
+                if (!o->isVreg()) continue;
+                uint32_t v = o->vregId;
+                if (v == T || v == Q || v == cm.dest.vregId || (v == cv && cv != UINT32_MAX)) return false;
+            }
+        for (const auto& i2 : b2.insts)
+            for (const auto& o : i2.args)
+                if (o.isVreg() && (o.vregId == T || o.vregId == Q || o.vregId == cm.dest.vregId)) return false;
+    }
+    const std::string lp = "@__pw_" + std::to_string(labelCounter_++), lx = "@__pwx_" + std::to_string(labelCounter_++);
+    emit("ldy " + p0, "a pointer walk: its low byte in Y, (p),y with p's own 0 (#1407)");
+    emit("lda #0");
+    emit("sta " + p0);
+    emitLabel(lp);
+    if (bound) loopBounds_.push_back(bound->asmText + ", \"" + lp + "\"");
+    emit("lda #" + std::to_string((int)cval));
+    emit("sta (" + p0 + "),y");
+    emit("tya");
+    emit("clc");
+    emit("adc " + s0);
+    emit("tay");
+    emit("lda " + p1);
+    emit("adc " + s1);
+    emit("sta " + p1);
+    emit("cmp " + e1);
+    emit("bcc " + lp);
+    emit("bne " + lx);
+    emit("cpy " + e0);
+    emit("bcc " + lp);
+    if (cm.op == ir::Op::CMP_LEU) emit("beq " + lp);
+    emitLabel(lx);
+    emit("sty " + p0);
+    {
+        // (past the step's block when it is taken too)
+        // (not into the cold blocks: the epilogue comes before them)
+        std::string after = !stepBlk ? nextBlockLabel_
+                          : currentBlockIdx_ + 2 < fn.blocks.size() && fn.blocks[currentBlockIdx_ + 2].cold == block.cold
+                              ? fn.blocks[currentBlockIdx_ + 2].label : "";
+        if (br.src2.name != after) emit("bra @" + br.src2.name);
+    }
+    if (stepBlk) skipBlocks_ = 1;
+    ms_.invalidateAll();
+    storeCache_.vreg = UINT32_MAX;
+    elemCache_.valid = false;
+    lastCmp_.valid = false;
+    resultInAX_ = -1;
+    return true;
+}
+
 // #1244: a byte of an add-carry test's operand where it can be read: an
 // immediate, a constant address (&g[K], add ptr @g, K) or a variable's byte
 // where it is kept (not a temporary: the add it fed is not emitted)
@@ -8555,9 +8697,11 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     if (fn.coldAtEnd)
         while (coldStart > 1 && fn.blocks[coldStart - 1].cold) coldStart--;
     counterMax_ = ir::forCounterMax(fn);
+    skipBlocks_ = 0;
     for (size_t bi = 0; bi < fn.blocks.size(); bi++) {
         const auto& block = fn.blocks[bi];
         currentBlockIdx_ = bi;
+        if (skipBlocks_ > 0) { skipBlocks_--; currentInstIdx_ += block.insts.size(); continue; }   // (emitted with the one before)
         // Track the next block's label for no-op branch elimination
         nextBlockLabel_ = (bi + 1 < fn.blocks.size()) ? fn.blocks[bi + 1].label : "__return";
         // the epilogue between the expected blocks and the cold ones
@@ -8625,6 +8769,10 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             ms_.invalidateAll();
             emit(".global " + fn.labelAlias(block.label));  // not scoped to the proc
             emitLabel(fn.labelAlias(block.label));
+        }
+        if (skipInsts_ == 0 && emitPtrWalkLoop(fn, block)) {
+            currentInstIdx_ += block.insts.size();
+            continue;
         }
         for (size_t ii = 0; ii < block.insts.size(); ii++) {
             currentInstInBlock_ = ii;
@@ -10224,6 +10372,31 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                                 resultInAX_ = skipStore ? -2 : -1;
                                 break;
                             }
+                        }
+                        // x + x: x << 1 (#1407: sieve's prime = i + i + 3):
+                        // asl / rol, no clc, no second operand read; in
+                        // place asl / rol on the bytes themselves
+                        bool twice = inst.src1.isVreg() && inst.src2.isVreg() &&
+                                     inst.src1.vregId == inst.src2.vregId && nb == 2;
+                        for (int k = 0; k < nb && twice; k++) {
+                            std::string b = directByte(inst.src1, k);
+                            twice = !b.empty() && b[0] != '#' && b == directByte(inst.src2, k);
+                        }
+                        if (twice) {
+                            for (int k = 0; k < nb; k++) {
+                                const char* m = k == 0 ? "asl" : "rol";
+                                if (inPlace) {
+                                    emit(std::string(m) + " " + byteOf(dst, k), k == 0 ? irDesc("x + x: << 1 in place") : "");
+                                } else {
+                                    emit("lda " + directByte(inst.src1, k), k == 0 ? irDesc("x + x: << 1") : "");
+                                    emit(std::string(m) + " a");
+                                    emit("sta " + byteOf(dst, k));
+                                }
+                            }
+                            ms_.invalidateAll();
+                            storeCache_.vreg = UINT32_MAX;
+                            resultInAX_ = skipStore ? -2 : -1;
+                            break;
                         }
                         bool carryIn = false, cleared = false;
                         for (int k = 0; k < nb; k++) {

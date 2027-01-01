@@ -324,6 +324,25 @@ c-bench-64 against Oscar64 (#1345):
   - `AND x, #1` followed, within 3 plain instructions that don't touch `x`'s bytes, by `ASR/SHR x, 1` that
     `emitWShiftInPlace` accepts: the shift is emitted first, then `lda #0 / rol a`. The shift (and the store
     or copy it made unneeded) is skipped through `carryShiftSkip_`.
+- **Pointer walk in Y** (#1407, IRCodeGen `emitPtrWalkLoop`): a block that
+  loops to itself, or a body that falls (or branches) into a step block
+  reached from nothing else, of the form `t = p; store c, (t); p = p + s;
+  c = p <= E (or <); br c, body, X`. Here `p` is a base-page local (the
+  function's base-page block or the ZP pool), `c` a constant, `E` a
+  constant address, `s` a constant or a variable the loop doesn't write,
+  and the temporaries are read nowhere else. This is sieve's mark loop as
+  LoopPointerBound leaves it. The loop keeps `p`'s low byte in Y, with
+  `p`'s own low byte 0 (`ldy p / lda #0 / sta p` on the way in, `sty p`
+  on the way out), so `sta (p),y` adds it in the hardware. The step is
+  `tya / clc / adc s / tay / lda p+1 / adc s+1 / sta p+1` and the test
+  `cmp #>E / bcc / bne out / cpy #<E / bcc (/ beq)`: 31 cycles a pass on
+  the 6502, not 36. A `.loopbound` in the body goes on the loop's own
+  label. It needs the pointer on the base page, which LTO's code
+  generation knows (ln45), so a `-S` listing without LTO keeps the plain
+  loop.
+- **x + x** (#1407, IRCodeGen's add into memory): a 16-bit add of a
+  variable to itself is `asl / rol` in place, or `lda / asl a / sta /
+  lda / rol a / sta`.
 - **ColdLoopArms** (#1407, `markColdLoopArms`, `-fcold-loop-arms`, from
   `-O2`, not at `-Os`; just before `optimizeBlockReorder`): a conditional
   branch inside a loop (the innermost back edge around it, from the block
