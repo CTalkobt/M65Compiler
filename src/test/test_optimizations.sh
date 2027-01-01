@@ -378,6 +378,11 @@ grep -q 'loop-count-down\] _decode.*15 trips.*(a byte)' <<< "$plr" && pass || fa
 ./bin/objdump45 -d $T/pl.o45 | awk '/<_decode__/,/<_lenloop__/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | grep -A1 -E '^dec\s' | grep -qE '^bne' && pass || fail "decode's length loop is not dec / bne (#1345)"
 ./bin/cc45 -O2 -g -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/plg.s 2>&1 | grep -q 'loop-count-down\] _decode.*(a byte)' && fail "the count-down counter is a byte with -g" || pass
 ./bin/cc45 -O2 -fno-count-down-byte -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pln.s 2>&1 | grep -q 'loop-count-down\] _decode.*(a byte)' && fail "-fno-count-down-byte still narrows the counter" || pass
+# (sieve_bit's flags[k / 8] &= ~bitv[k & 7]: the mask made at the load,
+# then and (p),y / sta (p),y, no temporary; not with -fno-sink-load-ops)
+grep -q 'loadopsink\] _sieveb__.*moved down to the load' <<< "$plr" && pass || fail "sieveb's mask is not moved down to its load (#1345)"
+./bin/objdump45 -d $T/pl.o45 | awk '/<_sieveb__/,/<_orxor__/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | grep -A2 -E '^eor\s+#\$ff' | tr '\n' ' ' | grep -qE 'and\s+\(\$[0-9a-f]{2}\),y sta\s+\(\$[0-9a-f]{2}\),y' && pass || fail "sieveb's &= ~mask is not eor / and (p),y / sta (p),y (#1345)"
+./bin/cc45 -O2 -fno-sink-load-ops -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pls.s 2>&1 | grep -q 'loadopsink\]' && fail "-fno-sink-load-ops still moves the mask" || pass
 grep -q "increment-sink\] _decode.*write moved after v[0-9]*'s last use (a copy of its old value)" <<< "$plr" && pass || fail "bitbuf's write is not moved after its old value's read (#1345)"
 awk '/proc _decode/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+asr \$[0-9A-F]{2}$' | grep -qE '^\s+ror \$[0-9A-F]{2}$' && pass || fail "bitbuf >>= 1 is not shifted in place (#1345)"
 awk '/proc _orbits/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+ora \$10$' | grep -qE '^\s+sta \$10$' && pass || fail "x |= a byte is not made on the low byte (#1345)"

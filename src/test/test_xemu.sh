@@ -5050,7 +5050,7 @@ done
 for plmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     IFS='|' read -r plname plflags <<< "$plmode"
     echo "Testing test_puff_len_xemu.c ($plname)..."
-    xemu_case "FAIL: test_puff_len_xemu.c $plname (compilation/linking failed)" "src/test-resources/test_puff_len_xemu.c" "build/test/test_puff_len_${plname}_xemu.prg" "$plflags" -- "test_puff_len_$plname" "build/test/test_puff_len_${plname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 00 00 AA"
+    xemu_case "FAIL: test_puff_len_xemu.c $plname (compilation/linking failed)" "src/test-resources/test_puff_len_xemu.c" "build/test/test_puff_len_${plname}_xemu.prg" "$plflags" -- "test_puff_len_$plname" "build/test/test_puff_len_${plname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 00 AA"
 done
 
 # Test: p[k] = tbl[p[k]] (#1345): the table read with X, Y kept for

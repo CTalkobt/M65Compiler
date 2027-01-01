@@ -9317,6 +9317,24 @@ bool IRCodeGen::ptrComputed(uint32_t v) const {
 }
 
 // The (zp),y a byte load's address is, with the ldy that sets Y without A:
+// (an element address of a global, &flags[k / 8], defined once and made in
+// its base-page register: ADDR_ELEM's emitArrayElemAddr stores it there
+// unless it is folded into its accesses, which loadOpAddr rules out first;
+// sieve_bit's flags[k / 8] &= m as and (p),y, #1345)
+bool IRCodeGen::globalElemInZp(uint32_t v) const {
+    if (!currentFn_ || v < currentFn_->paramTypes.size() || localSlotVregs_.count(v) || globalLoadAlias_.count(v))
+        return false;
+    int defs = 0;
+    bool ok = false;
+    for (const auto& blk : currentFn_->blocks)
+        for (const auto& in : blk.insts) {
+            if (!in.dest.isVreg() || in.dest.vregId != v || in.op == ir::Op::STORE) continue;
+            defs++;
+            ok = in.op == ir::Op::ADDR_ELEM && in.src1.kind == ir::OperandKind::GLOBAL && !in.src2.isImm();
+        }
+    return defs == 1 && ok;
+}
+
 // a pointer in zero page (ldy #0), a folded one in zero page at offset k
 // (ldy #k), or with a byte index in zero page, scale 1, no offset (ldy i)
 bool IRCodeGen::loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy) {
@@ -9325,7 +9343,7 @@ bool IRCodeGen::loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy) {
         // (not a constant address, lda $D031, nor one kept elsewhere: as
         // the load itself would read them)
         if (elemAbsY_.count(addr) || chainSkip_.count(addr) || localDirect_.count(addr) ||
-            (vregConstVal_.count(addr) && !localSlotVregs_.count(addr)) || !ptrComputed(addr))
+            (vregConstVal_.count(addr) && !localSlotVregs_.count(addr)) || (!ptrComputed(addr) && !globalElemInZp(addr)))
             return false;
         auto a = alloc_.getAlloc(addr);
         if (a.loc != VRegAllocator::IN_ZP || a.type != ir::Type::PTR) return false;
