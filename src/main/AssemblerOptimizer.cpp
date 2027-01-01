@@ -4549,6 +4549,143 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
 
+            // --- A loop's transfer to a register nothing in the loop reads (#1396) ---
+            //   L: <no X> ... tax / <no A or X written> / bne L
+            // is L: ... / bne L / tax: each way round wrote X for nothing
+            // (crc8's bit loop, the byte in A, after loop-transfer moved the
+            // txa out). L reached by this branch alone; every way round
+            // passes the tax; no other way out of the loop; the tax's N and
+            // Z unused where the loop ends (the next instruction sets them)
+            if (!s->noOpt && s->label.empty() && (m == "BNE" || m == "BEQ" || m == "BCC" || m == "BCS" || m == "BPL" ||
+                                                  m == "BMI" || m == "BVC" || m == "BVS") &&
+                !s->instr.operand.empty()) {
+                auto& sts = parser->statements;
+                auto up = [](std::string x) { std::transform(x.begin(), x.end(), x.begin(), ::toupper); return x; };
+                const std::string& L = s->instr.operand;
+                std::string fullL = s->scopePrefix + L;
+                auto locOf = [](const std::string& lab) {
+                    size_t colon = lab.find(':');
+                    return lab.substr(colon == std::string::npos ? 0 : colon + 1);
+                };
+                // (references to a label: from [lo, hi) and from anywhere)
+                auto refs = [&](const std::string& lab, size_t lo, size_t hi, int& inside) {
+                    std::string loc = locOf(lab);
+                    int all = 0; inside = 0;
+                    for (size_t q = 0; q < sts.size(); q++) {
+                        const auto& t = sts[q];
+                        if (t->deleted) continue;
+                        bool hit = false;
+                        if (t->type == AssemblerParser::Statement::INSTRUCTION &&
+                            (t->instr.operand == loc || t->instr.operand == lab || t->instr.bitBranchTarget == loc ||
+                             t->instr.bitBranchTarget == lab)) hit = true;
+                        if (t->type == AssemblerParser::Statement::DIRECTIVE && t->dir.name != "loop" && t->dir.name != "loopbound")
+                            for (const auto& a : t->dir.arguments) if (a.find(loc) != std::string::npos) { all += 2; }
+                        if (hit) { all++; if (q >= lo && q < hi) inside++; }
+                    }
+                    return all;
+                };
+                size_t lt = SIZE_MAX;
+                for (size_t q = i; q-- > 0 && i - q < 200; ) {
+                    auto* t = sts[q].get();
+                    if (t->deleted) continue;
+                    if (t->label == fullL || t->label == L) { lt = q; break; }
+                }
+                auto skippable = [&](AssemblerParser::Statement* t) {
+                    return t->deleted || isLocDirective(t) ||
+                           (t->type == AssemblerParser::Statement::DIRECTIVE && t->label.empty() &&
+                            (t->dir.name == "loop" || t->dir.name == "loop_vars" || t->dir.name == "loopbound"));
+                };
+                int in = 0;
+                bool ok = lt != SIZE_MAX && sts[lt]->type == AssemblerParser::Statement::NONE && !sts[lt]->noOpt &&
+                          refs(sts[lt]->label, i, i + 1, in) == 1 && in == 1;
+                // the transfer: back from the branch, past what writes neither A nor it
+                size_t tb = SIZE_MAX;
+                char r = 0;
+                static const std::set<std::string> leaveA = {"DEX", "DEY", "INX", "INY", "DEZ", "INZ", "CPX", "CPY",
+                                                             "CPZ", "CMP", "NOP", "CLC", "SEC", "STA", "STY", "STZ", "STX"};
+                if (ok) {
+                    ok = false;
+                    for (size_t q = i; q-- > lt + 1; ) {
+                        auto* t = sts[q].get();
+                        if (skippable(t)) continue;
+                        if (t->type == AssemblerParser::Statement::NONE && !t->label.empty()) {
+                            int in2 = 0;
+                            if (refs(t->label, 0, 0, in2) == 0) continue;
+                            break;
+                        }
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty()) break;
+                        std::string tm = up(t->instr.mnemonic);
+                        if ((tm == "TAX" || tm == "TAY") && !t->noOpt) { tb = q; r = tm[2]; ok = true; break; }
+                        bool memRmw = (tm == "DEC" || tm == "INC") && (t->instr.mode == AddressingMode::BASE_PAGE ||
+                                                                       t->instr.mode == AddressingMode::ABSOLUTE);
+                        if (memRmw) continue;
+                        if (!leaveA.count(tm)) break;
+                    }
+                }
+                // (what reads or writes r: by name, or as an index)
+                auto touches = [&](AssemblerParser::Statement* t, char reg) {
+                    std::string tm = up(t->instr.mnemonic);
+                    if (tm.size() == 3 && (tm[2] == reg || (tm[1] == reg && tm[0] == 'T'))) return true;   // ldx stx inx dex cpx phx plx tax txa txs
+                    if (tm == "JSR" || tm == "JMP" || tm == "RTS" || tm == "RTI" || tm == "BRK" || tm == "RTN") return true;
+                    if (tm.size() == 4 && tm[0] == 'L') return true;   // (long branches: unknown)
+                    auto md = t->instr.mode;
+                    if (reg == 'X') return md == AddressingMode::BASE_PAGE_X || md == AddressingMode::ABSOLUTE_X ||
+                                           md == AddressingMode::BASE_PAGE_X_INDIRECT;
+                    return md == AddressingMode::BASE_PAGE_Y || md == AddressingMode::ABSOLUTE_Y ||
+                           md == AddressingMode::BASE_PAGE_INDIRECT_Y;
+                };
+                if (ok) {   // the rest of the loop: r untouched, no way out but the branch
+                    for (size_t q = lt + 1; q < i && ok; q++) {
+                        auto* t = sts[q].get();
+                        if (q == tb || skippable(t)) continue;
+                        if (t->type == AssemblerParser::Statement::NONE) {
+                            if (t->label.empty()) continue;
+                            int in2 = 0;
+                            int all = refs(t->label, lt, i + 1, in2);
+                            if (all != in2) ok = false;   // (reached from outside the loop)
+                            continue;
+                        }
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION) { ok = false; break; }
+                        if (touches(t, r)) { ok = false; break; }
+                        std::string tm = up(t->instr.mnemonic);
+                        bool bb = tm.size() == 4 && (tm.compare(0, 3, "BBR") == 0 || tm.compare(0, 3, "BBS") == 0);
+                        bool br = bb || tm == "BRA" || tm == "BNE" || tm == "BEQ" || tm == "BCC" || tm == "BCS" ||
+                                  tm == "BPL" || tm == "BMI" || tm == "BVC" || tm == "BVS";
+                        if (br) {   // (its label inside the loop)
+                            const std::string& tl = bb ? t->instr.bitBranchTarget : t->instr.operand;
+                            bool inside = false;
+                            for (size_t w = lt; w <= i && !inside; w++)
+                                if (!sts[w]->deleted && (sts[w]->label == t->scopePrefix + tl || sts[w]->label == tl)) inside = true;
+                            if (!inside) ok = false;
+                        }
+                    }
+                }
+                if (ok) {   // where the loop ends: N and Z set before they are read
+                    static const std::set<std::string> setsNZ = {"ASL", "LSR", "ROL", "ROR", "LDA", "LDX", "LDY", "LDZ",
+                        "AND", "ORA", "EOR", "ADC", "SBC", "CMP", "CPX", "CPY", "CPZ", "PLA", "BIT", "INC", "DEC", "INX",
+                        "DEX", "INY", "DEY", "TAX", "TXA", "TAY", "TYA", "INW", "DEW", "ASW", "ROW", "NEG", "ASR",
+                        "INZ", "DEZ", "TAZ", "TZA"};
+                    ok = false;
+                    for (size_t q = i + 1; q < sts.size(); q++) {
+                        auto* t = sts[q].get();
+                        if (skippable(t)) continue;
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty()) break;
+                        std::string tm = up(t->instr.mnemonic);
+                        if (tm == "STA" || tm == "STX" || tm == "STY" || tm == "STZ" || tm == "CLC" || tm == "SEC") continue;
+                        ok = setsNZ.count(tm) > 0;
+                        break;
+                    }
+                }
+                if (ok) {
+                    report("loop-transfer", sts[tb].get(), up(sts[tb]->instr.mnemonic) + " moved past the loop's branch: " +
+                                                           "nothing in the loop reads " + std::string(1, r));
+                    std::rotate(sts.begin() + tb, sts.begin() + tb + 1, sts.begin() + i + 1);
+                    changed = true;
+                    ms.invalidateAll();
+                    continue;
+                }
+            }
+
             // --- CMP #0 elimination ---
             if (parser->optFlags.cmpElimination && m == "CMP" && isImm && hasNumVal && numVal == 0) {
                 if (ms.flags.flagsReflect(REG_A)) {
@@ -6177,12 +6314,23 @@ bool AssemblerOptimizer::optimizeInternal(
                 uint8_t sb = m[1] == 'a' ? 1 : m[1] == 'x' ? 2 : m[1] == 'y' ? 4 : 8;
                 drop = (f.regs & sb) != 0;
                 why = std::string("N/Z already from ") + (char)toupper(m[1]);
+                // (N and Z not read after it either, #1396: crc8's tax after
+                // its bit loop, the byte stored from A)
+                if (!drop && !(liveOut(i) & 2)) { drop = true; why = "N/Z not read after"; }
             }
             if (!drop) continue;
             report("flag-reload", s, upper(m) + " " + s->instr.operand + " eliminated (" + std::string(1, reg) +
                                      " not read after; " + why + ")");
-            s->deleted = true;
-            s->size = 0;
+            if (!s->label.empty()) {
+                // (its label kept: @t: lda $30, SeqExtract's __seqx_N on its
+                // routine's first instruction, #1398)
+                s->type = AssemblerParser::Statement::NONE;
+                s->instr = Instruction{};
+                s->size = 0;
+            } else {
+                s->deleted = true;
+                s->size = 0;
+            }
             changed = true;
         }
         const std::string ld = reg == 'X' ? "ldx" : reg == 'Y' ? "ldy" : reg == 'Z' ? "ldz" : "lda";
@@ -6210,6 +6358,25 @@ bool AssemblerOptimizer::optimizeInternal(
                     changed = true;
                     continue;
                 }
+                // (... with instructions between that write neither A nor R,
+                // N and Z not read after it: tax / ldy #8 / txa, #1396)
+                if (k >= 0 && !(liveOut(i) & 2)) {
+                    std::string o1 = r == 'x' ? "y" : "x", o2 = r == 'z' ? "y" : "z";
+                    std::set<std::string> leave = {"ld" + o1, "ld" + o2, "st" + o1, "st" + o2, "in" + o1, "de" + o1,
+                                                   "in" + o2, "de" + o2, "cp" + o1, "cp" + o2, "sta", std::string("st") + r, "clc",
+                                                   "sec", "nop", "cmp"};
+                    long q = k;
+                    while (q >= 0 && leave.count(lower(st[q]->instr.mnemonic)) && st[q]->label.empty() && !st[q]->noOpt &&
+                           cc45At[q] && !(eff[q] & OPAQUE))
+                        q = prevCode((size_t)q);
+                    if (q >= 0 && q != k && lower(st[q]->instr.mnemonic) == rev && st[q]->label.empty()) {
+                        report("redundant-transfer", s, upper(m) + " eliminated (after " + upper(rev) + ", neither register written since)");
+                        s->deleted = true;
+                        s->size = 0;
+                        changed = true;
+                        continue;
+                    }
+                }
                 bool fromR = m[2] == 'a';
                 std::string R(1, r);
                 if (fromR && liveOut(i) == 0) {
@@ -6224,6 +6391,108 @@ bool AssemblerOptimizer::optimizeInternal(
                     report("redundant-transfer", s, upper(m) + " eliminated (A not read; N/Z from " + upper(pm) + ")");
                     s->deleted = true;
                     s->size = 0;
+                    changed = true;
+                    continue;
+                }
+            }
+            // ldx M / ... / txa, nothing between reading or writing X or
+            // storing to M, X not read after, the ldx's N / Z unread: ... /
+            // lda M (sieve_bit's address high byte through X, #1398)
+            if (reg == 'X' && m == "txa" && !(liveOut(i) & 1)) {
+                long q = prevCode(i);
+                int steps = 0;
+                static const std::set<std::string> keepX = {"clc", "sec", "adc", "sbc", "and", "ora", "eor", "sta",
+                                                            "sty", "stz", "lda", "ldy", "ldz", "cmp", "cpy", "iny",
+                                                            "dey", "asl", "lsr", "rol", "ror", "nop"};
+                while (q >= 0 && steps++ < 8) {
+                    auto* t = st[q].get();
+                    std::string tm = lower(t->instr.mnemonic);
+                    if (tm == "ldx") break;
+                    if (!keepX.count(tm) || !t->label.empty() || !cc45At[q] || (eff[q] & OPAQUE)) { q = -1; break; }
+                    auto md = t->instr.mode;
+                    if (md == AddressingMode::BASE_PAGE_X || md == AddressingMode::ABSOLUTE_X ||
+                        md == AddressingMode::BASE_PAGE_X_INDIRECT) { q = -1; break; }
+                    q = prevCode((size_t)q);
+                }
+                if (q >= 0 && lower(st[q]->instr.mnemonic) == "ldx" && st[q]->label.empty() && cc45At[q] &&
+                    (st[q]->instr.mode == AddressingMode::BASE_PAGE || st[q]->instr.mode == AddressingMode::ABSOLUTE) &&
+                    !(liveOut((size_t)q) & 2)) {
+                    const std::string M = st[q]->instr.operand;
+                    // (an operand's address, symbols resolved; -1 unknown)
+                    auto addrOf = [&](AssemblerParser::Statement* t) -> long {
+                        try { return (long)parser->evaluateExpressionAt(t->instr.operandTokenIndex, t->scopePrefix); }
+                        catch (...) { return -1; }
+                    };
+                    long ma = addrOf(st[q].get());
+                    bool stored = ma < 0;
+                    for (long w = (long)q + 1; w < (long)i && !stored; w++) {
+                        auto* t = st[w].get();
+                        if (t->deleted || t->type != AssemblerParser::Statement::INSTRUCTION) continue;
+                        std::string tm = lower(t->instr.mnemonic);
+                        bool isStore = tm == "sta" || tm == "sty" || tm == "stz" || tm == "asl" || tm == "lsr" ||
+                                       tm == "rol" || tm == "ror";
+                        if (!isStore || t->instr.mode == AddressingMode::IMPLIED || t->instr.mode == AddressingMode::ACCUMULATOR)
+                            continue;
+                        if ((t->instr.mode != AddressingMode::BASE_PAGE && t->instr.mode != AddressingMode::ABSOLUTE) ||
+                            t->instr.operand == M) { stored = true; continue; }
+                        long wa = addrOf(t);
+                        if (wa < 0 || wa == ma) stored = true;
+                    }
+                    if (!stored) {
+                        report("store-transfer", s, "TXA -> LDA " + M + " (the LDX's byte; X not read)");
+                        s->instr = st[q]->instr;
+                        s->instr.mnemonic = "lda";
+                        st[q]->deleted = true;
+                        st[q]->size = 0;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            // sta T / lda M / eor|ora|and|adc T: sta T / eor|ora|and|adc M --
+            // the operation commutes, A held T's byte (crc8's tmp = *data;
+            // crc ^= tmp as lda (p),y / eor crc, #1388). T a base-page byte
+            // not M; the store kept (dead-store drops it if nothing reads T)
+            if (reg == 'A' && (m == "eor" || m == "ora" || m == "and" || m == "adc") &&
+                s->instr.mode == AddressingMode::BASE_PAGE) {
+                long k = prevCode(i);
+                long j = k >= 0 ? prevCode((size_t)k) : -1;
+                if (j >= 0 && lower(st[k]->instr.mnemonic) == "lda" && lower(st[j]->instr.mnemonic) == "sta" &&
+                    st[j]->instr.mode == AddressingMode::BASE_PAGE && st[j]->instr.operand == s->instr.operand &&
+                    st[k]->instr.operand != s->instr.operand && cc45At[k] && cc45At[j] &&
+                    st[k]->instr.mode != AddressingMode::IMMEDIATE && !(eff[k] & OPAQUE)) {
+                    // (M not T under another spelling: both numbers, different)
+                    auto num = [](const std::string& o) -> long {
+                        if (o.empty()) return -1;
+                        char* e = nullptr;
+                        const char* b = o.c_str() + (o[0] == '$' ? 1 : 0);
+                        long v = strtol(b, &e, o[0] == '$' ? 16 : 10);
+                        return (e != b && e && *e == 0) ? v : -1;
+                    };
+                    long tn = num(s->instr.operand), mn = num(st[k]->instr.operand);
+                    bool kMode = st[k]->instr.mode == AddressingMode::BASE_PAGE || st[k]->instr.mode == AddressingMode::ABSOLUTE;
+                    if (tn >= 0 && (!kMode || (mn >= 0 && mn != tn))) {
+                        report("commute", s, upper(m) + " " + s->instr.operand + " -> " + upper(m) + " " +
+                                             st[k]->instr.operand + " (A held " + s->instr.operand + ")");
+                        std::string mnem = s->instr.mnemonic;
+                        s->instr = st[k]->instr;
+                        s->instr.mnemonic = mnem;
+                        st[k]->deleted = true;
+                        st[k]->size = 0;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            // tax / stx M: sta M (the same byte; X then perhaps not read, its
+            // transfer dead: crc8's byte after its bit loop, #1396)
+            if (reg == 'A' && (m == "stx" || m == "sty") &&
+                (s->instr.mode == AddressingMode::BASE_PAGE || s->instr.mode == AddressingMode::ABSOLUTE)) {
+                long k = prevCode(i);
+                if (k >= 0 && lower(st[k]->instr.mnemonic) == std::string("ta") + m[2]) {
+                    report("store-transfer", s, upper(m) + " " + s->instr.operand + " -> STA (after " +
+                                                upper(st[k]->instr.mnemonic) + ")");
+                    s->instr.mnemonic = "sta";
                     changed = true;
                     continue;
                 }
