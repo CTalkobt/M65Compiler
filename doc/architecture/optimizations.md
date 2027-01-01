@@ -181,6 +181,7 @@ c-bench-64 against Oscar64 (#1345):
   an immediate, and a while loop whose body ends in its step (`k += s`, no
   separate increment block) is given one, its tail split off. sieve on the
   MEGA65: 16.1 → 10.7 s (+379 bytes, the copy included).
+- **Nested 4 x 4 loops unrolled** (`optimizeLoopUnroll`, #1345): an inner loop is found by a branch back, not by a `for_cond` label (unrolled, its `for_cond` is a plain branch), so the outer loop holding its copies is unrolled too; the size estimate counts each instruction's likely bytes, nothing for the counter's own arithmetic or an invariant address plus its constant, and -O2 gives loops of at most 4 passes four times the budget. `optimizeAddrElemConstIndex` takes an `x + c` shared by several elements, in rounds and again after LICM; ca45's SeqExtract keeps code under `..._u<k>` labels inline. AES's AddRoundKey and SubBytes: 16 accesses at `(p),y`, Y a constant.
 - **A promoted field stored back inside a large inner loop**: scalar promotion's store-back for an inner loop that may read the field through another pointer goes before that read when the inner loop is large (cost ≥ 32, a long's operation 4, a shift by a variable 16 more), not at the inner loop's way in: a compare a pass and one store, nothing when the loop does not run (puff2's bit-buffer refill, #1345).
 - **A long shifted left in place** (`findPoolTargets`, #1345): a leaf's
   `long` local in the register pool, `x <<= k` with `k` 1..3, is computed on

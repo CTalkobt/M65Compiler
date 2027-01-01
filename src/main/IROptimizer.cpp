@@ -580,12 +580,32 @@ static void reuseStripedLoads(Function& fn) {
 void optimizeAddrElemConstIndex(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "CommonSubexprElim") || fn.noOptimize) continue;
+        // (rounds: a rewrite leaves x + c unread, and x + c then an index
+        // read by elements alone -- a row's base k + 4 under its four
+        // copies' k + 4 + j)
+        for (int round = 0; round < 4; round++) {
+        bool changed = false;
         // (by value, not pointers into the blocks: the rewrite below inserts)
-        std::map<uint32_t, int> nDefs, nUses;
+        std::map<uint32_t, int> nDefs, nUses, nIndexUses, raw;
         std::map<uint32_t, Inst> defOf;
+        auto pureOp = [](Op o) {
+            return o == Op::ADD || o == Op::SUB || o == Op::COPY || o == Op::ZEXT || o == Op::SEXT ||
+                   o == Op::TRUNC || o == Op::SHL || o == Op::MUL || o == Op::CONST || o == Op::ADDR_ELEM;
+        };
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                for (const Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) raw[o->vregId]++;
+                for (const auto& a : in.args) if (a.isVreg()) raw[a.vregId]++;
+                if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.dest.isVreg()) raw[in.dest.vregId]++;
+            }
         for (const auto& b : fn.blocks)
             for (const auto& in : b.insts) {
                 if (in.dest.isVreg() && in.op != Op::STORE && in.op != Op::STORE_ZP) { nDefs[in.dest.vregId]++; defOf[in.dest.vregId] = in; }
+                // (a pure temp no one reads: its reads not counted)
+                if (pureOp(in.op) && in.dest.isVreg() && raw[in.dest.vregId] == 0 &&
+                    !fn.localSlotVregs.count(in.dest.vregId) && !fn.memoryVregs.count(in.dest.vregId)) continue;
+                if (in.op == Op::ADDR_ELEM && in.src2.isVreg() && !(in.src1.isVreg() && in.src1.vregId == in.src2.vregId))
+                    nIndexUses[in.src2.vregId]++;
                 for (const Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUses[o->vregId]++;
                 for (const auto& a : in.args) if (a.isVreg()) nUses[a.vregId]++;
                 if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.dest.isVreg()) nUses[in.dest.vregId]++;
@@ -602,7 +622,10 @@ void optimizeAddrElemConstIndex(Module& mod) {
                 int64_t s = in.args[0].immVal;
                 uint32_t t = in.src2.vregId;
                 auto dt = defOf.find(t);
-                if (s < 1 || s > 255 || dt == defOf.end() || nDefs[t] != 1 || nUses[t] != 1 ||
+                // (t read by nothing but elements' indices: each rewritten alike,
+                // t then unread -- a row's base k + 4 shared by its four
+                // unrolled copies, #1345)
+                if (s < 1 || s > 255 || dt == defOf.end() || nDefs[t] != 1 || nUses[t] != nIndexUses[t] ||
                     fn.localSlotVregs.count(t) || fn.memoryVregs.count(t)) { keep(); continue; }
                 const Inst d = dt->second;
                 if (d.op != Op::ADD || d.resultType != Type::I16 || !d.src1.isVreg() || !d.src2.isImm()) { keep(); continue; }
@@ -631,8 +654,11 @@ void optimizeAddrElemConstIndex(Module& mod) {
                 trace("addrc", fn.name, "&b[x + " + std::to_string(c) + "] as &b[x] + " + std::to_string(c * s), in.loc);
                 out.push_back(ae);
                 out.push_back(add);
+                changed = true;
             }
             b.insts.swap(out);
+        }
+        if (!changed) break;
         }
     }
 }
@@ -8351,8 +8377,9 @@ std::map<size_t, std::map<uint32_t, int64_t>> forCounterMax(const Function& fn) 
 
 void optimizeLoopUnroll(Module& mod) {
     for (auto& fn : mod.functions) {
-        // (-O2: only loops of at most 4 passes, as AES's 4 x 4 state's, in
-        // twice the budget: -floop-unrolling's every loop from -O4, #1345)
+        // (-O2: only loops of at most 4 passes, as AES's 4 x 4 state's --
+        // the inner one, then the outer one holding its copies -- in four
+        // times the budget: -floop-unrolling's every loop from -O4, #1345)
         const bool full = runOn(fn, "LoopUnrolling");
         // (-fno-loop-unrolling, optimize(no-loop-unrolling): none at all)
         auto noUnroll = fn.optOverrides.find("LoopUnrolling");
@@ -8373,11 +8400,28 @@ void optimizeLoopUnroll(Module& mod) {
                 ForLoop L;
                 if (!matchForLoop(fn, c, defCount, L)) continue;
                 // Innermost first: no other loop condition inside the body
+                // (a loop: a block of the body a later one branches back to --
+                // not a label's name: an inner loop unrolled leaves its
+                // for_cond, now a plain branch into its copies, #1345)
                 bool inner = false;
-                for (size_t b = L.body; b < L.inc; b++)
-                    if (fn.blocks[b].label.compare(0, 8, "for_cond") == 0 ||
-                        fn.blocks[b].label.compare(0, 10, "while_cond") == 0 ||
-                        fn.blocks[b].label.compare(0, 7, "do_body") == 0) inner = true;
+                {
+                    std::map<std::string, size_t> at;
+                    for (size_t b = L.body; b < L.inc; b++) at[fn.blocks[b].label] = b;
+                    for (size_t b = L.body; b < L.inc && !inner; b++)
+                        for (const auto& i : fn.blocks[b].insts) {
+                            auto back = [&](const Operand& o) {
+                                if (o.kind != OperandKind::LABEL) return;
+                                auto it = at.find(o.name);
+                                if (it != at.end() && it->second <= b) inner = true;
+                            };
+                            if (i.op == Op::BR) back(i.src1);
+                            if (i.op == Op::BR_COND) { back(i.dest); back(i.src2); }
+                            if (i.op == Op::SWITCH) {
+                                back(i.src2);
+                                for (const auto& sc : i.switchCases) { Operand o = Operand::label(sc.second); back(o); }
+                            }
+                        }
+                }
                 if (inner) continue;
 
                 // The body: no asm, no assignment / address of the variable,
@@ -8386,11 +8430,26 @@ void optimizeLoopUnroll(Module& mod) {
                 for (size_t b = L.body; b < L.inc; b++) bodyLabels.insert(fn.blocks[b].label);
                 bool ok = true, breaks = false, calls = false;
                 int size = 0;
+                // (the bytes an instruction comes to, roughly: a copy or a
+                // constant often none, a pointer plus a constant the Y of
+                // its access, a load or store one instruction; #1345)
+                auto estBytes = [](const Inst& i) -> int {
+                    switch (i.op) {
+                        case Op::NOP: case Op::MARK: return 0;
+                        case Op::COPY: case Op::CONST: return 2;
+                        case Op::LOAD: case Op::STORE: return 3;
+                        case Op::ADD: case Op::SUB:
+                            return i.resultType == Type::PTR && i.src2.isImm() ? 2 : 4;
+                        default: return 4;
+                    }
+                };
+                int sizeBytes = 0;
                 for (size_t b = L.body; b < L.inc && ok; b++) {
                     if (fn.addressTakenLabels.count(fn.blocks[b].label)) ok = false;
                     for (const auto& i : fn.blocks[b].insts) {
                         if (i.op == Op::NOP) continue;
                         size++;
+                        sizeBytes += estBytes(i);
                         if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT) calls = true;
                         if (i.op == Op::ASM_INLINE || i.op == Op::ADDR_LABEL || i.op == Op::BR_INDIRECT) ok = false;
                         if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg() && i.src2.vregId == L.var) ok = false;
@@ -8416,9 +8475,25 @@ void optimizeLoopUnroll(Module& mod) {
                 // Arithmetic that does not depend on the counter: once, not in
                 // each copy (CSE shares it between the copies, LICM hoists it:
                 // AES's RoundKey[round * 16 + i * 4 + j], #1345)
-                int invariantSize = 0;
+                int invariantSize = 0, invariantBytes = 0, foldedBytes = 0;
                 if (!breaks) {
                     std::set<uint32_t> dep{L.var};
+                    // (computed from the counter and constants alone: a
+                    // constant in each copy, no code -- an inner loop's
+                    // copies' index arithmetic, i * 4 + j, #1345)
+                    std::set<uint32_t> folded{L.var}, affine;
+                    auto foldable = [&](const Inst& i) {
+                        if (i.op == Op::CONST) return true;
+                        bool pureOp = i.op == Op::ADD || i.op == Op::SUB || i.op == Op::MUL || i.op == Op::MUL_U ||
+                                      i.op == Op::SHL || i.op == Op::ZEXT || i.op == Op::SEXT || i.op == Op::TRUNC ||
+                                      i.op == Op::COPY || i.op == Op::AND || i.op == Op::OR;
+                        if (!pureOp || !i.dest.isVreg() || fn.localSlotVregs.count(i.dest.vregId)) return false;
+                        for (const Operand* o : {&i.src1, &i.src2}) {
+                            if (o->isImm() || o->kind == OperandKind::NONE) continue;
+                            if (!o->isVreg() || !folded.count(o->vregId)) return false;
+                        }
+                        return true;
+                    };
                     auto reads = [&](const Inst& i) {
                         for (const Operand* o : {&i.src1, &i.src2}) if (o->isVreg() && dep.count(o->vregId)) return true;
                         for (const auto& a2 : i.args) if (a2.isVreg() && dep.count(a2.vregId)) return true;
@@ -8431,15 +8506,37 @@ void optimizeLoopUnroll(Module& mod) {
                                         i.op == Op::SHL || i.op == Op::ZEXT || i.op == Op::SEXT || i.op == Op::TRUNC ||
                                         i.op == Op::CONST || i.op == Op::ADDR_ELEM || i.op == Op::ADDR_GLOBAL;
                             bool d = reads(i);
+                            // (constants and the counter: folded; bytes only for those
+                            // of the counter -- the rest the invariant count has)
+                            if (i.dest.isVreg() && foldable(i)) {
+                                folded.insert(i.dest.vregId);
+                                if (d) foldedBytes += estBytes(i);
+                            } else if (d && i.dest.isVreg() && !fn.localSlotVregs.count(i.dest.vregId) &&
+                                       (i.op == Op::ADD || i.op == Op::SUB || i.op == Op::ADDR_ELEM || i.op == Op::COPY ||
+                                        i.op == Op::ZEXT || i.op == Op::SEXT || i.op == Op::TRUNC)) {
+                                // (an invariant plus a counter's constant: an address
+                                // and its offset, the Y of its access, in each copy)
+                                bool aff = true;
+                                for (const Operand* o : {&i.src1, &i.src2}) {
+                                    if (!o->isVreg()) continue;
+                                    if (folded.count(o->vregId) || affine.count(o->vregId)) continue;
+                                    if (dep.count(o->vregId) || fn.localSlotVregs.count(o->vregId)) aff = false;
+                                }
+                                if (aff) { affine.insert(i.dest.vregId); foldedBytes += estBytes(i); }
+                            }
                             if (i.dest.isVreg() && (d || !pure)) dep.insert(i.dest.vregId);
-                            if (pure && !d && i.dest.isVreg() && !fn.localSlotVregs.count(i.dest.vregId)) invariantSize++;
+                            if (pure && !d && i.dest.isVreg() && !fn.localSlotVregs.count(i.dest.vregId)) {
+                                invariantSize++;
+                                invariantBytes += estBytes(i);
+                            }
                         }
                 }
-                // Estimate: about 4 bytes per IR instruction (and 2 per copy for a CONST/store)
-                int64_t bytes = (int64_t)L.values.size() * ((size - invariantSize) * 4 + (breaks ? 6 : 2)) +
-                                invariantSize * 4;
+                // Estimate: estBytes per instruction in each copy (the invariant once, the
+                // counter's arithmetic none), and 2 per copy for a CONST/store
+                int64_t bytes = (int64_t)L.values.size() * ((sizeBytes - invariantBytes - foldedBytes) + (breaks ? 6 : 2)) +
+                                invariantBytes;
                 // (-O2's: a loop without calls, whose overhead is what unrolling saves)
-                if (small && (calls || L.values.size() > 4 || bytes > 2 * (int64_t)unrollMaxBytes)) continue;
+                if (small && (calls || L.values.size() > 4 || bytes > 4 * (int64_t)unrollMaxBytes)) continue;
                 if (!small && bytes > unrollMaxBytes) continue;
 
                 // Temporaries the body defines get fresh vregs in each copy, so
@@ -10697,6 +10794,7 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         {"AddrElemSplit",     optimizeAddrElemSplit},
         // again: what LICM hoisted out of a loop's unrolled copies, one
         // computation each (AES's AddRoundKey: round * 16 four times, #1345)
+        {"CommonSubexprElim", optimizeAddrElemConstIndex},
         {"CommonSubexprElim", optimizeCSE},
         // a global the loop reads and writes, in a temp for it (#1128)
         {"LICM",              optimizeLoopGlobals},

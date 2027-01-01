@@ -1988,7 +1988,20 @@ bool AssemblerOptimizer::optimizeInternal(
     // extracted, #394)
     {
         bool inNo = false, noSeqx = false;
+        // (and the code under cc45's unrolled loops' labels, ..._u<k>: a
+        // copy's repeated run kept inline, its call the overhead unrolling
+        // took away -- AES's AddRoundKey, #1345)
+        auto unrolledLabel = [](const std::string& l) {
+            for (size_t u = l.find("_u"); u != std::string::npos; u = l.find("_u", u + 2)) {
+                size_t k = u + 2;
+                while (k < l.size() && isdigit((unsigned char)l[k])) k++;
+                if (k > u + 2 && (k == l.size() || l[k] == '_')) return true;
+            }
+            return false;
+        };
+        bool unrolled = false;
         for (auto& st : parser->statements) {
+            if (!st->label.empty()) unrolled = unrolledLabel(st->label);
             if (st->type == AssemblerParser::Statement::DIRECTIVE) {
                 std::string d = st->dir.name;
                 std::transform(d.begin(), d.end(), d.begin(), ::tolower);
@@ -2002,7 +2015,7 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
             st->noOpt = inNo || st->selfModified || st->lowered6502;
-            st->noSeqExtract = noSeqx;
+            st->noSeqExtract = noSeqx || unrolled;
         }
         // A write to the hypervisor's trap registers ($D640-$D67F, #1245)
         // is a call of the hypervisor: it reads A, X, Y and Z as its

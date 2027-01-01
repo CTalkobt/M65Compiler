@@ -4950,6 +4950,14 @@ for spmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sp_flush_xemu.c $spname (compilation/linking failed)" "src/test-resources/test_sp_flush_xemu.c" "build/test/test_sp_flush_${spname}_xemu.prg" "$spflags" -- "test_sp_flush_$spname" "build/test/test_sp_flush_${spname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: 4 x 4 loops unrolled inner, then outer (an inner loop found by a
+# branch back), &b[x + c] on a shared x + c, a do / while kept in its for (#1345)
+for unmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r unname unflags <<< "$unmode"
+    echo "Testing test_unroll_nested_xemu.c ($unname)..."
+    xemu_case "FAIL: test_unroll_nested_xemu.c $unname (compilation/linking failed)" "src/test-resources/test_unroll_nested_xemu.c" "build/test/test_unroll_nested_${unname}_xemu.prg" "$unflags" -- "test_unroll_nested_$unname" "build/test/test_unroll_nested_${unname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"

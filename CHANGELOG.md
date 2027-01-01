@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
+
+- The unroller finds an inner loop by a branch back to a block of the body, not by its label: an inner
+  loop it has unrolled leaves its `for_cond` as a plain branch, which kept the outer loop from ever being
+  unrolled.
+- Its size estimate counts an instruction's likely bytes (a copy, a constant, a pointer plus a constant
+  2, a load or store 3, the rest 4), nothing for arithmetic on the counter and constants alone or for an
+  invariant address plus a counter's constant (the access's Y), and the invariant once. At -O2 a loop of
+  at most 4 passes may take four times the unroll budget, not twice: AES's 4 x 4 loops, inner and outer.
+- `&b[x + c]` as `&b[x] + c` also when `x + c` is read by several elements (each rewritten alike), in
+  rounds, and again after LICM: an unrolled AddRoundKey reads its 16 key bytes at `(p),y`, Y 0 to 15.
+- ca45's SeqExtract leaves the code under an unrolled loop's labels (`..._u<k>`) inline: a repeated run
+  made a call puts back the overhead unrolling took away.
+- MEGA65: aes256 14.83 → 12.33 s (4725 → 4956 bytes).
+
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
 - Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another

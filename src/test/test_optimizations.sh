@@ -87,10 +87,12 @@ $CC -S -Roptir -floop-interchange $T/li2.c -o $T/li2.s 2>&1 | grep -q "^\[interc
 # Loop unrolling (IR pass, -O4): exactly these loops, the 300-iteration one is not
 UN=src/test-resources/test_unroll_xemu.c
 un() { $CC -S -Roptir "$@" $UN -o $T/un.s 2>&1 >/dev/null | grep "^\[unroll\]" | sed -E 's/^\[unroll\] _([a-z_]+)__test_unroll_xemu: .* unrolled ([0-9]+) times/\1x\2/' | tr '\n' ' '; }
-want="simplex8 simplex4 cont_breakx6 cont_breakx6 nested_down_stepx4 nested_down_stepx4 nested_down_stepx5 nested_down_stepx4 char_ifx5 zero_callsx0 zero_callsx3 "
+# (nested_down_step's 3 x 4 nests: the inner loop, then the outer one holding
+# its copies, #1345)
+want="simplex8 simplex4 cont_breakx6 cont_breakx6 nested_down_stepx4 nested_down_stepx3 nested_down_stepx4 nested_down_stepx3 nested_down_stepx5 nested_down_stepx4 char_ifx5 zero_callsx0 zero_callsx3 "
 [ "$(un -floop-unrolling)" = "$want" ] && pass || fail "-floop-unrolling unrolled: '$(un -floop-unrolling)'"
 # (-O2: only loops of at most 4 passes, -floop-unroll-small; #1345)
-small="simplex4 nested_down_stepx4 nested_down_stepx4 nested_down_stepx4 zero_callsx0 zero_callsx3 "
+small="simplex4 nested_down_stepx4 nested_down_stepx3 nested_down_stepx4 nested_down_stepx3 nested_down_stepx4 zero_callsx0 zero_callsx3 "
 [ "$(un)" = "$small" ] && pass || fail "the default -O2 unrolled: '$(un)' (expected $small)"
 [ -z "$(un -fno-loop-unrolling)" ] && pass || fail "-fno-loop-unrolling does not stop -O2's small loops"
 [ -z "$(un -fno-loop-unroll-small)" ] && pass || fail "-fno-loop-unroll-small does not stop them"
