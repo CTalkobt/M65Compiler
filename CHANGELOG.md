@@ -17,6 +17,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   `lda (p),y / eor crc`.
 - crc8 on the C64 goes from 1.34 to 1.10 s (Oscar64: 0.94 s on the same cycle harness).
 
+### C64: 32-bit multiply and divide as Oscar64's; a / b and a % b of the same operands divide once (#1398)
+
+- `__udiv32` divides by a divisor below 65536 with a 2-byte remainder (in `$03`/`$04`), and by a
+  divisor below 256 with the remainder in A. In both, the quotient's bits come from the carry.
+- `__mul32` computes only the low 32 bits: 8 rounds, the multiplier's four bytes at once, the
+  product's top bytes in Y and A. A byte multiplier, or a byte multiplicand swapped in, keeps the
+  short loop that ends when its bits run out.
+- `q = a / b` and `r = a % b` of the same operands, with nothing between that calls a routine or
+  changes them, call the library once. The second result is read from its work bytes
+  (`__lastq32s` ... `__lastr16u`).
+- pi on the C64 goes from 107.7 to 48.8 s (Oscar64: 36.9 s); puff2 from 17.4 to 15.0 s.
+
 ### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
 
 - New IR pass **`-fpeel-loop-exits`** (from `-O2`, not at `-Os` nor with `-g`, where the debugger would show

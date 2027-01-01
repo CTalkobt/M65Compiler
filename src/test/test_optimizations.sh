@@ -326,6 +326,13 @@ printf 'unsigned char flags[512];\nunsigned char g(unsigned int i) { return flag
 $CC -S $T/txl.c -o $T/txl.s 2>/dev/null; ./bin/ca45 -O2 -Roptimizer -c $T/txl.s -o $T/txl.o45 2>/dev/null
 ./bin/objdump45 -d $T/txl.o45 | grep -qE 'txa' && fail "an address's high byte through X (ldx / txa, #1398)" || pass
 
+# C64: a % b then a / b of the same operands is one division, the quotient
+# read after it (pi's arr[j] = sum % d; sum /= d, #1398)
+printf 'long arr[8];\nlong f(long s, int j) { long d = j * 2 - 1; arr[j] = s %% d; s /= d; return s; }\n' > $T/dm.c
+$CC --target=c64 -c $T/dm.c -o $T/dm.o45 2>/dev/null
+dmc=$(./bin/objdump45 -d $T/dm.o45 | grep -oE '<__(mod|div)[su]32>' | wc -l)
+[ "$dmc" = 1 ] && ./bin/objdump45 -d $T/dm.o45 | grep -qE '<__lastq32[su]>' && pass || fail "C64: a % b then a / b not one division ($dmc calls, #1398)"
+
 # loop exit peeling (#1345): a while loop entered after a store its exit
 # reads -- the way past it peeled (the state kept in registers, bits(s, 1)
 # inlined as in puff2's decode); not with -fno-peel-loop-exits, at -O1 or

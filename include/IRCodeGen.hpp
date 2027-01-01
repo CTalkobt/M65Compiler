@@ -854,6 +854,9 @@ private:
     std::set<const ir::Inst*> xtimeSkip_;
     // x = (x << 1) ^ K on a long in the base page, one pass a byte (#1383): the XOR done by the shift
     std::set<const ir::Inst*> shlXorSkip_;
+    // the C64's last library division (its quotient and remainder in the
+    // work bytes): a / b then a % b reads the other (#1398)
+    const ir::Inst* lastLibDiv_ = nullptr;
     void planXtime(const ir::Function& fn);
     // A byte load right before its one use, an xor / and / or / add of it
     // (#1345): the op reads the byte itself, eor (p),y, with the other
