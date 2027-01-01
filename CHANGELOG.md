@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: sxt.16 in 6 instructions (#1345)
+
+- `sxt.16` (A:X sign-extended into Y and Z) is `ldy #0; ldz #0; cpx #$80; bcc; dey; dez`: 10 bytes, not
+  13, and A is left alone (no `pha` / `pla`). Every `int` widened to `long` (puff2's `bits()`, on each bit).
+- MEGA65: puff2 13.81 → 13.68 s (30 bytes smaller), pi 9.29 → 8.99 s.
+
 ### cc45: a long local shifted left by 1..3 in place (#1345)
 
 - `x <<= k` (k 1..3) on a `long` local of a leaf function kept in the base page is computed on its own bytes,
