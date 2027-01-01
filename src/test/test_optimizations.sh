@@ -201,6 +201,14 @@ EOF2
 $CC -c $T/wk.c -o $T/wk.o45 2>/dev/null
 ./bin/objdump45 -d $T/wk.o45 | awk '/jsr.*<_keep>/{f=1;next} f&&/jsr/{exit} f' | grep -q 'ldx' && pass || fail "X kept across a call of a weak function (#1369)"
 
+# C64 constant multiplies (#1368): shifts and adds at -O2 (no __mul16
+# call), the library's call (mul.16, which ca45 lowers to __mul16) at
+# -Os and with -fmul-call
+printf 'unsigned f(unsigned x) { return x * 100u; }\n' > $T/mk.c
+$CC --target=c64 -S $T/mk.c -o $T/mk.s 2>/dev/null; ! grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -O2: x * 100 still calls __mul16 (#1368)"
+$CC --target=c64 -Os -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -Os: x * 100 no longer calls __mul16 (#1368)"
+$CC --target=c64 -fmul-call -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -fmul-call: x * 100 no longer calls __mul16 (#1368)"
+
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
 # puff2's s->cnt++ indexing with the old count: the update after the read;
