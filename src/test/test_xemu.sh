@@ -469,6 +469,13 @@ for comode in "zp|" "stack|-fno-zpcall" "off|-fno-sink-increments"; do
     xemu_case "FAIL: test_coalesce_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_coalesce_xemu.c" "build/test/test_coalesce_${coname}_xemu.prg" "$coflags" -- "test_coalesce_$coname" "build/test/test_coalesce_${coname}_xemu.prg" "C0C0" 11 "01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: nested member offsets from a parameter (#1371)
+for mcmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r mhname mhflags <<< "$mcmode"
+    echo "Testing test_member_chain_xemu.c ($mhname)..."
+    xemu_case "FAIL: test_member_chain_xemu.c $mhname (compilation/linking failed)" "src/test-resources/test_member_chain_xemu.c" "build/test/test_member_chain_${mhname}_xemu.prg" "$mhflags" -- "test_member_chain_$mhname" "build/test/test_member_chain_${mhname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: multiplies by constants and variables (#1368)
 for mrmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     IFS='|' read -r mrname mrflags <<< "$mrmode"
@@ -4964,6 +4971,14 @@ for spmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sp_flush_xemu.c $spname (compilation/linking failed)" "src/test-resources/test_sp_flush_xemu.c" "build/test/test_sp_flush_${spname}_xemu.prg" "$spflags" -- "test_sp_flush_$spname" "build/test/test_sp_flush_${spname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: 4 x 4 loops unrolled inner, then outer (an inner loop found by a
+# branch back), &b[x + c] on a shared x + c, a do / while kept in its for (#1345)
+for unmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r unname unflags <<< "$unmode"
+    echo "Testing test_unroll_nested_xemu.c ($unname)..."
+    xemu_case "FAIL: test_unroll_nested_xemu.c $unname (compilation/linking failed)" "src/test-resources/test_unroll_nested_xemu.c" "build/test/test_unroll_nested_${unname}_xemu.prg" "$unflags" -- "test_unroll_nested_$unname" "build/test/test_unroll_nested_${unname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"
@@ -5752,6 +5767,16 @@ for dmmode in "zp|" "stack|-fno-zpcall"; do
         echo "FAIL: test_dma_mem_xemu.c $dmname (compilation/linking failed)"
         failed=$((failed + 1))
     fi
+done
+
+# Test: the faster strcmp, strcpy, memcpy and divisions (#1370): lengths
+# around pages and pairs, strcpy's return value past a page, strcpy of a
+# literal (a memcpy from -O2 on the MEGA65, not at -Os), dividends with zero
+# high bytes
+for sfmode in "zp|" "stack|-fno-zpcall" "o3|-O3" "os|-Os"; do
+    IFS='|' read -r sfname sfflags <<< "$sfmode"
+    echo "Testing test_strmem_fast_xemu.c ($sfname)..."
+    xemu_case "FAIL: test_strmem_fast_xemu.c $sfname (compilation/linking failed)" "src/test-resources/test_strmem_fast_xemu.c" "build/test/test_strmem_fast_${sfname}_xemu.prg" "$sfflags" -- "test_strmem_fast_$sfname" "build/test/test_strmem_fast_${sfname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
 # Test: arguments converted to the parameter's type: an integer to a wide

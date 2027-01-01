@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
+
+- The unroller finds an inner loop by a branch back to a block of the body, not by its label: an inner
+  loop it has unrolled leaves its `for_cond` as a plain branch, which kept the outer loop from ever being
+  unrolled.
+- Its size estimate counts an instruction's likely bytes (a copy, a constant, a pointer plus a constant
+  2, a load or store 3, the rest 4), nothing for arithmetic on the counter and constants alone or for an
+  invariant address plus a counter's constant (the access's Y), and the invariant once. At -O2 a loop of
+  at most 4 passes may take four times the unroll budget, not twice: AES's 4 x 4 loops, inner and outer.
+- `&b[x + c]` as `&b[x] + c` also when `x + c` is read by several elements (each rewritten alike), in
+  rounds, and again after LICM: an unrolled AddRoundKey reads its 16 key bytes at `(p),y`, Y 0 to 15.
+- ca45's SeqExtract leaves the code under an unrolled loop's labels (`..._u<k>`) inline: a repeated run
+  made a call puts back the overhead unrolling took away.
+- MEGA65: aes256 14.83 → 12.33 s (4725 → 4956 bytes).
+
 ### cc45: crc32's bit loop as Oscar64's: shift and XOR in one pass, the sign bit from the flags, the counter in X (#1383)
 
 - `x = (x << 1) ^ K` on a long in the base page (`crc <<= 1; crc ^= poly`) loads, shifts, XORs and stores
@@ -13,6 +28,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   base-page byte, or its load's N (`bit` / `bpl` on the C64), no `and #$80`.
 - ca45's loop registers (#827): a memory Q shift (`aslq $36`) uses no register, so a loop with one can keep
   its counter in X (`dex`, not `dec $34`).
+
 
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
@@ -28,6 +44,24 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `sxt.16` (A:X sign-extended into Y and Z) is `ldy #0; ldz #0; cpx #$80; bcc; dey; dez`: 10 bytes, not
   13, and A is left alone (no `pha` / `pla`). Every `int` widened to `long` (puff2's `bits()`, on each bit).
 - MEGA65: puff2 13.81 → 13.68 s (30 bytes smaller), pi 9.29 → 8.99 s.
+
+### cc45: C64 float arithmetic saves only the zero page it writes (#1377)
+
+- The C64's add, subtract, multiply, divide and compare (through the BASIC ROM) save and restore the 26
+  zero-page bytes those ROM routines write (`$22-$2A`, `$56`, `$61-$70`), not all 73 the ROM's float code
+  may use; the functions (sin, log, ...) and the text conversion still save all of them. C64 pow
+  27.0 → 19.4 s.
+
+### cc45: a byte loop's first test skipped, its counter's dec its test; C64 branches inverted (#1379)
+
+- A rotated loop whose test is the variable itself (`for (j = 8; j; j--)`, no compare) enters at its body
+  when the variable was just set to a value that is not zero, as a compared one already did (#1272).
+- ca45's flag tracking no longer treats `.param_sizes` as code: in a function with parameters a load whose
+  N / Z the flags already are (`dec $36` / `lda $36`, `dez` / `tza`) is dropped after a label too (#821).
+- `--target=c64`: a conditional branch over a `bra` is inverted (`bmi` / `bra` → `bpl`) though cc45's `.loop`
+  / `.loc` tags stand between; the `bra` is lowered to a `jmp` after the first pass, too late for it.
+- C64 crc8 1.889 → 1.711 s, crc16 4.76 → 4.57 s, crc32 4.67 → 4.27 s.
+
 
 ### cc45: a long local shifted left by 1..3 in place (#1345)
 
@@ -54,6 +88,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - ca45 no longer keeps a register across a call of a weak function on the strength of its body in the same
   file: another object may replace it (`cbm_open` lost its file name after `__lfn_keep`, an empty weak stub).
 
+### cc45: nested members of a parameter from the parameter (#1371)
+
+- `(x + c1) + c2` becomes `x + (c1 + c2)` also when `x` is a parameter nothing writes (no assignment, no
+  store into it, its address not taken): `p->v.b = 5` is `sta ($10),y` with `ldy #6`, no `p + 4` built and
+  kept. Test `test_member_chain_xemu.c` (a parameter changed between the members, one whose address is taken).
+
 
 ### cc45: an unrolled loop's copies share their index arithmetic (#1345)
 
@@ -73,6 +113,26 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   multiplier until no bits are left, else up to its top byte (they always ran 16 / 32).
 - mmemu's C64: dhrystone 9.97 → 6.92 s (+186 B), fact 284.4 → 90.3 s, pi 152.4 → 123.6 s; the other
   benchmarks unchanged. Test `test_mulrounds_xemu.c` (16- and 32-bit products, constant and variable).
+
+### cc45: faster string copies and compares; C64 divide (#1370)
+
+- `strcpy(d, "lit")` is `memcpy(d, "lit", length + 1)` from `-O2` for the MEGA65 (not at `-Os`; it was `-O3` only):
+  8 bytes more a call, but the DMA copy is about 4 times as fast for 31 bytes, and a program whose `strcpy` calls all
+  go no longer links it. `--target=c64` keeps it at `-O3`: its `memcpy` is a loop no faster than `strcpy`'s.
+- The MEGA65's `memcpy` fills in its DMA job itself (straight-line, `__ovl_dma_fix` only with mapped overlays), not
+  through `__dma_mem`'s loop over the two addresses: about 120 cycles of setup at 1 MHz, not 180. A CPU loop for
+  short copies was measured too: only up to 3 bytes faster, and it slowed every other copy, so it is not used.
+- `strcmp` reads each byte of the first string once (it read it twice), two bytes a pass; `strcpy` two bytes a pass.
+  `strcpy` returned the destination 256 higher for each page copied (a string of 256 bytes or more): now the
+  destination given.
+- The C64's `memcpy` copies two bytes a pass (14.5 cycles a byte, not 18) and checks for an REU without a call.
+- The C64's `__udiv16` takes 8 rounds for a dividend below 256 (16 before), each round's quotient bit the carry, a
+  cheaper subtraction; `__udiv32` skips the dividend's zero high bytes, 8 rounds each. A divisor of 0 still gives a
+  quotient of all ones and the dividend as the remainder.
+- dhrystone on mmemu's MEGA65 (1 MHz): 5.065 → 4.398 s at `-O2` (5525 → 5492 bytes), 4.278 → 3.988 s at `-O3`. On
+  mmemu's C64 (`-O2`): dhrystone 9.973 → 9.219 s, pi 152.37 → 135.37 s, fact 284.44 → 277.43 s, puff2 19.88 → 19.73 s;
+  the others' times unchanged (aes256 18.33 → 18.37 s); 42 bytes more in each (the divisions), dhrystone 109 (6022
+  → 6131: the string routines and `memcpy` too). Test `test_strmem_fast_xemu.c` (both conventions, `-O3`, `-Os`).
 
 
 ### cc45: copies sharing a location; post-increments sunk (#1353)
