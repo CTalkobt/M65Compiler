@@ -123,6 +123,21 @@ else
     echo "SKIP: the C64 PRG on mmemu (mmemu-cli not installed)"
 fi
 
+# C64 float multiply in RAM = the BASIC ROM's FMULT, bit for bit (#1403)
+if [ -n "$MMEMU" ]; then
+    rm -f $T/fm.dump
+    if ./bin/cc45 --target=c64 -O2 -c src/test-resources/test_c64_fmul.c -o $T/fm.o45 > $T/fm.log 2>&1 &&
+       ./bin/ln45 --target=c64 -basic -o $T/fm.prg $T/fm.o45 lib/build/c64/c64.lib >> $T/fm.log 2>&1; then
+        timeout 300 "$MMEMU" -m c64 -i $T/fm.prg --run --speed max --steps 400000000 --dumpmem $T/fm.dump < /dev/null > /dev/null 2>&1
+        [ "$(xxd -s $((16#C0D4)) -l 3 -p $T/fm.dump 2>/dev/null)" = "0000aa" ] && pass ||
+            fail "C64 __float_mul vs the ROM's FMULT: $(xxd -s $((16#C0C0)) -l 23 -p $T/fm.dump 2>/dev/null)"
+    else
+        fail "test_c64_fmul.c: $(head -3 $T/fm.log)"
+    fi
+else
+    echo "SKIP: C64 __float_mul vs the ROM (mmemu-cli not installed)"
+fi
+
 # the 6502's stable undocumented instructions (#1241): .cpu 6510x / --cpu 6502x
 cat > $T/u.s <<'EOF2'
     .cpu 6510x
