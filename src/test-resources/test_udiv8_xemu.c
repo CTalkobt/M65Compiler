@@ -4,7 +4,8 @@
  *   [0] unsigned a / b and a % b below 256 (every b for every 7th a, every a for 10 b)
  *   [1] signed: -a / b, a / -b, -a % b for a few values (Dhrystone's 9 / 7)
  *   [2] a dividend or divisor of 256 or more (the 16-bit rounds)
- *   [3] a divisor of 0: quotient $FFFF, remainder the dividend
+ *   [3] q * b + r == a and r < b for every byte dividend by 251, 17 and 1 (division by 0
+ *       is undefined: the C64 library gives $FFFF, the MEGA65's divider its last result)
  *   [4] $AA sentinel
  */
 #define OUT ((volatile unsigned char *)0xC0C0)
@@ -50,8 +51,14 @@ int main(void) {
     va = 1000; vb = 255; ok = ok && va / vb == 3 && va % vb == 235;
     OUT[2] = ok;
 
-    va = 77; vb = 0;
-    OUT[3] = va / vb == 0xFFFFu && va % vb == 77;
+    ok = 1;
+    for (a = 0; a < 256; a++) {
+        va = a;
+        vb = 251; q = va / vb; r = va % vb; if (q * 251u + r != a || r >= 251u) ok = 0;
+        vb = 17;  q = va / vb; r = va % vb; if (q * 17u + r != a || r >= 17u) ok = 0;
+        vb = 1;   q = va / vb; r = va % vb; if (q != a || r != 0) ok = 0;
+    }
+    OUT[3] = ok;
 
     OUT[4] = 0xAA;
     return 0;
