@@ -239,7 +239,7 @@ With a stack share chosen, a program that reaches into it is an error:
 
 <!-- guide: fails -->
 ```console
-$ cc45 -O2 -DN=41067 -fstack-size=1024 heap.c -o heap.prg
+$ cc45 -O2 -DN=41130 -fstack-size=1024 heap.c -o heap.prg
 ln45: error: program ends at $CD00, inside the 1024-byte stack share ($CC00-$CFFF): make the program smaller, or the share smaller (--stack-size, cc45 -fstack-size)
 ```
 
