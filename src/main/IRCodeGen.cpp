@@ -942,6 +942,50 @@ bool IRCodeGen::emitQShiftInPlace(const ir::Inst& inst, const char* qmn) {
     auto d = alloc_.getAlloc(inst.dest.vregId), s = alloc_.getAlloc(inst.src1.vregId);
     if (d.loc != VRegAllocator::IN_ZP || s.loc != VRegAllocator::IN_ZP || d.offset != s.offset) return false;
     std::string at = "$" + hex8((uint8_t)d.offset);
+    // x = (x << 1) ^ K (crc32's crc <<= 1; crc ^= poly): the XOR right
+    // after, of the same bytes with a constant, back into them -- each byte
+    // loaded once, shifted, XORed and stored (lda / asl|rol / eor / sta), not
+    // the shift's pass and then the XOR's (#1383)
+    if (k == 1 && std::string(qmn) == "aslq" && currentFn_) {
+        const auto& blk = currentFn_->blocks[currentBlockIdx_];
+        size_t i0 = &inst - &blk.insts[0];
+        auto sameBytes = [&](const ir::Operand& o) {
+            if (!o.isVreg()) return false;
+            auto a = alloc_.getAlloc(o.vregId);
+            return a.loc == VRegAllocator::IN_ZP && a.offset == d.offset && ir::typeSize(a.type) == 4 &&
+                   !currentFn_->volatileVregs.count(o.vregId);
+        };
+        const ir::Inst* x = nullptr;
+        for (size_t j = i0 + 1; j < blk.insts.size() && j < i0 + 6; j++) {
+            const ir::Inst& u = blk.insts[j];
+            if (u.op == ir::Op::NOP || u.op == ir::Op::MARK) continue;
+            // (the shift's store back into its own bytes: nothing to do)
+            if (u.op == ir::Op::STORE && u.src1.isVreg() && u.src1.vregId == inst.dest.vregId && sameBytes(u.src2)) continue;
+            if (u.op == ir::Op::XOR && u.resultType == ir::Type::I32 && u.dest.isVreg() && sameBytes(u.dest)) {
+                const ir::Operand& a = u.src2.isImm() ? u.src1 : u.src2;
+                const ir::Operand& c = u.src2.isImm() ? u.src2 : u.src1;
+                if (c.isImm() && sameBytes(a)) x = &u;
+            }
+            break;
+        }
+        if (x) {
+            const int64_t K = (x->src2.isImm() ? x->src2 : x->src1).immVal;
+            for (int b = 0; b < 4; b++) {
+                std::string by = "$" + hex8((uint8_t)(d.offset + b));
+                int kb = (int)((K >> (8 * b)) & 0xFF);
+                emit("lda " + by, b == 0 ? "x = (x << 1) ^ K, a byte at a time" : "");
+                emit(b == 0 ? "asl a" : "rol a");
+                if (kb) emit("eor #" + std::to_string(kb));
+                emit("sta " + by);
+            }
+            shlXorSkip_.insert(x);
+            ms_.invalidateAll();
+            storeCache_.vreg = UINT32_MAX;
+            resultInAX_ = -1;
+            lastCmp_.valid = false;
+            return true;
+        }
+    }
     for (int i = 0; i < k; i++) emit(std::string(qmn) + " " + at);
     ms_.invalidateAll();
     storeCache_.vreg = UINT32_MAX;
@@ -8905,6 +8949,7 @@ void IRCodeGen::planStripedRmw(const ir::Function& fn) {
 void IRCodeGen::planXtime(const ir::Function& fn) {
     xtime_.clear();
     xtimeSkip_.clear();
+    shlXorSkip_.clear();
     if (fn.noOptimize) return;
     for (const auto& blk : fn.blocks) {
         const auto& in = blk.insts;
@@ -9098,6 +9143,8 @@ void IRCodeGen::emitInst(const ir::Inst& inst) {
     if (!stripedSkip_.empty() && stripedSkip_.count(&inst)) return;
     // AES's xtime (planXtime): asl, and K added when the top bit was set
     if (!xtimeSkip_.empty() && xtimeSkip_.count(&inst)) return;
+    // an XOR the shift before it did (emitQShiftInPlace, #1383)
+    if (!shlXorSkip_.empty() && shlXorSkip_.count(&inst)) return;
     // a byte load read by the op after it (planLoadOp)
     if (!loadOpSkip_.empty() && loadOpSkip_.count(&inst)) return;
     if (!loadOp_.empty()) {
@@ -11188,6 +11235,28 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 (inst.op == ir::Op::CMP_EQ || inst.op == ir::Op::CMP_NE)) {
                 // (x & C) == 0 with C's bits in byte k: that byte of x and #C>>8k
                 std::string b = directByte(bt->second.x, bt->second.k);
+                // (C's byte $80, the branch next: bit 7 of the byte, as the
+                // sign test's -- bbs7 / bbr7 on a base-page byte, else its
+                // load's N: bmi / bpl, no and #$80; crc32's crc & 0x80000000,
+                // #1383)
+                if (bt->second.mask == 0x80 && fuseNext) {
+                    bool nz = inst.op == ir::Op::CMP_NE;
+                    if (isBasePageAddr(b)) {
+                        signBbs = b;
+                    } else if (!b.empty() && b[0] != '#') {
+                        emit("lda " + b, irDesc("bit 7 of one byte of x"));
+                        signFlag = 'N';
+                    } else {
+                        loadOperand(bt->second.x);
+                        static const char* sel7[] = {"", "txa", "tya", "tza"};
+                        if (bt->second.k) emit(sel7[bt->second.k], irDesc("bit 7 of one byte of x"));
+                        else if (flagReg_ != 'A' || staleFlags_) emit("cmp #0");
+                        staleFlags_ = 0;
+                        signFlag = 'N';
+                    }
+                    signFlagSet = nz;
+                    ms_.invalidateAll();
+                } else {
                 if (!b.empty() && b[0] != '#') emit("lda " + b, irDesc("one byte of x & C"));
                 else {
                     loadOperand(bt->second.x);
@@ -11196,6 +11265,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
                 emit("and #" + std::to_string(bt->second.mask));
                 ms_.invalidateAll();
+                }
             } else if (signTest) {
                 int top = inst.src1.type == ir::Type::I32 ? 3 : 1;
                 std::string hb = inst.src1.isVreg() && !justStored(inst.src1.vregId) ? directByte(inst.src1, top) : "";

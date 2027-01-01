@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: crc32's bit loop as Oscar64's: shift and XOR in one pass, the sign bit from the flags, the counter in X (#1383)
+
+- `x = (x << 1) ^ K` on a long in the base page (`crc <<= 1; crc ^= poly`) loads, shifts, XORs and stores
+  each byte once (`lda` / `asl`|`rol` / `eor` / `sta`), not the shift's pass (`aslq`, or four `asl` / `rol` of
+  memory on the C64) and then the XOR's.
+- A one-byte bit test with `$80` (`crc & 0x80000000`, #1345's) is bit 7 of that byte: `bbr7` / `bbs7` on a
+  base-page byte, or its load's N (`bit` / `bpl` on the C64), no `and #$80`.
+- ca45's loop registers (#827): a memory Q shift (`aslq $36`) uses no register, so a loop with one can keep
+  its counter in X (`dex`, not `dec $34`).
+
 ### cc45: a byte loop's first test skipped, its counter's dec its test; C64 branches inverted (#1379)
 
 - A rotated loop whose test is the variable itself (`for (j = 8; j; j--)`, no compare) enters at its body
@@ -13,6 +23,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `--target=c64`: a conditional branch over a `bra` is inverted (`bmi` / `bra` → `bpl`) though cc45's `.loop`
   / `.loc` tags stand between; the `bra` is lowered to a `jmp` after the first pass, too late for it.
 - C64 crc8 1.889 → 1.711 s, crc16 4.76 → 4.57 s, crc32 4.67 → 4.27 s.
+
 
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
