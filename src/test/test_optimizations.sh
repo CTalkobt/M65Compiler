@@ -337,6 +337,13 @@ EOF
 fcl() { $CC --target=c64 $1 -c $T/fc.c -o $T/fc.o45 2>/dev/null; ./bin/objdump45 -d $T/fc.o45 | sed -n '/<_loop/,$p' | grep -c '<__f32'; }
 [ "$(fcl -O2)" = 1 ] && [ "$(fcl -Os)" -gt 1 ] && pass || fail "C64 float copies in a loop: -O2 $(fcl -O2) calls (want 1, the one before it), -Os $(fcl -Os) (#1403)"
 
+# 16-bit unsigned loop test after the step that stored its high byte: the
+# high byte compared first from A (cmp NH / bne), C64 and MEGA65 (#1407)
+for tg in "" "--target=c64"; do
+    $CC $tg -O2 -S src/test-resources/test_cmp16_hi_xemu.c -o $T/ch.s45 2>/dev/null
+    ./bin/ca45 $tg -O2 -Roptimizer -c $T/ch.s45 -o $T/ch.o45 2>&1 | grep -q '\[cmp16-hi\]' && pass || fail "16-bit compare high byte first ${tg:-mega65} (#1407)"
+done
+
 # C64: a % b then a / b of the same operands is one division, the quotient
 # read after it (pi's arr[j] = sum % d; sum /= d, #1398)
 printf 'long arr[8];\nlong f(long s, int j) { long d = j * 2 - 1; arr[j] = s %% d; s /= d; return s; }\n' > $T/dm.c

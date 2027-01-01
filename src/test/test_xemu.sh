@@ -3323,6 +3323,14 @@ for bpmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_bool_ptr_xemu.c $bpname (compilation/linking failed)" "src/test-resources/test_bool_ptr_xemu.c" "build/test/test_bool_ptr_${bpname}_xemu.prg" "$bpflags" -- "test_bool_ptr_$bpname" "build/test/test_bool_ptr_${bpname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 done
 
+# Test: ca45's 16-bit compare with the high byte in A first (#1407): loop
+# tests after the step that stored it, high bytes equal and not
+for chmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r chname chflags <<< "$chmode"
+    echo "Testing test_cmp16_hi_xemu.c ($chname)..."
+    xemu_case "FAIL: test_cmp16_hi_xemu.c $chname (compilation/linking failed)" "src/test-resources/test_cmp16_hi_xemu.c" "build/test/test_cmp16_hi_${chname}_xemu.prg" "$chflags" -- "test_cmp16_hi_$chname" "build/test/test_cmp16_hi_${chname}_xemu.prg" "C0C0" 3 "01 01 AA"
+done
+
 # Test: a ?: between a long and a narrower value (#310): the narrower arm
 # widened (zero or sign), not copied with its top bytes left as they were;
 # a signed char arm sign-extended by its own type
