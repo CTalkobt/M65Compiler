@@ -19,6 +19,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   made a call puts back the overhead unrolling took away.
 - MEGA65: aes256 14.83 → 12.33 s (4725 → 4956 bytes).
 
+### cc45: crc32's bit loop as Oscar64's: shift and XOR in one pass, the sign bit from the flags, the counter in X (#1383)
+
+- `x = (x << 1) ^ K` on a long in the base page (`crc <<= 1; crc ^= poly`) loads, shifts, XORs and stores
+  each byte once (`lda` / `asl`|`rol` / `eor` / `sta`), not the shift's pass (`aslq`, or four `asl` / `rol` of
+  memory on the C64) and then the XOR's.
+- A one-byte bit test with `$80` (`crc & 0x80000000`, #1345's) is bit 7 of that byte: `bbr7` / `bbs7` on a
+  base-page byte, or its load's N (`bit` / `bpl` on the C64), no `and #$80`.
+- ca45's loop registers (#827): a memory Q shift (`aslq $36`) uses no register, so a loop with one can keep
+  its counter in X (`dex`, not `dec $34`).
+
+
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
 - Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another

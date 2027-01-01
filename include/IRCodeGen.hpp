@@ -849,6 +849,8 @@ private:
     // the xor (its operand x and K), the shift, the sign and the and skipped
     std::map<const ir::Inst*, std::pair<ir::Operand, int>> xtime_;
     std::set<const ir::Inst*> xtimeSkip_;
+    // x = (x << 1) ^ K on a long in the base page, one pass a byte (#1383): the XOR done by the shift
+    std::set<const ir::Inst*> shlXorSkip_;
     void planXtime(const ir::Function& fn);
     // A byte load right before its one use, an xor / and / or / add of it
     // (#1345): the op reads the byte itself, eor (p),y, with the other

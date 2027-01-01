@@ -304,6 +304,11 @@ static bool promoteLoopRegisters(AssemblerParser* parser, const LoopRegRtsReads&
         std::string tm = upper(t->instr.mnemonic);
         AddressingMode md = t->instr.mode;
         if (tm == "JSR" || tm == "BSR" || tm == "RTI" || tm == "MAP" || tm == "BRK") return true;
+        // (a Q shift of memory, aslq $36: the four bytes there, no register
+        // -- as the liveness pass has it, #1251; crc32's counter in X, #1383)
+        if ((tm == "ASLQ" || tm == "LSRQ" || tm == "ROLQ" || tm == "RORQ" || tm == "ASRQ") &&
+            (md == AddressingMode::BASE_PAGE || md == AddressingMode::ABSOLUTE))
+            return false;
         if (tm.size() >= 3 && tm.back() == 'Q' && tm != "BEQ") return true;   // (Q is A:X:Y:Z)
         if (tm.find(R) != std::string::npos) return true;   // (ldx, stx, inx, txa, phx, cpx, tsx, txs ...)
         if (R == 'X' && (md == AddressingMode::BASE_PAGE_X || md == AddressingMode::ABSOLUTE_X ||
