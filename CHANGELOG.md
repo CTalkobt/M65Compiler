@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: ints worked on their own bytes; signed x < 1 as a sign and zero test (#1345)
+
+- A leaf function's `int` local defined once and stored straight back is now computed in the local's
+  bytes, with no temp and copy. `x <<= 1..4` there is `asl`/`rol` per bit, and `x -= 1` / `x += 1..2`
+  on a value kept where it is stored is `dew` / `inw`.
+- Not when the next instruction stores the result into another variable (`next = h->count + 1`): that
+  store is made by the add itself, and the source must keep its value.
+- Signed `x < 1` / `x >= 1` on an int kept in memory tests the sign and then for 0
+  (`lda hi; clc; bmi; ora lo; cmp #1`) instead of a 16-bit signed subtraction.
+- puff2 on the MEGA65: 12.79 → 11.55 s, 11168 → 11257 bytes (decode's bit loop). The other benchmarks
+  are unchanged.
+- New test `test_inplace16_xemu.c`.
+
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
 - Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another

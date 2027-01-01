@@ -809,8 +809,11 @@ void IRCodeGen::findPoolTargets(const ir::Function& fn) {
             case ir::Op::SHR: case ir::Op::ASR: return !r2 && d.src2.isImm();
             // (a long shifted left by 1..3: aslq on the local's bytes,
             // emitQShiftInPlace -- CRC32's crc <<= 1, #1345)
-            case ir::Op::SHL: return !r2 && d.resultType == ir::Type::I32 && d.src2.isImm() &&
-                                     d.src2.immVal >= 1 && d.src2.immVal <= 3 && !opts_.isOff(CodegenOptions::INPLACE);
+            case ir::Op::SHL: return !r2 && d.src2.isImm() && !opts_.isOff(CodegenOptions::INPLACE) &&
+                                     ((d.resultType == ir::Type::I32 && d.src2.immVal >= 1 && d.src2.immVal <= 3) ||
+                                      // (an int by 1..4: asl / rol on its bytes, emitWShiftInPlace --
+                                      // puff2's decode: first <<= 1, code <<= 1, #1345)
+                                      (d.resultType == ir::Type::I16 && d.src2.immVal >= 1 && d.src2.immVal <= 4));
             default: return false;
         }
     };
@@ -829,11 +832,18 @@ void IRCodeGen::findPoolTargets(const ir::Function& fn) {
                 zpParams_.count(t) || poolTargets_.count(t))
                 continue;
             auto vt = fn.vregTypes.find(t), lt = fn.vregTypes.find(l);
-            if (vt == fn.vregTypes.end() || lt == fn.vregTypes.end() || vt->second != ir::Type::I32 ||
-                lt->second != ir::Type::I32 || st.resultType != ir::Type::I32)
-                continue;
             const auto& ds = defsAt[t];
             if (ds.empty()) continue;
+            // (an int too, defined once: computed on the local's bytes -- each
+            // byte of an int's operands read before that byte of its result
+            // is written; a shift left by 1..4 asl / rol there. puff2's
+            // first <<= 1, count = *next, code |= bit, #1345)
+            bool w16 = vt != fn.vregTypes.end() && lt != fn.vregTypes.end() && vt->second == ir::Type::I16 &&
+                       lt->second == ir::Type::I16 && st.resultType == ir::Type::I16 && ds.size() == 1 &&
+                       !opts_.isOff(CodegenOptions::INPLACE);
+            if (!w16 && (vt == fn.vregTypes.end() || lt == fn.vregTypes.end() || vt->second != ir::Type::I32 ||
+                lt->second != ir::Type::I32 || st.resultType != ir::Type::I32))
+                continue;
             bool ok = true;
             // (the store's block before the store: l untouched, after the
             // definition when that is in the same block)
@@ -943,6 +953,31 @@ bool IRCodeGen::emitQShiftInPlace(const ir::Inst& inst, const char* qmn) {
     if (d.loc != VRegAllocator::IN_ZP || s.loc != VRegAllocator::IN_ZP || d.offset != s.offset) return false;
     std::string at = "$" + hex8((uint8_t)d.offset);
     for (int i = 0; i < k; i++) emit(std::string(qmn) + " " + at);
+    ms_.invalidateAll();
+    storeCache_.vreg = UINT32_MAX;
+    resultInAX_ = -1;
+    lastCmp_.valid = false;
+    return true;
+}
+
+// an int shifted left by 1..4 where it is kept, its result in the same
+// bytes: asl lo; rol hi for each bit (#1345)
+bool IRCodeGen::emitWShiftInPlace(const ir::Inst& inst) {
+    if (inst.resultType != ir::Type::I16 || !inst.dest.isVreg() || !inst.src1.isVreg() || !inst.src2.isImm() ||
+        opts_.isOff(CodegenOptions::INPLACE))
+        return false;
+    int k = (int)inst.src2.immVal;
+    if (k < 1 || k > 4) return false;
+    auto d = alloc_.getAlloc(inst.dest.vregId), s = alloc_.getAlloc(inst.src1.vregId);
+    if (d.loc != VRegAllocator::IN_ZP || s.loc != VRegAllocator::IN_ZP || d.offset != s.offset) return false;
+    // (the next instruction storing the result elsewhere: made by the
+    // shift's own store -- not for a pool target, whose store is dropped)
+    const ir::Inst* nx = peekNextInst();
+    if (!poolTargets_.count(inst.dest.vregId) && nx && (nx->op == ir::Op::STORE || nx->op == ir::Op::STORE_ZP) &&
+        nx->src1.isVreg() && nx->src1.vregId == inst.dest.vregId)
+        return false;
+    std::string lo = "$" + hex8((uint8_t)d.offset), hi = "$" + hex8((uint8_t)(d.offset + 1));
+    for (int i = 0; i < k; i++) { emit("asl " + lo, i ? "" : "shl16 in place"); emit("rol " + hi); }
     ms_.invalidateAll();
     storeCache_.vreg = UINT32_MAX;
     resultInAX_ = -1;
@@ -9502,6 +9537,27 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     src2IsOne = true;
                 }
             }
+            // (the result where the operand is kept -- a temp for a field
+            // kept in the base page, puff2's bitcnt -= 1: inw / dew on it, #1345)
+            if ((inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR) && src2IsOne &&
+                inst.src1.isVreg() && inst.dest.isVreg() && !opts_.isOff(CodegenOptions::INPLACE)) {
+                auto da = alloc_.getAlloc(inst.dest.vregId), sa = alloc_.getAlloc(inst.src1.vregId);
+                // (not when the next instruction stores the result: that store
+                // is made by the add itself, into the variable's home)
+                const ir::Inst* nxs = peekNextInst();
+                bool storedNext = nxs && (nxs->op == ir::Op::STORE || nxs->op == ir::Op::STORE_ZP) &&
+                                  nxs->src1.isVreg() && nxs->src1.vregId == inst.dest.vregId;
+                if (!storedNext && da.loc == VRegAllocator::IN_ZP && sa.loc == VRegAllocator::IN_ZP && da.offset == sa.offset) {
+                    std::string lo = "$" + hex8((uint8_t)da.offset);
+                    std::string r = irDesc(!incDown ? "inc16 in place" : "dec16 in place");
+                    for (int t = 0; t < incTimes; t++) emit((!incDown ? "inw " : "dew ") + lo, t ? "" : r);
+                    resultInAX_ = -2;
+                    ms_.invalidateAll();
+                    storeCache_.vreg = UINT32_MAX;
+                    lastCmp_.valid = false;
+                    break;
+                }
+            }
             if ((inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR) && src2IsOne &&
                 inst.src1.isVreg() && inst.dest.isVreg()) {
                 auto* nextInst = peekNextInst();
@@ -10397,6 +10453,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::SHL: {
             bool is32 = (inst.resultType == ir::Type::I32);
             if (emitQShiftInPlace(inst, "aslq")) break;
+            if (emitWShiftInPlace(inst)) break;
             // (unsigned long)x << k, x a byte or an int (#550): the source's
             // bytes placed at their byte offset in the destination, the rest
             // 0, then the remaining bits shifted on the bytes that can be
@@ -11362,7 +11419,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     bool unsignedSub = (op == ir::Op::CMP_LTU || op == ir::Op::CMP_GEU) && !lo.empty();
                     bool signedSub = isSigned && (op == ir::Op::CMP_LT || op == ir::Op::CMP_GE) && !lo.empty();
                     if (!((unsignedSub || signedSub) && !b0.empty())) loadOperand(inst.src1);
-                    if (signedSub && src2IsConst && !b0.empty()) {
+                    if (signedSub && src2IsConst && !b0.empty() && c == 1) {
+                        // Signed < / >= 1 (<= / > 0): not negative and not 0,
+                        // C = not less: lda hi / clc / bmi / ora lo / cmp #1
+                        // (puff2's bitcnt < 1, #1345)
+                        std::string l = "@__hc_" + std::to_string(labelCounter_++);
+                        emit("lda " + b1, irDesc("signed compare with 1: C = not negative and not 0"));
+                        emit("clc");
+                        emit("bmi " + l);
+                        emit("ora " + b0);
+                        emit("cmp #1");
+                        emitLabel(l);
+                        ms_.invalidateAll();
+                        cmpOp = op;
+                    } else if (signedSub && src2IsConst && !b0.empty()) {
                         // Signed < / >= a constant, the operand where it is
                         // kept: the high bytes first, as unsigned with their
                         // sign bits flipped, the low ones only when those are

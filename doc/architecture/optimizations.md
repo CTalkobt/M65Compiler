@@ -186,6 +186,16 @@ c-bench-64 against Oscar64 (#1345):
   `long` local in the register pool, `x <<= k` with `k` 1..3, is computed on
   its own bytes (`aslq x`, `emitQShiftInPlace`), as a right shift already was.
   crc32 on the MEGA65 4.73 → 3.67 s. Test `test_qshift_inplace_xemu.c`.
+- **Ints worked on their own bytes** (`findPoolTargets`, #1345): a leaf's
+  `int` local defined once, its value stored straight back, is computed in
+  the local's bytes (no temp and copy); `x <<= k` with `k` 1..4 there is
+  `asl x; rol x+1` per bit (`emitWShiftInPlace`), `x -= 1` / `x += 1..2` on a
+  value kept where it is stored `dew` / `inw` -- not when the next
+  instruction stores the result into another variable (that store is made by
+  the add or shift itself). Signed `x < 1` / `x >= 1` on an int kept in
+  memory: `lda hi; clc; bmi; ora lo; cmp #1` (the sign and a test for 0), not
+  a subtraction. puff2 on the MEGA65 12.79 → 11.55 s. Test
+  `test_inplace16_xemu.c`.
 - **One byte's bit test** (IRCodeGen, `byteTests_`): `(x & C) == 0` / `!= 0`
   with all of `C`'s bits in byte `k` of a 16/32-bit `x` in the base page or
   the frame, the AND used only by the compare right after it, is not computed:
