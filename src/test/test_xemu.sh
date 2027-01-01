@@ -5045,6 +5045,14 @@ for plmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     xemu_case "FAIL: test_puff_len_xemu.c $plname (compilation/linking failed)" "src/test-resources/test_puff_len_xemu.c" "build/test/test_puff_len_${plname}_xemu.prg" "$plflags" -- "test_puff_len_$plname" "build/test/test_puff_len_${plname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: p[k] = tbl[p[k]] (#1345): the table read with X, Y kept for
+# (p),y; p[k] through (p),y when p is not written in the loop
+for txmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r txname txflags <<< "$txmode"
+    echo "Testing test_table_x_xemu.c ($txname)..."
+    xemu_case "FAIL: test_table_x_xemu.c $txname (compilation/linking failed)" "src/test-resources/test_table_x_xemu.c" "build/test/test_table_x_${txname}_xemu.prg" "$txflags" -- "test_table_x_$txname" "build/test/test_table_x_${txname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"

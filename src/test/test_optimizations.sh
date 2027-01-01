@@ -357,6 +357,12 @@ grep -q "increment-sink\] _decode.*write moved after v[0-9]*'s last use (a copy 
 awk '/proc _decode/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+asr \$[0-9A-F]{2}$' | grep -qE '^\s+ror \$[0-9A-F]{2}$' && pass || fail "bitbuf >>= 1 is not shifted in place (#1345)"
 awk '/proc _orbits/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+ora \$10$' | grep -qE '^\s+sta \$10$' && pass || fail "x |= a byte is not made on the low byte (#1345)"
 
+# p[k] = tbl[p[k]] (#1345): the loop's accesses (p),y with Y = k, the table
+# read with X: ldy #0 / lda (p),y / tax / lda tbl,x / sta (p),y / iny
+./bin/cc45 -O2 -c src/test-resources/test_table_x_xemu.c -o $T/tx.o45 >/dev/null 2>&1
+txd=$(./bin/objdump45 -d $T/tx.o45 | awk '/<_sub__/,/rts/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | awk '{print $1}' | tr '\n' ' ')
+grep -q "ldy lda tax lda sta iny cpy bcc rts" <<< "$txd" && pass || fail "p[k] = tbl[p[k]] not (p),y with the table through X: $txd (#1345)"
+
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
 # puff2's s->cnt++ indexing with the old count: the update after the read;
