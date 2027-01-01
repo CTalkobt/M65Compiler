@@ -4,6 +4,12 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64: a 16-bit division of two bytes a byte at a time (#1390)
+
+- `__udiv16` (behind `/`, `%` and their signed forms on the C64): a dividend and a divisor both below 256
+  divide in 8 rounds of 8 bits with the remainder in A, about 200 cycles, not 560. C64 Dhrystone
+  (its `9 / 7`) 5.61 → 5.35 s.
+
 ### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
 
 - The unroller finds an inner loop by a branch back to a block of the body, not by its label: an inner

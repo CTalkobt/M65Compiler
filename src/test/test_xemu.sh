@@ -483,6 +483,10 @@ for mrmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     xemu_case "FAIL: test_mulrounds_xemu.c $mrname (compilation/linking failed)" "src/test-resources/test_mulrounds_xemu.c" "build/test/test_mulrounds_${mrname}_xemu.prg" "$mrflags" -- "test_mulrounds_$mrname" "build/test/test_mulrounds_${mrname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: 16-bit division with both operands below 256 (C64 byte path, #1390)
+echo "Testing test_udiv8_xemu.c..."
+xemu_case "FAIL: test_udiv8_xemu.c (compilation/linking failed)" "src/test-resources/test_udiv8_xemu.c" "build/test/test_udiv8_xemu.prg" "" -- "test_udiv8" "build/test/test_udiv8_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+
 # Test: x = (x << 1) ^ K a byte at a time (#1383)
 for sxmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     IFS='|' read -r sxname sxflags <<< "$sxmode"
