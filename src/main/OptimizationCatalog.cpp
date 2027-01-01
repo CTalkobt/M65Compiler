@@ -262,6 +262,12 @@ void OptimizationCatalog::initializeCatalog() {
         OptimizationCategory::BOTH, 1, -1, "-floop-count-down", true, 3
     });
 
+    catalog_.push_back({
+        "CountDownByte", "Count-Down Byte Counter",
+        "A loop LoopCountDown counts down whose int variable runs at most 255 trips: the counter a byte (dec / bne, not a 16-bit decrement and test; off with -g, where the debugger reads the variable's two bytes; #1345)",
+        OptimizationCategory::BOTH, 1, -1, "-fcount-down-byte", true, 3
+    });
+
     // Level 5: Advanced inlining and devirtualization
     catalog_.push_back({
         "CrossFunctionInlining", "Cross-Function Inlining",
@@ -455,6 +461,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"KnownBits",            OptimizationImpl::IR_PASS,   "", 1},
         {"IncrementSink",        OptimizationImpl::IR_PASS,   "", 1},
         {"ExitPeel",             OptimizationImpl::IR_PASS,   "", 2},
+        {"CountDownByte",        OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},

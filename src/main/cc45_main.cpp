@@ -600,6 +600,8 @@ int main(int argc, char** argv) {
                 std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
                 std::cout << "  -fpeel-loop-exits  A while loop's way past it (not entered) with its own copy of the exit" << std::endl;
                 std::cout << "                 (from -O2, not at -Os or with -g)" << std::endl;
+                std::cout << "  -fcount-down-byte  A counted-down int loop of at most 255 trips counts in a byte" << std::endl;
+                std::cout << "                 (from -O1, not with -g)" << std::endl;
                 std::cout << "  -floop-pointer-bound  An array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
@@ -675,6 +677,8 @@ int main(int argc, char** argv) {
             // would show it unset before the loop, #1345; -fpeel-loop-exits
             // still takes it)
             config.optOverrides.emplace("ExitPeel", false);
+            // (a counted-down int's counter a byte: the debugger reads two)
+            config.optOverrides.emplace("CountDownByte", false);
         } else if (arg == "-ffunction-sections") {
             config.functionSections = true;
         } else if (arg == "-fno-function-sections") {

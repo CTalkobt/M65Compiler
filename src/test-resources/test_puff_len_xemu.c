@@ -13,7 +13,8 @@
  *   [1] the code-length loop alone (count-down with a pointer step)
  *   [2] | / ^ of a byte-sized value
  *   [3] right shifts in place
- *   [4..6] 0
+ *   [4] int loops of 255 trips (the count-down counter a byte) and 256
+ *   [5..6] 0
  *   [7] $AA sentinel
  */
 #ifdef HOST
@@ -114,6 +115,19 @@ static U16 shr(S16 a, U16 b, U8 n) {
     }
     return r;
 }
+/* int counters counted down: 255 trips (a byte), 256 (an int), 200 */
+static U8 tb[300];
+static U16 trips(void) {
+    int i, j, k;
+    U16 s = 0;
+    const U8 *p = tb;
+    U8 *q = tb + 1;
+    for (i = 0; i < 255; i++) s = (U16)(s + *p++ + 1);
+    p = tb;
+    for (j = 10; j < 266; j++) s = (U16)(s * 3 + *p++);
+    for (k = 1; k <= 200; k++) { *q = (U8)(*q + 3); q++; }
+    return s;
+}
 static const S16 seq[12] = {3, 9, 15, 1, 22, 8, 4, 30, 2, 6, 11, 5};
 int main(void) {
     struct st s = {0, 0, 0}, s2 = {7, 0x5A5A, 3};
@@ -135,6 +149,13 @@ int main(void) {
     OUT[2] = orbits(0x1234, 0xBEEF, 5) == 0x4655 && orbits(0xFF00, 0x00FF, 8) == 0x2B9F &&
              orbits(0, 0xFFFF, 16) == 0xAA3F;
     OUT[3] = shr(-12345, 54321, 6) == 0xDD8B && shr(32767, 65535, 16) == 0xD5E0 && shr(-1, 1, 3) == 0xFF23;
+    for (i = 0; i < 40; i++) tb[i] = (U8)(i * 5);
+    OUT[4] = trips() == 0x357F && trips() == 0xBE27 && tb[1] == 11 && tb[200] == 6;
+#ifdef HOST
+    for (i = 0; i < 40; i++) tb[i] = (U8)(i * 5);
+    for (i = 40; i < 255; i++) tb[i] = 0;
+    { U16 a = trips(), b2 = trips(); printf("trips %04X %04X %u %u\n", a, b2, tb[1], tb[200]); }
+#endif
     OUT[7] = 0xAA;
     return 0;
 }

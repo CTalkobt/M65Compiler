@@ -364,6 +364,13 @@ grep -q 'algebraic\] _readn.*trunc of a widened v[0-9]* shifted right' <<< "$ept
 plr=$(./bin/cc45 -O2 -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pl.s 2>&1)
 grep -q 'loop-count-down\] _decode.*15 trips' <<< "$plr" && pass || fail "decode's length loop is not counted down (#1345)"
 grep -q 'loop-count-down\] _lenloop.*12 trips' <<< "$plr" && pass || fail "a length loop stepping a pointer is not counted down (#1345)"
+# (an int counted down over at most 255 trips: a byte, dec / bne; not with
+# -g nor -fno-count-down-byte)
+grep -q 'loop-count-down\] _decode.*15 trips.*(a byte)' <<< "$plr" && pass || fail "decode's int length counter is not a byte (#1345)"
+./bin/cc45 -O2 -c src/test-resources/test_puff_len_xemu.c -o $T/pl.o45 >/dev/null 2>&1
+./bin/objdump45 -d $T/pl.o45 | awk '/<_decode__/,/<_lenloop__/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | grep -A1 -E '^dec\s' | grep -qE '^bne' && pass || fail "decode's length loop is not dec / bne (#1345)"
+./bin/cc45 -O2 -g -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/plg.s 2>&1 | grep -q 'loop-count-down\] _decode.*(a byte)' && fail "the count-down counter is a byte with -g" || pass
+./bin/cc45 -O2 -fno-count-down-byte -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pln.s 2>&1 | grep -q 'loop-count-down\] _decode.*(a byte)' && fail "-fno-count-down-byte still narrows the counter" || pass
 grep -q "increment-sink\] _decode.*write moved after v[0-9]*'s last use (a copy of its old value)" <<< "$plr" && pass || fail "bitbuf's write is not moved after its old value's read (#1345)"
 awk '/proc _decode/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+asr \$[0-9A-F]{2}$' | grep -qE '^\s+ror \$[0-9A-F]{2}$' && pass || fail "bitbuf >>= 1 is not shifted in place (#1345)"
 awk '/proc _orbits/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+ora \$10$' | grep -qE '^\s+sta \$10$' && pass || fail "x |= a byte is not made on the low byte (#1345)"
