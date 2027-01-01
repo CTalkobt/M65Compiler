@@ -8987,6 +8987,108 @@ void leafPointerParamsToZp(Module& mod) {
     }
 }
 
+// Dead stores to local variables (#1390): a store to a local's slot that no
+// path reads before the next store to it or the return is not made (the
+// value's arithmetic is then unused: removeDeadTemps). Slots alone, not in
+// memory (address taken) or volatile; not in a function with asm, a computed
+// goto, an address-taken label or a static link (nested functions). Dhrystone's
+// Int_2_Loc = 7 * (Int_2_Loc - Int_3_Loc) - Int_1_Loc, set again before it
+// is read. Part of dead-code elimination, under CopyPropagation's switch
+void removeDeadLocalStores(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "CopyPropagation") || fn.staticLinkVreg >= 0 || !fn.addressTakenLabels.empty()) continue;
+        const size_t nb = fn.blocks.size();
+        if (nb == 0) continue;
+        bool skip = false;
+        std::set<uint32_t> addrTaken;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                if (in.op == Op::ASM_INLINE || in.op == Op::BR_INDIRECT) skip = true;
+                if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) addrTaken.insert(in.src1.vregId);
+            }
+        if (skip) continue;
+        auto isSlot = [&](const Operand& o) {
+            if (!o.isVreg()) return false;
+            uint32_t v = o.vregId;
+            return fn.localSlotVregs.count(v) && !fn.memoryVregs.count(v) && !fn.volatileVregs.count(v) &&
+                   !addrTaken.count(v) && (int)v != fn.staticLinkVreg && (int)v != fn.retAddrSlot;
+        };
+        // successors (as the forward passes find them)
+        std::map<std::string, size_t> labelIdx;
+        for (size_t bi = 0; bi < nb; bi++) labelIdx[fn.blocks[bi].label] = bi;
+        std::vector<std::vector<size_t>> succ(nb);
+        bool unknown = false;
+        for (size_t bi = 0; bi < nb; bi++) {
+            const auto& b = fn.blocks[bi];
+            auto target = [&](const Operand& o) {
+                if (o.kind != OperandKind::LABEL) return;
+                auto it = labelIdx.find(o.name);
+                if (it != labelIdx.end()) succ[bi].push_back(it->second); else unknown = true;
+            };
+            for (const auto& in : b.insts) {
+                if (in.op == Op::BR || in.op == Op::BR_COND || in.op == Op::SWITCH) {
+                    target(in.dest); target(in.src1); target(in.src2);
+                    for (const auto& a : in.args) target(a);
+                }
+                for (const auto& c : in.switchCases) {
+                    auto it = labelIdx.find(c.second);
+                    if (it != labelIdx.end()) succ[bi].push_back(it->second); else unknown = true;
+                }
+            }
+            bool falls = true;
+            if (!b.insts.empty()) {
+                Op last = b.insts.back().op;
+                if (last == Op::BR || last == Op::RET || last == Op::RET_VOID || last == Op::BR_INDIRECT ||
+                    last == Op::SWITCH) falls = false;
+            }
+            if (falls && bi + 1 < nb) succ[bi].push_back(bi + 1);
+        }
+        if (unknown) continue;
+        // live slots into each block: read before written
+        std::vector<std::set<uint32_t>> liveIn(nb);
+        auto uses = [&](const Inst& in, std::set<uint32_t>& live) {
+            bool store = in.op == Op::STORE && in.args.empty() && isSlot(in.src2);
+            if (isSlot(in.src1)) live.insert(in.src1.vregId);
+            if (!store && isSlot(in.src2)) live.insert(in.src2.vregId);
+            for (const auto& a : in.args) if (isSlot(a)) live.insert(a.vregId);
+            for (const auto& ph : in.phiIncoming) if (isSlot(ph.first)) live.insert(ph.first.vregId);
+        };
+        auto step = [&](const Inst& in, std::set<uint32_t>& live) {   // backwards over one instruction
+            if (in.op == Op::STORE && in.args.empty() && isSlot(in.src2)) live.erase(in.src2.vregId);
+            else if (isSlot(in.dest)) live.erase(in.dest.vregId);
+            uses(in, live);
+        };
+        for (bool more = true; more; ) {
+            more = false;
+            for (size_t bi = nb; bi-- > 0; ) {
+                std::set<uint32_t> live;
+                for (size_t s2 : succ[bi]) live.insert(liveIn[s2].begin(), liveIn[s2].end());
+                const auto& insts = fn.blocks[bi].insts;
+                for (size_t k = insts.size(); k-- > 0; ) step(insts[k], live);
+                if (live != liveIn[bi]) { liveIn[bi] = std::move(live); more = true; }
+            }
+        }
+        for (size_t bi = 0; bi < nb; bi++) {
+            std::set<uint32_t> live;
+            for (size_t s2 : succ[bi]) live.insert(liveIn[s2].begin(), liveIn[s2].end());
+            auto& insts = fn.blocks[bi].insts;
+            for (size_t k = insts.size(); k-- > 0; ) {
+                Inst& in = insts[k];
+                if (in.op == Op::STORE && in.args.empty() && isSlot(in.src2) && !live.count(in.src2.vregId)) {
+                    std::string name;
+                    for (const auto& ln : fn.localNames) if (ln.second == in.src2.vregId) { name = ln.first; break; }
+                    trace("dead-store", fn.name, "a store to " + (name.empty() ? "%" + std::to_string(in.src2.vregId) : name) +
+                                                  " that nothing reads", in.loc);
+                    in = Inst();
+                    in.op = Op::NOP;
+                    continue;
+                }
+                step(in, live);
+            }
+        }
+    }
+}
+
 void removeDeadTemps(Module& mod) {
     auto pure = [](Op op) {
         switch (op) {
@@ -10813,7 +10915,7 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         ranAny = true;
     }
     // What the passes left unused (part of dead-code elimination, always on)
-    if (ranAny) removeDeadTemps(mod);
+    if (ranAny) { removeDeadLocalStores(mod); removeDeadTemps(mod); }
     // a leaf function's pointer parameters in ZP registers (allocation, always on)
     leafPointerParamsToZp(mod);
     // after it, so *p++ on such a parameter uses its ZP register

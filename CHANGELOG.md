@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: crc8 as Oscar64's loop; dead stores to locals (#1388, #1390)
+
+- ca45: the 6502 lowering's label statements (and the label of an instruction it lowers, `inw` as
+  `inc` / `bne` / `inc`) were opaque to the register liveness and the flag tracking, which then kept
+  transfers and reloads in every C64 function with one; they are labels now.
+- ca45: a sign test then the same `asl a` on both paths (`bpl E / asl a / P / T / bra J / E: asl a / T`)
+  is `asl a / bcc E / P / E: T`, the shift's carry the test (crc8's `c & 0x80 ? c << 1 ^ K : c << 1`).
+- ca45: a loop that starts with `txa` / `tya` and comes round after `tax` / `tay` enters past it: the
+  transfer goes before the loop's label.
+- cc45: a store to a local variable that no path reads before the next store or the return is not made,
+  nor the arithmetic for it (Dhrystone's `Int_2_Loc = 7 * (...) - Int_1_Loc`).
+- C64 crc8 1.71 → 1.34 s.
+
 ### cc45: crc32's bit loop as Oscar64's: shift and XOR in one pass, the sign bit from the flags, the counter in X (#1383)
 
 - `x = (x << 1) ^ K` on a long in the base page (`crc <<= 1; crc ^= poly`) loads, shifts, XORs and stores

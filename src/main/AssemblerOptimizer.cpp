@@ -4282,6 +4282,260 @@ bool AssemblerOptimizer::optimizeInternal(
                 }
             }
 
+            // --- Sign test then the same shift of A on both paths (#1388) ---
+            //   <N from A> bpl E / Q / asl a / P / T / bra|jmp J / E: Q / asl a / T / J:
+            // is Q / asl a / bcc E / P / E: T / J: (the shift puts bit 7 into C:
+            // crc8's c = c & 0x80 ? c << 1 ^ K : c << 1 with c in A). P and T
+            // straight-line code (no label, branch or jump); Q and T the same
+            // on both paths, Q writing neither A nor C (ldx #0, a promotion's
+            // high byte); E reached by the bpl alone
+            if (!s->noOpt && m == "BPL" && ms.flags.flagsReflect(REG_A) && !s->instr.operand.empty()) {
+                auto& sts = parser->statements;
+                auto up = [](std::string x) { std::transform(x.begin(), x.end(), x.begin(), ::toupper); return x; };
+                auto noCode = [&](AssemblerParser::Statement* t) {
+                    return t->deleted || isLocDirective(t) ||
+                           (t->type == AssemblerParser::Statement::DIRECTIVE && t->label.empty() &&
+                            (t->dir.name == "loop" || t->dir.name == "loop_vars" || t->dir.name == "loopbound"));
+                };
+                auto refsTo = [&](const std::string& lab) {   // branches, bit branches, directives
+                    size_t colon = lab.find(':');
+                    std::string loc = lab.substr(colon == std::string::npos ? 0 : colon + 1);
+                    int refs = 0;
+                    for (const auto& t : sts) {
+                        if (t->deleted) continue;
+                        if (t->instr.operand == loc || t->instr.operand == lab || t->instr.bitBranchTarget == loc ||
+                            t->instr.bitBranchTarget == lab) refs++;
+                        if (t->type == AssemblerParser::Statement::DIRECTIVE && t->dir.name != "loop")
+                            for (const auto& a : t->dir.arguments) if (a.find(loc) != std::string::npos) refs += 2;
+                    }
+                    return refs;
+                };
+                auto next = [&](size_t j) {   // the next statement with code (past labels nothing reaches)
+                    while (j < sts.size() && (noCode(sts[j].get()) ||
+                                              (sts[j]->type == AssemblerParser::Statement::NONE && !sts[j]->label.empty() &&
+                                               refsTo(sts[j]->label) == 0))) j++;
+                    return j;
+                };
+                auto isAslA = [&](AssemblerParser::Statement* t) {
+                    return t->type == AssemblerParser::Statement::INSTRUCTION && !t->noOpt && up(t->instr.mnemonic) == "ASL" &&
+                           (t->instr.mode == AddressingMode::ACCUMULATOR || t->instr.mode == AddressingMode::IMPLIED);
+                };
+                auto plain = [&](AssemblerParser::Statement* t) {   // straight-line, unlabelled
+                    if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->noOpt) return false;
+                    std::string tm = up(t->instr.mnemonic);
+                    return !((tm.size() == 3 && tm[0] == 'B' && tm != "BIT") || tm.compare(0, 2, "BB") == 0 ||
+                             tm.compare(0, 2, "LB") == 0 || tm == "JMP" || tm == "JSR" || tm == "BSR" || tm == "RTS" ||
+                             tm == "RTI" || tm == "BRK" || t->instr.mode == AddressingMode::RELATIVE ||
+                             t->isSimulatedOp());
+                };
+                auto sameInstr = [&](AssemblerParser::Statement* a, AssemblerParser::Statement* b) {
+                    return up(a->instr.mnemonic) == up(b->instr.mnemonic) && a->instr.mode == b->instr.mode &&
+                           a->instr.operand == b->instr.operand;
+                };
+                std::string E = s->instr.operand, fullE = s->scopePrefix + E;
+                static const std::set<std::string> keepsAC = {"LDX", "LDY", "LDZ", "STA", "STX", "STY", "STZ",
+                                                              "INX", "DEX", "INY", "DEY", "INZ", "DEZ"};
+                auto isQ = [&](AssemblerParser::Statement* t) {
+                    return plain(t) && keepsAC.count(up(t->instr.mnemonic)) &&
+                           (t->instr.mode == AddressingMode::IMMEDIATE || t->instr.mode == AddressingMode::BASE_PAGE ||
+                            t->instr.mode == AddressingMode::ABSOLUTE || t->instr.mode == AddressingMode::IMPLIED);
+                };
+                std::vector<size_t> q1;
+                size_t a1 = next(i + 1);
+                while (a1 < sts.size() && q1.size() < 3 && isQ(sts[a1].get())) { q1.push_back(a1); a1 = next(a1 + 1); }
+                bool ok = a1 < sts.size() && isAslA(sts[a1].get()) && sts[a1]->label.empty();
+                std::vector<size_t> arm1;   // P then T
+                size_t braAt = SIZE_MAX;
+                for (size_t k = a1 + 1; ok; k++) {
+                    k = next(k);
+                    if (k >= sts.size()) { ok = false; break; }
+                    auto* t = sts[k].get();
+                    std::string tm = up(t->instr.mnemonic);
+                    if (t->type == AssemblerParser::Statement::INSTRUCTION && t->label.empty() &&
+                        (tm == "BRA" || (tm == "JMP" && t->instr.mode == AddressingMode::ABSOLUTE))) { braAt = k; break; }
+                    if (!plain(t) || arm1.size() > 8) { ok = false; break; }
+                    arm1.push_back(k);
+                }
+                // E: (a label alone, or on the second asl) asl a, T, then J
+                size_t eAt = SIZE_MAX, a2 = SIZE_MAX;
+                bool aslHoldsE = false;
+                std::vector<size_t> q2;
+                std::vector<size_t> arm2;
+                if (ok) {
+                    eAt = next(braAt + 1);
+                    ok = eAt < sts.size() && (sts[eAt]->label == fullE || sts[eAt]->label == E);
+                    if (ok) {
+                        aslHoldsE = sts[eAt]->type == AssemblerParser::Statement::INSTRUCTION;
+                        a2 = aslHoldsE ? eAt : next(eAt + 1);
+                        if (!aslHoldsE && sts[eAt]->type != AssemblerParser::Statement::NONE) ok = false;
+                        // (Q again, the first of it perhaps holding E)
+                        for (size_t q = 0; ok && q < q1.size(); q++) {
+                            auto* t = sts[a2].get();
+                            bool lab = aslHoldsE && q == 0;
+                            ok = a2 < sts.size() && t->type == AssemblerParser::Statement::INSTRUCTION && !t->noOpt &&
+                                 (lab || t->label.empty()) && sameInstr(t, sts[q1[q]].get());
+                            q2.push_back(a2);
+                            a2 = next(a2 + 1);
+                        }
+                        if (ok && !q1.empty() && aslHoldsE) aslHoldsE = false;   // (E on Q's first: dealt with as q2[0])
+                        ok = ok && a2 < sts.size() && isAslA(sts[a2].get()) &&
+                             (sts[a2]->label.empty() || (q1.empty() && aslHoldsE));
+                    }
+                }
+                std::string J = ok ? sts[braAt]->instr.operand : "", fullJ = ok ? sts[braAt]->scopePrefix + J : "";
+                if (ok) {
+                    for (size_t k = a2 + 1; ; k++) {
+                        k = next(k);
+                        if (k >= sts.size()) { ok = false; break; }
+                        auto* t = sts[k].get();
+                        if (t->label == fullJ || t->label == J) break;
+                        if (!plain(t) || arm2.size() >= arm1.size()) { ok = false; break; }
+                        arm2.push_back(k);
+                    }
+                }
+                // T: arm2 all of it, arm1's end; P: the rest of arm1 (not empty)
+                if (ok) ok = arm2.size() < arm1.size();
+                for (size_t q = 0; ok && q < arm2.size(); q++)
+                    ok = sameInstr(sts[arm1[arm1.size() - arm2.size() + q]].get(), sts[arm2[q]].get());
+                if (ok) ok = refsTo(sts[eAt]->label) == 1;   // E reached from the bpl alone
+                if (ok) {
+                    report("sign-shift", s, "BPL " + E + " then ASL A on both paths: the shift's carry branched on (BCC " + E + ")");
+                    auto* sh1 = sts[a1].get();
+                    // Q then the asl first, then bcc E in the first asl's place
+                    // (each moved up a place: the bpl's statement, Q's, the asl's)
+                    std::vector<AssemblerParser::Statement*> chain{s};
+                    for (size_t q : q1) chain.push_back(sts[q].get());
+                    chain.push_back(sh1);
+                    Instruction bpl = s->instr;
+                    int bplSize = s->size;
+                    auto bplTok = s->exprTokenIndex;
+                    for (size_t c = 0; c + 1 < chain.size(); c++) {
+                        chain[c]->instr = chain[c + 1]->instr;
+                        chain[c]->size = chain[c + 1]->size;
+                        chain[c]->exprTokenIndex = chain[c + 1]->exprTokenIndex;
+                    }
+                    sh1->instr = bpl;
+                    sh1->size = bplSize;
+                    sh1->exprTokenIndex = bplTok;
+                    sh1->instr.mnemonic = "bcc";
+                    // Q on the second path out (E kept on its own)
+                    for (size_t c = 0; c < q2.size(); c++) {
+                        auto* t = sts[q2[c]].get();
+                        if (!t->label.empty()) {
+                            t->type = AssemblerParser::Statement::NONE;
+                            t->instr = Instruction{};
+                            t->size = 0;
+                        } else { t->deleted = true; t->size = 0; }
+                    }
+                    // T on the first path and the bra out; E then T alone
+                    for (size_t q = arm1.size() - arm2.size(); q < arm1.size(); q++) { sts[arm1[q]]->deleted = true; sts[arm1[q]]->size = 0; }
+                    sts[braAt]->deleted = true; sts[braAt]->size = 0;
+                    if (aslHoldsE) {
+                        sts[a2]->type = AssemblerParser::Statement::NONE;
+                        sts[a2]->instr = Instruction{};
+                        sts[a2]->size = 0;
+                    } else {
+                        sts[a2]->deleted = true; sts[a2]->size = 0;
+                    }
+                    changed = true;
+                    ms.invalidateAll();
+                    continue;
+                }
+            }
+
+            // --- A loop's transfer back that the way round already made (#1388) ---
+            //   L: txa / <writes N, Z> ... tax / <no A or X written> / bne L
+            // is txa / L: <writes N, Z> ... : coming round, A is X already
+            // (the tax), so the txa is for the way in alone. L reached by this
+            // branch alone (the way in falls through to it); txa / tax or
+            // tya / tay; the instruction after the transfer sets N and Z
+            // without reading them (the transfer's flags unused)
+            if (!s->noOpt && s->label.empty() && (m == "BNE" || m == "BEQ" || m == "BCC" || m == "BCS" || m == "BPL" ||
+                                                  m == "BMI" || m == "BRA" || m == "BVC" || m == "BVS") &&
+                !s->instr.operand.empty()) {
+                auto& sts = parser->statements;
+                auto up = [](std::string x) { std::transform(x.begin(), x.end(), x.begin(), ::toupper); return x; };
+                const std::string& L = s->instr.operand;
+                std::string fullL = s->scopePrefix + L;
+                auto refsTo = [&](const std::string& lab) {   // branches, bit branches, directives (not .loopbound)
+                    size_t colon = lab.find(':');
+                    std::string loc = lab.substr(colon == std::string::npos ? 0 : colon + 1);
+                    int refs = 0;
+                    for (const auto& t : sts) {
+                        if (t->deleted) continue;
+                        if (t->instr.operand == loc || t->instr.operand == lab || t->instr.bitBranchTarget == loc ||
+                            t->instr.bitBranchTarget == lab) refs++;
+                        // (.loopbound names the loop's start for __budget, no jump)
+                        if (t->type == AssemblerParser::Statement::DIRECTIVE && t->dir.name != "loop" && t->dir.name != "loopbound")
+                            for (const auto& a : t->dir.arguments) if (a.find(loc) != std::string::npos) refs += 2;
+                    }
+                    return refs;
+                };
+                size_t lt = SIZE_MAX;
+                for (size_t q = i; q-- > 0 && i - q < 400; ) {
+                    auto* t = sts[q].get();
+                    if (t->deleted) continue;
+                    if (t->label == fullL || t->label == L) { lt = q; break; }
+                }
+                auto skippable = [&](AssemblerParser::Statement* t) {
+                    return t->deleted || isLocDirective(t) ||
+                           (t->type == AssemblerParser::Statement::DIRECTIVE && t->label.empty() &&
+                            (t->dir.name == "loop" || t->dir.name == "loop_vars" || t->dir.name == "loopbound"));
+                };
+                size_t tr = SIZE_MAX, after = SIZE_MAX;
+                bool ok = lt != SIZE_MAX && sts[lt]->type == AssemblerParser::Statement::NONE && !sts[lt]->noOpt;
+                if (ok) {
+                    tr = lt + 1;
+                    while (tr < i && skippable(sts[tr].get())) tr++;
+                    ok = tr < i && sts[tr]->type == AssemblerParser::Statement::INSTRUCTION && sts[tr]->label.empty() &&
+                         !sts[tr]->noOpt && (up(sts[tr]->instr.mnemonic) == "TXA" || up(sts[tr]->instr.mnemonic) == "TYA");
+                }
+                char r = ok ? up(sts[tr]->instr.mnemonic)[1] : 0;
+                if (ok) {   // the next instruction sets N and Z, reading neither
+                    after = tr + 1;
+                    while (after < i && skippable(sts[after].get())) after++;
+                    static const std::set<std::string> setsNZ = {"ASL", "LSR", "ROL", "ROR", "LDA", "LDX", "LDY", "AND",
+                                                                 "ORA", "EOR", "ADC", "SBC", "CMP", "CPX", "CPY", "PLA", "BIT"};
+                    ok = after < i && sts[after]->type == AssemblerParser::Statement::INSTRUCTION &&
+                         sts[after]->label.empty() && setsNZ.count(up(sts[after]->instr.mnemonic)) &&
+                         // (the moved transfer's register not read as an index there)
+                         !(r == 'X' && (sts[after]->instr.mode == AddressingMode::BASE_PAGE_X ||
+                                        sts[after]->instr.mode == AddressingMode::ABSOLUTE_X)) &&
+                         !(r == 'Y' && (sts[after]->instr.mode == AddressingMode::BASE_PAGE_Y ||
+                                        sts[after]->instr.mode == AddressingMode::ABSOLUTE_Y ||
+                                        sts[after]->instr.mode == AddressingMode::BASE_PAGE_INDIRECT_Y));
+                }
+                if (ok) {   // back from the branch: tax / tay, then nothing that writes A or the register
+                    std::string back = r == 'X' ? "TAX" : "TAY";
+                    static const std::set<std::string> leaveA = {"DEX", "DEY", "INX", "INY", "DEZ", "INZ", "CPX", "CPY",
+                                                                 "CPZ", "CMP", "NOP", "CLC", "SEC", "STA", "STX", "STY", "STZ"};
+                    bool found = false;
+                    for (size_t q = i; q-- > tr + 1; ) {
+                        auto* t = sts[q].get();
+                        if (skippable(t)) continue;
+                        // (a label nothing reaches: the way round alone passes it)
+                        if (t->type == AssemblerParser::Statement::NONE && !t->label.empty() && refsTo(t->label) == 0) continue;
+                        if (t->type != AssemblerParser::Statement::INSTRUCTION || !t->label.empty() || t->noOpt) break;
+                        std::string tm = up(t->instr.mnemonic);
+                        if (tm == back) { found = true; break; }
+                        bool memRmw = (tm == "DEC" || tm == "INC") && (t->instr.mode == AddressingMode::BASE_PAGE ||
+                                                                       t->instr.mode == AddressingMode::ABSOLUTE);
+                        if (memRmw) continue;   // (dec $32: a counter in memory)
+                        if (!leaveA.count(tm) || (tm.size() == 3 && tm[2] == r && tm[0] != 'S' && tm[0] != 'C')) break;
+                    }
+                    ok = found;
+                }
+                if (ok) ok = refsTo(sts[lt]->label) == 1;   // L reached by this branch alone
+                if (ok) {
+                    report("loop-transfer", sts[tr].get(), up(sts[tr]->instr.mnemonic) + " moved before " + L +
+                                                           ": coming round, A is " + std::string(1, r) + " already");
+                    std::swap(sts[lt], sts[tr]);
+                    changed = true;
+                    ms.invalidateAll();
+                    continue;
+                }
+            }
+
             // --- CMP #0 elimination ---
             if (parser->optFlags.cmpElimination && m == "CMP" && isImm && hasNumVal && numVal == 0) {
                 if (ms.flags.flagsReflect(REG_A)) {
@@ -5432,7 +5686,9 @@ bool AssemblerOptimizer::optimizeInternal(
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
             "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ",
-            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget", "loopbound", "param_sizes"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
+            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget", "loopbound", "param_sizes",
+            ""};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129;
+                   // "": a label the 6502 lowering made, or the label of an instruction it lowered, #1388)
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;
