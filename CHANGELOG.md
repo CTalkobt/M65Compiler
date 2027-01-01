@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a byte loop's first test skipped, its counter's dec its test; C64 branches inverted (#1379)
+
+- A rotated loop whose test is the variable itself (`for (j = 8; j; j--)`, no compare) enters at its body
+  when the variable was just set to a value that is not zero, as a compared one already did (#1272).
+- ca45's flag tracking no longer treats `.param_sizes` as code: in a function with parameters a load whose
+  N / Z the flags already are (`dec $36` / `lda $36`, `dez` / `tza`) is dropped after a label too (#821).
+- `--target=c64`: a conditional branch over a `bra` is inverted (`bmi` / `bra` → `bpl`) though cc45's `.loop`
+  / `.loc` tags stand between; the `bra` is lowered to a `jmp` after the first pass, too late for it.
+- C64 crc8 1.889 → 1.711 s, crc16 4.76 → 4.57 s, crc32 4.67 → 4.27 s.
+
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
 - Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another

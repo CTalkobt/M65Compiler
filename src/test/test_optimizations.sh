@@ -216,6 +216,24 @@ $CC --target=c64 -S $T/mk.c -o $T/mk.s 2>/dev/null; ! grep -qE '__mul16|mul\.16'
 $CC --target=c64 -Os -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -Os: x * 100 no longer calls __mul16 (#1368)"
 $CC --target=c64 -fmul-call -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -fmul-call: x * 100 no longer calls __mul16 (#1368)"
 
+# crc8's bit loop (#1379): for (j = 8; j; j--) entered at its body (the
+# first test known to pass, with no compare), the counter's dec its own
+# test (no reload: .param_sizes no longer hides the flags; entered at the
+# test, the reload would stay for that entry), and on the C64
+# bmi + bra inverted to bpl though .loop tags stand between
+cat > $T/c8.c <<'EOF2'
+unsigned char crc8(const unsigned char *d, unsigned int n) {
+    unsigned char c = 0, j; unsigned int i;
+    for (i = 0; i < n; i++) { c ^= d[i]; for (j = 8; j; j--) { if (c & 0x80) c = (c << 1) ^ 0x1d; else c <<= 1; } }
+    return c;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c8.c -o $T/c8.o45 2>/dev/null; ./bin/objdump45 -d $T/c8.o45 > $T/c8.d
+    grep -A1 -E 'de[cz]\s' $T/c8.d | grep -qE 'bne' && pass || fail "${tg:-mega65}: crc8's counter reloaded after its dec (#1379)"
+    grep -B3 -E 'asl\s+a' $T/c8.d | grep -qE 'bpl' && pass || fail "${tg:-mega65}: crc8's bit test not one bpl (#1379)"
+done
+
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
 # puff2's s->cnt++ indexing with the old count: the update after the read;
