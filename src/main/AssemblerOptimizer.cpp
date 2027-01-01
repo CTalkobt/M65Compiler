@@ -2825,8 +2825,16 @@ bool AssemblerOptimizer::optimizeInternal(
             std::transform(nm.begin(), nm.end(), nm.begin(), ::toupper);
             if (nm != "BRA") continue;
 
+            // (cc45's .loop / .loc tags between, no code: the C64's BRA is
+            // lowered to a JMP after this first pass, so it must be seen
+            // through them here, #1379)
             size_t k = j + 1;
-            while (k < parser->statements.size() && parser->statements[k]->deleted) ++k;
+            while (k < parser->statements.size() &&
+                   (parser->statements[k]->deleted ||
+                    (parser->statements[k]->type == AssemblerParser::Statement::DIRECTIVE &&
+                     parser->statements[k]->label.empty() &&
+                     (parser->statements[k]->dir.name == "loop" || parser->statements[k]->dir.name == "loc"))))
+                ++k;
             if (k >= parser->statements.size()) continue;
 
             auto* afterBra = parser->statements[k].get();
@@ -5416,7 +5424,7 @@ bool AssemblerOptimizer::optimizeInternal(
         static const std::set<std::string> quietDirs = {
             "loc", "global", "extern", "weak", "func_flags", "flag_clobbers", "reg_clobbers", "frame_size",
             "zp_uses", "zp_clobbers", "keep", "var", "bpindex", "bpreserve", "bptop", "ref", "equ",
-            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget", "loopbound"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
+            "loop", "loop_vars", "dbg_var", "sac", "local", "zar", "budget", "endbudget", "loopbound", "param_sizes"};   // (cc45's loop tags, debug records, SAC mode, frame offsets, base-page block: no code, #1129)
         auto& st = parser->statements;
         const size_t n = st.size();
         std::map<std::string, size_t> labelAt;
