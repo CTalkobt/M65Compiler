@@ -285,6 +285,16 @@ dls=$($CC -Roptir -S $T/dls.c -o $T/dls.s 2>&1)
 grep -q 'dead-store\] _f .*a store to a ' <<< "$dls" && pass || fail "a dead store to a local kept (#1390)"
 grep -q 'dead-store\] _h' <<< "$dls" && fail "a store read after the loop removed (#1390)" || pass
 
+# loop exit peeling (#1345): a while loop entered after a store its exit
+# reads -- the way past it peeled (the state kept in registers, bits(s, 1)
+# inlined as in puff2's decode); not with -fno-peel-loop-exits, at -O1 or -Os
+ept=$(./bin/cc45 -O2 -Roptir -S src/test-resources/test_exit_peel_xemu.c -o $T/ep.s 2>&1)
+grep -q 'exit-peel\] _readn.*where v[0-9]* is what was stored' <<< "$ept" && pass || fail "bits(s, 1)'s refill loop is not peeled (#1345)"
+grep -q 'algebraic\] _readn.*trunc of a widened v[0-9]* shifted right' <<< "$ept" && pass || fail "the peeled exit's (int)((long)x >> 1) is not x >> 1 (#1345)"
+[ -z "$(./bin/cc45 -O2 -fno-peel-loop-exits -Roptir -S src/test-resources/test_exit_peel_xemu.c -o $T/ep2.s 2>&1 | grep 'exit-peel')" ] && pass || fail "-fno-peel-loop-exits still peels"
+[ -z "$(./bin/cc45 -O1 -Roptir -S src/test-resources/test_exit_peel_xemu.c -o $T/ep3.s 2>&1 | grep 'exit-peel')" ] && pass || fail "loop exits are peeled at -O1"
+[ -z "$(./bin/cc45 -Os -Roptir -S src/test-resources/test_exit_peel_xemu.c -o $T/ep4.s 2>&1 | grep 'exit-peel')" ] && pass || fail "loop exits are peeled at -Os"
+
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
 # puff2's s->cnt++ indexing with the old count: the update after the read;

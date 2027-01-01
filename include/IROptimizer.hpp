@@ -37,6 +37,7 @@ namespace ir {
     // Algebraic simplification: eliminate identity/annihilator/idempotent patterns
     void optimizeAlgebraic(Module& mod);
     void optimizeIncrementSink(Module& mod);
+    void optimizeExitPeel(Module& mod);
 
     // ADDR_ELEM fusion: merge single-use ADDR_ELEM into following LOAD/STORE
     void optimizeAddrElemFusion(Module& mod);

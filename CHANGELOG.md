@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
+
+- New IR pass **`-fpeel-loop-exits`** (from `-O2`, not at `-Os`). It applies to a while loop whose header only tests,
+  entered after a store to a local that its exit reads. The way past the loop (not entered) gets its own
+  test and its own copy of the exit block, where the local is the value just stored. The store moves to
+  the way into the loop.
+- AlgebraicSimplify folds a value widened and narrowed back: `(int)(long)x` is `x`, and
+  `(int)((long)x >> k)` is `x >> k`, signed or unsigned.
+- puff2's `bits(s, 1)`, inlined in `decode`, refills its buffer one bit in 8. The other bits now shift
+  `bitbuf` itself, with no `long` built and stored. puff2 on the MEGA65: 11.54 → 11.07 s (+103 bytes).
+  The other benchmarks are unchanged.
+- New test `test_exit_peel_xemu.c`.
+
 ### cc45: ints shifted / stepped on their own bytes; signed x < 1 as a sign and zero test (#1345)
 
 - A leaf function's `int` local shifted left by 1..4 (`x <<= k`) is now shifted on its own bytes,

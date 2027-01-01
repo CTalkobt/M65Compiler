@@ -598,6 +598,8 @@ int main(int argc, char** argv) {
                 std::cout << "  -floop-idioms  Copy and fill loops of arrays as memmove / memset calls (off by default)" << std::endl;
                 std::cout << "  -floop-fill    A counted loop filling a byte array with a constant as one memset" << std::endl;
                 std::cout << "                 (DMA; on from -O1, not at -Os)" << std::endl;
+                std::cout << "  -fpeel-loop-exits  A while loop's way past it (not entered) with its own copy of the exit" << std::endl;
+                std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-pointer-bound  An array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
@@ -859,6 +861,8 @@ int main(int argc, char** argv) {
                 config.optOverrides.emplace("ConstArgClone", false);
                 // (larger: the copies, #1345)
                 config.optOverrides.emplace("LoopUnrollSmall", false);
+                // (larger: the exit block's copy, #1345)
+                config.optOverrides.emplace("ExitPeel", false);
                 config.optOverrides.emplace("StaticInline", false);
                 // (C's type rules for memory: only where asked, #1351)
                 config.optOverrides.emplace("StrictAliasing", false);
