@@ -17,7 +17,10 @@
  *   [5] sieve_bit's flags[k / 8] &= ~bitv[k & 7]: the mask made at the
  *       load, the byte read in place (LoadOpSink); |= and ^= alike; a mask
  *       read from the array the loop writes, not moved past the store
- *   [6] 0
+ *   [6] decode's per-bit code: a sum or difference read only by the
+ *       compare after it, in A:X (signed and unsigned, < and >=); x = (x +
+ *       y) << 1 / << 2 with the high byte shifted in A; t = x & 1 before x
+ *       >>= 1 in place as the shift's carry (asr and lsr)
  *   [7] $AA sentinel
  */
 #ifdef HOST
@@ -155,6 +158,51 @@ static UI orxor(UI n) {
     for (k = 0; k < n / 8 + 1; k++) h = (UI)(h * 5 + fl[k]);
     return h;
 }
+static UI cmps(const SI *v, U8 n, SI lim, UI ulim) {
+    UI h = 0;
+    U8 i;
+    for (i = 0; i < n; i++) {
+        SI a = v[i], b = v[(U8)(i + 1) % n];
+        if (a - b < lim) h = (UI)(h * 3 + 1);
+        if (a + b >= lim) h = (UI)(h * 5 + 2);
+        if ((UI)((UI)a - (UI)b) < ulim) h = (UI)(h * 7 + 3);
+        if ((UI)((UI)a + (UI)b) >= ulim) h = (UI)(h ^ 0x5A5A);
+    }
+    return h;
+}
+static UI fshl(const SI *v, U8 n) {
+    SI f = 1, g = -3;
+    UI u = 7;
+    U8 i;
+    for (i = 0; i < n; i++) {
+        SI c = v[i];
+        f += c;
+        f <<= 1;
+        g -= c;
+        g <<= 2;
+        u += (UI)c;
+        u <<= 1;
+    }
+    return (UI)(f ^ g ^ u);
+}
+static UI bitsout(UI x0, SI y0, U8 n) {
+    UI c = 0, d = 0, x = x0;
+    SI y = y0;
+    U8 i;
+    for (i = 0; i < n; i++) {
+        UI t = x & 1;
+        SI e;
+        x >>= 1;
+        c |= t;
+        c <<= 1;
+        e = (SI)(y & 1);
+        y >>= 1;
+        d |= (UI)e;
+        d = (UI)(d * 3);
+    }
+    return (UI)(c ^ d ^ x ^ (UI)y);
+}
+static const SI cv[9] = {300, -200, 5, 12000, -12000, 0, 77, -1, 1024};
 static const S16 seq[12] = {3, 9, 15, 1, 22, 8, 4, 30, 2, 6, 11, 5};
 int main(void) {
     struct st s = {0, 0, 0}, s2 = {7, 0x5A5A, 3};
@@ -187,6 +235,13 @@ int main(void) {
     for (i = 0; i < 40; i++) tb[i] = (U8)(i * 5);
     for (i = 40; i < 255; i++) tb[i] = 0;
     { U16 a = trips(), b2 = trips(); printf("trips %04X %04X %u %u\n", a, b2, tb[1], tb[200]); }
+#endif
+#ifdef HOST
+    printf("cmps %04X %04X fshl %04X %04X bits %04X %04X\n", cmps(cv, 9, 100, 500), cmps(cv, 9, -5, 40000u),
+           fshl(cv, 9), fshl(cv + 2, 5), bitsout(0xB5C3, -12345, 12), bitsout(0x8001, 0x4000, 16));
+#else
+    OUT[6] = cmps(cv, 9, 100, 500) == 0xB085 && cmps(cv, 9, -5, 40000u) == 0x23BB && fshl(cv, 9) == 0xE0D0 &&
+             fshl(cv + 2, 5) == 0xB78C && bitsout(0xB5C3, -12345, 12) == 0xFC72 && bitsout(0x8001, 0x4000, 16) == 0x000B;
 #endif
     OUT[7] = 0xAA;
     return 0;

@@ -386,6 +386,7 @@ private:
     // #1242): the temporary -> the local, the allocator giving it the local's
     // bytes (VRegAllocator::setHomeShareVregs), its store not emitted
     std::map<uint32_t, uint32_t> poolTargets_;
+    std::set<const ir::Inst*> carryShiftSkip_;   // shifts emitted early for an and #1's carry (#1345)
     void findPoolTargets(const ir::Function& fn);
     // a long shifted by 1-3 on its own base-page bytes: aslq / lsrq / asrq $xx
     // there, Q not loaded (#1242); false: not that case, nothing emitted

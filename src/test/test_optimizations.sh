@@ -383,6 +383,16 @@ grep -q 'loop-count-down\] _decode.*15 trips.*(a byte)' <<< "$plr" && pass || fa
 grep -q 'loadopsink\] _sieveb__.*moved down to the load' <<< "$plr" && pass || fail "sieveb's mask is not moved down to its load (#1345)"
 ./bin/objdump45 -d $T/pl.o45 | awk '/<_sieveb__/,/<_orxor__/' | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | grep -A2 -E '^eor\s+#\$ff' | tr '\n' ' ' | grep -qE 'and\s+\(\$[0-9a-f]{2}\),y sta\s+\(\$[0-9a-f]{2}\),y' && pass || fail "sieveb's &= ~mask is not eor / and (p),y / sta (p),y (#1345)"
 ./bin/cc45 -O2 -fno-sink-load-ops -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pls.s 2>&1 | grep -q 'loadopsink\]' && fail "-fno-sink-load-ops still moves the mask" || pass
+# (decode's per-bit code as Oscar64's, #1345: a sum or difference read
+# only by the compare after it in A:X, no store and load; x = (x + y) << k
+# with the high byte shifted in A; t = x & 1 as x >>= 1's carry; x >>= 1
+# on a base-page local in place, its store back not made)
+./bin/cc45 -O2 -Rcodegen -S src/test-resources/test_puff_len_xemu.c -o $T/plc.s >/dev/null 2>&1
+[ "$(awk '/proc _cmps__/,/endproc/' $T/plc.s | grep -c 'into A:X for the compare')" -eq 4 ] && pass || fail "cmps: a difference for its compare is not made in A:X (#1345)"
+[ "$(awk '/proc _fshl__/,/endproc/' $T/plc.s | grep -c 'then << in place')" -eq 3 ] && pass || fail "fshl: x = (x + y) << k does not shift the high byte in A (#1345)"
+awk '/proc _fshl__/,/endproc/' $T/plc.s | grep -v '^\s*;' | tr '\n' ' ' | grep -qE '(adc|sbc) \$[0-9A-F]{2}\s+asl \$[0-9A-F]{2}\s+rol a\s+sta \$[0-9A-F]{2}' && pass || fail "fshl: no asl lo / rol a after the high byte's adc (#1345)"
+[ "$(awk '/proc _bitsout__/,/endproc/' $T/plc.s | grep -c "and #1 as the shift's carry")" -eq 2 ] && pass || fail "bitsout: x & 1 is not the shift's carry (#1345)"
+awk '/proc _bitsout__/,/endproc/' $T/plc.s | grep -q 'lsr.16 .AX\|asr.16 .AX' && fail "bitsout: x >>= 1 is not shifted in place (#1345)" || pass
 grep -q "increment-sink\] _decode.*write moved after v[0-9]*'s last use (a copy of its old value)" <<< "$plr" && pass || fail "bitbuf's write is not moved after its old value's read (#1345)"
 awk '/proc _decode/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+asr \$[0-9A-F]{2}$' | grep -qE '^\s+ror \$[0-9A-F]{2}$' && pass || fail "bitbuf >>= 1 is not shifted in place (#1345)"
 awk '/proc _orbits/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+ora \$10$' | grep -qE '^\s+sta \$10$' && pass || fail "x |= a byte is not made on the low byte (#1345)"

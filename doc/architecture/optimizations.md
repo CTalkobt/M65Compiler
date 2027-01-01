@@ -313,6 +313,17 @@ c-bench-64 against Oscar64 (#1345):
   `trunc`, `zext` or `sext` to read only a byte of its source whatever the
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
+- **Decode's per-bit code** (#1345, IRCodeGen.cpp):
+  - `emitWShiftInPlace` also shifts in place when the result's next use is a store back into the local the
+    operand is kept in (`viaStore`), and skips the store.
+  - In the add/sub-into-memory path, a 16-bit result whose only reader is the next `CMP_LT/GE(U)` against a
+    variable is made in A:X. It is stored too (`storeVreg`, which marks it just stored), so the compare reads
+    A:X. ca45 then drops the dead store.
+  - Also in that path, when the next instruction (past the store and NOPs) is a `SHL` by 1 or 2 of the sum in
+    the same base-page home, the high byte is shifted in A before its store.
+  - `AND x, #1` followed, within 3 plain instructions that don't touch `x`'s bytes, by `ASR/SHR x, 1` that
+    `emitWShiftInPlace` accepts: the shift is emitted first, then `lda #0 / rol a`. The shift (and the store
+    or copy it made unneeded) is skipped through `carryShiftSkip_`.
 - **LoadOpSink** (#1345, `optimizeLoadOpSink`, `-fsink-load-ops`, from
   `-O1`; the last IR pass, after `orderCommutativeOperands`): for
   `y = (load p) op m` on bytes (`and`/`or`/`xor`/`add`), where `m` is a
