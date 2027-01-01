@@ -17,6 +17,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   are unchanged.
 - New test `test_inplace16_xemu.c`.
 
+### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
+
+- The unroller finds an inner loop by a branch back to a block of the body, not by its label: an inner
+  loop it has unrolled leaves its `for_cond` as a plain branch, which kept the outer loop from ever being
+  unrolled.
+- Its size estimate counts an instruction's likely bytes (a copy, a constant, a pointer plus a constant
+  2, a load or store 3, the rest 4), nothing for arithmetic on the counter and constants alone or for an
+  invariant address plus a counter's constant (the access's Y), and the invariant once. At -O2 a loop of
+  at most 4 passes may take four times the unroll budget, not twice: AES's 4 x 4 loops, inner and outer.
+- `&b[x + c]` as `&b[x] + c` also when `x + c` is read by several elements (each rewritten alike), in
+  rounds, and again after LICM: an unrolled AddRoundKey reads its 16 key bytes at `(p),y`, Y 0 to 15.
+- ca45's SeqExtract leaves the code under an unrolled loop's labels (`..._u<k>`) inline: a repeated run
+  made a call puts back the overhead unrolling took away.
+- MEGA65: aes256 14.83 → 12.33 s (4725 → 4956 bytes).
+
 ### cc45: a promoted field stored back inside a large inner loop (#1345)
 
 - Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another
@@ -31,6 +46,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `sxt.16` (A:X sign-extended into Y and Z) is `ldy #0; ldz #0; cpx #$80; bcc; dey; dez`: 10 bytes, not
   13, and A is left alone (no `pha` / `pla`). Every `int` widened to `long` (puff2's `bits()`, on each bit).
 - MEGA65: puff2 13.81 → 13.68 s (30 bytes smaller), pi 9.29 → 8.99 s.
+
+### cc45: C64 float arithmetic saves only the zero page it writes (#1377)
+
+- The C64's add, subtract, multiply, divide and compare (through the BASIC ROM) save and restore the 26
+  zero-page bytes those ROM routines write (`$22-$2A`, `$56`, `$61-$70`), not all 73 the ROM's float code
+  may use; the functions (sin, log, ...) and the text conversion still save all of them. C64 pow
+  27.0 → 19.4 s.
+
 
 ### cc45: a long local shifted left by 1..3 in place (#1345)
 
