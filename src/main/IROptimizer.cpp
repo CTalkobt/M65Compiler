@@ -10009,10 +10009,18 @@ void optimizeLoadOpSink(Module& mod) {
                     if (!m.dest.isVreg() || m.op == Op::STORE || !want.count(m.dest.vregId)) continue;
                     want.erase(m.dest.vregId);
                     if (!(lsPure(m.op) || m.op == Op::LOAD)) { ok = false; break; }
+                    // (no address: a pointer's moved add no longer folds
+                    // with the others, p[1] + p[64] as ldy #1 / ldy #64;
+                    // a load only of a global's element, bitv[k & 7])
+                    bool gElem = m.op == Op::ADDR_ELEM && m.src1.kind == OperandKind::GLOBAL &&
+                                 !mod.volatileGlobals.count(m.src1.name);
+                    if (!gElem && (m.resultType == Type::PTR || m.op == Op::ADDR_ELEM || m.op == Op::ADDR_GLOBAL ||
+                                   m.op == Op::ADDR_LOCAL)) { ok = false; break; }
                     if (m.op == Op::LOAD) {
-                        if ((m.src1.isVreg() && fn.volatileVregs.count(m.src1.vregId)) ||
-                            (m.src1.kind == OperandKind::GLOBAL && mod.volatileGlobals.count(m.src1.name)) ||
-                            (m.src1.kind != OperandKind::GLOBAL && m.src1.kind != OperandKind::VREG)) { ok = false; break; }
+                        bool fusedG = !m.args.empty() && m.args[0].kind == OperandKind::GLOBAL;   // (bitv[i], fused)
+                        const std::string& g = fusedG ? m.args[0].name : m.src1.name;
+                        if ((fusedG || m.src1.kind == OperandKind::GLOBAL) ? mod.volatileGlobals.count(g) > 0
+                                                                           : !m.src1.isVreg()) { ok = false; break; }
                     }
                     chain.push_back(k);
                     lsForReads(m, [&](uint32_t r) {
@@ -10024,6 +10032,17 @@ void optimizeLoadOpSink(Module& mod) {
                 // this block before it stays where it is: an input)
                 if (!ok || chain.empty() || chain.front() + 1 == i) continue;
                 std::sort(chain.begin(), chain.end());
+                // (a load through a vreg: its address a global's element
+                // computed in the chain, moving with it)
+                for (size_t a : chain) {
+                    const Inst& m = in[a];
+                    if (m.op != Op::LOAD || !m.src1.isVreg() || (!m.args.empty() && m.args[0].kind == OperandKind::GLOBAL)) continue;
+                    bool found = false;
+                    for (size_t c : chain)
+                        if (in[c].op == Op::ADDR_ELEM && in[c].dest.isVreg() && in[c].dest.vregId == m.src1.vregId) found = true;
+                    if (!found) ok = false;
+                }
+                if (!ok) continue;
                 std::set<size_t> inChain(chain.begin(), chain.end());
                 for (size_t a : chain) {
                     const Inst& m = in[a];
