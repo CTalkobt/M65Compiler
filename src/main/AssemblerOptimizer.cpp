@@ -6297,9 +6297,6 @@ bool AssemblerOptimizer::optimizeInternal(
         for (size_t i = 0, fresh = nzFresh(); fresh && i < n; ++i) {
             auto* s = st[i].get();
             if (s->deleted || s->noOpt || s->type != AssemblerParser::Statement::INSTRUCTION || !cc45At[i]) continue;
-            // (not one carrying a label: SeqExtract's __seqx_N is on its
-            // routine's first instruction, #1398)
-            if (!s->label.empty()) continue;
             const NZ& f = nzIn[i];
             if (f.top || (liveOut(i) & 1)) continue;
             std::string m = lower(s->instr.mnemonic);
@@ -6324,8 +6321,16 @@ bool AssemblerOptimizer::optimizeInternal(
             if (!drop) continue;
             report("flag-reload", s, upper(m) + " " + s->instr.operand + " eliminated (" + std::string(1, reg) +
                                      " not read after; " + why + ")");
-            s->deleted = true;
-            s->size = 0;
+            if (!s->label.empty()) {
+                // (its label kept: @t: lda $30, SeqExtract's __seqx_N on its
+                // routine's first instruction, #1398)
+                s->type = AssemblerParser::Statement::NONE;
+                s->instr = Instruction{};
+                s->size = 0;
+            } else {
+                s->deleted = true;
+                s->size = 0;
+            }
             changed = true;
         }
         const std::string ld = reg == 'X' ? "ldx" : reg == 'Y' ? "ldy" : reg == 'Z' ? "ldz" : "lda";
