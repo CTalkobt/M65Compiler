@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: ints shifted / stepped on their own bytes; signed x < 1 as a sign and zero test (#1345)
+
+- A leaf function's `int` local shifted left by 1..4 (`x <<= k`) is now shifted on its own bytes,
+  `asl`/`rol` per bit, with no temp and copy (the pool target a `long` already had).
+- `x -= 1` / `x += 1..2` on a value kept in its base-page home is `dew` / `inw` there.
+  - Not when the next instruction stores the result into another variable (`next = h->count + 1`):
+    that store is made by the add itself, and the source must keep its value.
+  - Not when the operand's bytes are not really there, as when a global is read directly.
+- Signed `x < 1` / `x >= 1` on an int kept in memory tests the sign and then for 0
+  (`lda hi; clc; bmi; ora lo; cmp #1`) instead of a 16-bit signed subtraction.
+- puff2 on the MEGA65: 12.79 → 11.54 s (decode's bit loop); the size is about the same. The other
+  benchmarks are unchanged.
+- New test `test_inplace16_xemu.c`.
+
 ### C64 heap: malloc no longer writes $02 / $0B; the heap ends below the software stack (#1393)
 
 - `malloc`'s block split stashed its remainder in `$0B` and `$02`, bytes its `.zp_clobbers` doesn't
@@ -19,6 +33,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `__udiv16` (behind `/`, `%` and their signed forms on the C64): a dividend and a divisor both below 256
   divide in 8 rounds of 8 bits with the remainder in A, about 200 cycles, not 560. C64 Dhrystone
   (its `9 / 7`) 5.61 → 5.35 s.
+
 
 ### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
 

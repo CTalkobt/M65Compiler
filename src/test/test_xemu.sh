@@ -4989,6 +4989,15 @@ for spmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_sp_flush_xemu.c $spname (compilation/linking failed)" "src/test-resources/test_sp_flush_xemu.c" "build/test/test_sp_flush_${spname}_xemu.prg" "$spflags" -- "test_sp_flush_$spname" "build/test/test_sp_flush_${spname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: ints worked on their own bytes (asl / rol, dew / inw, computed into
+# the local), not when the add's result is stored elsewhere; signed x < 1 as
+# the sign and a test for 0 (#1345)
+for ipmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r ipname ipflags <<< "$ipmode"
+    echo "Testing test_inplace16_xemu.c ($ipname)..."
+    xemu_case "FAIL: test_inplace16_xemu.c $ipname (compilation/linking failed)" "src/test-resources/test_inplace16_xemu.c" "build/test/test_inplace16_${ipname}_xemu.prg" "$ipflags" -- "test_inplace16_$ipname" "build/test/test_inplace16_${ipname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: 4 x 4 loops unrolled inner, then outer (an inner loop found by a
 # branch back), &b[x + c] on a shared x + c, a do / while kept in its for (#1345)
 for unmode in "zp|" "stack|-fno-zpcall"; do
