@@ -77,6 +77,7 @@ bool paramsStayInZp(const Function& fn);
 // inline asm of only sei / cli / clc / sec / cld / sed / clv: no block overwritten
 bool asmIsInert(const std::string& text);
 void removeDeadTemps(Module& mod);
+void removeDeadLocalStores(Module& mod);
 // a[x + c] with a global base: element x of the base + c*stride (after the passes)
 void foldElemIndexOffset(Module& mod);
 // a load / store through add ptr @g, c: at @g+c itself (a member of a global
