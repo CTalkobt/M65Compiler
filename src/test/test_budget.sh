@@ -385,12 +385,12 @@ for opt in "-O0" "" "-Os" "-fno-lto" "-ffunction-sections" "-fno-zpcall"; do
     n=$(grep -c "wl.c:[2-8]:1: note: __budget(cycles = 5000): the longest path takes" "$TMP/wl.err")
     [ "$n" = 7 ] && ok "cc45 $opt: each while / do loop's budget met" || bad "cc45 $opt: each while / do loop's budget met ($n of 7)"
 done
-# while (n--): ldy 2, bra 4; the test runs 11 times: 10 ways round (tya 1,
-# bne 4, dey 1, lda # 2, sta abs,y 4: 12) and the way out (tya, bne 2, rts
-# 5: 8): 6 + 120 + 8 = 134
+# while (n--), n = 10: the first test known to pass, the loop entered at its
+# body (#1379): ldy 2; 10 ways round (dey 1, lda # 2, sta abs,y 4, tya 1,
+# bne 4: 12), the last bne not taken (2) and rts 5: 2 + 118 + 5 = 125
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/wl.c" -o "$TMP/wl.o45" 2> "$TMP/wl.err"
 has "cc45: while (n--) counted" "$TMP/wl.err" \
-    "wl.c:3:1: note: __budget(cycles = 5000): the longest path takes 134 cycles; its code is 14 bytes"
+    "wl.c:3:1: note: __budget(cycles = 5000): the longest path takes 125 cycles; its code is 12 bytes"
 # not counted: steps that differ by the way round tested by != (a larger
 # step can jump past it; by < they are counted, below), a step in a loop
 # inside that can add nothing (a break before it), a start in a parameter
@@ -934,10 +934,13 @@ a1=$(grep 'bp.c:3:1: note' "$TMP/bp2.err"); a2=$(grep 'bp.c:3:1: note' "$TMP/bps
 [ -n "$a1" ] && [ "$a1" = "$a2" ] && ok "cc45 -Os (LTO): a cycles budget's code as -O2's" || bad "cc45 -Os (LTO): a cycles budget's code as -O2's ('$a2', -O2: '$a1')"
 # loop rotation at -Os: a cycles block's loop rotated, not the loop after it;
 # a bytes block in a cycles function: its loop not, the function's other loop
+# (n from k, at most 40: a first test not known to pass, so a rotated loop is
+# entered by a branch to its test, #1379)
 cat > "$TMP/br.c" <<'EOF'
 unsigned int a[8], r;
-void blk(void) { unsigned char n = 40; __budget(cycles = 3000) { while (n) { r += a[n & 7]; n--; } } n = 40; while (n) { r += a[n & 7]; n--; } }
-__budget(cycles = 9000) void nest(void) { unsigned char n = 40; __budget(bytes = 200) { while (n) { r += a[n & 7]; n--; } } n = 40; while (n) { r += a[n & 7]; n--; } }
+unsigned char k = 40;
+void blk(void) { unsigned char n = k; __assume(n <= 40); __budget(cycles = 3000) { while (n) { r += a[n & 7]; n--; } } n = k; __assume(n <= 40); while (n) { r += a[n & 7]; n--; } }
+__budget(cycles = 9000) void nest(void) { unsigned char n = k; __assume(n <= 40); __budget(bytes = 200) { while (n) { r += a[n & 7]; n--; } } n = k; __assume(n <= 40); while (n) { r += a[n & 7]; n--; } }
 int main(void) { blk(); nest(); return 0; }
 EOF
 # (the line after each budget's tag and after each budget's end: a rotated
@@ -1036,8 +1039,10 @@ for opt in "" "-fno-lto" "-Os" "-O3" "-frotate-loops" "-fno-lto -frotate-loops";
 done
 $BIN/cc45 -O2 -fno-lto -frotate-loops -S "$TMP/rl.c" -o "$TMP/rl.s45" 2> /dev/null
 $BIN/ca45 -c -Roptimizer "$TMP/rl.s45" -o "$TMP/rl.o45" 2> "$TMP/rl.opt"
+# (a and e start from 40, a first test known to pass: the IR enters them at
+# their body and moves their bound there itself, #1379; b's through ca45)
 n=$(grep -c "\[loop-regs\] .loopbound 41 @while_cond[0-9]* -> 40 @while_body[0-9]* (the loop's first instruction now, #1174)" "$TMP/rl.opt")
-[ "$n" = 3 ] && ok "ca45: each bound moved to the loop's start, one less" || bad "ca45: each bound moved ($n of 3)"
+[ "$n" = 1 ] && ok "ca45: each bound moved to the loop's start, one less" || bad "ca45: each bound moved ($n of 1)"
 
 # --- loops whose step differs between ways round (#773) -------------------
 # counted at the smallest step, every pass taking it (the most passes); the
