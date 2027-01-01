@@ -313,6 +313,20 @@ c-bench-64 against Oscar64 (#1345):
   `trunc`, `zext` or `sext` to read only a byte of its source whatever the
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
+- **LoopCountDown, any body** (#1345): LoopCountDown's match
+  (`matchForLoop(..., anyBody)`) accepts an increment block that also steps
+  values other than the counter (add/sub/store/copy not touching it); they
+  are kept, ahead of the new decrement. The start value's store may be
+  blocks before the test: the search walks back through at most two blocks
+  that do not touch the counter, each entered only by falling or branching
+  from the one before (puff2's decode: `len = 1` in the entry block, an empty
+  preheader between).
+- **In-place int shifts and or/xor** (#1345, IRCodeGen.cpp): `emitWShiftInPlace`
+  takes right shifts too (asr/lsr high, ror low per bit) and, when the
+  result's one use is the next instruction copying it into a variable kept
+  where the operand is, shifts there and skips the copy. `x = x | t` / `x ^
+  t` with `t`'s high byte known 0 and the next instruction storing the result
+  back into `x`'s base-page home: `lda t; ora x; sta x`, the store skipped.
 - **ExitPeel** (#1345, IROptimizer.cpp, after AddrElemFusion, tag
   `exit-peel`; `-fpeel-loop-exits`, from `-O2`, not at `-Os` nor with `-g` -- the
   debugger would show the variable unset before the loop): a while loop whose header
@@ -691,6 +705,19 @@ Test `test_member_addr_xemu.c`.
 
 The same changes in the code generator and ca45:
 
+  Across blocks (#1345): a variable whose write (copy, add/sub, shift,
+  and/or/xor; not a local's slot, address-taken, volatile or memory; its
+  operands none of those either) comes before the read, in the same block,
+  of a temporary copied from it in an earlier block (or of copies of that
+  temporary) moves after the last such read when nothing between mentions
+  the variable, redefines the write's operands or calls. The variable and
+  its old value then never differ while both are live, and the allocator
+  gives them the same bytes, with no copy. A pure temporary the write copies,
+  defined earlier in the block and read by it alone, moves down with it.
+  puff2's decode: `bitbuf >>= 1` after `val = bitbuf`, then `val & 1`.
+  Before the pass, a byte or int and/or/xor/add/sub whose second operand is
+  a constant defined once takes the immediate (the constant's instruction
+  then dead).
 - **Sign extension** (`sxt.8`, ca45): `ldx #0`, `ora #0`, `bpl`, `dex` (7
   bytes, no stack; was `pha` … `pla`, 10), A kept, N / Z from A.
 - **Constant masks byte by byte** (`and.16`/`ora.16`/`eor.16` and the

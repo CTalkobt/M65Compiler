@@ -4,6 +4,27 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: puff2's decode: the length loop counted down, bitbuf shifted in place, code |= bit on its low byte (#1345)
+
+- LoopCountDown now also applies when:
+  - the loop's increment block steps other values too (a pointer);
+  - the start value is stored blocks before the loop's test, through blocks that only run into the next and
+    do not touch the counter (a preheader LICM made).
+- `for (len = 1; len <= 15; len++)` in puff2's `decode` now counts to 0 (`dew; lda; ora; bne`).
+- IncrementSink, across blocks: a variable written in a block where a copy of its old value (made in an
+  earlier block) is read after the write. The write moves after that read, so the two never differ while
+  both are live and share bytes, with no copy. The temporary the write copies moves down with it.
+  - puff2: `bitbuf >>= 1` after `val = bitbuf`.
+- A byte or `int` operation whose second operand is a constant defined once uses the immediate; the constant
+  is not loaded and stored (`val & 1`).
+- In-place codegen:
+  - `int` right shifts by 1..4 on a base-page value are `asr`/`lsr` high, `ror` low per bit, also when the
+    result is copied into a variable kept there.
+  - `x |= t` / `x ^= t` with `t`'s high byte known 0, stored back into `x` in the base page, is
+    `lda t; ora x; sta x`: the low byte alone.
+- puff2 on the MEGA65: 11.07 → 9.93 s (−42 bytes). The other benchmarks are unchanged.
+- New test `test_puff_len_xemu.c`.
+
 ### ca45: crc8's bit loop with the byte in A: a loop's transfer sunk, dead transfers, a commuted memory operand (#1398)
 
 - A loop's `tax`/`tay` moves past the loop's branch when nothing in the loop reads the register, every
@@ -28,6 +49,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   changes them, call the library once. The second result is read from its work bytes
   (`__lastq32s` ... `__lastr16u`).
 - pi on the C64 goes from 107.7 to 48.8 s (Oscar64: 36.9 s); puff2 from 17.4 to 15.0 s.
+
 
 ### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
 

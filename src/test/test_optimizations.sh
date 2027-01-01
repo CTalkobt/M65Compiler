@@ -346,6 +346,17 @@ grep -q 'algebraic\] _readn.*trunc of a widened v[0-9]* shifted right' <<< "$ept
 [ -z "$(./bin/cc45 -O2 -g -Roptir -S src/test-resources/test_exit_peel_xemu.c -o $T/ep5.s 2>&1 | grep 'exit-peel')" ] && pass || fail "loop exits are peeled with -g"
 ./bin/cc45 -O2 -g -fpeel-loop-exits -Roptir -S src/test-resources/test_exit_peel_xemu.c -o $T/ep6.s 2>&1 | grep -q 'exit-peel' && pass || fail "-g -fpeel-loop-exits does not peel"
 
+# puff's decode (#1345): the length loop counted down with a pointer step in
+# its increment block and the start stored blocks before; bitbuf's write
+# moved after its old value's last read; the shift in place (asr/ror on the
+# base page) and code |= bit on the low byte (lda / ora / sta)
+plr=$(./bin/cc45 -O2 -Roptir -S src/test-resources/test_puff_len_xemu.c -o $T/pl.s 2>&1)
+grep -q 'loop-count-down\] _decode.*15 trips' <<< "$plr" && pass || fail "decode's length loop is not counted down (#1345)"
+grep -q 'loop-count-down\] _lenloop.*12 trips' <<< "$plr" && pass || fail "a length loop stepping a pointer is not counted down (#1345)"
+grep -q "increment-sink\] _decode.*write moved after v[0-9]*'s last use (a copy of its old value)" <<< "$plr" && pass || fail "bitbuf's write is not moved after its old value's read (#1345)"
+awk '/proc _decode/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+asr \$[0-9A-F]{2}$' | grep -qE '^\s+ror \$[0-9A-F]{2}$' && pass || fail "bitbuf >>= 1 is not shifted in place (#1345)"
+awk '/proc _orbits/,/endproc/' $T/pl.s | grep -v '^\s*;' | grep -A1 -E '^\s+ora \$10$' | grep -qE '^\s+sta \$10$' && pass || fail "x |= a byte is not made on the low byte (#1345)"
+
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
 # puff2's s->cnt++ indexing with the old count: the update after the read;
@@ -549,7 +560,8 @@ dis=$(./bin/objdump45 -d $T/rot3.o45 | grep -E "^\s+[0-9a-f]{4}:" | cut -f3- | a
 # step's bcc is the way round unrotated, one branch a pass; rotated, two)
 printf 'unsigned int m[10][20];\nunsigned int col(unsigned char j) { unsigned int s = 0; unsigned char i; for (i = 0; i < 10; i++) s += m[i][j]; return s; }\n' > $T/rot4.c
 TCC -O2 -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\]" && fail "col's loop rotated at -O2" || pass
-TCC -O2 -frotate-loops -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\] _col" && pass || fail "-frotate-loops does not rotate col's loop"
+# (not counted down: LoopCountDown tests it at the bottom already, #1345)
+TCC -O2 -frotate-loops -fno-loop-count-down -Roptir -c rot4.c -o rot4.o45 2>&1 | grep -q "^\[rotate\] _col" && pass || fail "-frotate-loops does not rotate col's loop"
 
 # cc45's own base-page block (-fno-lto: no link-time choice): the 16-byte cap
 # is the shared block's (#1272). mm's six pointers and three counters took 15
@@ -943,7 +955,7 @@ ifc() { ./bin/cc45 "$@" -Roptir -c $T/ifold.c -o $T/ifold.o45 2>&1 | grep -c '\[
 [ "$(ifc -O2)" -eq 1 ] && [ "$(ifc -Os)" -eq 0 ] && [ "$(ifc -O2 -fno-loop-index-fold)" -eq 0 ] && pass ||
     fail "#1272: loop-index-fold at -O2 / -Os / -fno-loop-index-fold: $(ifc -O2) / $(ifc -Os) / $(ifc -O2 -fno-loop-index-fold) (1 / 0 / 0 expected)"
 ./bin/cc45 -O2 -S $T/ifold.c -o $T/ifold.s 2>/dev/null
-[ "$(sed -n '/^@for_body5/,/^@for_end/p' $T/ifold.s | grep -c asl)" -eq 0 ] &&
+[ "$(sed -n '/^@for_body5/,/^@for_end\|bne @for_body5/p' $T/ifold.s | grep -c asl)" -eq 0 ] &&
     ! sed -n '/proc _f/,/endproc/p' $T/ifold.s | grep -qE 'inx|__mulc' && pass ||
     fail "#1272: j doubled in the k loop, or as 16 bits before it"
 

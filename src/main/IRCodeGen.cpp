@@ -1146,17 +1146,46 @@ bool IRCodeGen::emitWShiftInPlace(const ir::Inst& inst) {
     int k = (int)inst.src2.immVal;
     if (k < 1 || k > 4) return false;
     auto d = alloc_.getAlloc(inst.dest.vregId), s = alloc_.getAlloc(inst.src1.vregId);
+    // (the result's one use the next instruction, a copy into a variable
+    // kept where the operand is: shifted there, the copy not made --
+    // puff2's bitbuf = bitbuf >> 1, #1345)
+    bool viaCopy = false;
+    if (s.loc == VRegAllocator::IN_ZP && !(d.loc == VRegAllocator::IN_ZP && d.offset == s.offset) && currentFn_) {
+        const ir::Inst* cx = peekNextInst();
+        if (cx && cx->op == ir::Op::COPY && cx->src1.isVreg() && cx->src1.vregId == inst.dest.vregId &&
+            cx->dest.isVreg() && cx->resultType == ir::Type::I16) {
+            auto xa = alloc_.getAlloc(cx->dest.vregId);
+            int uses = 0;
+            for (const auto& b : currentFn_->blocks)
+                for (const auto& i : b.insts) {
+                    for (const ir::Operand* o : {&i.src1, &i.src2}) if (o->isVreg() && o->vregId == inst.dest.vregId) uses++;
+                    for (const auto& a2 : i.args) if (a2.isVreg() && a2.vregId == inst.dest.vregId) uses++;
+                }
+            if (xa.loc == VRegAllocator::IN_ZP && xa.offset == s.offset && uses == 1 &&
+                directByte(cx->dest, 0) == "$" + hex8((uint8_t)s.offset))
+                viaCopy = true;
+        }
+    }
+    if (viaCopy) d = s;
     if (d.loc != VRegAllocator::IN_ZP || s.loc != VRegAllocator::IN_ZP || d.offset != s.offset) return false;
     // (the operand really kept there: not a global read directly)
     if (directByte(inst.src1, 0) != "$" + hex8((uint8_t)s.offset)) return false;
     // (the next instruction storing the result elsewhere: made by the
     // shift's own store -- not for a pool target, whose store is dropped)
     const ir::Inst* nx = peekNextInst();
-    if (!poolTargets_.count(inst.dest.vregId) && nx && (nx->op == ir::Op::STORE || nx->op == ir::Op::STORE_ZP) &&
+    if (!viaCopy && !poolTargets_.count(inst.dest.vregId) && nx && (nx->op == ir::Op::STORE || nx->op == ir::Op::STORE_ZP) &&
         nx->src1.isVreg() && nx->src1.vregId == inst.dest.vregId)
         return false;
+    if (viaCopy) skipInsts_ = 1;
     std::string lo = "$" + hex8((uint8_t)d.offset), hi = "$" + hex8((uint8_t)(d.offset + 1));
-    for (int i = 0; i < k; i++) { emit("asl " + lo, i ? "" : "shl16 in place"); emit("rol " + hi); }
+    if (inst.op == ir::Op::ASR || inst.op == ir::Op::SHR) {
+        // (right: asr / lsr the high byte, ror the low one -- puff2's
+        // bitbuf >>= 1, #1345)
+        const char* h = inst.op == ir::Op::ASR ? "asr " : "lsr ";
+        for (int i = 0; i < k; i++) { emit(h + hi, i ? "" : "shr16 in place"); emit("ror " + lo); }
+    } else {
+        for (int i = 0; i < k; i++) { emit("asl " + lo, i ? "" : "shl16 in place"); emit("rol " + hi); }
+    }
     ms_.invalidateAll();
     storeCache_.vreg = UINT32_MAX;
     resultInAX_ = -1;
@@ -10451,6 +10480,43 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 break;
             }
 
+            // x = x | t / x ^ t, t's high byte known 0, the result stored back
+            // into x (the next instruction) where x is kept in the base page:
+            // only x's low byte changes -- lda t / ora x / sta x, the store
+            // made (puff2's code |= bit, #1345)
+            if ((inst.op == ir::Op::OR || inst.op == ir::Op::XOR) && inst.resultType == ir::Type::I16 &&
+                inst.dest.isVreg() && !opts_.isOff(CodegenOptions::INPLACE)) {
+                const ir::Inst* nx = peekNextInst();
+                if (nx && nx->op == ir::Op::STORE && nx->src1.isVreg() && nx->src1.vregId == inst.dest.vregId &&
+                    nx->resultType == ir::Type::I16 && nx->src2.isVreg()) {
+                    std::string home = directByte(nx->src2, 0);
+                    auto isHome = [&](const ir::Operand& o) {
+                        return o.isVreg() && !home.empty() && home[0] == '$' && home.find_first_of("(,") == std::string::npos &&
+                               directByte(o, 0) == home && directByte(o, 1) == directByte(nx->src2, 1);
+                    };
+                    const ir::Operand* other = isHome(inst.src1) ? &inst.src2 : isHome(inst.src2) ? &inst.src1 : nullptr;
+                    int uses = 0;
+                    if (other && currentFn_)
+                        for (const auto& b : currentFn_->blocks)
+                            for (const auto& i : b.insts)
+                                for (const ir::Operand* o : {&i.src1, &i.src2}) if (o->isVreg() && o->vregId == inst.dest.vregId) uses++;
+                    if (other && uses == 1 && kb_.byteZero(*other, 16, 1)) {
+                        std::string ob = directByte(*other, 0);
+                        if (!ob.empty() && ob.find_first_of("(,[") == std::string::npos && ob.find(".sp") == std::string::npos) {
+                            emit("lda " + ob, irDesc("high byte known 0: the low byte in place"));
+                            emit(std::string(inst.op == ir::Op::OR ? "ora " : "eor ") + home);
+                            emit("sta " + home);
+                            ms_.invalidateAll();
+                            storeCache_.vreg = UINT32_MAX;
+                            resultInAX_ = -1;
+                            lastCmp_.valid = false;
+                            skipInsts_ = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+
             // an int's bytes known 0 on one side (#350: y << 9 | x << 2): the
             // result's byte is the other side's (and: 0), built in A/X
             if ((inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR) && inst.dest.isVreg()) {
@@ -10786,6 +10852,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::ASR: {
             bool is32 = (inst.resultType == ir::Type::I32);
             if (emitQShiftInPlace(inst, inst.op == ir::Op::ASR ? "asrq" : "lsrq")) break;
+            if (emitWShiftInPlace(inst)) break;
             std::string mn;
             if (is32) mn = (inst.op == ir::Op::ASR) ? "asr.32 .AXYZ" : "lsr.32 .AXYZ";
             else mn = (inst.op == ir::Op::ASR) ? "asr.16 .AX" : "lsr.16 .AX";
