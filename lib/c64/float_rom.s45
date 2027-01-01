@@ -7,7 +7,9 @@
 ; The ROM routines are called directly (BASIC stays mapped in: crt0_c64.s45).
 ; - The zero page they use ($07-$2A, $4E-$72: FAC, ARG, their temporaries
 ;   and pointers) is the program's there (registers, parameters, blocks):
-;   each entry saves it first (__fr_enter) and puts it back (__fr_leave).
+;   each entry saves it first (__fr_enter) and puts it back (__fr_leave);
+;   add, subtract, multiply, divide and compare only the 26 bytes those
+;   routines write (__fr_enter_a / __fr_leave_a, #1377).
 ; - BASIC's error vector (IERROR, $0300) points here while a routine runs
 ;   (__fr_rom): an error (?OVERFLOW, ?ILLEGAL QUANTITY, ?DIVISION BY ZERO)
 ;   comes back with C set instead of ending the program at READY; the result
@@ -154,6 +156,64 @@ __fr_rom:
     rts
 
 ; ===========================================================================
+; __fr_enter_a / __fr_leave_a: as __fr_enter / __fr_leave for MOVFM, FADD,
+; FSUB, FMULT, FDIV, MOVMF and FCOMP only, which write no more of the zero
+; page than $22-$2A (INDEX1, INDEX2, RESHO), $56 and $61-$70 (FAC, ARG,
+; their signs, the rounding byte): 26 bytes, not 73 (#1377; measured on
+; mmemu's C64 over 6728 operand pairs each, overflow and division by zero
+; included, every other byte of $07-$2A / $4E-$72 unchanged)
+; ===========================================================================
+    .split "__fr_enter_a"
+.global __fr_enter_a, __fr_leave_a
+__fr_enter_a:
+    pha
+    txa
+    pha
+    ldx #$70 - $61
+@sf:
+    lda $61,x
+    sta __fr_shadow,x
+    dex
+    bpl @sf
+    ldx #$2A - $22
+@si:
+    lda $22,x
+    sta __fr_shadow + 16,x
+    dex
+    bpl @si
+    lda $56
+    sta __fr_shadow + 25
+    pla
+    tax
+    pla
+    rts
+
+__fr_leave_a:
+    php
+    pha
+    txa
+    pha
+    ldx #$70 - $61
+@rf:
+    lda __fr_shadow,x
+    sta $61,x
+    dex
+    bpl @rf
+    ldx #$2A - $22
+@ri:
+    lda __fr_shadow + 16,x
+    sta $22,x
+    dex
+    bpl @ri
+    lda __fr_shadow + 25
+    sta $56
+    pla
+    tax
+    pla
+    plp
+    rts
+
+; ===========================================================================
 ; __fr_bin: __float_a := __float_a op __float_b, op the ROM routine at A/X
 ; (FADD ... FDIV: FAC := (A/Y) op FAC). __fr_un: __float_a := f(__float_a),
 ; f the routine at A/X.
@@ -163,7 +223,7 @@ __fr_rom:
 __fr_bin:
     sta __fr_vec
     stx __fr_vec + 1
-    jsr __fr_enter
+    jsr __fr_enter_a
     lda #<__float_b
     ldy #>__float_b
     jsr MOVFM
@@ -175,7 +235,7 @@ __fr_bin:
     ldy #>__float_a
     jsr MOVMF
 @out:
-    jmp __fr_leave
+    jmp __fr_leave_a
 
     .split "__fr_un"
 .global __fr_un
@@ -379,14 +439,14 @@ __float_neg:
     .split "__float_cmp"
 .global __float_cmp
 __float_cmp:
-    jsr __fr_enter
+    jsr __fr_enter_a
     lda #<__float_a
     ldy #>__float_a
     jsr MOVFM
     lda #<__float_b
     ldy #>__float_b
     jsr FCOMP
-    jsr __fr_leave
+    jsr __fr_leave_a
     ora #0                  ; (N and Z from the result, as the MEGA65's)
     rts
 
