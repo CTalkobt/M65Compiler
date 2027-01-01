@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: ints shifted / stepped on their own bytes; signed x < 1 as a sign and zero test (#1345)
+
+- A leaf function's `int` local shifted left by 1..4 (`x <<= k`) is now shifted on its own bytes,
+  `asl`/`rol` per bit, with no temp and copy (the pool target a `long` already had).
+- `x -= 1` / `x += 1..2` on a value kept in its base-page home is `dew` / `inw` there.
+  - Not when the next instruction stores the result into another variable (`next = h->count + 1`):
+    that store is made by the add itself, and the source must keep its value.
+  - Not when the operand's bytes are not really there, as when a global is read directly.
+- Signed `x < 1` / `x >= 1` on an int kept in memory tests the sign and then for 0
+  (`lda hi; clc; bmi; ora lo; cmp #1`) instead of a 16-bit signed subtraction.
+- puff2 on the MEGA65: 12.79 → 11.54 s (decode's bit loop); the size is about the same. The other
+  benchmarks are unchanged.
+- New test `test_inplace16_xemu.c`.
+
 ### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
 
 - The unroller finds an inner loop by a branch back to a block of the body, not by its label: an inner
