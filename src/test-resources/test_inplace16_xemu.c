@@ -1,9 +1,9 @@
 /* test_inplace16_xemu.c — ints worked on their own bytes (#1345): a local
- * int computed once into the local (count = *next, code |= bit), shifted
- * left by 1..4 there (asl / rol), decremented / incremented there (dew /
- * inw) -- but not when the add's result is stored into another variable
- * (p + 2 into *q, h->count + 1 into next: p, h->count unchanged); signed x < 1 / x >= 1 as the sign and a
- * test for 0, unsigned as a test for 0. puff's decode and its bit reader.
+ * int shifted left by 1..4 there (asl / rol), decremented / incremented
+ * there (dew / inw) -- but not when the add's result is stored into another
+ * variable (p + 2 into *q, h->count + 1 into next: p, h->count unchanged);
+ * signed x < 1 / x >= 1 as the sign and a test for 0, unsigned as a test
+ * for 0. puff's decode and its bit reader.
  * Expected values computed outside cc45
  *
  * Results at $C0C0 (01 = pass):
