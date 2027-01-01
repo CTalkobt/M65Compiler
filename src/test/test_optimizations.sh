@@ -285,6 +285,28 @@ dls=$($CC -Roptir -S $T/dls.c -o $T/dls.s 2>&1)
 grep -q 'dead-store\] _f .*a store to a ' <<< "$dls" && pass || fail "a dead store to a local kept (#1390)"
 grep -q 'dead-store\] _h' <<< "$dls" && fail "a store read after the loop removed (#1390)" || pass
 
+# crc16 as Oscar64's (#1396): crc ^= b << 8 is lda / eor hi / sta hi; crc =
+# (crc << 1) ^ K a byte at a time (lda / asl a / eor / sta); the bit loop's
+# counter its own test (dex / bne, no txa), on the MEGA65 and the C64
+cat > $T/c16.c <<'EOF2'
+unsigned int crc16(const unsigned char *d, unsigned int n) {
+    unsigned int crc = 0, i; unsigned char j;
+    for (i = 0; i < n; i++) {
+        crc ^= (unsigned int)*d << 8;
+        for (j = 8; j; j--) { if ((crc & 0x8000) != 0) crc = (crc << 1) ^ 0x1021; else crc <<= 1; }
+        d++;
+    }
+    return crc;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c16.c -o $T/c16.o45 2>/dev/null; ./bin/objdump45 -d $T/c16.o45 > $T/c16.d
+    grep -A2 -E 'lda\s+\(\$[0-9a-f]+\),y' $T/c16.d | grep -A1 -E 'eor\s+\$' | grep -qE 'sta\s+\$' && pass || fail "${tg:-mega65}: crc16's crc ^= b << 8 not lda / eor / sta (#1396)"
+    grep -A2 -E 'asl\s+a$' $T/c16.d | grep -qE 'eor\s+#\$21' && pass || fail "${tg:-mega65}: crc16's (crc << 1) ^ K not a byte at a time (#1396)"
+    grep -qE 'pha|pla' $T/c16.d && fail "${tg:-mega65}: crc16 goes through the stack (#1396)" || pass
+    grep -A1 -E 'dex\s*$' $T/c16.d | grep -qE 'txa' && fail "${tg:-mega65}: crc16's bit loop reloads its counter (#1396)" || pass
+done
+
 # loop exit peeling (#1345): a while loop entered after a store its exit
 # reads -- the way past it peeled (the state kept in registers, bits(s, 1)
 # inlined as in puff2's decode); not with -fno-peel-loop-exits, at -O1 or

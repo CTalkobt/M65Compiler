@@ -39,6 +39,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   The other benchmarks are unchanged.
 - New test `test_exit_peel_xemu.c`.
 
+### cc45: crc16 as Oscar64's: shift and XOR a byte at a time, a byte XORed into the high byte in place; bit branches in ca45's liveness (#1396)
+
+- An int's `x = (x << 1) ^ K` (crc16's `crc = (crc << 1) ^ 0x1021`) is done a byte at a time:
+  `lda / asl a / eor / sta`, then `rol a` for the high byte. Before, it was shifted in place and then
+  both bytes were loaded, the low one through the stack.
+- `x ^= (unsigned)b << 8` and `x |= (unsigned)b << 8`, with `x` an int kept in the base page, are
+  `lda b / eor x+1 / sta x+1`: no temporary, no zero-extension.
+- ca45's liveness and its flag tracking use a `bbr`/`bbs`'s label, its second operand. Before, they read
+  the byte operand as the label. A loop that starts on a bit branch kept its counter's `txa` and a
+  dead `lda`.
+- The C64's `bit $nn / bpl` (its `bbr7`) doesn't read A when both paths set Z before testing it.
+- crc16 on the C64 goes from 3.83 to 2.34 s.
+- The suite's published times are real time x 5/6: its `tod_init(0)` runs the TOD clock in 60 Hz mode
+  on a PAL C64. On the same cycle-counting harness (`main45.c`, mmemu's C64), Oscar64 -O3 takes 2.08 s.
+
+
 ### cc45: ints shifted / stepped on their own bytes; signed x < 1 as a sign and zero test (#1345)
 
 - A leaf function's `int` local shifted left by 1..4 (`x <<= k`) is now shifted on its own bytes,
