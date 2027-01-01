@@ -807,6 +807,10 @@ void IRCodeGen::findPoolTargets(const ir::Function& fn) {
             case ir::Op::AND: case ir::Op::OR: case ir::Op::XOR: case ir::Op::ADD: return true;
             case ir::Op::SUB: case ir::Op::NOT: case ir::Op::NEG: return !r2;
             case ir::Op::SHR: case ir::Op::ASR: return !r2 && d.src2.isImm();
+            // (a long shifted left by 1..3: aslq on the local's bytes,
+            // emitQShiftInPlace -- CRC32's crc <<= 1, #1345)
+            case ir::Op::SHL: return !r2 && d.resultType == ir::Type::I32 && d.src2.isImm() &&
+                                     d.src2.immVal >= 1 && d.src2.immVal <= 3 && !opts_.isOff(CodegenOptions::INPLACE);
             default: return false;
         }
     };
@@ -5911,6 +5915,42 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // (p->m, a[3], v[i] with a constant index)
     foldedAddrs_.clear();
     chainSkip_.clear();
+    byteTests_.clear();
+    {
+        std::map<uint32_t, int> nUses;
+        for (const auto& blk : fn.blocks)
+            for (const auto& in : blk.insts) {
+                for (const ir::Operand* o : {&in.src1, &in.src2, &in.dest})
+                    if (o->isVreg() && (o != &in.dest || in.op == ir::Op::STORE || in.op == ir::Op::STORE_ZP)) nUses[o->vregId]++;
+                for (const auto& a : in.args) if (a.isVreg()) nUses[a.vregId]++;
+                for (const auto& ph : in.phiIncoming) if (ph.first.isVreg()) nUses[ph.first.vregId] += 2;
+            }
+        for (const auto& blk : fn.blocks)
+            for (size_t i = 0; i < blk.insts.size(); i++) {
+                const auto& in = blk.insts[i];
+                if (in.op != ir::Op::AND || !in.dest.isVreg() || !in.src1.isVreg() || !in.src2.isImm() ||
+                    (in.resultType != ir::Type::I32 && in.resultType != ir::Type::I16)) continue;
+                const int nb = in.resultType == ir::Type::I32 ? 4 : 2;
+                const uint64_t c = (uint64_t)in.src2.immVal & (nb == 4 ? 0xFFFFFFFFull : 0xFFFFull);
+                int k = -1;
+                for (int b = 0; b < nb; b++)
+                    if ((c >> (8 * b)) & 0xFF) { if (k >= 0) { k = -2; break; } k = b; }
+                const uint32_t d = in.dest.vregId, x = in.src1.vregId;
+                if (k < 0 || nUses[d] != 1 || fn.memoryVregs.count(x) || fn.volatileVregs.count(x)) continue;
+                auto xl = alloc_.getAlloc(x);
+                if ((xl.loc != VRegAllocator::IN_ZP && xl.loc != VRegAllocator::IN_FRAME) || ir::typeSize(xl.type) < nb) continue;
+                for (size_t j = i + 1; j < blk.insts.size(); j++) {
+                    const auto& u = blk.insts[j];
+                    if ((u.op == ir::Op::CMP_EQ || u.op == ir::Op::CMP_NE) && u.src1.isVreg() && u.src1.vregId == d &&
+                        u.src2.isImm() && u.src2.immVal == 0) {
+                        byteTests_[d] = {in.src1, k, (int)((c >> (8 * k)) & 0xFF)};
+                        break;
+                    }
+                    if (u.op == ir::Op::NOP) continue;
+                    break;   // (only right after it, nothing between)
+                }
+            }
+    }
     elemAbsY_.clear();
     zextSkip_.clear();
     inlineSites_.clear();
@@ -10018,6 +10058,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::AND:
         case ir::Op::OR:
         case ir::Op::XOR: {
+            if (inst.op == ir::Op::AND && inst.dest.isVreg() && byteTests_.count(inst.dest.vregId)) break;
             // A zero-extended byte (not emitted): with the other operand's
             // low byte (and: the high byte 0; xor: the other's high byte)
             if (inst.op != ir::Op::OR && (inst.resultType == ir::Type::I16 || inst.resultType == ir::Type::PTR)) {
@@ -11142,7 +11183,20 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             bool signTest = isSigned && src2IsConst && src2ConstVal == 0 &&
                             (inst.op == ir::Op::CMP_LT || inst.op == ir::Op::CMP_GE) &&
                             (inst.src1.type == ir::Type::I16 || inst.src1.type == ir::Type::I32) && !directZeroTest;
-            if (signTest) {
+            auto bt = inst.src1.isVreg() ? byteTests_.find(inst.src1.vregId) : byteTests_.end();
+            if (bt != byteTests_.end() && src2IsConst && src2ConstVal == 0 &&
+                (inst.op == ir::Op::CMP_EQ || inst.op == ir::Op::CMP_NE)) {
+                // (x & C) == 0 with C's bits in byte k: that byte of x and #C>>8k
+                std::string b = directByte(bt->second.x, bt->second.k);
+                if (!b.empty() && b[0] != '#') emit("lda " + b, irDesc("one byte of x & C"));
+                else {
+                    loadOperand(bt->second.x);
+                    static const char* sel[] = {"", "txa", "tya", "tza"};
+                    if (bt->second.k) emit(sel[bt->second.k], irDesc("one byte of x & C"));
+                }
+                emit("and #" + std::to_string(bt->second.mask));
+                ms_.invalidateAll();
+            } else if (signTest) {
                 int top = inst.src1.type == ir::Type::I32 ? 3 : 1;
                 std::string hb = inst.src1.isVreg() && !justStored(inst.src1.vregId) ? directByte(inst.src1, top) : "";
                 if (fuseNext && isBasePageAddr(hb)) {

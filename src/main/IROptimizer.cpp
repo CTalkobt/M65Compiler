@@ -574,6 +574,69 @@ static void reuseStripedLoads(Function& fn) {
     }
 }
 
+// &b[x + c] (an index plus a constant: a loop unrolled, b[k + j] with j
+// a constant in each copy) as &b[x] + c*s: the copies share &b[x] (CSE),
+// and the constant is the access's Y (ldy #c) -- AES's AddRoundKey, #1345
+void optimizeAddrElemConstIndex(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "CommonSubexprElim") || fn.noOptimize) continue;
+        // (by value, not pointers into the blocks: the rewrite below inserts)
+        std::map<uint32_t, int> nDefs, nUses;
+        std::map<uint32_t, Inst> defOf;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                if (in.dest.isVreg() && in.op != Op::STORE && in.op != Op::STORE_ZP) { nDefs[in.dest.vregId]++; defOf[in.dest.vregId] = in; }
+                for (const Operand* o : {&in.src1, &in.src2}) if (o->isVreg()) nUses[o->vregId]++;
+                for (const auto& a : in.args) if (a.isVreg()) nUses[a.vregId]++;
+                if ((in.op == Op::STORE || in.op == Op::STORE_ZP) && in.dest.isVreg()) nUses[in.dest.vregId]++;
+            }
+        for (auto& b : fn.blocks) {
+            std::vector<Inst> out;
+            out.reserve(b.insts.size());
+            for (const Inst& in : b.insts) {
+                auto keep = [&]() { out.push_back(in); };
+                // (a pointer base: a global's takes the constant as its offset
+                // already, name+c,y -- foldElemIndexOffset)
+                if (in.op != Op::ADDR_ELEM || !in.dest.isVreg() || in.args.size() != 1 || !in.args[0].isImm() ||
+                    !in.src2.isVreg() || in.elemOffset != 0 || !in.src1.isVreg()) { keep(); continue; }
+                int64_t s = in.args[0].immVal;
+                uint32_t t = in.src2.vregId;
+                auto dt = defOf.find(t);
+                if (s < 1 || s > 255 || dt == defOf.end() || nDefs[t] != 1 || nUses[t] != 1 ||
+                    fn.localSlotVregs.count(t) || fn.memoryVregs.count(t)) { keep(); continue; }
+                const Inst d = dt->second;
+                if (d.op != Op::ADD || d.resultType != Type::I16 || !d.src1.isVreg() || !d.src2.isImm()) { keep(); continue; }
+                int64_t c = d.src2.immVal & 0xFFFF;
+                const uint32_t x = d.src1.vregId;
+                // (x itself: a value at the ADDR_ELEM as at the ADD -- a temp
+                // defined once, not a variable's slot)
+                auto dx = defOf.find(x);
+                if (c < 1 || c * s > 255 || fn.localSlotVregs.count(x) || fn.memoryVregs.count(x) ||
+                    nDefs[x] != 1 || dx == defOf.end()) { keep(); continue; }
+                // (not a byte's extension: p[k + i] is (p + k),y with Y = i
+                // already, #1132)
+                if (dx->second.op == Op::ZEXT) { keep(); continue; }
+                uint32_t nv = fn.allocVreg();
+                fn.vregTypes[nv] = Type::PTR;
+                Inst ae = in;
+                ae.dest = Operand::vreg(nv, Type::PTR);
+                ae.src2 = d.src1;
+                Inst add = in;
+                add.op = Op::ADD;
+                add.resultType = Type::PTR;
+                add.src1 = Operand::vreg(nv, Type::PTR);
+                add.src2 = Operand::imm(c * s, Type::I16);
+                add.args.clear();
+                add.elemOffset = 0;
+                trace("addrc", fn.name, "&b[x + " + std::to_string(c) + "] as &b[x] + " + std::to_string(c * s), in.loc);
+                out.push_back(ae);
+                out.push_back(add);
+            }
+            b.insts.swap(out);
+        }
+    }
+}
+
 void optimizeCSE(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "CommonSubexprElim")) continue;
@@ -1007,6 +1070,19 @@ void optimizeCSE(Module& mod) {
                     const std::string& l = block.label;
                     bool arm = l.rfind("tern_then", 0) == 0 || l.rfind("tern_else", 0) == 0;
                     if (arm && predSet[blockIdx].size() == 1 && *predSet[blockIdx].begin() == D) shortCircuit = true;
+                }
+                // A loop body's unrolled copy entered only from the copy
+                // before it: the same counter's arithmetic in each (i * 4
+                // in AES's AddRoundKey, four times, #1345)
+                {
+                    auto copyOf = [](const std::string& l) {
+                        size_t u = l.rfind("_u");
+                        return u != std::string::npos && u + 2 < l.size() &&
+                               l.find_first_not_of("0123456789", u + 2) == std::string::npos;
+                    };
+                    if (copyOf(block.label) && D < nb && copyOf(fn.blocks[D].label) &&
+                        predSet[blockIdx].size() == 1 && *predSet[blockIdx].begin() == D)
+                        shortCircuit = true;
                 }
                 for (const auto& e : endExprs[D]) {
                     Op o = e.first.op;
@@ -8337,8 +8413,31 @@ void optimizeLoopUnroll(Module& mod) {
                     }
                 }
                 if (!ok) continue;
+                // Arithmetic that does not depend on the counter: once, not in
+                // each copy (CSE shares it between the copies, LICM hoists it:
+                // AES's RoundKey[round * 16 + i * 4 + j], #1345)
+                int invariantSize = 0;
+                if (!breaks) {
+                    std::set<uint32_t> dep{L.var};
+                    auto reads = [&](const Inst& i) {
+                        for (const Operand* o : {&i.src1, &i.src2}) if (o->isVreg() && dep.count(o->vregId)) return true;
+                        for (const auto& a2 : i.args) if (a2.isVreg() && dep.count(a2.vregId)) return true;
+                        return false;
+                    };
+                    for (size_t b = L.body; b < L.inc; b++)
+                        for (const auto& i : fn.blocks[b].insts) {
+                            if (i.op == Op::NOP) continue;
+                            bool pure = i.op == Op::ADD || i.op == Op::SUB || i.op == Op::MUL || i.op == Op::MUL_U ||
+                                        i.op == Op::SHL || i.op == Op::ZEXT || i.op == Op::SEXT || i.op == Op::TRUNC ||
+                                        i.op == Op::CONST || i.op == Op::ADDR_ELEM || i.op == Op::ADDR_GLOBAL;
+                            bool d = reads(i);
+                            if (i.dest.isVreg() && (d || !pure)) dep.insert(i.dest.vregId);
+                            if (pure && !d && i.dest.isVreg() && !fn.localSlotVregs.count(i.dest.vregId)) invariantSize++;
+                        }
+                }
                 // Estimate: about 4 bytes per IR instruction (and 2 per copy for a CONST/store)
-                int64_t bytes = (int64_t)L.values.size() * (size * 4 + (breaks ? 6 : 2));
+                int64_t bytes = (int64_t)L.values.size() * ((size - invariantSize) * 4 + (breaks ? 6 : 2)) +
+                                invariantSize * 4;
                 // (-O2's: a loop without calls, whose overhead is what unrolling saves)
                 if (small && (calls || L.values.size() > 4 || bytes > 2 * (int64_t)unrollMaxBytes)) continue;
                 if (!small && bytes > unrollMaxBytes) continue;
@@ -10570,12 +10669,16 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         {"BranchFolding",     optimizeBranchFold},
         // a variable assigned one constant before any read: the constant (#823)
         {"AlgebraicSimplify", optimizeConstVariables},
+        {"CommonSubexprElim", optimizeAddrElemConstIndex},
         {"CommonSubexprElim", optimizeCSE},
         // (after CSE: x / 3 and x % 3 of one x, one divide)
         {"StrengthReduction", optimizeShareDivMod},
         {"LICM",              optimizeLICM},
         // after it: b[x + j], x invariant, as (b + x)[j] (#1338)
         {"AddrElemSplit",     optimizeAddrElemSplit},
+        // again: what LICM hoisted out of a loop's unrolled copies, one
+        // computation each (AES's AddRoundKey: round * 16 four times, #1345)
+        {"CommonSubexprElim", optimizeCSE},
         // a global the loop reads and writes, in a temp for it (#1128)
         {"LICM",              optimizeLoopGlobals},
         // after LICM: g[r] hoisted out of an inner loop is reduced in the outer one

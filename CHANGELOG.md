@@ -4,6 +4,36 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: sxt.16 in 6 instructions (#1345)
+
+- `sxt.16` (A:X sign-extended into Y and Z) is `ldy #0; ldz #0; cpx #$80; bcc; dey; dez`: 10 bytes, not
+  13, and A is left alone (no `pha` / `pla`). Every `int` widened to `long` (puff2's `bits()`, on each bit).
+- MEGA65: puff2 13.81 → 13.68 s (30 bytes smaller), pi 9.29 → 8.99 s.
+
+### cc45: a long local shifted left by 1..3 in place (#1345)
+
+- `x <<= k` (k 1..3) on a `long` local of a leaf function kept in the base page is computed on its own bytes,
+  `aslq x` (k times), not loaded, shifted, stored to a temporary and copied back (`findPoolTargets` takes a
+  left shift as it took a right one). CRC32's `crc <<= 1`.
+- MEGA65: crc32 4.73 → 3.67 s; aes256 and puff2 21 bytes smaller. Test: `test_qshift_inplace_xemu.c`.
+
+### cc45: a bit test of a long or an int as one byte's (#1345)
+
+- `(x & C) != 0` / `== 0` with all of `C`'s bits in one byte of a 16- or 32-bit `x` (in the base page or the
+  frame) tests that byte, `lda x+k; and #c`, without the AND over every byte and the OR of the result's bytes
+  (CRC32's `crc & 0x80000000`: 3 instructions, not about 15).
+- MEGA65: crc32 7.39 → 4.73 s, crc16 5.11 → 4.10 s, aes256 and puff2 22 bytes smaller. mmemu's C64: crc32
+  14.77 → 10.66 s. Test: `test_byte_test_xemu.c`.
+
+### cc45: an unrolled loop's copies share their index arithmetic (#1345)
+
+- Loop unrolling's size estimate counts arithmetic that doesn't depend on the counter once, not in every copy:
+  AES's AddRoundKey (`rk[round * 16 + i * 4 + j]`) now unrolls over `j` at -O2.
+- `&b[x + c]` becomes `&b[x] + c` before CSE, and CSE carries cheap values from one unrolled copy into the
+  next: the copies share `&b[x]`, and each access is an `ldy #c`. CSE also runs again after AddrElemSplit.
+- MEGA65: aes256 16.02 → 14.83 s (+14 bytes). mmemu's C64: aes256 18.34 → 17.27 s, dhrystone 9.99 → 9.15 s.
+  Test: `test_unroll_cse_xemu.c`.
+
 ### cc45: faster C64 multiplies (#1368)
 
 - `--target=c64`: a multiply by a constant is shifts and adds of up to 64 bytes at `-O1`-`-O3` (speed first)
@@ -13,6 +43,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   multiplier until no bits are left, else up to its top byte (they always ran 16 / 32).
 - mmemu's C64: dhrystone 9.97 → 6.92 s (+186 B), fact 284.4 → 90.3 s, pi 152.4 → 123.6 s; the other
   benchmarks unchanged. Test `test_mulrounds_xemu.c` (16- and 32-bit products, constant and variable).
+
 
 ### cc45: copies sharing a location; post-increments sunk (#1353)
 
