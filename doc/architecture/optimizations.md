@@ -313,6 +313,11 @@ c-bench-64 against Oscar64 (#1345):
   `trunc`, `zext` or `sext` to read only a byte of its source whatever the
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
+- **CountDownByte** (#1345, inside LoopCountDown, `-fcount-down-byte`, from
+  `-O1`, not with `-g`): an `int` counter counted down over at most 255
+  trips, a local (not a parameter) read nowhere but its start, step and
+  test, becomes a byte (its slot's type and the start's store): `dec / bne`.
+  The trace adds "(a byte)".
 - **LoopCountDown, any body** (#1345): LoopCountDown's match
   (`matchForLoop(..., anyBody)`) accepts an increment block that also steps
   values other than the counter (add/sub/store/copy not touching it); they
