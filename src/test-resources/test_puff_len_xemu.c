@@ -14,7 +14,10 @@
  *   [2] | / ^ of a byte-sized value
  *   [3] right shifts in place
  *   [4] int loops of 255 trips (the count-down counter a byte) and 256
- *   [5..6] 0
+ *   [5] sieve_bit's flags[k / 8] &= ~bitv[k & 7]: the mask made at the
+ *       load, the byte read in place (LoadOpSink); |= and ^= alike; a mask
+ *       read from the array the loop writes, not moved past the store
+ *   [6] 0
  *   [7] $AA sentinel
  */
 #ifdef HOST
@@ -128,6 +131,30 @@ static U16 trips(void) {
     for (k = 1; k <= 200; k++) { *q = (U8)(*q + 3); q++; }
     return s;
 }
+static U8 fl[251];
+static const U8 bv[8] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80};
+static UI sieveb(UI size) {
+    UI i, k, prime, count = 1, h = 0;
+    for (i = 0; i < size / 8 + 1; i++) fl[i] = 0xFF;
+    for (i = 0; i < size; i++)
+        if (fl[i / 8] & bv[i & 7]) {
+            prime = i + i + 3;
+            for (k = i + prime; k < size; k += prime) fl[k / 8] &= (U8)~bv[k & 7];
+            count++;
+        }
+    for (i = 0; i < size / 8 + 1; i++) h = (UI)(h * 7 + fl[i]);
+    return (UI)(count + h);
+}
+static UI orxor(UI n) {
+    UI k, h = 0;
+    for (k = 0; k < n; k += 3) fl[k / 8] |= bv[k & 7];
+    for (k = 1; k < n; k += 5) fl[k / 8] ^= bv[(k + 2) & 7];
+    /* the mask read from fl, which the store before the load writes: it
+     * stays before that store */
+    for (k = 0; k + 9 < n; k++) { U8 m = fl[k / 8 + 1]; fl[k / 8 + 1] = (U8)(m + 1); fl[k / 8] &= (U8)~m; }
+    for (k = 0; k < n / 8 + 1; k++) h = (UI)(h * 5 + fl[k]);
+    return h;
+}
 static const S16 seq[12] = {3, 9, 15, 1, 22, 8, 4, 30, 2, 6, 11, 5};
 int main(void) {
     struct st s = {0, 0, 0}, s2 = {7, 0x5A5A, 3};
@@ -151,6 +178,11 @@ int main(void) {
     OUT[3] = shr(-12345, 54321, 6) == 0xDD8B && shr(32767, 65535, 16) == 0xD5E0 && shr(-1, 1, 3) == 0xFF23;
     for (i = 0; i < 40; i++) tb[i] = (U8)(i * 5);
     OUT[4] = trips() == 0x357F && trips() == 0xBE27 && tb[1] == 11 && tb[200] == 6;
+#ifdef HOST
+    { UI a1 = sieveb(2000), a2 = sieveb(999), a3 = orxor(1000); printf("sieve %04X %04X %04X\n", a1, a2, a3); }
+#else
+    OUT[5] = sieveb(2000) == 0xC118 && sieveb(999) == 0xFFCF && orxor(1000) == 0x439B;
+#endif
 #ifdef HOST
     for (i = 0; i < 40; i++) tb[i] = (U8)(i * 5);
     for (i = 40; i < 255; i++) tb[i] = 0;

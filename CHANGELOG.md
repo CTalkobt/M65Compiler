@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: (load p) op m with m made at the load, the byte read in place (#1345)
+
+- New IR pass **`-fsink-load-ops`** (from `-O1`). It applies to `y = (load p) op m` on bytes, where `m` is a
+  temporary read only by the op. `m`'s computation moves down to the load, so `m` is in A at the op and the byte
+  is read in place. sieve_bit's `flags[k / 8] &= ~bitv[k & 7]` was: the mask made first and stored, then
+  `lda (p),y / and tmp / sta (p),y`. It is now `lda bitv,x / eor #$ff / and (p),y / sta (p),y`.
+- The in-place read (`planLoadOp`) now also accepts a pointer that is a global's element address (`&flags[i]`).
+- sieve_bit on the MEGA65: 18.78 → 18.67 s (−3 bytes). The other benchmarks are unchanged.
+- `test_puff_len_xemu.c` gains result byte [5]: a sieve, `|=` and `^=` of table masks, and a mask read from the
+  array the loop writes (its load stays before the store).
+
 ### cc45: a counted-down int loop of at most 255 trips counts in a byte (#1345)
 
 - New IR option **`-fcount-down-byte`** (from `-O1`; off with `-g`, where the debugger reads the variable's two

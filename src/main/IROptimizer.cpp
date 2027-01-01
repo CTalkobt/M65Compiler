@@ -9939,6 +9939,124 @@ void foldGlobalOffsetAccess(Module& mod) {
 // A/X first is the one already there; ca45 then drops its store and reload
 // (#350: y << 9 | x << 2 stored x << 2 and loaded y << 9 back). Runs last,
 // on the order code generation sees. Under AlgebraicSimplify's switch.
+// LoadOpSink (#1345): y = (load p) op m, a byte, m computed earlier in the
+// block and read only there: m's computation moved down to just before the
+// load, so the code generator has m in A at the op and reads the byte in
+// place (lda bitv,x / eor #$ff / and (p),y, planLoadOp), not m through a
+// temporary. sieve_bit's flags[k / 8] &= ~bitv[k & 7]: the mask was made
+// before the address. Only temporaries defined and read once move; not past
+// anything that writes what they read, nor a load past a store or a call
+static bool lsPure(Op op) {
+    switch (op) {
+        case Op::CONST: case Op::ADD: case Op::SUB: case Op::AND: case Op::OR: case Op::XOR:
+        case Op::SHL: case Op::SHR: case Op::LSL: case Op::LSR: case Op::ASR: case Op::NOT: case Op::NEG:
+        case Op::ZEXT: case Op::SEXT: case Op::TRUNC: case Op::COPY:
+        case Op::CMP_EQ: case Op::CMP_NE: case Op::CMP_LT: case Op::CMP_LE: case Op::CMP_GT: case Op::CMP_GE:
+        case Op::CMP_LTU: case Op::CMP_LEU: case Op::CMP_GTU: case Op::CMP_GEU:
+        case Op::ADDR_ELEM: case Op::ADDR_GLOBAL: case Op::ADDR_LOCAL: case Op::NOP:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void lsForReads(const Inst& in, const std::function<void(uint32_t)>& f) {
+    if (in.src1.isVreg()) f(in.src1.vregId);
+    if (in.src2.isVreg()) f(in.src2.vregId);
+    for (const auto& a : in.args) if (a.isVreg()) f(a.vregId);
+    if (in.op == Op::STORE && in.dest.isVreg()) f(in.dest.vregId);   // (its address)
+}
+
+void optimizeLoadOpSink(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (fn.noOptimize || !runOn(fn, "LoadOpSink")) continue;
+        std::map<uint32_t, int> uses, defs;
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                lsForReads(in, [&](uint32_t v) { uses[v]++; });
+                if (in.dest.isVreg() && in.op != Op::STORE) defs[in.dest.vregId]++;
+            }
+        auto temp = [&](uint32_t v) {
+            return v >= fn.paramTypes.size() && !fn.localSlotVregs.count(v) && !fn.memoryVregs.count(v) &&
+                   defs[v] == 1 && uses[v] == 1;
+        };
+        for (auto& b : fn.blocks) {
+            auto& in = b.insts;
+            for (size_t i = 0; i < in.size(); i++) {
+                const Inst& L = in[i];
+                if (L.op != Op::LOAD || L.resultType != Type::I8 || !L.dest.isVreg() || !L.src1.isVreg() ||
+                    !L.args.empty() || L.elemOffset != 0 || !L.asmText.empty())
+                    continue;
+                size_t j = i + 1;
+                while (j < in.size() && in[j].op == Op::NOP) j++;
+                if (j >= in.size()) continue;
+                const Inst& X = in[j];
+                if ((X.op != Op::AND && X.op != Op::OR && X.op != Op::XOR && X.op != Op::ADD) ||
+                    X.resultType != Type::I8 || !X.dest.isVreg() || !X.args.empty())
+                    continue;
+                const uint32_t v = L.dest.vregId;
+                bool s1 = X.src1.isVreg() && X.src1.vregId == v, s2 = X.src2.isVreg() && X.src2.vregId == v;
+                if (s1 == s2) continue;
+                const Operand& o = s1 ? X.src2 : X.src1;
+                if (!o.isVreg() || o.vregId == L.src1.vregId || !temp(o.vregId)) continue;
+                // the chain: o's definition and, back from it, those of the
+                // temporaries it reads that nothing else reads
+                std::set<uint32_t> want{o.vregId};
+                std::vector<size_t> chain;
+                bool ok = true;
+                for (size_t k = i; k-- > 0 && ok;) {
+                    const Inst& m = in[k];
+                    if (!m.dest.isVreg() || m.op == Op::STORE || !want.count(m.dest.vregId)) continue;
+                    want.erase(m.dest.vregId);
+                    if (!(lsPure(m.op) || m.op == Op::LOAD)) { ok = false; break; }
+                    if (m.op == Op::LOAD) {
+                        if ((m.src1.isVreg() && fn.volatileVregs.count(m.src1.vregId)) ||
+                            (m.src1.kind == OperandKind::GLOBAL && mod.volatileGlobals.count(m.src1.name)) ||
+                            (m.src1.kind != OperandKind::GLOBAL && m.src1.kind != OperandKind::VREG)) { ok = false; break; }
+                    }
+                    chain.push_back(k);
+                    lsForReads(m, [&](uint32_t r) {
+                        if (temp(r)) want.insert(r);
+                    });
+                    if (want.empty()) break;
+                }
+                // (a temporary read by the chain whose definition is not in
+                // this block before it stays where it is: an input)
+                if (!ok || chain.empty() || chain.front() + 1 == i) continue;
+                std::sort(chain.begin(), chain.end());
+                std::set<size_t> inChain(chain.begin(), chain.end());
+                for (size_t a : chain) {
+                    const Inst& m = in[a];
+                    std::set<uint32_t> reads;
+                    lsForReads(m, [&](uint32_t r) { reads.insert(r); });
+                    for (size_t t = a + 1; t < i && ok; t++) {
+                        if (inChain.count(t)) continue;
+                        const Inst& T = in[t];
+                        if (T.dest.isVreg() && T.op != Op::STORE && reads.count(T.dest.vregId)) ok = false;
+                        if (m.op == Op::LOAD && !(lsPure(T.op) || T.op == Op::LOAD)) ok = false;
+                        // (nothing between reads what moves: it is read once, by the chain or the op)
+                        bool readsM = false;
+                        lsForReads(T, [&](uint32_t r) { if (r == m.dest.vregId) readsM = true; });
+                        if (readsM) ok = false;
+                    }
+                    if (!ok) break;
+                }
+                if (!ok) continue;
+                const uint32_t ov = o.vregId;
+                const SourceLoc xl = X.loc;
+                std::vector<Inst> moved;
+                for (size_t a : chain) moved.push_back(in[a]);
+                for (size_t a = chain.size(); a-- > 0;) in.erase(in.begin() + chain[a]);
+                size_t at = i - chain.size();
+                in.insert(in.begin() + at, moved.begin(), moved.end());
+                trace("loadopsink", fn.name, "v" + std::to_string(ov) + "'s " + std::to_string(moved.size()) +
+                      " instruction(s) moved down to the load of v" + std::to_string(v), xl);
+                i = at + moved.size();   // (the load, now here)
+            }
+        }
+    }
+}
+
 void orderCommutativeOperands(Module& mod) {
     for (auto& fn : mod.functions) {
         if (!runOn(fn, "AlgebraicSimplify")) continue;
@@ -11596,6 +11714,8 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         foldNegOffset(mod);
         removeDeadTemps(mod);
         orderCommutativeOperands(mod);
+        // (last: the IR the code generator sees, #1345)
+        optimizeLoadOpSink(mod);
     }
     // last: the blocks __unlikely / __likely say are cold at the end (loop
     // rotation follows in generateAssembly)
