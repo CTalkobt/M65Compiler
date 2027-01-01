@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
+
+- A byte table read at a byte index held in the base page is `ldx k / lda tbl,x` (not Y) when a later access
+  in the block goes through a pointer in the base page. Y stays for its `(p),y`, and `ldy #0` can move out of
+  a loop. Elsewhere it is Y as before: `__inline_var`'s loops keep their index in X.
+- `p[k]` through `(p),y` with Y = k now also applies when the address is used more than once (read and written)
+  and `p` is a register variable. This needs the access to be in a loop that never writes `p` and has no call,
+  so `p` is live all round the loop.
+- SubBytes written as one loop is now `ldy #0 / lda (p),y / tax / lda sbox,x / sta (p),y / iny / cpy #16 / bcc`.
+- Benchmarks on the MEGA65: aes256 12.34 → 12.23 s (−64 bytes), sieve_bit 20.00 → 19.68 s. The others are
+  unchanged.
+- New test `test_table_x_xemu.c`.
+
 ### C64: float multiply in RAM, the ROM's result bit for bit; float copies in loops inline at -O2 (#1403)
 
 - `__float_mul` (`--target=c64`) no longer calls the BASIC ROM's FMULT. FMULT's shift-and-add
@@ -18,6 +31,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - `-ffloat-copy-call`: at `-O1` / `-O2` a copy inside a loop stays a loop (as multiplies are calls
   only outside loops); `-Os` as before.
 - pow on the C64 goes from 19.3 to 11.1 s (Oscar64: 4.25 s, with 32-bit floats).
+
 
 ### Benchmarks: unreached functions dropped (#1345)
 

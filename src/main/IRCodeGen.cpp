@@ -2055,6 +2055,36 @@ std::map<std::string, std::pair<uint8_t, uint8_t>> IRCodeGen::clobberFixes() con
     return fixes;
 }
 
+// A later access of the block through a folded pointer address ((p),y: Y
+// its index or offset), before any call: a byte table read before it then
+// takes X, leaving Y to it (#1345)
+bool IRCodeGen::yAccessLater() const {
+    if (!currentFn_) return false;
+    const auto& block = currentFn_->blocks[currentBlockIdx_];
+    for (size_t k = currentInstInBlock_ + 1; k < block.insts.size(); k++) {
+        const ir::Inst& x = block.insts[k];
+        if (x.op == ir::Op::CALL || x.op == ir::Op::CALL_VOID || x.op == ir::Op::CALL_INDIRECT ||
+            x.op == ir::Op::ASM_INLINE)
+            return false;
+        if (x.op == ir::Op::LOAD && x.src1.isVreg() && foldedAddrs_.count(x.src1.vregId)) return true;
+        if (x.op == ir::Op::STORE && x.src2.isVreg() && foldedAddrs_.count(x.src2.vregId)) return true;
+        // (a fused element access with a wide index: its address built in
+        // the base page, then (zp),y)
+        if ((x.op == ir::Op::LOAD || x.op == ir::Op::STORE) && x.args.size() >= 2 && x.args[1].isVreg() &&
+            alloc_.getAlloc(x.args[1].vregId).type != ir::Type::I8)
+            return true;
+        // (through a computed pointer -- not a variable, not an element kept
+        // as base+off,y / patched into the instruction: (zp),y, sieve_bit's
+        // flags[k >> 3] read and written)
+        const ir::Operand* ad = x.op == ir::Op::LOAD ? &x.src1 : x.op == ir::Op::STORE ? &x.src2 : nullptr;
+        if (ad && x.args.empty() && ad->isVreg() && !currentFn_->localSlotVregs.count(ad->vregId) &&
+            !currentFn_->memoryVregs.count(ad->vregId) && !elemAbsY_.count(ad->vregId) &&
+            !globalLoadAlias_.count(ad->vregId) && alloc_.getAlloc(ad->vregId).loc == VRegAllocator::IN_ZP)
+            return true;
+    }
+    return false;
+}
+
 const ir::Inst* IRCodeGen::peekNextInst() const {
     if (!currentFn_) return nullptr;
     const auto& block = currentFn_->blocks[currentBlockIdx_];
@@ -6261,6 +6291,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         }
         // (an element of a pointer's row by a for-loop counter: its largest value)
         const auto counterMax = ir::forCounterMax(fn);
+        std::unique_ptr<std::map<size_t, std::set<size_t>>> loopsOf;   // (natural loops, when needed)
         // A temporary (not a variable) keeps its place from its definition up
         // to its last use, which the allocator stretches over a loop it is
         // used in (a row address hoisted before the loop): the accesses at
@@ -6395,9 +6426,32 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
                         if (bytes) ok = false;
                     }
                     if (ok && regVregs_.count(base)) {
-                        if (uit->second.size() != 1) ok = false;
-                        for (size_t k = i + 1; ok && k < uit->second[0].idx; k++)
-                            if (insts[k].op != ir::Op::NOP) ok = false;
+                        // (more than one access: when the ADDR_ELEM is in a
+                        // loop that never writes the base, the base is live
+                        // all round it, its slot nobody else's -- SubBytes'
+                        // p[k] = sbox[p[k]], #1345)
+                        bool liveRound = false;
+                        if (uit->second.size() > 1) {
+                            if (!loopsOf) loopsOf = std::make_unique<std::map<size_t, std::set<size_t>>>(ir::naturalLoops(fn));
+                            for (const auto& [h, lb] : *loopsOf) {
+                                if (!lb.count(b) || liveRound) continue;
+                                bool w = false;
+                                for (size_t x : lb)
+                                    for (const auto& y : fn.blocks[x].insts) {
+                                        if (y.op == ir::Op::STORE && y.src2.isVreg() && y.src2.vregId == base) w = true;
+                                        if (y.op != ir::Op::STORE && y.dest.isVreg() && y.dest.vregId == base) w = true;
+                                        if (y.op == ir::Op::ADDR_LOCAL && y.src1.isVreg() && y.src1.vregId == base) w = true;
+                                        if (y.op == ir::Op::CALL || y.op == ir::Op::CALL_VOID || y.op == ir::Op::CALL_INDIRECT ||
+                                            y.op == ir::Op::ASM_INLINE) w = true;
+                                    }
+                                if (!w) liveRound = true;
+                            }
+                        }
+                        if (!liveRound) {
+                            if (uit->second.size() != 1) ok = false;
+                            for (size_t k = i + 1; ok && k < uit->second[0].idx; k++)
+                                if (insts[k].op != ir::Op::NOP) ok = false;
+                        }
                     }
                     // (a temporary base, a row address hoisted before the loop:
                     // its range must cover every access, #1338)
@@ -12025,6 +12079,24 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     inst.resultType == ir::Type::PTR) {
                     std::string op;
                     int es = inst.resultType == ir::Type::I8 ? 1 : 2;
+                    // (a byte table at a byte index in the base page, a (p),y
+                    // access after it in the block: X, not Y -- Y stays for
+                    // it: SubBytes' p[k] = sbox[p[k]], #1345)
+                    if (es == 1 && stride == 1 && index.isVreg() && alloc_.getAlloc(index.vregId).type == ir::Type::I8 &&
+                        arrayYOk(base, index, stride, inst.elemOffset, es) && !opts_.isOff(CodegenOptions::INPLACE) &&
+                        yAccessLater()) {
+                        std::string direct = directBase(index.vregId);
+                        if (!direct.empty() && direct[0] == '$') {
+                            std::string tb = inst.elemOffset ? base.name + "+" + std::to_string(inst.elemOffset) : base.name;
+                            emit("ldx " + direct, "the index (" + base.name + "+off,x: Y kept)");
+                            emit("lda " + tb + ",x");
+                            emit("ldx #0");
+                            elemCache_.valid = false;
+                            if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                            ms_.invalidateAll();
+                            break;
+                        }
+                    }
                     if (smallArrayY(base, index, stride, inst.elemOffset, es, op)) {
                         if (es == 1) { emit("lda " + op + ",y"); emit("ldx #0"); }
                         else { emit("lda " + op + ",y"); emit("ldx " + op + "+1,y"); }
