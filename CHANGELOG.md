@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64 heap: malloc no longer writes $02 / $0B; the heap ends below the software stack (#1393)
+
+- `malloc`'s block split stashed its remainder in `$0B` and `$02`, bytes its `.zp_clobbers` doesn't
+  list: on the C64 `$02` is the Z register, where compiled code keeps locals, so a split changed a
+  caller's variable. The remainder is kept in `$14`/`$15` now.
+- The C64's heap ended at `$C000` (malloc's default with the 8-bit stack): over `$A000-$BFFF`, which
+  reads as BASIC's ROM, and over the software stack, which grows down from `$A000`. crt0_c64 ends it
+  4 KB below `__soft_stack_top` (`$9000`); a program that moves the software stack sets `__heap_end` too.
+- Both were found through `test_vec` on the C64, which failed or passed as the library's size changed.
+
 ### C64: a 16-bit division of two bytes a byte at a time (#1390)
 
 - `__udiv16` (behind `/`, `%` and their signed forms on the C64): a dividend and a divisor both below 256

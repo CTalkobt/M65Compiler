@@ -6,7 +6,7 @@
 ;   [Size] (2 bytes) — bit 0 is 1 if allocated, 0 if free.
 ;   [Next] (2 bytes) — pointer to next free block (only if free).
 ;
-; Internal ZP usage: $10-$0B (after reading params from ZP block)
+; Internal ZP usage: $10-$17 (after reading params from ZP block)
 
 ; no calls through pointers here (ln45's call graph)
 
@@ -118,28 +118,28 @@ proc _malloc
 
 @found:
     ; Found! (Y:X) = current size, ($17:$16) = req size
-    ; Check for split: remainder >= 4?
+    ; Check for split: remainder >= 4? (the remainder in $14/$15, bytes
+    ; this routine clobbers: not $02, the C64's Z register, nor $0B, #1393)
     txa
     sec
     sbc $16
-    sta $0B                 ; remainder low (using extra ZP)
+    sta $14                 ; remainder low
     tya
     sbc $17
-    pha                     ; remainder high (on stack temporarily)
-
-    ora $0B
-    beq @exact_match_pop
-
-    pla                     ; remainder high
-    pha
-    bne @do_split_pop
-    lda $0B
+    sta $15                 ; remainder high
+    ora $14
+    beq @exact_match
+    lda $15
+    bne @do_split
+    lda $14
     cmp #4
-    bcc @exact_match_pop
+    bcc @exact_match
 
-@do_split_pop:
-    pla                     ; remainder high -> use in split
-    sta $02                 ; stash remainder high in scratch
+@do_split:
+    lda $15                 ; the remainder on the stack: $14/$15 the new block
+    pha
+    lda $14
+    pha
 
     ; Split: new free block at curr + req_size
     lda $10
@@ -152,10 +152,10 @@ proc _malloc
 
     ; new_free->size = remainder
     ldy #0
-    lda $0B
+    pla                     ; remainder low
     sta ($14),y
     iny
-    lda $02                 ; remainder high
+    pla                     ; remainder high
     sta ($14),y
 
     ; new_free->next = curr->next
@@ -184,8 +184,7 @@ proc _malloc
     sta ($12),y
     bra @mark_used
 
-@exact_match_pop:
-    pla                     ; discard remainder high from stack
+@exact_match:
     ; Remove curr from free list: $14/$15 = curr->next (not in Y:X: Y is
     ; the index of the stores below, which lost the high byte)
     ldy #2
