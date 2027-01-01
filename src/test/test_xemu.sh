@@ -476,6 +476,13 @@ for mcmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     xemu_case "FAIL: test_member_chain_xemu.c $mhname (compilation/linking failed)" "src/test-resources/test_member_chain_xemu.c" "build/test/test_member_chain_${mhname}_xemu.prg" "$mhflags" -- "test_member_chain_$mhname" "build/test/test_member_chain_${mhname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
 done
 
+# Test: multiplies by constants and variables (#1368)
+for mrmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r mrname mrflags <<< "$mrmode"
+    echo "Testing test_mulrounds_xemu.c ($mrname)..."
+    xemu_case "FAIL: test_mulrounds_xemu.c $mrname (compilation/linking failed)" "src/test-resources/test_mulrounds_xemu.c" "build/test/test_mulrounds_${mrname}_xemu.prg" "$mrflags" -- "test_mulrounds_$mrname" "build/test/test_mulrounds_${mrname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a struct with run-time member sizes in an inlined function (#1359)
 for vsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vsname vsflags <<< "$vsmode"
@@ -4934,6 +4941,29 @@ for ucmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_unroll_cse_xemu.c $ucname (compilation/linking failed)" "src/test-resources/test_unroll_cse_xemu.c" "build/test/test_unroll_cse_${ucname}_xemu.prg" "$ucflags" -- "test_unroll_cse_$ucname" "build/test/test_unroll_cse_${ucname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: x & C == / != 0 with C in one byte: that byte tested (#1345)
+for btmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r btname btflags <<< "$btmode"
+    echo "Testing test_byte_test_xemu.c ($btname)..."
+    xemu_case "FAIL: test_byte_test_xemu.c $btname (compilation/linking failed)" "src/test-resources/test_byte_test_xemu.c" "build/test/test_byte_test_${btname}_xemu.prg" "$btflags" -- "test_byte_test_$btname" "build/test/test_byte_test_${btname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
+# Test: a long local shifted left by 1..3 in place, aslq (#1345)
+for qsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r qsname qsflags <<< "$qsmode"
+    echo "Testing test_qshift_inplace_xemu.c ($qsname)..."
+    xemu_case "FAIL: test_qshift_inplace_xemu.c $qsname (compilation/linking failed)" "src/test-resources/test_qshift_inplace_xemu.c" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "$qsflags" -- "test_qshift_inplace_$qsname" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
+# Test: a field kept in a temp for a loop, its inner loop (large, maybe not
+# run) reading through a char pointer that may be it: stored back before the
+# read, not on each way in (puff2's bits(), #1345)
+for spmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r spname spflags <<< "$spmode"
+    echo "Testing test_sp_flush_xemu.c ($spname)..."
+    xemu_case "FAIL: test_sp_flush_xemu.c $spname (compilation/linking failed)" "src/test-resources/test_sp_flush_xemu.c" "build/test/test_sp_flush_${spname}_xemu.prg" "$spflags" -- "test_sp_flush_$spname" "build/test/test_sp_flush_${spname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"
@@ -5722,6 +5752,16 @@ for dmmode in "zp|" "stack|-fno-zpcall"; do
         echo "FAIL: test_dma_mem_xemu.c $dmname (compilation/linking failed)"
         failed=$((failed + 1))
     fi
+done
+
+# Test: the faster strcmp, strcpy, memcpy and divisions (#1370): lengths
+# around pages and pairs, strcpy's return value past a page, strcpy of a
+# literal (a memcpy from -O2 on the MEGA65, not at -Os), dividends with zero
+# high bytes
+for sfmode in "zp|" "stack|-fno-zpcall" "o3|-O3" "os|-Os"; do
+    IFS='|' read -r sfname sfflags <<< "$sfmode"
+    echo "Testing test_strmem_fast_xemu.c ($sfname)..."
+    xemu_case "FAIL: test_strmem_fast_xemu.c $sfname (compilation/linking failed)" "src/test-resources/test_strmem_fast_xemu.c" "build/test/test_strmem_fast_${sfname}_xemu.prg" "$sfflags" -- "test_strmem_fast_$sfname" "build/test/test_strmem_fast_${sfname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
 # Test: arguments converted to the parameter's type: an integer to a wide

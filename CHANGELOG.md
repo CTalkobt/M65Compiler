@@ -4,11 +4,52 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a promoted field stored back inside a large inner loop (#1345)
+
+- Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another
+  pointer, the temp used to be stored back (if it had changed) on each way into that inner loop.
+- When the inner loop is large (its cost, weighting a long's operation 4 and a shift by a variable 16 more,
+  at least 32), it is now stored back just before the read instead: a compare each pass, a store once. An
+  inner loop that often runs no times (puff2's refill of its bit buffer) no longer stores on each way in.
+- MEGA65: puff2 13.68 → 12.79 s.
+
+### ca45: sxt.16 in 6 instructions (#1345)
+
+- `sxt.16` (A:X sign-extended into Y and Z) is `ldy #0; ldz #0; cpx #$80; bcc; dey; dez`: 10 bytes, not
+  13, and A is left alone (no `pha` / `pla`). Every `int` widened to `long` (puff2's `bits()`, on each bit).
+- MEGA65: puff2 13.81 → 13.68 s (30 bytes smaller), pi 9.29 → 8.99 s.
+
+### cc45: a long local shifted left by 1..3 in place (#1345)
+
+- `x <<= k` (k 1..3) on a `long` local of a leaf function kept in the base page is computed on its own bytes,
+  `aslq x` (k times), not loaded, shifted, stored to a temporary and copied back (`findPoolTargets` takes a
+  left shift as it took a right one). CRC32's `crc <<= 1`.
+- MEGA65: crc32 4.73 → 3.67 s; aes256 and puff2 21 bytes smaller. Test: `test_qshift_inplace_xemu.c`.
+
+### cc45: a bit test of a long or an int as one byte's (#1345)
+
+- `(x & C) != 0` / `== 0` with all of `C`'s bits in one byte of a 16- or 32-bit `x` (in the base page or the
+  frame) tests that byte, `lda x+k; and #c`, without the AND over every byte and the OR of the result's bytes
+  (CRC32's `crc & 0x80000000`: 3 instructions, not about 15).
+- MEGA65: crc32 7.39 → 4.73 s, crc16 5.11 → 4.10 s, aes256 and puff2 22 bytes smaller. mmemu's C64: crc32
+  14.77 → 10.66 s. Test: `test_byte_test_xemu.c`.
+
+### cc45: parameters copied inline at -O1 / -O2 (#1369)
+
+- A ZP-convention function's entry copies its parameters into its storage with `lda` / `sta` at `-O1` and
+  `-O2`, as at `-O3`: the `__zp_args` list (`-fzp-args`) is kept for `-Os` (and the switch or
+  `optimize(zp-args)`). About 160 cycles a call faster, and with `__zp_args` no longer linked smaller too:
+  MEGA65 dhrystone 4.442 → 4.064 s and 39 bytes smaller, fact 36.15 → 33.56 s; 10 of the 11 benchmarks
+  33-48 bytes smaller (pow 61 larger), none slower. The stack convention's `__sac_args` lists are as before.
+- ca45 no longer keeps a register across a call of a weak function on the strength of its body in the same
+  file: another object may replace it (`cbm_open` lost its file name after `__lfn_keep`, an empty weak stub).
+
 ### cc45: nested members of a parameter from the parameter (#1371)
 
 - `(x + c1) + c2` becomes `x + (c1 + c2)` also when `x` is a parameter nothing writes (no assignment, no
   store into it, its address not taken): `p->v.b = 5` is `sta ($10),y` with `ldy #6`, no `p + 4` built and
   kept. Test `test_member_chain_xemu.c` (a parameter changed between the members, one whose address is taken).
+
 
 ### cc45: an unrolled loop's copies share their index arithmetic (#1345)
 
@@ -18,6 +59,37 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   next: the copies share `&b[x]`, and each access is an `ldy #c`. CSE also runs again after AddrElemSplit.
 - MEGA65: aes256 16.02 → 14.83 s (+14 bytes). mmemu's C64: aes256 18.34 → 17.27 s, dhrystone 9.99 → 9.15 s.
   Test: `test_unroll_cse_xemu.c`.
+
+### cc45: faster C64 multiplies (#1368)
+
+- `--target=c64`: a multiply by a constant is shifts and adds of up to 64 bytes at `-O1`-`-O3` (speed first)
+  instead of a call of `__mul16`; `-Os`, `-fmul-call` and size budgets keep the call unless the shifts are no
+  bigger.
+- The C64 library's `__mul16` and `__mul32` run only as many rounds as the multiplier needs: with a byte
+  multiplier until no bits are left, else up to its top byte (they always ran 16 / 32).
+- mmemu's C64: dhrystone 9.97 → 6.92 s (+186 B), fact 284.4 → 90.3 s, pi 152.4 → 123.6 s; the other
+  benchmarks unchanged. Test `test_mulrounds_xemu.c` (16- and 32-bit products, constant and variable).
+
+### cc45: faster string copies and compares; C64 divide (#1370)
+
+- `strcpy(d, "lit")` is `memcpy(d, "lit", length + 1)` from `-O2` for the MEGA65 (not at `-Os`; it was `-O3` only):
+  8 bytes more a call, but the DMA copy is about 4 times as fast for 31 bytes, and a program whose `strcpy` calls all
+  go no longer links it. `--target=c64` keeps it at `-O3`: its `memcpy` is a loop no faster than `strcpy`'s.
+- The MEGA65's `memcpy` fills in its DMA job itself (straight-line, `__ovl_dma_fix` only with mapped overlays), not
+  through `__dma_mem`'s loop over the two addresses: about 120 cycles of setup at 1 MHz, not 180. A CPU loop for
+  short copies was measured too: only up to 3 bytes faster, and it slowed every other copy, so it is not used.
+- `strcmp` reads each byte of the first string once (it read it twice), two bytes a pass; `strcpy` two bytes a pass.
+  `strcpy` returned the destination 256 higher for each page copied (a string of 256 bytes or more): now the
+  destination given.
+- The C64's `memcpy` copies two bytes a pass (14.5 cycles a byte, not 18) and checks for an REU without a call.
+- The C64's `__udiv16` takes 8 rounds for a dividend below 256 (16 before), each round's quotient bit the carry, a
+  cheaper subtraction; `__udiv32` skips the dividend's zero high bytes, 8 rounds each. A divisor of 0 still gives a
+  quotient of all ones and the dividend as the remainder.
+- dhrystone on mmemu's MEGA65 (1 MHz): 5.065 → 4.398 s at `-O2` (5525 → 5492 bytes), 4.278 → 3.988 s at `-O3`. On
+  mmemu's C64 (`-O2`): dhrystone 9.973 → 9.219 s, pi 152.37 → 135.37 s, fact 284.44 → 277.43 s, puff2 19.88 → 19.73 s;
+  the others' times unchanged (aes256 18.33 → 18.37 s); 42 bytes more in each (the divisions), dhrystone 109 (6022
+  → 6131: the string routines and `memcpy` too). Test `test_strmem_fast_xemu.c` (both conventions, `-O3`, `-Os`).
+
 
 ### cc45: copies sharing a location; post-increments sunk (#1353)
 
