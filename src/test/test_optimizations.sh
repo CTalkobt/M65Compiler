@@ -87,10 +87,12 @@ $CC -S -Roptir -floop-interchange $T/li2.c -o $T/li2.s 2>&1 | grep -q "^\[interc
 # Loop unrolling (IR pass, -O4): exactly these loops, the 300-iteration one is not
 UN=src/test-resources/test_unroll_xemu.c
 un() { $CC -S -Roptir "$@" $UN -o $T/un.s 2>&1 >/dev/null | grep "^\[unroll\]" | sed -E 's/^\[unroll\] _([a-z_]+)__test_unroll_xemu: .* unrolled ([0-9]+) times/\1x\2/' | tr '\n' ' '; }
-want="simplex8 simplex4 cont_breakx6 cont_breakx6 nested_down_stepx4 nested_down_stepx4 nested_down_stepx5 nested_down_stepx4 char_ifx5 zero_callsx0 zero_callsx3 "
+# (nested_down_step's 3 x 4 nests: the inner loop, then the outer one holding
+# its copies, #1345)
+want="simplex8 simplex4 cont_breakx6 cont_breakx6 nested_down_stepx4 nested_down_stepx3 nested_down_stepx4 nested_down_stepx3 nested_down_stepx5 nested_down_stepx4 char_ifx5 zero_callsx0 zero_callsx3 "
 [ "$(un -floop-unrolling)" = "$want" ] && pass || fail "-floop-unrolling unrolled: '$(un -floop-unrolling)'"
 # (-O2: only loops of at most 4 passes, -floop-unroll-small; #1345)
-small="simplex4 nested_down_stepx4 nested_down_stepx4 nested_down_stepx4 zero_callsx0 zero_callsx3 "
+small="simplex4 nested_down_stepx4 nested_down_stepx3 nested_down_stepx4 nested_down_stepx3 nested_down_stepx4 zero_callsx0 zero_callsx3 "
 [ "$(un)" = "$small" ] && pass || fail "the default -O2 unrolled: '$(un)' (expected $small)"
 [ -z "$(un -fno-loop-unrolling)" ] && pass || fail "-fno-loop-unrolling does not stop -O2's small loops"
 [ -z "$(un -fno-loop-unroll-small)" ] && pass || fail "-fno-loop-unroll-small does not stop them"
@@ -174,6 +176,25 @@ grep -q "known-bits\] _m2.*the mask keeps every bit" <<< "$kbt" && pass || fail 
 grep -q "known-bits\] _a32" <<< "$kbt" && fail "a sum returned as a long was narrowed" || pass
 grep -q "known-bits\] _cf.*computed in 8 bits (of 16)" <<< "$kbt" && pass || fail "sieve_bit's k & 7 index is not a byte"
 [ -z "$(./bin/cc45 -O2 -fno-known-bits -Roptir -S $T/kb.c -o $T/kb2.s 2>&1 | grep 'known-bits')" ] && pass || fail "-fno-known-bits still narrows"
+# crc8's bit loop (#1379): for (j = 8; j; j--) entered at its body (the
+# first test known to pass, with no compare), the counter's dec its own
+# test (no reload: .param_sizes no longer hides the flags; entered at the
+# test, the reload would stay for that entry), and on the C64
+# bmi + bra inverted to bpl though .loop tags stand between
+cat > $T/c8.c <<'EOF2'
+unsigned char crc8(const unsigned char *d, unsigned int n) {
+    unsigned char c = 0, j; unsigned int i;
+    for (i = 0; i < n; i++) { c ^= d[i]; for (j = 8; j; j--) { if (c & 0x80) c = (c << 1) ^ 0x1d; else c <<= 1; } }
+    return c;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c8.c -o $T/c8.o45 2>/dev/null; ./bin/objdump45 -d $T/c8.o45 > $T/c8.d
+    grep -A1 -E 'de[cz]\s' $T/c8.d | grep -qE 'bne' && pass || fail "${tg:-mega65}: crc8's counter reloaded after its dec (#1379)"
+    # (one bpl before the shift, or since #1388 the shift's carry: asl a / bcc)
+    { grep -B3 -E 'asl\s+a' $T/c8.d | grep -qE 'bpl' || grep -A1 -E 'asl\s+a' $T/c8.d | grep -qE 'bcc'; } && pass || fail "${tg:-mega65}: crc8's bit test not one bpl (#1379)"
+done
+
 # Nested members from a parameter (#1371): p->v.b = 5 is ($10),y with
 # ldy #6 (p + 4 + 2 as p + 6), no p + 4 built
 printf 'struct in { int a; int b; };\nstruct rec { struct rec *next; int k; struct in v; };\nvoid f(struct rec *p) { p->v.b = 5; p->v.a = 7; }\n' > $T/mch.c
@@ -215,25 +236,6 @@ printf 'unsigned f(unsigned x) { return x * 100u; }\n' > $T/mk.c
 $CC --target=c64 -S $T/mk.c -o $T/mk.s 2>/dev/null; ! grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -O2: x * 100 still calls __mul16 (#1368)"
 $CC --target=c64 -Os -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -Os: x * 100 no longer calls __mul16 (#1368)"
 $CC --target=c64 -fmul-call -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -fmul-call: x * 100 no longer calls __mul16 (#1368)"
-
-# crc8's bit loop (#1379): for (j = 8; j; j--) entered at its body (the
-# first test known to pass, with no compare), the counter's dec its own
-# test (no reload: .param_sizes no longer hides the flags; entered at the
-# test, the reload would stay for that entry), and on the C64
-# bmi + bra inverted to bpl though .loop tags stand between
-cat > $T/c8.c <<'EOF2'
-unsigned char crc8(const unsigned char *d, unsigned int n) {
-    unsigned char c = 0, j; unsigned int i;
-    for (i = 0; i < n; i++) { c ^= d[i]; for (j = 8; j; j--) { if (c & 0x80) c = (c << 1) ^ 0x1d; else c <<= 1; } }
-    return c;
-}
-EOF2
-for tg in "" "--target=c64"; do
-    $CC $tg -c $T/c8.c -o $T/c8.o45 2>/dev/null; ./bin/objdump45 -d $T/c8.o45 > $T/c8.d
-    grep -A1 -E 'de[cz]\s' $T/c8.d | grep -qE 'bne' && pass || fail "${tg:-mega65}: crc8's counter reloaded after its dec (#1379)"
-    # (one bpl before the shift, or since #1388 the shift's carry: asl a / bcc)
-    { grep -B3 -E 'asl\s+a' $T/c8.d | grep -qE 'bpl' || grep -A1 -E 'asl\s+a' $T/c8.d | grep -qE 'bcc'; } && pass || fail "${tg:-mega65}: crc8's bit test not one bpl (#1379)"
-done
 
 # crc32's bit loop (#1383): crc & 0x80000000 as bit 7 of the top byte (C64:
 # bit / bpl, no and #$80; MEGA65: bbr7), crc = (crc << 1) ^ poly one pass a

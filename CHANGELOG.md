@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: nested 4 x 4 loops unrolled at -O2, kept inline (#1345)
+
+- The unroller finds an inner loop by a branch back to a block of the body, not by its label: an inner
+  loop it has unrolled leaves its `for_cond` as a plain branch, which kept the outer loop from ever being
+  unrolled.
+- Its size estimate counts an instruction's likely bytes (a copy, a constant, a pointer plus a constant
+  2, a load or store 3, the rest 4), nothing for arithmetic on the counter and constants alone or for an
+  invariant address plus a counter's constant (the access's Y), and the invariant once. At -O2 a loop of
+  at most 4 passes may take four times the unroll budget, not twice: AES's 4 x 4 loops, inner and outer.
+- `&b[x + c]` as `&b[x] + c` also when `x + c` is read by several elements (each rewritten alike), in
+  rounds, and again after LICM: an unrolled AddRoundKey reads its 16 key bytes at `(p),y`, Y 0 to 15.
+- ca45's SeqExtract leaves the code under an unrolled loop's labels (`..._u<k>`) inline: a repeated run
+  made a call puts back the overhead unrolling took away.
+- MEGA65: aes256 14.83 → 12.33 s (4725 → 4956 bytes).
+
 ### cc45: crc8 as Oscar64's loop; dead stores to locals (#1388, #1390)
 
 - ca45: the 6502 lowering's label statements (and the label of an instruction it lowers, `inw` as
@@ -17,6 +32,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   nor the arithmetic for it (Dhrystone's `Int_2_Loc = 7 * (...) - Int_1_Loc`).
 - C64 crc8 1.71 → 1.34 s.
 
+
 ### cc45: crc32's bit loop as Oscar64's: shift and XOR in one pass, the sign bit from the flags, the counter in X (#1383)
 
 - `x = (x << 1) ^ K` on a long in the base page (`crc <<= 1; crc ^= poly`) loads, shifts, XORs and stores
@@ -26,6 +42,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   base-page byte, or its load's N (`bit` / `bpl` on the C64), no `and #$80`.
 - ca45's loop registers (#827): a memory Q shift (`aslq $36`) uses no register, so a loop with one can keep
   its counter in X (`dex`, not `dec $34`).
+
 
 ### cc45: a byte loop's first test skipped, its counter's dec its test; C64 branches inverted (#1379)
 
@@ -59,6 +76,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   zero-page bytes those ROM routines write (`$22-$2A`, `$56`, `$61-$70`), not all 73 the ROM's float code
   may use; the functions (sin, log, ...) and the text conversion still save all of them. C64 pow
   27.0 → 19.4 s.
+
+### cc45: a byte loop's first test skipped, its counter's dec its test; C64 branches inverted (#1379)
+
+- A rotated loop whose test is the variable itself (`for (j = 8; j; j--)`, no compare) enters at its body
+  when the variable was just set to a value that is not zero, as a compared one already did (#1272).
+- ca45's flag tracking no longer treats `.param_sizes` as code: in a function with parameters a load whose
+  N / Z the flags already are (`dec $36` / `lda $36`, `dez` / `tza`) is dropped after a label too (#821).
+- `--target=c64`: a conditional branch over a `bra` is inverted (`bmi` / `bra` → `bpl`) though cc45's `.loop`
+  / `.loc` tags stand between; the `bra` is lowered to a `jmp` after the first pass, too late for it.
+- C64 crc8 1.889 → 1.711 s, crc16 4.76 → 4.57 s, crc32 4.67 → 4.27 s.
+
 
 
 ### cc45: a long local shifted left by 1..3 in place (#1345)
