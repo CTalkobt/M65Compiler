@@ -5710,6 +5710,16 @@ for dmmode in "zp|" "stack|-fno-zpcall"; do
     fi
 done
 
+# Test: the faster strcmp, strcpy, memcpy and divisions (#1370): lengths
+# around pages and pairs, strcpy's return value past a page, strcpy of a
+# literal (a memcpy from -O2 on the MEGA65, not at -Os), dividends with zero
+# high bytes
+for sfmode in "zp|" "stack|-fno-zpcall" "o3|-O3" "os|-Os"; do
+    IFS='|' read -r sfname sfflags <<< "$sfmode"
+    echo "Testing test_strmem_fast_xemu.c ($sfname)..."
+    xemu_case "FAIL: test_strmem_fast_xemu.c $sfname (compilation/linking failed)" "src/test-resources/test_strmem_fast_xemu.c" "build/test/test_strmem_fast_${sfname}_xemu.prg" "$sfflags" -- "test_strmem_fast_$sfname" "build/test/test_strmem_fast_${sfname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
 # Test: arguments converted to the parameter's type: an integer to a wide
 # integer parameter of a static function returning a struct, u128 -= a char
 # variable, -1 to an unsigned long (found with pr93213)

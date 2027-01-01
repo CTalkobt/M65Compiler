@@ -42,15 +42,30 @@ __divmodu8:
     rts
 
     .split "__udiv16"
-; DQ / DV (16 bits): the quotient in DQ, the remainder in RM (X used)
+; DQ / DV (16 bits): the quotient in DQ, the remainder in RM (X used). A
+; dividend below 256 takes 8 rounds, not 16 (#1370): with a divisor not 0
+; its high byte's rounds only shift zeros into RM. Each round's quotient bit
+; is the carry, rotated in by the next.
 .global __udiv16
 __udiv16:
     lda #0
     sta __mdRM
     sta __mdRM+1
     ldx #16
+    lda __mdDQ+1
+    bne @go
+    lda __mdDV
+    ora __mdDV+1
+    beq @go                 ; (a divisor of 0: all 16 rounds, the quotient $FFFF)
+    lda __mdDQ
+    sta __mdDQ+1
+    lda #0
+    sta __mdDQ
+    ldx #8
+@go:
+    clc
 @l:
-    asl __mdDQ
+    rol __mdDQ
     rol __mdDQ+1
     rol __mdRM
     rol __mdRM+1
@@ -58,17 +73,17 @@ __udiv16:
     cmp __mdDV
     lda __mdRM+1
     sbc __mdDV+1
-    bcc @s
-    lda __mdRM
-    sbc __mdDV
-    sta __mdRM
-    lda __mdRM+1
-    sbc __mdDV+1
+    bcc @s                  ; (C clear: a 0 bit)
     sta __mdRM+1
-    inc __mdDQ
+    lda __mdRM
+    sbc __mdDV              ; (C set: RM >= DV)
+    sta __mdRM
+    sec                     ; a 1 bit
 @s:
     dex
     bne @l
+    rol __mdDQ
+    rol __mdDQ+1
     rts
 
 ; A/X and __zp_scratch2 into DQ and DV
@@ -172,6 +187,28 @@ __udiv32:
     sta __mdRM+2
     sta __mdRM+3
     ldx #32
+    lda __mdDV
+    ora __mdDV+1
+    ora __mdDV+2
+    ora __mdDV+3
+    beq @l                  ; (a divisor of 0: all 32 rounds, the quotient all ones)
+@z:
+    lda __mdDQ+3            ; a dividend's high byte of 0 (#1370): its 8 rounds
+    bne @l                  ; only shift zeros into RM, so the bytes move up
+    ldy #2                  ; (Y used: the callers set it from the result)
+@m:
+    lda __mdDQ,y
+    sta __mdDQ+1,y
+    dey
+    bpl @m
+    iny
+    sty __mdDQ
+    txa
+    sec
+    sbc #8
+    tax
+    bne @z
+    rts                     ; (a dividend of 0: both 0)
 @l:
     asl __mdDQ
     rol __mdDQ+1

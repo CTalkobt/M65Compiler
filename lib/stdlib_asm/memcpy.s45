@@ -9,10 +9,14 @@
 cc45.icallinfo = 1
 
 .global _memcpy
-.extern __dma_mem
+.extern __dma_job, __dma_start, __ovl_dma_fix
 
 .segment "code"
 
+; The job filled in directly (#1370: about 120 cycles of setup at 1 MHz, not
+; dma_mem.s45's 180, whose loop over the addresses is for memmove's direction
+; too); bank 0 as the CPU sees it, as there (I/O at $D000-$DFFF, the mapped
+; overlays' window through __ovl_dma_fix when they are linked)
 proc _memcpy
     .zp_uses $10, $11, $12, $13, $14, $15
     .zp_clobbers $10, $11, $12, $13, $14, $15
@@ -23,12 +27,35 @@ proc _memcpy
     ; dest=$10/$11, src=$12/$13, n=$14/$15
     lda $14
     ora $15
-    beq @none               ; (a DMA length of 0 is 64 KB)
-    lda #0                  ; copy, upwards
-    jmp __dma_mem
-@none:
+    bne @go                 ; (a DMA length of 0 is 64 KB)
     lda $10
     ldx $11
     rts
+@go:
+    php
+    sei
+    lda #0                  ; copy, upwards
+    sta __dma_job+6
+    sta __dma_job+2         ; megabyte 0 (dma_copy_far sets them)
+    sta __dma_job+4
+    ldq $12                 ; A, X: the source; Y, Z: the length
+    sta __dma_job+9
+    stx __dma_job+10
+    sty __dma_job+7
+    stz __dma_job+8
+    lda $10
+    sta __dma_job+12
+    lda $11
+    sta __dma_job+13
+    lda #$80                ; bank 0, I/O visible
+    sta __dma_job+11
+    sta __dma_job+14
+.linkif __ovl_dma_fix
+    ldx #9                  ; (mapped overlays: the source, the destination)
+    jsr __ovl_dma_fix
+    ldx #12
+    jsr __ovl_dma_fix
+.endlinkif
+    jmp __dma_start
     .func_flags zp_call
     endproc

@@ -88,9 +88,13 @@ void CodegenStage::generateIR() {
     builder.foldStringBuiltins = optOn("Builtin");
     // (a byte compared inline is 8-12 bytes of code, more for an array in a
     // stack frame: at -O2 / -Os only s[0] == 0, no larger than the call;
-    // -O3 and up, for speed, up to 8 bytes, and strcpy of a literal as memcpy)
+    // -O3 and up, for speed, up to 8 bytes; strcpy of a literal as memcpy at
+    // -O3, and at -O2 on the MEGA65 but not -Os: 8 bytes more a call, its DMA
+    // copy 4 times as fast for 31 bytes, dhrystone 2 bytes smaller, strcpy
+    // no longer linked (#1370; the C64's memcpy is a loop no faster)
     builder.stringCompareInlineBytes = optimizationLevel_ >= 3 ? 8 : 1;
-    builder.strcpyLiteralAsMemcpy = optimizationLevel_ >= 3;
+    builder.strcpyLiteralAsMemcpy = optimizationLevel_ >= 3 ||
+        (optimizationLevel_ == 2 && target_ != "c64" && !getenv("CC45_OPT_SIZE"));
     builder.loopIdioms = optOn("LoopIdioms");
     builder.autoStriped = optOn("AutoStriped");
     builder.autoStripedTrace = traceIROpt_ ? &std::cerr : nullptr;

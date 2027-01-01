@@ -4,6 +4,26 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: faster string copies and compares; C64 divide (#1370)
+
+- `strcpy(d, "lit")` is `memcpy(d, "lit", length + 1)` from `-O2` for the MEGA65 (not at `-Os`; it was `-O3` only):
+  8 bytes more a call, but the DMA copy is about 4 times as fast for 31 bytes, and a program whose `strcpy` calls all
+  go no longer links it. `--target=c64` keeps it at `-O3`: its `memcpy` is a loop no faster than `strcpy`'s.
+- The MEGA65's `memcpy` fills in its DMA job itself (straight-line, `__ovl_dma_fix` only with mapped overlays), not
+  through `__dma_mem`'s loop over the two addresses: about 120 cycles of setup at 1 MHz, not 180. A CPU loop for
+  short copies was measured too: only up to 3 bytes faster, and it slowed every other copy, so it is not used.
+- `strcmp` reads each byte of the first string once (it read it twice), two bytes a pass; `strcpy` two bytes a pass.
+  `strcpy` returned the destination 256 higher for each page copied (a string of 256 bytes or more): now the
+  destination given.
+- The C64's `memcpy` copies two bytes a pass (14.5 cycles a byte, not 18) and checks for an REU without a call.
+- The C64's `__udiv16` takes 8 rounds for a dividend below 256 (16 before), each round's quotient bit the carry, a
+  cheaper subtraction; `__udiv32` skips the dividend's zero high bytes, 8 rounds each. A divisor of 0 still gives a
+  quotient of all ones and the dividend as the remainder.
+- dhrystone on mmemu's MEGA65 (1 MHz): 5.065 → 4.398 s at `-O2` (5525 → 5492 bytes), 4.278 → 3.988 s at `-O3`. On
+  mmemu's C64 (`-O2`): dhrystone 9.973 → 9.219 s, pi 152.37 → 135.37 s, fact 284.44 → 277.43 s, puff2 19.88 → 19.73 s;
+  the others' times unchanged (aes256 18.33 → 18.37 s); 42 bytes more in each (the divisions), dhrystone 109 (6022
+  → 6131: the string routines and `memcpy` too). Test `test_strmem_fast_xemu.c` (both conventions, `-O3`, `-Os`).
+
 ### cc45: copies sharing a location; post-increments sunk (#1353)
 
 - The register allocator puts `d = copy s` on `s`'s bytes when nothing writes them while `d` is live: `s` a
