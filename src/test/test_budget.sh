@@ -353,10 +353,11 @@ for opts in "-O0" "" "-Os" "-O3" "-fno-lto" "-fno-zpcall" "-ffunction-sections";
     hasnt "cc45 $opts: a while (i--) loop counted" "$TMP/m.err" "m.c:6:1: error"
 done
 # (the inner loop's way round is the longest, the break its way out; its
-# test tya / cmp #10 a cpy #10, #776)
+# test tya / cmp #10 a cpy #10, #776; the outer loop counted down, its row
+# pointer stepped too, #1345)
 $BIN/cc45 -O2 -fno-lto -c -Rbudget "$TMP/n.c" -o "$TMP/n.o45" 2> "$TMP/n.err"
 has "cc45 -O2 -fno-lto: the loops' cycles" "$TMP/n.err" \
-    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2610 cycles; its code is 52 bytes (line 7: 986, line 8: 800, line 6: 544, line 5: 280)"
+    "n.c:3:1: note: __budget(cycles = 30000): the longest path takes 2562 cycles; its code is 48 bytes (line 7: 986, line 8: 800, line 6: 736, line 5: 40)"
 
 # a for loop that declares its variable (its start a constant truncated):
 # ldy 2, bra 4; the condition runs 5 times: 4 ways round (tya 1, cmp 2,

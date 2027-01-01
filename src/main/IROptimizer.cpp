@@ -2697,6 +2697,35 @@ static void sinkByteValues(Function& fn) {
 // x. t and x then never live together and the register allocator gives
 // them one location (a post-increment whose old value is read after it:
 // puff2's s->incnt++ indexing the input with the old count).
+// A byte or int operation's second operand a constant defined once (#1345):
+// the immediate itself, the constant's own instruction then dead -- not
+// loaded into A/X and stored for nothing (puff2's val & 1, whose mask the
+// passes fold to a constant only late)
+static void constOperandsToImm(Function& fn) {
+    std::map<uint32_t, int> defs;
+    for (const auto& b : fn.blocks)
+        for (const auto& i : b.insts) {
+            if (i.dest.isVreg()) defs[i.dest.vregId]++;
+            if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) defs[i.src2.vregId] += 2;
+        }
+    std::map<uint32_t, int64_t> k1;
+    for (const auto& b : fn.blocks)
+        for (const auto& i : b.insts)
+            if (i.op == Op::CONST && i.dest.isVreg() && i.src1.isImm() && defs[i.dest.vregId] == 1 &&
+                !fn.localSlotVregs.count(i.dest.vregId) && !fn.memoryVregs.count(i.dest.vregId))
+                k1[i.dest.vregId] = i.src1.immVal;
+    for (auto& block : fn.blocks)
+        for (auto& inst : block.insts) {
+            if (!(inst.op == Op::AND || inst.op == Op::OR || inst.op == Op::XOR || inst.op == Op::ADD || inst.op == Op::SUB))
+                continue;
+            if (inst.resultType != Type::I8 && inst.resultType != Type::I16) continue;
+            if (!inst.src2.isVreg() || !inst.src1.isVreg()) continue;
+            auto cv = k1.find(inst.src2.vregId);
+            if (cv == k1.end()) continue;
+            inst.src2 = Operand::imm(cv->second & (inst.resultType == Type::I8 ? 0xFF : 0xFFFF), inst.resultType);
+        }
+}
+
 // ============================================================================
 // Exit peeling (#1345)
 // ============================================================================
@@ -2980,6 +3009,7 @@ void optimizeIncrementSink(Module& mod) {
         return false;
     };
     for (auto& fn : mod.functions) {
+        if (runOn(fn, "AlgebraicSimplify")) constOperandsToImm(fn);
         if (!runOn(fn, "IncrementSink")) continue;
         // where each vreg is mentioned: (block, count), and its definitions
         std::map<uint32_t, std::set<size_t>> blocksOf;
@@ -3025,6 +3055,118 @@ void optimizeIncrementSink(Module& mod) {
                 trace("increment-sink", fn.name, "v" + std::to_string(x) + " = v" + std::to_string(t) +
                       (moved.op == Op::ADD ? " + " : " - ") + std::to_string(moved.src2.immVal) +
                       " moved after v" + std::to_string(t) + "'s last use", moved.loc);
+            }
+        }
+        // And across blocks (#1345): t = copy x defined once (in a block
+        // before), x written again in a block that reads t after the write
+        // (puff2's decode: bitbuf's old value kept for its low bit, the new
+        // one written first): the write moves after t's last read there, so
+        // t and x never differ while both are live and t can share x's
+        // bytes (no copy). Nothing between may touch x or redefine what the
+        // write reads.
+        std::map<uint32_t, uint32_t> copyOf;   // t -> x
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts)
+                if (in.op == Op::COPY && in.dest.isVreg() && in.src1.isVreg() && defs[in.dest.vregId] == 1 &&
+                    in.dest.vregId != in.src1.vregId)
+                    copyOf[in.dest.vregId] = in.src1.vregId;
+        for (size_t bi = 0; bi < fn.blocks.size(); bi++) {
+            auto& insts = fn.blocks[bi].insts;
+            for (size_t j = 0; j + 1 < insts.size(); j++) {
+                const Inst& w = insts[j];
+                if (!w.dest.isVreg() || isTerm(w.op) || w.op == Op::CALL || w.op == Op::CALL_VOID ||
+                    w.op == Op::CALL_INDIRECT || w.op == Op::STORE || w.op == Op::ASM_INLINE)
+                    continue;
+                if (!(w.op == Op::COPY || w.op == Op::ADD || w.op == Op::SUB || w.op == Op::ASR || w.op == Op::SHR ||
+                      w.op == Op::SHL || w.op == Op::AND || w.op == Op::OR || w.op == Op::XOR))
+                    continue;
+                uint32_t x = w.dest.vregId;
+                if (defs[x] < 2 || fn.memoryVregs.count(x) || fn.volatileVregs.count(x) || addrTaken.count(x) ||
+                    fn.vregSizes.count(x) || fn.localSlotVregs.count(x))
+                    continue;
+                // (its operands nothing a store through a pointer may change)
+                auto inMemory = [&](const Operand& o) {
+                    return o.isVreg() && (fn.memoryVregs.count(o.vregId) || addrTaken.count(o.vregId) ||
+                                          fn.volatileVregs.count(o.vregId) || fn.localSlotVregs.count(o.vregId));
+                };
+                if (inMemory(w.src1) || inMemory(w.src2)) continue;
+                // a t copied from x, read after the write in this block
+                uint32_t t = UINT32_MAX;
+                size_t k = j;
+                for (size_t m = j + 1; m < insts.size(); m++)
+                    for (const Operand* o : {&insts[m].src1, &insts[m].src2})
+                        if (o->isVreg() && copyOf.count(o->vregId) && copyOf[o->vregId] == x &&
+                            (t == UINT32_MAX || t == o->vregId)) { t = o->vregId; k = m; }
+                if (t == UINT32_MAX || k == j || isTerm(insts[k].op)) continue;
+                // (copies of t made after the write, defined once: t too --
+                // the last read is theirs)
+                {
+                    std::set<uint32_t> ts{t};
+                    for (size_t m = j + 1; m < insts.size(); m++) {
+                        const Inst& u = insts[m];
+                        bool reads = false;
+                        for (const Operand* o : {&u.src1, &u.src2}) if (o->isVreg() && ts.count(o->vregId)) reads = true;
+                        if (!reads) continue;
+                        if (isTerm(u.op)) { k = j; break; }
+                        k = std::max(k, m);
+                        if (u.op == Op::COPY && u.dest.isVreg() && defs[u.dest.vregId] == 1) ts.insert(u.dest.vregId);
+                    }
+                    if (k == j) continue;
+                }
+                // t not defined in this block (its value from before the write)
+                bool here = false;
+                for (const auto& in : insts) if (in.dest.isVreg() && in.dest.vregId == t) here = true;
+                if (here) continue;
+                bool ok = true;
+                for (size_t m = j + 1; m <= k && ok; m++) {
+                    if (mentions(insts[m], x)) ok = false;
+                    const Inst& u = insts[m];
+                    if (u.dest.isVreg())
+                        for (const Operand* o : {&w.src1, &w.src2}) if (o->isVreg() && o->vregId == u.dest.vregId) ok = false;
+                    if (u.op == Op::STORE && u.src2.isVreg())
+                        for (const Operand* o : {&w.src1, &w.src2}) if (o->isVreg() && o->vregId == u.src2.vregId) ok = false;
+                    if (u.op == Op::CALL || u.op == Op::CALL_VOID || u.op == Op::CALL_INDIRECT || u.op == Op::ASM_INLINE) ok = false;
+                }
+                if (!ok) continue;
+                Inst moved = w;
+                insts.erase(insts.begin() + j);
+                insts.insert(insts.begin() + k, moved);
+                trace("increment-sink", fn.name, "v" + std::to_string(x) + "'s write moved after v" + std::to_string(t) +
+                      "'s last use (a copy of its old value)", moved.loc);
+                // (what the write copies, a temporary made just for it before
+                // in this block, moves down with it: computed where x is
+                // written, its operands unchanged on the way)
+                if (moved.op == Op::COPY && moved.src1.isVreg() && defs[moved.src1.vregId] == 1) {
+                    uint32_t d = moved.src1.vregId;
+                    size_t wi = k;   // the write's index now
+                    int di = -1, uses = 0;
+                    for (size_t m = 0; m < insts.size(); m++) {
+                        if (insts[m].dest.isVreg() && insts[m].dest.vregId == d) di = (int)m;
+                        if (mentions(insts[m], d) && !(insts[m].dest.isVreg() && insts[m].dest.vregId == d)) uses++;
+                    }
+                    if (di >= 0 && (size_t)di < wi && uses == 1 && blocksOf[d].size() == 1) {
+                        const Inst& dd = insts[di];
+                        bool pure = dd.op == Op::ASR || dd.op == Op::SHR || dd.op == Op::SHL || dd.op == Op::ADD ||
+                                    dd.op == Op::SUB || dd.op == Op::AND || dd.op == Op::OR || dd.op == Op::XOR ||
+                                    dd.op == Op::COPY || dd.op == Op::TRUNC || dd.op == Op::ZEXT || dd.op == Op::SEXT;
+                        bool ok2 = pure && !inMemory(dd.src1) && !inMemory(dd.src2);
+                        for (size_t m = di + 1; m < wi && ok2; m++) {
+                            const Inst& u = insts[m];
+                            if (u.op == Op::CALL || u.op == Op::CALL_VOID || u.op == Op::CALL_INDIRECT || u.op == Op::ASM_INLINE) ok2 = false;
+                            for (const Operand* o : {&dd.src1, &dd.src2}) {
+                                if (!o->isVreg()) continue;
+                                if (u.dest.isVreg() && u.dest.vregId == o->vregId) ok2 = false;
+                                if (u.op == Op::STORE && u.src2.isVreg() && u.src2.vregId == o->vregId) ok2 = false;
+                            }
+                        }
+                        if (ok2) {
+                            Inst dm = dd;
+                            insts.erase(insts.begin() + di);
+                            insts.insert(insts.begin() + (wi - 1), dm);   // (just before the write)
+                        }
+                    }
+                }
+                j--;   // (the next instruction now at j)
             }
         }
     }
@@ -3078,7 +3220,6 @@ void optimizeAlgebraic(Module& mod) {
 
         for (auto& block : fn.blocks)
             for (auto& inst : block.insts) constantSecond(inst, constVals);
-
         // A value widened and narrowed back (#1345; ExitPeel's copy of
         // puff2's bits()): trunc T (sext / zext x), x of type T, is x;
         // trunc T (asr (sext x), k) is asr T x, k and trunc T (shr (zext
@@ -6599,7 +6740,7 @@ bool isConstOperand(const Function& fn, const Operand& o, int64_t& v,
 bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, int>& defCount, ForLoop& L,
                   size_t maxTrips = 255, bool truncInit = false, bool unsignedVals = false,
                   const std::map<uint32_t, int64_t>* assumed = nullptr, bool fallIn = false,
-                  bool exitAnywhere = false) {
+                  bool exitAnywhere = false, bool anyBody = false) {
     const std::string& cl = fn.blocks[condIdx].label;
     if (cl.compare(0, 8, "for_cond") != 0) return false;
     // (the labels share one counter: for_cond0, for_body1, for_inc2, for_end3)
@@ -6628,7 +6769,9 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     }
     if (L.body != condIdx + 1 || L.end == SIZE_MAX || L.end < L.body + 2) return false;
     L.inc = L.end - 1;
-    if (fn.blocks[L.body].label.compare(0, 8, "for_body") != 0 ||
+    // (anyBody: the body's first block may be another's -- an inner loop's
+    // test the empty for_body was merged into, puff2's decode, #1345)
+    if ((!anyBody && fn.blocks[L.body].label.compare(0, 8, "for_body") != 0) ||
         fn.blocks[L.inc].label.compare(0, 7, "for_inc") != 0) return false;
 
     // Condition block: v (through deref/copy/zext/sext) compared with a constant
@@ -6684,6 +6827,14 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
     for (size_t k = 0; k + 1 < ib.insts.size(); k++) {
         const Inst& i = ib.insts[k];
         if (i.op == Op::CONST) continue;
+        // (anyBody: another variable's step there -- a pointer
+        // LoopStrengthReduction made -- not the counter's business)
+        if (anyBody && (i.op == Op::ADD || i.op == Op::SUB || i.op == Op::STORE || i.op == Op::COPY || i.op == Op::NOP)) {
+            bool touches = false;
+            for (const Operand* o : {&i.dest, &i.src1, &i.src2})
+                if (o->isVreg() && (o->vregId == var || varPlus.count(o->vregId))) touches = true;
+            if (!touches) continue;
+        }
         if ((i.op == Op::DEREF || i.op == Op::COPY) && i.src1.isVreg() && i.src1.vregId == var && i.dest.isVreg()) {
             varPlus[i.dest.vregId] = 0; continue;
         }
@@ -6743,6 +6894,41 @@ bool matchForLoop(const Function& fn, size_t condIdx, const std::map<uint32_t, i
             break;
         }
         if (i.op == Op::CALL || i.op == Op::CALL_VOID || i.op == Op::CALL_INDIRECT || i.op == Op::ASM_INLINE) break;
+    }
+    // (anyBody: the start stored further back, through blocks that only run
+    // into the next and do not touch v -- a preheader LICM filled, #1345)
+    for (size_t pbi = condIdx - 1, back = 0; anyBody && !haveInit && pbi > 0 && back < 2; back++) {
+        const Block& cur = fn.blocks[pbi];
+        bool clean = true;
+        for (const auto& x : cur.insts)
+            for (const Operand* o : {&x.dest, &x.src1, &x.src2}) if (o->isVreg() && o->vregId == var) clean = false;
+        const Block& pp = fn.blocks[pbi - 1];
+        bool into = pp.insts.empty() ||
+                    (pp.insts.back().op != Op::BR && pp.insts.back().op != Op::BR_COND && pp.insts.back().op != Op::SWITCH &&
+                     pp.insts.back().op != Op::RET && pp.insts.back().op != Op::RET_VOID) ||
+                    (pp.insts.back().op == Op::BR && pp.insts.back().src1.name == cur.label);
+        for (size_t b2 = 0; b2 < fn.blocks.size() && into; b2++) {
+            if (b2 == pbi - 1) continue;
+            for (const auto& x : fn.blocks[b2].insts)
+                for (const Operand* o : {&x.dest, &x.src1, &x.src2})
+                    if (o->kind == OperandKind::LABEL && o->name == cur.label) into = false;
+        }
+        if (!clean || !into) break;
+        pbi--;
+        for (size_t k = pp.insts.size(); k-- > 0;) {
+            const Inst& x = pp.insts[k];
+            if (x.op == Op::STORE && x.src2.isVreg() && x.src2.vregId == var) {
+                haveInit = isConstOperand(fn, x.src1, init, defCount);
+                break;
+            }
+            if (x.op == Op::CALL || x.op == Op::CALL_VOID || x.op == Op::CALL_INDIRECT || x.op == Op::ASM_INLINE) break;
+        }
+        if (!haveInit) {
+            bool touched = false;
+            for (const auto& x : pp.insts)
+                for (const Operand* o : {&x.dest, &x.src1, &x.src2}) if (o->isVreg() && o->vregId == var) touched = true;
+            if (touched) break;
+        }
     }
     if (!haveInit) return false;
     // The only other edges into the condition: the increment (and the pred)
@@ -7359,7 +7545,7 @@ void optimizeLoopCountDown(Module& mod) {
                     if ((i.op == Op::STORE || i.op == Op::STORE_ZP) && i.src2.isVreg()) defCount[i.src2.vregId] += 2;
                 }
             ForLoop L;
-            if (!matchForLoop(fn, c, defCount, L, 65535, true, true, nullptr, true, true)) continue;
+            if (!matchForLoop(fn, c, defCount, L, 65535, true, true, nullptr, true, true, true)) continue;
             size_t n = L.values.size();
             if (n < 2 || (L.varType != Type::I8 && L.varType != Type::I16) ||
                 (L.varType == Type::I8 && n > 255) || fn.volatileVregs.count(L.var) ||
@@ -7411,6 +7597,9 @@ void optimizeLoopCountDown(Module& mod) {
             // matchForLoop has checked the shape)
             Block& ib = fn.blocks[L.inc];
             std::set<uint32_t> vcopy{v};
+            // (other instructions there -- a pointer LoopStrengthReduction
+            // steps, puff2's decode, #1345 -- kept, before the new step)
+            std::vector<Inst> keep;
             for (size_t k = 0; k + 1 < ib.insts.size() && ok; k++) {
                 const Inst& i = ib.insts[k];
                 if (i.op == Op::NOP || i.op == Op::CONST) continue;
@@ -7420,16 +7609,45 @@ void optimizeLoopCountDown(Module& mod) {
                     vcopy.insert(i.dest.vregId); continue;
                 }
                 if (i.op == Op::STORE && i.src2.isVreg() && i.src2.vregId == v) continue;
+                bool touches = false;
+                for (const Operand* o : {&i.dest, &i.src1, &i.src2}) if (o->isVreg() && vcopy.count(o->vregId)) touches = true;
+                for (const auto& a2 : i.args) if (a2.isVreg() && vcopy.count(a2.vregId)) touches = true;
+                if (!touches && (i.op == Op::ADD || i.op == Op::SUB || i.op == Op::STORE || i.op == Op::COPY)) {
+                    keep.push_back(i); continue;
+                }
                 ok = false;
             }
             // v read or written nowhere else: not in the body, not after the
-            // loop (only the store of its start before the condition)
-            Block& pb = fn.blocks[L.cond - 1];
+            // loop (only the store of its start before the condition; in the
+            // block before it, or further back through blocks that only run
+            // into the next and do not read v -- a preheader)
+            size_t pbi = L.cond - 1;
             Inst* init = nullptr;
-            for (size_t k = pb.insts.size(); k-- > 0;)
-                if (pb.insts[k].op == Op::STORE && pb.insts[k].src2.isVreg() && pb.insts[k].src2.vregId == v) {
-                    init = &pb.insts[k]; break;
+            for (int back = 0; back < 3 && !init; back++) {
+                Block& pb = fn.blocks[pbi];
+                for (size_t k = pb.insts.size(); k-- > 0;)
+                    if (pb.insts[k].op == Op::STORE && pb.insts[k].src2.isVreg() && pb.insts[k].src2.vregId == v) {
+                        init = &pb.insts[k]; break;
+                    }
+                if (init || pbi == 0) break;
+                bool clean = true;
+                for (const auto& i : pb.insts) if (usesVar(i)) clean = false;
+                // (reached only from the block before it, which runs into it alone)
+                const Block& pp = fn.blocks[pbi - 1];
+                bool into = pp.insts.empty() || (pp.insts.back().op != Op::BR && pp.insts.back().op != Op::BR_COND &&
+                                                 pp.insts.back().op != Op::RET && pp.insts.back().op != Op::RET_VOID &&
+                                                 pp.insts.back().op != Op::SWITCH) ||
+                            (pp.insts.back().op == Op::BR && pp.insts.back().src1.name == pb.label);
+                for (size_t b2 = 0; b2 < fn.blocks.size() && into; b2++) {
+                    if (b2 == pbi - 1) continue;
+                    for (const auto& i : fn.blocks[b2].insts)
+                        for (const Operand* o : {&i.dest, &i.src1, &i.src2})
+                            if (o->kind == OperandKind::LABEL && o->name == pb.label) into = false;
                 }
+                if (!clean || !into) break;
+                pbi--;
+            }
+            Block& pb = fn.blocks[pbi];
             if (!ok || !init) continue;
             for (size_t b = 0; b < fn.blocks.size() && ok; b++) {
                 if (b == L.cond || b == L.inc) continue;
@@ -7478,6 +7696,7 @@ void optimizeLoopCountDown(Module& mod) {
             Inst br = ib.insts.back();
             SourceLoc loc = br.loc;
             ib.insts.clear();
+            for (const auto& k2 : keep) ib.insts.push_back(k2);
             uint32_t dv = fn.allocVreg();
             fn.vregTypes[dv] = t;
             Inst sub;
