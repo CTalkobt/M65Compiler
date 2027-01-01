@@ -2031,6 +2031,36 @@ std::map<std::string, std::pair<uint8_t, uint8_t>> IRCodeGen::clobberFixes() con
     return fixes;
 }
 
+// A later access of the block through a folded pointer address ((p),y: Y
+// its index or offset), before any call: a byte table read before it then
+// takes X, leaving Y to it (#1345)
+bool IRCodeGen::yAccessLater() const {
+    if (!currentFn_) return false;
+    const auto& block = currentFn_->blocks[currentBlockIdx_];
+    for (size_t k = currentInstInBlock_ + 1; k < block.insts.size(); k++) {
+        const ir::Inst& x = block.insts[k];
+        if (x.op == ir::Op::CALL || x.op == ir::Op::CALL_VOID || x.op == ir::Op::CALL_INDIRECT ||
+            x.op == ir::Op::ASM_INLINE)
+            return false;
+        if (x.op == ir::Op::LOAD && x.src1.isVreg() && foldedAddrs_.count(x.src1.vregId)) return true;
+        if (x.op == ir::Op::STORE && x.src2.isVreg() && foldedAddrs_.count(x.src2.vregId)) return true;
+        // (a fused element access with a wide index: its address built in
+        // the base page, then (zp),y)
+        if ((x.op == ir::Op::LOAD || x.op == ir::Op::STORE) && x.args.size() >= 2 && x.args[1].isVreg() &&
+            alloc_.getAlloc(x.args[1].vregId).type != ir::Type::I8)
+            return true;
+        // (through a computed pointer -- not a variable, not an element kept
+        // as base+off,y / patched into the instruction: (zp),y, sieve_bit's
+        // flags[k >> 3] read and written)
+        const ir::Operand* ad = x.op == ir::Op::LOAD ? &x.src1 : x.op == ir::Op::STORE ? &x.src2 : nullptr;
+        if (ad && x.args.empty() && ad->isVreg() && !currentFn_->localSlotVregs.count(ad->vregId) &&
+            !currentFn_->memoryVregs.count(ad->vregId) && !elemAbsY_.count(ad->vregId) &&
+            !globalLoadAlias_.count(ad->vregId) && alloc_.getAlloc(ad->vregId).loc == VRegAllocator::IN_ZP)
+            return true;
+    }
+    return false;
+}
+
 const ir::Inst* IRCodeGen::peekNextInst() const {
     if (!currentFn_) return nullptr;
     const auto& block = currentFn_->blocks[currentBlockIdx_];
@@ -11970,11 +12000,12 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     inst.resultType == ir::Type::PTR) {
                     std::string op;
                     int es = inst.resultType == ir::Type::I8 ? 1 : 2;
-                    // (a byte table at a byte index in the base page: X, not
-                    // Y -- Y stays for the loop's (p),y accesses: SubBytes'
-                    // p[k] = sbox[p[k]], #1345)
+                    // (a byte table at a byte index in the base page, a (p),y
+                    // access after it in the block: X, not Y -- Y stays for
+                    // it: SubBytes' p[k] = sbox[p[k]], #1345)
                     if (es == 1 && stride == 1 && index.isVreg() && alloc_.getAlloc(index.vregId).type == ir::Type::I8 &&
-                        arrayYOk(base, index, stride, inst.elemOffset, es) && !opts_.isOff(CodegenOptions::INPLACE)) {
+                        arrayYOk(base, index, stride, inst.elemOffset, es) && !opts_.isOff(CodegenOptions::INPLACE) &&
+                        yAccessLater()) {
                         std::string direct = directBase(index.vregId);
                         if (!direct.empty() && direct[0] == '$') {
                             std::string tb = inst.elemOffset ? base.name + "+" + std::to_string(inst.elemOffset) : base.name;

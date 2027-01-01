@@ -874,6 +874,7 @@ private:
 
     // Peek at the next instruction in the current block (or null if at end)
     const ir::Inst* peekNextInst() const;
+    bool yAccessLater() const;
 
     // Per-function clobber analysis
     struct FuncClobbers {
