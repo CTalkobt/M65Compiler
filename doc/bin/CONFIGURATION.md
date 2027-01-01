@@ -95,8 +95,10 @@ See [asmCvt45](asmCvt45.md#configuration-file-asmcvt45rc). `asmCvt45 --init-conf
 
 | Variable | Tools | Description |
 |----------|-------|-------------|
-| `CC45_INCLUDE` | cc45, cp45, ca45 | Colon-separated include directories, searched before cc45's standard headers (`<bin>/../lib/include`, or `<bin>/../include/cc45` when installed) |
+| `CC45_INCLUDE` | cc45, cp45, ca45 | Colon-separated include directories, searched before cc45's standard headers (`<bin>/../lib/include`, or `<bin>/../include/cc45` when installed): after the `-I` directories for cc45, before them for ca45 |
 | `CC45_LIB` | ln45, cc45 | Colon-separated library directories (see [ln45](ln45.md#environment-variables)); cc45's one-step build leaves the search to ln45 when the library is not next to `bin/` |
+| `CC45_TARGET` | cc45, cp45, ln45 | The machine when `--target` is not given: `mega65` (the default) or `c64` |
+| `CC45_LTO_JOBS` | ln45 | Worker processes for link-time code generation (default one per core; `1`: in ln45 itself) |
 | `CA45_OPTIMIZE` | ca45 | Adds `-O<value>` (after the config files, before the command line) |
 | `CA45_WARNINGS` | ca45 | Warning names separated by colons or commas, each added as `-W<name>` (e.g. `overflow:underflow`) |
 | `CC45_DUMP_IR` | cc45 | Non-empty and not starting with `0`: print the optimized IR module to stderr during code generation |
@@ -104,7 +106,7 @@ See [asmCvt45](asmCvt45.md#configuration-file-asmcvt45rc). `asmCvt45 --init-conf
 | `TMPDIR` | cc45 | Where cc45 makes its private directory of temporary files (`cc45-XXXXXX`; default `/tmp`) |
 | `HOME` | cc45, cp45, cl45, ca45, al45, af45, disk45, deploy45 | Locates `~/.config/m65/` (ca45 falls back to the password database); disk45: the catalog's default database, `~/.disk45-catalog.db`; deploy45: the mega65-tools programs, looked for in `~/mega65-tools/bin/` and `~/mega65-tools/` after `PATH` |
 
-cc45's options that are environment variables underneath (`CC45_MUL_CALL`, `CC45_NO_ZP_LOCALS`, `CC45_ZP_LOCALS_MAX`, `CC45_ZP_PLAN`) and the debugging switches (`CC45_NO_*`, `CA45_NO_*`, `AL45_DUMP`, `DBG45_XEMU`, `BASIC45_KEEP_TMP`, …) are listed in [cc45](cc45.md#environment-variables).
+cc45's options that are environment variables underneath (`CC45_OPT_SIZE`, `CC45_MUL_CALL`, `CC45_NO_ZP_LOCALS`, `CC45_ZP_LOCALS_MAX`, `CC45_ZP_PLAN`, `CC45_HW_STACK_FRAMES`) and the debugging switches (`CC45_NO_*`, `CA45_NO_*`, `AL45_DUMP`, `DBG45_XEMU`, `BASIC45_KEEP_TMP`, …) are listed in [cc45](cc45.md#environment-variables).
 
 ## Creating, Checking and Disabling a Configuration
 

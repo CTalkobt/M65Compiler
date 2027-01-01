@@ -4,7 +4,7 @@ The MEGA65 has an Ethernet port, and the library has a TCP/IP stack for it: `<ne
 you know from POSIX (`socket`, `bind`, `listen`, `accept`, `connect`, `send`, `recv`, `sendto`, `recvfrom`),
 DHCP, DNS, ARP, ICMP and a `poll()`-like `net_select`. This page builds an **echo server**, first for one client,
 then for several at once and for UDP as well. Then it builds a client, and covers the memory the stack uses
-and where to go next. The build commands are run as written by `make test` (`src/test/test_guides.py`).
+and where to go next. A C64 Ultimate has `<net.h>`'s sockets too, over the Ultimate's own TCP/IP (section 8). The build commands are run as written by `make test` (`src/test/test_guides.py`).
 
 The reference is `lib/include/net.h` (every call and its errors) and `net.h` in
 [stdlib.md](../architecture/stdlib.md#12-other-library-backed-headers) (how the stack works).
@@ -76,7 +76,7 @@ int main(void)
 
 Step by step:
 
-- **`net_init()`** resets the controller and waits for the PHY's link (about 3 s). **`net_dhcp()`** gets an
+- **`net_init()`** resets the controller and waits for the PHY's link (up to about 4 s). **`net_dhcp()`** gets an
   address, a mask, the gateway and a DNS server from the network. A fixed configuration is
   `net_config(ip, mask, gateway, dns)` instead. Both return 0, or -1 with `errno` set (`strerror` knows the
   network's codes).
@@ -431,3 +431,53 @@ client; it does not check the server's certificate), `<ssh.h>` (an SSH-2 client:
 | `socket` fails with `EMFILE` | Every socket is in use, counting connections from `accept`: more with `NET_SOCKETS` |
 | Letters swapped or odd characters | ASCII text shown as PETSCII, or the other way round (section 4) |
 | Frames lost while the program is busy | Call `net_poll` more often, or `net_irq(1)` |
+
+## 8. On a C64 Ultimate
+
+`cc45 --target=c64` links a `<net.h>` for a C64 Ultimate (or an Ultimate 64) that runs no stack on the C64: the
+Ultimate does TCP/IP, through its Command Interface's network target (the menu's "Command Interface" on; see
+[getting-started-c64.md](getting-started-c64.md#4-the-c64s-hardware)). `net_init` fails with `EIO` without the
+interface; `net_dhcp` returns 0 once the Ultimate has an address (its menu sets DHCP or a fixed one);
+`net_info`, `net_config`, `socket`, `connect`, `send`, `recv` (up to 240 bytes a call), `sendto` / `recvfrom`
+(a UDP socket talks to one peer), `closesocket`, `net_nonblock` and `net_timeout` work as above. There are 4
+sockets; `bind`, `listen` and `accept` fail with `EOPNOTSUPP`, so no servers. `net_connect_host` connects by
+name, the Ultimate resolving it (there is no `gethostbyname`, DNS, ping, `net_select` or IPv6). `<http.h>`'s
+`http_get` works over it (`http://` only).
+
+<!-- guide: file u64get.c -->
+```c
+#include <net.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+
+static const char req[] = a"GET / HTTP/1.0\r\nHost: example.com\r\n\r\n";
+static unsigned char buf[240];
+
+int main(void)
+{
+    signed int s, n;
+
+    if (net_init() || net_dhcp()) {
+        printf("no network: %s\n", strerror(errno));
+        return 1;
+    }
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0 || net_connect_host(s, a"example.com", 80)) {
+        printf("connect: %s\n", strerror(errno));
+        return 1;
+    }
+    send(s, req, sizeof req - 1, 0);
+    while ((n = recv(s, buf, sizeof buf, 0)) > 0)
+        printf("%d bytes\n", n);
+    closesocket(s);
+    return 0;
+}
+```
+
+<!-- guide: run -->
+```console
+$ cc45 --target=c64 -O2 u64get.c -o u64get.prg
+```
+
+`deploy45 u64 -i HOST u64get.prg` sends it to the Ultimate and runs it ([deploy45.md](../bin/deploy45.md#ultimate-64-u64)).

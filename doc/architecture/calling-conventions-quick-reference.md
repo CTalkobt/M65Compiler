@@ -102,4 +102,5 @@ stack with `-fno-stack16` or `#pragma cc45 no_stack16`.
   `--no-thunks` makes a mismatch an error.
 - A tail call (`JMP`) is bridged only in objects cc45 made; a `JMP` between
   routines of a hand-written object never is.
-- Calls through function pointers are not bridged.
+- Calls through function pointers are not bridged, except a ZP function's
+  address taken in a `-fno-zpcall` file (its `__thunk_s2z_<fn>`, #1335).
