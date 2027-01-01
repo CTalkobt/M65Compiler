@@ -7656,6 +7656,18 @@ void optimizeLoopCountDown(Module& mod) {
             }
             if (!ok) continue;
             Type t = L.varType;
+            // (an int counting at most 255 trips: a byte -- dec / bne, not
+            // dew / lda / ora / bne; v is read nowhere else now. Not with -g,
+            // where the debugger reads the variable's two bytes: puff2's
+            // decode, for (len = 1; len <= 15; len++), #1345)
+            bool narrowed = false;
+            if (t == Type::I16 && n <= 255 && v >= fn.paramTypes.size() && fn.localSlotVregs.count(v) &&
+                runOn(fn, "CountDownByte")) {
+                t = Type::I8;
+                fn.vregTypes[v] = Type::I8;
+                init->resultType = Type::I8;
+                narrowed = true;
+            }
             uint32_t nv = fn.allocVreg();
             fn.vregTypes[nv] = t;
             Inst k0;
@@ -7716,7 +7728,7 @@ void optimizeLoopCountDown(Module& mod) {
             ib.insts.push_back(ne);
             ib.insts.push_back(bc);
             trace("loop-count-down", fn.name, "@" + cb.label + ": " + std::to_string(n) +
-                  " trips, counted down to 0 at the bottom", cloc);
+                  " trips, counted down to 0 at the bottom" + (narrowed ? " (a byte)" : ""), cloc);
         }
     }
 }

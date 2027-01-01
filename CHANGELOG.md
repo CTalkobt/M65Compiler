@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a counted-down int loop of at most 255 trips counts in a byte (#1345)
+
+- New IR option **`-fcount-down-byte`** (from `-O1`; off with `-g`, where the debugger reads the variable's two
+  bytes). When LoopCountDown counts an `int` variable down over at most 255 trips, the counter is a byte:
+  `dec / bne`, not `dew / lda / ora / bne`.
+- puff2's `decode`: `for (len = 1; len <= 15; len++)`. puff2 on the MEGA65: 9.93 → 9.77 s (−6 bytes).
+- `test_puff_len_xemu.c` gains int loops of 255 trips (a byte), 256 (an int) and 200.
+
 ### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
 
 - A byte table read at a byte index held in the base page is `ldx k / lda tbl,x` (not Y) when a later access
