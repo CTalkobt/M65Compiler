@@ -866,6 +866,7 @@ private:
     void planLoadOp(const ir::Function& fn);
     bool loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy);
     bool ptrComputed(uint32_t v) const;
+    bool globalElemInZp(uint32_t v) const;
     void emitStripedRmw(const ir::Inst& op, const StripedRmw& r);
     // #1052: a function's base-page candidates (zpCandidatesOf), with their
     // uses and loads/stores through them; and each function's, as found

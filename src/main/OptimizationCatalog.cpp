@@ -263,6 +263,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "LoadOpSink", "Load-Operation Sinking",
+        "y = (load p) op m on bytes, m computed earlier in the block and read only there: m's computation moved down to the load, so m is in A at the op and the byte is read in place (and (p),y), not m through a temporary (sieve_bit's flags[k / 8] &= ~bitv[k & 7]; #1345)",
+        OptimizationCategory::BOTH, 1, -1, "-fsink-load-ops", true, 3
+    });
+
+    catalog_.push_back({
         "CountDownByte", "Count-Down Byte Counter",
         "A loop LoopCountDown counts down whose int variable runs at most 255 trips: the counter a byte (dec / bne, not a 16-bit decrement and test; off with -g, where the debugger reads the variable's two bytes; #1345)",
         OptimizationCategory::BOTH, 1, -1, "-fcount-down-byte", true, 3
@@ -462,6 +468,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"IncrementSink",        OptimizationImpl::IR_PASS,   "", 1},
         {"ExitPeel",             OptimizationImpl::IR_PASS,   "", 2},
         {"CountDownByte",        OptimizationImpl::IR_PASS,   "", 1},
+        {"LoadOpSink",           OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},
