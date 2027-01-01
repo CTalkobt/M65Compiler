@@ -324,6 +324,20 @@ c-bench-64 against Oscar64 (#1345):
   - `AND x, #1` followed, within 3 plain instructions that don't touch `x`'s bytes, by `ASR/SHR x, 1` that
     `emitWShiftInPlace` accepts: the shift is emitted first, then `lda #0 / rol a`. The shift (and the store
     or copy it made unneeded) is skipped through `carryShiftSkip_`.
+- **ColdLoopArms** (#1407, `markColdLoopArms`, `-fcold-loop-arms`, from
+  `-O2`, not at `-Os`; just before `optimizeBlockReorder`): a conditional
+  branch inside a loop (the innermost back edge around it, from the block
+  order), one of whose arms is a set of blocks reached from the test short
+  of the other arm and the loop's header, all inside the loop, not holding
+  the latch, entered only from the test, and holding a loop of its own.
+  Those blocks are marked `cold`, and block reordering moves them after the
+  expected code. The arm costs a loop's passes when it runs, beside which a
+  jump there and back is little; the path that skips it, taken most
+  passes, falls through. sieve's outer loop was `lda (p),y / bne +3 / jmp`
+  over the prime's arm (out of branch range), then `bcs +3 / jmp` back to
+  the top; it is now `lda (p),y / bne arm` and a `bcc` to the top. An
+  if / else whose arms rejoin before the latch is left (both arms
+  expected). Not in a function with computed gotos or a switch.
 - **LoadOpSink** (#1345, `optimizeLoadOpSink`, `-fsink-load-ops`, from
   `-O1`; the last IR pass, after `orderCommutativeOperands`): for
   `y = (load p) op m` on bytes (`and`/`or`/`xor`/`add`), where `m` is a

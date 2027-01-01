@@ -10746,6 +10746,99 @@ std::set<std::string> optimizeLoopRotation(Module& mod, const std::function<bool
     return rotated;
 }
 
+// Cold loop arms (#1407): an if's arm inside a loop that holds a loop of its
+// own is marked cold, so block reordering moves it after the expected code.
+// Such an arm costs a loop's passes whenever it runs; a jump there and back
+// is little beside that. The path that skips it, taken most passes, then
+// falls through: sieve's outer loop was ldy / lda (p),y / bne +3 / jmp over
+// the prime's arm (out of branch range), then bcs +3 / jmp back to the top.
+// The arm must be entered only from the test; a function with computed
+// gotos or a switch is left alone
+static bool coldArmSuccs(const Function& fn, size_t b, const std::map<std::string, size_t>& idx,
+                         std::vector<size_t>& out) {
+    out.clear();
+    const auto& in = fn.blocks[b].insts;
+    auto lab = [&](const Operand& o) {
+        if (o.kind != OperandKind::LABEL) return false;
+        auto it = idx.find(o.name);
+        if (it == idx.end()) return o.name == "__return";
+        out.push_back(it->second);
+        return true;
+    };
+    if (!in.empty()) {
+        const Inst& t = in.back();
+        switch (t.op) {
+            case Op::BR: return lab(t.src1);
+            case Op::BR_COND: return lab(t.dest) && lab(t.src2);
+            case Op::RET: case Op::RET_VOID: return true;
+            case Op::BR_INDIRECT: case Op::SWITCH: return false;
+            default: break;
+        }
+    }
+    if (b + 1 < fn.blocks.size()) out.push_back(b + 1);
+    return true;
+}
+
+void markColdLoopArms(Module& mod) {
+    for (auto& fn : mod.functions) {
+        if (fn.noOptimize || !runOn(fn, "ColdLoopArms") || fn.blocks.size() < 4 || !fn.addressTakenLabels.empty())
+            continue;
+        const size_t n = fn.blocks.size();
+        std::map<std::string, size_t> idx;
+        for (size_t b = 0; b < n; b++) idx[fn.blocks[b].label] = b;
+        std::vector<std::vector<size_t>> succ(n), pred(n);
+        bool ok = true;
+        for (size_t b = 0; b < n && ok; b++) ok = coldArmSuccs(fn, b, idx, succ[b]);
+        if (!ok) continue;
+        for (size_t b = 0; b < n; b++) for (size_t s : succ[b]) pred[s].push_back(b);
+        // the loops, as back edges latch -> header (the header first in the block order)
+        std::vector<std::pair<size_t, size_t>> back;
+        for (size_t b = 0; b < n; b++) for (size_t s : succ[b]) if (s <= b) back.push_back({s, b});
+        if (back.empty()) continue;
+        int marked = 0;
+        for (size_t c = 0; c < n; c++) {
+            const auto& ci = fn.blocks[c].insts;
+            if (ci.empty() || ci.back().op != Op::BR_COND || succ[c].size() != 2 || fn.blocks[c].cold) continue;
+            // the innermost loop around the test
+            size_t h = SIZE_MAX, u = 0;
+            for (auto [hh, uu] : back)
+                if (hh <= c && c <= uu && (h == SIZE_MAX || hh > h)) { h = hh; u = uu; }
+            if (h == SIZE_MAX) continue;
+            for (int k = 0; k < 2; k++) {
+                size_t A = succ[c][k], O = succ[c][1 - k];
+                if (A <= c || A > u || O <= c || A == O || fn.blocks[A].cold) continue;
+                // the arm: what A reaches short of O and the loop's header
+                std::set<size_t> R;
+                std::vector<size_t> work{A};
+                bool good = true;
+                while (!work.empty() && good) {
+                    size_t x = work.back(); work.pop_back();
+                    if (x == O || x == h || R.count(x)) continue;
+                    if (x <= c || x > u) { good = false; break; }   // (leaves the loop another way)
+                    R.insert(x);
+                    for (size_t y : succ[x]) work.push_back(y);
+                }
+                if (!good || R.empty() || R.count(u)) continue;
+                // entered only from the test
+                for (size_t x : R)
+                    for (size_t p : pred[x])
+                        if (!R.count(p) && !(p == c && x == A)) good = false;
+                if (!good) continue;
+                // a loop of its own inside
+                bool inner = false;
+                for (auto [hh, uu] : back) if (R.count(hh) && R.count(uu)) inner = true;
+                if (!inner) continue;
+                for (size_t x : R) fn.blocks[x].cold = true;
+                marked++;
+                trace("coldarm", fn.name, "@" + fn.blocks[A].label + " (" + std::to_string(R.size()) +
+                      " block(s), a loop inside) out of the loop at @" + fn.blocks[h].label, ci.back().loc);
+                break;
+            }
+        }
+        (void)marked;
+    }
+}
+
 // Block reordering: the cold blocks (the branch of an if that __unlikely /
 // __likely says is not expected to run) after the others, so the expected
 // path falls through its branches. A block that falls into the next one
@@ -11738,6 +11831,7 @@ void runPasses(Module& mod, const PassConfig& cfg) {
     }
     // last: the blocks __unlikely / __likely say are cold at the end (loop
     // rotation follows in generateAssembly)
+    markColdLoopArms(mod);
     optimizeBlockReorder(mod);
     // __assume's instructions (#768): read by the passes above; no code
     for (auto& fn : mod.functions)

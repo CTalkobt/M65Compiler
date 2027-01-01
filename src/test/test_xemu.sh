@@ -5053,6 +5053,15 @@ for plmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     xemu_case "FAIL: test_puff_len_xemu.c $plname (compilation/linking failed)" "src/test-resources/test_puff_len_xemu.c" "build/test/test_puff_len_${plname}_xemu.prg" "$plflags" -- "test_puff_len_$plname" "build/test/test_puff_len_${plname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
 done
 
+# Test: an if's arm in a loop that holds a loop of its own, placed after
+# the expected code (#1407): sieve, an arm that returns from its loop, an
+# if / else with a loop in each arm (not moved), an arm in an inner loop
+for camode in "zp|" "stack|-fno-zpcall" "os|-Os" "off|-fno-cold-loop-arms"; do
+    IFS='|' read -r caname caflags <<< "$camode"
+    echo "Testing test_cold_arm_xemu.c ($caname)..."
+    xemu_case "FAIL: test_cold_arm_xemu.c $caname (compilation/linking failed)" "src/test-resources/test_cold_arm_xemu.c" "build/test/test_cold_arm_${caname}_xemu.prg" "$caflags" -- "test_cold_arm_$caname" "build/test/test_cold_arm_${caname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 00 00 AA"
+done
+
 # Test: p[k] = tbl[p[k]] (#1345): the table read with X, Y kept for
 # (p),y; p[k] through (p),y when p is not written in the loop
 for txmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do

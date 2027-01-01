@@ -38,6 +38,7 @@ namespace ir {
     void optimizeAlgebraic(Module& mod);
     void optimizeIncrementSink(Module& mod);
     void optimizeLoadOpSink(Module& mod);
+    void markColdLoopArms(Module& mod);
     void optimizeExitPeel(Module& mod);
 
     // ADDR_ELEM fusion: merge single-use ADDR_ELEM into following LOAD/STORE
