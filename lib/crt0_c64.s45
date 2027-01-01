@@ -28,6 +28,8 @@ cc45.icallinfo = 1
 .global __exit_status
 .global __csp
 .weak __soft_stack_top
+.weak __heap_start
+.weak __heap_end
 .extern __bss_start
 .extern __bss_size
 .extern __bss_fill
@@ -53,6 +55,14 @@ __exit_status = $03FC
 ; softStack); grows down from __soft_stack_top, which a program may set
 __csp = $8E
 __soft_stack_top = $A000
+
+; the heap (malloc): from the end of the program (0) to 4 KB below the
+; software stack's top (#1393). Not malloc's default of $C000 with the 8-bit
+; stack: $A000-$BFFF reads as BASIC's ROM here ($01 stays $37), and the
+; software stack grows down from $A000. A program that moves the software
+; stack, or needs more of it, sets __heap_end too
+__heap_start = 0
+__heap_end = __soft_stack_top - $1000
 
 ; the zero page the program uses: $02-$8F (BASIC's, saved)
 ZP_FIRST = $02
