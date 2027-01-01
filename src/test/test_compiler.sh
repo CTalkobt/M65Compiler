@@ -2180,7 +2180,8 @@ else
 fi
 
 # cc45 (#1251): a counted loop whose variable only counts: down to 0 at the
-# bottom (dec / bne, no cmp #8); crc32's bit test then c >> 1 on both paths
+# bottom (dec / bne, or dex / bne with the counter in X past lsrq $30, #1383;
+# no cmp #8); crc32's bit test then c >> 1 on both paths
 # as the shift's carry (lsrq / bcc, no bbr0); a loop whose counter is read
 # after it: as written
 printf 'unsigned long g;\nunsigned long f(const unsigned char *p, unsigned int n) { unsigned long c = 0xFFFFFFFFUL; unsigned char b; while (n--) { c ^= *p++; for (b = 0; b < 8; b++) c = (c & 1) ? (c >> 1) ^ 0xEDB88320UL : c >> 1; } return ~c; }\nunsigned char h(void) { unsigned char i; for (i = 3; i < 17; i++) g++; return i; }\n' > build/test/test_count_down.c
@@ -2188,7 +2189,7 @@ if ./bin/cc45 -O2 -fno-lto -c build/test/test_count_down.c -o build/test/test_co
    ./bin/objdump45 -d build/test/test_count_down.o45 > build/test/test_count_down.txt &&
    F=$(awk '/<_f>:/{on=1} /<_h>:/{on=0} on' build/test/test_count_down.txt) &&
    H=$(awk '/<_h>:/{on=1} on' build/test/test_count_down.txt) &&
-   grep -qP '\tdec\t' <<< "$F" && ! grep -qP '\tcmp\t#\$08' <<< "$F" &&
+   grep -qP '\tde[cx]\t' <<< "$F" && ! grep -qP '\tcmp\t#\$08' <<< "$F" &&
    grep -qP '\tlsrq\t' <<< "$F" && grep -qP '\tbcc\t' <<< "$F" && ! grep -qP '\tbbr0\t' <<< "$F" &&
    grep -qP '\tcmp\t#\$11' <<< "$H"; then
     echo "SUCCESS: a counter alone counted down (dec / bne); bit test then shift as the carry; a counter read after kept (#1251)"
