@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a promoted field stored back inside a large inner loop (#1345)
+
+- Scalar promotion keeps a field in a temp for a loop. When an inner loop may read it through another
+  pointer, the temp used to be stored back (if it had changed) on each way into that inner loop.
+- When the inner loop is large (its cost, weighting a long's operation 4 and a shift by a variable 16 more,
+  at least 32), it is now stored back just before the read instead: a compare each pass, a store once. An
+  inner loop that often runs no times (puff2's refill of its bit buffer) no longer stores on each way in.
+- MEGA65: puff2 13.68 → 12.79 s.
+
 ### ca45: sxt.16 in 6 instructions (#1345)
 
 - `sxt.16` (A:X sign-extended into Y and Z) is `ldy #0; ldz #0; cpx #$80; bcc; dey; dez`: 10 bytes, not

@@ -181,6 +181,7 @@ c-bench-64 against Oscar64 (#1345):
   an immediate, and a while loop whose body ends in its step (`k += s`, no
   separate increment block) is given one, its tail split off. sieve on the
   MEGA65: 16.1 → 10.7 s (+379 bytes, the copy included).
+- **A promoted field stored back inside a large inner loop**: scalar promotion's store-back for an inner loop that may read the field through another pointer goes before that read when the inner loop is large (cost ≥ 32, a long's operation 4, a shift by a variable 16 more), not at the inner loop's way in: a compare a pass and one store, nothing when the loop does not run (puff2's bit-buffer refill, #1345).
 - **A long shifted left in place** (`findPoolTargets`, #1345): a leaf's
   `long` local in the register pool, `x <<= k` with `k` 1..3, is computed on
   its own bytes (`aslq x`, `emitQShiftInPlace`), as a right shift already was.
