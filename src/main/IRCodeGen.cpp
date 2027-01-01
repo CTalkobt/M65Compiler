@@ -9149,6 +9149,7 @@ void IRCodeGen::planXtime(const ir::Function& fn) {
     xtime_.clear();
     xtimeSkip_.clear();
     shlXorSkip_.clear();
+    lastLibDiv_ = nullptr;
     if (fn.noOptimize) return;
     for (const auto& blk : fn.blocks) {
         const auto& in = blk.insts;
@@ -11281,6 +11282,59 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
                 break;
             }
+            // a / b after a % b (or a % b after a / b) of the same operands,
+            // the C64's library division just before with nothing between
+            // that calls a routine or changes them: the other result, still
+            // in the library's work bytes (pi's arr[j] = sum % d; sum /= d,
+            // #1398)
+            if (relocMode_ && !frame32 && opts_.target == "c64" && lastLibDiv_ && currentFn_) {
+                const ir::Inst* pd = lastLibDiv_;
+                bool pdDiv = pd->op == ir::Op::DIV || pd->op == ir::Op::DIV_U;
+                bool pdSg = pd->op == ir::Op::DIV || pd->op == ir::Op::MOD;
+                auto sameOp = [](const ir::Operand& a, const ir::Operand& b2) {
+                    if (a.isImm() && b2.isImm()) return a.immVal == b2.immVal;
+                    return a.isVreg() && b2.isVreg() && a.vregId == b2.vregId;
+                };
+                bool ok = pdDiv != div && pdSg == sg && pd->resultType == inst.resultType &&
+                          sameOp(pd->src1, inst.src1) && sameOp(pd->src2, inst.src2);
+                const auto& blk = currentFn_->blocks[currentBlockIdx_];
+                size_t i1 = &inst - &blk.insts[0];
+                size_t i0 = SIZE_MAX;
+                for (size_t k = 0; ok && k < i1; k++) if (&blk.insts[k] == pd) i0 = k;
+                ok = ok && i0 != SIZE_MAX;
+                auto opnd = [&](const ir::Operand& o) {   // (a value that cannot change under it)
+                    return o.isImm() || (o.isVreg() && !currentFn_->memoryVregs.count(o.vregId) &&
+                                         !currentFn_->volatileVregs.count(o.vregId));
+                };
+                ok = ok && opnd(inst.src1) && opnd(inst.src2);
+                for (size_t k = i0 + 1; ok && k < i1; k++) {
+                    const ir::Inst& u = blk.insts[k];
+                    switch (u.op) {
+                        case ir::Op::NOP: case ir::Op::MARK: case ir::Op::LOAD: case ir::Op::STORE: case ir::Op::ADD:
+                        case ir::Op::SUB: case ir::Op::AND: case ir::Op::OR: case ir::Op::XOR: case ir::Op::CONST:
+                        case ir::Op::COPY: case ir::Op::ZEXT: case ir::Op::SEXT: case ir::Op::TRUNC:
+                        case ir::Op::ADDR_ELEM: break;
+                        case ir::Op::SHL: case ir::Op::SHR: case ir::Op::ASR: if (u.src2.isImm()) break; ok = false; break;
+                        default: ok = false; break;
+                    }
+                    if (!ok) break;
+                    if (u.resultType == ir::Type::F32) { ok = false; break; }
+                    for (const ir::Operand* o : {&inst.src1, &inst.src2}) {
+                        if (!o->isVreg()) continue;
+                        if (u.op != ir::Op::STORE && u.dest.isVreg() && u.dest.vregId == o->vregId) ok = false;
+                        if (u.op == ir::Op::STORE && u.src2.isVreg() && u.src2.vregId == o->vregId) ok = false;
+                    }
+                }
+                if (ok) {
+                    std::string fn = std::string("__last") + (div ? "q" : "r") + (is32 ? "32" : "16") + (sg ? "s" : "u");
+                    emit(".extern " + fn);
+                    emit("jsr " + fn, irDesc(div ? "the quotient of the division before" : "the remainder of the division before"));
+                    lastLibDiv_ = nullptr;
+                    ms_.invalidateAll();
+                    if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
+                    break;
+                }
+            }
             // (a divisor narrowed to fewer bytes: the others 0)
             src2 = widenMemOperand(inst.src2, src2, is32 ? 4 : 2);
             if (relocMode_ && !frame32) {
@@ -11302,6 +11356,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 emit(".extern " + fnName);
                 emit("jsr " + fnName);
                 ms_.invalidateAll();
+                if (opts_.target == "c64") { lastLibDiv_ = &inst; if (inst.dest.isVreg()) storeVreg(inst.dest.vregId); break; }
             } else {
                 loadOperand(inst.src1);
                 std::string mn = std::string(div ? "div" : "mod") + (sg ? ".s" : ".") + (is32 ? "32 .AXYZ, " : "16 .AX, ");
