@@ -7,7 +7,7 @@ The suite's sources are not in this repository (they have no licence):
 they are downloaded, at a pinned commit, into build/bench/. cc45's harness
 (main45.c, out45.c here) replaces the suite's main.c, cia_timer.c and out.c.
 
-  python3 src/bench/run_bench.py                 # all, at 1 MHz, -O2
+  python3 src/bench/run_bench.py                 # all, at 1 MHz, -O2 -ffunction-sections
   python3 src/bench/run_bench.py --speed 40 pi crc8
   python3 src/bench/run_bench.py --cflags "-O3" --json out.json
   python3 src/bench/run_bench.py --target c64    # cc45 --target=c64 on mmemu's C64
@@ -202,7 +202,10 @@ def build(name, src_dir, out_dir, args):
             return None, (r.stdout + r.stderr).strip().splitlines()[-1:] or ["cc45 failed"]
         objs.append(obj)
     prg = os.path.join(out_dir, name + ".prg")
-    r = run([ln45] + tflags + ["-basic", "-o", prg] + objs + [lib])
+    # (a section per function: the unreached ones dropped, as the other
+    # compilers' whole-program builds do)
+    gc = ["--gc-inputs"] if "-ffunction-sections" in args.cflags.split() else []
+    r = run([ln45] + tflags + gc + ["-basic", "-o", prg] + objs + [lib])
     if r.returncode != 0:
         return None, (r.stdout + r.stderr).strip().splitlines()[-1:] or ["ln45 failed"]
     return prg, None
@@ -254,7 +257,9 @@ def main():
     ap.add_argument("benchmarks", nargs="*", help="some of: " + " ".join(BENCHMARKS))
     ap.add_argument("--speed", type=int, choices=(1, 3, 40), default=1,
                     help="CPU speed in MHz while the benchmark runs (1: as the published results; default)")
-    ap.add_argument("--cflags", default="-O2", help="cc45 options (default -O2)")
+    ap.add_argument("--cflags", default="-O2 -ffunction-sections",
+                    help="cc45 options (default -O2 -ffunction-sections: with it ln45 --gc-inputs drops "
+                         "the functions nothing reaches, as the others' whole-program builds do)")
     ap.add_argument("--target", choices=("mega65", "c64"), default="mega65",
                     help="mega65 (default: xemu) or c64 (cc45 --target=c64 on mmemu's PAL C64)")
     ap.add_argument("--xemu", default=os.environ.get("XEMU", "xemu-xmega65"), help="the xemu binary")

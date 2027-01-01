@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Benchmarks: unreached functions dropped (#1345)
+
+- `run_bench.py` now builds with `-O2 -ffunction-sections` by default. With `-ffunction-sections` among the flags,
+  it links with `ln45 --gc-inputs`, which drops the functions and data nothing reaches. Oscar64's and llvm-mos's
+  whole-program builds do the same. aes256 only encrypts, so its decryption (InvCipher, the inverse S-box, ...)
+  goes: 4891 → 3475 bytes. Also sieve 2224 → 1976 and sieve_bit 2267 → 1840. Times are unchanged.
+- The results table in `doc/architecture/benchmarks.md` is brought up to date.
+
 ### cc45: puff2's decode: the length loop counted down, bitbuf shifted in place, code |= bit on its low byte (#1345)
 
 - LoopCountDown now also applies when:
