@@ -6394,9 +6394,29 @@ bool AssemblerOptimizer::optimizeInternal(
                         size_t colon = t->label.rfind(':');
                         std::string shortName = colon == std::string::npos ? t->label : t->label.substr(colon + 1);
                         auto names = [&](const std::string& op) { return op == t->label || op == shortName; };
+                        // (any mention counts: ldax #@N16 -- a BASIC FOR's NEXT, reached
+                        // by a computed jmp --, a .word table, <@l; only a branch naming
+                        // it exactly is a way in that can be followed)
+                        (void)names;
+                        auto mentions = [&](const std::string& txt) {
+                            for (size_t at = txt.find(shortName); at != std::string::npos; at = txt.find(shortName, at + 1)) {
+                                size_t e = at + shortName.size();
+                                bool endOk = e >= txt.size() || !(isalnum((unsigned char)txt[e]) || txt[e] == '_');
+                                bool startOk = at == 0 || !(isalnum((unsigned char)txt[at - 1]) || txt[at - 1] == '_' ||
+                                                            (shortName[0] != '@' && txt[at - 1] == '@'));
+                                if (endOk && startOk) return true;
+                            }
+                            return false;
+                        };
                         for (size_t k = 0; k < n; ++k) {
-                            if (st[k]->deleted || st[k]->type != AssemblerParser::Statement::INSTRUCTION) continue;
-                            if (names(st[k]->instr.operand) || names(st[k]->instr.bitBranchTarget)) ++refs;
+                            if (st[k]->deleted) continue;
+                            if (st[k]->type == AssemblerParser::Statement::DIRECTIVE) {
+                                for (const auto& a : st[k]->dir.arguments)
+                                    if (mentions(a)) return false;
+                                continue;
+                            }
+                            if (st[k]->type != AssemblerParser::Statement::INSTRUCTION) continue;
+                            if (mentions(st[k]->instr.operand) || mentions(st[k]->instr.bitBranchTarget)) ++refs;
                             if (jump[k] == j) {
                                 ++preds;
                                 std::string km = lower(st[k]->instr.mnemonic);
@@ -6405,6 +6425,12 @@ bool AssemblerOptimizer::optimizeInternal(
                             }
                         }
                         if (refs != preds) return false;   // (a use that is not a branch)
+                        // (and in the tokens: a pseudo-op's operand, ldax #@N16, is
+                        // only there; the label's own name once, any copy more: no)
+                        int toks = 0;
+                        for (const auto& tk : parser->tokens)
+                            if (tk.value == shortName || tk.value == t->label) ++toks;
+                        if (toks != preds + 1) return false;
                         // the way in by falling through, unless the code before ends the path
                         long q = j - 1;
                         while (q >= 0 && (st[q]->deleted || (st[q]->type == AssemblerParser::Statement::DIRECTIVE &&
@@ -6444,6 +6470,7 @@ bool AssemblerOptimizer::optimizeInternal(
                                                      st[p]->label.empty() && quietDirs.count(lower(st[p]->dir.name)))))
                     --p;
                 if (p < 0 || st[p]->type != AssemblerParser::Statement::NONE || st[p]->label.empty()) continue;
+                if (getenv("NO_JOINRELOAD")) continue;
                 if ((liveOut(i) & 2) || !holds((long)i - 1, 0, t->instr.operand, t->instr.mode)) continue;
                 report("join-reload", t, "LDA " + t->instr.operand + " eliminated (A holds it on every way in)");
                 t->deleted = true;
@@ -6463,6 +6490,7 @@ bool AssemblerOptimizer::optimizeInternal(
                     isIO(st[i]->instr.operand))
                     continue;
                 if (!holds((long)i - 1, 0, hi.operand, hi.mode)) continue;
+                if (getenv("NO_CMP16")) continue;
                 if (liveOut(i + 4) & 3) continue;
                 long f = nextCode((long)i + 5), t = target(st[i + 4].get(), st[i + 4]->instr.operand);
                 if (t < 0) continue;
