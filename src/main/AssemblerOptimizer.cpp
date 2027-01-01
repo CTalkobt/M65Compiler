@@ -3363,6 +3363,28 @@ bool AssemblerOptimizer::optimizeInternal(
                 catch (...) { return false; }
                 return true;
             };
+            // (a simulated op's memory operand after its register (cmp.32
+            // .AXYZ, $50): the expression after the comma among its tokens;
+            // false when there is none, it is an immediate or not a number)
+            auto memAfterComma = [&](const AssemblerParser::Statement* t, uint32_t& v, bool& imm) {
+                imm = false;
+                int k = t->exprTokenIndex >= 0 ? t->exprTokenIndex : -1;
+                if (k < 0) {
+                    int s0 = t->instr.operandTokenIndex;
+                    if (s0 < 0) return false;
+                    for (int q = s0; q < (int)parser->tokens.size(); q++) {
+                        const auto& tk = parser->tokens[q];
+                        if (tk.type == AssemblerTokenType::NEWLINE || tk.type == AssemblerTokenType::END_OF_FILE) return false;
+                        if (tk.type == AssemblerTokenType::COMMA) { k = q + 1; break; }
+                    }
+                    if (k < 0) return false;
+                }
+                if (k >= (int)parser->tokens.size()) return false;
+                if (parser->tokens[k].type == AssemblerTokenType::HASH) { imm = true; return true; }
+                try { v = parser->evaluateExpressionAt(k, t->scopePrefix); }
+                catch (...) { return false; }
+                return true;
+            };
             for (size_t i = 0; i < n; ++i) {
                 auto* t = st[at[i]].get();
                 // (add / sub / and / ora / eor / cmp.16 .AX, mem: mem's two
@@ -3379,14 +3401,63 @@ bool AssemblerOptimizer::optimizeInternal(
                     o.erase(0, o.find_first_not_of(" \t"));
                     if (!o.empty() && o[0] == '#') continue;
                     uint32_t v = 0;
-                    bool known = false;
-                    if (t->exprTokenIndex >= 0) {
-                        try { v = parser->evaluateExpressionAt(t->exprTokenIndex, t->scopePrefix); known = true; }
-                        catch (...) {}
-                    }
+                    bool imm2 = false;
+                    bool known = memAfterComma(t, v, imm2);
+                    if (known && imm2) continue;
                     if (!known) gen[i].set();
                     else for (uint32_t b = v; b < v + 2 && b < 256; b++) gen[i].set(b);
                     continue;
+                }
+                // (the 32-bit ops on .AXYZ / .Q with a memory operand (cmp.32
+                // .AXYZ, $50): its four bytes read; on the registers alone
+                // (asr.32 .AXYZ, lsl.16 .AX, a count): none. Any other form:
+                // all. puff2's decode: every byte live through its cmp.32,
+                // a dead temporary's stores kept, #1345)
+                {
+                    bool q32 = t->type == ST::CMP32 || t->type == ST::ADD32 || t->type == ST::SUB32 ||
+                               t->type == ST::AND32 || t->type == ST::ORA32 || t->type == ST::EOR32 ||
+                               t->type == ST::ADDS32 || t->type == ST::SUBS32 || t->type == ST::CMP_S32;
+                    bool regShift = t->type == ST::ASR16 || t->type == ST::LSL16 || t->type == ST::LSR16 ||
+                                    t->type == ST::ROL16 || t->type == ST::ROR16 || t->type == ST::ASR_S16 ||
+                                    t->type == ST::LSL_S16 || t->type == ST::LSR_S16 || t->type == ST::ROL_S16 ||
+                                    t->type == ST::ROR_S16 || t->type == ST::ASR32 || t->type == ST::LSL32 ||
+                                    t->type == ST::LSR32 || t->type == ST::ROL32 || t->type == ST::ROR32 ||
+                                    t->type == ST::ASR_S32 || t->type == ST::LSL_S32 || t->type == ST::LSR_S32 ||
+                                    t->type == ST::ROL_S32 || t->type == ST::ROR_S32 || t->type == ST::NEG32 ||
+                                    t->type == ST::NOT32 || t->type == ST::NEG16 || t->type == ST::NOT16;
+                    const std::string& op = t->instr.operand;
+                    size_t cm = op.find(',');
+                    std::string dst = op.substr(0, cm);
+                    dst.erase(dst.find_last_not_of(" \t") + 1);
+                    bool regDst = dst == ".AX" || dst == ".AXYZ" || dst == ".Q";
+                    std::string rest = cm == std::string::npos ? "" : op.substr(cm + 1);
+                    rest.erase(0, rest.find_first_not_of(" \t"));
+                    rest.erase(rest.find_last_not_of(" \t") + 1);
+                    auto plainNum = [](const std::string& x, uint32_t& v) {
+                        if (x.size() >= 2 && x[0] == '$' && x.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos) {
+                            v = (uint32_t)std::stoul(x.substr(1), nullptr, 16); return true;
+                        }
+                        if (!x.empty() && x.find_first_not_of("0123456789") == std::string::npos) {
+                            v = (uint32_t)std::stoul(x); return true;
+                        }
+                        return false;
+                    };
+                    if (regShift && regDst && (rest.empty() || rest[0] == '#' ||
+                                               rest.find_first_not_of("0123456789") == std::string::npos)) {
+                        succ[i].push_back(i + 1);
+                        continue;
+                    }
+                    uint32_t v = 0;
+                    if (q32 && (dst == ".AXYZ" || dst == ".Q")) {
+                        bool imm2 = false;
+                        if (!rest.empty() && rest[0] == '#') { succ[i].push_back(i + 1); continue; }
+                        if ((!rest.empty() && plainNum(rest, v)) || (memAfterComma(t, v, imm2) && !imm2)) {
+                            succ[i].push_back(i + 1);
+                            for (uint32_t b = v; b < v + 4 && b < 256; b++) gen[i].set(b);
+                            continue;
+                        }
+                        if (imm2) { succ[i].push_back(i + 1); continue; }
+                    }
                 }
                 // (mul.n into registers, mem: the multiplier's registers, then
                 // mem's n / 8 bytes read, A (X, Y, Z) written, no base-page
