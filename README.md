@@ -1,4 +1,4 @@
-# Mega65 C Compiler Suite v1.8.0
+# Mega65 C Compiler Suite v1.8.6
 
 Source, issues and releases: <https://github.com/CTalkobt/M65Compiler>
 
@@ -413,6 +413,9 @@ compilers' programs compute the same checksums. Measured with cc45 at main `bea9
 cc45 is faster on every benchmark. Code size is comparable: each program is a few hundred
 bytes with either compiler, Oscar64's usually somewhat smaller.
 
+For the c-bench-64 suite (aes256, crc, dhrystone, pi, pow, puff2, sieve, …) on the MEGA65 and on the C64 beside
+cc65, llvm-mos and Oscar64, see [doc/architecture/benchmarks.md](doc/architecture/benchmarks.md).
+
 ## Documentation
 New to the suite? Start with a tutorial: [C with cc45](doc/guide/getting-started-c.md),
 [C on the Commodore 64](doc/guide/getting-started-c64.md),
@@ -444,8 +447,8 @@ This runs the documentation check, the compiler, assembler and linker unit tests
 The runtime tests run on the [xemu](https://github.com/lgblgblgb/xemu) MEGA65 emulator (`xemu-xmega65` on your `PATH`):
 
 ```bash
-make test-xemu                      # bash src/test/test_xemu.sh: 1179 runtime tests, both calling conventions
-bash src/test/run_gte_all.sh        # GCC torture tests (551 with each calling convention)
+make test-xemu                      # bash src/test/test_xemu.sh: about 1750 runtime tests, both calling conventions
+bash src/test/run_gte_all.sh        # GCC torture tests (582 with each calling convention: 550 run, 32 skipped)
 bash src/test/test_cc_interop.sh    # calling-convention interop (13 checks)
 ```
 
