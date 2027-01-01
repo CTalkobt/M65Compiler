@@ -34,6 +34,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - MEGA65: aes256 16.02 → 14.83 s (+14 bytes). mmemu's C64: aes256 18.34 → 17.27 s, dhrystone 9.99 → 9.15 s.
   Test: `test_unroll_cse_xemu.c`.
 
+### cc45: faster C64 multiplies (#1368)
+
+- `--target=c64`: a multiply by a constant is shifts and adds of up to 64 bytes at `-O1`-`-O3` (speed first)
+  instead of a call of `__mul16`; `-Os`, `-fmul-call` and size budgets keep the call unless the shifts are no
+  bigger.
+- The C64 library's `__mul16` and `__mul32` run only as many rounds as the multiplier needs: with a byte
+  multiplier until no bits are left, else up to its top byte (they always ran 16 / 32).
+- mmemu's C64: dhrystone 9.97 → 6.92 s (+186 B), fact 284.4 → 90.3 s, pi 152.4 → 123.6 s; the other
+  benchmarks unchanged. Test `test_mulrounds_xemu.c` (16- and 32-bit products, constant and variable).
+
+
 ### cc45: copies sharing a location; post-increments sunk (#1353)
 
 - The register allocator puts `d = copy s` on `s`'s bytes when nothing writes them while `d` is live: `s` a
