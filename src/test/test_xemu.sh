@@ -4934,6 +4934,13 @@ for btmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_byte_test_xemu.c $btname (compilation/linking failed)" "src/test-resources/test_byte_test_xemu.c" "build/test/test_byte_test_${btname}_xemu.prg" "$btflags" -- "test_byte_test_$btname" "build/test/test_byte_test_${btname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: a long local shifted left by 1..3 in place, aslq (#1345)
+for qsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r qsname qsflags <<< "$qsmode"
+    echo "Testing test_qshift_inplace_xemu.c ($qsname)..."
+    xemu_case "FAIL: test_qshift_inplace_xemu.c $qsname (compilation/linking failed)" "src/test-resources/test_qshift_inplace_xemu.c" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "$qsflags" -- "test_qshift_inplace_$qsname" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"

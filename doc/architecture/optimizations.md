@@ -181,6 +181,10 @@ c-bench-64 against Oscar64 (#1345):
   an immediate, and a while loop whose body ends in its step (`k += s`, no
   separate increment block) is given one, its tail split off. sieve on the
   MEGA65: 16.1 → 10.7 s (+379 bytes, the copy included).
+- **A long shifted left in place** (`findPoolTargets`, #1345): a leaf's
+  `long` local in the register pool, `x <<= k` with `k` 1..3, is computed on
+  its own bytes (`aslq x`, `emitQShiftInPlace`), as a right shift already was.
+  crc32 on the MEGA65 4.73 → 3.67 s. Test `test_qshift_inplace_xemu.c`.
 - **One byte's bit test** (IRCodeGen, `byteTests_`): `(x & C) == 0` / `!= 0`
   with all of `C`'s bits in byte `k` of a 16/32-bit `x` in the base page or
   the frame, the AND used only by the compare right after it, is not computed:

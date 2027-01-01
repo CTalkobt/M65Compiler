@@ -807,6 +807,10 @@ void IRCodeGen::findPoolTargets(const ir::Function& fn) {
             case ir::Op::AND: case ir::Op::OR: case ir::Op::XOR: case ir::Op::ADD: return true;
             case ir::Op::SUB: case ir::Op::NOT: case ir::Op::NEG: return !r2;
             case ir::Op::SHR: case ir::Op::ASR: return !r2 && d.src2.isImm();
+            // (a long shifted left by 1..3: aslq on the local's bytes,
+            // emitQShiftInPlace -- CRC32's crc <<= 1, #1345)
+            case ir::Op::SHL: return !r2 && d.resultType == ir::Type::I32 && d.src2.isImm() &&
+                                     d.src2.immVal >= 1 && d.src2.immVal <= 3 && !opts_.isOff(CodegenOptions::INPLACE);
             default: return false;
         }
     };

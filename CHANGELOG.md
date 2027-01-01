@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a long local shifted left by 1..3 in place (#1345)
+
+- `x <<= k` (k 1..3) on a `long` local of a leaf function kept in the base page is computed on its own bytes,
+  `aslq x` (k times), not loaded, shifted, stored to a temporary and copied back (`findPoolTargets` takes a
+  left shift as it took a right one). CRC32's `crc <<= 1`.
+- MEGA65: crc32 4.73 → 3.67 s; aes256 and puff2 21 bytes smaller. Test: `test_qshift_inplace_xemu.c`.
+
 ### cc45: a bit test of a long or an int as one byte's (#1345)
 
 - `(x & C) != 0` / `== 0` with all of `C`'s bits in one byte of a 16- or 32-bit `x` (in the base page or the
