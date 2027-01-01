@@ -19,6 +19,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   13, and A is left alone (no `pha` / `pla`). Every `int` widened to `long` (puff2's `bits()`, on each bit).
 - MEGA65: puff2 13.81 → 13.68 s (30 bytes smaller), pi 9.29 → 8.99 s.
 
+### cc45: C64 float arithmetic saves only the zero page it writes (#1377)
+
+- The C64's add, subtract, multiply, divide and compare (through the BASIC ROM) save and restore the 26
+  zero-page bytes those ROM routines write (`$22-$2A`, `$56`, `$61-$70`), not all 73 the ROM's float code
+  may use; the functions (sin, log, ...) and the text conversion still save all of them. C64 pow
+  27.0 → 19.4 s.
+
+
 ### cc45: a long local shifted left by 1..3 in place (#1345)
 
 - `x <<= k` (k 1..3) on a `long` local of a leaf function kept in the base page is computed on its own bytes,
