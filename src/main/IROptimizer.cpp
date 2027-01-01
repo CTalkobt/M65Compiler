@@ -2697,6 +2697,276 @@ static void sinkByteValues(Function& fn) {
 // x. t and x then never live together and the register allocator gives
 // them one location (a post-increment whose old value is read after it:
 // puff2's s->incnt++ indexing the input with the old count).
+// ============================================================================
+// Exit peeling (#1345)
+// ============================================================================
+// A while loop whose header only tests (copies, constants, a compare and the
+// branch), entered from a block that stores a value X into a local V the
+// exit reads: the "not entered" way gets its own test and its own copy of
+// the exit block, where V is X (so later folds see what V holds), and the
+// store moves to the way into the loop. puff2's bits(s, 1): val = bitbuf;
+// while (bitcnt < need) ...; bitbuf = val >> need; return val & 1 -- the
+// refill loop runs one bit in 8, the others now shift bitbuf itself rather
+// than a long made from it. The exit block is copied (at most 48
+// instructions); not in functions with asm, a computed goto or setjmp.
+void optimizeExitPeel(Module& mod) {
+    auto isTerm = [](Op op) {
+        return op == Op::BR || op == Op::BR_COND || op == Op::BR_INDIRECT || op == Op::SWITCH ||
+               op == Op::RET || op == Op::RET_VOID;
+    };
+    auto mentions = [](const Inst& in, uint32_t v) {
+        auto is = [v](const Operand& o) { return o.isVreg() && o.vregId == v; };
+        if (is(in.dest) || is(in.src1) || is(in.src2)) return true;
+        for (const auto& a : in.args) if (is(a)) return true;
+        for (const auto& ph : in.phiIncoming) if (is(ph.first)) return true;
+        return false;
+    };
+    auto isCmp = [](Op op) {
+        return op == Op::CMP_EQ || op == Op::CMP_NE || op == Op::CMP_LT || op == Op::CMP_LE || op == Op::CMP_GT ||
+               op == Op::CMP_GE || op == Op::CMP_LTU || op == Op::CMP_LEU || op == Op::CMP_GTU || op == Op::CMP_GEU;
+    };
+    for (auto& fn : mod.functions) {
+        if (!runOn(fn, "ExitPeel")) continue;
+        if (!fn.addressTakenLabels.empty() || fn.isNested || fn.staticLinkVreg != -1) continue;
+        bool bad = false;
+        std::set<uint32_t> exposed(fn.memoryVregs.begin(), fn.memoryVregs.end());
+        for (const auto& b : fn.blocks)
+            for (const auto& in : b.insts) {
+                if (in.op == Op::ASM_INLINE || in.op == Op::BR_INDIRECT || in.op == Op::ADDR_UPLEVEL ||
+                    in.op == Op::ADDR_LABEL || in.op == Op::PHI || in.op == Op::SWITCH)
+                    bad = true;
+                if ((in.op == Op::CALL || in.op == Op::CALL_VOID) && in.src1.name.find("setjmp") != std::string::npos)
+                    bad = true;
+                if (in.op == Op::ADDR_LOCAL && in.src1.isVreg()) exposed.insert(in.src1.vregId);
+            }
+        if (bad) continue;
+        for (int round = 0; round < 4; round++) {
+            const size_t nb = fn.blocks.size();
+            std::map<std::string, size_t> labelIdx;
+            for (size_t b = 0; b < nb; b++) labelIdx[fn.blocks[b].label] = b;
+            std::vector<std::set<size_t>> pred(nb), succ(nb);
+            for (size_t b = 0; b < nb; b++) {
+                const auto& insts = fn.blocks[b].insts;
+                for (const auto& in : insts)
+                    if (in.op == Op::BR || in.op == Op::BR_COND)
+                        for (const Operand* o : {&in.dest, &in.src1, &in.src2})
+                            if (o->kind == OperandKind::LABEL) {
+                                auto it = labelIdx.find(o->name);
+                                if (it != labelIdx.end()) { succ[b].insert(it->second); pred[it->second].insert(b); }
+                            }
+                bool falls = insts.empty() || !isTerm(insts.back().op);
+                if (falls && b + 1 < nb) { succ[b].insert(b + 1); pred[b + 1].insert(b); }
+            }
+            // each vreg's definitions, and the blocks that mention it
+            std::map<uint32_t, int> nDefs;
+            std::map<uint32_t, std::set<size_t>> where;
+            for (size_t b = 0; b < nb; b++)
+                for (const auto& in : fn.blocks[b].insts) {
+                    if (in.dest.isVreg()) nDefs[in.dest.vregId]++;
+                    for (const Operand* o : {&in.dest, &in.src1, &in.src2}) if (o->isVreg()) where[o->vregId].insert(b);
+                    for (const auto& a : in.args) if (a.isVreg()) where[a.vregId].insert(b);
+                }
+            bool did = false;
+            for (size_t h = 1; h < nb && !did; h++) {
+                const Block& H = fn.blocks[h];
+                if (H.insts.empty() || H.insts.back().op != Op::BR_COND) continue;
+                bool testOnly = true;
+                for (size_t i = 0; i + 1 < H.insts.size(); i++) {
+                    Op op = H.insts[i].op;
+                    if (!(op == Op::NOP || op == Op::MARK || op == Op::COPY || op == Op::CONST || isCmp(op))) testOnly = false;
+                }
+                if (!testOnly) continue;
+                // one way in from before it, the others back from the loop
+                std::vector<size_t> in, back;
+                for (size_t q : pred[h]) (q < h ? in : back).push_back(q);
+                if (in.size() != 1 || back.empty()) continue;
+                size_t P = in[0];
+                // the natural loop: H and what reaches a branch back without H
+                std::set<size_t> loop = {h};
+                std::vector<size_t> work(back.begin(), back.end());
+                while (!work.empty()) {
+                    size_t x = work.back(); work.pop_back();
+                    if (!loop.insert(x).second) continue;
+                    for (size_t q : pred[x]) if (!loop.count(q)) work.push_back(q);
+                }
+                if (loop.count(P)) continue;
+                const Inst& bc = H.insts.back();
+                if (bc.dest.kind != OperandKind::LABEL || bc.src2.kind != OperandKind::LABEL) continue;
+                auto ti = labelIdx.find(bc.dest.name), fi = labelIdx.find(bc.src2.name);
+                if (ti == labelIdx.end() || fi == labelIdx.end()) continue;
+                bool exitOnFalse = loop.count(ti->second) && !loop.count(fi->second);
+                bool exitOnTrue = loop.count(fi->second) && !loop.count(ti->second);
+                if (exitOnFalse == exitOnTrue) continue;
+                size_t E = exitOnFalse ? fi->second : ti->second;
+                if (pred[E].size() != 1 || E == h) continue;
+                size_t nE = 0;
+                for (const auto& x : fn.blocks[E].insts) if (x.op != Op::NOP && x.op != Op::MARK) nE++;
+                if (nE > 48) continue;
+                // the store: in P, or in the block before P's plain branches
+                size_t Q = P;
+                auto plain = [&](size_t b) {
+                    for (const auto& x : fn.blocks[b].insts)
+                        if (x.op != Op::NOP && x.op != Op::MARK && x.op != Op::BR) return false;
+                    return true;
+                };
+                while (plain(Q) && pred[Q].size() == 1 && *pred[Q].begin() < Q && succ[*pred[Q].begin()].size() == 1)
+                    Q = *pred[Q].begin();
+                const auto& qi = fn.blocks[Q].insts;
+                int si = -1;
+                for (int i = (int)qi.size() - 1; i >= 0; i--) {
+                    const Inst& x = qi[i];
+                    if (x.op == Op::STORE && x.src2.isVreg() && fn.localSlotVregs.count(x.src2.vregId) &&
+                        !exposed.count(x.src2.vregId) && !fn.volatileVregs.count(x.src2.vregId) &&
+                        (x.src1.isVreg() || x.src1.isImm())) { si = i; break; }
+                    if (x.op == Op::CALL || x.op == Op::CALL_VOID || x.op == Op::CALL_INDIRECT) break;
+                }
+                if (si < 0) continue;
+                const Inst st = qi[si];
+                uint32_t V = st.src2.vregId;
+                bool ok = true;
+                for (size_t i = si + 1; i < qi.size(); i++) if (mentions(qi[i], V)) ok = false;
+                for (const auto& x : H.insts) if (mentions(x, V)) ok = false;
+                // V read nowhere but the loop, the exit and the store's block
+                for (size_t b : where[V]) if (!loop.count(b) && b != E && b != Q) ok = false;
+                if (!ok) continue;
+                // X still what was stored where the exit's copy starts
+                uint32_t X = st.src1.isVreg() ? st.src1.vregId : UINT32_MAX;
+                auto redefX = [&](const Inst& x) { return X != UINT32_MAX && x.dest.isVreg() && x.dest.vregId == X; };
+                for (size_t i = si + 1; i < qi.size(); i++) if (redefX(qi[i])) ok = false;
+                for (size_t b = Q + 1; b <= P && ok; b++)
+                    if (b != Q) for (const auto& x : fn.blocks[b].insts) if (redefX(x)) ok = false;
+                for (const auto& x : H.insts) if (redefX(x)) ok = false;
+                if (!ok) continue;
+                // the header's and the exit's temporaries (one definition, no
+                // use elsewhere) get new vregs in the copies; a value defined
+                // once in the exit and read after it: not done
+                std::map<uint32_t, uint32_t> renH, renE;
+                for (const auto& x : H.insts)
+                    if (x.dest.isVreg()) {
+                        uint32_t d = x.dest.vregId;
+                        if (nDefs[d] != 1 || where[d].size() != 1) ok = false;
+                    }
+                for (const auto& x : fn.blocks[E].insts)
+                    if (x.dest.isVreg() && x.dest.vregId != V) {
+                        uint32_t d = x.dest.vregId;
+                        if (nDefs[d] == 1 && where[d].size() != 1) ok = false;
+                    }
+                if (!ok) continue;
+                // the exit's reads of V before it is written: any?
+                bool reads = false;
+                for (const auto& x : fn.blocks[E].insts) {
+                    bool w = (x.op == Op::STORE && x.src2.isVreg() && x.src2.vregId == V) ||
+                             (x.dest.isVreg() && x.dest.vregId == V);
+                    auto is = [&](const Operand& o) { return o.isVreg() && o.vregId == V; };
+                    if ((x.op != Op::STORE && (is(x.src1) || is(x.src2))) || (x.op == Op::STORE && is(x.src1))) reads = true;
+                    for (const auto& a : x.args) if (is(a)) reads = true;
+                    if (w || reads) break;
+                }
+                if (!reads) continue;
+                // X made by a pure operation read only by the store: that
+                // operation moves with the store, and is made again in the copy
+                int xd = -1;
+                if (X != UINT32_MAX && nDefs[X] == 1 && where[X].size() == 1) {
+                    for (int i = 0; i < si; i++)
+                        if (qi[i].dest.isVreg() && qi[i].dest.vregId == X) xd = i;
+                    if (xd >= 0) {
+                        const Inst& d = qi[xd];
+                        bool pure = d.op == Op::SEXT || d.op == Op::ZEXT || d.op == Op::COPY || d.op == Op::TRUNC;
+                        int uses = 0;
+                        for (const auto& x : qi) if (mentions(x, X)) uses++;
+                        if (!pure || uses != 2 || (d.src1.isVreg() && fn.localSlotVregs.count(d.src1.vregId))) xd = -1;
+                        // its operand unchanged from there to the copy
+                        if (xd >= 0 && d.src1.isVreg()) {
+                            uint32_t o = d.src1.vregId;
+                            for (size_t i = xd + 1; i < qi.size(); i++) if (qi[i].dest.isVreg() && qi[i].dest.vregId == o) xd = -1;
+                            for (const auto& x : H.insts) if (x.dest.isVreg() && x.dest.vregId == o) xd = -1;
+                            for (size_t b = Q + 1; b <= P; b++)
+                                for (const auto& x : fn.blocks[b].insts) if (x.dest.isVreg() && x.dest.vregId == o) xd = -1;
+                        }
+                    }
+                }
+                // build: H' (the test again), S (the store, into the loop), E' (the exit, V = X)
+                static int peelN = 0;
+                std::string sfx = "_xp" + std::to_string(peelN++);
+                Block Hp, S, Ep;
+                Hp.label = H.label + sfx + "h";
+                S.label = H.label + sfx + "s";
+                Ep.label = fn.blocks[E].label + sfx;
+                for (const auto& x : H.insts) {
+                    Inst c = x;
+                    if (c.dest.isVreg()) { uint32_t nv = fn.allocVreg(); renH[x.dest.vregId] = nv; fn.vregTypes[nv] = fn.vregTypes[x.dest.vregId]; }
+                    for (Operand* o : {&c.dest, &c.src1, &c.src2})
+                        if (o->isVreg() && renH.count(o->vregId)) o->vregId = renH[o->vregId];
+                    Hp.insts.push_back(c);
+                }
+                Inst& hb = Hp.insts.back();
+                std::string bodyL = exitOnFalse ? bc.dest.name : bc.src2.name;
+                if (exitOnFalse) { hb.dest = Operand::label(S.label); hb.src2 = Operand::label(Ep.label); }
+                else { hb.src2 = Operand::label(S.label); hb.dest = Operand::label(Ep.label); }
+                Inst store = st;
+                if (xd >= 0) S.insts.push_back(qi[xd]);
+                S.insts.push_back(store);
+                Inst sb; sb.op = Op::BR; sb.src1 = Operand::label(bodyL); sb.loc = st.loc;
+                S.insts.push_back(sb);
+                // E': V read as NV, made from what was stored
+                uint32_t NV = fn.allocVreg();
+                Type vt = st.resultType != Type::VOID ? st.resultType : st.src1.type;
+                fn.vregTypes[NV] = vt;
+                Inst mk;
+                if (xd >= 0) { mk = qi[xd]; mk.dest = Operand::vreg(NV, vt); }
+                else { mk.op = Op::COPY; mk.resultType = vt; mk.dest = Operand::vreg(NV, vt); mk.src1 = st.src1; mk.loc = st.loc; }
+                Ep.insts.push_back(mk);
+                bool written = false;
+                for (const auto& x : fn.blocks[E].insts) {
+                    Inst c = x;
+                    if (c.dest.isVreg() && c.dest.vregId != V && nDefs[c.dest.vregId] == 1) {
+                        uint32_t nv = fn.allocVreg(); renE[x.dest.vregId] = nv; fn.vregTypes[nv] = fn.vregTypes[x.dest.vregId];
+                    }
+                    auto sub = [&](Operand& o, bool isRead) {
+                        if (!o.isVreg()) return;
+                        if (o.vregId == V && isRead && !written) { o.vregId = NV; o.type = o.type == Type::VOID ? vt : o.type; }
+                        else if (renE.count(o.vregId)) o.vregId = renE[o.vregId];
+                    };
+                    bool w = (x.op == Op::STORE && x.src2.isVreg() && x.src2.vregId == V) || (x.dest.isVreg() && x.dest.vregId == V);
+                    sub(c.src1, true);
+                    sub(c.src2, c.op != Op::STORE);
+                    for (auto& a : c.args) sub(a, true);
+                    sub(c.dest, false);
+                    if (w) written = true;
+                    Ep.insts.push_back(c);
+                }
+                if (Ep.insts.empty() || !isTerm(Ep.insts.back().op)) {
+                    if (E + 1 >= nb) continue;
+                    Inst fb; fb.op = Op::BR; fb.src1 = Operand::label(fn.blocks[E + 1].label);
+                    Ep.insts.push_back(fb);
+                }
+                // P's way to H goes to H'
+                Block& Pb = fn.blocks[P];
+                bool redirected = false;
+                for (auto& x : Pb.insts)
+                    if (x.op == Op::BR || x.op == Op::BR_COND)
+                        for (Operand* o : {&x.dest, &x.src1, &x.src2})
+                            if (o->kind == OperandKind::LABEL && o->name == H.label) { o->name = Hp.label; redirected = true; }
+                if (!redirected) {
+                    if (!Pb.insts.empty() && isTerm(Pb.insts.back().op)) continue;
+                    Inst pb; pb.op = Op::BR; pb.src1 = Operand::label(Hp.label);
+                    Pb.insts.push_back(pb);
+                }
+                // the store (and what made X) leave Q
+                auto& qm = fn.blocks[Q].insts;
+                qm.erase(qm.begin() + si);
+                if (xd >= 0) qm.erase(qm.begin() + xd);
+                std::string hl = H.label, el = fn.blocks[E].label;
+                fn.blocks.insert(fn.blocks.begin() + h, {Hp, S, Ep});
+                trace("exit-peel", fn.name, "@" + hl + ": the way past the loop has its own test and a copy of @" + el +
+                      ", where v" + std::to_string(V) + " is what was stored", st.loc);
+                did = true;
+            }
+            if (!did) break;
+        }
+    }
+}
+
 void optimizeIncrementSink(Module& mod) {
     auto isTerm = [](Op op) {
         return op == Op::BR || op == Op::BR_COND || op == Op::BR_INDIRECT || op == Op::SWITCH ||
@@ -2808,6 +3078,59 @@ void optimizeAlgebraic(Module& mod) {
 
         for (auto& block : fn.blocks)
             for (auto& inst : block.insts) constantSecond(inst, constVals);
+
+        // A value widened and narrowed back (#1345; ExitPeel's copy of
+        // puff2's bits()): trunc T (sext / zext x), x of type T, is x;
+        // trunc T (asr (sext x), k) is asr T x, k and trunc T (shr (zext
+        // x), k) is shr T x, k, k below T's bits -- the bits the trunc keeps
+        // are x's. Each vreg on the way defined once (x too: the value the
+        // widening read), none a variable's slot
+        {
+            std::map<uint32_t, const Inst*> def1;
+            for (const auto& b : fn.blocks)
+                for (const auto& i : b.insts)
+                    if (i.dest.isVreg() && defCount[i.dest.vregId] == 1) def1[i.dest.vregId] = &i;
+            auto stable = [&](const Operand& o) {
+                return o.isVreg() && defCount[o.vregId] == 1 && !fn.localSlotVregs.count(o.vregId) &&
+                       !fn.memoryVregs.count(o.vregId) && !fn.volatileVregs.count(o.vregId);
+            };
+            auto def = [&](const Operand& o) -> const Inst* {
+                if (!stable(o)) return nullptr;
+                auto it = def1.find(o.vregId);
+                return it == def1.end() ? nullptr : it->second;
+            };
+            for (auto& block : fn.blocks)
+                for (auto& inst : block.insts) {
+                    if (inst.op != Op::TRUNC || !inst.dest.isVreg()) continue;
+                    Type T = inst.resultType;
+                    if (T != Type::I8 && T != Type::I16) continue;
+                    int bits = T == Type::I8 ? 8 : 16;
+                    const Inst* w = def(inst.src1);
+                    if (!w) continue;
+                    if ((w->op == Op::SEXT || w->op == Op::ZEXT) && w->src1.type == T && stable(w->src1)) {
+                        Operand x = w->src1;
+                        inst.op = Op::COPY;
+                        inst.src1 = x;
+                        trace("algebraic", fn.name, "v" + std::to_string(inst.dest.vregId) +
+                              " = trunc of a widened v" + std::to_string(x.vregId) + " → copy", inst.loc);
+                        continue;
+                    }
+                    if ((w->op == Op::ASR || w->op == Op::SHR) && w->src2.isImm() && w->src2.immVal >= 1 &&
+                        w->src2.immVal < bits) {
+                        const Inst* e = def(w->src1);
+                        Op want = w->op == Op::ASR ? Op::SEXT : Op::ZEXT;
+                        if (!e || e->op != want || e->src1.type != T || !stable(e->src1)) continue;
+                        Operand x = e->src1;
+                        int64_t k = w->src2.immVal;
+                        Op sh = w->op;
+                        inst.op = sh;
+                        inst.src1 = x;
+                        inst.src2 = Operand::imm(k, T);
+                        trace("algebraic", fn.name, "v" + std::to_string(inst.dest.vregId) +
+                              " = trunc of a widened v" + std::to_string(x.vregId) + " shifted right → shift it", inst.loc);
+                    }
+                }
+        }
 
         // (x + c1) + c2 as x + (c1 + c2), likewise with subtracts (#351:
         // pl.items[7] is @_pl + 11 + 7, one address @_pl+18; #353: x - 25 +
@@ -10959,6 +11282,10 @@ void runPasses(Module& mod, const PassConfig& cfg) {
         // LoopStrengthReduction, which can leave the index only counting)
         {"LoopCountDown",     optimizeLoopCountDown},
         {"AddrElemFusion",    optimizeAddrElemFusion},
+        // a loop's "not entered" way with its own copy of the exit, the
+        // value stored before the loop known there (#1345)
+        {"ExitPeel",          optimizeExitPeel},
+        {"CopyPropagation",   optimizeCopyChains},
         // again: constants the passes above made visible (a char divided by
         // a constant: the promoted divisor became a constant only now)
         {"StrengthReduction", optimizeStrengthReduction},
