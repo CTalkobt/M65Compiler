@@ -4948,6 +4948,15 @@ for qsmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_qshift_inplace_xemu.c $qsname (compilation/linking failed)" "src/test-resources/test_qshift_inplace_xemu.c" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "$qsflags" -- "test_qshift_inplace_$qsname" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: a field kept in a temp for a loop, its inner loop (large, maybe not
+# run) reading through a char pointer that may be it: stored back before the
+# read, not on each way in (puff2's bits(), #1345)
+for spmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r spname spflags <<< "$spmode"
+    echo "Testing test_sp_flush_xemu.c ($spname)..."
+    xemu_case "FAIL: test_sp_flush_xemu.c $spname (compilation/linking failed)" "src/test-resources/test_sp_flush_xemu.c" "build/test/test_sp_flush_${spname}_xemu.prg" "$spflags" -- "test_sp_flush_$spname" "build/test/test_sp_flush_${spname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"
