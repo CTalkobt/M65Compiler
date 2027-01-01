@@ -228,7 +228,7 @@ void OptimizationCatalog::initializeCatalog() {
 
     catalog_.push_back({
         "ExitPeel", "Loop Exit Peeling",
-        "A while loop whose header only tests, entered after a store to a local its exit reads: the way past the loop (not entered) gets its own test and a copy of the exit block, where the local is the stored value, the store moving into the loop's way (puff2's bits(): bitbuf shifted, not a long made from it; off at -Os; #1345)",
+        "A while loop whose header only tests, entered after a store to a local its exit reads: the way past the loop (not entered) gets its own test and a copy of the exit block, where the local is the stored value, the store moving into the loop's way (puff2's bits(): bitbuf shifted, not a long made from it; off at -Os and with -g; #1345)",
         OptimizationCategory::SPEED, 2, -1, "-fpeel-loop-exits", true, 3
     });
 

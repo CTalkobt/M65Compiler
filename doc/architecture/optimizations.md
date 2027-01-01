@@ -314,7 +314,8 @@ c-bench-64 against Oscar64 (#1345):
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
 - **ExitPeel** (#1345, IROptimizer.cpp, after AddrElemFusion, tag
-  `exit-peel`; `-fpeel-loop-exits`, from `-O2`, not at `-Os`): a while loop whose header
+  `exit-peel`; `-fpeel-loop-exits`, from `-O2`, not at `-Os` nor with `-g` -- the
+  debugger would show the variable unset before the loop): a while loop whose header
   only tests (copies, constants, a compare, the branch), entered from a
   block that stores a value into a local slot (not address-taken) that the
   exit block reads before writing it, and read nowhere but the loop, the

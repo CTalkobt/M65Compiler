@@ -6,7 +6,8 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
 
-- New IR pass **`-fpeel-loop-exits`** (from `-O2`, not at `-Os`). It applies to a while loop whose header only tests,
+- New IR pass **`-fpeel-loop-exits`** (from `-O2`, not at `-Os` nor with `-g`, where the debugger would show
+  the variable unset before the loop). It applies to a while loop whose header only tests,
   entered after a store to a local that its exit reads. The way past the loop (not entered) gets its own
   test and its own copy of the exit block, where the local is the value just stored. The store moves to
   the way into the loop.
