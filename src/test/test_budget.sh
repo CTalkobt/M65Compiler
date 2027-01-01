@@ -1102,7 +1102,8 @@ for opt in "-O0" "-O2" "-Os" "-O2 -fno-lto" "-O2 -fno-zpcall"; do
     n=$(grep -cE "il.c:[3-5]:1: note: __budget\(cycles = [0-9]+\): the longest path takes|il.c:6:1: note: __budget\(cycles = 9000, exact\): every path takes 9000 cycles" "$TMP/il.err")
     [ "$n" = 4 ] && ok "cc45 $opt: each checked" || bad "cc45 $opt: each checked ($n of 4)"
 done
-$BIN/cc45 -O2 -fno-lto -S "$TMP/il.c" -o "$TMP/il.s45" 2> /dev/null
+# (the loops inside kept: -O2 unrolls n2's 2 x 3 nest, then i += 6 a pass, #1345)
+$BIN/cc45 -O2 -fno-lto -fno-loop-unroll-small -S "$TMP/il.c" -o "$TMP/il.s45" 2> /dev/null
 for lb in '.loopbound 16, exact, "@while_cond' '.loopbound 60, "@while_body' '.loopbound 21, exact, "@while_cond'; do
     has "cc45: $lb" "$TMP/il.s45" "$lb"
 done

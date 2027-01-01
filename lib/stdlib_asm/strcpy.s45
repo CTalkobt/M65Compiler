@@ -20,8 +20,15 @@ proc _strcpy
     .flag_clobbers C, N, Z
 
     ; dest=$10/$11, src=$12/$13 — use directly as indirect pointers
+    ; two bytes a pass (#1370; Y even at the loop's top, so only the second
+    ; iny can wrap)
+    ldx $11                 ; (the destination's high byte back: $11 counts pages)
     ldy #0
 @loop:
+    lda ($12),y
+    sta ($10),y
+    beq @done
+    iny
     lda ($12),y
     sta ($10),y
     beq @done
@@ -31,8 +38,7 @@ proc _strcpy
     inc $13
     bra @loop
 @done:
-    lda $10
-    ldx $11
+    lda $10                 ; (X: the destination's high byte)
     rts
     .func_flags zp_call
     endproc
