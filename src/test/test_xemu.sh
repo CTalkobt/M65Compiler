@@ -476,6 +476,13 @@ for mrmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     xemu_case "FAIL: test_mulrounds_xemu.c $mrname (compilation/linking failed)" "src/test-resources/test_mulrounds_xemu.c" "build/test/test_mulrounds_${mrname}_xemu.prg" "$mrflags" -- "test_mulrounds_$mrname" "build/test/test_mulrounds_${mrname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: x = (x << 1) ^ K a byte at a time (#1383)
+for sxmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r sxname sxflags <<< "$sxmode"
+    echo "Testing test_shl_xor_xemu.c ($sxname)..."
+    xemu_case "FAIL: test_shl_xor_xemu.c $sxname (compilation/linking failed)" "src/test-resources/test_shl_xor_xemu.c" "build/test/test_shl_xor_${sxname}_xemu.prg" "$sxflags" -- "test_shl_xor_$sxname" "build/test/test_shl_xor_${sxname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: a struct with run-time member sizes in an inlined function (#1359)
 for vsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vsname vsflags <<< "$vsmode"

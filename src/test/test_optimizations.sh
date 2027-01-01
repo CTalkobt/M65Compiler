@@ -209,6 +209,25 @@ $CC --target=c64 -S $T/mk.c -o $T/mk.s 2>/dev/null; ! grep -qE '__mul16|mul\.16'
 $CC --target=c64 -Os -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -Os: x * 100 no longer calls __mul16 (#1368)"
 $CC --target=c64 -fmul-call -S $T/mk.c -o $T/mk.s 2>/dev/null; grep -qE '__mul16|mul\.16' $T/mk.s && pass || fail "C64 -fmul-call: x * 100 no longer calls __mul16 (#1368)"
 
+# crc32's bit loop (#1383): crc & 0x80000000 as bit 7 of the top byte (C64:
+# bit / bpl, no and #$80; MEGA65: bbr7), crc = (crc << 1) ^ poly one pass a
+# byte (lda / asl|rol / eor / sta, no aslq or asl/rol of memory before the
+# XOR), and the counter in X (the memory Q shift no longer takes it)
+cat > $T/c32.c <<'EOF2'
+unsigned long crc32(const unsigned char *d, unsigned int n) {
+    unsigned long crc = 0; unsigned int i; unsigned char j;
+    for (i = 0; i < n; i++) { crc ^= ((unsigned long)d[i]) << 24;
+        for (j = 8; j; j--) { if ((crc & 0x80000000) != 0) { crc <<= 1; crc ^= 0x04c11db7; } else crc <<= 1; } }
+    return crc;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c32.c -o $T/c32.o45 2>/dev/null; ./bin/objdump45 -d $T/c32.o45 > $T/c32.d
+    ! grep -qE 'and\s+#\$80' $T/c32.d && pass || fail "${tg:-mega65}: crc32's bit test still and #\$80 (#1383)"
+    grep -A2 -E 'asl\s+a$' $T/c32.d | grep -qE 'eor\s+#\$b7' && pass || fail "${tg:-mega65}: crc32's shift not merged into its XOR (#1383)"
+    grep -qE 'ldx\s+#\$08' $T/c32.d && pass || fail "${tg:-mega65}: crc32's bit counter not in X (#1383)"
+done
+
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
 # puff2's s->cnt++ indexing with the old count: the update after the read;
