@@ -12,6 +12,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - puff2's `decode`: `for (len = 1; len <= 15; len++)`.
 - `test_puff_len_xemu.c` gains int loops of 255 trips (a byte), 256 (an int) and 200.
 
+### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
+
+- A byte table read at a byte index held in the base page is `ldx k / lda tbl,x` (not Y) when a later access
+  in the block goes through a pointer in the base page. Y stays for its `(p),y`, and `ldy #0` can move out of
+  a loop. Elsewhere it is Y as before: `__inline_var`'s loops keep their index in X.
+- `p[k]` through `(p),y` with Y = k now also applies when the address is used more than once (read and written)
+  and `p` is a register variable. This needs the access to be in a loop that never writes `p` and has no call,
+  so `p` is live all round the loop.
+- SubBytes written as one loop is now `ldy #0 / lda (p),y / tax / lda sbox,x / sta (p),y / iny / cpy #16 / bcc`.
+- Benchmarks on the MEGA65: aes256 12.34 → 12.23 s (−64 bytes), sieve_bit 20.00 → 19.68 s. The others are
+  unchanged.
+- New test `test_table_x_xemu.c`.
+
 ### Benchmarks: unreached functions dropped (#1345)
 
 - `run_bench.py` now builds with `-O2 -ffunction-sections` by default. With `-ffunction-sections` among the flags,
