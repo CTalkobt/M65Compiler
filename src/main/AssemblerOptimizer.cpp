@@ -1965,8 +1965,11 @@ bool AssemblerOptimizer::optimizeInternal(
     std::map<std::string, ProcClobbers> procClobbers;
 
     // 1. Add local procedures with function attributes
+    // (not a weak one's: a strong definition elsewhere may replace it at
+    // link time, with other clobbers -- a stub that is only an rts keeps
+    // every register, the real one need not; #1369)
     for (const auto& [addr, ctx] : parser->getProcedures()) {
-        if (ctx && ctx->hasFuncAttrs) {
+        if (ctx && ctx->hasFuncAttrs && !parser->isWeakSymbol(ctx->name)) {
             procClobbers[ctx->name] = {ctx->regClobbersMask, ctx->flagClobbersMask, true};
         }
     }

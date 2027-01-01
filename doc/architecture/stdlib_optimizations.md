@@ -16,11 +16,11 @@ Times are measured by `make bench-stdlib` (`src/test/bench_stdlib.sh`, #982): `s
 
 ### memcpy / memset / memmove / memcmp
 
-`memcpy`, `memmove` and `memset` are one DMA job each (#325): they set the command and jump to `__dma_mem` (`dma_mem.s45`), which runs an F018B copy or fill in bank 0 as the CPU sees it and returns the destination. `memmove` copies downwards, from the last byte, when the destination is above the source. A length of 0 returns at once (a DMA length of 0 would be 64 KB). `memcmp` is a byte loop over `(zp),y` with a 16-bit count.
+`memcpy`, `memmove` and `memset` are one DMA job each (#325): `memmove` and `memset` set the command and jump to `__dma_mem` (`dma_mem.s45`), which runs an F018B copy or fill in bank 0 as the CPU sees it and returns the destination; `memcpy` fills in the same job itself, without `__dma_mem`'s loop over the two addresses (#1370: about 120 cycles of setup at 1 MHz, not 180). `memmove` copies downwards, from the last byte, when the destination is above the source. A length of 0 returns at once (a DMA length of 0 would be 64 KB). `memcmp` is a byte loop over `(zp),y` with a 16-bit count.
 
 ### strlen, strcpy, strcmp, strcat, strchr, …
 
-Byte loops over `(zp),y`; when `Y` wraps the pointer's high byte is incremented, so strings of any length up to 65535 bytes work (`strlen` counts the pages in X; `puts` / `putstr` and `strcpy` step to the next page the same way).
+Byte loops over `(zp),y`; when `Y` wraps the pointer's high byte is incremented, so strings of any length up to 65535 bytes work (`strlen` counts the pages in X; `puts` / `putstr` and `strcpy` step to the next page the same way). `strcpy` and `strcmp` take two bytes a pass (Y is even at the loop's top, so only the second `iny` can wrap), and `strcmp` reads each byte of the first string once (#1370: 19.6 cycles a byte for `strcpy` at 1 MHz on the MEGA65, not 21.4; `strcmp` 17.5 on the 6502, not 24). `strcpy` returns the destination it was given (it returned it 256 higher for each page copied).
 
 ### rand / srand — `rand.s45`
 

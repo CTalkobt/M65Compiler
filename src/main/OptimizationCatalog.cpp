@@ -111,7 +111,8 @@ void OptimizationCatalog::initializeCatalog() {
         "ZpArgs", "Parameter Copy Lists",
         "A static-allocation function's entry copies its parameters into its storage through __zp_args / "
         "__sac_args and a list (3 bytes a parameter; about 300 cycles a call more) instead of lda / sta: "
-        "on at -O1, -O2 and -Os, off from -O3 / -Ospeed (#359)",
+        "on at -O1, -O2 and -Os, off from -O3 / -Ospeed (#359); the ZP convention's at -Os only (#1369: "
+        "the copies inline were faster and, without __zp_args linked, smaller in most programs)",
         OptimizationCategory::SPACE, 1, 3, "-fzp-args", false, 2
     });
 
