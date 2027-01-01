@@ -307,6 +307,25 @@ for tg in "" "--target=c64"; do
     grep -A1 -E 'dex\s*$' $T/c16.d | grep -qE 'txa' && fail "${tg:-mega65}: crc16's bit loop reloads its counter (#1396)" || pass
 done
 
+# crc8's bit loop with the byte in A (#1398): asl a / bcc / eor / dey|dex /
+# bne, no transfer in it; the byte XOR from memory (lda (p),y / eor crc); a
+# high byte through X as lda (ldx M / ... / txa), on the MEGA65 and the C64
+cat > $T/c8l.c <<'EOF2'
+unsigned char crc8(const unsigned char *d, unsigned int n) {
+    unsigned char c = 0, t, j; unsigned int i;
+    for (i = 0; i < n; i++) { t = *d; c ^= t; for (j = 8; j; j--) { if ((c & 0x80) != 0) c = (c << 1) ^ 0x1d; else c <<= 1; } d++; }
+    return c;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c8l.c -o $T/c8l.o45 2>/dev/null; ./bin/objdump45 -d $T/c8l.o45 > $T/c8l.d
+    grep -A4 -E 'asl\s+a$' $T/c8l.d | grep -qE 't(ax|ay|xa|ya)' && fail "${tg:-mega65}: crc8's bit loop still transfers (#1398)" || pass
+    grep -A1 -E 'lda\s+\(\$[0-9a-f]+\),y' $T/c8l.d | grep -qE 'eor\s+\$' && pass || fail "${tg:-mega65}: crc8's byte XOR not from memory (#1398)"
+done
+printf 'unsigned char flags[512];\nunsigned char g(unsigned int i) { return flags[i >> 3]; }\n' > $T/txl.c
+$CC -S $T/txl.c -o $T/txl.s 2>/dev/null; ./bin/ca45 -O2 -Roptimizer -c $T/txl.s -o $T/txl.o45 2>/dev/null
+./bin/objdump45 -d $T/txl.o45 | grep -qE 'txa' && fail "an address's high byte through X (ldx / txa, #1398)" || pass
+
 # loop exit peeling (#1345): a while loop entered after a store its exit
 # reads -- the way past it peeled (the state kept in registers, bits(s, 1)
 # inlined as in puff2's decode); not with -fno-peel-loop-exits, at -O1 or

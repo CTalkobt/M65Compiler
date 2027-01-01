@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: crc8's bit loop with the byte in A: a loop's transfer sunk, dead transfers, a commuted memory operand (#1398)
+
+- A loop's `tax`/`tay` moves past the loop's branch when nothing in the loop reads the register, every
+  way round passes it, and N/Z are set before being read after the loop. crc8's bit loop is now
+  `asl a / bcc / eor / dey / bne`, as Oscar64's.
+- flag-reload drops a transfer whose register and N/Z are both dead. redundant-transfer looks back past
+  instructions that write neither register (`tax / ldy #8 / txa`).
+- `tax / stx M` becomes `sta M`. `ldx M / ... / txa`, with X dead after, becomes `... / lda M`
+  (sieve_bit's address high byte).
+- `sta T / lda M / eor|ora|and|adc T` becomes `sta T / eor|ora|and|adc M`: crc8's byte XOR is
+  `lda (p),y / eor crc`.
+- crc8 on the C64 goes from 1.34 to 1.10 s (Oscar64: 0.94 s on the same cycle harness).
+
 ### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
 
 - New IR pass **`-fpeel-loop-exits`** (from `-O2`, not at `-Os` nor with `-g`, where the debugger would show

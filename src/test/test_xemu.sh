@@ -494,6 +494,13 @@ done
 echo "Testing test_udiv8_xemu.c..."
 xemu_case "FAIL: test_udiv8_xemu.c (compilation/linking failed)" "src/test-resources/test_udiv8_xemu.c" "build/test/test_udiv8_xemu.prg" "" -- "test_udiv8" "build/test/test_udiv8_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 
+# Test: a loop's transfer sunk, dead transfers, a commuted memory operand (#1398)
+for lsmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r lsname lsflags <<< "$lsmode"
+    echo "Testing test_loop_sink_xemu.c ($lsname)..."
+    xemu_case "FAIL: test_loop_sink_xemu.c $lsname (compilation/linking failed)" "src/test-resources/test_loop_sink_xemu.c" "build/test/test_loop_sink_${lsname}_xemu.prg" "$lsflags" -- "test_loop_sink_$lsname" "build/test/test_loop_sink_${lsname}_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
+done
+
 # Test: crc16's shift-XOR and byte-into-high-byte in place; bit branches (#1396)
 for c6mode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     IFS='|' read -r c6name c6flags <<< "$c6mode"
