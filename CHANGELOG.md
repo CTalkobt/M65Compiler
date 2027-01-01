@@ -12,6 +12,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   address-element split and variables in instruction operands are now off at `-O1`. `-O2` (the default), `-Os`
   and `-O3` are unchanged; `-f<pass>` still turns each on at `-O1`.
 
+### Documentation brought up to date with the tools
+
+- The guides, the tool pages (`doc/bin/`) and the architecture pages checked against the sources and `--help`:
+  the C64 / C64 Ultimate target where it was missing (README, the doc index, the glossary, cp45, al45, nm45,
+  pack45, tune45, basic45, deploy45, the IDE and networking guides), options that were in the tools but not in
+  their pages (cc45 `--call-times`, ca45 `-fundocumented`, deploy45 `--keep-temp`, the `CC45_TARGET`,
+  `CC45_LTO_JOBS` and `CC45_HW_STACK_FRAMES` variables), `-Os` and the `-O2`-only passes in full, the pass order,
+  the benchmark results of 2027-01-01, and statements that were wrong (the default stack top is `$CFFF`, not
+  `$BFFF`; ca45's include order; nm45 does not list a `.lib`; pack45 has no default destination; link-time code
+  generation is on by default). Broken in-page anchors fixed.
+- `cc45 --help` and `ln45 --help`: the stack top `$CFFF`; `--target=c64` says ca45 lowers the code to the 6502's
+  (it said its code generation was not done); `-fcold-loop-arms` is from `-O2` and off at `-Os`; `-fundocumented`
+  listed.
+
 ### cc45: a pointer walk's low byte in Y; x + x as a shift (#1407)
 
 - A loop that stores a byte through a base-page pointer and steps it to a constant address (sieve's mark loop,

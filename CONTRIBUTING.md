@@ -23,12 +23,12 @@ conventions are in [CLAUDE.md](CLAUDE.md) (the codebase guide); the reference pa
 git clone --recurse-submodules https://github.com/CTalkobt/M65Compiler.git
 cd M65Compiler
 make check-deps          # what the build and the tests need, what is there, how to install the rest
-make -j"$(nproc)"        # the tools, in bin/
-make lib                 # the standard libraries, in lib/build/ (c45.lib, c45_zp.lib, c45_stack.lib)
+make -j"$(nproc)"        # the tools, in bin/, and the libraries, in lib/build/ (c45.lib, c45_zp.lib, c45_stack.lib;
+                         # the C64's c64/c64.lib, c64/c64_stack.lib)
 ```
 
 C++17, GNU make, nothing else required. zlib is the git submodule `third_party/zlib`: in a clone made without
-`--recurse-submodules`, `git submodule update --init third_party/zlib`. A change to `lib/` needs `make lib`
+`--recurse-submodules`, `git submodule update --init third_party/zlib`. A change to `lib/` needs `make` (or `make lib`)
 again; `make clean` removes `obj/`, `bin/` and all of `build/` (including `build/tmp`). The packages for each
 distribution are in [README.md](README.md#dependencies) (from `src/deps/deps_table.sh`).
 
@@ -47,10 +47,13 @@ distribution are in [README.md](README.md#dependencies) (from `src/deps/deps_tab
 | `make fuzz-run` | The readers of `.o45`, `.lib`, the IR record, pack45 streams and overlay files, and objdump45 / nm45 as a whole, fuzzed for `FUZZ_TIME` seconds each (60) from the toolchain's own output (`src/test/fuzz/fuzz.sh`; libFuzzer with clang, else a mutator of our own; ASan and UBSan); what crashes is in `build/fuzz/crashes/`, to keep as a regression file in `src/test-resources/fuzz/<target>/` (`make test` replays them) | minutes |
 | `bash src/test/test_cc_interop.sh` | Calling-convention interop | seconds |
 | `make lint-lib` | cl45 and al45 over the library: prints nothing when it is clean (keep it so) | seconds |
+| `bash src/test/test_c64.sh` | The C64 target (a `make test` step): the runtime tests' programs built with `--target=c64` and run on mmemu's C64 (`src/test/run_c64_cases.py`), in both conventions, with the C64's own cases (`src/test/c64_cases.txt`); `src/test/c64_known_failures.txt` lists those expected to fail, with the reason. Skipped without `mmemu-cli` | minutes |
 
 The runtime tests need `xemu-xmega65` on the `PATH` and the MEGA65 ROM
 ([troubleshooting](doc/guide/troubleshooting.md#xemu-and-the-mega65-rom)); the Docker image at the root
-(`Dockerfile`) has xemu and the tree for both. **Runtime tests run on xemu, never on mmemu.**
+(`Dockerfile`) has xemu and the tree for both. **The MEGA65's runtime tests run on xemu, never on mmemu**; only
+the C64 target's steps (`test_c64.sh`, `test_target.sh`, the C64 Ultimate's `test_c64u_*.sh` and
+`test_dbg45_u64.sh`) use mmemu.
 
 Every test script and the library build pass an explicit **`-O2`** to cc45 (`CC="./bin/cc45 -O2"`), so a
 personal `~/.config/m65/cc45.conf` (`-O1`, say) does not change what is tested. Do the same in a new script
@@ -126,7 +129,8 @@ test that is not reasonable on the platform (a 32-bit `int`, too large, `mmap`) 
 - A language feature: lexer and parser (`Parser.cpp`, `AST.hpp`), the IR (`IRBuilder.cpp`, `IR.hpp`), code
   generation (`IRCodeGen.cpp`), a runtime test `test_<feature>_xemu.c` in both conventions, `doc/bin/cc45.md`.
 - A library function: `lib/stdlib/<f>.c` or `lib/stdlib_asm/<f>.s45`, its declaration in `lib/include/<h>.h`,
-  `make lib`, a runtime test, `doc/architecture/stdlib.md`; `make lint-lib` stays clean.
+  `make lib`, a runtime test, `doc/architecture/stdlib.md`; `make lint-lib` stays clean. For the C64 target too:
+  its name in `lib/c64/asm.list` or `c.list` (or a C64 version in `lib/c64/`).
 - A tool option: the tool's page in `doc/bin/`, and its `--help`.
 - Diagnostics go through `include/Logger.hpp` (`LOG_INFO("cc45", ...)`), never `std::cout`; `-v` must not change
   a tool's output (`src/test/test_logging.sh`).

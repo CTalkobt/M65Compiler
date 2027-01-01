@@ -1,6 +1,6 @@
 # pack45 — Packer for unpack()
 
-`pack45` packs a file into a stream that the library's `unpack()` ([`<unpack.h>`](../architecture/stdlib.md#packed-data-unpackh)) unpacks on the MEGA65, to any 28-bit address (chip RAM, attic RAM). The stream can be loaded inside the area it unpacks into and unpacked there ("in place"). `ln45 --pack-overlays` packs the overlay files with the same format ([ln45](ln45.md#packed-overlay-files)).
+`pack45` packs a file into a stream that the library's `unpack()` ([`<unpack.h>`](../architecture/stdlib.md#packed-data-unpackh)) unpacks on the MEGA65, to any 28-bit address (chip RAM, attic RAM), and on the C64 below `$10000` ([On the C64](#on-the-c64)). The stream can be loaded inside the area it unpacks into and unpacked there ("in place"). `ln45 --pack-overlays` packs the overlay files with the same format ([ln45](ln45.md#packed-overlay-files)).
 
 ## Usage
 
@@ -199,7 +199,7 @@ MEGA65's DMA does). Pack for the C64's 64 KB, with `-d` below `0x10000`:
 pack45 --raw -d 0x6000 level1.bin level1.pk
 ```
 
-A stream whose destination is `$10000` or more (pack45's default `-d 0x40000`), or a source or `unpack_to`
+A stream whose destination is `$10000` or more (`-d 0x40000`, as in the MEGA65's examples), or a source or `unpack_to`
 destination there, gives `UNPACK_ERROR`, nothing written.
 
 Code sizes (the `TEXT` sections, objdump45 `-h`), and the C64's times on `test_c64_unpack.c`'s streams (CIA

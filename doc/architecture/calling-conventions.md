@@ -110,8 +110,10 @@ either of these holds:
 Callers apply the same rule to the prototype they see.
 
 Calls through a function pointer follow the same rule, applied to the
-pointer's type in the caller's mode. There is no per-call thunk for indirect
-calls (see §7).
+pointer's type in the caller's mode (a `__fastcall__` pointer type: the ZP
+convention). There is no per-call thunk for indirect calls; in a
+`-fno-zpcall` file a ZP function's address taken for a plain pointer is its
+ln45 bridge's, `__thunk_s2z_<f>` (#1335; see §7).
 
 The parameter block is caller-owned scratch. A callee may overwrite it, and it
 is not preserved across calls.
@@ -334,7 +336,9 @@ What a SAC function looks like:
     bit 7 set and no address, which only moves past its slot
     (`lib/stdlib_asm/zp_args.s45`, `test_zp_args_xemu.c`). The lists are
     smaller but about 300 cycles a call slower: `-fzp-args` (#359) uses them
-    at `-O1`, `-O2` and `-Os`; at `-O0`, from `-O3` / `-Ospeed`, with
+    at `-O1`, `-O2` and `-Os` in the stack convention, and in the ZP
+    convention only at `-Os` (#1369; or with `-fzp-args` /
+    `optimize(zp-args)`); at `-O0`, from `-O3` / `-Ospeed`, with
     `-fno-zp-args` or `#pragma cc45 optimize(no-zp-args)` before a function,
     both conventions copy inline (`test_zp_args_speed_xemu.c`).
   - `<fn>__sac` is the entry past that thunk.
@@ -595,9 +599,11 @@ Limitations:
   from an object without IR is bridged as before. Tests: `test_cc_interop.sh` (Test 2c), `test_lto.sh` (`lto_conv`).
 - ln45 decides per object, not per call site, whether a stack-mode object
   calls a function the ZP way (`cc45.zpcall.<callee>`); cc45 therefore rejects
-  a `__fastcall__` declaration after a stack-convention call to it (§3.4). A function pointer taken in
-  one mode and called from code built in the other mode is **not** bridged.
-  Build all such code in one mode.
+  a `__fastcall__` declaration after a stack-convention call to it (§3.4). A ZP function's address
+  taken in a `-fno-zpcall` file for a plain pointer is its bridge's, `__thunk_s2z_<f>`, which ln45 makes
+  on demand, and a `__fastcall__` pointer type calls the ZP way (#1335). Otherwise a function pointer
+  taken in one mode and called from code built in the other mode is **not** bridged: build such code in
+  one mode.
 - Hand-written `.s45` functions get checked only if they carry a
   `.func_flags` record inside a named `proc <name>`. In an unnamed `proc`,
   ca45 warns that `.func_flags` is ignored. The parameter count is taken

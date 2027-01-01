@@ -17,6 +17,8 @@ The language server (`tools/ide/lsp-server`, Node.js 18 or newer; one file, `dis
 - **Lint findings** beside them (`m65.lint.enabled`, on by default): cl45 on C, al45 on assembly, with the
   rule as the diagnostic's code (`mega65-io-not-volatile`) and the project's `.cc45-lint.yml` applied
   ([cl45](../bin/cl45.md), [al45](../bin/al45.md)).
+- **Quick fixes**: a finding whose rule knows its fix (al45's `mega65-dead-store`, cl45's
+  `mega65-implicit-narrowing`, ...) offers it as a code action.
 - **Hover and completion**: C keywords and cc45's extensions, the library's functions (from `lib/include/*.h`),
   `#pragma`s; ca45's instructions (modes, bytes, cycles at 40 MHz), simulated instructions and directives; the
   workspace's symbols and the library headers', with the comment above each declaration; members after `.` and
@@ -60,7 +62,8 @@ To try the extension without installing it: open `tools/ide/vscode-extension` in
 Extension Development Host). It needs an open workspace folder.
 
 Other editors run the server themselves: `node tools/ide/lsp-server/dist/server.js` talks LSP on stdio
-(`--node-ipc` and `--socket=N` also work). `lsp-server/dist` can be copied anywhere. The settings below are
+(`--node-ipc` and `--socket=N` also work). `lsp-server/dist` can be copied anywhere; `make install` puts it in
+`<prefix>/share/cc45/lsp-server`. The settings below are
 sent as the `initializationOptions` or answered for the `workspace/configuration` section `m65`; examples
 for each editor are in [IDE-SETUP.md](../../tools/ide/IDE-SETUP.md).
 
@@ -95,6 +98,9 @@ it: breakpoints in C (and assembly) lines, stepping, the call stack, variables b
 - an xemu whose monitor has the breakpoint list (`k`): CTalkobt/xemu, branch `cc45-dev` (the Docker images build
   it), and the MEGA65 ROM ([troubleshooting](troubleshooting.md#xemu-and-the-mega65-rom)).
 
+The debug type runs xemu only: a C64 program on a C64 Ultimate is debugged with `dbg45 --u64 HOST` on the
+command line ([dbg45](../bin/dbg45.md#on-a-c64-ultimate)).
+
 `.vscode/launch.json`:
 
 ```json
@@ -119,7 +125,7 @@ it: breakpoints in C (and assembly) lines, stepping, the call stack, variables b
 | `xemuArgs` | More of xemu's options, e.g. `["-8", "disk.d81"]` |
 | `headless` | xemu without a window (default `false`) |
 | `fast` | xemu as fast as it can, `-sleepless` (default `false`) |
-| `stopOnEntry` | Stop at `main` (default `true`) |
+| `stopOnEntry` | Stop at `main` (dbg45's default when it is left out: `false`; the generated configuration sets `true`) |
 
 ## Building with a task
 

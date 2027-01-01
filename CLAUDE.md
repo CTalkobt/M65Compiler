@@ -331,7 +331,7 @@ not change what is tested; a test's own later `-O` still wins. Use an
 explicit `-O<n>` in ad-hoc test commands too.
 
 - `make test` — unit tests; its example and library steps (`test_examples.sh`, `test_stdlib_new.sh`) run in xemu when it is there and are skipped without.
-- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (1367 pass, about 3 minutes): each
+- `bash src/test/test_xemu.sh` (`make test-xemu`) — runtime tests on xemu (about 1750 pass, both conventions): each
   `*_xemu.c` writes results to `$C0C0` (01 = pass, `$AA` sentinel), built in
   both conventions. New runtime tests follow this pattern and are registered
   in `test_xemu.sh`, most as one line: `xemu_case "FAIL message" <compile_link_test
@@ -357,6 +357,12 @@ explicit `-O<n>` in ad-hoc test commands too.
   `make fuzz-run` (#1099): the file readers fuzzed (`src/test/fuzz/fuzz.sh`), regression files in
   `src/test-resources/fuzz/<target>/` replayed by `make test`.
 - `bash src/test/test_cc_interop.sh` — calling-convention interop (13 checks).
+- **The C64 target** (`--target=c64`, `lib/build/c64/c64.lib`): `make test` runs it on mmemu (`mmemu-cli` on the
+  `PATH`, skipped without): `test_target.sh` (the target's own checks, e.g. `test_c64_fmul.c`, the float multiply
+  against the BASIC ROM's bit for bit), `test_c64.sh` (the xemu suite's programs on mmemu's C64, with a known-failures
+  list), and the C64 Ultimate's dbg45, DOS and `<net.h>` steps on mmemu's `c64u`. Benchmarks:
+  `python3 src/bench/run_bench.py --target c64`; compare with Oscar64 only on the same cycle harness (c-bench-64's
+  published times are 5/6 of real time: its TOD runs in 60 Hz mode on a PAL C64).
 - **On a real MEGA65** (optional, #782): `src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs `make test-xemu`'s cases on
   a MEGA65 over Ethernet (etherload; each test's results sent back by UDP from crt0's `___exit_hook`) and checks them
   as xemu's; `src/test/hw/README.md`. A MEGA65 differs from xemu: RAM not zero at boot, PHP pushes bit 5 as 1,

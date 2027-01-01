@@ -1,6 +1,6 @@
 # MEGA65 Compiler Suite Documentation
 
-This directory contains the documentation for the MEGA65 C compiler suite (targeting the 45GS02).
+This directory contains the documentation for the MEGA65 C compiler suite (targeting the 45GS02; cc45 also builds for the Commodore 64's 6502 with `--target=c64`).
 
 ## Directory Structure
 
@@ -28,13 +28,13 @@ Documents are separated by their function and scope:
 | `ar45` | Archiver for `.lib` static libraries | [bin/ar45.md](bin/ar45.md) |
 | `nm45` | Symbol, attribute and relocation lister for `.o45` objects and ln45's `.ovd` / `.ov1` overlay files (a `.lib` is listed with `ar45 t`) | [bin/nm45.md](bin/nm45.md) |
 | `pack45` | Packer for the library's `unpack()` (`<unpack.h>`) | [bin/pack45.md](bin/pack45.md) |
-| `font45` | Fonts: bitmap fonts to 8x8 charsets or `<font.h>` fonts | [bin/font45.md](bin/font45.md) |
-| `tune45` | Music for the tune player (`<audio_tune.h>`): text or MIDI to data, playing, composing | [bin/tune45.md](bin/tune45.md) |
+| `font45` | Fonts: bitmap, TrueType and Hershey fonts to 8x8 charsets, `<font.h>` fonts or `<tgi.h>` vector fonts | [bin/font45.md](bin/font45.md) |
+| `tune45` | Music for the tune player (`<audio_tune.h>`): text, MIDI, MOD or SID to data (or a C64 PSID file), playing, composing | [bin/tune45.md](bin/tune45.md) |
 | `deploy45` | A program or disk image to a MEGA65 (Ethernet, JTAG serial) or an Ultimate 64 | [bin/deploy45.md](bin/deploy45.md) |
-| `dbg45` | Source-level debugger for cc45 programs in xemu (VS Code through `--dap`) | [bin/dbg45.md](bin/dbg45.md) |
+| `dbg45` | Source-level debugger for cc45 programs in xemu or on a C64 Ultimate (VS Code through `--dap`) | [bin/dbg45.md](bin/dbg45.md) |
 | `objdump45` | Object, PRG, binary and overlay-file inspector and disassembler (also as a web page, a tree or JSON) | [bin/objdump45.md](bin/objdump45.md) |
 | `disk45` | CBM disk/tape/archive image utility | [bin/disk45.md](bin/disk45.md) |
-| `basic45` | BASIC 65 program generator | [bin/basic45.md](bin/basic45.md) |
+| `basic45` | BASIC 65 (and C64 BASIC V2) program generator | [bin/basic45.md](bin/basic45.md) |
 | `asmCvt45` | Assembly source format converter | [bin/asmCvt45.md](bin/asmCvt45.md) |
 
 Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md](bin/CONFIGURATION.md).
@@ -65,7 +65,7 @@ Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md]
 - [Standard library](architecture/stdlib.md) and [CBM KERNAL interface](architecture/stdcbm.md)
 - [Striped arrays](architecture/striped-arrays.md) (`__striped`: an array of structs kept as one byte plane per byte of the element)
 - [Cross-module optimization](architecture/cross-module-optimization.md) and [link-time ZP calling](architecture/link-time-zp-calling.md) (a design proposal, not implemented)
-- [Link-time code generation and the base-page plan](architecture/link-time-codegen.md) (#1026: the plan's stopgaps and LTO; a design for review, not implemented)
+- [Link-time code generation and the base-page plan](architecture/link-time-codegen.md) (#1026: the design of the plan's stopgap and of LTO, which ln45 now does by default)
 - [Linters](architecture/lint.md) — the design of al45 and cl45 and their shared core
 - [asmCvt45 conversion guide](architecture/asmCvt45-guide.md) — what each assembler dialect keeps, translates and loses
 - [Benchmarks](architecture/benchmarks.md) — `make bench`: the 6502 C compiler benchmarks in xemu, beside the other compilers' published results
@@ -77,7 +77,7 @@ Shared configuration files (`~/.config/m65/<tool>.conf`): [bin/CONFIGURATION.md]
 Run from the project root:
 
 ```bash
-make                 # all tools (bin/) and the libraries (lib/build/c45.lib, c45_zp.lib, c45_stack.lib)
+make                 # all tools (bin/) and the libraries (lib/build/c45.lib, c45_zp.lib, c45_stack.lib; the C64's in lib/build/c64/)
 make check-deps      # what the build and the tests need, what is there, the install command for this distribution
 make test            # documentation check, unit/validation tests and the examples
 make test-xemu       # the runtime tests in xemu-xmega65 (src/test/test_xemu.sh)
@@ -86,7 +86,7 @@ make install_local   # same with PREFIX=~/.local
 make man             # man pages from doc/bin/*.md (needs pandoc)
 ```
 
-`make install` puts the tools in `PREFIX/bin` (`cp45` and `cl45` as symlinks to `cc45`, `al45` and `af45` to `ca45`), the three libraries (with the `crt0*.o45` startup objects, `tuneplay.o45` and `lib/symbols/*.sym`) in `PREFIX/lib/cc45`, the headers in `PREFIX/include/cc45`, the man pages when `make man` has made them, and ca45's C++ library (`PREFIX/lib/libca45.a`, `PREFIX/include/ca45/ca45.hpp`; when GNU objcopy can build it). `make test-xemu` needs `xemu-xmega65` on the `PATH`; the steps of `make test` that run programs (`test_stdlib_new.sh`, `test_examples.sh`) use it when it is there and are skipped without it.
+`make install` puts the tools in `PREFIX/bin` (`cp45` and `cl45` as symlinks to `cc45`, `al45` and `af45` to `ca45`), the three libraries (with the `crt0*.o45` startup objects, `tuneplay.o45` and `lib/symbols/*.sym`) in `PREFIX/lib/cc45` (the C64's `c64.lib` and `c64_stack.lib` in `PREFIX/lib/cc45/c64`, the vector fonts in `PREFIX/lib/cc45/fonts`), the headers in `PREFIX/include/cc45`, the man pages when `make man` has made them, and ca45's C++ library (`PREFIX/lib/libca45.a`, `PREFIX/include/ca45/ca45.hpp`; when GNU objcopy can build it), and the language server in `PREFIX/share/cc45/lsp-server`. `make test-xemu` needs `xemu-xmega65` on the `PATH`; the steps of `make test` that run programs (`test_stdlib_new.sh`, `test_examples.sh`) use it when it is there and are skipped without it.
 
 ---
 

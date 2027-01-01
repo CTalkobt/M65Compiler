@@ -1,6 +1,6 @@
 # tune45 — Music for the Tune Player
 
-`tune45` turns music written as text (or a MIDI file) into the data of the library's tune player, `<audio_tune.h>`; plays it on the PC, in xemu or on a MEGA65; composes new tunes; imports MIDI files, tracker modules (MOD, XM, S3M, IT) and C64 `.sid` tunes as text; and plays sampled sound as the audio DMA does. The player itself is in the standard library ([stdlib.md](../architecture/stdlib.md), `audio_tune.h`); the example `examples/mega65/c/tunes` plays the pfest game's music with it from a raster interrupt, and `examples/mega65/c/glamlambs` loads its band's music from the disk into bank 5.
+`tune45` turns music written as text (or a MIDI file) into the data of the library's tune player, `<audio_tune.h>`; plays it on the PC, in xemu or on a MEGA65; composes new tunes; imports MIDI files, tracker modules (MOD, XM, S3M, IT) and C64 `.sid` tunes as text; and plays sampled sound as the audio DMA does. The player itself is in the standard library ([stdlib.md](../architecture/stdlib.md), `audio_tune.h`), also the C64's (`cc45 --target=c64`: the same data, no digi voices), and `convert --sid` writes a PSID file for a C64's SID; the example `examples/mega65/c/tunes` plays the pfest game's music with it from a raster interrupt, and `examples/mega65/c/glamlambs` loads its band's music from the disk into bank 5.
 
 ## Usage
 

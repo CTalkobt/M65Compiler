@@ -15,7 +15,7 @@ Language Server Protocol (LSP) server and VS Code extension for the MEGA65 C com
   - Linters (#199): cl45 on C and al45 on assembly run with the compiler, their findings shown with
     the rule as the diagnostic's code (`mega65-io-not-volatile`, source `cl45` / `al45`), configured by the
     project's `.cc45-lint.yml`; `m65.lint.enabled` (default on), `m65.cl45Path` / `m65.al45Path`
-    (default: beside cc45 / ca45)
+    (default: beside cc45 / ca45); a finding's fix (#1218) offered as a quick fix (`textDocument/codeAction`)
   - Hover and completion: C keywords and cc45's extensions, the library's functions (the
     prototypes of `lib/include/*.h` that `c45.lib` defines), `#pragma`s; ca45's instructions (their
     modes, bytes and cycles at 40 MHz), simulated instructions and directives; the workspace's symbols
@@ -29,6 +29,10 @@ Language Server Protocol (LSP) server and VS Code extension for the MEGA65 C com
     cc45's headers (`lib/include`, beside cc45), indexed at start and again when files change
   - C ↔ assembly: `m65/assembly` compiles the document with `cc45 -S` and gives the line of the
     cursor's code; `m65/source` and go to definition on a `.loc` line go back to the C
+  - By CPU (#1309): an assembly file's `.cpu`, else `--cpu` / `--target` in `m65.asflags` (or `m65.target`),
+    chooses the instructions offered and their cycles (the 6502's alone, or the 45GS02's with "(lowered)" for
+    `--target=c64`), and the ROM and I/O names of `lib/symbols/c64.sym` or `mega65.sym`
+  - `make install` puts `dist/` in `<prefix>/share/cc45/lsp-server`
 - **`vscode-extension/`** — VS Code client extension
   - Bundles the server (`dist/server.js`, `dist/data/`)
   - Contributes the `cc45` debug type: `dbg45 --dap` runs the program in xemu (breakpoints, stepping, the call stack, variables; [dbg45](../../doc/bin/dbg45.md))

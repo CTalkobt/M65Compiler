@@ -7,6 +7,7 @@ tools as they are (`src/test/test_guides.py` runs this page). Terms: [glossary.m
 - [ROM calls from assembly](#rom-calls-from-assembly): the program hangs in the ROM
 - [Plain `int` is unsigned](#plain-int-is-unsigned): `x < 0` is never true
 - [ln45: no heap, or little room for the stack](#no-heap-or-little-room-for-the-stack)
+- [A 32-bit division by 1 is one too low](#a-32-bit-division-by-1-is-one-too-low)
 - [xemu and the MEGA65 ROM](#xemu-and-the-mega65-rom)
 
 ## "has no base-page mode"

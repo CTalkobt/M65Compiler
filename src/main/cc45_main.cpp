@@ -553,7 +553,7 @@ int main(int argc, char** argv) {
             if (programName != "cp45") {
                 std::cout << "  -fzpcall       ZP parameter calling convention (default)" << std::endl;
                 std::cout << "  -fno-zpcall    Stack parameter calling convention" << std::endl;
-                std::cout << "  -fno-stack16   Keep the ROM's 8-bit CPU stack on page 1 (default: 16-bit stack topped at $BFFF)" << std::endl;
+                std::cout << "  -fno-stack16   Keep the ROM's 8-bit CPU stack on page 1 (default: 16-bit stack topped at $CFFF)" << std::endl;
                 std::cout << "  -fstack16      The 16-bit CPU stack (default)" << std::endl;
                 std::cout << "  -fstack-top=ADDR  Top byte of the 16-bit CPU stack (e.g. 0x9FFF or $9FFF)" << std::endl;
                 std::cout << "  -fstack-size=N    Bytes kept for the stack below its top; the heap ends there" << std::endl;
@@ -561,6 +561,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -fbss-fill=V   Byte crt0 fills BSS with at startup (default $00; e.g. $FF to find" << std::endl;
                 std::cout << "                 code that relies on uninitialized data)" << std::endl;
                 std::cout << "  -fstaticalloc  Use static allocation (default)" << std::endl;
+                std::cout << "  -fundocumented --target=c64: peepholes may use the 6502's undocumented opcodes (LAX, DCP, SBX, ...)" << std::endl;
                 std::cout << "  -fhw-stack-frames  --target=c64: frames on the 6502's 256-byte stack, not the software stack" << std::endl;
                 std::cout << "  -fno-staticalloc  Parameters and locals of every function in a stack frame" << std::endl;
                 std::cout << "  -foverlay=NAME Code of this file in the overlay NAME (#pragma cc45 overlay(NAME))" << std::endl;
@@ -603,7 +604,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -fcount-down-byte  A counted-down int loop of at most 255 trips counts in a byte" << std::endl;
                 std::cout << "  -fsink-load-ops    (load p) op m on bytes: m made just before the load, the byte read in place" << std::endl;
                 std::cout << "  -fcold-loop-arms   An if's arm in a loop that holds a loop: after the expected code" << std::endl;
-                std::cout << "                 (from -O1, not with -g)" << std::endl;
+                std::cout << "                 (from -O2; not with -Os)" << std::endl;
                 std::cout << "  -floop-pointer-bound  An array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;
                 std::cout << "  -floop-index-fold  p[i] in a loop stepping p, i invariant: i's offset added to p before it" << std::endl;
@@ -631,7 +632,7 @@ int main(int argc, char** argv) {
                 std::cout << "  --prg-base <a> PRG load address (hex)" << std::endl;
                 std::cout << "  --target=NAME  The machine: mega65 (default) or c64 (CC45_TARGET when not given;\n"
                              "                 -DC64U: the C64 Ultimate's features in the library). c64: work in\n"
-                             "                 progress, its code generation is not done" << std::endl;
+                             "                 progress: ca45 lowers the 45GS02 code to the 6502's" << std::endl;
                 std::cout << "  --save-temps   Keep the assembly given to ca45 (temp_<pid>.s45) and the loop-rotation trials' (temp_<pid>.trialN.s45)" << std::endl;
             }
             std::cout << "Configuration: See ~/.config/m65/" << programName << ".conf or doc/bin/CONFIGURATION.md" << std::endl;

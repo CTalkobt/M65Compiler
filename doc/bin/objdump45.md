@@ -102,7 +102,7 @@ Idx Seg   Offset     Size       Align Name
   5 BSS   00000008   00000004   1     _unused_helper__ar
 ```
 
-`Seg` is the segment the section is in, `Offset` and `Size` its bytes there (hex), `Align` its alignment, `Name` the symbol it is named by (a function; `_f__ar` its static storage). Bytes no section covers (the object's residual) are kept whenever anything of the object is.
+`Seg` is the segment the section is in, `Offset` and `Size` its bytes there (hex), `Align` its alignment, `Name` the symbol it is named by (a function; `_f__ar` its static storage), then `[keep]` for a section ln45 always keeps and `[linkif name]` for one kept only when a strong definition of `name` is linked (ca45 `.linkif`, #1264). Bytes no section covers (the object's residual) are kept whenever anything of the object is.
 
 ### Symbol Table (`-t`)
 

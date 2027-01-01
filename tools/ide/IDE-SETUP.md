@@ -347,6 +347,7 @@ editors: the server's `initializationOptions` or `workspace/configuration` secti
     "ca45Path": "${workspaceFolder}/bin/ca45",
     "cflags": ["-Iinclude", "-DBOARD=3"],
     "asflags": [],
+    "target": "mega65",
     "lint": {
       "enabled": true
     },
@@ -363,12 +364,14 @@ editors: the server's `initializationOptions` or `workspace/configuration` secti
 ### Compiler Configuration
 
 For diagnostics the server runs, on a copy of the text being edited:
-- **C files**: `cc45 -c <copy> -o <temp>.o45 -I <the file's directory>`
-- **Assembly files**: `ca45 -c <copy> -o <temp>.o45` (the copy beside the file, so `.include` finds its neighbours)
+- **C files**: `cc45 -c <copy> -o <temp>.o45 -I <the file's directory> <cflags>`
+- **Assembly files**: `ca45 -c <copy> -o <temp>.o45 <asflags>` (the copy beside the file, so `.include` finds its neighbours)
+
+With `target` `"c64"`, `--target=c64` goes before the flags (unless they name a target).
 
 With `lint.enabled` (the default) the linters run on the same text, beside the compiler:
-- **C files**: `cl45 --format=json <file>`
-- **Assembly files**: `al45 --format=json <file>`
+- **C files**: `cl45 --format=json <cflags> <file>`
+- **Assembly files**: `al45 --format=json <asflags> <file>`
 
 Their findings are diagnostics with the rule as the code (`mega65-io-not-volatile`) and the source
 `cl45` / `al45`; a warning the compiler gives that a rule takes over is shown once, as the rule, and a
@@ -376,7 +379,7 @@ file with errors shows only the errors. Unsaved text is linted from a hidden cop
 the rules, levels and suppressions are those of the project's `.cc45-lint.yml`
 ([doc/bin/cl45.md](../../doc/bin/cl45.md), [doc/bin/al45.md](../../doc/bin/al45.md)). The linters are
 found beside cc45 and ca45 (they are links to them); `cl45Path` / `al45Path` name others. Without them
-the server works as before.
+the server works as before. A finding whose rule knows its fix is offered as a quick fix (a code action).
 
 Options come from the tools' own configuration: `~/.config/m65/cc45.conf`, `ca45.conf` / `.ca45rc`
 ([doc/bin/CONFIGURATION.md](../../doc/bin/CONFIGURATION.md)).
@@ -429,6 +432,7 @@ Go to definition on a `.loc` line goes to the C line too.
 | Find References | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Outline (document symbols) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Member completion (`.`, `->`) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Quick fixes (lint findings) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | C ↔ assembly (Show Assembly) | ✅ | ❌ | ⚠️ (`m65/assembly`) | ⚠️ (`m65/assembly`) | ❌ |
 | Problem matchers (build tasks) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Rename | ❌ | ❌ | ❌ | ❌ | ❌ |

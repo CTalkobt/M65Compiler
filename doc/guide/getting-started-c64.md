@@ -38,6 +38,9 @@ Linked 1 object to hello.prg (406 bytes)
 C64 PRG: it loads at `$0801` with a `10 SYS2061` line, so `LOAD"HELLO",8` and `RUN` start it, and it returns to
 BASIC's `READY.` when `main` returns (the exit status is at `$03FC`).
 
+The portable examples build for the C64 with `make MACHINE=c64` (`MACHINE=c64u` for a C64 Ultimate), and
+`examples/c64/` holds the C64's own ([examples](../examples/README.md)).
+
 ## 2. Running it
 
 - **VICE**: `x64sc hello.prg` loads and runs it.
@@ -54,6 +57,9 @@ BASIC's `READY.` when `main` returns (the exit status is at `$03FC`).
 - **An Ultimate 64** (or a C64 with an Ultimate cartridge) on the network:
   `deploy45 u64 -i 192.168.1.64 hello.prg` sends and runs it ([deploy45.md](../bin/deploy45.md)).
 - **A MEGA65 in C64 mode**: `deploy45 m65ether --c64 hello.prg`.
+
+dbg45 debugs a C64 program on a C64 Ultimate (or an Ultimate 64) over its REST API: build it with `-g`, then
+`dbg45 --u64 HOST hello.prg` ([dbg45.md](../bin/dbg45.md#on-a-c64-ultimate)).
 
 ## 3. What is different from the MEGA65
 
@@ -72,7 +78,8 @@ calling conventions. What changes is the machine.
 | Far memory, DMA | `__far`, attic RAM, the DMA controller | none: `__far` is an error, and so is `[zp],z` in assembly |
 
 The default (ZP) calling convention links `c64.lib`; `-fno-zpcall` links `c64_stack.lib`. Recursion, `alloca`,
-variable-length arrays and `-fno-staticalloc` use the software stack.
+variable-length arrays and `-fno-staticalloc` use the software stack. `-fundocumented` lets ca45 use the 6502's
+stable undocumented instructions where one does what a pair did ([cc45.md](../bin/cc45.md)).
 
 ## 4. The C64's hardware
 
@@ -89,7 +96,7 @@ chips where the MEGA65 has its own:
   A voice of a chip that is not there plays silently.
 - `<audio_tune.h>`: tune45's tunes, the same data as on the MEGA65 (PAL or NTSC from the KERNAL). A C64 plays
   tune voices 0-2; a C64 Ultimate, after `sid_detect()`, up to 12. No digi voices (samples). Call `tune_update()`
-  once a frame from the main loop.
+  once a frame from the main loop. `tune45 convert --sid` makes a PSID file of the player and the tunes instead.
 - `<tgi.h>`: the VIC-II's bitmaps, `"c64-hi.tgi"` (`tgi_stddrv`, 320 x 200) and `"c64-mcm.tgi"` (160 x 200
   multicolour). The bitmap is at `$E000`, in the RAM under the KERNAL ROM, and its colours at `$CC00` (VIC bank
   3): keep your own data out of `$CC00`-`$CFE7` and `$E000`-`$FF3F` while it is on. One page, the 16 fixed
@@ -196,7 +203,8 @@ calls save and restore the bytes they share. The program is correct, a little sl
 
 The MEGA65's own hardware has no C64 version: attic RAM, DMA (an REU stands in for far memory: `<reu.h>`
 above), `__far` variables and pointers (the CPU reaches 64 KB), the VIC-IV's modes (full colour,
-bitplanes, RRB), the audio mixer and DMA audio (the tune player's digi voices), Ethernet and `<net.h>`, overlays, the hypervisor calls,
+bitplanes, RRB), the audio mixer and DMA audio (the tune player's digi voices), Ethernet (`<net.h>` only on a C64
+Ultimate, above), overlays, the hypervisor calls,
 `__interrupt` handlers. A program that calls them fails to link (or, for `__far`, to compile). Use `#ifdef
 __C64__` where one source builds for both machines.
 

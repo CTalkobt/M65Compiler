@@ -1,8 +1,10 @@
-# Mega65 C Compiler Suite v1.8.0
+# Mega65 C Compiler Suite v1.8.6
 
 Source, issues and releases: <https://github.com/CTalkobt/M65Compiler>
 
-A modern development toolchain for the MEGA65 (45GS02) home computer. It consists of:
+A modern development toolchain for the MEGA65 (45GS02) home computer; cc45 also builds programs for the
+Commodore 64 and the C64 Ultimate (`--target=c64`, work in progress: see [C on the C64](doc/guide/getting-started-c64.md)).
+It consists of:
 
 - **cc45** — C compiler (C source to assembly or `.o45` relocatable objects)
 - **ca45** — 45GS02 assembler (assembly to binary or `.o45` relocatable objects)
@@ -13,15 +15,15 @@ A modern development toolchain for the MEGA65 (45GS02) home computer. It consist
 - **ln45** — Linker (links `.o45` objects and `.lib` archives into flat binaries or PRG executables)
 - **ar45** — Archiver (creates `.lib` static library archives from `.o45` objects)
 - **pack45** — Packer: data packed for the library's `unpack()` (DMA, to any 28-bit address, in place); `ln45 --pack-overlays` uses it too
-- **font45** — Fonts: BDF, PSF, C64 charsets or hand-drawn glyphs to 8x8 text-mode charsets or `<font.h>`'s proportional fonts
-- **tune45** — Music for the tune player: text (or MIDI) to data, play on the PC / in xemu / on a MEGA65, compose
+- **font45** — Fonts: BDF, PSF, TrueType, Hershey, C64 charsets or hand-drawn glyphs to 8x8 text-mode charsets, `<font.h>`'s proportional fonts or `<tgi.h>`'s vector fonts
+- **tune45** — Music for the tune player: text (or MIDI, MOD, SID) to data (or a PSID file for a C64), play on the PC / in xemu / on a MEGA65, compose
 - **deploy45** — A program or disk image to real hardware: a MEGA65 over Ethernet or the JTAG adapter's serial port (mega65-tools' etherload, m65, mega65_ftp), an Ultimate 64 over its HTTP API
-- **dbg45** — Source-level debugger: a cc45 program in xemu by its C source (breakpoints, stepping, the stack, variables); VS Code through `--dap`
-- **nm45** — Symbol, attribute and relocation lister for `.o45` objects and `.lib` archives (and ln45's `.ovd` / `.ov1` overlay files)
+- **dbg45** — Source-level debugger: a cc45 program in xemu (or a C64 program on a C64 Ultimate, `--u64`) by its C source (breakpoints, stepping, the stack, variables); VS Code through `--dap`
+- **nm45** — Symbol, attribute and relocation lister for `.o45` objects (and ln45's `.ovd` / `.ov1` overlay files; a `.lib` is listed with `ar45 t`)
 - **objdump45** — Object file inspector and 45GS02 disassembler (objects, PRGs, binaries, `.ovd` / `.ov1` overlay files)
 - **cp45** — C preprocessor (a link to cc45, which preprocesses only under this name)
 - **disk45** — CBM disk, tape and archive image utility (D64/D71/D81/D65 and 21 more formats)
-- **basic45** — BASIC 65 program generator (label-based source to a tokenized `.prg`)
+- **basic45** — BASIC 65 program generator (label-based source to a tokenized `.prg`; the C64's BASIC V2 with `--c64`)
 - **asmCvt45** — Assembly source converter between assembler dialects
 
 
@@ -128,6 +130,15 @@ after `.basicUpstart`); any other name is a flat binary.
 ./bin/basic45 --link routines.c menu.bas -o menu.prg   # BASIC calling C functions
 ./bin/basic45 game.bas --disk games.d81 --emulator     # onto a disk image, run in xemu
 ```
+
+### The Commodore 64
+```bash
+./bin/cc45 --target=c64 -O2 hello.c -o hello.prg   # a C64 PRG: 10 SYS2061 at $0801
+x64sc hello.prg                                     # run it in VICE
+```
+The 45GS02 code is lowered to the 6502's and linked with the C64's library (`lib/build/c64/c64.lib`;
+`c64_stack.lib` with `-fno-zpcall`); `-DC64U` adds the C64 Ultimate's features, `CC45_TARGET=c64` in the
+environment does what `--target=c64` does for cc45 and ln45. See [Getting Started with C on the C64](doc/guide/getting-started-c64.md).
 
 ### Disk images
 ```bash
@@ -362,11 +373,15 @@ The install targets build everything (including `lib`) automatically. Installed 
 | Binaries | `$(PREFIX)/bin/` |
 | `cp45`, `cl45` (links to `cc45`), `al45`, `af45` (links to `ca45`) | `$(PREFIX)/bin/` |
 | Libraries (`c45.lib`, `c45_zp.lib`, `c45_stack.lib`, `crt0*.o45`), tune45's player `tuneplay.o45` | `$(PREFIX)/lib/cc45/` |
+| The C64's libraries (`c64.lib`, `c64_stack.lib`) and tune45's PSID player `psid_c64.o45` | `$(PREFIX)/lib/cc45/c64/` |
+| `<tgi.h>`'s vector fonts (`*.vfn`, the Hershey fonts) | `$(PREFIX)/lib/cc45/fonts/` |
 | objdump45's symbol files (`c64.sym`, `mega65.sym`) | `$(PREFIX)/lib/cc45/symbols/` |
 | C headers (with `sys/` and `tgi/`) | `$(PREFIX)/include/cc45/` |
 | `libca45.a` (not on macOS) | `$(PREFIX)/lib/` |
 | `ca45.hpp` (libca45's header) | `$(PREFIX)/include/ca45/` |
 | Man pages (`make man` first) | `$(PREFIX)/share/man/man1/` |
+| The language server (`server.js`, for editors) | `$(PREFIX)/share/cc45/lsp-server/` |
+| `LICENSE`, `COPYING.RUNTIME` | `$(PREFIX)/share/doc/m65compiler/` |
 
 After `make install_local`, ensure `~/.local/bin` is on your `PATH`.
 
@@ -398,8 +413,12 @@ compilers' programs compute the same checksums. Measured with cc45 at main `bea9
 cc45 is faster on every benchmark. Code size is comparable: each program is a few hundred
 bytes with either compiler, Oscar64's usually somewhat smaller.
 
+For the c-bench-64 suite (aes256, crc, dhrystone, pi, pow, puff2, sieve, …) on the MEGA65 and on the C64 beside
+cc65, llvm-mos and Oscar64, see [doc/architecture/benchmarks.md](doc/architecture/benchmarks.md).
+
 ## Documentation
 New to the suite? Start with a tutorial: [C with cc45](doc/guide/getting-started-c.md),
+[C on the Commodore 64](doc/guide/getting-started-c64.md),
 [BASIC with basic45](doc/guide/getting-started-basic45.md) or [the other tools](doc/guide/getting-started-tools.md); networking: [doc/guide/networking.md](doc/guide/networking.md).
 When something goes wrong: [troubleshooting](doc/guide/troubleshooting.md). The terms the pages use:
 [glossary](doc/guide/glossary.md). Editors (the language server, the VS Code extension and its debugger):
@@ -422,13 +441,14 @@ The suite includes a set of automated tests to verify the compiler and assembler
 ```bash
 make test
 ```
-This runs the documentation check, the compiler, assembler and linker unit tests, the validation units (the steps of `src/test/test_steps.txt`, in parallel) and then the examples; it takes about 6 minutes. The steps that run programs (`test_stdlib_new.sh`, `test_examples.sh`) use the xemu emulator when `xemu-xmega65` is on the `PATH` and are skipped without it. Outputs are stored in the `build/test/` directory.
+This runs the documentation check, the compiler, assembler and linker unit tests, the validation units (the steps of `src/test/test_steps.txt`, in parallel) and then the examples; it takes about 6 minutes. The steps that run programs (`test_stdlib_new.sh`, `test_examples.sh`) use the xemu emulator when `xemu-xmega65` is on the `PATH` and are skipped without it; the C64 target's
+(`test_c64.sh` and the C64 Ultimate's) run on mmemu's C64 and are skipped without `mmemu-cli`. Outputs are stored in the `build/test/` directory.
 
 The runtime tests run on the [xemu](https://github.com/lgblgblgb/xemu) MEGA65 emulator (`xemu-xmega65` on your `PATH`):
 
 ```bash
-make test-xemu                      # bash src/test/test_xemu.sh: 1179 runtime tests, both calling conventions
-bash src/test/run_gte_all.sh        # GCC torture tests (551 with each calling convention)
+make test-xemu                      # bash src/test/test_xemu.sh: about 1750 runtime tests, both calling conventions
+bash src/test/run_gte_all.sh        # GCC torture tests (582 with each calling convention: 550 run, 32 skipped)
 bash src/test/test_cc_interop.sh    # calling-convention interop (13 checks)
 ```
 
@@ -466,7 +486,7 @@ For detailed information on each tool, refer to:
 The suite is free software under the GNU General Public License, version 3 ([LICENSE](LICENSE)).
 
 **Programs you build with it are yours.** The library code the tools put into a program (the startup code `crt0`,
-the members of `c45.lib` / `c45_zp.lib` / `c45_stack.lib` it uses, the code of the headers it includes, compiled
+the members of `c45.lib` / `c45_zp.lib` / `c45_stack.lib` (or the C64's `c64.lib` / `c64_stack.lib`) it uses, the code of the headers it includes, compiled
 BASIC's run time, and the stubs, dispatchers and loaders ln45 writes) is under the **runtime library exception**
 ([COPYING.RUNTIME](COPYING.RUNTIME), #1213): you may distribute a program built with cc45, ca45, ln45 or basic45 under
 terms of your choice, with or without its source. The library's sources say so in their first line

@@ -369,3 +369,4 @@ When the program goes wrong without a debugger, `cc45 -S` shows the assembly it 
   results in the carry or in registers with `__carry` / `__regs`).
 - [The other tools](getting-started-tools.md): the assembler and linker, disk images, fonts, music.
 - [BASIC with basic45](getting-started-basic45.md), which can call your C functions.
+- [C on the Commodore 64](getting-started-c64.md): the same C and most of the library, built with `--target=c64`.

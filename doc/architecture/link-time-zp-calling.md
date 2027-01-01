@@ -24,14 +24,17 @@ See [calling-conventions.md](calling-conventions.md). In short:
   No per-convention library sources are maintained.
 - **Cross-module mismatches are bridged.** ln45 handles both directions with
   `__thunk_s2z_*` / `__thunk_z2s_*` and warns about each one (`-Wthunk` is
-  accepted and changes nothing); `--no-thunks` makes them errors.
+  accepted and changes nothing); `--no-thunks` makes them errors. With
+  link-time code generation (on from `-O1`) a call from an object with IR is
+  generated in its callee's convention, with no thunk (#1055).
 - **Most locals are static.** Most functions use SAC (static activation
   records in BSS), so they have no stack frame to read parameters from.
 - **Part of the idea exists in another form.** ln45 already places
   per-function base-page blocks (`.zar`, `$80-$F1`: the most used variables
   of SAC functions that make calls, parameters among them in the ZP
-  convention) so that functions active together never share bytes, and a
-  two-pass build chooses them program-wide (`ln45 --zp-plan-out=FILE`, then
+  convention) so that functions active together never share bytes;
+  link-time code generation chooses them for the whole program (#1052;
+  without it, a two-pass build: `ln45 --zp-plan-out=FILE`, then
   `cc45 -fzp-plan=FILE`, #304). A ZP-convention leaf function keeps its
   parameters in `$10-$2F` with no copy. Arguments are still passed through
   the shared block `$10-$2F`.

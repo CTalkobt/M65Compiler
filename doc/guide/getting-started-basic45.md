@@ -67,6 +67,15 @@ characters ([Strings and Escape Sequences](../bin/basic45.md#strings-and-escape-
 On a MEGA65 connected by Ethernet, `--send` loads and runs it there (mega65-tools' `etherload`;
 [deploy45](../bin/deploy45.md) has the other ways).
 
+`--c64` makes a program for the C64's BASIC V2 instead, loaded at `$0801` (a C64 Ultimate and a MEGA65 in C64
+mode run it too): labels, long names, block `IF` and procedures become plain V2 lines, and a BASIC 65 keyword
+(`DO`, `BANK`, ...) is an error at its line ([The C64's BASIC V2](../bin/basic45.md#the-c64s-basic-v2---c64)).
+
+<!-- guide: run -->
+```console
+$ basic45 --c64 hello.bas -o hello64.prg
+```
+
 ## 3. What the source adds to BASIC 65
 
 This program counts the primes below a limit with the sieve of Eratosthenes:
@@ -213,7 +222,7 @@ $ basic45 --compile primes.bas -o primes-fast.prg
 
 With `LIMIT` at 5000, the interpreter takes 4.6 seconds on xemu, the compiled program 1.8, and 1.2 with
 `--speed` (floating point by the library's routines in RAM instead of the ROM's). The compiled program is larger
-(4.5 KB here, against 197 bytes of BASIC): it carries the run time it uses.
+(4.7 KB here, against 197 bytes of BASIC): it carries the run time it uses.
 
 - `--checks` compiles the interpreter's checks of the program's values (`?ILLEGAL QUANTITY`, subscripts, `RETURN`
   without `GOSUB`...); without it, a compiled program takes them as tested. `--line-numbers` keeps the line
