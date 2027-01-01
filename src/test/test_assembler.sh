@@ -2026,6 +2026,83 @@ else
     failed=$((failed + 1))
 fi
 
+# #1345: the 32-bit ops' operands in the liveness: _c1 sta $32 before
+# cmp.32 .AXYZ, $50, $32 never read: out; _c2 sta $52 before cmp.32 .AXYZ,
+# $50 (its bytes $50-$53): kept; _c3 sta $52 before asr.32 .AXYZ (the
+# registers alone): out; _c4 sta $34 before cmp.16 .AX, $34: kept; _c5 sta
+# $36 before cmp.32 .AXYZ, #$12345678: out. (_c0 reads the bytes, so the
+# whole-file pass for bytes never read leaves them)
+cat > build/test_lv1345.s45 << 'END'
+    .segment "code"
+    .global _c0, _c1, _c2, _c3, _c4, _c5
+proc _c0
+    .var cc45.fp = 0
+    lda $32
+    ora $36
+    ora $52
+    rts
+endproc
+proc _c1
+    .var cc45.fp = 0
+    sta $32
+    cmp.32 .AXYZ, $50
+    beq @out
+    lda #1
+@out:
+    rts
+endproc
+proc _c2
+    .var cc45.fp = 0
+    sta $52
+    cmp.32 .AXYZ, $50
+    beq @out
+    lda #1
+@out:
+    rts
+endproc
+proc _c3
+    .var cc45.fp = 0
+    sta $52
+    asr.32 .AXYZ
+    rts
+endproc
+proc _c4
+    .var cc45.fp = 0
+    sta $34
+    stx $35
+    lda #0
+    tax
+    cmp.16 .AX, $34
+    beq @out
+    lda #1
+@out:
+    rts
+endproc
+proc _c5
+    .var cc45.fp = 0
+    sta $36
+    cmp.32 .AXYZ, #$12345678
+    beq @out
+    lda #1
+@out:
+    rts
+endproc
+END
+D=$($AS -O2 -c build/test_lv1345.s45 -o build/test_lv1345.o45 2>&1 >/dev/null && ./bin/objdump45 -d build/test_lv1345.o45 | awk -F'\t' '/^[0-9a-f]+ </{print} NF>=3{print $3, $4}')
+lv_ok=1; lv_why=""
+P=$(proc_of c1); ! grep -q '^sta \$32' <<< "$P" || { lv_ok=0; lv_why+=" c1"; }
+P=$(proc_of c2); grep -q '^sta \$52' <<< "$P" || { lv_ok=0; lv_why+=" c2"; }
+P=$(proc_of c3); ! grep -q '^sta \$52' <<< "$P" || { lv_ok=0; lv_why+=" c3"; }
+P=$(proc_of c4); grep -q '^sta \$34' <<< "$P" && grep -q '^stx \$35' <<< "$P" || { lv_ok=0; lv_why+=" c4"; }
+P=$(proc_of c5); ! grep -q '^sta \$36' <<< "$P" || { lv_ok=0; lv_why+=" c5"; }
+if [ $lv_ok -eq 1 ]; then
+    echo "SUCCESS: dead stores across cmp.32 / asr.32 left out, those their operand reads kept (#1345)"
+    passed=$((passed + 1))
+else
+    echo "FAIL: #1345 ca45 liveness cases:$lv_why: $(tr '\n' ';' <<< "$D")"
+    failed=$((failed + 1))
+fi
+
 # Dead base-page stores in an object (#827): a table of the file's own
 # segment indexed (sta _tab,y: its value the offset in DATA until linked) and
 # an ldax of an address read no base-page byte
