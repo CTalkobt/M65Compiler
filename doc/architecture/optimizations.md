@@ -323,8 +323,11 @@ c-bench-64 against Oscar64 (#1345):
   preheader between).
 - **Byte tables through X; p[k] read and written** (#1345, IRCodeGen.cpp):
   a byte LOAD of a global table of at most 256 bytes (`arrayYOk`) at a byte
-  index kept in the base page is `ldx k / lda tbl,x / ldx #0`, leaving Y to
-  the loop's `(p),y` accesses. The `p[k]` fold (Y = k, `lda (p),y`) takes an
+  index kept in the base page is `ldx k / lda tbl,x / ldx #0` when a later
+  access of the block goes through a base-page pointer (`yAccessLater`: a
+  folded address, a fused element with a wide index, a computed pointer),
+  leaving Y to its `(p),y`; elsewhere Y (an `__inline_var` loop's index is
+  in X). The `p[k]` fold (Y = k, `lda (p),y`) takes an
   address used by several accesses of its block when the base is a register
   variable: only when the access is in a natural loop that writes the base
   nowhere and calls nothing, so the base's slot is live all round the loop

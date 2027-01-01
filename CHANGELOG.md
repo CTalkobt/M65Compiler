@@ -6,8 +6,9 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ### cc45: p[k] = tbl[p[k]]: the table through X, p[k] through (p),y (#1345)
 
-- A byte table read at a byte index held in the base page is `ldx k / lda tbl,x`, not Y. Y stays for the loop's
-  `(p),y` accesses, and `ldy #0` can move out of a loop.
+- A byte table read at a byte index held in the base page is `ldx k / lda tbl,x` (not Y) when a later access
+  in the block goes through a pointer in the base page. Y stays for its `(p),y`, and `ldy #0` can move out of
+  a loop. Elsewhere it is Y as before: `__inline_var`'s loops keep their index in X.
 - `p[k]` through `(p),y` with Y = k now also applies when the address is used more than once (read and written)
   and `p` is a register variable. This needs the access to be in a loop that never writes `p` and has no call,
   so `p` is live all round the loop.
@@ -15,6 +16,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - Benchmarks on the MEGA65: aes256 12.34 → 12.23 s (−64 bytes), sieve_bit 20.00 → 19.68 s. The others are
   unchanged.
 - New test `test_table_x_xemu.c`.
+
+### Benchmarks: unreached functions dropped (#1345)
+
+- `run_bench.py` now builds with `-O2 -ffunction-sections` by default. With `-ffunction-sections` among the flags,
+  it links with `ln45 --gc-inputs`, which drops the functions and data nothing reaches. Oscar64's and llvm-mos's
+  whole-program builds do the same. aes256 only encrypts, so its decryption (InvCipher, the inverse S-box, ...)
+  goes: 4891 → 3475 bytes. Also sieve 2224 → 1976 and sieve_bit 2267 → 1840. Times are unchanged.
+- The results table in `doc/architecture/benchmarks.md` is brought up to date.
 
 ### cc45: puff2's decode: the length loop counted down, bitbuf shifted in place, code |= bit on its low byte (#1345)
 
@@ -36,6 +45,32 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
     `lda t; ora x; sta x`: the low byte alone.
 - puff2 on the MEGA65: 11.07 → 9.93 s (−42 bytes). The other benchmarks are unchanged.
 - New test `test_puff_len_xemu.c`.
+
+### ca45: crc8's bit loop with the byte in A: a loop's transfer sunk, dead transfers, a commuted memory operand (#1398)
+
+- A loop's `tax`/`tay` moves past the loop's branch when nothing in the loop reads the register, every
+  way round passes it, and N/Z are set before being read after the loop. crc8's bit loop is now
+  `asl a / bcc / eor / dey / bne`, as Oscar64's.
+- flag-reload drops a transfer whose register and N/Z are both dead. redundant-transfer looks back past
+  instructions that write neither register (`tax / ldy #8 / txa`).
+- `tax / stx M` becomes `sta M`. `ldx M / ... / txa`, with X dead after, becomes `... / lda M`
+  (sieve_bit's address high byte).
+- `sta T / lda M / eor|ora|and|adc T` becomes `sta T / eor|ora|and|adc M`: crc8's byte XOR is
+  `lda (p),y / eor crc`.
+- crc8 on the C64 goes from 1.34 to 1.10 s (Oscar64: 0.94 s on the same cycle harness).
+
+### C64: 32-bit multiply and divide as Oscar64's; a / b and a % b of the same operands divide once (#1398)
+
+- `__udiv32` divides by a divisor below 65536 with a 2-byte remainder (in `$03`/`$04`), and by a
+  divisor below 256 with the remainder in A. In both, the quotient's bits come from the carry.
+- `__mul32` computes only the low 32 bits: 8 rounds, the multiplier's four bytes at once, the
+  product's top bytes in Y and A. A byte multiplier, or a byte multiplicand swapped in, keeps the
+  short loop that ends when its bits run out.
+- `q = a / b` and `r = a % b` of the same operands, with nothing between that calls a routine or
+  changes them, call the library once. The second result is read from its work bytes
+  (`__lastq32s` ... `__lastr16u`).
+- pi on the C64 goes from 107.7 to 48.8 s (Oscar64: 36.9 s); puff2 from 17.4 to 15.0 s.
+
 
 ### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
 
