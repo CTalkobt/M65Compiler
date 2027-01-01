@@ -601,6 +601,7 @@ int main(int argc, char** argv) {
                 std::cout << "  -fpeel-loop-exits  A while loop's way past it (not entered) with its own copy of the exit" << std::endl;
                 std::cout << "                 (from -O2, not at -Os or with -g)" << std::endl;
                 std::cout << "  -fcount-down-byte  A counted-down int loop of at most 255 trips counts in a byte" << std::endl;
+                std::cout << "  -fsink-load-ops    (load p) op m on bytes: m made just before the load, the byte read in place" << std::endl;
                 std::cout << "                 (from -O1, not with -g)" << std::endl;
                 std::cout << "  -floop-pointer-bound  An array's index stepped by an invariant: a pointer and its bound" << std::endl;
                 std::cout << "                 (from -O2, not at -Os)" << std::endl;

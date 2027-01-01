@@ -313,6 +313,20 @@ c-bench-64 against Oscar64 (#1345):
   `trunc`, `zext` or `sext` to read only a byte of its source whatever the
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
+- **LoadOpSink** (#1345, `optimizeLoadOpSink`, `-fsink-load-ops`, from
+  `-O1`; the last IR pass, after `orderCommutativeOperands`): for
+  `y = (load p) op m` on bytes (`and`/`or`/`xor`/`add`), where `m` is a
+  temporary defined and read once, `m`'s computation moves down to just
+  before the load. That is `m`'s definition plus, back from it, the
+  definitions of the temporaries it alone reads, all in the block. Then
+  IRCodeGen's `planLoadOp` has `m` in A at the op and reads the byte in
+  place (`and (p),y`), with no temporary. Nothing moves past an instruction
+  that writes a value it reads, and no load moves past anything but pure
+  ops and loads (no store, call or asm). Volatile loads stay put.
+  `loadOpAddr` also accepts a pointer that is a global's element address
+  made once in its base-page register (`globalElemInZp`). sieve_bit's
+  `flags[k / 8] &= ~bitv[k & 7]` becomes
+  `lda bitv,x / eor #$ff / and (p),y / sta (p),y`.
 - **CountDownByte** (#1345, inside LoopCountDown, `-fcount-down-byte`, from
   `-O1`, not with `-g`): an `int` counter counted down over at most 255
   trips, a local (not a parameter) read nowhere but its start, step and
