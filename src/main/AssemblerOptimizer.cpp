@@ -6297,6 +6297,9 @@ bool AssemblerOptimizer::optimizeInternal(
         for (size_t i = 0, fresh = nzFresh(); fresh && i < n; ++i) {
             auto* s = st[i].get();
             if (s->deleted || s->noOpt || s->type != AssemblerParser::Statement::INSTRUCTION || !cc45At[i]) continue;
+            // (not one carrying a label: SeqExtract's __seqx_N is on its
+            // routine's first instruction, #1398)
+            if (!s->label.empty()) continue;
             const NZ& f = nzIn[i];
             if (f.top || (liveOut(i) & 1)) continue;
             std::string m = lower(s->instr.mnemonic);
