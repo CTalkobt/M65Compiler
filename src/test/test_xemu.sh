@@ -494,6 +494,13 @@ done
 echo "Testing test_udiv8_xemu.c..."
 xemu_case "FAIL: test_udiv8_xemu.c (compilation/linking failed)" "src/test-resources/test_udiv8_xemu.c" "build/test/test_udiv8_xemu.prg" "" -- "test_udiv8" "build/test/test_udiv8_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 
+# Test: crc16's shift-XOR and byte-into-high-byte in place; bit branches (#1396)
+for c6mode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r c6name c6flags <<< "$c6mode"
+    echo "Testing test_crc16_fuse_xemu.c ($c6name)..."
+    xemu_case "FAIL: test_crc16_fuse_xemu.c $c6name (compilation/linking failed)" "src/test-resources/test_crc16_fuse_xemu.c" "build/test/test_crc16_fuse_${c6name}_xemu.prg" "$c6flags" -- "test_crc16_fuse_$c6name" "build/test/test_crc16_fuse_${c6name}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: a sign test as the shift's carry; dead stores to locals (#1388, #1390)
 for ssmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     IFS='|' read -r ssname ssflags <<< "$ssmode"
