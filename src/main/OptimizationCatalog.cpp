@@ -227,6 +227,12 @@ void OptimizationCatalog::initializeCatalog() {
     });
 
     catalog_.push_back({
+        "ExitPeel", "Loop Exit Peeling",
+        "A while loop whose header only tests, entered after a store to a local its exit reads: the way past the loop (not entered) gets its own test and a copy of the exit block, where the local is the stored value, the store moving into the loop's way (puff2's bits(): bitbuf shifted, not a long made from it; off at -Os and with -g; #1345)",
+        OptimizationCategory::SPEED, 2, -1, "-fpeel-loop-exits", true, 3
+    });
+
+    catalog_.push_back({
         "IncrementSink", "Post-Increment Sinking",
         "x++ whose old value is read after it (t = x; x = t + 1; ...t...): the update moved after the old value's last use in the block, so the two share one location (#1353)",
         OptimizationCategory::SPEED, 1, -1, "-fsink-increments", true, 3
@@ -448,6 +454,7 @@ void OptimizationCatalog::initializeCatalog() {
         {"StrictAliasing",       OptimizationImpl::IR_PASS,   "", 1},
         {"KnownBits",            OptimizationImpl::IR_PASS,   "", 1},
         {"IncrementSink",        OptimizationImpl::IR_PASS,   "", 1},
+        {"ExitPeel",             OptimizationImpl::IR_PASS,   "", 2},
         {"AddrElemSplit",        OptimizationImpl::IR_PASS,   "", 1},
         {"CopyPropagation",      OptimizationImpl::IR_PASS,   "", 1},
         {"AddrElemFusion",       OptimizationImpl::IR_PASS,   "", 1},

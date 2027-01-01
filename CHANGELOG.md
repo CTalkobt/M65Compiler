@@ -4,6 +4,20 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: loop exits peeled for the way past the loop; widened values narrowed back folded (#1345)
+
+- New IR pass **`-fpeel-loop-exits`** (from `-O2`, not at `-Os` nor with `-g`, where the debugger would show
+  the variable unset before the loop). It applies to a while loop whose header only tests,
+  entered after a store to a local that its exit reads. The way past the loop (not entered) gets its own
+  test and its own copy of the exit block, where the local is the value just stored. The store moves to
+  the way into the loop.
+- AlgebraicSimplify folds a value widened and narrowed back: `(int)(long)x` is `x`, and
+  `(int)((long)x >> k)` is `x >> k`, signed or unsigned.
+- puff2's `bits(s, 1)`, inlined in `decode`, refills its buffer one bit in 8. The other bits now shift
+  `bitbuf` itself, with no `long` built and stored. puff2 on the MEGA65: 11.54 → 11.07 s (+103 bytes).
+  The other benchmarks are unchanged.
+- New test `test_exit_peel_xemu.c`.
+
 ### cc45: crc16 as Oscar64's: shift and XOR a byte at a time, a byte XORed into the high byte in place; bit branches in ca45's liveness (#1396)
 
 - An int's `x = (x << 1) ^ K` (crc16's `crc = (crc << 1) ^ 0x1021`) is done a byte at a time:
@@ -18,6 +32,7 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - crc16 on the C64 goes from 3.83 to 2.34 s.
 - The suite's published times are real time x 5/6: its `tod_init(0)` runs the TOD clock in 60 Hz mode
   on a PAL C64. On the same cycle-counting harness (`main45.c`, mmemu's C64), Oscar64 -O3 takes 2.08 s.
+
 
 ### cc45: ints shifted / stepped on their own bytes; signed x < 1 as a sign and zero test (#1345)
 

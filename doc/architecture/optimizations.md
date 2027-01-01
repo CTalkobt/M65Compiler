@@ -313,6 +313,24 @@ c-bench-64 against Oscar64 (#1345):
   `trunc`, `zext` or `sext` to read only a byte of its source whatever the
   widths; they read the real widths now (no wrong code came of it: only
   byte narrowing reads those facts).
+- **ExitPeel** (#1345, IROptimizer.cpp, after AddrElemFusion, tag
+  `exit-peel`; `-fpeel-loop-exits`, from `-O2`, not at `-Os` nor with `-g` -- the
+  debugger would show the variable unset before the loop): a while loop whose header
+  only tests (copies, constants, a compare, the branch), entered from a
+  block that stores a value into a local slot (not address-taken) that the
+  exit block reads before writing it, and read nowhere but the loop, the
+  exit and that block. The way past the loop (not entered) gets its own copy
+  of the test and of the exit block (at most 48 instructions; its
+  temporaries renamed), where the local's reads are the stored value; the
+  store (and a sext / zext / copy / trunc that made the value, read by it
+  alone) moves to a block on the way into the loop. AlgebraicSimplify then
+  folds a value widened and narrowed back: `trunc (sext x)` is `x`, `trunc
+  (asr (sext x), k)` is `asr x, k`, `trunc (shr (zext x), k)` is `shr x, k`.
+  puff2's `bits(s, 1)`, inlined in decode: `val = bitbuf; while (bitcnt <
+  need) ...; bitbuf = val >> need; return val & 1` -- the refill runs one
+  bit in 8; the others shift `bitbuf` itself, no long made and stored.
+  puff2 on the MEGA65 11.54 → 11.07 s (+103 bytes). Test
+  `test_exit_peel_xemu.c`.
 - **IncrementSink** (#1353, IROptimizer.cpp, the last pass, tag
   `increment-sink`; `-fsink-increments`, from `-O1`): `t = copy x` followed
   by `x = t + c` (or `- c`), whose `t` is read again later in the block --

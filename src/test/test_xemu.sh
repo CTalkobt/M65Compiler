@@ -5013,6 +5013,15 @@ for unmode in "zp|" "stack|-fno-zpcall"; do
     xemu_case "FAIL: test_unroll_nested_xemu.c $unname (compilation/linking failed)" "src/test-resources/test_unroll_nested_xemu.c" "build/test/test_unroll_nested_${unname}_xemu.prg" "$unflags" -- "test_unroll_nested_$unname" "build/test/test_unroll_nested_${unname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
+# Test: loop exit peeling: the way past a while loop with its own copy of
+# the exit, the value stored before the loop known there; a value widened
+# and narrowed back folded (#1345)
+for epmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r epname epflags <<< "$epmode"
+    echo "Testing test_exit_peel_xemu.c ($epname)..."
+    xemu_case "FAIL: test_exit_peel_xemu.c $epname (compilation/linking failed)" "src/test-resources/test_exit_peel_xemu.c" "build/test/test_exit_peel_${epname}_xemu.prg" "$epflags" -- "test_exit_peel_$epname" "build/test/test_exit_peel_${epname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z
 for lrmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lrname lrflags <<< "$lrmode"
