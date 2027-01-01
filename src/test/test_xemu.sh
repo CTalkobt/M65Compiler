@@ -487,6 +487,13 @@ done
 echo "Testing test_udiv8_xemu.c..."
 xemu_case "FAIL: test_udiv8_xemu.c (compilation/linking failed)" "src/test-resources/test_udiv8_xemu.c" "build/test/test_udiv8_xemu.prg" "" -- "test_udiv8" "build/test/test_udiv8_xemu.prg" "C0C0" 5 "01 01 01 01 AA"
 
+# Test: a sign test as the shift's carry; dead stores to locals (#1388, #1390)
+for ssmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r ssname ssflags <<< "$ssmode"
+    echo "Testing test_sign_shift_xemu.c ($ssname)..."
+    xemu_case "FAIL: test_sign_shift_xemu.c $ssname (compilation/linking failed)" "src/test-resources/test_sign_shift_xemu.c" "build/test/test_sign_shift_${ssname}_xemu.prg" "$ssflags" -- "test_sign_shift_$ssname" "build/test/test_sign_shift_${ssname}_xemu.prg" "C0C0" 6 "01 01 01 01 01 AA"
+done
+
 # Test: x = (x << 1) ^ K a byte at a time (#1383)
 for sxmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     IFS='|' read -r sxname sxflags <<< "$sxmode"

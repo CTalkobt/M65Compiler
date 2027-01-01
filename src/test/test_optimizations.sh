@@ -191,7 +191,8 @@ EOF2
 for tg in "" "--target=c64"; do
     $CC $tg -c $T/c8.c -o $T/c8.o45 2>/dev/null; ./bin/objdump45 -d $T/c8.o45 > $T/c8.d
     grep -A1 -E 'de[cz]\s' $T/c8.d | grep -qE 'bne' && pass || fail "${tg:-mega65}: crc8's counter reloaded after its dec (#1379)"
-    grep -B3 -E 'asl\s+a' $T/c8.d | grep -qE 'bpl' && pass || fail "${tg:-mega65}: crc8's bit test not one bpl (#1379)"
+    # (one bpl before the shift, or since #1388 the shift's carry: asl a / bcc)
+    { grep -B3 -E 'asl\s+a' $T/c8.d | grep -qE 'bpl' || grep -A1 -E 'asl\s+a' $T/c8.d | grep -qE 'bcc'; } && pass || fail "${tg:-mega65}: crc8's bit test not one bpl (#1379)"
 done
 
 # Nested members from a parameter (#1371): p->v.b = 5 is ($10),y with
@@ -254,6 +255,35 @@ for tg in "" "--target=c64"; do
     grep -A2 -E 'asl\s+a$' $T/c32.d | grep -qE 'eor\s+#\$b7' && pass || fail "${tg:-mega65}: crc32's shift not merged into its XOR (#1383)"
     grep -qE 'ldx\s+#\$08' $T/c32.d && pass || fail "${tg:-mega65}: crc32's bit counter not in X (#1383)"
 done
+
+# crc8 as Oscar64's (#1388): the sign test as the shift's carry (asl a /
+# bcc, no bpl), the loop's txa before its label (the way round has tax),
+# no tya / txa after the counter's dey on the C64 (the 6502 lowering's
+# labels no longer opaque to the flags)
+cat > $T/c8b.c <<'EOF2'
+unsigned char crc8b(const unsigned char *d, unsigned int n) {
+    unsigned char c = 0, j; unsigned int i;
+    for (i = 0; i < n; i++) { c ^= d[i]; for (j = 8; j; j--) { if (c & 0x80) c = (c << 1) ^ 0x1d; else c <<= 1; } }
+    return c;
+}
+EOF2
+for tg in "" "--target=c64"; do
+    $CC $tg -c $T/c8b.c -o $T/c8b.o45 2>/dev/null; ./bin/objdump45 -d $T/c8b.o45 | grep -v '^\s*;' > $T/c8b.d
+    grep -A1 -E 'asl\s+a$' $T/c8b.d | grep -qE 'bcc' && ! grep -qE 'bpl' $T/c8b.d && pass || fail "${tg:-mega65}: crc8's sign test not the shift's carry (#1388)"
+    grep -A1 -E 'de[xyz]\s*$|dec\s+\$' $T/c8b.d | grep -qE 'bne' && pass || fail "${tg:-mega65}: crc8's counter's de<r> not its own test (#1388)"
+    t=$(grep -oE 'bne\s+\$[0-9a-f]+' $T/c8b.d | grep -oE '[0-9a-f]+$' | head -1)
+    grep -qE "^\s+0*$t:\s.*txa" $T/c8b.d && fail "${tg:-mega65}: crc8's loop still starts with txa (#1388)" || pass
+done
+# a store to a local that nothing reads is not made, nor its arithmetic
+# (Dhrystone's Int_2_Loc = 7 * (...) - Int_1_Loc, #1390); one read later is
+cat > $T/dls.c <<'EOF2'
+int g;
+int f(int n) { int a, b = 0; for (int i = 0; i < n; i++) { a = 3; b = a * g; g = b + 1; a = 7 * (b - n) - i; } return b; }
+int h(int n) { int a = 0; for (int i = 0; i < n; i++) { a = 7 * (g - n) - i; g++; } return a; }
+EOF2
+dls=$($CC -Roptir -S $T/dls.c -o $T/dls.s 2>&1)
+grep -q 'dead-store\] _f .*a store to a ' <<< "$dls" && pass || fail "a dead store to a local kept (#1390)"
+grep -q 'dead-store\] _h' <<< "$dls" && fail "a store read after the loop removed (#1390)" || pass
 
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
