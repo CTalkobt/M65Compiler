@@ -326,6 +326,17 @@ printf 'unsigned char flags[512];\nunsigned char g(unsigned int i) { return flag
 $CC -S $T/txl.c -o $T/txl.s 2>/dev/null; ./bin/ca45 -O2 -Roptimizer -c $T/txl.s -o $T/txl.o45 2>/dev/null
 ./bin/objdump45 -d $T/txl.o45 | grep -qE 'txa' && fail "an address's high byte through X (ldx / txa, #1398)" || pass
 
+# -O2: a float copy inside a loop stays the loop, not a __f32cpy call, as
+# multiplies (outside loops: calls, the file having 14 copies); -Os: calls
+# (pow's tmp *= x, #1403)
+cat > $T/fc.c <<'EOF'
+float a, b, c, d, e, f, g, h;
+void many(void) { a = b; c = d; e = f; g = h; b = a; d = c; f = e; h = g; a = c; b = d; e = g; f = h; c = a; d = b; g = e; h = f; }
+float loop(float x, unsigned char n) { float t = x; unsigned char i; for (i = 1; i < n; i++) t *= x; return t; }
+EOF
+fcl() { $CC --target=c64 $1 -c $T/fc.c -o $T/fc.o45 2>/dev/null; ./bin/objdump45 -d $T/fc.o45 | sed -n '/<_loop/,$p' | grep -c '<__f32'; }
+[ "$(fcl -O2)" = 1 ] && [ "$(fcl -Os)" -gt 1 ] && pass || fail "C64 float copies in a loop: -O2 $(fcl -O2) calls (want 1, the one before it), -Os $(fcl -Os) (#1403)"
+
 # C64: a % b then a / b of the same operands is one division, the quotient
 # read after it (pi's arr[j] = sum % d; sum /= d, #1398)
 printf 'long arr[8];\nlong f(long s, int j) { long d = j * 2 - 1; arr[j] = s %% d; s /= d; return s; }\n' > $T/dm.c

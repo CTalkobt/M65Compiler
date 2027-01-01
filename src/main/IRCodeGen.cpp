@@ -1821,6 +1821,30 @@ std::string IRCodeGen::callF32Copies(const std::string& text, bool always, const
         base = op.substr(0, op.size() - 2);
         return base.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
     };
+    // the lines inside a loop: from a label to a later branch back to it in
+    // the same proc (the copies' own loops aside). At -O2, as multiplies
+    // (mulCall -1: calls outside loops only), a copy there stays the loop:
+    // about 140 cycles a copy less each time round (pow's tmp *= x, #1403)
+    std::vector<char> inLoop(ln.size() + 1, 0);
+    if (!always && opts.mulCall == -1) {
+        std::map<std::string, size_t> lbl;
+        std::vector<int> depth(ln.size() + 1, 0);
+        for (size_t i = 0; i < ln.size(); i++) {
+            std::string t = body(ln[i]);
+            if (t.rfind("proc ", 0) == 0) lbl.clear();
+            if (t.size() > 2 && t[0] == '@' && t.back() == ':' && t.find(' ') == std::string::npos &&
+                t.rfind("@__fcpy_", 0) != 0 && t.rfind("@__find_", 0) != 0)
+                lbl[t.substr(0, t.size() - 1)] = i;
+            size_t sp = t.find(' ');
+            if (sp == std::string::npos || t[0] == '@') continue;
+            std::string m = t.substr(0, sp), op = t.substr(sp + 1);
+            static const std::set<std::string> br = {"bne", "beq", "bcc", "bcs", "bpl", "bmi", "bvc", "bvs", "bra", "jmp"};
+            if (!br.count(m)) continue;
+            auto it = lbl.find(op);
+            if (it != lbl.end() && it->second < i) { depth[it->second]++; depth[i + 1]--; }
+        }
+        for (int d = 0, i = 0; i < (int)ln.size(); i++) { d += depth[i]; inLoop[i] = d > 0; }
+    }
     struct Site { size_t at; std::string src, dst; };
     std::vector<Site> sites;
     // the copies with a base-page side (#1003): __f32cpz's forms; k the form
@@ -1830,7 +1854,7 @@ std::string IRCodeGen::callF32Copies(const std::string& text, bool always, const
     static const int bpSaves[] = {7, 7, 7, 7, 6, 5, 5};   // (the loop 11 bytes; the call 4, 4, 4, 4, 5, 6, 6)
     int bpSaved = 0;
     for (size_t i = 0; i + 7 < ln.size(); i++) {
-        if (body(ln[i]) != "ldx #4") continue;
+        if (body(ln[i]) != "ldx #4" || inLoop[i]) continue;
         std::string lbl = body(ln[i + 1]);
         if (lbl.rfind("@__fcpy_", 0) != 0 || lbl.back() != ':') continue;
         std::string a = body(ln[i + 3]), b = body(ln[i + 4]), src, dst;

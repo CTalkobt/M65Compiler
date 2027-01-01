@@ -4,6 +4,21 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64: float multiply in RAM, the ROM's result bit for bit; float copies in loops inline at -O2 (#1403)
+
+- `__float_mul` (`--target=c64`) no longer calls the BASIC ROM's FMULT. FMULT's shift-and-add
+  always leaves the top 40 bits of the mantissas' 64-bit product, truncated; the library now makes
+  that product a multiplier byte at a time (8 rounds), then normalises and rounds as the ROM's NORMAL
+  and MOVMF do. No zero page is saved and restored. About 1,900 cycles a multiply, not 4,000. The
+  ROM's zero, underflow and zero-byte outcomes are kept. `test_c64_fmul.c` compares it with the ROM's
+  (`__float_mul_rom`) over 1,500 pairs on mmemu (test_target.sh).
+- FMULT shifts zero-page `$68` into its product for a zero byte of its operand. BASIC keeps `$68` at 0;
+  in a cc45 program it is the program's, so the ROM's product could be off. The RAM multiply has no
+  such input.
+- `-ffloat-copy-call`: at `-O1` / `-O2` a copy inside a loop stays a loop (as multiplies are calls
+  only outside loops); `-Os` as before.
+- pow on the C64 goes from 19.3 to 11.1 s (Oscar64: 4.25 s, with 32-bit floats).
+
 ### Benchmarks: unreached functions dropped (#1345)
 
 - `run_bench.py` now builds with `-O2 -ffunction-sections` by default. With `-ffunction-sections` among the flags,
