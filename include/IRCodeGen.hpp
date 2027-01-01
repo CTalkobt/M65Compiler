@@ -220,6 +220,7 @@ private:
     // branch-target references per label of the current function (the
     // cache carries into a block only from its single conditional branch)
     std::map<std::string, int> labelRefs_;
+    int skipBlocks_ = 0;   // blocks emitted with the one before (emitPtrWalkLoop)
     // Push a 16-bit value with PHW #, which stores its operand's high byte
     // at SP+1: the bytes swapped, so the stack holds it little-endian (as
     // push .ax); a symbol's address as the opcode and >sym, <sym
@@ -868,6 +869,7 @@ private:
     bool loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy);
     bool ptrComputed(uint32_t v) const;
     bool globalElemInZp(uint32_t v) const;
+    bool emitPtrWalkLoop(const ir::Function& fn, const ir::Block& block);
     void emitStripedRmw(const ir::Inst& op, const StripedRmw& r);
     // #1052: a function's base-page candidates (zpCandidatesOf), with their
     // uses and loads/stores through them; and each function's, as found

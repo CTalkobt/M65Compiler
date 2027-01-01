@@ -5062,6 +5062,15 @@ for camode in "zp|" "stack|-fno-zpcall" "os|-Os" "off|-fno-cold-loop-arms"; do
     xemu_case "FAIL: test_cold_arm_xemu.c $caname (compilation/linking failed)" "src/test-resources/test_cold_arm_xemu.c" "build/test/test_cold_arm_${caname}_xemu.prg" "$caflags" -- "test_cold_arm_$caname" "build/test/test_cold_arm_${caname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 00 00 AA"
 done
 
+# Test: a pointer walk that stores a byte (#1407): p's low byte in Y,
+# (p),y with p's own low byte 0; steps across pages and above 255, < and
+# <=, a start at the end, a loop that does not run, sieve's shape
+for pwmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r pwname pwflags <<< "$pwmode"
+    echo "Testing test_ptr_walk_xemu.c ($pwname)..."
+    xemu_case "FAIL: test_ptr_walk_xemu.c $pwname (compilation/linking failed)" "src/test-resources/test_ptr_walk_xemu.c" "build/test/test_ptr_walk_${pwname}_xemu.prg" "$pwflags" -- "test_ptr_walk_$pwname" "build/test/test_ptr_walk_${pwname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 00 00 AA"
+done
+
 # Test: p[k] = tbl[p[k]] (#1345): the table read with X, Y kept for
 # (p),y; p[k] through (p),y when p is not written in the loop
 for txmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do

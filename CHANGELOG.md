@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a pointer walk's low byte in Y; x + x as a shift (#1407)
+
+- A loop that stores a byte through a base-page pointer and steps it to a constant address (sieve's mark loop,
+  as LoopPointerBound leaves it) keeps the pointer's low byte in Y, with the pointer's own low byte 0, so
+  `sta (p),y` adds it in the hardware. The step is `tya / clc / adc / tay` and the high byte's `adc`, and the
+  test is `cmp #>end / bcc`: 31 cycles a pass on the 6502, not 36.
+- A 16-bit `x + x` is `asl / rol` (in place, or through A), not `lda / clc / adc / sta` twice.
+- sieve: 12.02 → 11.18 s on the C64, 9.44 → 9.32 s on the MEGA65. sieve_bit on the MEGA65: 18.54 → 18.49 s.
+  The other benchmarks are unchanged.
+- New test `test_ptr_walk_xemu.c` (steps across pages and above 255, `<` and `<=`, a start at the end, a loop
+  that does not run, sieve's shape), in both calling conventions and at `-Os`; `test_optimizations.sh` checks
+  the loop in the linked program.
+
 ### cc45: an if's arm that holds a loop, placed after the loop's expected code (#1407)
 
 - New IR pass **`-fcold-loop-arms`** (from `-O2`, not at `-Os`). An if's arm inside a loop, entered only from

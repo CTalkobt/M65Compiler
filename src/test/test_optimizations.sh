@@ -394,6 +394,15 @@ grep -q 'coldarm\] _twoarms__' <<< "$car" && fail "twoarms: an arm of an if / el
 for o in "-O1" "-Os" "-O2 -fno-cold-loop-arms"; do
     ./bin/cc45 $o -Roptir -S src/test-resources/test_cold_arm_xemu.c -o $T/ca2.s 2>&1 | grep -q 'coldarm\]' && fail "cold loop arms with $o" || pass
 done
+# (#1407: sieve's mark loop, a pointer walk storing a byte, with the
+# pointer's low byte in Y: tya / clc / adc step / tay in the linked
+# program, once per walk; not at -Os, where LoopPointerBound is off)
+./bin/cc45 -O2 -c src/test-resources/test_ptr_walk_xemu.c -o $T/pw.o45 >/dev/null 2>&1
+./bin/ln45 -basic -o $T/pw.prg $T/pw.o45 lib/build/c45.lib >/dev/null 2>&1
+[ "$(xxd -p $T/pw.prg | tr -d '\n' | grep -oE '9818(65..|6d....|69..)a8' | wc -l)" -eq 3 ] && pass || fail "markl / markle / marks: the pointer walk does not keep its low byte in Y (#1407)"
+./bin/cc45 -Os -c src/test-resources/test_ptr_walk_xemu.c -o $T/pws.o45 >/dev/null 2>&1
+./bin/ln45 -basic -o $T/pws.prg $T/pws.o45 lib/build/c45.lib >/dev/null 2>&1
+[ "$(xxd -p $T/pws.prg | tr -d '\n' | grep -oE '9818(65..|6d....|69..)a8' | wc -l)" -eq 0 ] && pass || fail "a pointer walk with its low byte in Y at -Os"
 # (decode's per-bit code as Oscar64's, #1345: a sum or difference read
 # only by the compare after it in A:X, no store and load; x = (x + y) << k
 # with the high byte shifted in A; t = x & 1 as x >>= 1's carry; x >>= 1
