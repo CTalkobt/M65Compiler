@@ -1005,6 +1005,138 @@ bool IRCodeGen::emitQShiftInPlace(const ir::Inst& inst, const char* qmn) {
     return true;
 }
 
+// x ^= (b << 8) or x |= (b << 8), x an int kept in the base page and b a
+// byte widened (crc16's crc ^= (unsigned)data[i] << 8): zext / shl 8 /
+// xor|or with x / stored into x, each value used there alone -- only x's
+// high byte changes: lda b / eor|ora x+1 / sta x+1 (#1396)
+bool IRCodeGen::emitByteHiMergeInPlace(const ir::Inst& inst, bool check) {
+    if (inst.resultType != ir::Type::I16 || !inst.dest.isVreg() || !inst.src1.isVreg() || !inst.src2.isImm() ||
+        inst.src2.immVal != 8 || !currentFn_ || opts_.isOff(CodegenOptions::INPLACE))
+        return false;
+    const auto& blk = currentFn_->blocks[currentBlockIdx_];
+    size_t i0 = &inst - &blk.insts[0];
+    // (the shifted value a byte widened: its zext in this block, before)
+    const ir::Inst* zx = nullptr;
+    for (size_t j = 0; j < i0; j++)
+        if (blk.insts[j].op == ir::Op::ZEXT && blk.insts[j].dest.isVreg() && blk.insts[j].dest.vregId == inst.src1.vregId)
+            zx = &blk.insts[j];
+    if (!zx || zx->src1.isImm() || (zx->src1.isVreg() && (!currentFn_->vregTypes.count(zx->src1.vregId) || currentFn_->vregTypes.at(zx->src1.vregId) != ir::Type::I8))) return false;
+    auto next = [&](size_t j) {
+        while (j < blk.insts.size() && (blk.insts[j].op == ir::Op::NOP || blk.insts[j].op == ir::Op::MARK)) j++;
+        return j;
+    };
+    size_t jx = next(i0 + 1);
+    if (jx >= blk.insts.size()) return false;
+    const ir::Inst& mo = blk.insts[jx];
+    if ((mo.op != ir::Op::XOR && mo.op != ir::Op::OR) || mo.resultType != ir::Type::I16 || !mo.dest.isVreg() ||
+        !mo.src1.isVreg() || !mo.src2.isVreg())
+        return false;
+    bool t1 = mo.src1.vregId == inst.dest.vregId, t2 = mo.src2.vregId == inst.dest.vregId;
+    if (t1 == t2) return false;
+    uint32_t x = t1 ? mo.src2.vregId : mo.src1.vregId;
+    if (!currentFn_->localSlotVregs.count(x) || currentFn_->memoryVregs.count(x) || currentFn_->volatileVregs.count(x))
+        return false;
+    auto s = alloc_.getAlloc(x);
+    if (s.loc != VRegAllocator::IN_ZP) return false;
+    std::string hi = "$" + hex8((uint8_t)(s.offset + 1));
+    if (directByte(ir::Operand::vreg(x, ir::Type::I16), 1) != hi) return false;
+    size_t js = next(jx + 1);
+    if (js >= blk.insts.size()) return false;
+    const ir::Inst& st = blk.insts[js];
+    if (st.op != ir::Op::STORE || !st.args.empty() || !st.src1.isVreg() || st.src1.vregId != mo.dest.vregId ||
+        !st.src2.isVreg() || st.src2.vregId != x)
+        return false;
+    // (the zext's, the shift's and the merge's values used there alone)
+    std::map<uint32_t, int> uses;
+    for (const auto& b2 : currentFn_->blocks)
+        for (const auto& u : b2.insts) {
+            for (const ir::Operand* o : {&u.src1, &u.src2})
+                if (o->isVreg()) uses[o->vregId]++;
+            if (u.op == ir::Op::STORE && u.dest.isVreg()) uses[u.dest.vregId]++;
+            for (const auto& ar : u.args)
+                if (ar.isVreg()) uses[ar.vregId]++;
+        }
+    if (uses[inst.src1.vregId] != 1 || uses[inst.dest.vregId] != 1 || uses[mo.dest.vregId] != 1) return false;
+    if (check) return true;
+    loadOperandA(zx->src1);
+    emit(std::string(mo.op == ir::Op::XOR ? "eor " : "ora ") + hi, "x ^= b << 8: the high byte");
+    emit("sta " + hi);
+    shlXorSkip_.insert(&mo);
+    shlXorSkip_.insert(&st);
+    ms_.invalidateAll();
+    storeCache_.vreg = UINT32_MAX;
+    resultInAX_ = -1;
+    lastCmp_.valid = false;
+    return true;
+}
+
+// x = (x << 1) ^ K on an int kept in the base page (crc16's crc = (crc << 1)
+// ^ 0x1021): shl x, 1 / xor of it with a constant / the xor stored into x,
+// each value used there alone -- each byte loaded once, shifted, XORed and
+// stored (lda / asl|rol / eor / sta), as #1383 does for a long (#1396)
+bool IRCodeGen::emitWShiftXorInPlace(const ir::Inst& inst) {
+    if (inst.resultType != ir::Type::I16 || !inst.dest.isVreg() || !inst.src1.isVreg() || !inst.src2.isImm() ||
+        inst.src2.immVal != 1 || !currentFn_ || opts_.isOff(CodegenOptions::INPLACE))
+        return false;
+    uint32_t x = inst.src1.vregId;
+    if (!currentFn_->localSlotVregs.count(x) || currentFn_->memoryVregs.count(x) || currentFn_->volatileVregs.count(x))
+        return false;
+    auto s = alloc_.getAlloc(x);
+    if (s.loc != VRegAllocator::IN_ZP) return false;
+    std::string lo = "$" + hex8((uint8_t)s.offset), hi = "$" + hex8((uint8_t)(s.offset + 1));
+    if (directByte(inst.src1, 0) != lo || directByte(inst.src1, 1) != hi) return false;
+    const auto& blk = currentFn_->blocks[currentBlockIdx_];
+    size_t i0 = &inst - &blk.insts[0];
+    auto next = [&](size_t j) {
+        while (j < blk.insts.size() && (blk.insts[j].op == ir::Op::NOP || blk.insts[j].op == ir::Op::MARK)) j++;
+        return j;
+    };
+    size_t jx = next(i0 + 1);
+    if (jx >= blk.insts.size()) return false;
+    const ir::Inst& xo = blk.insts[jx];
+    if (xo.op != ir::Op::XOR || xo.resultType != ir::Type::I16 || !xo.dest.isVreg()) return false;
+    const ir::Operand& a = xo.src2.isImm() ? xo.src1 : xo.src2;
+    const ir::Operand& c = xo.src2.isImm() ? xo.src2 : xo.src1;
+    if (!c.isImm() || !a.isVreg() || a.vregId != inst.dest.vregId) return false;
+    size_t js = next(jx + 1);
+    if (js >= blk.insts.size()) return false;
+    const ir::Inst& st = blk.insts[js];
+    if (st.op != ir::Op::STORE || !st.args.empty() || !st.src1.isVreg() || st.src1.vregId != xo.dest.vregId ||
+        !st.src2.isVreg() || st.src2.vregId != x)
+        return false;
+    // (the shift's and the xor's values used there alone)
+    int useShl = 0, useXor = 0;
+    for (const auto& b : currentFn_->blocks)
+        for (const auto& u : b.insts) {
+            for (const ir::Operand* o : {&u.src1, &u.src2, &u.dest}) {
+                if (o == &u.dest && u.op != ir::Op::STORE) continue;
+                if (o->isVreg() && o->vregId == inst.dest.vregId) useShl++;
+                if (o->isVreg() && o->vregId == xo.dest.vregId) useXor++;
+            }
+            for (const auto& ar : u.args) {
+                if (ar.isVreg() && ar.vregId == inst.dest.vregId) useShl++;
+                if (ar.isVreg() && ar.vregId == xo.dest.vregId) useXor++;
+            }
+        }
+    if (useShl != 1 || useXor != 1) return false;
+    const int64_t K = c.immVal;
+    for (int b = 0; b < 2; b++) {
+        std::string by = b ? hi : lo;
+        int kb = (int)((K >> (8 * b)) & 0xFF);
+        emit("lda " + by, b == 0 ? "x = (x << 1) ^ K, a byte at a time" : "");
+        emit(b == 0 ? "asl a" : "rol a");
+        if (kb) emit("eor #" + std::to_string(kb));
+        emit("sta " + by);
+    }
+    shlXorSkip_.insert(&xo);
+    shlXorSkip_.insert(&st);
+    ms_.invalidateAll();
+    storeCache_.vreg = UINT32_MAX;
+    resultInAX_ = -1;
+    lastCmp_.valid = false;
+    return true;
+}
+
 // an int shifted left by 1..4 where it is kept, its result in the same
 // bytes: asl lo; rol hi for each bit (#1345)
 bool IRCodeGen::emitWShiftInPlace(const ir::Inst& inst) {
@@ -10506,6 +10638,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
         case ir::Op::SHL: {
             bool is32 = (inst.resultType == ir::Type::I32);
             if (emitQShiftInPlace(inst, "aslq")) break;
+            if (emitByteHiMergeInPlace(inst)) break;
+            if (emitWShiftXorInPlace(inst)) break;
             if (emitWShiftInPlace(inst)) break;
             // (unsigned long)x << k, x a byte or an int (#550): the source's
             // bytes placed at their byte offset in the destination, the rest
@@ -14338,6 +14472,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             if (inst.dest.isVreg() && zextSkip_.count(inst.dest.vregId)) break;
             if (inst.dest.isVreg() && zext32Shl_.count(inst.dest.vregId)) break;   // (the shift reads its source, #550)
             if (inst.dest.isVreg() && zext32Mul_.count(inst.dest.vregId)) break;   // (the multiply does, #585)
+            // (x ^= b << 8 in place: the shift reads the byte, #1396)
+            if (inst.dest.isVreg() && inst.resultType == ir::Type::I16) {
+                const auto& zb = currentFn_->blocks[currentBlockIdx_];
+                size_t j = &inst - &zb.insts[0] + 1;
+                while (j < zb.insts.size() && (zb.insts[j].op == ir::Op::NOP || zb.insts[j].op == ir::Op::MARK)) j++;
+                if (j < zb.insts.size() && zb.insts[j].op == ir::Op::SHL && zb.insts[j].src1.isVreg() &&
+                    zb.insts[j].src1.vregId == inst.dest.vregId && emitByteHiMergeInPlace(zb.insts[j], true))
+                    break;
+            }
             if (inst.dest.isVreg() && zextAlias_.count(inst.dest.vregId)) {
                 if (!directByte(inst.src1, 0).empty()) break;   // read by its one use
                 zextAlias_.erase(inst.dest.vregId);             // (a stack frame)

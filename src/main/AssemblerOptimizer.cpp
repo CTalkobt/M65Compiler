@@ -5809,7 +5809,7 @@ bool AssemblerOptimizer::optimizeInternal(
                 bool bb = m.size() == 4 && (m.compare(0, 3, "bbr") == 0 || m.compare(0, 3, "bbs") == 0);
                 bool jmpAbs = m == "jmp" && t->instr.mode == AddressingMode::ABSOLUTE;
                 if (cbr.count(m) || bb || m == "bra" || m == "lbra" || jmpAbs) {
-                    long tg = target(t, t->instr.operand);
+                    long tg = target(t, bb ? t->instr.bitBranchTarget : t->instr.operand);   // (#1396)
                     if (tg >= 0) { jumpTo[i] = tg; from[tg].push_back(i); }
                 }
                 if (m == "bra" || m == "lbra" || m == "jmp" || m == "rts" || m == "rti" || m == "rtn" || m == "brk")
@@ -5840,13 +5840,16 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (u->type == AssemblerParser::Statement::INSTRUCTION) {
                     auto sc = namedIn.find(u->scopePrefix);
                     if (sc == namedIn.end()) continue;
-                    const std::string& op = u->instr.operand;
                     std::set<std::string> hit;
-                    for (size_t p = op.find('@'); p != std::string::npos; p = op.find('@', p + 1))
-                        for (size_t e = p + 1; e <= op.size(); ++e) {
-                            std::string sub = op.substr(p, e - p);
-                            if (sc->second.count(sub)) hit.insert(sub);
-                        }
+                    // (the operand, and a bit branch's label, #1396)
+                    for (const std::string* opp : {&u->instr.operand, &u->instr.bitBranchTarget}) {
+                        const std::string& op = *opp;
+                        for (size_t p = op.find('@'); p != std::string::npos; p = op.find('@', p + 1))
+                            for (size_t e = p + 1; e <= op.size(); ++e) {
+                                std::string sub = op.substr(p, e - p);
+                                if (sc->second.count(sub)) hit.insert(sub);
+                            }
+                    }
                     for (const auto& h : hit) sc->second[h]++;
                 } else if (u->type != AssemblerParser::Statement::NONE) {
                     if (u->type != AssemblerParser::Statement::DIRECTIVE || !quietDirs.count(lower(u->dir.name))) {
@@ -6017,7 +6020,9 @@ bool AssemblerOptimizer::optimizeInternal(
             }
             bool bb = m.size() == 4 && (m.compare(0, 3, "bbr") == 0 || m.compare(0, 3, "bbs") == 0);
             if (condBranch.count(m) || bb) {
-                jump[i] = target(s, s->instr.operand);
+                // (a bit branch's label is its second operand, #1396: the
+                // first, the byte, found no target, and made it opaque)
+                jump[i] = target(s, bb ? s->instr.bitBranchTarget : s->instr.operand);
                 if (jump[i] < 0) { e = OPAQUE; continue; }
                 e = FALL | (readsNZ.count(m) ? RF : 0);
                 continue;
@@ -6054,6 +6059,34 @@ bool AssemblerOptimizer::optimizeInternal(
                 int rr = rtsReads(i);
                 e = (rr & (reg == 'Y' || reg == 'Z' ? 4 : 2) ? RX : 0) | (rr & 1 ? RF : 0);
                 continue;
+            }
+            // (bit of memory tested for N or V alone, #1396: bit $31 / bpl L --
+            // the C64's bbr7 -- reads A only for Z, which both paths from the
+            // branch set before reading it: A not read)
+            if (reg == 'A' && m == "bit" && (s->instr.mode == AddressingMode::BASE_PAGE ||
+                                             s->instr.mode == AddressingMode::ABSOLUTE)) {
+                auto codeAt = [&](long j) -> long {   // the next statement with code, from j
+                    while (j >= 0 && (size_t)j < n) {
+                        auto* t = st[j].get();
+                        if (t->deleted || t->type == AssemblerParser::Statement::NONE ||
+                            (t->type == AssemblerParser::Statement::DIRECTIVE && quietDirs.count(lower(t->dir.name)))) { j++; continue; }
+                        return t->type == AssemblerParser::Statement::INSTRUCTION ? j : -1;
+                    }
+                    return -1;
+                };
+                static const std::set<std::string> setsZ = {"lda", "ldx", "ldy", "ldz", "asl", "lsr", "rol", "ror", "inc",
+                    "dec", "and", "ora", "eor", "adc", "sbc", "cmp", "cpx", "cpy", "cpz", "bit", "pla", "plx", "ply",
+                    "tax", "txa", "tay", "tya", "inx", "dex", "iny", "dey", "inz", "dez"};
+                auto zSet = [&](long j) { return j >= 0 && setsZ.count(lower(st[j]->instr.mnemonic)) > 0; };
+                long b = codeAt((long)i + 1);
+                std::string bm = b >= 0 ? lower(st[b]->instr.mnemonic) : "";
+                if (bm == "bpl" || bm == "bmi" || bm == "bvc" || bm == "bvs") {
+                    long tj = target(st[b].get(), st[b]->instr.operand);
+                    if (tj >= 0 && zSet(codeAt(b + 1)) && zSet(codeAt(tj))) {
+                        e = WF | FALL;
+                        continue;
+                    }
+                }
             }
             // (a Q shift of memory, lsrq $30: no register read or written,
             // the flags set; #1251)

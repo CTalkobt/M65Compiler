@@ -391,6 +391,8 @@ private:
     // there, Q not loaded (#1242); false: not that case, nothing emitted
     bool emitQShiftInPlace(const ir::Inst& inst, const char* qmn);
     bool emitWShiftInPlace(const ir::Inst& inst);
+    bool emitWShiftXorInPlace(const ir::Inst& inst);
+    bool emitByteHiMergeInPlace(const ir::Inst& inst, bool check = false);
     std::set<std::string> plainExterns_;    // imported data not on the base page
     std::set<std::string> volatileGlobals_; // globals declared volatile (mod.volatileGlobals)
     // Values put together from bytes of others (a | b << 8 | (long)c << 16):
