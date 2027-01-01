@@ -189,6 +189,17 @@ za() { $CC "$@" -c $T/za.c -o $T/za.o45 2>/dev/null && ./bin/objdump45 -d $T/za.
 [ "$(za -fzp-args)" = "cold hot " ] && pass || fail "-fzp-args: parameter copy lists in '$(za -fzp-args)' (expected both, #1369)"
 [ -z "$(za --target=c64)" ] && pass || fail "C64 -O2: parameter copy lists in '$(za --target=c64)' (expected none, #1369)"
 [ -n "$(za --target=c64 -Os)" ] && pass || fail "C64 -Os: no parameter copy lists (#1369)"
+# ... and no register kept across a call of a weak function: its body here
+# (an rts) may be replaced by another object's (cbm_open's filename after
+# __lfn_keep, #1369)
+cat > $T/wk.c <<'EOF2'
+void use(const char *p);
+#pragma weak
+void keep(unsigned char a, const char *p) { (void)a; (void)p; }
+__attribute__((noinline)) int f(unsigned char d, const char *p, unsigned char s) { if (!p) return -1; keep(d, p); use(p); return s; }
+EOF2
+$CC -c $T/wk.c -o $T/wk.o45 2>/dev/null
+./bin/objdump45 -d $T/wk.o45 | awk '/jsr.*<_keep>/{f=1;next} f&&/jsr/{exit} f' | grep -q 'ldx' && pass || fail "X kept across a call of a weak function (#1369)"
 
 # copies sharing a location (#1353): a temporary copied from a pool
 # temporary or a parameter is on its bytes (no lda / sta of the same place);
