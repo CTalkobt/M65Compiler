@@ -12952,8 +12952,11 @@ bool IRBuilder::foldStringCall(FunctionCall& node, const std::string& declaredNa
         return false;
     }
     // strcpy(d, "lit"): memcpy(d, "lit", its length + 1), when memcpy is declared
+    // (by the program: not only by a __builtin_memcpy call, which leaves a
+    // plain memcpy undeclared, #1370)
     if (fn == "strcpy" && strcpyLiteralAsMemcpy && node.arguments.size() == 2 && literalBytes(node.arguments[1].get(), b) &&
-        functionReturnTypes_.count("memcpy") && !unitDefinedFunctions_.count("memcpy")) {
+        functionReturnTypes_.count("memcpy") && !unitDefinedFunctions_.count("memcpy") &&
+        !(lazyBuiltinDecls_.count("memcpy") && builtinProtoNames_.count("memcpy"))) {
         FunctionCall mc("memcpy");
         mc.line = node.line; mc.column = node.column; mc.sourceFile = node.sourceFile;
         mc.arguments.push_back(std::move(node.arguments[0]));
