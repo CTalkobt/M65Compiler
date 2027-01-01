@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an if's arm that holds a loop, placed after the loop's expected code (#1407)
+
+- New IR pass **`-fcold-loop-arms`** (from `-O2`, not at `-Os`). An if's arm inside a loop, entered only from
+  its test and holding a loop of its own, is placed after the expected code. The path that skips it falls
+  through, and the loop closes with a short branch. sieve's outer loop was `lda (p),y / bne +3 / jmp` over the
+  prime's arm, then `bcs +3 / jmp` back to the top; it is now `lda (p),y / bne arm` and a `bcc` to the top.
+- sieve: 10.02 → 9.44 s on the MEGA65, 12.35 → 12.02 s on the C64. sieve_bit on the MEGA65: 18.67 → 18.54 s.
+  puff2 is 8 bytes larger; the other benchmarks are unchanged.
+- New test `test_cold_arm_xemu.c` (sieve, an arm that returns from its loop, an if / else with a loop in each
+  arm, an arm in an inner loop), in both calling conventions, at `-Os` and with `-fno-cold-loop-arms`;
+  `test_optimizations.sh` checks which arms move and the code of sieve's test.
+
 ### cc45: 16-bit shifts in place, a difference for its compare in A:X, x & 1 as a shift's carry (#1345)
 
 - `x >>= k` / `x <<= k` (k ≤ 4) on a base-page local is shifted where it is (`lsr hi / ror lo`), its store back not
