@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: 16-bit shifts in place, a difference for its compare in A:X, x & 1 as a shift's carry (#1345)
+
+- `x >>= k` / `x <<= k` (k ≤ 4) on a base-page local is shifted where it is (`lsr hi / ror lo`), its store back not
+  made. Before, only a result with no store after it was: `lda / ldx / lsr.16 .AX / sta / stx`.
+- A 16-bit sum or difference read only by the compare after it, against a variable, is made in A:X
+  (`sec / sbc / tay / lda / sbc / tax / tya`), and the compare reads the registers (`cmp lo / txa / sbc hi`).
+  Before, it was stored and loaded again.
+- `x += y; x <<= k` (k ≤ 2) on a base-page local: the high byte is shifted in A before its store (`lda / adc /
+  sta lo / lda / adc / asl lo / rol a / sta hi`), not stored and then `rol`ed in memory.
+- `t = x & 1` before `x >>= 1` in place, up to 3 plain instructions apart that don't touch `x`: the shift
+  first, then `t` from its carry (`lda #0 / rol a`), not `lda / and #1 / tay / ... / tya`.
+- puff2's decode, which does all four per bit: 9.425 → 9.318 s, 10919 → 10911 bytes on the MEGA65. The other
+  benchmarks are unchanged.
+- `test_puff_len_xemu.c` gains result byte [6] (signed and unsigned compares of sums and differences, `<< 1`
+  and `<< 2` of sums, `& 1` before `>>= 1` with `asr` and `lsr`); `test_optimizations.sh` checks the code.
+
 ### cc45: (load p) op m with m made at the load, the byte read in place (#1345)
 
 - New IR pass **`-fsink-load-ops`** (from `-O1`). It applies to `y = (load p) op m` on bytes, where `m` is a

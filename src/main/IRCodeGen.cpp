@@ -1166,17 +1166,31 @@ bool IRCodeGen::emitWShiftInPlace(const ir::Inst& inst) {
                 viaCopy = true;
         }
     }
-    if (viaCopy) d = s;
+    // (or a store of it into the variable the operand is kept in: x >>= 1
+    // on a base-page local, lsr hi / ror lo, not lda / ldx / lsr.16 .AX /
+    // sta / stx; the store not made, #1345)
+    bool viaStore = false;
+    if (!viaCopy && s.loc == VRegAllocator::IN_ZP && currentFn_) {
+        const ir::Inst* sx = peekNextInst();
+        if (sx && sx->op == ir::Op::STORE && sx->args.empty() && sx->resultType == ir::Type::I16 &&
+            sx->src1.isVreg() && sx->src1.vregId == inst.dest.vregId && sx->src2.isVreg() &&
+            localSlotVregs_.count(sx->src2.vregId) && !suppressedVregs_.count(sx->src2.vregId) &&
+            !vregConstVal_.count(sx->src2.vregId) &&
+            directBase(sx->src2.vregId) == "$" + hex8((uint8_t)s.offset) &&
+            !vregUsedOutside(inst.dest.vregId, &inst, sx))
+            viaStore = true;
+    }
+    if (viaCopy || viaStore) d = s;
     if (d.loc != VRegAllocator::IN_ZP || s.loc != VRegAllocator::IN_ZP || d.offset != s.offset) return false;
     // (the operand really kept there: not a global read directly)
     if (directByte(inst.src1, 0) != "$" + hex8((uint8_t)s.offset)) return false;
     // (the next instruction storing the result elsewhere: made by the
     // shift's own store -- not for a pool target, whose store is dropped)
     const ir::Inst* nx = peekNextInst();
-    if (!viaCopy && !poolTargets_.count(inst.dest.vregId) && nx && (nx->op == ir::Op::STORE || nx->op == ir::Op::STORE_ZP) &&
-        nx->src1.isVreg() && nx->src1.vregId == inst.dest.vregId)
+    if (!viaCopy && !viaStore && !poolTargets_.count(inst.dest.vregId) && nx &&
+        (nx->op == ir::Op::STORE || nx->op == ir::Op::STORE_ZP) && nx->src1.isVreg() && nx->src1.vregId == inst.dest.vregId)
         return false;
-    if (viaCopy) skipInsts_ = 1;
+    if (viaCopy || viaStore) skipInsts_ = 1;
     std::string lo = "$" + hex8((uint8_t)d.offset), hi = "$" + hex8((uint8_t)(d.offset + 1));
     if (inst.op == ir::Op::ASR || inst.op == ir::Op::SHR) {
         // (right: asr / lsr the high byte, ror the low one -- puff2's
@@ -9370,6 +9384,7 @@ bool IRCodeGen::loadOpAddr(uint32_t addr, std::string& zp, std::string& ldy) {
 void IRCodeGen::planLoadOp(const ir::Function& fn) {
     loadOp_.clear();
     loadOpSkip_.clear();
+    carryShiftSkip_.clear();
     if (fn.noOptimize) return;
     for (const auto& blk : fn.blocks) {
         const auto& in = blk.insts;
@@ -9443,6 +9458,8 @@ void IRCodeGen::emitInst(const ir::Inst& inst) {
     if (!shlXorSkip_.empty() && shlXorSkip_.count(&inst)) return;
     // a byte load read by the op after it (planLoadOp)
     if (!loadOpSkip_.empty() && loadOpSkip_.count(&inst)) return;
+    // x >>= 1 done early, its carry an and #1 before it (#1345)
+    if (!carryShiftSkip_.empty() && carryShiftSkip_.count(&inst)) return;
     if (!loadOp_.empty()) {
         auto lo = loadOp_.find(&inst);
         if (lo != loadOp_.end()) {
@@ -10502,10 +10519,32 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 inst.dest.isVreg() && inst.dest.vregId != inst.src1.vregId &&
                 (inst.resultType == ir::Type::I8 || inst.resultType == ir::Type::I16) && currentFn_) {
                 const auto& bi = currentFn_->blocks[currentBlockIdx_].insts;
+                std::string lo0 = directByte(inst.src1, 0), hi0 = directByte(inst.src1, 1);
+                // (the shift may come up to 3 instructions later: plain
+                // arithmetic, copies and stores into locals that do not
+                // touch x's bytes -- c |= t or t's store between)
+                auto touchesX = [&](const ir::Inst& q) {
+                    for (const ir::Operand* o : {&q.dest, &q.src1, &q.src2}) {
+                        if (!o->isVreg()) continue;
+                        std::string b0 = directByte(*o, 0), b1 = directByte(*o, 1);
+                        if (b0.empty() || b0 == lo0 || b0 == hi0 || b1 == lo0 || b1 == hi0) return true;
+                    }
+                    return !q.args.empty();
+                };
                 size_t ni = currentInstInBlock_ + 1;
-                while (ni < bi.size() && bi[ni].op == ir::Op::NOP) ni++;
-                const ir::Inst* nx = ni < bi.size() ? &bi[ni] : nullptr;
-                std::string lo0 = directByte(inst.src1, 0);
+                int between = 0;
+                while (ni < bi.size() && between <= 3) {
+                    const ir::Inst& q = bi[ni];
+                    if (q.op == ir::Op::NOP) { ni++; continue; }
+                    if ((q.op == ir::Op::ASR || q.op == ir::Op::SHR) && q.src1.isVreg() && directByte(q.src1, 0) == lo0) break;
+                    bool plain = q.op == ir::Op::OR || q.op == ir::Op::AND || q.op == ir::Op::XOR || q.op == ir::Op::ADD ||
+                                 q.op == ir::Op::SUB || q.op == ir::Op::SHL || q.op == ir::Op::COPY ||
+                                 (q.op == ir::Op::STORE && q.src2.isVreg() && localSlotVregs_.count(q.src2.vregId));
+                    if (!plain || touchesX(q)) { ni = bi.size(); break; }
+                    between++;
+                    ni++;
+                }
+                const ir::Inst* nx = ni < bi.size() && between <= 3 ? &bi[ni] : nullptr;
                 auto da = alloc_.getAlloc(inst.dest.vregId);
                 // (the shift's operand where the and's is: the same bytes,
                 // perhaps another vreg -- the copy of the old value kept there)
@@ -10519,13 +10558,15 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     bool done = emitWShiftInPlace(*nx);
                     currentInstInBlock_ = saved;
                     if (done) {
-                        int extra = skipInsts_ - before + (int)(ni - saved - 1);   // (the copy after it, viaCopy; NOPs)
+                        int extra = skipInsts_ - before;   // (the copy or store after the shift)
+                        skipInsts_ = before;
                         emit("lda #0", irDesc("and #1 as the shift's carry"));
                         emit("rol a");
                         if (inst.resultType == ir::Type::I16) emit("ldx #0");
                         ms_.invalidateAll();
                         storeVreg(inst.dest.vregId);
-                        skipInsts_ = before + 1 + extra;
+                        // (the shift, and what it made unneeded, skipped where they are)
+                        for (size_t q = ni; q <= ni + (size_t)extra && q < bi.size(); q++) carryShiftSkip_.insert(&bi[q]);
                         break;
                     }
                 }
