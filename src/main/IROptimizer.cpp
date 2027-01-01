@@ -2789,17 +2789,25 @@ void optimizeAlgebraic(Module& mod) {
         // constant wrapped to the type. Only when the inner operation is
         // defined once and its own operand (x) is a global, a constant or a
         // value defined once: a local's slot could change between the two.
+        // A parameter nothing writes (no definition, no store into it, its
+        // address not taken) is as stable: p->in.b is p + 4 + 2, p + 6
+        // (#1371: then every member of p->in is (p),y, no p + 4 kept)
         {
             std::map<uint32_t, Inst*> def1;
+            std::set<uint32_t> written;   // (parameters stored into)
             for (auto& b : fn.blocks)
-                for (auto& in : b.insts)
+                for (auto& in : b.insts) {
                     if (in.dest.isVreg() && defCount[in.dest.vregId] == 1 && !fn.localSlotVregs.count(in.dest.vregId) &&
                         !fn.memoryVregs.count(in.dest.vregId))
                         def1[in.dest.vregId] = &in;
+                    if (in.op == Op::STORE && in.src2.isVreg()) written.insert(in.src2.vregId);
+                }
             auto stable = [&](const Operand& o) {
-                return o.kind == OperandKind::GLOBAL || o.isImm() ||
-                       (o.isVreg() && defCount[o.vregId] == 1 && !fn.localSlotVregs.count(o.vregId) &&
-                        !fn.memoryVregs.count(o.vregId) && o.vregId >= fn.paramTypes.size());
+                if (o.kind == OperandKind::GLOBAL || o.isImm()) return true;
+                if (!o.isVreg() || fn.memoryVregs.count(o.vregId) || fn.volatileVregs.count(o.vregId)) return false;
+                if (o.vregId < fn.paramTypes.size())
+                    return defCount[o.vregId] == 0 && !written.count(o.vregId);
+                return defCount[o.vregId] == 1 && !fn.localSlotVregs.count(o.vregId);
             };
             // an add / sub of a constant: its operand and the signed constant
             auto split = [&](const Inst& in, Operand& x, int64_t& c) {
@@ -10228,7 +10236,26 @@ void optimizeScalarPromotion(Module& mod) {
                                 for (const auto& y : others2) if (y.write && l2->blocks.count(y.b)) clean = false;
                                 if (clean && (!best || l2->blocks.size() > best->blocks.size())) best = l2;
                             }
-                            if (best) {
+                            // (a large inner loop -- puff2's refill of its bit
+                            // buffer, a long shifted in a loop -- that may not run
+                            // at all: stored back before the read instead, a
+                            // compare each pass and a store once, not a store on
+                            // each way in: the compare a small part of a pass, #1345)
+                            // (the loop's cost, roughly: a long's operation 4, a
+                            // shift by a variable 16 more)
+                            long bestSize = 0;
+                            if (best)
+                                for (size_t lb : best->blocks)
+                                    for (const auto& li : fn.blocks[lb].insts) {
+                                        if (li.op == Op::NOP || li.op == Op::MARK) continue;
+                                        bestSize += li.resultType == Type::I32 ? 4 : 1;
+                                        if ((li.op == Op::SHL || li.op == Op::SHR || li.op == Op::ASR) && !li.src2.isImm())
+                                            bestSize += 16;
+                                    }
+                            if (best && bestSize >= 32) {
+                                flushAt.push_back({x.b, x.i});
+                                cost += weight(preheaderOf(*best));
+                            } else if (best) {
                                 size_t p = (size_t)preheaderOf(*best);
                                 if (flushPre.insert(p).second) cost += weight(p);
                             } else {

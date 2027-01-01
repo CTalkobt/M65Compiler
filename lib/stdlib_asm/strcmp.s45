@@ -19,20 +19,27 @@ proc _strcmp
     .reg_clobbers A, X, Y
     .flag_clobbers C, N, Z
 
-    ; s1=$10/$11, s2=$12/$13
+    ; s1=$10/$11, s2=$12/$13: each byte of s1 read once, two a pass (#1370;
+    ; Y even at the loop's top, so only the second iny can wrap)
     ldy #0
 @loop:
     lda ($10),y
+    beq @end
     cmp ($12),y
     bne @diff
+    iny
     lda ($10),y
-    beq @equal
+    beq @end
+    cmp ($12),y
+    bne @diff
     iny
     bne @loop
     inc $11
     inc $13
     bra @loop
-@equal:
+@end:
+    cmp ($12),y             ; (s1 ended: equal when s2 ends too, else s1 < s2)
+    bne @diff
     lda #0
     tax
     rts

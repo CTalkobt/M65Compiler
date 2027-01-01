@@ -52,19 +52,22 @@ proc _memcpy
     .zp_clobbers $10, $11, $12, $13, $14, $15
     .zp_release $12, $13, $14, $15
     .reg_clobbers A, X, Y, Z
-    .flag_clobbers C, N, Z
+    .flag_clobbers C, N, Z, V
+    lda ___reu_mem          ; (no REU: straight to the loops)
+    beq @cpu
     jsr __mem_reu
     bcs @cpu
     jmp ___reu_memcpy
 @cpu:
-    lda $10
-    pha
-    lda $11
-    pha
+    ; upwards (memmove's copy when the destination is below the source), two
+    ; bytes a pass (#1370: 14.5 cycles a byte, not 18)
     ldy #0
     ldx $15                 ; whole pages
     beq @part
 @page:
+    lda ($12),y
+    sta ($10),y
+    iny
     lda ($12),y
     sta ($10),y
     iny
@@ -74,18 +77,31 @@ proc _memcpy
     dex
     bne @page
 @part:
-    ldx $14                 ; the part page
+    lda $14                 ; the part page: an odd byte, then pairs
+    lsr a
+    tax
+    bcc @pairs
+    lda ($12),y
+    sta ($10),y
+    iny
+@pairs:
+    txa
     beq @done
-@byte:
+@pair:
+    lda ($12),y
+    sta ($10),y
+    iny
     lda ($12),y
     sta ($10),y
     iny
     dex
-    bne @byte
+    bne @pair
 @done:
-    pla
+    lda $11                 ; the destination back ($11 a page up for each)
+    sec
+    sbc $15
     tax
-    pla
+    lda $10
     rts
     .func_flags zp_call
     endproc

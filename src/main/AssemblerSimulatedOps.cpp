@@ -2378,17 +2378,16 @@ void AssemblerSimulatedOps::emitBFInsCode(AssemblerParser* parser, M65Emitter& e
 
 // SXT.16 — Sign-extend 16-bit AX to 32-bit AXYZ
 void AssemblerSimulatedOps::emitSXT16Code(AssemblerParser*, M65Emitter& e, int, const std::string&) {
-    // A=lo, X=hi already set. Sign-extend X into Y,Z.
-    e.pha();             // save A
-    e.txa();             // A = high byte of 16-bit value
-    e.cmp_imm(0x80);     // test sign bit → carry set if negative
-    e.lda_imm(0);
-    auto br2231 = e.emitBranchPlaceholder(0x90); // BCC: skip sign fill
-    e.lda_imm(0xFF);     // A = sign extension byte
-    e.patchBranchTarget(br2231);
-    e.tay();             // Y = sign
-    e.taz();             // Z = sign
-    e.pla();             // restore A (lo byte)
+    // A=lo, X=hi already set. Sign-extend X into Y,Z: Y = Z = 0, minus
+    // one each when X's bit 7 is set (A untouched: no pha / pla, 6
+    // instructions, not 9; #1345)
+    e.ldy_imm(0);
+    e.ldz_imm(0);
+    e.cpx_imm(0x80);     // C set: negative
+    auto br = e.emitBranchPlaceholder(0x90); // BCC: positive, Y = Z = 0
+    e.dey();
+    e.dez();
+    e.patchBranchTarget(br);
 }
 
 // ADD.32 / SUB.32 — 32-bit addition/subtraction
