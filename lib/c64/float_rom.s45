@@ -400,9 +400,267 @@ __float_sub:
     jsr __fr_bin
     jmp __float_unscale
 
+;
+; __float_mul: a * b in RAM, the result of the ROM's FMULT + MOVMF bit for
+; bit (no ROM call, no zero page saved): FMULT's shift-and-add leaves the
+; 40-bit register RESHO:FACOV = floor(ma * mb / 2^24), the top 40 bits of
+; the mantissas' 64-bit product; NORMAL shifts it left once at most (both
+; mantissas >= 1/2); MOVMF rounds on FACOV's bit 7. Here the product comes
+; a byte of the multiplier at a time (8 rounds, the 4 bytes at once) into
+; __fm_p ($08-$0F, the library's scratch). The ROM's other outcomes kept:
+; b = 0 gives b; a = 0 or ea + eb < 128 gives 0 with b's mantissa (sign
+; clear); a product normalised to an exponent <= 0 gives 0 with its own.
+; (FMULT also shifts $68 into its register for a zero byte of FAC; it is 0
+; in BASIC, the program's in cc45: here as 0.) #1403
+;
+__fm_p = $08                ; the product, LSB first (8 bytes)
+__fm_a = $88                ; the multiplicand, LSB first (LIBTEMP, 4 bytes)
+__fm_m3 = $8C               ; the multiplier's top byte (LIBTEMP+4)
     .split "__float_mul"
 .global __float_mul
 __float_mul:
+    jsr __float_scale_mul
+    lda __float_b
+    bne @bnz
+    ldx #4                  ; b = 0: b
+@cb:
+    lda __float_b,x
+    sta __float_a,x
+    dex
+    bpl @cb
+    rts
+@bnz:
+    lda __float_a
+    beq @zb                 ; a = 0
+    clc
+    adc __float_b
+    bcs @hi
+    cmp #128
+    bcc @zb                 ; ea + eb < 128: underflow
+    sbc #128                ; (C set)
+    jmp @e
+@hi:
+    bmi @ovf                ; ea + eb >= 384
+    adc #127                ; (C set) ea + eb - 128
+@e:
+    sta __fm_e
+    lda __float_a+1
+    eor __float_b+1
+    and #$80
+    sta __fm_s
+    ; the multiplier: b, or a when only a's low byte is 0 (zero bytes are
+    ; rounds' adds skipped)
+    ldx #0
+    lda __float_b+4
+    beq @mb
+    lda __float_a+4
+    bne @mb
+    ldx #__float_b - __float_a
+@mb:
+    lda __float_a+4,x
+    sta __fm_m
+    lda __float_a+3,x
+    sta __fm_m+1
+    lda __float_a+2,x
+    sta __fm_m+2
+    lda __float_a+1,x
+    ora #$80
+    sta __fm_m3
+    txa
+    eor #__float_b - __float_a
+    tax
+    lda __float_a+4,x
+    sta __fm_a
+    lda __float_a+3,x
+    sta __fm_a+1
+    lda __float_a+2,x
+    sta __fm_a+2
+    lda __float_a+1,x
+    ora #$80
+    sta __fm_a+3
+    lda #0
+    sta __fm_p
+    sta __fm_p+1
+    sta __fm_p+2
+    sta __fm_p+3
+    sta __fm_p+4
+    sta __fm_p+5
+    sta __fm_p+6
+    sta __fm_p+7
+    ldx #8
+@r:                         ; P = 2P + the multiplier's bits * a
+    asl __fm_p
+    rol __fm_p+1
+    rol __fm_p+2
+    rol __fm_p+3
+    rol __fm_p+4
+    rol __fm_p+5
+    rol __fm_p+6
+    rol __fm_p+7
+    asl __fm_m3
+    bcc @n3
+    clc
+    lda __fm_p+3
+    adc __fm_a
+    sta __fm_p+3
+    lda __fm_p+4
+    adc __fm_a+1
+    sta __fm_p+4
+    lda __fm_p+5
+    adc __fm_a+2
+    sta __fm_p+5
+    lda __fm_p+6
+    adc __fm_a+3
+    sta __fm_p+6
+    bcc @n3
+    inc __fm_p+7
+@n3:
+    asl __fm_m+2
+    bcc @n2
+    clc
+    lda __fm_p+2
+    adc __fm_a
+    sta __fm_p+2
+    lda __fm_p+3
+    adc __fm_a+1
+    sta __fm_p+3
+    lda __fm_p+4
+    adc __fm_a+2
+    sta __fm_p+4
+    lda __fm_p+5
+    adc __fm_a+3
+    sta __fm_p+5
+    bcc @n2
+    inc __fm_p+6
+    bne @n2
+    inc __fm_p+7
+@n2:
+    asl __fm_m+1
+    bcc @n1
+    clc
+    lda __fm_p+1
+    adc __fm_a
+    sta __fm_p+1
+    lda __fm_p+2
+    adc __fm_a+1
+    sta __fm_p+2
+    lda __fm_p+3
+    adc __fm_a+2
+    sta __fm_p+3
+    lda __fm_p+4
+    adc __fm_a+3
+    sta __fm_p+4
+    bcc @n1
+    inc __fm_p+5
+    bne @n1
+    inc __fm_p+6
+    bne @n1
+    inc __fm_p+7
+@n1:
+    asl __fm_m
+    bcc @n0
+    clc
+    lda __fm_p
+    adc __fm_a
+    sta __fm_p
+    lda __fm_p+1
+    adc __fm_a+1
+    sta __fm_p+1
+    lda __fm_p+2
+    adc __fm_a+2
+    sta __fm_p+2
+    lda __fm_p+3
+    adc __fm_a+3
+    sta __fm_p+3
+    bcc @n0
+    inc __fm_p+4
+    bne @n0
+    inc __fm_p+5
+    bne @n0
+    inc __fm_p+6
+    bne @n0
+    inc __fm_p+7
+@n0:
+    dex
+    bne @r
+    ; RESHO = p7..p4, FACOV = p3; NORMAL: one shift left at most
+    lda __fm_p+7
+    bmi @nd
+    asl __fm_p+3
+    rol __fm_p+4
+    rol __fm_p+5
+    rol __fm_p+6
+    rol __fm_p+7
+    inx
+@nd:
+    cpx __fm_e
+    bcs @zp                 ; exponent <= 0: 0 (the mantissa kept)
+    txa
+    eor #$FF
+    sec
+    adc __fm_e              ; e - shifts
+    sta __float_a
+    asl __fm_p+3            ; MOVMF's ROUND: FACOV's bit 7
+    bcc @pk
+    inc __fm_p+4
+    bne @pk
+    inc __fm_p+5
+    bne @pk
+    inc __fm_p+6
+    bne @pk
+    inc __fm_p+7
+    bne @pk
+    inc __float_a           ; (<= 255: the exponent was scaled)
+    lda #$80
+    sta __fm_p+7
+@pk:
+    lda __fm_s
+    ora #$7F
+    and __fm_p+7
+    sta __float_a+1
+    lda __fm_p+6
+    sta __float_a+2
+    lda __fm_p+5
+    sta __float_a+3
+    lda __fm_p+4
+    sta __float_a+4
+    jmp __float_unscale
+@zp:
+    lda #0
+    sta __float_a
+    lda __fm_p+7
+    and #$7F
+    sta __float_a+1
+    lda __fm_p+6
+    sta __float_a+2
+    lda __fm_p+5
+    sta __float_a+3
+    lda __fm_p+4
+    sta __float_a+4
+    rts
+@zb:                        ; 0 with b's mantissa
+    lda #0
+    sta __float_a
+    lda __float_b+1
+    and #$7F
+    sta __float_a+1
+    lda __float_b+2
+    sta __float_a+2
+    lda __float_b+3
+    sta __float_a+3
+    lda __float_b+4
+    sta __float_a+4
+    rts
+@ovf:                       ; (not after __float_scale_mul) as __fr_rom's
+    lda __float_a+1
+    jsr __float_saturate
+    jmp __float_unscale
+
+; __float_mul_rom: a * b by the ROM's FMULT (what __float_mul reproduces;
+; test_target.sh compares the two, test_c64_fmul.c)
+    .split "__float_mul_rom"
+.global __float_mul_rom
+__float_mul_rom:
     jsr __float_scale_mul
     lda #<FMULT
     ldx #>FMULT
@@ -798,6 +1056,9 @@ __float_b: .res 5
 __float_str: .res 24        ; __float_fout's text
 
 __float_k: .res 1           ; exponent scale (see __float_scale_*)
+__fm_e: .res 1              ; __float_mul: the exponent, the sign,
+__fm_s: .res 1              ; the multiplier's low bytes (shifted out)
+__fm_m: .res 3              ; (its top byte in LIBTEMP+4)
 __fr_vec: .res 2            ; the ROM routine __fr_rom calls
 __fr_ierr: .res 2           ; IERROR's value during the call
 __fr_sp: .res 1
