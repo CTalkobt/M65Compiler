@@ -288,7 +288,11 @@ void CodegenStage::generateAssembly() {
     opts.functionSections = functionSections_;
     opts.div1Fix = div1Fix_;
     opts.f32PtrCall = objectOnly_ && optOn("FloatCopyCall");
-    opts.zpArgs = optOn("ZpArgs");
+    // (#1369: the ZP convention's only at -Os or with -fzp-args: at -O1 /
+    // -O2 the copies inline are faster and, with __zp_args no longer
+    // linked, smaller in 10 of the 11 benchmarks on the MEGA65, and the
+    // C64's; the stack convention's __sac_args lists as before)
+    opts.zpArgs = optOn("ZpArgs") && (optOverrides_.count("ZpArgs") || getenv("CC45_OPT_SIZE") || !zpCallMode_);
     opts.inlineVars = optOn("InlineVars");
     {
         // __inline_var (#776): honoured unless -fno-inline-vars was given

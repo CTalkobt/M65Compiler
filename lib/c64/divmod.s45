@@ -377,7 +377,27 @@ __mul16core:
     lda #0
     sta __mdRM
     sta __mdRM+1
-    ldx #16
+    ldx #16                 ; a 16-bit multiplier: 16 rounds
+    lda __mdDV+1
+    bne @l
+    lda __mdDV              ; a byte one: until no bits are left (#1368)
+    beq @z
+@b:
+    lsr __mdDV
+    bcc @bn
+    clc
+    lda __mdRM
+    adc __mdDQ
+    sta __mdRM
+    lda __mdRM+1
+    adc __mdDQ+1
+    sta __mdRM+1
+@bn:
+    asl __mdDQ
+    rol __mdDQ+1
+    lda __mdDV
+    bne @b
+    beq @z
 @l:
     lsr __mdDV+1
     ror __mdDV
@@ -394,6 +414,7 @@ __mul16core:
     rol __mdDQ+1
     dex
     bne @l
+@z:
     lda __mdRM
     ldx __mdRM+1
     rts
@@ -417,7 +438,41 @@ __mul32:
     sta __mdRM+1
     sta __mdRM+2
     sta __mdRM+3
-    ldx #32
+    ldx #32                 ; rounds up to the multiplier's top byte (#1368)
+    lda __mdDV+3
+    bne @l
+    ldx #24
+    lda __mdDV+2
+    bne @l
+    ldx #16
+    lda __mdDV+1
+    bne @l
+    lda __mdDV              ; a byte one: until no bits are left
+    beq @z
+@b:
+    lsr __mdDV
+    bcc @bn
+    clc
+    lda __mdRM
+    adc __mdDQ
+    sta __mdRM
+    lda __mdRM+1
+    adc __mdDQ+1
+    sta __mdRM+1
+    lda __mdRM+2
+    adc __mdDQ+2
+    sta __mdRM+2
+    lda __mdRM+3
+    adc __mdDQ+3
+    sta __mdRM+3
+@bn:
+    asl __mdDQ
+    rol __mdDQ+1
+    rol __mdDQ+2
+    rol __mdDQ+3
+    lda __mdDV
+    bne @b
+    beq @z
 @l:
     lsr __mdDV+3
     ror __mdDV+2
@@ -444,6 +499,7 @@ __mul32:
     rol __mdDQ+3
     dex
     bne @l
+@z:
     ldx #__mdRM - __mdDQ
     jmp __ret32
 

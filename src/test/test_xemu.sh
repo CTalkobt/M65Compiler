@@ -469,6 +469,13 @@ for comode in "zp|" "stack|-fno-zpcall" "off|-fno-sink-increments"; do
     xemu_case "FAIL: test_coalesce_xemu.c $coname (compilation/linking failed)" "src/test-resources/test_coalesce_xemu.c" "build/test/test_coalesce_${coname}_xemu.prg" "$coflags" -- "test_coalesce_$coname" "build/test/test_coalesce_${coname}_xemu.prg" "C0C0" 11 "01 01 01 01 01 01 01 01 01 01 AA"
 done
 
+# Test: multiplies by constants and variables (#1368)
+for mrmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r mrname mrflags <<< "$mrmode"
+    echo "Testing test_mulrounds_xemu.c ($mrname)..."
+    xemu_case "FAIL: test_mulrounds_xemu.c $mrname (compilation/linking failed)" "src/test-resources/test_mulrounds_xemu.c" "build/test/test_mulrounds_${mrname}_xemu.prg" "$mrflags" -- "test_mulrounds_$mrname" "build/test/test_mulrounds_${mrname}_xemu.prg" "C0C0" 12 "01 01 01 01 01 01 01 01 01 01 01 AA"
+done
+
 # Test: a struct with run-time member sizes in an inlined function (#1359)
 for vsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r vsname vsflags <<< "$vsmode"
@@ -4918,6 +4925,27 @@ for lsmode in "zp|" "stack|-fno-zpcall"; do
     IFS='|' read -r lsname lsflags <<< "$lsmode"
     echo "Testing test_lsr_xemu.c ($lsname)..."
     xemu_case "FAIL: test_lsr_xemu.c $lsname (compilation/linking failed)" "src/test-resources/test_lsr_xemu.c" "build/test/test_lsr_${lsname}_xemu.prg" "$lsflags" -- "test_lsr_$lsname" "build/test/test_lsr_${lsname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 01 01 AA"
+done
+
+# Test: an unrolled loop's b[k + j] as &b[k] + j, shared by its copies (#1345)
+for ucmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r ucname ucflags <<< "$ucmode"
+    echo "Testing test_unroll_cse_xemu.c ($ucname)..."
+    xemu_case "FAIL: test_unroll_cse_xemu.c $ucname (compilation/linking failed)" "src/test-resources/test_unroll_cse_xemu.c" "build/test/test_unroll_cse_${ucname}_xemu.prg" "$ucflags" -- "test_unroll_cse_$ucname" "build/test/test_unroll_cse_${ucname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
+# Test: x & C == / != 0 with C in one byte: that byte tested (#1345)
+for btmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r btname btflags <<< "$btmode"
+    echo "Testing test_byte_test_xemu.c ($btname)..."
+    xemu_case "FAIL: test_byte_test_xemu.c $btname (compilation/linking failed)" "src/test-resources/test_byte_test_xemu.c" "build/test/test_byte_test_${btname}_xemu.prg" "$btflags" -- "test_byte_test_$btname" "build/test/test_byte_test_${btname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
+done
+
+# Test: a long local shifted left by 1..3 in place, aslq (#1345)
+for qsmode in "zp|" "stack|-fno-zpcall"; do
+    IFS='|' read -r qsname qsflags <<< "$qsmode"
+    echo "Testing test_qshift_inplace_xemu.c ($qsname)..."
+    xemu_case "FAIL: test_qshift_inplace_xemu.c $qsname (compilation/linking failed)" "src/test-resources/test_qshift_inplace_xemu.c" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "$qsflags" -- "test_qshift_inplace_$qsname" "build/test/test_qshift_inplace_${qsname}_xemu.prg" "C0C0" 8 "01 01 01 01 00 00 00 AA"
 done
 
 # Test: loop registers (#827): a loop's byte values kept in X / Y / Z

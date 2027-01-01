@@ -302,6 +302,11 @@ private:
     // The row addresses of such folds (addr_elem p, j, scale2): not emitted,
     // their one use the folded element's
     std::set<uint32_t> chainSkip_;
+    // x & C (16/32-bit, C's bits in one byte k) used only by the next
+    // == / != 0 in its block: not computed; the compare tests byte k of x
+    // with and #C>>8k (CRC32's crc & 0x80000000, #1345)
+    struct ByteTest { ir::Operand x; int k; int mask; };
+    std::map<uint32_t, ByteTest> byteTests_;
     std::map<uint32_t, FoldedAddr> foldedAddrs_;  // vreg = base + offset, used only as load/store address
     // An element address of a global used only as load/store addresses, its
     // index in the base page (#318): each access is base+off,y (Y = the
@@ -767,10 +772,23 @@ private:
     }
     int mulCallNow() const {
         if (opts_.target == "c64") return 1;   // (the 6502: no hardware multiplier, the library's __mul16 always)
+        return mulCallPref();
+    }
+    // the multiply-call preference without the C64's rule: 1 = calls
+    // (-fmul-call, a size budget), 2 = -Os's calls (a speed budget's code
+    // -1), 0 = never, -1 = outside loops
+    int mulCallPref() const {
         int m = opts_.mulCall, p = budgetPref();
         if (p == 1) return m == 0 ? 0 : 1;
         if (p == 2) return m == 2 ? -1 : m;
         return m;
+    }
+    // #1368: the C64 (no multiplier) expands a constant factor into shifts
+    // and adds up to this many bytes: speed first (64) unless calls are
+    // preferred (-Os, -fmul-call, a size budget), then only when no bigger
+    // than the call
+    int c64MulInlineLimit(bool byteFactor) const {
+        return mulCallPref() > 0 ? (byteFactor ? 5 : 11) : 64;
     }
     const ir::Module* currentModule_ = nullptr;
     // 5-byte floats read and written in place (planF32Aliases): a vreg whose

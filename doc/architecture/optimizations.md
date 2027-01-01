@@ -181,10 +181,29 @@ c-bench-64 against Oscar64 (#1345):
   an immediate, and a while loop whose body ends in its step (`k += s`, no
   separate increment block) is given one, its tail split off. sieve on the
   MEGA65: 16.1 → 10.7 s (+379 bytes, the copy included).
+- **A long shifted left in place** (`findPoolTargets`, #1345): a leaf's
+  `long` local in the register pool, `x <<= k` with `k` 1..3, is computed on
+  its own bytes (`aslq x`, `emitQShiftInPlace`), as a right shift already was.
+  crc32 on the MEGA65 4.73 → 3.67 s. Test `test_qshift_inplace_xemu.c`.
+- **One byte's bit test** (IRCodeGen, `byteTests_`): `(x & C) == 0` / `!= 0`
+  with all of `C`'s bits in byte `k` of a 16/32-bit `x` in the base page or
+  the frame, the AND used only by the compare right after it, is not computed:
+  the compare loads byte `k` of `x` and `and #c` (CRC32's `crc & 0x80000000`,
+  #1345; crc32 on mmemu's C64 14.77 → 10.66 s). Test `test_byte_test_xemu.c`.
 - **LoopUnrollSmall** (`-floop-unroll-small`, `-O2`, off at `-Os`): the
   unroller's rule for counted loops of at most 4 passes without calls (AES's 4 x 4 state),
   in twice `-fmax-unroll-bytes`; `-floop-unrolling` (from `-O4`) takes every
   loop that fits. aes256 on the MEGA65: 26.9 → 23.6 s, +124 bytes.
+  The estimate counts arithmetic that does not depend on the counter once, not
+  in every copy (CSE shares it and LICM hoists it): AES's AddRoundKey,
+  `rk[round * 16 + i * 4 + j]`, unrolls over `j` (#1345). Its copies' `&b[x + c]`
+  become `&b[x] + c` (`optimizeAddrElemConstIndex`, before CSE), and CSE carries
+  cheap values from one unrolled copy into the next (a block `..._uN` entered
+  only from the copy before it): the copies share `&b[x]`, each access an
+  `ldy #c`. CSE also runs again after `AddrElemSplit` (before `CopyPropagation`, which
+  merges a `?:` result's definitions into one vreg: CSE takes vregs as
+  defined once).
+  Test `test_unroll_cse_xemu.c`.
 - **Inlining** (IRBuilder): a leaf without a loop, called once or twice in
   its file (not at `-Os`), is a candidate up to twice `-fmax-inline-ir-size` (its call,
   arguments and return cost about its body; two copies bound the growth).
