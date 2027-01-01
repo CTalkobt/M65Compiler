@@ -54,9 +54,30 @@ __udiv16:
     ldx #16
     lda __mdDQ+1
     bne @go
+    lda __mdDV+1
+    bne @w                  ; (a divisor of 256 or more: 16-bit rounds)
     lda __mdDV
-    ora __mdDV+1
     beq @go                 ; (a divisor of 0: all 16 rounds, the quotient $FFFF)
+    ; a byte by a byte (#1390): the remainder in A, 8 rounds of 8 bits, the
+    ; quotient's bits shifted into DQ as the dividend's leave it (Dhrystone's
+    ; 9 / 7: about 200 cycles, not 560)
+    lda #0
+    ldx #8
+@b:
+    asl __mdDQ
+    rol a
+    bcs @bs                 ; (9 bits: more than the divisor)
+    cmp __mdDV
+    bcc @bn
+@bs:
+    sbc __mdDV
+    inc __mdDQ
+@bn:
+    dex
+    bne @b
+    sta __mdRM
+    rts
+@w:
     lda __mdDQ
     sta __mdDQ+1
     lda #0
