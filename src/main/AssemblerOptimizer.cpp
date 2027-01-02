@@ -6187,7 +6187,20 @@ bool AssemblerOptimizer::optimizeInternal(
                 if (nzSig(k) != nzSigAt[k]) return false;
             return true;
         };
-        for (char reg : {'X', 'A', 'Y', 'Z'}) {
+        // (A's sweep a second time when a rewrite below left its liveness
+        // stale: the rest of the file's procs still get it before the
+        // loop-register pass, #1418. The rewrites keep the statements'
+        // count: the liveness is worked out again over the same n)
+        bool replayA = false;
+        static const char regOrder[] = {'X', 'A', 'A', 'Y', 'Z'};
+        for (size_t ri = 0; ri < sizeof regOrder; ++ri) {
+        const char reg = regOrder[ri];
+        if (ri == 2) {
+            if (!replayA || st.size() != n) continue;
+            labelAt.clear();
+            for (size_t i = 0; i < n; ++i)
+                if (!st[i]->deleted && !st[i]->label.empty() && !labelAt.count(st[i]->label)) labelAt[st[i]->label] = i;
+        }
         if (reg == 'Z' && parser->cpu6502) continue;      // (no Z register on the 6502)
         std::vector<uint8_t> eff(n, 0);
         std::vector<long> jump(n, -1);
@@ -6529,7 +6542,7 @@ bool AssemblerOptimizer::optimizeInternal(
                 changed = true;
                 i += 4;
             }
-            if (did) continue;   // (the liveness above is stale: the next register's)
+            if (did) { replayA = ri == 1; continue; }   // (the liveness above is stale: A's again, once)
         }
         if (reg == 'X' || reg == 'A') {
             for (size_t i = 0; i < n; ++i) {
