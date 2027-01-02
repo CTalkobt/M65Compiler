@@ -10590,6 +10590,33 @@ void foldElemIndexOffset(Module& mod) {
                       std::to_string(c >= 0 ? c : -c) + "]: base " + base->name + " + " + std::to_string(off), use.loc);
                 *index = x;
                 use.elemOffset = (int)off;
+                // (#1417: x a byte zero-extended, once, in this block and
+                // unchanged up to here: the byte is the index, abs,y / abs,x,
+                // not x added to the base in 16 bits)
+                if (defCount[x.vregId] == 1 && !fn.localSlotVregs.count(x.vregId)) {
+                    long zi = -1;
+                    for (size_t k = 0; k < di; k++)
+                        if (b.insts[k].dest.isVreg() && b.insts[k].dest.vregId == x.vregId) zi = (long)k;
+                    if (zi >= 0 && b.insts[zi].op == Op::ZEXT && b.insts[zi].src1.isVreg() &&
+                        b.insts[zi].src1.type == Type::I8 && !fn.memoryVregs.count(b.insts[zi].src1.vregId)) {
+                        Operand y = b.insts[zi].src1;
+                        bool yw = false;
+                        for (size_t k = (size_t)zi + 1; k < ui && !yw; k++) {
+                            const Inst& w = b.insts[k];
+                            if ((w.dest.isVreg() && w.dest.vregId == y.vregId) ||
+                                (w.op == Op::STORE && w.src2.isVreg() && w.src2.vregId == y.vregId) ||
+                                w.op == Op::CALL || w.op == Op::CALL_VOID || w.op == Op::CALL_INDIRECT ||
+                                w.op == Op::ASM_INLINE)
+                                yw = true;
+                        }
+                        if (!yw) {
+                            trace("elemoff", fn.name, "a[v" + std::to_string(x.vregId) + "]: v" + std::to_string(x.vregId) +
+                                  " is byte v" + std::to_string(y.vregId) + " zero-extended: v" + std::to_string(y.vregId) +
+                                  " the index (#1417)", use.loc);
+                            *index = y;
+                        }
+                    }
+                }
             }
         }
     }

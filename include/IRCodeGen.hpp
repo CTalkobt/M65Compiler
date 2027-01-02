@@ -470,6 +470,8 @@ private:
     bool arrayYOk(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset, int elemSize) const;
     bool zpPtrByteIndex(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset,
                         std::string& zp) const;
+    bool ptrByteY(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset,
+                  std::string& operand) const;
     bool smallArrayY(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset,
                      int elemSize, std::string& operand);
 
