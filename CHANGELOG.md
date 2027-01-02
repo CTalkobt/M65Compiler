@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64: `-ffast-float` (#1422)
+
+- `-ffast-float` (and `-Ospeed`) now work on `--target=c64`, with the same results as on the MEGA65: the
+  correctly rounded products and quotients, bit for bit (`test_float_fast` and the 7 other fast-float cases
+  pass on the C64 and are off `c64_known_failures.txt`). `float_fast.s45` has C64 paths for what the
+  MEGA65's math unit did: the product is `float_rom.s45`'s 8-round one (#1403, now `lib/c64/fm_loop.inc`,
+  inline in both: `float_rom.s45`'s code is unchanged), the quotient a 32-step restoring division in zero
+  page with its exact remainder, so no correcting multiply. The MEGA65's object is unchanged.
+- In mmemu, per operation against the ROM routines: + and - 1.8x faster, / 1.15x, * 5% slower (the unpack);
+  c-bench-64's `pow` 11.14 s -> 10.44 s.
+
 ### `__interrupt` handlers on the C64 (#1419)
 
 `__interrupt` functions now build with `--target=c64`. Before, linking stopped at `__zp_page_isr`.
