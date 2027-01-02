@@ -294,8 +294,6 @@ test_isr_math_zp
 test_isr_page_stack
 test_isr_page_zp
 # [1]: the 3-byte deque's model test fails depending on code layout (#1430)
-test_ringbuf_stack
-test_ringbuf_zp
 
 # BASIC 65's runtime (basic_rt.s45, for basic45's programs: far memory)
 test_basic_fns_stack
