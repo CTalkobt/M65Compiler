@@ -13495,7 +13495,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 break;
             }
             // a store: each byte from where the value is, else through A/X
-            // (a long through $F6-$F9: Z indexes)
+            // (a long through the library temps, ZP_LIBTEMP: $F6-$F9, the C64's $88-$8B; Z indexes)
             const ir::Operand& val = inst.src1;
             if (farAddPending_ && val.isVreg() && farAddPending_->dest.isVreg() &&
                 val.vregId == farAddPending_->dest.vregId && size == 2) {
@@ -13544,7 +13544,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     emit("inz"); emit("txa"); emit("sta [" + bp + "],z");
                 } else {
                     loadOperand(val);
-                    emit("stq $F6");
+                    emit("stq $" + hex8((uint8_t)ZP_LIBTEMP));
                     for (int k = 0; k < 4; k++) bytes.push_back("$" + hex8((uint8_t)(ZP_LIBTEMP + k)));
                 }
             }
@@ -13612,7 +13612,8 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
                 break;
             }
-            // a store: the value's bytes from where they are, else from $F6-$F9
+            // a store: the value's bytes from where they are, else from the library temps
+            // (ZP_LIBTEMP: $F6 on the MEGA65, $88 on the C64, #1450)
             const ir::Operand& val = inst.src1;
             std::vector<std::string> bytes;
             for (int k = 0; k < size; k++) {
@@ -13622,9 +13623,9 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 bytes.push_back(b);
             }
             if (bytes.empty()) {
-                if (size == 1) { loadOperandA(val); emit("sta $F6"); }
-                else if (size == 2) { loadOperand(val); emit("sta $F6"); emit("stx $F7"); }
-                else { loadOperand(val); emit("stq $F6"); }
+                if (size == 1) { loadOperandA(val); emit("sta $" + hex8((uint8_t)ZP_LIBTEMP)); }
+                else if (size == 2) { loadOperand(val); emit("sta $" + hex8((uint8_t)ZP_LIBTEMP)); emit("stx $" + hex8((uint8_t)(ZP_LIBTEMP + 1))); }
+                else { loadOperand(val); emit("stq $" + hex8((uint8_t)ZP_LIBTEMP)); }
                 for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(ZP_LIBTEMP + k)));
             }
             loadX();
@@ -13720,9 +13721,9 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 bytes.push_back(b);
             }
             if (bytes.empty()) {
-                if (size == 1) { loadOperandA(val); emit("sta $F6"); }
-                else if (size == 2) { loadOperand(val); emit("sta $F6"); emit("stx $F7"); }
-                else { loadOperand(val); emit("stq $F6"); }
+                if (size == 1) { loadOperandA(val); emit("sta $" + hex8((uint8_t)ZP_LIBTEMP)); }
+                else if (size == 2) { loadOperand(val); emit("sta $" + hex8((uint8_t)ZP_LIBTEMP)); emit("stx $" + hex8((uint8_t)(ZP_LIBTEMP + 1))); }
+                else { loadOperand(val); emit("stq $" + hex8((uint8_t)ZP_LIBTEMP)); }
                 for (int k = 0; k < size; k++) bytes.push_back("$" + hex8((uint8_t)(ZP_LIBTEMP + k)));
             }
             loadX();

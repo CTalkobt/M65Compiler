@@ -4,6 +4,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a `__striped` array's store on the C64 (#1450)
+
+A store into a `__striped` array (which `-O2` makes of `int` arrays on its own) whose value was not at hand saved it
+in the library temps with a hard-coded `$F6` / `$F7`, then read it back from the target's own (`$88` on the C64). On
+the C64 the store wrote whatever `$88` held, and the KERNAL's keyboard scan owns `$F6`. It now uses the target's temps
+throughout. The Forth example's `variable ... !` and `sqrt` were wrong at `-O2` on the C64 (test_forth_stack_nosac,
+found once local gates ran at `-O2`). MEGA65 output is unchanged.
+
 ### The C64 cases on a C64 Ultimate (#1423)
 
 - `deploy45 u64` adds `--poke ADDR HEX`, `--wait-mem ADDR [!]HEX` and `--peek ADDR LEN`: the C64's memory
