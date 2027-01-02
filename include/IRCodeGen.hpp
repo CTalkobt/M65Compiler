@@ -1,4 +1,5 @@
 #pragma once
+#include "Target.hpp"
 #include "CodegenOptions.hpp"
 #include <cstdlib>
 #include "IR.hpp"
@@ -767,18 +768,22 @@ private:
         return around;
     }
     int budgetPref() const { return budgetPrefs_.empty() ? fnBudgetPref_ : budgetPrefs_.back(); }
+    // the target (Target.hpp) and whether its CPU is a 6502 (#1427)
+    const cc45target::Target& tgt() const { return cc45target::byNameOrDefault(opts_.target); }
+    bool cpu6502() const { return cc45target::is6502(tgt()); }
     // multiplies as calls here (CodegenOptions::mulCall's values): a size
     // preference calls (unless -fno-mul-call), a speed one leaves -Os's
-    // --target=c64: frames on the software stack (its pointer __csp at
-    // $8E/$8F, from $A000 down: crt0_c64), not the 6502's 256-byte page 1;
+    // a target with a software stack (Target::softStackPtr; the C64's
+    // __csp at $8E/$8F, from $A000 down: crt0_c64): frames there, not on the
+    // 6502's 256-byte page 1;
     // -fhw-stack-frames (CC45_HW_STACK_FRAMES=1) keeps them on page 1
     bool softStack() const {
-        if (opts_.target != "c64") return false;
+        if (!tgt().softStackPtr) return false;
         const char* e = std::getenv("CC45_HW_STACK_FRAMES");
         return !(e && *e == '1');
     }
     int mulCallNow() const {
-        if (opts_.target == "c64") return 1;   // (the 6502: no hardware multiplier, the library's __mul16 always)
+        if (cpu6502()) return 1;   // (the 6502: no hardware multiplier, the library's __mul16 always)
         return mulCallPref();
     }
     // the multiply-call preference without the C64's rule: 1 = calls

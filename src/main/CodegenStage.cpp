@@ -1,3 +1,4 @@
+#include "Target.hpp"
 #include "SacSlotShare.hpp"
 #include "Logger.hpp"
 #include <cstdlib>
@@ -94,7 +95,7 @@ void CodegenStage::generateIR() {
     // no longer linked (#1370; the C64's memcpy is a loop no faster)
     builder.stringCompareInlineBytes = optimizationLevel_ >= 3 ? 8 : 1;
     builder.strcpyLiteralAsMemcpy = optimizationLevel_ >= 3 ||
-        (optimizationLevel_ == 2 && target_ != "c64" && !getenv("CC45_OPT_SIZE"));
+        (optimizationLevel_ == 2 && cc45target::byNameOrDefault(target_).hasDma && !getenv("CC45_OPT_SIZE"));
     builder.loopIdioms = optOn("LoopIdioms");
     builder.autoStriped = optOn("AutoStriped");
     builder.autoStripedTrace = traceIROpt_ ? &std::cerr : nullptr;
