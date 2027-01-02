@@ -5071,6 +5071,15 @@ for pwmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
     xemu_case "FAIL: test_ptr_walk_xemu.c $pwname (compilation/linking failed)" "src/test-resources/test_ptr_walk_xemu.c" "build/test/test_ptr_walk_${pwname}_xemu.prg" "$pwflags" -- "test_ptr_walk_$pwname" "build/test/test_ptr_walk_${pwname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 00 00 AA"
 done
 
+# Test: a[K + i] and a constant pointer's p[i + K] with a byte i (#1417):
+# a+K,y / $nnnn,y; offsets below and above 255, indexes up to 255, loads and
+# stores, a signed byte index
+for cimode in "zp|" "stack|-fno-zpcall" "os|-Os"; do
+    IFS='|' read -r ciname ciflags <<< "$cimode"
+    echo "Testing test_const_index_xemu.c ($ciname)..."
+    xemu_case "FAIL: test_const_index_xemu.c $ciname (compilation/linking failed)" "src/test-resources/test_const_index_xemu.c" "build/test/test_const_index_${ciname}_xemu.prg" "$ciflags" -- "test_const_index_$ciname" "build/test/test_const_index_${ciname}_xemu.prg" "C0C0" 8 "01 01 01 01 01 00 00 AA"
+done
+
 # Test: p[k] = tbl[p[k]] (#1345): the table read with X, Y kept for
 # (p),y; p[k] through (p),y when p is not written in the loop
 for txmode in "zp|" "stack|-fno-zpcall" "os|-Os"; do

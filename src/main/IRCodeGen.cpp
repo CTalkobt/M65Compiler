@@ -2988,6 +2988,24 @@ bool IRCodeGen::zpPtrByteIndex(const ir::Operand& base, const ir::Operand& index
     return zp.size() == 3 && zp[0] == '$';
 }
 
+// p[i] as zpPtrByteIndex, the operand whole: (p),y; or, p a constant
+// address (((unsigned char *)0xC398)[i], #1417), that address plus the
+// element's offset as $nnnn,y, no pointer made in the base page
+bool IRCodeGen::ptrByteY(const ir::Operand& base, const ir::Operand& index, int stride, int elemOffset,
+                         std::string& operand) const {
+    if (base.kind != ir::OperandKind::GLOBAL && base.isVreg() && index.isVreg() && stride == 1 && elemOffset >= 0 &&
+        alloc_.getAlloc(index.vregId).type == ir::Type::I8 && !multiDefVregs_.count(base.vregId)) {
+        auto it = vregConstVal_.find(base.vregId);
+        if (it != vregConstVal_.end()) {
+            int64_t a = (it->second & 0xFFFF) + elemOffset;
+            if (a + 255 <= 0xFFFF) { operand = "$" + hex16((uint16_t)a) + ",y"; return true; }
+        }
+    }
+    std::string zp;
+    if (zpPtrByteIndex(base, index, stride, elemOffset, zp)) { operand = "(" + zp + "),y"; return true; }
+    return false;
+}
+
 // A:X *= c (the low 16 bits) without the hardware multiplier, when that is
 // no bigger than limit bytes (its 22; a call of __mul16, 11, or of __mul16y, 5): the high byte is shifted in a scratch byte
 // (asl; rol s: no pha/pla), the multiplicand's bytes kept for the adds of a
@@ -12443,11 +12461,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 }
                 {
                     std::string zp;
-                    if (inst.resultType == ir::Type::I8 && zpPtrByteIndex(base, index, stride, inst.elemOffset, zp)) {
+                    if (inst.resultType == ir::Type::I8 && ptrByteY(base, index, stride, inst.elemOffset, zp)) {
                         std::string direct = directBase(index.vregId);
                         if (!direct.empty()) emit("ldy " + direct, "the index ((p),y)");
                         else { loadOperand(index); emit("tay", "the index ((p),y)"); }
-                        emit("lda (" + zp + "),y");
+                        emit("lda " + zp);
                         emit("ldx #0");
                         if (inst.dest.isVreg()) storeVreg(inst.dest.vregId);
                         ms_.invalidateAll();
@@ -12944,7 +12962,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                     // (a byte cut from a variable: loaded from there, its own register unwritten)
                     bool cut = inst.src1.isVreg() && truncAlias_.count(inst.src1.vregId);
                     bool early = constVal || (zpVal && !cut);
-                    if (inst.resultType == ir::Type::I8 && zpPtrByteIndex(base, index, stride, inst.elemOffset, zp) &&
+                    if (inst.resultType == ir::Type::I8 && ptrByteY(base, index, stride, inst.elemOffset, zp) &&
                         (early || !direct.empty())) {
                         // (Y first when loading the value cannot change it)
                         if (early) {
@@ -12960,7 +12978,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                             loadOperand(inst.src1);
                         }
                         if (!early) emit("ldy " + direct, "the index ((p),y)");
-                        emit("sta (" + zp + "),y");
+                        emit("sta " + zp);
                         ms_.invalidateAll();
                         break;
                     }

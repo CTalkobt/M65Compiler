@@ -4,6 +4,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: a[K + i] as a+K,y; a constant pointer's p[i] as $nnnn,y (#1417)
+
+- `a[K + i]`, with `a` at a link-time address, `K` a constant and `i` a byte, already had `K` folded into the
+  address, but the index stayed `i` zero-extended to 16 bits, so the element's address was added up in
+  `__zp_scratch` at run time. The byte is now the index: `sta a+K,y`, as `(a + K)[i]` always gave. A 40-column
+  row store: 9 instructions a pass fewer.
+- A constant pointer's element at a byte index, `((unsigned char *)0xC398)[i]` (also `[i + K]`), is `$C398,y`,
+  not the address made in the base page each pass and `(zp),y`.
+- New test `test_const_index_xemu.c` (offsets below and above 255, indexes up to 255, loads and stores, a signed
+  index) in both calling conventions and at `-Os`, also on the C64; `test_optimizations.sh` checks both forms.
+
 ### ca45: loop registers decided for each proc on its own (#1418)
 
 - A rewrite in A's sweep of the redundant-load pass that leaves its liveness stale (the 16-bit compare's high

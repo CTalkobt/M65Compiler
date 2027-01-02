@@ -1184,6 +1184,19 @@ printf 'zs = $0A\n.segment "code"\nproc _f\n    struct_elem.16 $30, zs, #0\n    
 ./bin/ca45 -c $T/se.s45 -o $T/se.o45 > /dev/null 2>&1
 ./bin/objdump45 -d $T/se.o45 2>/dev/null | grep -q "a5 0a" && pass || fail "struct_elem.16's base-page name read as absolute"
 
+# a[K + i] with a byte i (#1417): K in the address, the byte the index
+# (sta a+K,y), as (a + K)[i] always was; and a constant pointer's p[i] is
+# $nnnn,y, no pointer made in the base page
+cat > $T/ci.c <<'END'
+unsigned char scr[1000];
+void f(unsigned char v) { unsigned char i; for (i = 0; i < 40; ++i) scr[280 + i] = v; }
+void k(unsigned char v) { unsigned char i; for (i = 0; i < 40; ++i) scr[i + 440] = v; }
+unsigned char h(void) { unsigned char i, s = 0; for (i = 0; i < 40; ++i) s += ((unsigned char *)0xC398)[i]; return s; }
+END
+./bin/cc45 -O2 -S $T/ci.c -o $T/ci.s 2>/dev/null
+[ "$(grep -cE 'sta _scr\+(280|440),y' $T/ci.s)" = 2 ] && pass || fail "a[K + i]: the byte not the index (sta _scr+K,y)"
+grep -qE 'lda \$C398,y' $T/ci.s && pass || fail "a constant pointer's p[i] not \$C398,y"
+
 # ca45's loop registers decide each proc on its own (#1418): a rewrite in
 # one proc that cuts A's sweep short (sieve's 16-bit compare, #1407) put the
 # pass before rows' lda $i / tay became ldy $i, and rows' index stayed in

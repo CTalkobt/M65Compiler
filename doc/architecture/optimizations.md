@@ -521,6 +521,13 @@ from a `zext` of `i`, also once there, and `i` is unchanged up to the
 access: `(p'),y` with `Y = i`, not `i + k` worked out in 16 bits and added
 to `p` (27 bytes to 20). `i + k` may pass 255 (into `p`'s next page), so
 `Y = i + k` alone would be wrong. Validation: `test_addr_fold_xemu.c`.
+With a global base and `x` a byte zero-extended once in the block and
+unchanged up to the access (#1417), the byte itself becomes the index, so
+`a[280 + i]` is `sta _a+280,y` as `(a + 280)[i]` was, not the address added
+up in `__zp_scratch`. A constant pointer's byte element at a byte index,
+`((unsigned char *)0xC398)[i]` or `[i + k]`, is `$C398,y` in the code
+generator (`ptrByteY`), not the pointer stored in the base page and
+`(zp),y`. Validation: `test_const_index_xemu.c`.
 
 The low and high byte of a symbol's address (#1132): a byte `trunc` of
 `and @sym, 255` or `shr @sym, 8`, the `and` / `shr` used by it alone, is
