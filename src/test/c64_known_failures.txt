@@ -250,16 +250,6 @@ test_budget_steps_o0
 test_near_ptr_stack
 test_near_ptr_zp
 
-# -ffast-float: the MEGA65's math unit (no C64 version yet)
-test_float_cmpbool_fast
-test_float_conv_fast
-test_float_fast_stack
-test_float_fast_zp
-test_float_fastf
-test_float_func_fastf
-test_float_limits_fast
-test_float_range_fast
-
 # [5], [7]: the C64's BASIC ROM formats one digit more than BASIC 65's (1.70141183E+38), which these check
 test_printf_float_stack
 test_printf_float_zp

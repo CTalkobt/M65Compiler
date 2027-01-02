@@ -73,7 +73,7 @@ calling conventions. What changes is the machine.
 | Program | `$2001`- | `$0801`-`$9FFF` (BASIC's ROM is above) |
 | Multiply, divide | the hardware unit | software (`lib/c64/divmod.s45`, `mathu.s45`): slower |
 | Stack frames | the 45GS02's stack | a software stack, `__csp` at `$8E`/`$8F`, from `__soft_stack_top` (`$A000`) down; `-fhw-stack-frames` uses the 6502's 256-byte stack instead |
-| Floats | the BASIC 65 ROM | the C64's BASIC ROM (`float`/`double`, `<math.h>`, `printf`'s `%f`/`%e`/`%g`), except `*`: in RAM with the ROM's result bit for bit, about half the time (#1403); `__fixed` in software; no `-ffast-float` |
+| Floats | the BASIC 65 ROM | the C64's BASIC ROM (`float`/`double`, `<math.h>`, `printf`'s `%f`/`%e`/`%g`), except `*`: in RAM with the ROM's result bit for bit, about half the time (#1403); `__fixed` in software; `-ffast-float`: the RAM routines, the MEGA65's results (+ - twice as fast as the ROM's, `/` 15% faster; #1422) |
 | Zero page | the base page | the KERNAL's layout kept: `$02`-`$8F` saved at startup and restored at exit, `$F5`-`$FA` left to the KERNAL |
 | Far memory, DMA | `__far`, attic RAM, the DMA controller | an REU's, through the far memory API (`<reu.h>`, attic RAM on a 16 MB one); `__far` is an error, and so is `[zp],z` in assembly |
 
