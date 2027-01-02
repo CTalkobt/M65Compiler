@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### The target table instead of the name "c64" (#1427, step 1)
+
+- **Before:** cc45 tested `--target=c64` by name in 24 places.
+- **Now:** those places ask `include/Target.hpp`, so a new 6502 machine is a table entry, not 24 edits.
+  - The CPU's limits (no `phw`, no hardware multiply or divide, `__interrupt` without a B register, the 64-byte
+    page-1 frame limit) come from `is6502()`.
+  - The machine facts come from new fields: the standard library's name (`libName`), the software stack's
+    pointer (`softStackPtr`, the C64's `$8E`) and whether there is a DMA copy (`hasDma`, for strcpy → memcpy).
+  - `byName()`, `names()`, the preprocessor's predefines and ln45's object-mismatch check go through one list of
+    targets (`all()`).
+- **Output unchanged:** every library object and every test program is byte for byte the same on the MEGA65 and
+  the C64.
+
 ### C64: `-ffast-float` (#1422)
 
 - `-ffast-float` (and `-Ospeed`) now work on `--target=c64`, with the same results as on the MEGA65: the

@@ -889,7 +889,10 @@ int main(int argc, char** argv) {
         if (linker.ramC000() && target == &cc45target::mega65())
             ramTop = std::max<uint32_t>(ramTop, 0xD000);   // (crt0 maps the ROM at $C000 out, #1020, #1090)
         // (an object of another target: cc45 --target exports cc45.target.NAME)
-        for (const cc45target::Target* t : {&cc45target::mega65(), &cc45target::c64()}) {
+        size_t nTargets;
+        const cc45target::Target* const* allTargets = cc45target::all(nTargets);
+        for (size_t ti = 0; ti < nTargets; ti++) {
+            const cc45target::Target* t = allTargets[ti];
             if (t == target || !syms.count(std::string("cc45.target.") + t->name)) continue;
             std::cerr << "ln45: error: an object was compiled for --target=" << t->name << ", the program is linked for "
                       << target->name << " (ln45 --target=" << t->name << ", or compile it for " << target->name << ")"

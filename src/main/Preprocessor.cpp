@@ -1,3 +1,4 @@
+#include "Target.hpp"
 #include <cstring>
 #include <climits>
 #include <cstdio>
@@ -1022,9 +1023,14 @@ std::string Preprocessor::process(const std::string& source,
     for (auto& [k, v] : saved) this->macros[k] = std::move(v);
     // (another target's predefine, __C64__ (cc45 --target=c64): the MEGA65's
     // left out, Target.hpp)
-    if (initialSymbols.count("__C64__")) {
-        this->macros.erase("__MEGA65__");
-        this->macros.erase("__45GS02__");
+    {
+        size_t nt;
+        const cc45target::Target* const* ts = cc45target::all(nt);
+        for (size_t i = 0; i < nt; i++)
+            if (ts[i] != &cc45target::mega65() && initialSymbols.count(ts[i]->predefine)) {
+                this->macros.erase("__MEGA65__");
+                this->macros.erase("__45GS02__");
+            }
     }
     // Add/override with initialSymbols
     for (const auto& pair : initialSymbols) {

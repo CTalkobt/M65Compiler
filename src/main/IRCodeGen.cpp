@@ -104,7 +104,7 @@ void IRCodeGen::copyTemp32ToScratch2() {
 }
 
 void IRCodeGen::pushWordAddr(const std::string& sym) {
-    if (opts_.target == "c64") {   // (the 6502: no phw; A kept in $03, N/Z changed)
+    if (cpu6502()) {   // (the 6502: no phw; A kept in $03, N/Z changed)
         emit("sta $03");
         emit("lda #>" + sym);
         emit("pha");
@@ -3603,9 +3603,9 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
             emit("jsr __mulc_" + std::to_string(stride), why + ": a routine (#552)");   // (Y kept)
             ms_.invalidateAll();
         } else if (emitMulAXConst(stride, byteIndex, why,
-                                         opts_.target == "c64" ? c64MulInlineLimit(byteFactor)
+                                         cpu6502() ? c64MulInlineLimit(byteFactor)
                                          : call ? (byteFactor ? 5 : 11) : 22)) {
-        } else if (opts_.target == "c64" && !call) {
+        } else if (cpu6502() && !call) {
             // (the 6502: no multiplier; __zp_scratch2 kept, the base there)
             if (byteFactor) {
                 emit("ldy #" + std::to_string(stride), why);
@@ -4353,9 +4353,9 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
         emit(symDir + " cc45.target." + opts_.target);
         emit("cc45.target." + opts_.target + " = 1");
     }
-    if (opts_.target == "c64") {   // the software stack's pointer (crt0_c64.s45)
+    if (tgt().softStackPtr) {   // the software stack's pointer (crt0_c64.s45)
         emit(symDir + " __csp");
-        emit("__csp = $8E");
+        emit("__csp = " + hex8((uint8_t)tgt().softStackPtr));
     }
     // -fdiv1-fix (#795): the file's 32-bit div / mod check a divisor known only
     // at run time for 1 (the MEGA65's divider is one low then for a dividend
@@ -4599,7 +4599,7 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     // page isn't relocated)
     bool hasInterrupt = false;
     for (const auto& fn : mod.functions) if (fn.isInterrupt) hasInterrupt = true;
-    if (hasInterrupt && opts_.target == "c64") {
+    if (hasInterrupt && cpu6502()) {
         // (the C64: no base page of its own; ln45 makes __isr_zpsave /
         // __isr_zprestore save the base-page bytes the handlers reach, #1419)
         emit(".extern __isr_depth, __isr_zpsave, __isr_zprestore");
@@ -8084,7 +8084,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     // no base page of its own for the handler, so __isr_zpsave (ln45's: the
     // bytes of the base page the handlers and what they call use, Z's $02
     // among them) pushes those bytes, and __isr_zprestore pulls them
-    if (fn.isInterrupt && opts_.target == "c64") {
+    if (fn.isInterrupt && cpu6502()) {
         emit("pha"); emit("txa"); emit("pha"); emit("tya"); emit("pha");
         emit("cld", "(an interrupt leaves D as the interrupted code had it)");
         emit("inc __isr_depth");
@@ -8182,7 +8182,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     localFrameSize_ = localFrameSize;  // save for RET cleanup
     // --target=c64: frames on the 6502's 8-bit stack for now (page 1, 256
     // bytes, the KERNAL's too): a large one warned (the soft stack: phase 2)
-    if (opts_.target == "c64" && !softStack() && localFrameSize > 64 && !lintMode_) {
+    if (cpu6502() && !softStack() && localFrameSize > 64 && !lintMode_) {
         std::string w = formatDiagnostic(fn.declFile, fn.declLine, 1, Severity::Warning,
             "'" + fn.name + "' has a " + std::to_string(localFrameSize) + "-byte stack frame: the C64's stack is "
             "256 bytes (page 1, shared with the KERNAL); a large or deep one overflows it (-fhw-stack-frames: "
@@ -8673,7 +8673,7 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
         }
 
         // __interrupt on the C64: the base-page bytes, then the registers back (#1419)
-        if (fn.isInterrupt && opts_.target == "c64") {
+        if (fn.isInterrupt && cpu6502()) {
             emit("jsr __isr_zprestore");
             if (relocMode_) { emit("jsr __rc_isr_restore"); emit("jsr __jsr_isr_restore"); }
             emit("dec __isr_depth");
@@ -11494,7 +11494,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             bool constFactor = inst.resultType != ir::Type::I32 && (mi.src2.isImm() || mi.src1.isImm());
             // (the 6502: no multiplier, the library always; a constant
             // factor still shifts and adds when they are no bigger)
-            const bool noMul = opts_.target == "c64";
+            const bool noMul = cpu6502();
             if (noMul && constFactor) mulCallForced = false;
             bool mulCallHere = mulCallOk && (noMul || (mulCall < 0 && !loopBlocks_.count(currentBlockIdx_)));
             // A value that fits 16 bits (a 16-bit index widened) times a
@@ -11697,7 +11697,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 loadOperand(inst.src2);
                 emit("stq $" + hex8((uint8_t)ZP_TEMP32), "divisor (frame dividend)");
                 loadOperand(inst.src1);
-                if (opts_.target == "c64" && relocMode_) {   // (the 6502: no divider, the library's)
+                if (cpu6502() && relocMode_) {   // (the 6502: no divider, the library's)
                     copyTemp32ToScratch2();
                     std::string fn = std::string("__") + (div ? "div" : "mod") + (sg ? "s" : "u") + "32";
                     emit(".extern " + fn);
@@ -11743,7 +11743,7 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
             // that calls a routine or changes them: the other result, still
             // in the library's work bytes (pi's arr[j] = sum % d; sum /= d,
             // #1398)
-            if (relocMode_ && !frame32 && opts_.target == "c64" && lastLibDiv_ && currentFn_) {
+            if (relocMode_ && !frame32 && cpu6502() && lastLibDiv_ && currentFn_) {
                 const ir::Inst* pd = lastLibDiv_;
                 bool pdDiv = pd->op == ir::Op::DIV || pd->op == ir::Op::DIV_U;
                 bool pdSg = pd->op == ir::Op::DIV || pd->op == ir::Op::MOD;
@@ -11808,11 +11808,11 @@ void IRCodeGen::emitInstBody(const ir::Inst& inst) {
                 loadOperand(inst.src1);
                 if (!is32 && inst.src1.isVreg() && alloc_.getAlloc(inst.src1.vregId).type == ir::Type::I8) emit("ldx #0");
                 std::string fnName = std::string("__") + (div ? "div" : "mod") + (sg ? "s" : "u") + (is32 ? "32" : "16");
-                if (is32 && div1Fix_ && opts_.target != "c64") fnName += "_fix";   // (the library's with the check for 1, #795: the MEGA65's divider)
+                if (is32 && div1Fix_ && !cpu6502()) fnName += "_fix";   // (the library's with the check for 1, #795: the MEGA65's divider)
                 emit(".extern " + fnName);
                 emit("jsr " + fnName);
                 ms_.invalidateAll();
-                if (opts_.target == "c64") { lastLibDiv_ = &inst; if (inst.dest.isVreg()) storeVreg(inst.dest.vregId); break; }
+                if (cpu6502()) { lastLibDiv_ = &inst; if (inst.dest.isVreg()) storeVreg(inst.dest.vregId); break; }
             } else {
                 loadOperand(inst.src1);
                 std::string mn = std::string(div ? "div" : "mod") + (sg ? ".s" : ".") + (is32 ? "32 .AXYZ, " : "16 .AX, ");
