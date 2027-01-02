@@ -12,6 +12,7 @@ they are downloaded, at a pinned commit, into build/bench/. cc45's harness
   python3 src/bench/run_bench.py --cflags "-O3" --json out.json
   python3 src/bench/run_bench.py --target c64    # cc45 --target=c64 on mmemu's C64
   python3 src/bench/run_bench.py --target c64 --cflags "-O2 -fundocumented"
+  python3 src/bench/run_bench.py --compiler cc65 --cc65 ~/cc65   # the others, same harness (#1426)
 
 See doc/architecture/benchmarks.md.
 """
@@ -45,6 +46,21 @@ KERNAL_READERS = {"aes256", "crc8", "crc16", "crc32"}
 COMPILERS = ["cc65", "llvm", "o64", "sdcc", "vbcc", "calypsi"]
 CIA_HZ = 1000000.0   # CIA 2 timer A counts phi2: 1 MHz on the MEGA65
 C64_HZ = 985248.0    # and on a PAL C64 (mmemu's), its clock
+
+# --compiler: the other compilers on the same harness and C64 (#1426). Their
+# default options are the suite's performance builds; -D as in its Makefiles.
+# Each program is kept below $C000 (the results at $C0C0, the text at $C100).
+OTHERS = {
+    "cc65": {"cflags": "-Oisr --static-locals",
+             "defs": ["CC65", "__FLOAT_MISSING", "__MATHH_MISSING", "__LDIV_MISSING"]},
+    "llvm-mos": {"cflags": "-O2 -flto -fnonreentrant", "defs": ["LLVM", "__MATHH_MISSING"]},
+    "oscar64": {"cflags": "-O3", "defs": ["OSCAR64"]},
+    "kickc": {"cflags": "", "defs": ["KICKC"]},
+}
+# their columns in c-bench-64's published results
+PUBLISHED = {"cc65": "cc65", "llvm-mos": "llvm", "oscar64": "o64"}
+# what they cannot build: no float (cc65, KickC)
+UNSUPPORTED = {"cc65": {"pow"}, "kickc": {"pow"}}
 
 RESULT_ADDR = 0xC0C0
 LOG_ADDR = 0xC100
@@ -161,6 +177,25 @@ def printed_value(log, prefix):
     return log[j:k]
 
 
+def screencodes(b):
+    """KickC's strings are screen codes (its default encoding), lower case first"""
+    out = []
+    for c in b:
+        if 0x01 <= c <= 0x1A:
+            out.append(chr(c + 0x60))
+        elif 0x41 <= c <= 0x5A:
+            out.append(chr(c))
+        elif c == 0x1B:
+            out.append("[")
+        elif c == 0x1D:
+            out.append("]")
+        elif 0x20 <= c <= 0x3F:
+            out.append(chr(c))
+        else:
+            out.append("?")
+    return "".join(out)
+
+
 def petscii(b):
     """the text the benchmark printed (cc45's strings are PETSCII) as ASCII"""
     out = []
@@ -182,8 +217,88 @@ def run(cmd, cwd=None, timeout=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
+def tool(path, *rel):
+    """path (a directory: path/rel; a file: itself), or rel's last part on PATH"""
+    if path:
+        p = os.path.join(os.path.expanduser(path), *rel) if os.path.isdir(os.path.expanduser(path)) else path
+        return p if os.path.isfile(p) else None
+    return shutil.which(rel[-1])
+
+
+def find_tool(args):
+    """the other compiler's program (kickc: its directory), or fail"""
+    c = args.compiler
+    if c == "cc65":
+        t = tool(args.cc65, "bin", "cl65")
+    elif c == "llvm-mos":
+        t = tool(args.llvm_mos, "bin", "mos-c64-clang")
+    elif c == "oscar64":
+        t = tool(args.oscar64, "bin", "oscar64")
+    else:
+        t = tool(args.kickc, "jar", "kickc-0.8.6.jar")
+        if not t and args.kickc and os.path.isdir(os.path.join(os.path.expanduser(args.kickc), "jar")):
+            jars = [j for j in os.listdir(os.path.join(os.path.expanduser(args.kickc), "jar")) if j.startswith("kickc-")]
+            t = os.path.join(os.path.expanduser(args.kickc), "jar", jars[0]) if jars else None
+        if t and not shutil.which("java"):
+            fail("KickC needs java")
+    if not t:
+        opt = {"cc65": "--cc65 DIR (CC65_HOME)", "llvm-mos": "--llvm-mos DIR (LLVM_MOS)",
+               "oscar64": "--oscar64 DIR (OSCAR64)", "kickc": "--kickc DIR (KICKC_HOME)"}[c]
+        fail("%s not found: %s" % (c, opt))
+    return t
+
+
+def build_other(name, src_dir, out_dir, args):
+    """build() for --compiler: the benchmark, main45.c and out45.c in one command"""
+    c = args.compiler
+    srcs = [os.path.join(src_dir, BENCHMARKS[name]), os.path.join(HERE, "main45.c"), os.path.join(HERE, "out45.c")]
+    prg = os.path.join(out_dir, name + ".prg")
+    defs = OTHERS[c]["defs"] + ["BENCH_C64"]
+    flags = args.cflags.split()
+    if c == "cc65":
+        cmd = [args.tool, "-t", "c64"] + flags + ["-D" + d for d in defs] + ["-I", src_dir,
+               "-Wl", "-D,__HIMEM__=0xC000", "-m", prg[:-4] + ".map", "-o", prg] + srcs
+    elif c == "llvm-mos":
+        # (the SDK's link.ld, its RAM and soft stack ending at $C000, not $D000)
+        sdk_ld = os.path.join(os.path.dirname(os.path.dirname(args.tool)), "mos-platform", "c64", "lib", "link.ld")
+        ld = open(sdk_ld).read()
+        ld2 = ld.replace("LENGTH = 0xC7FF", "LENGTH = 0xB7FF").replace("__stack = 0xD000;", "__stack = 0xC000;")
+        if ld2.count("0xC000") < 1 or "0xB7FF" not in ld2:
+            return None, ["llvm-mos: unexpected " + sdk_ld]
+        with open(os.path.join(out_dir, "link.ld"), "w") as f:
+            f.write(ld2)
+        cmd = [args.tool] + flags + ["-D" + d for d in defs] + ["-I", src_dir, "-T", os.path.join(out_dir, "link.ld"),
+               "-Wl,-Map=" + prg[:-4] + ".map", "-o", prg] + srcs
+    elif c == "oscar64":
+        cmd = [args.tool, "-tf=prg", "-tm=c64", "-psci"] + flags + ["-d" + d for d in defs] + \
+              ["-i=" + src_dir, "-o=" + prg] + srcs
+    else:
+        # (KickC compiles a header's .c beside it by itself: out.h would bring
+        # the suite's out.c, cia_timer.h its cia_timer.c; so a copy without them)
+        ksrc = os.path.join(out_dir, "src")
+        os.makedirs(ksrc, exist_ok=True)
+        for f in os.listdir(src_dir):
+            if f.endswith((".c", ".h")) and f not in ("out.c", "cia_timer.c", "main.c"):
+                shutil.copy(os.path.join(src_dir, f), ksrc)
+        src_dir = ksrc
+        srcs[0] = os.path.join(ksrc, BENCHMARKS[name])
+        home = os.path.dirname(os.path.dirname(args.tool))
+        cmd = ["java", "-jar", args.tool, "-F", os.path.join(home, "fragment"), "-I", os.path.join(home, "include"),
+               "-L", os.path.join(home, "lib"), "-P", os.path.join(home, "target"), "-p", "c64", "-a"] + flags + \
+              ["-D" + d for d in defs] + ["-I", src_dir, "-odir", out_dir, "-o", name + ".prg"] + srcs
+    r = run(cmd, cwd=out_dir)
+    if r.returncode != 0 or not os.path.exists(prg):
+        lines = [l for l in (r.stdout + r.stderr).strip().splitlines() if "error" in l.lower()]
+        return None, (lines or (r.stdout + r.stderr).strip().splitlines()[-1:] or [c + " failed"])[:1]
+    return prg, None
+
+
 def build(name, src_dir, out_dir, args):
     """The program for one benchmark: (prg path, None) or (None, error text)"""
+    if args.compiler != "cc45":
+        if name in UNSUPPORTED.get(args.compiler, ()):
+            return None, ["not supported by " + args.compiler]
+        return build_other(name, src_dir, out_dir, args)
     cc45 = os.path.join(ROOT, "bin", "cc45")
     ln45 = os.path.join(ROOT, "bin", "ln45")
     stack = "-fno-zpcall" in args.cflags.split()
@@ -233,7 +348,8 @@ def execute(prg, out_dir, args):
     res = d[RESULT_ADDR:RESULT_ADDR + 6]
     if len(res) < 6 or res[5] != 0xAA:
         return "did not finish (no result)"
-    log = petscii(d[LOG_ADDR:LOG_ADDR + 0xC00].split(b"\0")[0])
+    text = d[LOG_ADDR:LOG_ADDR + 0xC00].split(b"\0")[0]
+    log = screencodes(text) if args.compiler == "kickc" else petscii(text)
     return res[0], struct.unpack("<I", res[1:5])[0], log, d[0xE000:0x10000]
 
 
@@ -257,11 +373,19 @@ def main():
     ap.add_argument("benchmarks", nargs="*", help="some of: " + " ".join(BENCHMARKS))
     ap.add_argument("--speed", type=int, choices=(1, 3, 40), default=1,
                     help="CPU speed in MHz while the benchmark runs (1: as the published results; default)")
-    ap.add_argument("--cflags", default="-O2 -ffunction-sections",
-                    help="cc45 options (default -O2 -ffunction-sections: with it ln45 --gc-inputs drops "
-                         "the functions nothing reaches, as the others' whole-program builds do)")
-    ap.add_argument("--target", choices=("mega65", "c64"), default="mega65",
+    ap.add_argument("--cflags",
+                    help="the compiler's options (cc45's default -O2 -ffunction-sections: with it ln45 "
+                         "--gc-inputs drops the functions nothing reaches, as the others' whole-program "
+                         "builds do; the others': the suite's performance builds)")
+    ap.add_argument("--target", choices=("mega65", "c64"),
                     help="mega65 (default: xemu) or c64 (cc45 --target=c64 on mmemu's PAL C64)")
+    ap.add_argument("--compiler", choices=["cc45"] + list(OTHERS), default="cc45",
+                    help="another compiler on the same harness, on mmemu's C64 (#1426)")
+    ap.add_argument("--cc65", default=os.environ.get("CC65_HOME"), help="cc65's directory (its bin/cl65)")
+    ap.add_argument("--llvm-mos", default=os.environ.get("LLVM_MOS"),
+                    help="the llvm-mos SDK's directory (its bin/mos-c64-clang)")
+    ap.add_argument("--oscar64", default=os.environ.get("OSCAR64"), help="Oscar64's directory (its bin/oscar64)")
+    ap.add_argument("--kickc", default=os.environ.get("KICKC_HOME"), help="KickC's directory (its jar/)")
     ap.add_argument("--xemu", default=os.environ.get("XEMU", "xemu-xmega65"), help="the xemu binary")
     ap.add_argument("--mmemu", default=os.environ.get("MMEMU", shutil.which("mmemu-cli") or "mmemu-cli"),
                     help="--target c64: the mmemu-cli binary")
@@ -278,6 +402,13 @@ def main():
         if b not in BENCHMARKS:
             fail("unknown benchmark '%s' (%s)" % (b, " ".join(BENCHMARKS)))
     names = args.benchmarks or list(BENCHMARKS)
+    if args.compiler != "cc45":
+        if args.target == "mega65":
+            fail("--compiler %s: on the C64 only" % args.compiler)
+        args.target = "c64"
+    args.target = args.target or "mega65"
+    if args.cflags is None:
+        args.cflags = OTHERS[args.compiler]["cflags"] if args.compiler != "cc45" else "-O2 -ffunction-sections"
     args.work = os.path.abspath(args.work)   # xemu runs in out_dir: a relative path would not be found
     suite = fetch_suite(args.work)
     if args.fetch_only:
@@ -290,11 +421,15 @@ def main():
             fail("%s not found (--mmemu, MMEMU)" % args.mmemu)
     elif not shutil.which(args.xemu):
         fail("%s not found (--xemu, XEMU)" % args.xemu)
-    for t in ("cc45", "ln45"):
-        if not os.path.exists(os.path.join(ROOT, "bin", t)):
-            fail("bin/%s missing: run make" % t)
+    if args.compiler != "cc45":
+        args.tool = find_tool(args)
+    else:
+        for t in ("cc45", "ln45"):
+            if not os.path.exists(os.path.join(ROOT, "bin", t)):
+                fail("bin/%s missing: run make" % t)
     src_dir = os.path.join(suite, "benchmarks", "src")
-    out_dir = os.path.join(args.work, "out-c64" if args.target == "c64" else "out-%dmhz" % args.speed)
+    out_dir = os.path.join(args.work, ("out-c64" + ("" if args.compiler == "cc45" else "-" + args.compiler))
+                           if args.target == "c64" else "out-%dmhz" % args.speed)
     os.makedirs(out_dir, exist_ok=True)
 
     rom = find_rom(args.rom)
@@ -310,8 +445,9 @@ def main():
         print("%-10s " % name, end="", flush=True)
         prg, err = build(name, src_dir, out_dir, args)
         if err:
-            results[name] = {"status": "build failed", "error": err[0]}
-            print("build failed: " + err[0])
+            unsup = err[0].startswith("not supported")
+            results[name] = {"status": "unsupported" if unsup else "build failed", "error": err[0]}
+            print(err[0] if unsup else "build failed: " + err[0])
             continue
         size = os.path.getsize(prg)
         r = execute(prg, out_dir, args)
@@ -321,9 +457,10 @@ def main():
             continue
         check, ticks, log, ram = r
         # benchmark_check()'s result; dhrystone's always 1: its asserts print [OK] / [FAIL]
-        if "[FAIL]" in log:
+        # (in either case: llvm-mos's strings are lower-case ASCII)
+        if "[FAIL]" in log.upper():
             status = "fail"
-        elif check == 0 or (name == "dhrystone" and "[OK]" in log):
+        elif check == 0 or (name == "dhrystone" and "[OK]" in log.upper()):
             status = "pass"
         else:
             status = "fail"
@@ -353,12 +490,19 @@ def main():
 
     # the comparison: cc45 beside each compiler's performance build
     print()
-    if args.target == "c64":
+    me = args.compiler
+    if args.compiler != "cc45":
+        print("On mmemu's PAL C64, %s %s on cc45's harness; c-bench-64's published results on VICE's "
+              "(their own harness: its times read about 20%% fast, the TOD clock at 60 Hz on PAL)." % (me, args.cflags))
+    elif args.target == "c64":
         print("On mmemu's PAL C64, cc45 --target=c64 %s; the others on VICE's (c-bench-64's results)." % args.cflags)
     else:
         print("At %d MHz, cc45 %s; the others at the C64's 1 MHz (c-bench-64's results)." % (args.speed, args.cflags))
     cols = [(c, k) for c in COMPILERS for k, (opt, _) in ref.get(c, {}).items() if opt == "performance"]
-    head = "%-10s %16s" % ("benchmark", "cc45") + "".join("%16s" % k for _, k in cols)
+    if args.compiler != "cc45":
+        pub = PUBLISHED.get(args.compiler)
+        cols = [(c, k) for c, k in cols if c == pub]
+    head = "%-10s %16s" % ("benchmark", me) + "".join("%16s" % k for _, k in cols)
     print(head)
     print("%-10s %16s" % ("", "bytes / s") + "".join("%16s" % "bytes / s" for _ in cols))
     for name in names:
@@ -378,7 +522,7 @@ def main():
 
     if args.json:
         with open(args.json, "w") as f:
-            json.dump({"target": args.target, "speed": args.speed, "cflags": args.cflags, "suite": SUITE_COMMIT,
+            json.dump({"compiler": args.compiler, "target": args.target, "speed": args.speed, "cflags": args.cflags, "suite": SUITE_COMMIT,
                        "results": results}, f, indent=1)
     return 1 if any(r["status"] in ("fail", "build failed", "run failed") for r in results.values()) else 0
 
