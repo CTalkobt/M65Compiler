@@ -637,11 +637,11 @@ then pass "games disk: DLOAD runs Glam Lambs, its music loaded"; else fail "game
 # tests above (each cleaned first and after: a build is for one machine); a
 # few run on mmemu's C64 / C64U when it is installed, their screens read
 MMEMU=$(command -v mmemu-cli || echo "$HOME/.local/bin/mmemu-cli")
-c64_screen() {   # a dump's text screen (the KERNAL's page at $0288), ASCII
-    python3 - "$1" <<'PY'
+c64_screen() {   # a dump's text screen (the KERNAL's page at $0288, or $2 = its address), ASCII
+    python3 - "$1" "${2:-}" <<'PY'
 import sys
 d = open(sys.argv[1], "rb").read()
-b = d[0x288] << 8
+b = int(sys.argv[2], 0) if sys.argv[2] else d[0x288] << 8
 def ch(c):
     c &= 0x7F
     if c == 0: return "@"
@@ -674,6 +674,15 @@ if [ -x "$MMEMU" ]; then
     c64_run multi_module "$EXAMPLES/c/multi_module/program.prg" "6/6 TESTS PASSED"
     c64_run ext_tour "$EXAMPLES/c/ext_tour/ext_tour.prg" "21/21 EXTENSIONS WORK"
     c64_run sid_tunes "$EXAMPLES/c64/c/sid_tunes/sid_tunes.prg" "SIDS: 1 (3 VOICES)"
+    # the game's screen is at $C000 (VIC bank 3): its demo plays and scores
+    rm -f "$BUILDDIR/c64_colony_rescue.dump"
+    timeout 120 "$MMEMU" -m c64 -i "$EXAMPLES/c64/c/colony_rescue/colony_rescue.prg" --run --speed max \
+        --steps 60000000 --dumpmem "$BUILDDIR/c64_colony_rescue.dump" </dev/null >/dev/null 2>&1
+    if [ -f "$BUILDDIR/c64_colony_rescue.dump" ] &&
+       c64_screen "$BUILDDIR/c64_colony_rescue.dump" 0xC000 | head -1 | grep -q "COLONY RESCUE.*DEMO.*SCORE" &&
+       ! c64_screen "$BUILDDIR/c64_colony_rescue.dump" 0xC000 | head -1 | grep -q "SCORE 000000"
+    then pass "C64: colony_rescue's demo plays and scores"
+    else fail "C64: colony_rescue's demo plays and scores" "$(c64_screen "$BUILDDIR/c64_colony_rescue.dump" 0xC000 2>/dev/null | head -1)"; fi
     # a C64 Ultimate with a second SID at $D420: sid_detect finds it
     make -C "$EXAMPLES/c64/c/sid_tunes" clean >/dev/null 2>&1
     make -C "$EXAMPLES/c64/c/sid_tunes" MACHINE=c64u >/dev/null 2>&1

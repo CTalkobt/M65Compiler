@@ -4,6 +4,15 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### A C64 game among the examples: Colony Rescue
+
+- `examples/c64/c/colony_rescue`: a horizontally scrolling rescue shooter for the C64 (and C64 Ultimate).
+  Shoot down the raiders carrying off the colonists, catch them as they fall or land beside them, and fly them
+  back to the base. A raster-polled screen split with a fine-scrolling playfield, the VIC-II in bank 3 with a
+  character set of ROM letters and tiles of its own, all eight sprites and the collision register, three SID
+  voices, a demo on the title screen; 50 frames a second. `test_examples.sh` runs the demo on mmemu and checks
+  its score bar (`c64_screen` takes the screen's address, the game's being `$C000`).
+
 ### Documentation brought up to date with the tools
 
 - The guides, the tool pages (`doc/bin/`) and the architecture pages checked against the sources and `--help`:
