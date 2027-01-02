@@ -37,6 +37,8 @@ python3 src/bench/run_bench.py --json r.json  # the results as JSON too
 | `--speed 1\|3\|40` | the CPU's speed while the benchmark runs (`$D031`/`$D054`). 1 (default) compares with the published results, all measured on a C64. |
 | `--cflags=OPTS` | cc45's options (default `-O2 -ffunction-sections`; `-fsigned-default` is always added: the sources are standard C). `-fno-zpcall` links `c45_stack.lib`. With `-ffunction-sections`, ln45 links with `--gc-inputs`, dropping the functions and data nothing reaches (aes256's decryption: the benchmark only encrypts), as Oscar64's and llvm-mos's whole-program builds do. |
 | `--target mega65\|c64` | the machine: the MEGA65 on xemu (default), or `cc45 --target=c64` on mmemu's C64 ([below](#the-c64-target-1334)) |
+| `--compiler cc65\|llvm-mos\|oscar64\|kickc` | another compiler on cc45's harness, on mmemu's C64 (implies `--target c64`; [below](#the-c64-target-1334)). `--cflags` is then that compiler's options (default: the suite's performance build). Built in `out-c64-<compiler>/`; a benchmark it cannot build (cc65's and KickC's pow: no floats) is `unsupported`. |
+| `--cc65 DIR`, `--llvm-mos DIR`, `--oscar64 DIR`, `--kickc DIR` | where that compiler is (`CC65_HOME`, `LLVM_MOS`, `OSCAR64`, `KICKC_HOME`; cc65, llvm-mos and Oscar64 are also looked for on `PATH`) |
 | `--xemu PATH` | the emulator (default `xemu-xmega65`, or `XEMU`) |
 | `--mmemu PATH` | `--target c64`: the emulator (default `mmemu-cli`, or `MMEMU`) |
 | `--steps N` | `--target c64`: at most N instructions a run (default 2,000,000,000) |
@@ -153,26 +155,73 @@ benchmark but puff2 (cc65's). In time cc45 on the C64 is ahead of cc65 in
 all ten benchmarks both ran, ahead of llvm-mos in five of eleven (crc32, pi,
 pow, puff2, sieve), and behind Oscar64 in all.
 
-**Oscar64 on the same harness.** c-bench-64's published times are 5/6 of real time: its `tod_init` runs
-the TOD clock in 60 Hz mode on a PAL C64, so the published columns read about 20% fast. Oscar64's own
-programs, timed with this harness on mmemu's C64 (cc45 `-O2` from the table; lower is better):
+**The others on the same harness (#1426).** c-bench-64's published times are 5/6 of real time: its `tod_init` runs
+the TOD clock in 60 Hz mode on a PAL C64, so the published columns read about 20% fast. `run_bench.py
+--compiler` builds each benchmark with another compiler and cc45's own harness (`main45.c`, `out45.c`: CIA 2's
+timer, the text at `$C100`). It runs the result on mmemu's C64, so every column is measured the same way:
 
-| Benchmark | cc45 C64 | Oscar64 | cc45 / Oscar64 |
-|---|---|---|---|
-| aes256 | 14.2 | 12.37 | 1.15 |
-| crc8 | 1.1 | 0.94 | 1.17 |
-| crc16 | 2.3 | 2.08 | 1.11 |
-| crc32 | 3.4 | 3.13 | 1.09 |
-| dhrystone | 5.2 | 1.87 | 2.8 |
-| pi | 49.1 | 36.85 | 1.33 |
-| pow | 11.1 | 4.25 | 2.6 |
-| puff2 | 13.1 | 8.54 | 1.53 |
-| sieve | 11.2 | 10.38 | 1.08 |
-| sieve_bit | 20.7 | 17.87 | 1.16 |
+```bash
+python3 src/bench/run_bench.py --compiler cc65 --cc65 ~/cc65            # CC65_HOME
+python3 src/bench/run_bench.py --compiler llvm-mos --llvm-mos ~/llvm-mos # LLVM_MOS: the SDK
+python3 src/bench/run_bench.py --compiler oscar64 --oscar64 ~/oscar64   # OSCAR64
+python3 src/bench/run_bench.py --compiler kickc --kickc ~/kickc         # KICKC_HOME (java)
+```
 
-(fact: Oscar64 computes it at compile time.) The large gaps: Dhrystone (Oscar64 inlines the whole program
-and folds much of it at compile time), pow (its floats have a 24-bit mantissa, cc45's the BASIC ROM's 32),
-puff2 (the bit buffer's shifts) and pi (32-bit multiply and divide in software).
+- **Options:** each compiler gets the suite's performance build: cc65 `-Oisr --static-locals`, llvm-mos
+  `-O2 -flto -fnonreentrant`, Oscar64 `-O3`, and KickC's defaults. The `-D` flags are the suite's Makefiles'.
+  `--cflags` overrides the options.
+- **Memory:** every program is held below `$C000`, where the results are. cc65 gets `__HIMEM__=$C000`; llvm-mos
+  gets a copy of the SDK's `link.ld` with its RAM and soft stack ending there.
+- **Sizes:** the PRG's bytes with this harness. This harness prints with `putchar`, where the suite's uses
+  `printf`, so the sizes are smaller than the published ones.
+
+Measured 2027-01-02, with cc45 `-O2 -ffunction-sections` at 9515160d, cc65 2.19 (git 568b49d), llvm-mos SDK
+(clang 24.0.0git 5421e272), Oscar64 1.32.273 and KickC 0.8.6. Bytes / seconds; lower is better:
+
+| Benchmark | cc45 | cc65 | llvm-mos | Oscar64 | KickC |
+|---|---|---|---|---|---|
+| aes256 | 3911 / 14.3 | 8845 / 175.2 | 6362 / 12.3 | 2817 / 12.6 | - |
+| crc8 | 1898 / 1.10 | 2271 / 3.87 | 2735 / 1.20 | 1337 / 0.96 | 1263 / 2.37 |
+| crc16 | 1954 / 2.34 | 2313 / 5.23 | 3193 / 2.31 | 1401 / 2.11 | - |
+| crc32 | 2075 / 3.41 | 2737 / 48.1 | 3697 / 3.58 | 1496 / 3.17 | - |
+| dhrystone | 5907 / 5.23 | 5779 / 10.1 | 8235 / 2.43 | 10140 / 1.89 | - |
+| fact | 2929 / 86.3 | 2878 / 284.5 | 4902 / 52.9 | 2485 / 0.00 | - |
+| pi | 3139 / 48.5 | 3177 / 125.9 | 5707 / 76.2 | 5142 / 37.4 | - |
+| pow | 6447 / 11.1 | - | 10286 / 7.37 | 6337 / 4.31 | - |
+| puff2 | 14919 / 13.1 | 12225 / 57.3 | 22911 / wrong | 15417 / 8.67 | - |
+| sieve | 2386 / 11.2 | 2487 / 24.6 | 4369 / 22.6 | 10351 / 10.5 | - |
+| sieve_bit | 2333 / 20.7 | 2673 / 54.2 | 4663 / 25.2 | 4206 / 18.1 | - |
+
+Every other result is correct. The measured times are the published ones × 6/5 to within a few percent
+(cc65's crc8 3.2 s published and 3.87 s here; llvm-mos's sieve 18.8 s and 22.6 s).
+
+- **Against cc65:** cc45 is faster in all ten benchmarks both build, 1.9 to 14 times (the most in aes256 and
+  crc32: cc65's 32-bit shifts). It is smaller in seven; cc65 is smaller in dhrystone, fact and puff2.
+- **Against llvm-mos:** cc45 is smaller in every benchmark. It is faster in five of ten (crc8, crc32, pi, sieve,
+  sieve_bit) and slower in dhrystone, fact, pow, aes256 and crc16.
+- **Against Oscar64:** cc45 is behind in time in all of them: 1.05-1.15x in the byte code (aes256, the CRCs,
+  sieve, sieve_bit), 1.3x in pi, 1.5x in puff2, and 2.6-2.8x in pow and dhrystone. Oscar64 computes fact at compile time.
+  cc45 is smaller in dhrystone, pi, puff2, sieve and sieve_bit.
+- **The large gaps to Oscar64:**
+  - Dhrystone: Oscar64 inlines the whole program and folds much of it at compile time.
+  - pow: its floats have a 24-bit mantissa, cc45's the BASIC ROM's 32.
+  - puff2: the bit buffer's shifts.
+  - pi: 32-bit multiply and divide in software.
+
+**llvm-mos's puff2** gives a wrong result here (`RES=-8`, then a `BRK`) at `-O2` and `-Os`. It is right at `-O1`
+and `-Oz`, and right with the suite's own harness at `-O2`. It also fails without `-flto`, where puff2.c compiles
+to the same object whichever harness is linked. So the failure depends on layout or on the run, not on the harness
+code. It was not found further.
+
+**KickC** builds only crc8 (KickC has no results in c-bench-64 either):
+
+- **Outside its C subset:** recursion (fact), a run-time multiply of `long`s (pi), floats (pow), and
+  `print_int(unsigned, …)` against `out.h`'s `long` with no implicit conversion (sieve, sieve_bit, puff2).
+- **Parse errors:** in aes256 and dhrystone.
+- **Old KickC syntax:** the sources' `#ifdef KICKC` paths no longer parse on 0.8.6 (crc16's `> crc = …`).
+- **Missing code fragment:** a 32-bit `<< 24` (crc32).
+
+The harness has `#ifdef KICKC` parts for KickC's dialect: `cputc`, `void main`, and no `volatile` in a cast.
 
 **Where the time goes** (profiled with the 2026-12-30 builds; the ratios are
 those builds', now smaller: pi 5.5x, fact 2.6x, pow 1.7x, dhrystone 1.5x,

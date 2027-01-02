@@ -4,6 +4,22 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### Benchmarks: cc65, llvm-mos, Oscar64 and KickC on cc45's harness (#1426)
+
+- **`run_bench.py --compiler cc65|llvm-mos|oscar64|kickc`** builds the c-bench-64 programs with another compiler
+  and cc45's harness, and runs them on mmemu's C64. Every column is then timed in cycles the same way. The
+  published times read about 20% fast (the TOD clock at 60 Hz on PAL).
+  - Each compiler gets the suite's performance options. `--cc65`, `--llvm-mos`, `--oscar64` and `--kickc` say
+    where the compiler is.
+  - Programs are held below `$C000`, where the results are.
+- **`main45.c`/`out45.c`** have `#ifdef KICKC` parts for KickC's dialect. cc45's output is unchanged.
+- **doc/architecture/benchmarks.md**: a five-compiler table (bytes / seconds) replaces the Oscar64-only one.
+  - cc45 is faster than cc65 in all ten benchmarks both build.
+  - Against llvm-mos, cc45 is smaller in all of them and faster in five.
+  - cc45 is behind Oscar64 in time.
+  - llvm-mos's puff2 gives a wrong result at `-O2`.
+  - KickC builds only crc8.
+
 ### `__interrupt` handlers on the C64 (#1419)
 
 `__interrupt` functions now build with `--target=c64`. Before, linking stopped at `__zp_page_isr`.

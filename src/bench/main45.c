@@ -9,6 +9,9 @@
  * or 40 (the MEGA65's full speed), set before the benchmark runs. With
  * cc45 --target=c64 (run_bench.py --target c64, on mmemu's PAL C64) the
  * speed is the C64's and the ticks are its phi2, 985,248 a second.
+ * run_bench.py --compiler builds the same harness with cc65, llvm-mos,
+ * Oscar64 or KickC (-DBENCH_C64, and the suite's CC65, LLVM, OSCAR64,
+ * KICKC): the KICKC parts are for its dialect.
  *
  * Results at $C0C0 (run_bench.py reads them from xemu's memory dump):
  *   [0]    benchmark_check(): 0 pass, 1 fail
@@ -17,16 +20,31 @@
  * and what the benchmark printed at $C100 (out45.c). The screen shows one
  * line: the check's result and the ticks (hex).
  */
+#ifdef KICKC   /* (KickC: no putchar; conio's cputc; main returns nothing) */
+#include <conio.h>
+#define putchar cputc
+#define MAIN void main(void)
+#define RETURN0
+#else
 #include <stdio.h>
+#define MAIN int main(void)
+#define RETURN0 return 0;
+#endif
 #include "out.h"
 
 #ifndef BENCH_SPEED
 #define BENCH_SPEED 1
 #endif
 
+#ifdef KICKC   /* (KickC: no volatile in a cast) */
+#define POKE(a, v) (*((unsigned char *)(a)) = (v))
+#define PEEK(a) (*((unsigned char *)(a)))
+#define RESULT ((unsigned char *)0xC0C0)
+#else
 #define POKE(a, v) (*(volatile unsigned char *)(a) = (v))
 #define PEEK(a) (*(volatile unsigned char *)(a))
 #define RESULT ((volatile unsigned char *)0xC0C0)
+#endif
 
 void benchmark(void);
 void benchmark_name(void);
@@ -35,7 +53,11 @@ unsigned char benchmark_check(void);
 /* the suite's cia_timer.h: some benchmarks call these */
 void tod_reset(void) { POKE(0xDD0B, 0); POKE(0xDD0A, 0); POKE(0xDD09, 0); POKE(0xDD08, 0); }
 unsigned int tod_get10(void) { return 0; }
+#ifdef KICKC
+void tod_init(unsigned char freq) { }
+#else
 void tod_init(unsigned char freq) { (void)freq; }
+#endif
 unsigned char tod_freq(void) { return 50; }
 
 static void say(const char *s) { while (*s) putchar(*s++); }
@@ -45,7 +67,7 @@ static void hex2(unsigned char b) {
 }
 
 static void set_speed(void) {
-#ifndef __C64__   /* (a C64 runs at its 1 MHz; $D031/$D054 are the VIC-II's $D011/$D014 there) */
+#if !defined(__C64__) && !defined(BENCH_C64)   /* (a C64 runs at its 1 MHz; $D031/$D054 are the VIC-II's $D011/$D014 there) */
     unsigned char d031 = PEEK(0xD031) & 0xBF, d054 = PEEK(0xD054) & 0xBF;
 #if BENCH_SPEED == 40
     d031 |= 0x40;
@@ -58,7 +80,7 @@ static void set_speed(void) {
 #endif
 }
 
-int main(void) {
+MAIN {
     unsigned char check;
     unsigned char t0, t1, t2, t3;
 
@@ -87,5 +109,5 @@ int main(void) {
     say(check ? "CHECK 1, $" : "CHECK 0, $");   /* (the KERNAL readers: 1 on a MEGA65, 0 on a C64) */
     hex2(~t3); hex2(~t2); hex2(~t1); hex2(~t0);   /* ($C0C0 reads as ROM here) */
     say(" TICKS\n");
-    return 0;
+    RETURN0
 }
