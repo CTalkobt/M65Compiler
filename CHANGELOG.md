@@ -4,6 +4,13 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### cc45: an array's constant-offset base in A/X as #< / #> (#1448)
+
+- `arr[arr[0] - 10]` with an `int` array (the base `#(_arr-20)`) took `emitArrayElemAddr`'s last path, which
+  loaded the base as a memory operand: `lda #(_arr-20)` / `ldx #(_arr-20)+1`, which ca45 refused ("no
+  relocation could be made"). It now loads `#<(_arr-20)` / `#>(_arr-20)`. Seen on the C64 at `-O2`
+  (`test_iropt`); only code that did not assemble changes.
+
 ### C64: far memory, attic RAM and section variables on an REU (#1421)
 
 - The far heap (`far_malloc` and the rest) calls `reu_init` the first time it needs the REU's size, so a
