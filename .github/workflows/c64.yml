@@ -1,0 +1,80 @@
+name: C64
+
+# The C64 target's tests (#1424): src/test/test_c64.sh on mmemu's C64. It
+# checks the 6502's undocumented instructions against undoc6502.py's model,
+# then runs test_xemu.sh's programs that a C64 can run, plus
+# src/test/c64_cases.txt's own, built with cc45 --target=c64.
+#
+# mmemu (github.com/CTalkobt/mmemu) is built here from MMEMU_SHA, a pinned
+# commit: a change to mmemu reaches this job only when the pin moves. Its
+# bin/ and lib/ (the CLI and its plugins) are cached by that commit. Its
+# ROMs and machine presets (roms/, machines/, both in its git) are linked
+# into ~/.local/share/mmsim, where mmemu-cli looks for them outside its own
+# directory.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  MMEMU_SHA: 69d6bd26bb886356b10b64bc16c89bb883ea6fd5
+
+jobs:
+  c64:
+    runs-on: ubuntu-24.04
+    # about three times a normal run (see compile-check.yml)
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: true    # third_party/zlib and examples/
+
+      # cc45's (src/deps/deps_table.sh, Debian: the build's and the tests'),
+      # then mmemu's CLI and plugins (some plugins link wxWidgets)
+      - name: Packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential libsqlite3-dev libfuse3-dev pkg-config \
+            git python3 xxd bsdextrautils zip unzip \
+            libspdlog-dev libfmt-dev nlohmann-json3-dev liblua5.4-dev zlib1g-dev \
+            libwxgtk3.2-dev libsdl2-dev libssl-dev libasound2-dev
+
+      - name: mmemu source
+        run: |
+          git init -q "$HOME/mmemu"
+          cd "$HOME/mmemu"
+          git fetch -q --depth 1 https://github.com/CTalkobt/mmemu.git "$MMEMU_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: mmemu build (cached)
+        id: mmemu-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/mmemu/bin
+            ~/mmemu/lib
+          key: mmemu-${{ runner.os }}-${{ env.MMEMU_SHA }}
+
+      - name: mmemu build
+        if: steps.mmemu-cache.outputs.cache-hit != 'true'
+        run: make -C "$HOME/mmemu" -j"$(nproc)" cli > "$RUNNER_TEMP/mmemu-build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/mmemu-build.log"; exit 1; }
+
+      - name: mmemu install
+        run: |
+          mkdir -p "$HOME/.local/share/mmsim"
+          ln -sfn "$HOME/mmemu/roms" "$HOME/.local/share/mmsim/roms"
+          ln -sfn "$HOME/mmemu/machines" "$HOME/.local/share/mmsim/machines"
+          echo "$HOME/mmemu/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: make -j"$(nproc)" all lib
+
+      - name: C64 tests
+        env:
+          C64_CASE_TIMEOUT: 600    # slower cores than a desktop's; the step counts bound the runs
+        run: bash src/test/test_c64.sh

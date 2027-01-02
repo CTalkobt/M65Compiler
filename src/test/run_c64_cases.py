@@ -26,6 +26,14 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CC45 = os.path.join(ROOT, "bin", "cc45")
 MMEMU = shutil.which("mmemu-cli") or os.path.expanduser("~/.local/bin/mmemu-cli")
+# mmemu's wall-clock limit per case (C64_CASE_TIMEOUT seconds, default 400;
+# the step count is the real bound, this catches a hang: CI raises it)
+RUN_TIMEOUT = int(os.environ.get("C64_CASE_TIMEOUT", "400"))
+# cc45 reads ~/.config/m65/cc45.conf (a user's own defaults, e.g. -O1): the
+# cases are compiled with an empty HOME, so they test cc45's own defaults
+# wherever they run (mmemu keeps the real HOME: its ROMs are found there)
+CC45_HOME = os.path.join(ROOT, "build", "test", "c64", "home")
+CC45_ENV = dict(os.environ, HOME=CC45_HOME)
 
 
 def cases(path):
@@ -109,7 +117,7 @@ def run_case(c, outdir, cflags=""):
             os.remove(p)
     argv = [CC45, "--target=c64"] + flags.split() + cflags.split() + [os.path.join(ROOT, src), "-o", prg]
     try:
-        r = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=180)
+        r = subprocess.run(argv, cwd=ROOT, env=CC45_ENV, capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
         return name, "compile", "cc45 timed out"
     if r.returncode != 0 or not os.path.exists(prg):
@@ -130,10 +138,10 @@ def run_case(c, outdir, cflags=""):
             script = "".join(x + "\n" for x in m[1:])
             script += "ready\nload %s\ntype RUN\\n\nrun ready 500000000\nsave %s $0000 $FFFF\nquit\n" % (prg, dump)
             subprocess.run([MMEMU, "-m", m[0], "--speed", "max"], input=script, text=True,
-                           capture_output=True, timeout=200)
+                           capture_output=True, timeout=RUN_TIMEOUT)
         else:
             subprocess.run([MMEMU, "-m", "c64", "-i", prg, "--run", "--speed", "max", "--steps", "500000000",
-                            "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
+                            "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
         return name, "run", "mmemu timed out"
     if not os.path.exists(dump):

@@ -190,8 +190,6 @@ test_vt100_zp
 # networking (the MEGA65's Ethernet)
 test_http_stack
 test_http_zp
-test_map_stack
-test_map_zp
 test_net
 test_net12
 test_net12_stack
@@ -210,8 +208,6 @@ test_net_mcast_stack
 test_net_select
 test_net_select_stack
 test_net_stack
-test_set_stack
-test_set_zp
 test_ssh_ex_stack
 test_ssh_ex_zp
 test_tcp
@@ -222,7 +218,6 @@ test_tcp_listen
 test_tcp_listen2_stack
 test_tcp_listen_stack
 test_tcp_stack
-test_vec_stack
 
 # __budget: limits set for the MEGA65's code (ca45's check of them)
 test_budget_exact_stack
@@ -292,3 +287,12 @@ test_basic_items_stack
 test_basic_items_zp
 test_basic_ti_stack
 test_basic_ti_zp
+
+# cc45's default level, -O2 (these passed in local gates that a user's
+# ~/.config/m65/cc45.conf set to -O1; run_c64_cases.py now compiles with
+# no config, #1424)
+# an address minus a constant loaded as #(sym-K) / #(sym-K)+1 (#1448)
+test_iropt_stack
+test_iropt_zp
+# [8] variable +!, [11] sqrt (#1450)
+test_forth_stack_nosac

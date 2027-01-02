@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### CI: the C64 tests (#1424)
+
+A new workflow, `.github/workflows/c64.yml`, runs `src/test/test_c64.sh` on every push and pull request to main. It
+checks the 6502's undocumented instructions, then runs the C64 cases on mmemu's C64. Until now no CI job ran them:
+a C64 regression showed up only in local gates.
+
+- mmemu is built from a pinned commit of github.com/CTalkobt/mmemu (`MMEMU_SHA`). Its CLI and plugins are cached by
+  that commit, and its ROMs and machine presets are linked into `~/.local/share/mmsim`. The job takes about 50
+  minutes on GitHub's 4 CPUs, about 44 once mmemu's build is cached.
+- `run_c64_cases.py` compiles the cases with an empty HOME, so a user's `~/.config/m65/cc45.conf` no longer sets
+  the level. On the development machine that file held `-O1`, so cases without their own `-O` had been tested at
+  `-O1`, not at cc45's default `-O2`. Two failures at `-O2` were found and filed: #1448 (test_iropt) and #1450
+  (test_forth_stack_nosac). They are listed as known failures until fixed.
+- mmemu's time limit per case comes from `C64_CASE_TIMEOUT`: 400 s by default (was 200), 600 s in CI. The step count
+  bounds each run; the limit only catches a hang.
+- Off the known-failure list, because they pass since #1430's fix: test_map, test_set and test_vec. They were filed under networking.
+
 ### C64: `-ffast-float` (#1422)
 
 - `-ffast-float` (and `-Ospeed`) now work on `--target=c64`, with the same results as on the MEGA65: the
