@@ -15,6 +15,17 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 - In mmemu, per operation against the ROM routines: + and - 1.8x faster, / 1.15x, * 5% slower (the unpack);
   c-bench-64's `pow` 11.14 s -> 10.44 s.
 
+### C64: <ringbuf.h> and <bitset.h> off the KERNAL's zero page (#1430)
+
+- `ringbuf.s45` and `bitset.s45` kept their temporaries at `$F6`-`$FB`. On the C64 the KERNAL's interrupt
+  writes `$F5`/`$F6` every 1/60 s (its keyboard scan), so an interrupt between a temporary's write and its
+  read corrupted the ring buffer's capacity or head: `test_ringbuf` failed one check or another as the code's
+  layout moved where the interrupts fell (and passed in mmemu with interrupts off, and on a C64 Ultimate by
+  its timing). On `--target=c64` they now use the library's temporaries (`$88`-`$8D`); the MEGA65's objects
+  are unchanged. Found by #1425's `mega65-c64-kernal-zp` rule.
+- `test_ringbuf` and `test_bitset` pass on the C64 in both calling conventions; `test_ringbuf` is off
+  `c64_known_failures.txt`.
+
 ### `__interrupt` handlers on the C64 (#1419)
 
 `__interrupt` functions now build with `--target=c64`. Before, linking stopped at `__zp_page_isr`.

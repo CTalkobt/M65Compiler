@@ -45,9 +45,17 @@ CT_BASE = $08
 CT_ES   = $0A
 CT_P    = $0C
 CT_Q    = $0E
+#ifdef __C64__
+; (the C64's library temps, $88-$8C, and $8D: the KERNAL's interrupt writes
+; $F5/$F6 every 1/60 s, its keyboard scan, #1430)
+RB_CAP  = $88
+RB_H    = $8A
+RB_T    = $8C
+#else
 RB_CAP  = $F6
 RB_H    = $F8
 RB_T    = $FA
+#endif
 
 .segment "code"
 
