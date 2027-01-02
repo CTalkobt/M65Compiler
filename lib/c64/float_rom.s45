@@ -413,9 +413,7 @@ __float_sub:
 ; (FMULT also shifts $68 into its register for a zero byte of FAC; it is 0
 ; in BASIC, the program's in cc45: here as 0.) #1403
 ;
-__fm_p = $08                ; the product, LSB first (8 bytes)
-__fm_a = $88                ; the multiplicand, LSB first (LIBTEMP, 4 bytes)
-__fm_m3 = $8C               ; the multiplier's top byte (LIBTEMP+4)
+#include "fm_product.inc"
     .split "__float_mul"
 .global __float_mul
 __float_mul:
@@ -478,111 +476,7 @@ __float_mul:
     lda __float_a+1,x
     ora #$80
     sta __fm_a+3
-    lda #0
-    sta __fm_p
-    sta __fm_p+1
-    sta __fm_p+2
-    sta __fm_p+3
-    sta __fm_p+4
-    sta __fm_p+5
-    sta __fm_p+6
-    sta __fm_p+7
-    ldx #8
-@r:                         ; P = 2P + the multiplier's bits * a
-    asl __fm_p
-    rol __fm_p+1
-    rol __fm_p+2
-    rol __fm_p+3
-    rol __fm_p+4
-    rol __fm_p+5
-    rol __fm_p+6
-    rol __fm_p+7
-    asl __fm_m3
-    bcc @n3
-    clc
-    lda __fm_p+3
-    adc __fm_a
-    sta __fm_p+3
-    lda __fm_p+4
-    adc __fm_a+1
-    sta __fm_p+4
-    lda __fm_p+5
-    adc __fm_a+2
-    sta __fm_p+5
-    lda __fm_p+6
-    adc __fm_a+3
-    sta __fm_p+6
-    bcc @n3
-    inc __fm_p+7
-@n3:
-    asl __fm_m+2
-    bcc @n2
-    clc
-    lda __fm_p+2
-    adc __fm_a
-    sta __fm_p+2
-    lda __fm_p+3
-    adc __fm_a+1
-    sta __fm_p+3
-    lda __fm_p+4
-    adc __fm_a+2
-    sta __fm_p+4
-    lda __fm_p+5
-    adc __fm_a+3
-    sta __fm_p+5
-    bcc @n2
-    inc __fm_p+6
-    bne @n2
-    inc __fm_p+7
-@n2:
-    asl __fm_m+1
-    bcc @n1
-    clc
-    lda __fm_p+1
-    adc __fm_a
-    sta __fm_p+1
-    lda __fm_p+2
-    adc __fm_a+1
-    sta __fm_p+2
-    lda __fm_p+3
-    adc __fm_a+2
-    sta __fm_p+3
-    lda __fm_p+4
-    adc __fm_a+3
-    sta __fm_p+4
-    bcc @n1
-    inc __fm_p+5
-    bne @n1
-    inc __fm_p+6
-    bne @n1
-    inc __fm_p+7
-@n1:
-    asl __fm_m
-    bcc @n0
-    clc
-    lda __fm_p
-    adc __fm_a
-    sta __fm_p
-    lda __fm_p+1
-    adc __fm_a+1
-    sta __fm_p+1
-    lda __fm_p+2
-    adc __fm_a+2
-    sta __fm_p+2
-    lda __fm_p+3
-    adc __fm_a+3
-    sta __fm_p+3
-    bcc @n0
-    inc __fm_p+4
-    bne @n0
-    inc __fm_p+5
-    bne @n0
-    inc __fm_p+6
-    bne @n0
-    inc __fm_p+7
-@n0:
-    dex
-    bne @r
+#include "fm_loop.inc"
     ; RESHO = p7..p4, FACOV = p3; NORMAL: one shift left at most
     lda __fm_p+7
     bmi @nd
@@ -1056,9 +950,10 @@ __float_b: .res 5
 __float_str: .res 24        ; __float_fout's text
 
 __float_k: .res 1           ; exponent scale (see __float_scale_*)
-__fm_e: .res 1              ; __float_mul: the exponent, the sign,
-__fm_s: .res 1              ; the multiplier's low bytes (shifted out)
-__fm_m: .res 3              ; (its top byte in LIBTEMP+4)
+__fm_e: .res 1              ; __float_mul: the exponent, the sign
+__fm_s: .res 1
+.global __fm_m
+__fm_m: .res 3              ; the multiplier's low bytes (fm_product.inc)
 __fr_vec: .res 2            ; the ROM routine __fr_rom calls
 __fr_ierr: .res 2           ; IERROR's value during the call
 __fr_sp: .res 1

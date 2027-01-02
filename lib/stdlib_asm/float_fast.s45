@@ -32,12 +32,18 @@ cc45.icallinfo = 1
 .extern __float_a
 .extern __float_b
 
-MULTINA = $D770
-MULTINB = $D774
-PRODUCT = $D778
-MATHBUSY = $D70F
-DIVREMA = $D768
-DIVQUOT = $D76C
+; (the MEGA65's math unit; the C64 has its own product and division below,
+; with the same results, #1422)
+#include "mathu.inc"
+#ifdef __C64__
+#include "../c64/fm_product.inc"
+#endif
+#define MULTINA MU_A
+#define MULTINB MU_B
+#define PRODUCT MU_P
+#define MATHBUSY MU_BUSY
+#define DIVREMA MU_FRAC
+#define DIVQUOT MU_Q
 
 ; ===========================================================================
 ; Both operands unpacked: exponent, sign (bit 7), mantissa LSB first with
@@ -330,14 +336,46 @@ __ffast_mul:
     beq @zero
     lda __ff_eb
     beq @zero
+#ifdef __C64__
+    ; the C64: float_rom.s45's product (fm_loop.inc, #1403)
+    lda __ff_ma
+    sta __fm_a
+    lda __ff_ma+1
+    sta __fm_a+1
+    lda __ff_ma+2
+    sta __fm_a+2
+    lda __ff_ma+3
+    sta __fm_a+3
+    lda __ff_mb
+    sta __fm_m
+    lda __ff_mb+1
+    sta __fm_m+1
+    lda __ff_mb+2
+    sta __fm_m+2
+    lda __ff_mb+3
+    sta __fm_m3
+#include "../c64/fm_loop.inc"
+    lda __fm_p+3
+    sta __ff_g
+    lda __fm_p+4
+    sta __ff_r
+    lda __fm_p+5
+    sta __ff_r+1
+    lda __fm_p+6
+    sta __ff_r+2
+    lda __fm_p+7
+    sta __ff_r+3
+#else
     ldq __ff_ma
     stq MULTINA
     ldq __ff_mb
     stq MULTINB
+    MU_MUL
     ldq PRODUCT+4
     stq __ff_r
     lda PRODUCT+3
     sta __ff_g
+#endif
     ; exponent ea + eb - 128
     lda __ff_ea
     clc
@@ -408,12 +446,102 @@ __ffast_div:
     lda __ff_e+1
     adc #0
     sta __ff_e+1
+#ifdef __C64__
+    ; the C64: restoring division, the whole part (0 or 1: both mantissas
+    ; >= 1/2) and then 32 fraction bits; F at $08-$0B, R at $0C-$0F, b at
+    ; LIBTEMP (the library's scratch, as fm_product.inc's)
+DV_F = $08
+DV_R = $0C
+DV_B = $88
+    ldx #3
+@dc:
+    lda __ff_mb,x
+    sta DV_B,x
+    lda #0
+    sta DV_F,x
+    dex
+    bpl @dc
+    sec                     ; R = a - b when a >= b (the whole part 1),
+    ldx #0                  ; else a
+    ldy #4
+@ds:
+    lda __ff_ma,x
+    sbc DV_B,x
+    sta DV_R,x
+    inx
+    dey
+    bne @ds
+    lda #0
+    rol a
+    sta __ff_c
+    bne @dgo
+    ldx #3
+@da:
+    lda __ff_ma,x
+    sta DV_R,x
+    dex
+    bpl @da
+@dgo:
+    ldy #32
+@dl:                        ; R:F = 2 R:F (F's zeros into R); R >= b: R - b, F + 1
+    asl DV_F
+    rol DV_F+1
+    rol DV_F+2
+    rol DV_F+3
+    rol DV_R
+    rol DV_R+1
+    rol DV_R+2
+    rol DV_R+3
+    bcs @dsub               ; R >= 2^32 > b
+    lda DV_R+3              ; (most steps decided by the top byte)
+    cmp DV_B+3
+    bcc @dn
+    bne @dsub
+    lda DV_R+2
+    cmp DV_B+2
+    bcc @dn
+    bne @dsub
+    lda DV_R+1
+    cmp DV_B+1
+    bcc @dn
+    bne @dsub
+    lda DV_R
+    cmp DV_B
+    bcc @dn
+@dsub:
+    sec
+    lda DV_R
+    sbc DV_B
+    sta DV_R
+    lda DV_R+1
+    sbc DV_B+1
+    sta DV_R+1
+    lda DV_R+2
+    sbc DV_B+2
+    sta DV_R+2
+    lda DV_R+3
+    sbc DV_B+3
+    sta DV_R+3
+    inc DV_F                ; (bit 0: 0 after the shift)
+@dn:
+    dey
+    bne @dl
+    ldx #3
+@dr:
+    lda DV_F,x
+    sta __ff_r,x            ; F
+    lda DV_R,x
+    sta __ff_t,x            ; R
+    dex
+    bpl @dr
+#else
     ; the hardware divider: a's mantissa / b's, 32 fraction bits (exact, or
     ; 1 too large: the cores differ); the remainder from the multiplier
     ldq __ff_ma
     stq MULTINA
     ldq __ff_mb
     stq MULTINB
+    MU_DIV
 @busy:
     bit MATHBUSY
     bmi @busy
@@ -422,6 +550,7 @@ __ffast_div:
     ldq DIVREMA
     stq __ff_r              ; F: the fraction
     stq MULTINA             ; F * b
+    MU_MUL
     ; R = a * 2^32 - (whole * 2^32 + F) * b: its low 32 bits -(F * b),
     ; its sign from the high part a - (F * b) >> 32 - whole * b - borrow
     lda #0
@@ -455,6 +584,7 @@ __ffast_div:
     clc
     adcq __ff_mb
     stq __ff_t
+#endif
 @rbit:
     ; the rounding bit: 2 R >= b
     ldq __ff_t

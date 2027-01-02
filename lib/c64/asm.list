@@ -45,6 +45,7 @@ far_heap
 far_heap_ext
 fe25519
 fe25519_ram
+float_fast
 fmt_ultoa
 fmt_utoa
 getchar
