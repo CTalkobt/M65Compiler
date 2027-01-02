@@ -13,6 +13,14 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   voices, a demo on the title screen; 50 frames a second. `test_examples.sh` runs the demo on mmemu and checks
   its score bar (`c64_screen` takes the screen's address, the game's being `$C000`).
 
+### cc45: the -O2 passes at -O2, not -O1
+
+- Ten passes documented (and, for strict aliasing, decided in #1351) as on from `-O2` ran from `-O1`: the
+  level table in `OptimizationCatalog.cpp` gave them level 1. Scalar promotion, strict aliasing, known bits,
+  loop pointer bound, loop index fold, constant-argument clones, small loop unrolling, static inlining, the
+  address-element split and variables in instruction operands are now off at `-O1`. `-O2` (the default), `-Os`
+  and `-O3` are unchanged; `-f<pass>` still turns each on at `-O1`.
+
 ### Documentation brought up to date with the tools
 
 - The guides, the tool pages (`doc/bin/`) and the architecture pages checked against the sources and `--help`:
