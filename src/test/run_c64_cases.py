@@ -29,6 +29,11 @@ MMEMU = shutil.which("mmemu-cli") or os.path.expanduser("~/.local/bin/mmemu-cli"
 # mmemu's wall-clock limit per case (C64_CASE_TIMEOUT seconds, default 400;
 # the step count is the real bound, this catches a hang: CI raises it)
 RUN_TIMEOUT = int(os.environ.get("C64_CASE_TIMEOUT", "400"))
+# --c64u: deploy45's u64 commands; the wait for each case's exit
+# (C64U_CASE_TIMEOUT seconds, default 300: a real C64 runs at 1 MHz, the
+# longest cases some minutes)
+DEPLOY45 = os.path.join(ROOT, "bin", "deploy45")
+C64U_TIMEOUT = int(os.environ.get("C64U_CASE_TIMEOUT", "300"))
 # cc45 reads ~/.config/m65/cc45.conf (a user's own defaults, e.g. -O1): the
 # cases are compiled with an empty HOME, so they test cc45's own defaults
 # wherever they run (mmemu keeps the real HOME: its ROMs are found there)
@@ -106,7 +111,7 @@ def extra_cases(path):
     return out
 
 
-def run_case(c, outdir, cflags=""):
+def run_case(c, outdir, cflags="", c64u=""):
     name, src, flags, addr, count, expected, machine = c
     d = os.path.join(outdir, name)
     os.makedirs(d, exist_ok=True)
@@ -127,6 +132,19 @@ def run_case(c, outdir, cflags=""):
                 msg = l.strip()
                 break
         return name, "compile", msg or ("cc45 exit %d" % r.returncode)
+    if c64u:
+        mem, why = run_c64u(prg, int(addr, 16), count, c64u)
+        if mem is None:
+            return name, "run", why
+    else:
+        mem, why = run_mmemu(prg, dump, machine)
+        if mem is None:
+            return name, "run", why
+    return compare(name, addr, count, expected, mem)
+
+
+def run_mmemu(prg, dump, machine):
+    """The program on mmemu's C64 (or the machine a case names): its memory, or (None, why)."""
     # (500M steps, about 80 s: the 6502's software multiplies and divisions
     # make the longest cases 5-6 times the MEGA65's instruction count; mmemu
     # stops when the program returns)
@@ -143,11 +161,57 @@ def run_case(c, outdir, cflags=""):
             subprocess.run([MMEMU, "-m", "c64", "-i", prg, "--run", "--speed", "max", "--steps", "500000000",
                             "--dumpmem", dump], stdin=subprocess.DEVNULL, capture_output=True, timeout=RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
-        return name, "run", "mmemu timed out"
+        return None, "mmemu timed out"
     if not os.path.exists(dump):
-        return name, "run", "no memory dump"
+        return None, "no memory dump"
     with open(dump, "rb") as f:
-        mem = f.read()
+        return f.read(), ""
+
+
+def u64(host, args, timeout):
+    """deploy45 u64 on the C64 Ultimate at host: (exit status, its output)."""
+    try:
+        r = subprocess.run([DEPLOY45, "u64", "-i", host, "--timeout", str(timeout)] + args,
+                           capture_output=True, text=True, timeout=timeout + 30)
+    except subprocess.TimeoutExpired:
+        return 124, "deploy45 timed out"
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def run_c64u(prg, addr, count, host):
+    """The program on a real C64 Ultimate (#1423): the bytes at addr and the
+    exit status in a 64 KB image (the rest 0), or (None, why).
+
+    The exit status at $03FC is the mailbox: the KERNAL's reset clears page 3
+    ($0000 there would read as "exit 0"), so the program is loaded without
+    running, $A55A written there, then RUN typed through the keyboard buffer.
+    crt0_c64 writes $FFFF at its start and the status at the exit: the wait
+    is for $A55A to go (started), then $FFFF (ended)."""
+    rc, out = u64(host, ["--no-run", prg], 60)
+    if rc:
+        return None, "load: " + out.splitlines()[-1] if out else "load: deploy45 exit %d" % rc
+    for args in (["--poke", "03FC", "A55A"], ["--poke", "0277", "52554E0D"], ["--poke", "00C6", "04"]):
+        rc, out = u64(host, args, 30)
+        if rc:
+            return None, "poke: " + (out.splitlines()[-1] if out else "deploy45 exit %d" % rc)
+    rc, out = u64(host, ["--wait-mem", "03FC", "!A55A"], 30)
+    if rc:
+        return None, "did not start (RUN typed; $03FC still $A55A)" if rc == 124 else "wait: " + out
+    rc, out = u64(host, ["--wait-mem", "03FC", "!FFFF"], C64U_TIMEOUT)
+    if rc:
+        return None, ("timed out (%d s)" % C64U_TIMEOUT) if rc == 124 else "wait: " + out
+    mem = bytearray(0x10000)
+    a = 0x03FC if addr == 0x00FD else addr
+    for at, n in ((a, count), (0x03FC, 2)):
+        rc, out = u64(host, ["--peek", "%04X" % at, str(n)], 30)
+        if rc:
+            return None, "peek: " + out
+        b = bytes(int(x, 16) for x in out.split()[:n])
+        mem[at:at + len(b)] = b
+    return bytes(mem), ""
+
+
+def compare(name, addr, count, expected, mem):
     a = int(addr, 16)
     if a == 0x00FD:   # (the MEGA65's exit status, $FD/$FE; crt0_c64 keeps it at $03FC: the KERNAL's $FD)
         a = 0x03FC
@@ -169,8 +233,13 @@ def main():
     ap.add_argument("--extra", default="", help="the C64's own cases (c64_cases.txt)")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--cflags", default="", help="more cc45 options for every case (-fundocumented, #1241)")
+    ap.add_argument("--c64u", default="", metavar="HOST",
+                    help="run on the C64 Ultimate at HOST (deploy45 u64; U64_PASSWORD), one case at a time, "
+                         "instead of mmemu (#1423)")
     a = ap.parse_args()
-    if not os.path.exists(MMEMU):
+    if a.c64u:
+        a.jobs = 1   # (one device)
+    elif not os.path.exists(MMEMU):
         print("SKIP: the C64 cases (mmemu-cli not installed)")
         return 0
     all_cases = cases(a.caselist)
@@ -183,11 +252,15 @@ def main():
     if a.known_failures and os.path.exists(a.known_failures):
         with open(a.known_failures) as f:
             known = set(l.split("#")[0].strip() for l in f if l.split("#")[0].strip())
+    if a.c64u:
+        # (a case's machine column sets mmemu up: an REU, SIDs; on the device
+        # those are its menu settings, not this script's)
+        all_cases = [c if c[1] is None or not c[6] else (c[0], None, "sets the machine up: " + c[6]) for c in all_cases]
     runnable = [c for c in all_cases if c[1] is not None]
     skipped = [c for c in all_cases if c[1] is None]
     res = []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        for r in ex.map(lambda c: run_case(c, a.out, a.cflags), runnable):
+        for r in ex.map(lambda c: run_case(c, a.out, a.cflags, a.c64u), runnable):
             res.append(r)
             if a.verbose:
                 print("%s: %s %s" % (r[1].upper(), r[0], r[2]), flush=True)

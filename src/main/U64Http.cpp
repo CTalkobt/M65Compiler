@@ -193,6 +193,23 @@ bool u64WriteMem(const std::string& host, const std::string& password, unsigned 
     return true;
 }
 
+bool u64ReadMem(const std::string& host, const std::string& password, unsigned addr, size_t len, int timeoutSec,
+                const std::string& agent, std::string& out, std::string& err) {
+    out.clear();
+    if (addr > 0xFFFF || addr + len > 0x10000) { err = "the Ultimate reads $0000-$FFFF"; return false; }
+    while (out.size() < len) {
+        size_t k = std::min<size_t>(len - out.size(), 4096);
+        std::string path = "v1/machine:readmem?address=" + hex4(addr + (unsigned)out.size()) + "&length=" + std::to_string(k);
+        HttpResult r = http(host, "GET", path, password, "", timeoutSec, agent);
+        if (!r.error.empty() || r.status != 200) r = http(host, "GET", path, password, "", timeoutSec, agent);   // (once more)
+        if (!r.error.empty()) { err = r.error; return false; }
+        if (r.status == 403) { err = "refused (403): wrong network password"; return false; }
+        if (r.status != 200 || r.body.size() < k) { err = "readmem: HTTP " + std::to_string(r.status); return false; }
+        out.append(r.body, 0, k);
+    }
+    return true;
+}
+
 // READY. on the screen (want) or gone from it (!want), polled every 200 ms up to tries times
 static int readyShown(const std::string& host, const std::string& password, int timeoutSec, const std::string& agent,
                       bool want, int tries, std::string& err) {

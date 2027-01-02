@@ -34,6 +34,9 @@ deploy45 -h | --help
 | `--song N` | `u64`: the song of a SID to play |
 | `--info` | `u64`: print the device's information (`GET v1/info`) |
 | `--reset` | `u64`: reset the machine (`PUT v1/machine:reset`), with no file |
+| `--poke ADDR HEX` | `u64`: write bytes to the C64's memory (`PUT v1/machine:writemem`); `ADDR` hex (`C0C0`, `$C0C0`), `HEX` like `FFFF` or `"FF FF"` |
+| `--wait-mem ADDR [!]HEX` | `u64`: wait until the bytes at `ADDR` are `HEX` (with `!`: until they are not), polled every 250 ms; exit status 124 after `--timeout` |
+| `--peek ADDR LEN` | `u64`: print `LEN` bytes from `ADDR` in hex (`GET v1/machine:readmem`) |
 | `--keep-temp` | `u64`: leave a PRG's upload in the Ultimate's `/Temp` (by default it is deleted over FTP once the program is in; [The Ultimate's /Temp](#ultimate-64-u64)) |
 | `--tool PATH` | The mega65-tools program to run. Default: `$ETHERLOAD`, `$M65` or `$MEGA65_FTP`, else the one on the `PATH`, else `~/mega65-tools/bin/` or `~/mega65-tools/` |
 | `--timeout SEC` | Give up after SEC seconds (exit status 124); 0: never (for `u64` it is the wait for each step of the request: connecting, sending, each part of the answer). SEC is a whole number from 0 to 86400 (anything else an error). Default 60 for loading (`etherload` waits forever for a MEGA65 that is off), 30 for `u64`, none for `m65mount` (an upload over serial runs at about 5 KB/s) . With a limit the tool runs in a process group of its own, so a timeout stops what it started too (a wrapper script's children), and Ctrl-C is passed on to it (#895) |
@@ -92,7 +95,15 @@ deploy45 u64 -i u64.local --song 2 tune.sid
 deploy45 u64 -i u64.local --drive b disk.d64          # mounted on drive b
 deploy45 u64 -i u64.local --info
 deploy45 u64 -i u64.local --reset
+deploy45 u64 -i u64.local --peek C0C0 8               # 01 01 01 01 01 01 01 AA
+deploy45 u64 -i u64.local --poke 03FC A55A
+deploy45 u64 -i u64.local --wait-mem 03FC '!FFFF' --timeout 120
 ```
+
+**Memory** (#1423): `--poke`, `--wait-mem` and `--peek` read and write the C64's 64 KB as its CPU sees them. They
+take no file and go with each other only, applied in that order (so one call can wait for a program to finish and
+then read its results). Reading halts the C64's CPU for a moment (the Ultimate's DMA). `src/test/hw/run_c64u_hw.sh`
+runs the C64 test cases on the device with them.
 
 The Ultimate 64's REST API over HTTP: `POST v1/runners:run_prg` (or `load_prg` with `--no-run`), `v1/runners:run_crt`,
 `v1/runners:sidplay`, `v1/drives/<a|b>:mount?type=<d64|d71|d81|g64|g71>&mode=readwrite` with the file as the body;
