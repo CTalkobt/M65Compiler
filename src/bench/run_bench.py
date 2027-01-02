@@ -62,6 +62,31 @@ PUBLISHED = {"cc65": "cc65", "llvm-mos": "llvm", "oscar64": "o64"}
 # what they cannot build: no float (cc65, KickC)
 UNSUPPORTED = {"cc65": {"pow"}, "kickc": {"pow"}}
 
+# KickC's workarounds, in its private copy of the suite (build_other): each
+# (file, the suite's text, what KickC gets), the new text an #ifdef KICKC
+# with the suite's own under #else; the suite's code is standard C that KickC
+# 0.8.6 rejects, the reason beside each. Only those that get a benchmark built:
+# the others stop at what would need their code rewritten (doc/architecture/benchmarks.md)
+def kickc_ifdef(fix, orig, why):
+    return "#ifdef KICKC /* workaround: %s */\n%s\n#else\n%s\n#endif" % (why, fix, orig)
+
+
+KICKC_FIXES = [
+    # the suite's KICKC branch uses the '>x' high-byte operator KickC has dropped
+    ("crc16.c", "#ifdef KICKC\n        > crc = > crc ^ extract;\n#else",
+     "#ifdef KICKC /* workaround: KickC 0.8.6 has BYTE1(), not '>x' */\n"
+     "        BYTE1(crc) = BYTE1(crc) ^ extract;\n#else"),
+]
+for _n in ("sieve.c", "sieve_bit.c"):
+    # KickC has no code for an unsigned int made a long argument, however it is
+    # written: out45.c's print_uint (KickC's only) prints it
+    KICKC_FIXES.append((_n, '#include "out.h"\n',
+                        '#include "out.h"\n#ifdef KICKC /* workaround: out45.c\'s, for KickC */\n'
+                        'void print_uint(unsigned int n, int padLength);\n#endif\n'))
+    KICKC_FIXES.append((_n, "    print_int(prime_count, 0);",
+                        kickc_ifdef("    print_uint(prime_count, 0);", "    print_int(prime_count, 0);",
+                                    "no unsigned int to long argument")))
+
 RESULT_ADDR = 0xC0C0
 LOG_ADDR = 0xC100
 
@@ -280,6 +305,13 @@ def build_other(name, src_dir, out_dir, args):
         for f in os.listdir(src_dir):
             if f.endswith((".c", ".h")) and f not in ("out.c", "cia_timer.c", "main.c"):
                 shutil.copy(os.path.join(src_dir, f), ksrc)
+        for f, old, new in KICKC_FIXES:
+            p = os.path.join(ksrc, f)
+            text = open(p, encoding="latin-1").read()
+            if text.count(old) != 1:
+                return None, ["kickc workaround: %r not found once in %s" % (old.splitlines()[0], f)]
+            with open(p, "w", encoding="latin-1") as fh:
+                fh.write(text.replace(old, new))
         src_dir = ksrc
         srcs[0] = os.path.join(ksrc, BENCHMARKS[name])
         home = os.path.dirname(os.path.dirname(args.tool))

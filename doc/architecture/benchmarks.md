@@ -182,15 +182,15 @@ Measured 2027-01-02, with cc45 `-O2 -ffunction-sections` at 9515160d, cc65 2.19 
 |---|---|---|---|---|---|
 | aes256 | 3911 / 14.3 | 8845 / 175.2 | 6362 / 12.3 | 2817 / 12.6 | - |
 | crc8 | 1898 / 1.10 | 2271 / 3.87 | 2735 / 1.20 | 1337 / 0.96 | 1263 / 2.37 |
-| crc16 | 1954 / 2.34 | 2313 / 5.23 | 3193 / 2.31 | 1401 / 2.11 | - |
+| crc16 | 1954 / 2.34 | 2313 / 5.23 | 3193 / 2.31 | 1401 / 2.11 | 1315 / 4.33 |
 | crc32 | 2075 / 3.41 | 2737 / 48.1 | 3697 / 3.58 | 1496 / 3.17 | - |
 | dhrystone | 5907 / 5.23 | 5779 / 10.1 | 8235 / 2.43 | 10140 / 1.89 | - |
 | fact | 2929 / 86.3 | 2878 / 284.5 | 4902 / 52.9 | 2485 / 0.00 | - |
 | pi | 3139 / 48.5 | 3177 / 125.9 | 5707 / 76.2 | 5142 / 37.4 | - |
 | pow | 6447 / 11.1 | - | 10286 / 7.37 | 6337 / 4.31 | - |
 | puff2 | 14919 / 13.1 | 12225 / 57.3 | 22911 / wrong | 15417 / 8.67 | - |
-| sieve | 2386 / 11.2 | 2487 / 24.6 | 4369 / 22.6 | 10351 / 10.5 | - |
-| sieve_bit | 2333 / 20.7 | 2673 / 54.2 | 4663 / 25.2 | 4206 / 18.1 | - |
+| sieve | 2386 / 11.2 | 2487 / 24.6 | 4369 / 22.6 | 10351 / 10.5 | 9884 / 19.9 |
+| sieve_bit | 2333 / 20.7 | 2673 / 54.2 | 4663 / 25.2 | 4206 / 18.1 | 3788 / 28.4 |
 
 Every other result is correct. The measured times are the published ones × 6/5 to within a few percent
 (cc65's crc8 3.2 s published and 3.87 s here; llvm-mos's sieve 18.8 s and 22.6 s).
@@ -213,15 +213,34 @@ and `-Oz`, and right with the suite's own harness at `-O2`. It also fails withou
 to the same object whichever harness is linked. So the failure depends on layout or on the run, not on the harness
 code. It was not found further.
 
-**KickC** builds only crc8 (KickC has no results in c-bench-64 either):
+**KickC** builds four: crc8, and with workarounds crc16, sieve and sieve_bit. KickC has no results in c-bench-64
+either. cc45 is faster in all four, 1.4 to 2.2 times. KickC is smaller in the CRCs. Its sieve carries the 8 KB
+`flags` array in the program file; KickC has no BSS.
 
-- **Outside its C subset:** recursion (fact), a run-time multiply of `long`s (pi), floats (pow), and
-  `print_int(unsigned, …)` against `out.h`'s `long` with no implicit conversion (sieve, sieve_bit, puff2).
-- **Parse errors:** in aes256 and dhrystone.
-- **Old KickC syntax:** the sources' `#ifdef KICKC` paths no longer parse on 0.8.6 (crc16's `> crc = …`).
-- **Missing code fragment:** a 32-bit `<< 24` (crc32).
+The workarounds are only in KickC's private copy of the suite (`KICKC_FIXES` in `run_bench.py`, applied when the
+copy is made). Each is an `#ifdef KICKC` with the suite's own code under `#else`:
 
-The harness has `#ifdef KICKC` parts for KickC's dialect: `cputc`, `void main`, and no `volatile` in a cast.
+- **crc16:** the suite's own `#ifdef KICKC` line uses the `> crc` high-byte operator, which KickC 0.8.6 no
+  longer has. It becomes `BYTE1(crc)`.
+- **sieve, sieve_bit:** `print_int(prime_count, 0)` passes an `unsigned int` for `out.h`'s `long`. KickC
+  converts no argument, and has no code for the cast either, however it is written. They call `print_uint()`
+  instead, which `out45.c` has for KickC only.
+- **The harness** (`out45.c`) prints decimals by subtracting powers of ten under `#ifdef KICKC`: KickC has no
+  run-time 32-bit divide or modulo. Outside `#ifdef KICKC` the harness is unchanged.
+
+The rest stop at what would need their code rewritten, not a line wrapped:
+
+| Benchmark | Where KickC stops |
+|---|---|
+| fact | recursion (KickC gives each function one static copy of its locals) |
+| pi | a run-time multiply of two variables |
+| pow | floats |
+| crc32 | no code fragment for a 32-bit `<< 24` |
+| aes256 | SDCC assembly inside `#if 0` (KickC's lexer reads skipped code), a `const` local with a run-time value, then a pointer to a 2-D array (`state_t *`), which KickC does not implement |
+| dhrystone | a `typedef` with two names, two unused `float`s, `scanf` and `clock` declared and never defined, then a crash inside KickC (a `ClassCastException` in `PassNTypeIdSimplification`) |
+| puff2 | `int` to `unsigned` without a cast, then no code fragment for loading the `int` bit buffer into a `long` in `bits()`, the loop being timed |
+
+The harness also has `#ifdef KICKC` parts for KickC's dialect: `cputc`, `void main`, and no `volatile` in a cast.
 
 **Where the time goes** (profiled with the 2026-12-30 builds; the ratios are
 those builds', now smaller: pi 5.5x, fact 2.6x, pow 1.7x, dhrystone 1.5x,

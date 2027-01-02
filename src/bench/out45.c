@@ -25,25 +25,40 @@ void print(const char *s) {
     while (*s) log_char(*s++);
 }
 
+#ifdef KICKC   /* workaround: KickC has no run-time 32-bit divide or modulo */
+static const unsigned long pow10[10] = {1000000000, 100000000, 10000000, 1000000, 100000,
+                                        10000, 1000, 100, 10, 1};
+#endif
+
 static void digits(unsigned long n, unsigned char base, int padLength) {
     char buffer[12];
     int i = 0;
-    do {
-#ifdef KICKC   /* (KickC has no 32-bit shift by 4) */
-        unsigned char d;
-        if (base == 16) {
-            d = (unsigned char)n & 15;
-            n >>= 1; n >>= 1; n >>= 1; n >>= 1;
-        } else {
-            d = (unsigned char)(n % 10);
-            n = n / 10;
+#ifdef KICKC   /* workaround: decimal by subtracting powers of ten */
+    if (base == 10) {
+        char dec[10];
+        unsigned char k, d, first = 9;
+        unsigned long p;
+        for (k = 0; k < 10; k++) {
+            d = 0;
+            p = pow10[k];
+            while (n >= p) { n -= p; d++; }
+            dec[k] = '0' + d;
+            if (d && first == 9) first = k;
         }
-#else
-        unsigned char d = (unsigned char)(n % base);
-        n /= base;
-#endif
+        for (k = 9; k >= first && k < 10; k--) buffer[i++] = dec[k];
+    } else do {
+        /* workaround: KickC has no 32-bit shift by 4 */
+        unsigned char d = (unsigned char)n & 15;
+        n >>= 1; n >>= 1; n >>= 1; n >>= 1;
         buffer[i++] = d < 10 ? '0' + d : 'A' + d - 10;
     } while (n);
+#else
+    do {
+        unsigned char d = (unsigned char)(n % base);
+        n /= base;
+        buffer[i++] = d < 10 ? '0' + d : 'A' + d - 10;
+    } while (n);
+#endif
     while (i < padLength && i < 11) buffer[i++] = '0';
     while (i > 0) log_char(buffer[--i]);
 }
@@ -55,6 +70,15 @@ void print_int(long n, int padLength) {
     }
     digits((unsigned long)n, 10, padLength);
 }
+
+#ifdef KICKC   /* workaround: KickC cannot widen an unsigned int to a long
+                  argument (no code fragment for it); run_bench.py's KickC copy of
+                  the suite calls this for an unsigned int */
+void print_uint(unsigned int n, int padLength) {
+    unsigned long v = n;
+    digits(v, 10, padLength);
+}
+#endif
 
 void print_hex(unsigned long n, int padLength) {
     digits(n, 16, padLength);

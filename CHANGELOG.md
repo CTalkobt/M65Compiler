@@ -12,13 +12,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
   - Each compiler gets the suite's performance options. `--cc65`, `--llvm-mos`, `--oscar64` and `--kickc` say
     where the compiler is.
   - Programs are held below `$C000`, where the results are.
-- **`main45.c`/`out45.c`** have `#ifdef KICKC` parts for KickC's dialect. cc45's output is unchanged.
+- **`main45.c`/`out45.c`** have `#ifdef KICKC` parts for KickC's dialect, and `out45.c` prints decimals without a
+  32-bit divide for KickC. Outside `#ifdef KICKC` the harness is unchanged.
 - **doc/architecture/benchmarks.md**: a five-compiler table (bytes / seconds) replaces the Oscar64-only one.
   - cc45 is faster than cc65 in all ten benchmarks both build.
   - Against llvm-mos, cc45 is smaller in all of them and faster in five.
   - cc45 is behind Oscar64 in time.
   - llvm-mos's puff2 gives a wrong result at `-O2`.
-  - KickC builds only crc8.
+  - KickC builds crc8, crc16, sieve and sieve_bit. The last three need workarounds, which are applied to
+    KickC's private copy of the suite, each inside `#ifdef KICKC` with the suite's code under `#else`.
+    What stops the other benchmarks is listed.
 
 ### `__interrupt` handlers on the C64 (#1419)
 
