@@ -30,9 +30,16 @@ BS_T = $08                  ; an index / count (16 bits)
 BS_N = $0A                  ; a count (16 bits)
 BS_P = $0C                  ; a byte's address
 BS_Q = $0E                  ; another
+#ifdef __C64__
+; (the C64's library temps: the KERNAL's interrupt writes $F5/$F6, #1430)
+BS_M = $88                  ; a mask
+BS_V = $89                  ; set ($FF) or clear (0)
+BS_C = $8A                  ; a count (16 bits)
+#else
 BS_M = $F6                  ; a mask
 BS_V = $F7                  ; set ($FF) or clear (0)
 BS_C = $F8                  ; a count (16 bits)
+#endif
 
 .segment "code"
 
