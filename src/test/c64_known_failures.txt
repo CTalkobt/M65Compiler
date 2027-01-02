@@ -286,9 +286,3 @@ test_basic_items_stack
 test_basic_items_zp
 test_basic_ti_stack
 test_basic_ti_zp
-
-# cc45's default level, -O2 (these passed in local gates that a user's
-# ~/.config/m65/cc45.conf set to -O1; run_c64_cases.py now compiles with
-# no config, #1424)
-# [8] variable +!, [11] sqrt (#1450)
-test_forth_stack_nosac
