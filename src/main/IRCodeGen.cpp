@@ -3667,8 +3667,8 @@ void IRCodeGen::emitArrayElemAddr(const std::string& baseStr, const ir::Operand&
     }
     emit("sta __zp_scratch3");           // Save low byte of scaled index
     emit("stx __zp_scratch3+1");         // Save high byte of scaled index
-    emit("lda " + baseStr);
-    emit("ldx " + baseStr + "+1");
+    emit("lda " + baseLo);               // (an immediate base, #(sym-K): #< / #>, #1448)
+    emit("ldx " + baseHi);
     emit("clc", "Add low bytes");
     emit("adc __zp_scratch3", "Add scratch3 low");
     emit("pha", "Push A");

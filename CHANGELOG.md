@@ -15,11 +15,18 @@ a C64 regression showed up only in local gates.
   minutes on GitHub's 4 CPUs, about 44 once mmemu's build is cached.
 - `run_c64_cases.py` compiles the cases with an empty HOME, so a user's `~/.config/m65/cc45.conf` no longer sets
   the level. On the development machine that file held `-O1`, so cases without their own `-O` had been tested at
-  `-O1`, not at cc45's default `-O2`. Two failures at `-O2` were found and filed: #1448 (test_iropt) and #1450
-  (test_forth_stack_nosac). They are listed as known failures until fixed.
+  `-O1`, not at cc45's default `-O2`. Two failures at `-O2` were found and filed: #1448 (test_iropt, since fixed)
+  and #1450 (test_forth_stack_nosac, listed as a known failure until fixed).
 - mmemu's time limit per case comes from `C64_CASE_TIMEOUT`: 400 s by default (was 200), 600 s in CI. The step count
   bounds each run; the limit only catches a hang.
 - Off the known-failure list, because they pass since #1430's fix: test_map, test_set and test_vec. They were filed under networking.
+### cc45: an array's constant-offset base in A/X as #< / #> (#1448)
+
+- `arr[arr[0] - 10]` with an `int` array (the base `#(_arr-20)`) took `emitArrayElemAddr`'s last path, which
+  loaded the base as a memory operand: `lda #(_arr-20)` / `ldx #(_arr-20)+1`, which ca45 refused ("no
+  relocation could be made"). It now loads `#<(_arr-20)` / `#>(_arr-20)`. Seen on the C64 at `-O2`
+  (`test_iropt`); only code that did not assemble changes.
+
 ### C64: far memory, attic RAM and section variables on an REU (#1421)
 
 - The far heap (`far_malloc` and the rest) calls `reu_init` the first time it needs the REU's size, so a
