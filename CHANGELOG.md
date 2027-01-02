@@ -4,6 +4,19 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### ca45: loop registers decided for each proc on its own (#1418)
+
+- A rewrite in A's sweep of the redundant-load pass that leaves its liveness stale (the 16-bit compare's high
+  byte first, #1407; a reload at a join, #1398) cut the rest of the sweep short for the whole file, and the
+  loop-register pass then ran before the other procs' `lda $i / tay` had become `ldy $i`: it found the `tay` and
+  kept the loop's index in memory. One such rewrite anywhere in a file (Colony Rescue's `make_planet`) cost
+  every other loop of it its index register: `draw_stars` stayed at about 53 cycles a column instead of 37.
+- A's sweep now runs a second time, at once, with its liveness worked out again, when a rewrite cut it short
+  (not the pass put off to the next round: on the C64 the code is lowered to the 6502's between rounds, and
+  the pass no longer understands the loops then). Colony Rescue's `main.c`: 21 `[loop-regs] ... eliminated`,
+  was 1. The benchmarks are unchanged on the MEGA65 and the C64.
+- `test_optimizations.sh`: a loop beside sieve's compare in one file keeps its index in Y.
+
 ### A C64 game among the examples: Colony Rescue
 
 - `examples/c64/c/colony_rescue`: a horizontally scrolling rescue shooter for the C64 (and C64 Ultimate).
