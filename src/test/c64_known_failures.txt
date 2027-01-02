@@ -23,6 +23,25 @@ test_far_seg_zp
 test_known_bits_zp          # [4]: a __far pointer at $40000
 test_loop_globals_zp        # a __far pointer at $400F0 (wraps into the base page)
 
+# far memory without an REU (a plain C64 has 64 KB): c64_cases.txt runs these with one, a 512 KB
+# REU (attic RAM: a 16 MB one's top 8 MB), #1421
+test_dma_far_stack
+test_dma_far_zp
+test_dma_mem_stack
+test_dma_mem_zp
+test_far2_stack
+test_far2_zp
+test_far_attic_hook_stack
+test_far_attic_hook_zp
+test_far_attic_stack
+test_far_attic_zp
+test_far_malloc_stack
+test_far_malloc_zp
+test_far_ops_stack
+test_far_ops_zp
+test_far_string_stack
+test_far_string_zp
+
 # RAM under the C64's BASIC ROM ($A000-$BFFF reads the ROM)
 test_ptr_const_store_stack
 test_cast_ptrptr_zp         # [1]: a pointer stored at $A000
@@ -52,16 +71,8 @@ test_conio_cc65_stack
 test_conio_fcm_stack
 test_conio_stack
 test_crypto_random_stack
-test_dma_far_stack
-test_dma_mem_stack
 test_ed25519_sign_stack
 test_ed25519_stack
-test_far2_stack
-test_far_attic_hook_stack
-test_far_attic_stack
-test_far_malloc_stack
-test_far_ops_stack
-test_far_string_stack
 test_hw_peripherals_stack
 test_hw_raster_stack
 test_hw_scroll_stack
@@ -99,16 +110,8 @@ test_conio_cc65_zp
 test_conio_fcm_zp
 test_conio_zp
 test_crypto_random_zp
-test_dma_far_zp
-test_dma_mem_zp
 test_ed25519_sign_zp
 test_ed25519_zp
-test_far2_zp
-test_far_attic_hook_zp
-test_far_attic_zp
-test_far_malloc_zp
-test_far_ops_zp
-test_far_string_zp
 test_hw_peripherals_zp
 test_hw_raster_zp
 test_hw_scroll_zp
@@ -242,10 +245,6 @@ test_budget_steps_o0
 test_near_ptr_stack
 test_near_ptr_zp
 
-# section variables: the MEGA65's DMA copies them
-test_section_stack
-test_section_zp
-
 # [5], [7]: the C64's BASIC ROM formats one digit more than BASIC 65's (1.70141183E+38), which these check
 test_printf_float_stack
 test_printf_float_zp
@@ -278,9 +277,9 @@ test_isr_math_stack
 test_isr_math_zp
 test_isr_page_stack
 test_isr_page_zp
-# [1]: the 3-byte deque's model test fails depending on code layout (#1430)
 
-# BASIC 65's runtime (basic_rt.s45, for basic45's programs: far memory)
+# BASIC 65's runtime (basic_rt.s45, for basic45's programs, which are the MEGA65's: basic45 has no
+# C64 target; #1421)
 test_basic_fns_stack
 test_basic_fns_zp
 test_basic_items_stack

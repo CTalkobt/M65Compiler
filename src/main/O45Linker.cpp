@@ -4116,9 +4116,10 @@ void O45Linker::generateZpInit() {
         t.push_back(0xCA);                                                // DEX
         t.push_back(0x10); t.push_back(0xF7);                             // BPL (to the LDA)
     }
-    if (cpu6502_ && !sectInits.empty())
-        throw std::runtime_error("section variables with initial values are copied by the MEGA65's DMA; "
-                                 "--target=c64 has no DMA (initialize them in code)");
+    if (cpu6502_ && !sectInits.empty()) {
+        generateSectInit6502(sectInits);
+        return;
+    }
     // section variables' initial values: a DMA copy job each (as crt0's
     // BSS fill: the list's bank, high byte, then its low byte starts it)
     std::vector<uint32_t> jobRefs;   // text offsets of each job's LDA #< / LDA #> operands
@@ -4156,6 +4157,100 @@ void O45Linker::generateZpInit() {
         t.push_back(0); t.push_back(0); t.push_back(0);                   // command high, modulo
     }
     Logger::stream(LogLevel::DEBUG) << "__zp_init at $" << std::hex << zpInitAt_ << std::dec << "\n";
+}
+
+// The 6502's section initial values (--target=c64, #1421: no DMA): each
+// section's setup writes its source, destination and count into one copy
+// loop after the RTS, then calls it. The loop's addresses are set again on
+// each run (the C64's RUN a second time copies again); the source of a
+// variable's initial value is a word after the loop, patched as the DMA
+// jobs' is.
+void O45Linker::generateSectInit6502(const std::vector<std::string>& sectInits) {
+    auto& t = mergedText_;
+    auto absAt = [&](size_t off) { return textBase_ + (uint32_t)off; };
+    auto emitAbs = [&](uint8_t op, uint32_t a) {
+        t.push_back(op); t.push_back(a & 0xFF); t.push_back((a >> 8) & 0xFF);
+    };
+    struct Fix { size_t off; int what; size_t k; };   // what: 0 the loop (+ k), 1 CLO, 2 CHI, 3 / 4 source word k (+ 1)
+    std::vector<Fix> fixes;
+    auto emitRef = [&](uint8_t op, int what, size_t k) {
+        t.push_back(op); fixes.push_back({t.size(), what, k}); t.push_back(0); t.push_back(0);
+    };
+    std::vector<uint32_t> dests, sizes, srcs;
+    for (const auto& name : sectInits) {
+        uint32_t size, dest, src = 0;
+        if (name.rfind("<code>", 0) == 0) {
+            size_t c = std::stoul(name.substr(6));
+            size = (uint32_t)sectCode_[c].size();
+            dest = sections_[sectCodeNames_[c]].addr;
+            src = textBase_ + sectCodeImage_[c];
+        } else {
+            const auto& v = sectVars_[name];
+            size = v.size;
+            dest = v.addr;
+        }
+        dests.push_back(dest); sizes.push_back(size); srcs.push_back(src);
+    }
+    for (size_t k = 0; k < sectInits.size(); k++) {
+        emitRef(0xAD, 3, k);                    // LDA src word
+        emitRef(0x8D, 0, 1);                    // STA loop's LDA operand
+        emitRef(0xAD, 4, k);                    // LDA src word + 1
+        emitRef(0x8D, 0, 2);
+        t.push_back(0xA9); t.push_back(dests[k] & 0xFF);          // LDA #<dest
+        emitRef(0x8D, 0, 4);
+        t.push_back(0xA9); t.push_back((dests[k] >> 8) & 0xFF);   // LDA #>dest
+        emitRef(0x8D, 0, 5);
+        t.push_back(0xA9); t.push_back(sizes[k] & 0xFF);          // LDA #<size
+        emitRef(0x8D, 1, 0);
+        t.push_back(0xA9); t.push_back((sizes[k] >> 8) & 0xFF);   // LDA #>size
+        emitRef(0x8D, 2, 0);
+        emitRef(0x20, 0, 0);                    // JSR the loop
+    }
+    t.push_back(0x60);                          // RTS
+    size_t loop = t.size();
+    t.push_back(0xA0); t.push_back(0x00);       // LDY #0
+    size_t l = t.size();
+    emitAbs(0xB9, 0);                           // L: LDA src,Y
+    emitAbs(0x99, 0);                           //    STA dest,Y
+    t.push_back(0xC8);                          //    INY
+    t.push_back(0xD0); t.push_back(0x06);       //    BNE N
+    emitAbs(0xEE, absAt(l + 2));                //    INC L+2
+    emitAbs(0xEE, absAt(l + 5));                //    INC L+5
+    size_t cloRef = t.size() + 1;
+    emitAbs(0xAD, 0);                           // N: LDA CLO
+    t.push_back(0xD0); t.push_back(0x03);       //    BNE M
+    size_t chiRef1 = t.size() + 1;
+    emitAbs(0xCE, 0);                           //    DEC CHI
+    size_t cloRef2 = t.size() + 1;
+    emitAbs(0xCE, 0);                           // M: DEC CLO
+    size_t cloRef3 = t.size() + 1;
+    emitAbs(0xAD, 0);                           //    LDA CLO
+    size_t chiRef2 = t.size() + 1;
+    emitAbs(0x0D, 0);                           //    ORA CHI
+    t.push_back(0xD0);                          //    BNE L
+    t.push_back((uint8_t)(int8_t)((int)l - (int)(t.size() + 1)));
+    t.push_back(0x60);                          //    RTS
+    size_t clo = t.size(); t.push_back(0);
+    size_t chi = t.size(); t.push_back(0);
+    std::vector<size_t> words;
+    for (size_t k = 0; k < sectInits.size(); k++) {
+        words.push_back(t.size());
+        if (!srcs[k]) zpInitPatches_.push_back({(uint32_t)t.size(), "cc45.sectinit." + sectInits[k]});
+        t.push_back(srcs[k] & 0xFF); t.push_back((srcs[k] >> 8) & 0xFF);
+    }
+    auto put = [&](size_t off, uint32_t a) { t[off] = a & 0xFF; t[off + 1] = (a >> 8) & 0xFF; };
+    for (size_t r : {cloRef, cloRef2, cloRef3}) put(r, absAt(clo));
+    for (size_t r : {chiRef1, chiRef2}) put(r, absAt(chi));
+    for (const auto& f : fixes) {
+        uint32_t a = 0;
+        if (f.what == 0) a = f.k == 0 ? absAt(loop) : absAt(l + f.k);
+        else if (f.what == 1) a = absAt(clo);
+        else if (f.what == 2) a = absAt(chi);
+        else if (f.what == 3) a = absAt(words[f.k]);
+        else a = absAt(words[f.k] + 1);
+        put(f.off, a);
+    }
+    Logger::stream(LogLevel::DEBUG) << "__zp_init at $" << std::hex << zpInitAt_ << std::dec << " (6502 section copies)\n";
 }
 
 void O45Linker::patchZpInit() {

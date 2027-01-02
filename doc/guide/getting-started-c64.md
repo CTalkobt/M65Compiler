@@ -75,7 +75,7 @@ calling conventions. What changes is the machine.
 | Stack frames | the 45GS02's stack | a software stack, `__csp` at `$8E`/`$8F`, from `__soft_stack_top` (`$A000`) down; `-fhw-stack-frames` uses the 6502's 256-byte stack instead |
 | Floats | the BASIC 65 ROM | the C64's BASIC ROM (`float`/`double`, `<math.h>`, `printf`'s `%f`/`%e`/`%g`), except `*`: in RAM with the ROM's result bit for bit, about half the time (#1403); `__fixed` in software; `-ffast-float`: the RAM routines, the MEGA65's results (+ - twice as fast as the ROM's, `/` 15% faster; #1422) |
 | Zero page | the base page | the KERNAL's layout kept: `$02`-`$8F` saved at startup and restored at exit, `$F5`-`$FA` left to the KERNAL |
-| Far memory, DMA | `__far`, attic RAM, the DMA controller | none: `__far` is an error, and so is `[zp],z` in assembly |
+| Far memory, DMA | `__far`, attic RAM, the DMA controller | an REU's, through the far memory API (`<reu.h>`, attic RAM on a 16 MB one); `__far` is an error, and so is `[zp],z` in assembly |
 
 The default (ZP) calling convention links `c64.lib`; `-fno-zpcall` links `c64_stack.lib`. Recursion, `alloca`,
 variable-length arrays and `-fno-staticalloc` use the software stack. `-fundocumented` lets ca45 use the 6502's
@@ -106,9 +106,12 @@ chips where the MEGA65 has its own:
   `0x10000` (`pack45 --raw -d 0x6000 level.bin level.pk`): a stream for `$10000` or above gives `UNPACK_ERROR`
   ([pack45.md](../bin/pack45.md#on-the-c64)).
 - `<reu.h>`: a RAM Expansion Unit (a 17xx, an Ultimate's, a C64 Ultimate's built in, VICE's): `reu_init()`
-  finds it and counts its 64 KB banks; `reu_stash` / `reu_fetch` move bytes to and from it. After `reu_init`,
-  the far memory API (`<far_ptr.h>`, `<far_ops.h>`, `<far_string.h>`) works on it: far bank 0 is the C64's
-  RAM, banks 1-255 the REU's; `far_malloc`'s banks 4 and 5 need 512 KB. `memcpy`, `memmove` and `memset` of 32
+  finds it and counts its 64 KB banks (their bytes kept); `reu_stash` / `reu_fetch` move bytes to and from it.
+  The far memory API (`<far_ptr.h>`, `<far_ops.h>`, `<far_string.h>`, `<dma.h>`'s `dma_copy_far`) works on
+  it: far bank 0 is the C64's RAM, banks 1-255 the REU's; `far_malloc`'s banks 4 and 5 need 512 KB (it calls
+  `reu_init` the first time if the program has not). Attic RAM (`far_attic_enable`, `far_malloc(..,
+  BANK_ATTIC)`) is a 16 MB REU's top 8 MB, banks `$80`-`$FF` as on the MEGA65; a smaller REU has none (#1421).
+  `memcpy`, `memmove` and `memset` of 32
   bytes or more go through it (about 6 times as fast as the CPU's loops), in 1 KB chunks (`reu_chunk`), its
   bank 0 their scratch; `reu_mem(0)` turns that off. Without an REU, `reu_init` gives 0, `far_malloc` NULL,
   and the CPU does the copies.
@@ -248,8 +251,8 @@ the stack, not in static storage. ln45 stops with an error when it is missing.
 
 ## 5. What is not on the C64
 
-The MEGA65's own hardware has no C64 version: attic RAM, DMA (an REU stands in for far memory: `<reu.h>`
-above), `__far` variables and pointers (the CPU reaches 64 KB), the VIC-IV's modes (full colour,
+The MEGA65's own hardware has no C64 version: attic RAM and DMA (an REU stands in for far memory and attic
+RAM: `<reu.h>` above), `__far` variables and pointers (the CPU reaches 64 KB), the VIC-IV's modes (full colour,
 bitplanes, RRB), the audio mixer and DMA audio (the tune player's digi voices), Ethernet (`<net.h>` only on a C64
 Ultimate, above), overlays, the hypervisor calls. A program that calls them fails to link (or, for `__far`, to compile). Use `#ifdef
 __C64__` where one source builds for both machines.

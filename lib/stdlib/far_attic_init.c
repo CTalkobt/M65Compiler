@@ -2,6 +2,10 @@
 #include <far_ptr.h>
 #include <dma.h>
 #include <string.h>
+#ifdef __C64__
+#include <reu.h>
+extern unsigned char __reu_mem;
+#endif
 
 /* far_attic_init: the attic RAM allocator's setup (far_attic.c; a member
  * of its own, so a program can keep it out of the way, in an overlay) */
@@ -14,7 +18,9 @@ unsigned long __far_attic_bytes(unsigned int g);
 
 /* Code overlays kept in attic RAM (ln45 --overlay-store): from the first
  * file to the end of the last (crt0's weak defaults: bank 0, none) */
+#ifndef __C64__                     /* (the C64: no overlays) */
 extern char __ovl_attic_bank[], __ovl_attic_first[], __ovl_attic_last_bank[], __ovl_attic_last[];
+#endif
 
 #define ATTIC_BASE  0x8000000UL
 #define ATTIC_ORDER 23              /* 8 MB */
@@ -35,8 +41,19 @@ unsigned long far_attic_init(unsigned long first, unsigned long last, unsigned c
     __far_attic_avail_g = 0;
     if (order < FAR_ATTIC_MIN_ORDER || order > FAR_ATTIC_MAX_ORDER || !meta ||
         size < FAR_ATTIC_META_SIZE(order)) return 0;
+#ifdef __C64__
+    /* the C64 (#1421): attic RAM is a 16 MB REU's top 8 MB (c64/dma_far.s45);
+     * a smaller REU's banks there would be mirrors of its own */
+    if (!reu_banks()) {
+        unsigned char m = __reu_mem;
+        reu_init();
+        __reu_mem = m;              /* (memcpy's choice kept) */
+    }
+    if (reu_banks() < 256) return 0;
+#endif
     if (first < ATTIC_BASE) first = ATTIC_BASE;
     if (last > ATTIC_BASE + 0x7FFFFFUL) last = ATTIC_BASE + 0x7FFFFFUL;
+#ifndef __C64__
     /* never the overlays' store: the range is cut to the larger side */
     if ((unsigned int)__ovl_attic_bank) {
         unsigned long s = ((unsigned long)(unsigned int)__ovl_attic_bank << 16) | (unsigned int)__ovl_attic_first;
@@ -46,6 +63,7 @@ unsigned long far_attic_init(unsigned long first, unsigned long last, unsigned c
             else last = s - 1;
         }
     }
+#endif
     /* memory there: written and read back at both ends, the first written
      * again and the last unchanged (not a mirror) */
     if (last <= first || poke(first, 0x5A) != 0x5A || poke(last, 0xA5) != 0xA5 || poke(first, 0xC3) != 0xC3)

@@ -38,8 +38,10 @@ div
 dma_controller
 environ
 event_system
+far_attic
 far_attic_enable
 far_attic_hook
+far_attic_init
 floatmath
 float_rom_fns
 font_tgi

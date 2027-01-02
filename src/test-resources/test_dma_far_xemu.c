@@ -4,7 +4,8 @@
  *   [0] copy to $40000 and back (with a fill of $50000 between: no aliasing)
  *   [1] fill of 300 bytes at $50010: the bytes before and after unchanged
  *   [2] all 2000 bytes of colour RAM at $FF80000 (checked through $D800
- *       and by DMA beyond the $D800-$DBFF window)
+ *       and by DMA beyond the $D800-$DBFF window); the C64: its 1 KB at
+ *       $D800, and through the REU
  *   [3] a copy across a 64 KB boundary ($4FFF0-$5000F)
  *   [4] length 0 changes nothing
  *   [5] $AA sentinel
@@ -31,10 +32,19 @@ int main(void) {
     dma_copy_far(LIN(b), 0x50010UL, 200); ok = 1; for (i = 0; i < 200; i++) if (b[i] != 0x5A) ok = 0;
     dma_copy_far(LIN(b), 0x5013BUL, 2);
     OUT[1] = OUT[1] && ok && b[0] == 0x5A && b[1] == 0x22;
+#ifdef __C64__
+    /* [2] the C64 (#1421): its 1 KB of colour RAM at $D800 (the bus under
+     * $01: C64 to C64), filled, then out to the REU and back */
+    dma_fill_far(0xD800UL, 1024, 0x05);
+    dma_copy_far(0x40100UL, 0xD800UL + 1014, 10);
+    dma_copy_far(LIN(b), 0x40100UL, 10);
+    ok = 1; for (i = 0; i < 10; i++) if ((b[i] & 0x0F) != 5) ok = 0;
+#else
     /* [2] colour RAM $FF80000: all 2000 bytes */
     dma_fill_far(0xFF80000UL, 2000, 0x05);
     dma_copy_far(LIN(b), 0xFF80000UL + 1990, 10);
     ok = 1; for (i = 0; i < 10; i++) if (b[i] != 5) ok = 0;
+#endif
     OUT[2] = ok && (*(volatile unsigned char *)0xD800 & 0x0F) == 5 && (*(volatile unsigned char *)0xDBFF & 0x0F) == 5;
     /* [3] across a 64 KB boundary: $4FFF0..$5000F */
     dma_copy_far(0x4FFF0UL, LIN(a), 32);
