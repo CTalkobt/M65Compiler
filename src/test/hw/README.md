@@ -51,6 +51,24 @@ is not a failure.
 | `wide64_hw.c` | `test_wide_shiftdiv_xemu.c` run as it is, its result bytes sent to the PC (#960); the pattern for running any `*_xemu.c` test by hand: its results read by DMA, under the ROM at `$C000`. |
 | `path_hw.c` | `<path.h>`'s speed (#847): each bake ten times (Catmull-Rom through 5 points, one Bezier segment, a closed square of lines, a point every 2 pixels), 10000 `path_step` and `path_heading` calls; the ticks logged with `net_log` (`run_hw.sh`). |
 
+## The C64 cases on a C64 Ultimate (`run_c64u_hw.sh`, #1423)
+
+`U64_HOST=... U64_PASSWORD=... src/test/hw/run_c64u_hw.sh [--only NAME,...] [--verbose]` runs `test_c64.sh`'s cases
+(test_xemu.sh's that a C64 can run, and `src/test/c64_cases.txt`'s) on a real C64 Ultimate, one at a time, checked
+as `test_c64.sh` checks them on mmemu (`run_c64_cases.py --c64u HOST`):
+- Each case is compiled as `test_c64.sh` compiles it, then loaded without running (`deploy45 u64 --no-run`: the
+  Ultimate resets the C64 first).
+- The exit status at `$03FC` is the mailbox. The KERNAL's reset clears page 3, so `$A55A` is written there first,
+  and `RUN` is typed through the keyboard buffer. crt0_c64 writes `$FFFF` at its start and the exit status at the
+  end: the runner waits for `$A55A` to go, then for `$FFFF` (`C64U_CASE_TIMEOUT` seconds, 300: a real C64 runs at
+  1 MHz), and reads the results with `deploy45 u64 --peek`.
+- A case whose machine column sets mmemu up (an REU, SIDs) is skipped: on the device those are its menu settings.
+  Run it with the Ultimate as a stock C64 (turbo off, no REU), as its firmware starts.
+- The known failures are `c64_known_failures.txt`'s. Results: `build/hw/c64u/results.txt`; exit status 1 when a
+  case not on the list failed.
+- A local hardware gate, not CI: one device. `test_deploy45.sh` runs the same path against `u64_mock.py`
+  (mmemu's C64 behind the Ultimate's API).
+
 ## The runtime tests on a MEGA65 (`run_xemu_hw.sh`, #782)
 
 `src/test/hw/run_xemu_hw.sh [NAME_REGEX]` runs `make test-xemu`'s tests on the MEGA65, one at a time, checked as

@@ -256,7 +256,98 @@ struct Options {
     bool info = false;
     bool resetOnly = false;
     bool ether = false;        // m65mount --ether
+    // u64 memory (#1423): --poke, then --wait-mem, then --peek
+    long peekAddr = -1;        // --peek ADDR LEN
+    long peekLen = 0;
+    long pokeAddr = -1;        // --poke ADDR HEX
+    std::string pokeBytes;
+    long waitAddr = -1;        // --wait-mem ADDR [!]HEX
+    std::string waitBytes;
+    bool waitNot = false;      // (!: until the bytes differ)
 };
+
+// an address or length: $C0C0, 0xC0C0 or C0C0 (hex) for an address; a
+// length decimal unless it has $ / 0x
+long parseNum(const std::string& v, bool hexDefault) {
+    std::string t = v;
+    int base = hexDefault ? 16 : 10;
+    if (!t.empty() && t[0] == '$') { t = t.substr(1); base = 16; }
+    else if (t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) { t = t.substr(2); base = 16; }
+    if (t.empty()) return -1;
+    char* end = nullptr;
+    long n = std::strtol(t.c_str(), &end, base);
+    return *end ? -1 : n;
+}
+
+// hex digits (spaces, '$' and commas ignored) to bytes; false if odd or not hex
+bool parseHexBytes(const std::string& v, std::string& out) {
+    std::string d;
+    for (char c : v) {
+        if (c == ' ' || c == ',' || c == '$') continue;
+        if (!std::isxdigit((unsigned char)c)) return false;
+        d += c;
+    }
+    if (d.empty() || d.size() % 2) return false;
+    out.clear();
+    for (size_t i = 0; i < d.size(); i += 2) out += (char)std::strtol(d.substr(i, 2).c_str(), nullptr, 16);
+    return true;
+}
+
+std::string addr4(long a) {
+    char h[8];
+    snprintf(h, sizeof h, "$%04lX", a & 0xFFFF);
+    return h;
+}
+
+std::string hexOf(const std::string& b) {
+    std::string s;
+    char h[4];
+    for (size_t i = 0; i < b.size(); i++) {
+        snprintf(h, sizeof h, "%s%02X", i ? " " : "", (unsigned char)b[i]);
+        s += h;
+    }
+    return s;
+}
+
+// --poke, --wait-mem, --peek (in that order): the C64's memory over the HTTP API
+int u64Memory(const Options& o, const std::string& host, const std::string& password, int timeout) {
+    std::string err;
+    if (o.pokeAddr >= 0) {
+        if (o.dryRun) std::cout << "PUT machine:writemem " << addr4(o.pokeAddr) << " " << hexOf(o.pokeBytes) << std::endl;
+        else if (!u64WriteMem(host, password, (unsigned)o.pokeAddr, o.pokeBytes, timeout, TOOL, err))
+            return fail("u64: --poke: " + err);
+    }
+    if (o.waitAddr >= 0) {
+        if (o.dryRun) std::cout << "GET machine:readmem " << addr4(o.waitAddr) << " until "
+                                << (o.waitNot ? "not " : "") << hexOf(o.waitBytes) << std::endl;
+        else {
+            // polled every 250 ms; each read's own wait is the smaller of 10 s and what is left
+            auto start = std::chrono::steady_clock::now();
+            std::string got;
+            for (;;) {
+                double left = timeout == 0 ? 1e9
+                              : timeout - std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                if (left <= 0)
+                    return fail("u64: --wait-mem: still " + hexOf(got) + " after " + std::to_string(timeout) + " s", 124);
+                int readWait = (int)std::max(1.0, std::min(10.0, left));
+                if (u64ReadMem(host, password, (unsigned)o.waitAddr, o.waitBytes.size(), readWait, TOOL, got, err)) {
+                    if ((got == o.waitBytes) != o.waitNot) break;
+                } else {
+                    LOG_INFO(TOOL, "--wait-mem: " << err << " (tried again)");
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+        }
+    }
+    if (o.peekAddr >= 0) {
+        if (o.dryRun) { std::cout << "GET machine:readmem " << addr4(o.peekAddr) << " " << o.peekLen << " bytes" << std::endl; return 0; }
+        std::string got;
+        if (!u64ReadMem(host, password, (unsigned)o.peekAddr, (size_t)o.peekLen, timeout, TOOL, got, err))
+            return fail("u64: --peek: " + err);
+        std::cout << hexOf(got) << std::endl;
+    }
+    return 0;
+}
 
 int cmdM65Ether(const Options& o) {
     if (o.file.empty()) return fail("m65ether: no program (deploy45 m65ether [options] prog.prg)");
@@ -344,6 +435,10 @@ int cmdU64(const Options& o) {
     if (host.empty()) return fail("u64: no host (-i HOST or U64_HOST)");
     std::string password = o.password.empty() ? envOr("U64_PASSWORD", "") : o.password;
     int timeout = o.timeout < 0 ? 30 : o.timeout;
+    const bool memory = o.peekAddr >= 0 || o.pokeAddr >= 0 || o.waitAddr >= 0;
+    if (memory && (!o.file.empty() || o.info || o.resetOnly))
+        return fail("u64: --peek / --poke / --wait-mem go alone (no file, --info or --reset)");
+    if (memory) return u64Memory(o, host, password, timeout);
     std::string method = "POST", path, body, what;
     if (o.info) {
         method = "GET"; path = "v1/info"; what = "info";
@@ -440,7 +535,7 @@ void usage() {
         "                         this computer while deploy45 runs (m65 -d, serial)\n"
         "  u64       <file>       an Ultimate 64 over its HTTP API: a PRG run (or --no-run:\n"
         "                         loaded), a CRT started, a SID played, a d64/d71/d81/g64/\n"
-        "                         g71 mounted; --info, --reset\n"
+        "                         g71 mounted; --info, --reset; --peek, --poke, --wait-mem\n"
         "\n"
         "Options:\n"
         "  -i, --host HOST        the MEGA65's address (etherload / mega65_ftp -i; default\n"
@@ -464,6 +559,12 @@ void usage() {
         "  --song N               u64: a SID's song number\n"
         "  --info                 u64: the device's information (v1/info)\n"
         "  --reset                u64: reset the machine (with no file)\n"
+        "  --poke ADDR HEX        u64: write bytes (C0C0 or $C0C0; \"FF FF\" or FFFF)\n"
+        "  --wait-mem ADDR [!]HEX u64: wait until the bytes at ADDR are HEX (with !: until\n"
+        "                         they are not), polled every 250 ms; exit status 124 after\n"
+        "                         --timeout\n"
+        "  --peek ADDR LEN        u64: print LEN bytes (hex) from ADDR (as the CPU sees them)\n"
+        "                         (with no file; --poke, then --wait-mem, then --peek)\n"
         "  --tool PATH            the mega65-tools program to run (or $ETHERLOAD, $M65,\n"
         "                         $MEGA65_FTP; else the PATH, ~/mega65-tools)\n"
         "  --timeout SEC          give up after SEC seconds (0: never; default 60 for\n"
@@ -513,6 +614,28 @@ int main(int argc, char** argv) {
         else if (a == "--song") o.song = value("a number");
         else if (a == "--info") o.info = true;
         else if (a == "--tool") o.tool = value("a path");
+        else if (a == "--peek") {
+            std::string ad = value("an address and a length"), ln = value("a length");
+            o.peekAddr = parseNum(ad, true);
+            o.peekLen = parseNum(ln, false);
+            if (o.peekAddr < 0 || o.peekAddr > 0xFFFF) return fail("--peek: not an address ($0000-$FFFF): " + ad);
+            if (o.peekLen < 1 || o.peekAddr + o.peekLen > 0x10000) return fail("--peek: not a length in the 64 KB: " + ln);
+        }
+        else if (a == "--poke") {
+            std::string ad = value("an address and hex bytes"), by = value("hex bytes");
+            o.pokeAddr = parseNum(ad, true);
+            if (o.pokeAddr < 2 || o.pokeAddr > 0xFFFF) return fail("--poke: not an address ($0002-$FFFF): " + ad);
+            if (!parseHexBytes(by, o.pokeBytes)) return fail("--poke: not hex bytes: " + by);
+            if (o.pokeAddr + (long)o.pokeBytes.size() > 0x10000) return fail("--poke: past $FFFF");
+        }
+        else if (a == "--wait-mem") {
+            std::string ad = value("an address and hex bytes"), by = value("hex bytes");
+            o.waitAddr = parseNum(ad, true);
+            o.waitNot = !by.empty() && by[0] == '!';
+            if (o.waitAddr < 0 || o.waitAddr > 0xFFFF) return fail("--wait-mem: not an address ($0000-$FFFF): " + ad);
+            if (!parseHexBytes(o.waitNot ? by.substr(1) : by, o.waitBytes)) return fail("--wait-mem: not hex bytes: " + by);
+            if (o.waitAddr + (long)o.waitBytes.size() > 0x10000) return fail("--wait-mem: past $FFFF");
+        }
         else if (a == "--timeout") {
             std::string v = value("seconds");
             char* end = nullptr;

@@ -34,6 +34,10 @@ bool u64Refused(const HttpResult& r);
 // file deleted from /Temp after), else in the URL
 bool u64WriteMem(const std::string& host, const std::string& password, unsigned addr, const std::string& bytes,
                  int timeoutSec, const std::string& agent, std::string& err);
+// len bytes at addr ($0000-$FFFF, as the CPU sees them) into out (GET
+// machine:readmem, 4 KB a request, each tried twice)
+bool u64ReadMem(const std::string& host, const std::string& password, unsigned addr, size_t len, int timeoutSec,
+                const std::string& agent, std::string& out, std::string& err);
 // READY. on the screen ($0400; up to 20 s)
 bool u64WaitReady(const std::string& host, const std::string& password, int timeoutSec, const std::string& agent,
                   std::string& err);

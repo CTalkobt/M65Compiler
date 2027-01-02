@@ -226,6 +226,39 @@ else
     echo "SKIP: u64 with uploads refused (no mmemu-cli, or no lib/build/c64)"
 fi
 
+# u64 --poke / --wait-mem / --peek (#1423) against the mock, then
+# run_c64_cases.py --c64u (the C64 hardware runner's path: load, $A55A at
+# the exit status, RUN typed, the waits, the results read) on two cases
+if [ -n "$MMEMU" ] && [ -f lib/build/c64/c64.lib ]; then
+    python3 src/test/u64_mock.py --mmemu "$MMEMU" > $T/mock.log 2>&1 &
+    MOCK=$!
+    for i in $(seq 100); do grep -q 'listening on' $T/mock.log && break; sleep 0.1; done
+    MP=$(sed -n 's/^listening on //p' $T/mock.log)
+    if [ -n "$MP" ]; then
+        H=127.0.0.1:$MP
+        if "$D45" u64 -i $H --poke 03FC 'A5 5A' > $T/out 2>&1 && [ "$("$D45" u64 -i $H --peek '$03FC' 2)" = "A5 5A" ]; then
+            pass "u64 --poke, --peek: the bytes written and read back"
+        else
+            fail "u64 --poke/--peek: $(head -c 300 $T/out)"
+        fi
+        "$D45" u64 -i $H --wait-mem 03FC A55A --timeout 5 > $T/out 2>&1 && w1=$? || w1=$?
+        "$D45" u64 -i $H --wait-mem 03FC '!A55A' --timeout 2 > $T/out2 2>&1 && w2=$? || w2=$?
+        [ $w1 = 0 ] && [ $w2 = 124 ] && grep -q "still A5 5A after 2 s" $T/out2 &&
+            pass "u64 --wait-mem: met at once; !HEX times out (124) while the bytes stay" ||
+            fail "u64 --wait-mem: $w1 $w2 $(cat $T/out $T/out2 | head -c 300)"
+        mkdir -p $T/c64u
+        printf 'test_a | src/test-resources/test_c64_zpvars.c | | C0C0 | 4 | 01 01 01 AA\ntest_b | src/test-resources/test_c64_zpvars.c | | C0C0 | 4 | 01 01 01 AB\n' > $T/c64u/cases.txt
+        : > $T/c64u/empty.txt
+        python3 src/test/run_c64_cases.py $T/c64u/empty.txt --c64u $H --out $T/c64u --extra $T/c64u/cases.txt > $T/out 2>&1
+        grep -q "1 passed, 1 failed" $T/out && grep -q "FAIL (run): test_b: got 01 01 01 AA, want 01 01 01 AB" $T/out &&
+            pass "run_c64_cases.py --c64u: a case run and checked on the (mock) Ultimate" ||
+            fail "run_c64_cases.py --c64u: $(head -c 400 $T/out)"
+    else
+        fail "u64 memory: the mock did not start ($(cat $T/mock.log))"
+    fi
+    kill $MOCK 2>/dev/null; wait $MOCK 2>/dev/null
+fi
+
 # u64's PRG upload deleted from the Ultimate's /Temp afterwards (each POST
 # body stays there, firmware 3.14; about 300 and uploads are refused): the
 # mock's FTP server (--ftp) and /Temp; --keep-temp leaves it

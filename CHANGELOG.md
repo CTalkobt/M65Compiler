@@ -4,6 +4,16 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### The C64 cases on a C64 Ultimate (#1423)
+
+- `deploy45 u64` adds `--poke ADDR HEX`, `--wait-mem ADDR [!]HEX` and `--peek ADDR LEN`: the C64's memory
+  through the Ultimate's HTTP API (`machine:writemem`, `machine:readmem`). `--wait-mem` polls every 250 ms and
+  gives exit status 124 after `--timeout`.
+- `src/test/hw/run_c64u_hw.sh` (`run_c64_cases.py --c64u HOST`) runs test_c64.sh's cases on the device, one at a
+  time, checked as on mmemu. Its mailbox is the exit status at `$03FC`: `$A55A` written after loading (the
+  KERNAL's reset clears page 3), RUN typed, then the waits for crt0's `$FFFF` and the status.
+- `test_deploy45.sh` tests both against `u64_mock.py`.
+
 ### CI: the C64 tests (#1424)
 
 A new workflow, `.github/workflows/c64.yml`, runs `src/test/test_c64.sh` on every push and pull request to main. It
