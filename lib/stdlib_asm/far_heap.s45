@@ -33,6 +33,7 @@ SYSTEM_ALLOC5 = $02AF
 
 #ifdef __C64__
 .extern ___reu_banks        ; (the C64: banks 4 and 5 of the REU, reu.s45)
+.extern _reu_init, ___reu_mem
 #endif
 .global _far_malloc, _far_free, _far_reserve, _far_unreserve
 .global ___far_screen
@@ -89,6 +90,22 @@ proc __fh_sel
 #ifdef __C64__
     ldx ___reu_banks+1      ; (16 MB: every bank)
     bne @in
+    ldx ___reu_banks
+    bne @cmp
+    pha                     ; none counted yet: reu_init, the first time
+    tya                     ; (again while none is found; it keeps the
+    pha                     ; banks' bytes, and memcpy's choice here, #1421)
+    lda ___reu_mem
+    pha
+    jsr _reu_init
+    pla
+    sta ___reu_mem
+    pla
+    tay
+    pla
+    ldx ___reu_banks+1
+    bne @in
+@cmp:
     cmp ___reu_banks        ; the REU's banks: none past its end
     bcs @no
 @in:

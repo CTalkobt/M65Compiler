@@ -12,6 +12,10 @@
 ; the end down when the destination is above the source: overlap kept).
 ; reu_init must have found an REU (nothing checks it here). A length of 0
 ; does nothing.
+;
+; Attic RAM's addresses ($8000000-$87FFFFF, far_ptr.h's banks $80-$FF) are
+; the REU's top 8 MB, $800000-$FFFFFF (a 16 MB REU: far_attic_init finds
+; none on a smaller one, #1421).
 
     .cpu 6502
 
@@ -44,6 +48,24 @@ proc ___dma_copy_far
     bne @go
     rts
 @go:
+    lda $13                 ; attic RAM: the REU's top 8 MB
+    cmp #$08
+    bne @ad
+    lda $12
+    ora #$80
+    sta $12
+    lda #0
+    sta $13
+@ad:
+    lda $17                 ; attic RAM: the REU's top 8 MB
+    cmp #$08
+    bne @as
+    lda $16
+    ora #$80
+    sta $16
+    lda #0
+    sta $17
+@as:
     lda $12
     ora $13
     bne @dreu
@@ -251,6 +273,15 @@ proc ___dma_fill_far
     lda $14
     ora $15
     beq @out
+    lda $13                 ; attic RAM: the REU's top 8 MB
+    cmp #$08
+    bne @ad
+    lda $12
+    ora #$80
+    sta $12
+    lda #0
+    sta $13
+@ad:
     lda $12
     ora $13
     bne @reu
