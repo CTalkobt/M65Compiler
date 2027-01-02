@@ -19,7 +19,7 @@ fail() { echo "FAIL: $1"; failed=$((failed + 1)); }
 for f in $F/*.c; do
     n=$(basename $f .c)
     opts=""
-    case $n in io_personality|io_knock) opts="--profile=standalone" ;; esac
+    case $n in io_personality|io_knock) opts="--profile=standalone" ;; c64_*) opts="--target=c64" ;; esac
     # (a line can expect several findings)
     want=$(grep -n "EXPECT mega65-" $f | awk -F: '{ l = $1; s = $0
         while (match(s, /EXPECT mega65-[a-z0-9-]+/)) { print l, substr(s, RSTART + 7, RLENGTH - 7); s = substr(s, RSTART + RLENGTH) } }' | sort)

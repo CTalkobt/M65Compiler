@@ -10727,6 +10727,13 @@ function cpuOf(text, asflags) {
   }
   return cpu;
 }
+function functionMarkdown(f, c64) {
+  const note = c64 && f.mega65Only ? "\n\n(MEGA65 only): not in the C64's library (--target=c64)" : "";
+  return `\`\`\`c
+${f.signature}
+\`\`\`
+${f.doc ? f.doc + "\n\n" : ""}<${f.header}>${note}`;
+}
 function machineOf(cpu) {
   return cpu === "45gs02" ? "mega65" : "c64";
 }
@@ -11827,10 +11834,7 @@ ${p.description}`;
 
 ${k.description}`;
     const f = this.data.functions.get(word);
-    if (f) return `\`\`\`c
-${f.signature}
-\`\`\`
-${f.doc ? f.doc + "\n\n" : ""}<${f.header}>`;
+    if (f) return functionMarkdown(f, cpuOf("", this.asflags()) === "c64");
     return null;
   }
   /** x.name / p->name: the member's declaration */
@@ -11909,6 +11913,8 @@ var CompletionProvider = class {
     this.index = index;
     this.asflags = asflags;
     this.cItems = [];
+    /** the library functions the C64's library has not (left out under --target=c64; #1425) */
+    this.mega65Only = /* @__PURE__ */ new Set();
     /** the instructions by CPU, the ROM and I/O names by machine (#1309) */
     this.asmItems = /* @__PURE__ */ new Map();
     this.machineItems = /* @__PURE__ */ new Map();
@@ -11924,6 +11930,7 @@ var CompletionProvider = class {
       });
     }
     for (const f of data.functions.values()) {
+      if (f.mega65Only) this.mega65Only.add(f.name);
       this.cItems.push({
         label: f.name,
         kind: import_node3.CompletionItemKind.Function,
@@ -12011,7 +12018,9 @@ var CompletionProvider = class {
         if (params.context?.triggerCharacter === "." || params.context?.triggerCharacter === ">") return [];
       }
       if (params.context?.triggerCharacter === ">") return [];
-      items = [...this.cItems, ...this.symbols(document.uri, false)];
+      const c64 = cpuOf("", this.asflags()) === "c64";
+      const lib = c64 ? this.cItems.filter((i) => !this.mega65Only.has(i.label)) : this.cItems;
+      items = [...lib, ...this.symbols(document.uri, false)];
     }
     return this.filter(items, prefix);
   }

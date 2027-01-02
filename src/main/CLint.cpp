@@ -328,6 +328,11 @@ struct BlockConsts {
         if (i.op != Op::STORE || slot(i.src2)) return false;
         return known(i.src2, a);
     }
+    // the address a LOAD reads (false: a local slot, or not known)
+    bool loadAddr(const ir::Inst& i, int64_t& a) const {
+        if (i.op != Op::LOAD || slot(i.src1)) return false;
+        return known(i.src1, a);
+    }
     void step(const ir::Inst& i) {
         int64_t a, b;
         if (i.op == Op::STORE) {
@@ -353,6 +358,63 @@ struct BlockConsts {
         else val.erase(i.dest.vregId);
     }
 };
+
+// the C64's rules on the addresses a file's code reads and writes (#1425;
+// al45's too, AsmLint.cpp)
+void c64Addresses(Context& c, const ir::Module& m) {
+    for (const auto& fn : m.functions) {
+        ir::SourceLoc last;
+        for (const auto& blk : fn.blocks) {
+            BlockConsts k(fn);
+            for (const auto& i : blk.insts) {
+                if (i.loc.valid()) last = i.loc;
+                const ir::SourceLoc& at = i.loc.valid() ? i.loc : last;
+                int64_t a;
+                bool st = k.storeAddr(i, a);
+                if (st || k.loadAddr(i, a)) {
+                    a &= 0xFFFF;
+                    if (st && a <= 0x01)
+                        c.report("mega65-c64-cpu-port", at.file, at.line, at.column,
+                                 std::string("a store to ") + (a ? "$01, the 6510's port (the ROMs and I/O banked in)"
+                                                                 : "$00, the 6510's data direction register") +
+                                     ": the KERNAL, BASIC's floats and the library expect it as crt0 left it");
+                    if (st && a >= 0x90 && a <= 0xFA)
+                        c.report("mega65-c64-kernal-zp", at.file, at.line, at.column,
+                                 "a store to " + hex4(a) + ", the KERNAL's zero page ($90-$FA): its interrupt and its "
+                                 "routines use it; the program's is $02-$8F and $FB-$FE");
+                    if ((a >= 0xD02F && a <= 0xD07F) || (a >= 0xD600 && a <= 0xD7FF))
+                        c.report("mega65-c64-mega65-io", at.file, at.line, at.column,
+                                 hex4(a) + " is a MEGA65 register" +
+                                     (a <= 0xD07F ? std::string(" (VIC-III/IV): on a C64 the VIC-II's registers repeat there")
+                                                  : std::string(": on a C64 $D600-$D7FF repeats the SID (or holds a second SID)")));
+                }
+                k.step(i);
+            }
+        }
+    }
+    // far memory in the file with main and no reu_init
+    const ir::Function* mainFn = nullptr;
+    bool reuInit = false;
+    ir::SourceLoc farAt;
+    for (const auto& fn : m.functions) {
+        if (fn.name == "_main") mainFn = &fn;
+        for (const auto& blk : fn.blocks)
+            for (const auto& i : blk.insts) {
+                bool far = i.op == Op::FAR_LOAD || i.op == Op::FAR_STORE;
+                if (isCall(i) && i.src1.kind == OperandKind::GLOBAL) {
+                    const std::string& n = i.src1.name;
+                    if (n == "_reu_init") reuInit = true;
+                    far = far || n.rfind("_far_", 0) == 0 || n.rfind("___far_", 0) == 0 ||
+                          n == "___dma_copy_far" || n == "___dma_fill_far";
+                }
+                if (far && !farAt.valid() && i.loc.valid()) farAt = i.loc;
+            }
+    }
+    if (mainFn && farAt.valid() && !reuInit)
+        c.report("mega65-c64-far-no-reu", farAt.file, farAt.line, farAt.column,
+                 "far memory on the C64 is an REU's, but this file's main never calls reu_init (<reu.h>): "
+                 "call it, and check it found one, before the first far access");
+}
 
 void dmaAndKnock(Context& c, const ir::Module& m) {
     bool knock = false;
@@ -600,7 +662,8 @@ void unpackFormats(Context& c, const ir::Module& m) {
 
 void runIR(Context& c, const ir::Module& m, TranslationUnit& unit) {
     unpackFormats(c, m);
-    dmaAndKnock(c, m);
+    if (c.c64) c64Addresses(c, m);
+    else dmaAndKnock(c, m);
     callGraphRules(c, m);
     if (c.engine->levelOf("mega65-wide-arith") != lint::Level::Off)
         for (const auto& f : m.functions) wideArith(c, f);

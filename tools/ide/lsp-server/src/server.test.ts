@@ -218,6 +218,20 @@ describe('reference data', () => {
       flags = ['--target=c64'];
       assert.match(h(' ldz #1', 0, 2), /lowered/);
       assert.match(h(' jsr CHROUT', 0, 7), /\$FFD2/);
+      // the C64's library (#1425): a MEGA65-only function left out of C completion, and said so on hover
+      const cdoc = (text: string) => TextDocument.create(pathToFileURL(path.join(ws, 'a.c')).toString(), 'c', 1, text);
+      const cLabels = (text: string, ch: number) =>
+        comp.onCompletion({ textDocument: { uri: '' }, position: { line: 0, character: ch } }, cdoc(text)).map((i) => i.label);
+      const cHover = (text: string, ch: number) =>
+        (hov.onHover({ textDocument: { uri: '' }, position: { line: 0, character: ch } }, cdoc(text))?.contents as { value: string })?.value ?? '';
+      assert.ok(data.functions.get('bob_init')!.mega65Only && !data.functions.get('printf')!.mega65Only);
+      assert.ok(!cLabels('bob_in', 6).includes('bob_init'));
+      assert.ok(cLabels('print', 5).includes('printf'));
+      assert.match(cHover('bob_init();', 3), /MEGA65 only/);
+      assert.doesNotMatch(cHover('printf();', 3), /MEGA65 only/);
+      flags = [];
+      assert.ok(cLabels('bob_in', 6).includes('bob_init'));
+      assert.doesNotMatch(cHover('bob_init();', 3), /MEGA65 only/);
     } finally {
       fs.rmSync(ws, { recursive: true, force: true });
     }

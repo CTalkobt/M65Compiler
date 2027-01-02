@@ -4,6 +4,18 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### al45 / cl45 and the language server: the C64's rules (#1425)
+
+- Under `--target=c64` al45 and cl45 check the C64's rules: `mega65-c64-cpu-port` (a write to `$01`, the 6510's
+  port, or `$00`), `mega65-c64-kernal-zp` (a write to the KERNAL's zero page `$90`-`$FA`, cc45 profile),
+  `mega65-c64-mega65-io` (a MEGA65 register, `$D02F`-`$D07F` or `$D600`-`$D7FF`), and cl45's
+  `mega65-c64-far-no-reu` (far memory in main's file with no `reu_init` call). The MEGA65's rules on the base
+  page register, the 16-bit stack, DMA and the I/O knock are not checked there.
+- The language server's library table marks the functions the C64's library has not (`mega65Only`, from
+  `lib/build/c64/c64.lib`): with `m65.target` `c64` completion leaves them out and hover says so. The per-CPU
+  instruction data was #1309's.
+- New fixtures `al45/c64_rules.s45`, `cl45/c64_rules.c`, `cl45/c64_reu.c`.
+
 ### cc45: a[K + i] as a+K,y; a constant pointer's p[i] as $nnnn,y (#1417)
 
 - `a[K + i]`, with `a` at a link-time address, `K` a constant and `i` a byte, already had `K` folded into the

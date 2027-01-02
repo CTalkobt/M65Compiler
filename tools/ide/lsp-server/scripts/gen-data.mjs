@@ -12,7 +12,8 @@
 //   data/pragmas.json          cc45's pragmas (doc/bin/cc45.md's table)
 //   data/stdlib-functions.json the library's functions: the prototypes of
 //                              lib/include/*.h that lib/build/c45.lib defines
-//                              (bin/ar45 s), with the comment above each
+//                              (bin/ar45 s), with the comment above each;
+//                              mega65Only: not in lib/build/c64/c64.lib (#1425)
 //
 //   node scripts/gen-data.mjs [repository root]   (npm run gen-data)
 //
@@ -193,11 +194,11 @@ function directives() {
 
 // ---------------------------------------------------------------- library
 
-function libraryExports() {
+function libraryExports(name = 'c45.lib') {
   const ar = path.join(ROOT, 'bin', 'ar45');
-  const lib = path.join(ROOT, 'lib', 'build', 'c45.lib');
+  const lib = path.join(ROOT, 'lib', 'build', name);
   if (!fs.existsSync(ar) || !fs.existsSync(lib)) {
-    throw new Error('bin/ar45 and lib/build/c45.lib are needed (make && make lib)');
+    throw new Error(`bin/ar45 and lib/build/${name} are needed (make && make lib)`);
   }
   const set = new Set();
   for (const line of execFileSync(ar, ['s', lib], { encoding: 'utf-8' }).split('\n')) {
@@ -209,6 +210,8 @@ function libraryExports() {
 
 function stdlib() {
   const exported = libraryExports();
+  const c64 = libraryExports('c64/c64.lib');
+  const onC64 = (name) => c64.has('_' + name) || c64.has(name);
   const dir = path.join(ROOT, 'lib', 'include');
   const out = [];
   const seen = new Set();
@@ -224,7 +227,9 @@ function stdlib() {
       seen.add(name);
       const doc = (comment || '').replace(/^\s*\/\*+\s?|\s*\*+\/\s*$/g, '').replace(/^\s*\/\/\s?/gm, '')
         .split('\n').map((l) => l.replace(/^\s*\*\s?/, '')).join(' ').replace(/\s+/g, ' ').trim();
-      out.push({ name, header, signature: decl.replace(/\s+/g, ' ').replace(/\s*;$/, '').trim(), doc });
+      const f = { name, header, signature: decl.replace(/\s+/g, ' ').replace(/\s*;$/, '').trim(), doc };
+      if (!onC64(name)) f.mega65Only = true;
+      out.push(f);
     }
   }
   // the names programs call: #define unpack __unpack, #define dma_copy_far(d, s, n) __dma_copy_far(...)
@@ -237,11 +242,13 @@ function stdlib() {
       if (!f || seen.has(alias)) continue;
       seen.add(alias);
       const sig = f.signature.replace(new RegExp(`\\b${target}\\b`), alias);
-      out.push({ name: alias, header, signature: params ? `${sig}  /* macro ${alias}${params} */` : sig, doc: f.doc });
+      const a = { name: alias, header, signature: params ? `${sig}  /* macro ${alias}${params} */` : sig, doc: f.doc };
+      if (f.mega65Only) a.mega65Only = true;
+      out.push(a);
     }
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
-  return { generatedFrom: 'lib/include/*.h, lib/build/c45.lib', functions: out };
+  return { generatedFrom: 'lib/include/*.h, lib/build/c45.lib, lib/build/c64/c64.lib', functions: out };
 }
 
 // ---------------------------------------------------------------- pragmas

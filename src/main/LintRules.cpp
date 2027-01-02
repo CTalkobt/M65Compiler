@@ -61,8 +61,35 @@ void registerRules(lint::Engine& e) {
            "Function attributes (.func_flags) in an unnamed proc: ignored",
            ".func_flags attaches to the global symbol 'proc <name>' names; in a bare 'proc' it is dropped.\n"
            "Name the function: proc <name> (and .global <name>)."});
+    registerC64Rules(e);
     registerFlowRules(e);
     asmstyle::registerRules(e);   // (mega65-style-*, off until enabled: #611)
+}
+
+// the C64's rules (--target=c64, #1425), al45's and cl45's
+void registerC64Rules(lint::Engine& e) {
+    using L = lint::Level;
+    e.add({"mega65-c64-cpu-port", L::Warning, "all",
+           "A write to the 6510's port ($01) or its data direction register ($00) in a C64 program",
+           "$01 banks the BASIC ROM, the KERNAL and I/O in and out. cc45's C64 programs run with it as crt0\n"
+           "found it (normally $37): the KERNAL, its interrupt, BASIC's float routines and the library's\n"
+           "I/O need their ROMs and I/O in. Code that banks them out for a while saves $01, masks interrupts\n"
+           "(sei) and puts it back before the next ROM call or cli: say so with NOLINT(mega65-c64-cpu-port).\n"
+           "$00 sets which of the port's bits are outputs; changing it is almost never meant."});
+    e.add({"mega65-c64-kernal-zp", L::Warning, "cc45",
+           "A write to the KERNAL's zero page ($90-$FA) in a C64 program that keeps the KERNAL",
+           "The C64's KERNAL and its interrupt keep their variables in $90-$FA (the status, the keyboard\n"
+           "buffer, the cursor, the current device ...). cc45's C64 programs keep the KERNAL running, so\n"
+           "they have $02-$8F and $FB-$FE (cc45 places its own there, Target.hpp). A write that means to\n"
+           "change a KERNAL variable (lda #0 / sta $C6 empties the keyboard buffer) is fine: say so with\n"
+           "NOLINT(mega65-c64-kernal-zp)."});
+    e.add({"mega65-c64-mega65-io", L::Warning, "all",
+           "A MEGA65 register ($D02F-$D07F, $D600-$D7FF) in a C64 program",
+           "The VIC-III/IV's registers ($D02F-$D07F), the MEGA65's UART, hypervisor, DMA and math unit\n"
+           "($D600-$D7FF) do not exist on a C64: there the VIC-II's 47 registers repeat every $40 and the\n"
+           "SID's repeat through $D400-$D7FF (or a second SID sits there, as sid_detect finds). Use the\n"
+           "library (<c64.h>, <reu.h> for far memory and DMA, the software math routines) or build for the\n"
+           "MEGA65. A second SID at $D600-$D7FF is reached on purpose: NOLINT(mega65-c64-mega65-io)."});
 }
 
 void registerFlowRules(lint::Engine& e) {
@@ -168,6 +195,13 @@ namespace clint {
 
 void registerRules(lint::Engine& e) {
     using L = lint::Level;
+    asmlint::registerC64Rules(e);   // (the C64's rules on addresses, al45's too: #1425)
+    e.add({"mega65-c64-far-no-reu", L::Info, "cc45",
+           "Far memory or DMA in a C64 program whose main never calls reu_init",
+           "On the C64 far pointers, far_malloc and dma_copy_far / dma_fill_far are an REU's transfers\n"
+           "(<reu.h>): reu_init must have found one first, and nothing checks it later. Reported in the file\n"
+           "that defines main when the file uses far memory and never calls reu_init (cl45 sees one file:\n"
+           "a call made in another, before this file's far use, is not seen)."});
     e.add({"mega65-dma-trigger-order", L::Warning, "all",
            "A DMA list address byte written after the trigger register",
            "Writing $D700 (or $D705, the enhanced list's low byte) starts the DMA job with the list address\n"

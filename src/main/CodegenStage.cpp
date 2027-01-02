@@ -144,6 +144,7 @@ void CodegenStage::generateIR() {
     // cl45: the rules on the IR as written (before any pass)
     if (lint_) {
         lint_->staticAlloc = staticAlloc_;
+        lint_->c64 = target_ == "c64";
         clint::runIR(*lint_, *irModule_, *ast_);
     }
 

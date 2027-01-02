@@ -17,6 +17,8 @@ const MAX_ITEMS = 200;
 
 export class CompletionProvider {
   private cItems: CompletionItem[] = [];
+  /** the library functions the C64's library has not (left out under --target=c64; #1425) */
+  private mega65Only = new Set<string>();
   /** the instructions by CPU, the ROM and I/O names by machine (#1309) */
   private asmItems = new Map<Cpu, CompletionItem[]>();
   private machineItems = new Map<string, CompletionItem[]>();
@@ -34,6 +36,7 @@ export class CompletionProvider {
       });
     }
     for (const f of data.functions.values()) {
+      if (f.mega65Only) this.mega65Only.add(f.name);
       this.cItems.push({
         label: f.name,
         kind: CompletionItemKind.Function,
@@ -129,7 +132,10 @@ export class CompletionProvider {
         if (params.context?.triggerCharacter === '.' || params.context?.triggerCharacter === '>') return [];
       }
       if (params.context?.triggerCharacter === '>') return [];
-      items = [...this.cItems, ...this.symbols(document.uri, false)];
+      // (m65.target reaches both flag lists: --target=c64 in asflags is the C files' target too)
+      const c64 = cpuOf('', this.asflags()) === 'c64';
+      const lib = c64 ? this.cItems.filter((i) => !this.mega65Only.has(i.label)) : this.cItems;
+      items = [...lib, ...this.symbols(document.uri, false)];
     }
     return this.filter(items, prefix);
   }

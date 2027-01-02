@@ -42,6 +42,42 @@ bool isBranch(const std::string& m) {
     return b.count(m) || (m.size() == 4 && (m.compare(0, 3, "bbr") == 0 || m.compare(0, 3, "bbs") == 0));
 }
 
+// an instruction that writes its operand
+bool writes(const std::string& m) {
+    static const std::set<std::string> w = {"sta", "stx", "sty", "stz", "stq", "inc", "dec", "inw", "dew",
+                                            "asl", "lsr", "rol", "ror", "tsb", "trb", "asw", "row",
+                                            "slo", "rla", "sre", "rra", "sax", "dcp", "isc"};
+    return w.count(m) > 0;
+}
+
+std::string hex(uint32_t v, int digits) {
+    char b[12];
+    std::snprintf(b, sizeof b, "$%0*X", digits, v);
+    return b;
+}
+
+// the C64's rules on an instruction's absolute operand (#1425)
+void c64Rules(lint::Engine& e, const ST& s, const std::string& m, uint32_t v, const std::string& file) {
+    AddressingMode md = s.instr.mode;
+    bool direct = md == AddressingMode::BASE_PAGE || md == AddressingMode::BASE_PAGE_X ||
+                  md == AddressingMode::BASE_PAGE_Y || md == AddressingMode::ABSOLUTE ||
+                  md == AddressingMode::ABSOLUTE_X || md == AddressingMode::ABSOLUTE_Y;
+    if (direct && writes(m) && v <= 0x01)
+        e.report("mega65-c64-cpu-port", file, s.line, 1,
+                 "'" + m + " " + hex(v, 2) + "' writes the 6510's " + (v ? "port ($01: the ROMs and I/O banked in)"
+                                                                       : "data direction register ($00)") +
+                 ": the KERNAL, BASIC's floats and the library expect it as crt0 left it");
+    if (direct && writes(m) && v >= 0x90 && v <= 0xFA)
+        e.report("mega65-c64-kernal-zp", file, s.line, 1,
+                 "'" + m + " " + hex(v, 2) + "' writes the KERNAL's zero page ($90-$FA): its interrupt and its "
+                 "routines use it; the program's is $02-$8F and $FB-$FE");
+    if (m != "jsr" && m != "jmp" && ((v >= 0xD02F && v <= 0xD07F) || (v >= 0xD600 && v <= 0xD7FF)))
+        e.report("mega65-c64-mega65-io", file, s.line, 1,
+                 "'" + m + " " + hex(v, 4) + "' is a MEGA65 register" +
+                 (v <= 0xD07F ? std::string(" (VIC-III/IV): on a C64 the VIC-II's registers repeat there")
+                              : std::string(": on a C64 $D600-$D7FF repeats the SID (or holds a second SID)")));
+}
+
 }  // namespace
 
 std::string defaultProfile(const AssemblerParser&, bool relocMode) {
@@ -129,6 +165,11 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
         runFlow(e, p, mainFile, patchedStmts, suggest, &std::cout);
     }
 
+    // the C64 (--target=c64, #1425): no base page register, no 16-bit stack,
+    // no DMA or MEGA65 I/O; the MEGA65's rules on those are not checked and the
+    // C64's are
+    const bool c64 = p.getSymbolTable().count("__C64__") > 0;
+
     bool cle = false;                 // the file selects the 16-bit stack
     bool knock = false;               // a store to $D02F
     const ST* firstVic4 = nullptr;    // the first store to $D030-$D07F
@@ -205,8 +246,10 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
         uint32_t v = 0;
         bool hasV = operand(s, v);
 
+        if (c64 && hasV) c64Rules(e, s, m, v, file);
+
         // a stack read through page 1
-        if (hasV && v >= 0x0100 && v <= 0x01FF &&
+        if (hasV && !c64 && v >= 0x0100 && v <= 0x01FF &&
             (s.instr.mode == AddressingMode::ABSOLUTE_X || s.instr.mode == AddressingMode::ABSOLUTE_Y) &&
             (e.profile == "cc45" || cle))
             e.report("mega65-page1-stack", file, s.line, 1,
@@ -215,7 +258,7 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
                      "' reads page 1: under the 16-bit stack the stack is elsewhere (tsx; tsy; read through a pointer)");
 
         // DMA: an address byte after the trigger
-        if (isStore(m) && hasV) {
+        if (isStore(m) && hasV && !c64) {
             if (v == 0xD700 || v == 0xD705) {
                 lateDma.clear();   // (the bytes before it were this job's)
                 dmaTrigger = s.line;
@@ -232,7 +275,7 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
             op.erase(std::remove_if(op.begin(), op.end(), ::isspace), op.end());
             if (op == "__bp_rom") bpRom = true;
             else if (op == "__bp_prog") bpRom = false;
-            else if (hasV && v >= 0xE000 && v <= 0xFFFF && !bpRom && e.profile == "cc45") {
+            else if (hasV && v >= 0xE000 && v <= 0xFFFF && !bpRom && !c64 && e.profile == "cc45") {
                 char b[200];
                 std::snprintf(b, sizeof b, "'jsr $%04X' calls the ROM with the program's base page: "
                               "bracket it with jsr __bp_rom / jsr __bp_prog, or use __rom_call", v);
@@ -287,7 +330,7 @@ void run(lint::Engine& e, AssemblerParser& p, const std::string& mainFile, bool 
     }
 
     flushDma(true);
-    if (firstVic4 && !knock && e.profile == "standalone")
+    if (firstVic4 && !knock && !c64 && e.profile == "standalone")
         e.report("mega65-io-personality", fileOf(*firstVic4), firstVic4->line, 1,
                  "a MEGA65 I/O register is written, but nothing writes $47, $53 to $D02F (the knock that makes it visible)");
 

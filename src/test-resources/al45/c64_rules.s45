@@ -1,0 +1,29 @@
+; al45 --target=c64 (-c: the cc45 profile): the C64's rules (#1425), and the
+; MEGA65's on the base page register, the 16-bit stack, DMA and the I/O knock
+; not checked
+.global f, g
+    proc f
+    lda #$36
+    sta $01             ; EXPECT mega65-c64-cpu-port
+    lda $01             ; (a read: not reported)
+    lda #0
+    sta $c6             ; EXPECT mega65-c64-kernal-zp
+    inc $fa             ; EXPECT mega65-c64-kernal-zp
+    sta $fb             ; (the program's: $FB-$FE)
+    sta $8f             ; (the program's: $02-$8F)
+    lda $90             ; (a read of the status: not reported)
+    sta $d030           ; EXPECT mega65-c64-mega65-io
+    lda $d610           ; EXPECT mega65-c64-mega65-io
+    sta $d020           ; (the VIC-II's border)
+    sta $d418           ; (the SID)
+    rts
+    endproc
+    proc g
+    jsr $ffd2           ; (no base page register on the C64: not mega65-rom-call-bp)
+    lda $0101,x         ; (the 8-bit stack: not mega65-page1-stack)
+    lda #0
+    sta $01             ; NOLINT(mega65-c64-cpu-port): banked back below
+    lda #$37
+    sta $01             ; NOLINT(mega65-c64-cpu-port)
+    rts
+    endproc

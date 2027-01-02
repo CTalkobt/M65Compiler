@@ -1,7 +1,7 @@
 import { Hover, HoverParams, MarkupKind } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import * as fs from 'fs';
-import { ReferenceData, cpuOf, identAt, isAsm, machineOf, machineSymbolMarkdown, opcodeFor, opcodeMarkdown, wordAt } from './data';
+import { ReferenceData, cpuOf, functionMarkdown, identAt, isAsm, machineOf, machineSymbolMarkdown, opcodeFor, opcodeMarkdown, wordAt } from './data';
 import { WorkspaceIndex } from '../indexer/workspaceIndex';
 import { CSymbolScanner } from '../indexer/cSymbolScanner';
 import { Symbol } from '../indexer/symbolTypes';
@@ -64,7 +64,8 @@ export class HoverProvider {
     const k = this.data.keywords.get(word);
     if (k) return `**${k.name}** (${k.type})\n\n${k.description}`;
     const f = this.data.functions.get(word);
-    if (f) return `\`\`\`c\n${f.signature}\n\`\`\`\n${f.doc ? f.doc + '\n\n' : ''}<${f.header}>`;
+    // (m65.target reaches both flag lists: --target=c64 in asflags is the C files' target too)
+    if (f) return functionMarkdown(f, cpuOf('', this.asflags()) === 'c64');
     return null;
   }
 

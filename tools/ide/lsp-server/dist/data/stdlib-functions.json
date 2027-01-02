@@ -1,5 +1,5 @@
 {
- "generatedFrom": "lib/include/*.h, lib/build/c45.lib",
+ "generatedFrom": "lib/include/*.h, lib/build/c45.lib, lib/build/c64/c64.lib",
  "functions": [
   {
    "name": "__bcd_add16",
@@ -197,7 +197,8 @@
    "name": "__dma_copy_far_step",
    "header": "dma.h",
    "signature": "__fastcall__ void __dma_copy_far_step(unsigned long dst, unsigned long src, unsigned int len, unsigned char dst_step, unsigned char src_step)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "__dma_fill_far",
@@ -209,7 +210,8 @@
    "name": "__dma_fill_far_step",
    "header": "dma.h",
    "signature": "__fastcall__ void __dma_fill_far_step(unsigned long dst, unsigned int len, unsigned char val, unsigned char dst_step)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "__fpclassifyf",
@@ -233,7 +235,8 @@
    "name": "__hyppo_trap",
    "header": "hyppo.h",
    "signature": "extern void __hyppo_trap(void)",
-   "doc": "the library's trap: sta $D640 / clv / rts, every register its argument and result"
+   "doc": "the library's trap: sta $D640 / clv / rts, every register its argument and result",
+   "mega65Only": true
   },
   {
    "name": "__intN_add",
@@ -551,13 +554,15 @@
    "name": "bob_add",
    "header": "bob.h",
    "signature": "bob_t *bob_add(bob_set_t *s, unsigned char image, signed int x, signed int y, unsigned char depth)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "bob_anim",
    "header": "bob.h",
    "signature": "__fastcall__ void bob_anim(bob_t *b, const bob_anim_t *a)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "bob_animate",
@@ -575,25 +580,29 @@
    "name": "bob_chars_from_rows",
    "header": "bob.h",
    "signature": "unsigned long bob_chars_from_rows(bob_image_t *img, const unsigned char *rows, unsigned int w, unsigned int h, unsigned char bpp, unsigned long dst)",
-   "doc": "the same to bob_rrb's layout (BOB_FMT_CHARS) from dst rounded up to a multiple of 64 (bpp 8 or 4; colour 0 transparent); returns the address after it"
+   "doc": "the same to bob_rrb's layout (BOB_FMT_CHARS) from dst rounded up to a multiple of 64 (bpp 8 or 4; colour 0 transparent); returns the address after it",
+   "mega65Only": true
   },
   {
    "name": "bob_clip",
    "header": "bob.h",
    "signature": "void bob_clip(bob_set_t *s, signed int x1, signed int y1, signed int x2, signed int y2)",
-   "doc": "bob_blit: draw only inside (x1, y1)-(x2, y2) (kept to the screen); change it between bob_erase and bob_draw"
+   "doc": "bob_blit: draw only inside (x1, y1)-(x2, y2) (kept to the screen); change it between bob_erase and bob_draw",
+   "mega65Only": true
   },
   {
    "name": "bob_depth",
    "header": "bob.h",
    "signature": "__fastcall__ void bob_depth(bob_set_t *s, bob_t *b, unsigned char depth)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "bob_done",
    "header": "bob.h",
    "signature": "void bob_done(bob_set_t *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "bob_draw",
@@ -617,13 +626,15 @@
    "name": "bob_image_from_rows",
    "header": "bob.h",
    "signature": "unsigned long bob_image_from_rows(bob_image_t *img, const unsigned char *rows, unsigned int w, unsigned int h, unsigned char bpp, signed int transparent, unsigned long dst)",
-   "doc": "row-major 8-bit pixels (a C array from a picture) to the stripe layout at dst (bpp 8 or 4: two pixels a byte); img's tgi_image_t and fmt filled (hot spot and box 0); returns the address after it"
+   "doc": "row-major 8-bit pixels (a C array from a picture) to the stripe layout at dst (bpp 8 or 4: two pixels a byte); img's tgi_image_t and fmt filled (hot spot and box 0); returns the address after it",
+   "mega65Only": true
   },
   {
    "name": "bob_init",
    "header": "bob.h",
    "signature": "unsigned char bob_init(bob_set_t *s, const bob_driver_t *drv, bob_t *bobs, unsigned char *order, unsigned char max, const bob_image_t *images, unsigned char nimages, unsigned char erase)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "bob_overlap",
@@ -635,13 +646,15 @@
    "name": "bob_remove",
    "header": "bob.h",
    "signature": "void bob_remove(bob_set_t *s, bob_t *b)",
-   "doc": "NULL: full"
+   "doc": "NULL: full",
+   "mega65Only": true
   },
   {
    "name": "bob_save_size",
    "header": "bob.h",
    "signature": "unsigned int bob_save_size(const bob_set_t *s)",
-   "doc": "every bob erased; the sprites given back"
+   "doc": "every bob erased; the sprites given back",
+   "mega65Only": true
   },
   {
    "name": "bob_update",
@@ -815,19 +828,22 @@
    "name": "cbm_k_acptr",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char cbm_k_acptr(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_basin",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char cbm_k_basin(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_bsout",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_bsout(unsigned char c)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_chkin",
@@ -857,19 +873,22 @@
    "name": "cbm_k_ciout",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_ciout(unsigned char c)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_ckout",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char cbm_k_ckout(unsigned char lfn)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_clall",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_clall(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_close",
@@ -881,7 +900,8 @@
    "name": "cbm_k_clrch",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_clrch(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_clrchn",
@@ -893,25 +913,29 @@
    "name": "cbm_k_getin",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char cbm_k_getin(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_iobase",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned int cbm_k_iobase(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_listen",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_listen(unsigned char dev)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_load",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned int cbm_k_load(unsigned char flag, unsigned int addr)",
-   "doc": "LOAD (flag 0) or VERIFY (1) the file cbm_k_setlfs / cbm_k_setnam set up to addr: the end address, or addr on an error (_oserror set)"
+   "doc": "LOAD (flag 0) or VERIFY (1) the file cbm_k_setlfs / cbm_k_setnam set up to addr: the end address, or addr on an error (_oserror set)",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_open",
@@ -929,19 +953,22 @@
    "name": "cbm_k_save",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char cbm_k_save(unsigned int start, unsigned int end)",
-   "doc": "SAVE start up to end (not included): 0, or the KERNAL's error"
+   "doc": "SAVE start up to end (not included): 0, or the KERNAL's error",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_scnkey",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_scnkey(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_second",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_second(unsigned char addr)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_setlfs",
@@ -959,43 +986,50 @@
    "name": "cbm_k_settim",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_settim(unsigned long timer)",
-   "doc": "SETTIM ($FFDB) with timer in Q: A its low byte, X, Y, Z its high byte. The MEGA65's takes the time of day in packed BCD, A seconds, X minutes, Y hours, Z tenths: 0xTTHHMMSS, as its RDTIM returns in Q (__jsr(KERNAL_RDTIM).Q); not the C64's jiffies. As the KERNAL's, hours 0 and 12 are set wrong (#908): 0 as $00, not a time the CIA's 12-hour clock has, and 12 as 12 AM; to set those, write CIA 1's TOD registers ($DC0B hours with bit 7 PM, $DC0A, $DC09, $DC08: hours first, tenths last)"
+   "doc": "SETTIM ($FFDB) with timer in Q: A its low byte, X, Y, Z its high byte. The MEGA65's takes the time of day in packed BCD, A seconds, X minutes, Y hours, Z tenths: 0xTTHHMMSS, as its RDTIM returns in Q (__jsr(KERNAL_RDTIM).Q); not the C64's jiffies. As the KERNAL's, hours 0 and 12 are set wrong (#908): 0 as $00, not a time the CIA's 12-hour clock has, and 12 as 12 AM; to set those, write CIA 1's TOD registers ($DC0B hours with bit 7 PM, $DC0A, $DC09, $DC08: hours first, tenths last)",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_talk",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_talk(unsigned char dev)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_tksa",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_tksa(unsigned char addr)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_udtim",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_udtim(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_unlsn",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_unlsn(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_k_untlk",
    "header": "cbm.h",
    "signature": "__fastcall__ void cbm_k_untlk(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "cbm_load",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned int cbm_load(const char *name, unsigned char device, void *data)",
-   "doc": "The file name loaded from device to data (NULL: to the address in the file); the bytes loaded, 0 on an error (_oserror set)"
+   "doc": "The file name loaded from device to data (NULL: to the address in the file); the bytes loaded, 0 on an error (_oserror set)",
+   "mega65Only": true
   },
   {
    "name": "cbm_open",
@@ -1127,7 +1161,8 @@
    "name": "cbm_save",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char cbm_save(const char *name, unsigned char device, const void *data, unsigned int size)",
-   "doc": "size bytes at data saved to device as name: 0, or the KERNAL's error (also in _oserror)"
+   "doc": "size bytes at data saved to device as name: 0, or the KERNAL's error (also in _oserror)",
+   "mega65Only": true
   },
   {
    "name": "cbm_seek",
@@ -1763,7 +1798,8 @@
    "name": "far_attic_available",
    "header": "far_ptr.h",
    "signature": "unsigned long far_attic_available(void)",
-   "doc": "Bytes of attic RAM not handed out (0 when not enabled)"
+   "doc": "Bytes of attic RAM not handed out (0 when not enabled)",
+   "mega65Only": true
   },
   {
    "name": "far_attic_enable",
@@ -1775,7 +1811,8 @@
    "name": "far_attic_free",
    "header": "far_ptr.h",
    "signature": "void far_attic_free(far_ptr_t p)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "far_attic_hook",
@@ -1787,19 +1824,22 @@
    "name": "far_attic_init",
    "header": "far_ptr.h",
    "signature": "unsigned long far_attic_init(unsigned long first, unsigned long last, unsigned char order, unsigned char *meta, unsigned int size)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "far_attic_malloc",
    "header": "far_ptr.h",
    "signature": "far_ptr_t far_attic_malloc(unsigned long size)",
-   "doc": "Attic RAM directly (far_malloc(size, BANK_ATTIC), far_free, far_size_long without the chip RAM heap's code): a program that uses only attic RAM links just the attic allocator"
+   "doc": "Attic RAM directly (far_malloc(size, BANK_ATTIC), far_free, far_size_long without the chip RAM heap's code): a program that uses only attic RAM links just the attic allocator",
+   "mega65Only": true
   },
   {
    "name": "far_attic_size",
    "header": "far_ptr.h",
    "signature": "unsigned long far_attic_size(far_ptr_t p)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "far_calloc",
@@ -2117,61 +2157,71 @@
    "name": "fcm_cputs",
    "header": "conio.h",
    "signature": "__fastcall__ int fcm_cputs(int x, int y, const char *str, int fg, int bg)",
-   "doc": "A string from (x, y), wrapping at the right edge, '\\n' starting the next row; it stops at the bottom. 0, or -1 for NULL."
+   "doc": "A string from (x, y), wrapping at the right edge, '\\n' starting the next row; it stops at the bottom. 0, or -1 for NULL.",
+   "mega65Only": true
   },
   {
    "name": "fcm_disable",
    "header": "conio.h",
    "signature": "__fastcall__ void fcm_disable(void)",
-   "doc": "Back to the screen as it was (one byte a cell), with what is on it; the cache's memory is freed."
+   "doc": "Back to the screen as it was (one byte a cell), with what is on it; the cache's memory is freed.",
+   "mega65Only": true
   },
   {
    "name": "fcm_enable",
    "header": "conio.h",
    "signature": "__fastcall__ int fcm_enable(void)",
-   "doc": "Enable it, keeping what is on the screen. 1, or 0 when far_malloc finds no room in banks 4 and 5."
+   "doc": "Enable it, keeping what is on the screen. 1, or 0 when far_malloc finds no room in banks 4 and 5.",
+   "mega65Only": true
   },
   {
    "name": "fcm_fill_rect",
    "header": "conio.h",
    "signature": "__fastcall__ void fcm_fill_rect(int x1, int y1, int x2, int y2, int ch, int fg, int bg)",
-   "doc": "The rectangle (x1, y1)-(x2, y2), corners included and clipped to the screen, filled with ch in fg on bg"
+   "doc": "The rectangle (x1, y1)-(x2, y2), corners included and clipped to the screen, filled with ch in fg on bg",
+   "mega65Only": true
   },
   {
    "name": "fcm_getattr_xy",
    "header": "conio.h",
    "signature": "__fastcall__ int fcm_getattr_xy(int x, int y)",
-   "doc": "(bg << 4) | fg at (x, y)"
+   "doc": "(bg << 4) | fg at (x, y)",
+   "mega65Only": true
   },
   {
    "name": "fcm_is_enabled",
    "header": "conio.h",
    "signature": "__fastcall__ int fcm_is_enabled(void)",
-   "doc": "1 while enabled"
+   "doc": "1 while enabled",
+   "mega65Only": true
   },
   {
    "name": "fcm_putch",
    "header": "conio.h",
    "signature": "__fastcall__ void fcm_putch(int x, int y, int ch, int fg, int bg)",
-   "doc": "PETSCII character ch at (x, y) in colour fg on background bg (without fcm_enable, on the screen's background). The cursor stays; revers applies."
+   "doc": "PETSCII character ch at (x, y) in colour fg on background bg (without fcm_enable, on the screen's background). The cursor stays; revers applies.",
+   "mega65Only": true
   },
   {
    "name": "fcm_putglyph",
    "header": "conio.h",
    "signature": "__fastcall__ void fcm_putglyph(int x, int y, unsigned int n, int fg)",
-   "doc": "The program's own full-colour character n (256 or more: its 64 bytes, a byte a pixel, at n * 64 in the first 512 KB of chip RAM, such as bank 4 through far_malloc; pixel $00 the screen's background, $FF colour fg, others that palette entry) at (x, y); nothing without fcm_enable. getch_xy / fcm_getattr_xy do not know it; fcm_disable leaves a space."
+   "doc": "The program's own full-colour character n (256 or more: its 64 bytes, a byte a pixel, at n * 64 in the first 512 KB of chip RAM, such as bank 4 through far_malloc; pixel $00 the screen's background, $FF colour fg, others that palette entry) at (x, y); nothing without fcm_enable. getch_xy / fcm_getattr_xy do not know it; fcm_disable leaves a space.",
+   "mega65Only": true
   },
   {
    "name": "fcm_set_cache_size",
    "header": "conio.h",
    "signature": "__fastcall__ int fcm_set_cache_size(int glyphs)",
-   "doc": "The cache's size (1-256 glyphs) for the next fcm_enable; 0 while enabled or out of range."
+   "doc": "The cache's size (1-256 glyphs) for the next fcm_enable; 0 while enabled or out of range.",
+   "mega65Only": true
   },
   {
    "name": "fcm_set_line_color",
    "header": "conio.h",
    "signature": "__fastcall__ void fcm_set_line_color(int y, int fg, int bg)",
-   "doc": "Row y's characters recoloured: fg on bg"
+   "doc": "Row y's characters recoloured: fg on bg",
+   "mega65Only": true
   },
   {
    "name": "fdim",
@@ -2273,31 +2323,36 @@
    "name": "font_clip",
    "header": "font.h",
    "signature": "__fastcall__ void font_clip(signed int x0, signed int y0, signed int x1, signed int y1)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_draw_bitmap",
    "header": "font.h",
    "signature": "__fastcall__ signed int font_draw_bitmap(const font_t *f, unsigned long lin, unsigned int pitch, signed int x, signed int y, const char *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_draw_fcm",
    "header": "font.h",
    "signature": "__fastcall__ signed int font_draw_fcm(const font_t *f, unsigned long chars, signed int strip, signed int x, signed int y, const char *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_draw_ncm",
    "header": "font.h",
    "signature": "__fastcall__ signed int font_draw_ncm(const font_t *f, unsigned long chars, signed int strip, signed int x, signed int y, const char *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_draw_tall",
    "header": "font.h",
    "signature": "__fastcall__ void font_draw_tall(unsigned char on)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_draw_tgi",
@@ -2309,55 +2364,64 @@
    "name": "font_from",
    "header": "font.h",
    "signature": "__fastcall__ const font_t *font_from(font_t *f, unsigned long data)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_glyph_width",
    "header": "font.h",
    "signature": "__fastcall__ unsigned char font_glyph_width(const font_t *f, unsigned char c)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_install",
    "header": "font.h",
    "signature": "__fastcall__ void font_install(unsigned long charset, unsigned int bytes, unsigned long lin)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_load",
    "header": "font.h",
    "signature": "const font_t *font_load(const char *name, unsigned char len, unsigned long lin)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_put_cells",
    "header": "font.h",
    "signature": "__fastcall__ unsigned char font_put_cells(const font_t *f, unsigned long screen, unsigned int row_bytes, unsigned char col, unsigned char row, const char *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_ramp",
    "header": "font.h",
    "signature": "__fastcall__ void font_ramp(unsigned char first, unsigned char levels)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_select",
    "header": "font.h",
    "signature": "__fastcall__ void font_select(unsigned long lin)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_tall",
    "header": "font.h",
    "signature": "__fastcall__ void font_tall(unsigned char on)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "font_width",
    "header": "font.h",
    "signature": "__fastcall__ unsigned int font_width(const font_t *f, const char *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "fopen",
@@ -2459,7 +2523,8 @@
    "name": "get_tv",
    "header": "cbm.h",
    "signature": "__fastcall__ unsigned char get_tv(void)",
-   "doc": "TV_NTSC or TV_PAL ($D06F bit 7)"
+   "doc": "TV_NTSC or TV_PAL ($D06F bit 7)",
+   "mega65Only": true
   },
   {
    "name": "getattr_xy",
@@ -2507,13 +2572,15 @@
    "name": "gethostbyname",
    "header": "net.h",
    "signature": "__fastcall__ struct hostent *gethostbyname(const char *name)",
-   "doc": "A name's address by DNS (or \"a.b.c.d\" as it is); NULL on an error (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know). 3 tries; with a second DNS server (net_info()->dns2: DHCP's, or net_dns_servers') the second try goes to it. The last 4 answers are kept, each for its TTL (at most 65535 s): the same name again (any case) within it is answered without the network."
+   "doc": "A name's address by DNS (or \"a.b.c.d\" as it is); NULL on an error (errno ETIMEDOUT, EHOSTUNREACH, ENOENT for a name the server does not know). 3 tries; with a second DNS server (net_info()->dns2: DHCP's, or net_dns_servers') the second try goes to it. The last 4 answers are kept, each for its TTL (at most 65535 s): the same name again (any case) within it is answered without the network.",
+   "mega65Only": true
   },
   {
    "name": "gethostbyname2",
    "header": "net.h",
    "signature": "__fastcall__ struct hostent *gethostbyname2(const char *name, signed int af)",
-   "doc": "A name's address of family af (#889; stdlib/net_dns6.c): AF_INET is gethostbyname's; AF_INET6 an address written as one as it is, else an AAAA query to the DNS server (IPv6's, net_info6()->dns, else IPv4's), 3 tries net_timeout apart: the first AAAA record (h_addrtype AF_INET6, h_length 16). NULL with errno ENOENT (no such name, or no AAAA record), ETIMEDOUT, EHOSTUNREACH (no DNS server), EAFNOSUPPORT, EINVAL."
+   "doc": "A name's address of family af (#889; stdlib/net_dns6.c): AF_INET is gethostbyname's; AF_INET6 an address written as one as it is, else an AAAA query to the DNS server (IPv6's, net_info6()->dns, else IPv4's), 3 tries net_timeout apart: the first AAAA record (h_addrtype AF_INET6, h_length 16). NULL with errno ENOENT (no such name, or no AAAA record), ETIMEDOUT, EHOSTUNREACH (no DNS server), EAFNOSUPPORT, EINVAL.",
+   "mega65Only": true
   },
   {
    "name": "getopt",
@@ -2639,163 +2706,190 @@
    "name": "hw_battery_percent",
    "header": "hw_peripherals.h",
    "signature": "int hw_battery_percent(void)",
-   "doc": "Get battery status: -1, none"
+   "doc": "Get battery status: -1, none",
+   "mega65Only": true
   },
   {
    "name": "hw_clear_breakpoint",
    "header": "hw_peripherals.h",
    "signature": "int hw_clear_breakpoint(unsigned int address)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_debug_enable",
    "header": "hw_peripherals.h",
    "signature": "void hw_debug_enable(int enable)",
-   "doc": "hw_debug_print on / off"
+   "doc": "hw_debug_print on / off",
+   "mega65Only": true
   },
   {
    "name": "hw_debug_print",
    "header": "hw_peripherals.h",
    "signature": "int hw_debug_print(const char *message)",
-   "doc": "Print to the serial monitor's UART: the characters sent"
+   "doc": "Print to the serial monitor's UART: the characters sent",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_get_mac",
    "header": "hw_io.h",
    "signature": "__fastcall__ void hw_eth_get_mac(unsigned char mac[6])",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_init",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_eth_init(void)",
-   "doc": "===== Ethernet API (stdlib_asm/net_drv.s45: <net.h>'s driver too) ====="
+   "doc": "===== Ethernet API (stdlib_asm/net_drv.s45: <net.h>'s driver too) =====",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_mii_read",
    "header": "hw_io.h",
    "signature": "__fastcall__ unsigned int hw_eth_mii_read(unsigned char phy, unsigned char reg)",
-   "doc": "PHY register reg (0-31) of the PHY at address phy (0-7), by MII management"
+   "doc": "PHY register reg (0-31) of the PHY at address phy (0-7), by MII management",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_recv_packet",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_eth_recv_packet(void *buffer, int max_length)",
-   "doc": "the next frame: its length (at most 1514 and max_length); 0 none, or one dropped: a bad CRC, over 1518 bytes, under 14 (counted: <net.h>'s net_stats)"
+   "doc": "the next frame: its length (at most 1514 and max_length); 0 none, or one dropped: a bad CRC, over 1518 bytes, under 14 (counted: <net.h>'s net_stats)",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_reset",
    "header": "hw_io.h",
    "signature": "__fastcall__ void hw_eth_reset(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_rx_ready",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_eth_rx_ready(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_send_packet",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_eth_send_packet(const void *data, int length)",
-   "doc": "a received frame waiting"
+   "doc": "a received frame waiting",
+   "mega65Only": true
   },
   {
    "name": "hw_eth_tx_ready",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_eth_tx_ready(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_fdc_get_status",
    "header": "hw_io.h",
    "signature": "int hw_fdc_get_status(void)",
-   "doc": "CBM track 1-80"
+   "doc": "CBM track 1-80",
+   "mega65Only": true
   },
   {
    "name": "hw_fdc_init",
    "header": "hw_io.h",
    "signature": "int hw_fdc_init(void)",
-   "doc": "===== Floppy Drive API ====="
+   "doc": "===== Floppy Drive API =====",
+   "mega65Only": true
   },
   {
    "name": "hw_fdc_is_busy",
    "header": "hw_io.h",
    "signature": "int hw_fdc_is_busy(void)",
-   "doc": "drive 0 selected, motor on: 1"
+   "doc": "drive 0 selected, motor on: 1",
+   "mega65Only": true
   },
   {
    "name": "hw_fdc_read_sector",
    "header": "hw_io.h",
    "signature": "int hw_fdc_read_sector(int track, int sector, void *buffer)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_fdc_seek_track",
    "header": "hw_io.h",
    "signature": "int hw_fdc_seek_track(int track)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_fdc_write_sector",
    "header": "hw_io.h",
    "signature": "int hw_fdc_write_sector(int track, int sector, const void *buffer)",
-   "doc": "1 done, 0 an error"
+   "doc": "1 done, 0 an error",
+   "mega65Only": true
   },
   {
    "name": "hw_get_cpu_speed",
    "header": "hw_peripherals.h",
    "signature": "int hw_get_cpu_speed(void)",
-   "doc": "Get CPU speed (1, 2, 3 = 3.5 MHz, 40)"
+   "doc": "Get CPU speed (1, 2, 3 = 3.5 MHz, 40)",
+   "mega65Only": true
   },
   {
    "name": "hw_get_cycles",
    "header": "hw_peripherals.h",
    "signature": "__fastcall__ unsigned long hw_get_cycles(void)",
-   "doc": "Ticks of BASIC 65's TI counter (CIA 2's timers, about 0.98 MHz)"
+   "doc": "Ticks of BASIC 65's TI counter (CIA 2's timers, about 0.98 MHz)",
+   "mega65Only": true
   },
   {
    "name": "hw_get_revision",
    "header": "hw_peripherals.h",
    "signature": "mega65_revision_t hw_get_revision(void)",
-   "doc": "The model (mega65_get_revision)"
+   "doc": "The model (mega65_get_revision)",
+   "mega65Only": true
   },
   {
    "name": "hw_get_sysinfo",
    "header": "hw_peripherals.h",
    "signature": "mega65_sysinfo_t hw_get_sysinfo(void)",
-   "doc": "Get complete system info"
+   "doc": "Get complete system info",
+   "mega65Only": true
   },
   {
    "name": "hw_get_vic_version",
    "header": "hw_peripherals.h",
    "signature": "int hw_get_vic_version(void)",
-   "doc": "Get VIC version (4)"
+   "doc": "Get VIC version (4)",
+   "mega65Only": true
   },
   {
    "name": "hw_has_sdram",
    "header": "hw_peripherals.h",
    "signature": "int hw_has_sdram(void)",
-   "doc": "Check for SDRAM (R6 feature)"
+   "doc": "Check for SDRAM (R6 feature)",
+   "mega65Only": true
   },
   {
    "name": "hw_hyper_load_file",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_hyper_load_file(unsigned long address)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_hyper_set_filename",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_hyper_set_filename(const char *filename)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_hyper_trap",
    "header": "hw_io.h",
    "signature": "__fastcall__ int hw_hyper_trap(int trap_num, unsigned int param)",
-   "doc": "===== Hypervisor Traps ====="
+   "doc": "===== Hypervisor Traps =====",
+   "mega65Only": true
   },
   {
    "name": "hw_mixer_crossfade",
@@ -2867,61 +2961,71 @@
    "name": "hw_raster_clear_callback",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_clear_callback(int line)",
-   "doc": "The line's function off (either kind)"
+   "doc": "The line's function off (either kind)",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_current",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_current(void)",
-   "doc": "The line the interrupt being handled is for (in a line's function)"
+   "doc": "The line the interrupt being handled is for (in a line's function)",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_disable",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_disable(void)",
-   "doc": "The program's lines off / on again (the KERNAL's keeps running)"
+   "doc": "The program's lines off / on again (the KERNAL's keeps running)",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_done",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_done(void)",
-   "doc": "The KERNAL's vector back, the compare at the KERNAL's line"
+   "doc": "The KERNAL's vector back, the compare at the KERNAL's line",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_enable",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_enable(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_get_frame",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_get_frame(void)",
-   "doc": "Frames since hw_raster_init (the KERNAL's line each frame), 16 bits"
+   "doc": "Frames since hw_raster_init (the KERNAL's line each frame), 16 bits",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_get_line",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_get_line(void)",
-   "doc": "The raster line now"
+   "doc": "The raster line now",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_get_x",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_get_x(void)",
-   "doc": "The VIC-IV's horizontal position in the line (XPOS, $D050/$D051: 0-16383)"
+   "doc": "The VIC-IV's horizontal position in the line (XPOS, $D050/$D051: 0-16383)",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_in_vblank",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_in_vblank(void)",
-   "doc": "1 while the raster is outside the standard screen's text rows (lines 251 to the end of the frame, 0-50): a time to change what is shown"
+   "doc": "1 while the raster is outside the standard screen's text rows (lines 251 to the end of the frame, 0-50): a time to change what is shown",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_init",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_init(void)",
-   "doc": "The library's handler in the IRQ vector (again: nothing more); the program's lines cleared, the KERNAL's at 255"
+   "doc": "The library's handler in the IRQ vector (again: nothing more); the program's lines cleared, the KERNAL's at 255",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_set_callback",
@@ -2933,169 +3037,197 @@
    "name": "hw_raster_set_isr",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_set_isr(int line, void (*isr)(void))",
-   "doc": "An __interrupt function at a line (replacing the line's): 1; 0 when the line is out of range or HW_RASTER_MAX lines are taken (or no hw_raster_init)"
+   "doc": "An __interrupt function at a line (replacing the line's): 1; 0 when the line is out of range or HW_RASTER_MAX lines are taken (or no hw_raster_init)",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_set_line",
    "header": "hw_raster.h",
    "signature": "__fastcall__ int hw_raster_set_line(int line)",
-   "doc": "The KERNAL's interrupt at this line (0-311 / 0-262): 1, 0 out of range. Before hw_raster_init: the VIC's raster compare, the KERNAL's handler"
+   "doc": "The KERNAL's interrupt at this line (0-311 / 0-262): 1, 0 out of range. Before hw_raster_init: the VIC's raster compare, the KERNAL's handler",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_wait_line",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_wait_line(int line)",
-   "doc": "Wait for the line to begin (the next time: on it now, the one after)"
+   "doc": "Wait for the line to begin (the next time: on it now, the one after)",
+   "mega65Only": true
   },
   {
    "name": "hw_raster_wait_vblank",
    "header": "hw_raster.h",
    "signature": "__fastcall__ void hw_raster_wait_vblank(void)",
-   "doc": "Wait for the line after the text rows (251) to begin"
+   "doc": "Wait for the line after the text rows (251) to begin",
+   "mega65Only": true
   },
   {
    "name": "hw_rtc_read_time",
    "header": "hw_io.h",
    "signature": "int hw_rtc_read_time(rtc_time_t *time)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_rtc_set_time",
    "header": "hw_io.h",
    "signature": "int hw_rtc_set_time(const rtc_time_t *time)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_get_state",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ hw_scroll_state_t hw_scroll_get_state(void)",
-   "doc": "Get current scroll state"
+   "doc": "Get current scroll state",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_init",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_init(void)",
-   "doc": "The screen as it is now: the origin, the position 0, 0"
+   "doc": "The screen as it is now: the origin, the position 0, 0",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_is_active",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ int hw_scroll_is_active(void)",
-   "doc": "1 while a move goes on"
+   "doc": "1 while a move goes on",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_reset",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_reset(void)",
-   "doc": "The origin again (a move stopped)"
+   "doc": "The origin again (a move stopped)",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_set_fine_x",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_set_fine_x(int subpixels)",
-   "doc": "The fine scroll only (0-7; the position's character kept)"
+   "doc": "The fine scroll only (0-7; the position's character kept)",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_set_fine_y",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_set_fine_y(int subpixels)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_set_x",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_set_x(int pixels)",
-   "doc": "The position (fine and coarse)"
+   "doc": "The position (fine and coarse)",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_set_y",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_set_y(int pixels)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_to",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ void hw_scroll_to(int target_x, int target_y, int duration_ms)",
-   "doc": "Move to a position over duration_ms (0: at once)"
+   "doc": "Move to a position over duration_ms (0: at once)",
+   "mega65Only": true
   },
   {
    "name": "hw_scroll_update",
    "header": "hw_scroll.h",
    "signature": "__fastcall__ int hw_scroll_update(int delta_ms)",
-   "doc": "The move stepped on by delta_ms: 1 while still moving"
+   "doc": "The move stepped on by delta_ms: 1 while still moving",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_flush",
    "header": "hw_io.h",
    "signature": "int hw_sd_flush(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_has_error",
    "header": "hw_io.h",
    "signature": "int hw_sd_has_error(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_init",
    "header": "hw_io.h",
    "signature": "int hw_sd_init(void)",
-   "doc": "===== SD Card API ====="
+   "doc": "===== SD Card API =====",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_is_busy",
    "header": "hw_io.h",
    "signature": "int hw_sd_is_busy(void)",
-   "doc": "1 when the card is ready, no error (the hypervisor set it up)"
+   "doc": "1 when the card is ready, no error (the hypervisor set it up)",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_is_sdhc",
    "header": "hw_io.h",
    "signature": "int hw_sd_is_sdhc(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_read_sector",
    "header": "hw_io.h",
    "signature": "int hw_sd_read_sector(unsigned long sector, void *buffer)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_reset",
    "header": "hw_io.h",
    "signature": "void hw_sd_reset(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_sd_write_sector",
    "header": "hw_io.h",
    "signature": "int hw_sd_write_sector(unsigned long sector, const void *buffer)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "hw_set_breakpoint",
    "header": "hw_peripherals.h",
    "signature": "int hw_set_breakpoint(unsigned int address)",
-   "doc": "Hardware breakpoints: 0 (the serial monitor's only)"
+   "doc": "Hardware breakpoints: 0 (the serial monitor's only)",
+   "mega65Only": true
   },
   {
    "name": "hw_set_cpu_speed",
    "header": "hw_peripherals.h",
    "signature": "int hw_set_cpu_speed(int mhz)",
-   "doc": "Set CPU speed (1, 2, 3 or 40): 1, or 0 for another"
+   "doc": "Set CPU speed (1, 2, 3 or 40): 1, or 0 for another",
+   "mega65Only": true
   },
   {
    "name": "hw_sleep",
    "header": "hw_peripherals.h",
    "signature": "void hw_sleep(int duration_ms)",
-   "doc": "Wait duration_ms (no low-power mode)"
+   "doc": "Wait duration_ms (no low-power mode)",
+   "mega65Only": true
   },
   {
    "name": "hw_wake",
    "header": "hw_peripherals.h",
    "signature": "void hw_wake(void)",
-   "doc": "Nothing (no low-power mode to wake from)"
+   "doc": "Nothing (no low-power mode to wake from)",
+   "mega65Only": true
   },
   {
    "name": "imaxabs",
@@ -3665,55 +3797,64 @@
    "name": "midi_note_to_hz",
    "header": "audio_midi.h",
    "signature": "unsigned int midi_note_to_hz(unsigned char note)",
-   "doc": "The frequency in Hz of a MIDI note (69 = A4 = 440 Hz), rounded"
+   "doc": "The frequency in Hz of a MIDI note (69 = A4 = 440 Hz), rounded",
+   "mega65Only": true
   },
   {
    "name": "midi_parse",
    "header": "audio_midi.h",
    "signature": "unsigned char midi_parse(midi_parser_t *p, unsigned char b, midi_msg_t *msg)",
-   "doc": "Feed one byte; 1 when *msg holds a complete channel message"
+   "doc": "Feed one byte; 1 when *msg holds a complete channel message",
+   "mega65Only": true
   },
   {
    "name": "midi_parser_init",
    "header": "audio_midi.h",
    "signature": "void midi_parser_init(midi_parser_t *p)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "midi_synth_active",
    "header": "audio_midi.h",
    "signature": "unsigned char midi_synth_active(const midi_synth_t *s)",
-   "doc": "Voices sounding (playing or held by the pedal)"
+   "doc": "Voices sounding (playing or held by the pedal)",
+   "mega65Only": true
   },
   {
    "name": "midi_synth_all_off",
    "header": "audio_midi.h",
    "signature": "void midi_synth_all_off(midi_synth_t *s)",
-   "doc": "Release every note"
+   "doc": "Release every note",
+   "mega65Only": true
   },
   {
    "name": "midi_synth_init",
    "header": "audio_midi.h",
    "signature": "void midi_synth_init(midi_synth_t *s, unsigned char first_voice, unsigned char num_voices, const sid_instrument_t *inst)",
-   "doc": "Voices first_voice .. first_voice + num_voices - 1, every channel playing inst"
+   "doc": "Voices first_voice .. first_voice + num_voices - 1, every channel playing inst",
+   "mega65Only": true
   },
   {
    "name": "midi_synth_message",
    "header": "audio_midi.h",
    "signature": "void midi_synth_message(midi_synth_t *s, const midi_msg_t *m)",
-   "doc": "Play a message"
+   "doc": "Play a message",
+   "mega65Only": true
   },
   {
    "name": "midi_synth_set_instrument",
    "header": "audio_midi.h",
    "signature": "void midi_synth_set_instrument(midi_synth_t *s, unsigned char channel, const sid_instrument_t *inst)",
-   "doc": "The instrument of a channel"
+   "doc": "The instrument of a channel",
+   "mega65Only": true
   },
   {
    "name": "midi_synth_set_programs",
    "header": "audio_midi.h",
    "signature": "void midi_synth_set_programs(midi_synth_t *s, const sid_instrument_t *programs, unsigned char count)",
-   "doc": "Program change n selects programs[n % count]"
+   "doc": "Program change n selects programs[n % count]",
+   "mega65Only": true
   },
   {
    "name": "min",
@@ -3743,13 +3884,15 @@
    "name": "mouse_buttons",
    "header": "mouse.h",
    "signature": "__fastcall__ unsigned char mouse_buttons(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "mouse_getbox",
    "header": "mouse.h",
    "signature": "__fastcall__ void mouse_getbox(struct mouse_box *box)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "mouse_geterrormsg",
@@ -3767,7 +3910,8 @@
    "name": "mouse_info",
    "header": "mouse.h",
    "signature": "__fastcall__ void mouse_info(struct mouse_info *info)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "mouse_install",
@@ -3791,7 +3935,8 @@
    "name": "mouse_move",
    "header": "mouse.h",
    "signature": "__fastcall__ void mouse_move(signed int x, signed int y)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "mouse_poll",
@@ -3803,13 +3948,15 @@
    "name": "mouse_pos",
    "header": "mouse.h",
    "signature": "__fastcall__ void mouse_pos(struct mouse_pos *pos)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "mouse_setbox",
    "header": "mouse.h",
    "signature": "__fastcall__ void mouse_setbox(const struct mouse_box *box)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "mouse_show",
@@ -3833,13 +3980,15 @@
    "name": "net_arp_announce",
    "header": "net.h",
    "signature": "__fastcall__ void net_arp_announce(void)",
-   "doc": "A gratuitous ARP: an ARP request for our own address, broadcast, so that neighbours update their caches (net_dhcp sends one; for a fixed address, call it after net_config). Nothing without an address. (#899)"
+   "doc": "A gratuitous ARP: an ARP request for our own address, broadcast, so that neighbours update their caches (net_dhcp sends one; for a fixed address, call it after net_config). Nothing without an address. (#899)",
+   "mega65Only": true
   },
   {
    "name": "net_arp_probe",
    "header": "net.h",
    "signature": "__fastcall__ signed char net_arp_probe(in_addr_t ip)",
-   "doc": "Whether another host has the address ip (RFC 5227's probe: ARP requests with sender address 0, three 200 ms apart, then 600 ms more, net_poll running): 1 one answered (or probed for it too), 0 none. (#899)"
+   "doc": "Whether another host has the address ip (RFC 5227's probe: ARP requests with sender address 0, three 200 ms apart, then 600 ms more, net_poll running): 1 one answered (or probed for it too), 0 none. (#899)",
+   "mega65Only": true
   },
   {
    "name": "net_config",
@@ -3851,7 +4000,8 @@
    "name": "net_config6",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_config6(const struct in6_addr *addr, unsigned char prefix_len, const struct in6_addr *gw, const struct in6_addr *dns)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_dhcp",
@@ -3863,19 +4013,22 @@
    "name": "net_dns_servers",
    "header": "net.h",
    "signature": "__fastcall__ void net_dns_servers(in_addr_t dns, in_addr_t dns2)",
-   "doc": "gethostbyname's DNS servers set (a second one: 0 none), e.g. after net_config (#899)"
+   "doc": "gethostbyname's DNS servers set (a second one: 0 none), e.g. after net_config (#899)",
+   "mega65Only": true
   },
   {
    "name": "net_hostname",
    "header": "net.h",
    "signature": "__fastcall__ void net_hostname(const char *name)",
-   "doc": "The host name net_dhcp sends (option 12; routers list the machine by it): up to 32 characters, copied, sent as ASCII lower case; NULL or \"\" none"
+   "doc": "The host name net_dhcp sends (option 12; routers list the machine by it): up to 32 characters, copied, sent as ASCII lower case; NULL or \"\" none",
+   "mega65Only": true
   },
   {
    "name": "net_icmp_error",
    "header": "net.h",
    "signature": "__fastcall__ void net_icmp_error(in_addr_t from, unsigned char type, unsigned char code, const unsigned char *orig, unsigned int len)",
-   "doc": "ICMP errors (#881): define it in the program and it is called (from net_poll) with every destination unreachable (type 3) and time exceeded (11) that comes for what we sent: the router or host that sent it, the type and code, and the original datagram as it came back (its IP header and at least 8 bytes of its data: the UDP or TCP ports, an echo request's identifier and sequence number), len bytes. The library's does nothing. Do not send or poll from it. The stack also acts on them itself: a connected UDP socket's next call fails with ECONNREFUSED (port or protocol unreachable) or EHOSTUNREACH, a TCP connect still waiting for the SYN-ACK at once; net_ping gets those for its requests."
+   "doc": "ICMP errors (#881): define it in the program and it is called (from net_poll) with every destination unreachable (type 3) and time exceeded (11) that comes for what we sent: the router or host that sent it, the type and code, and the original datagram as it came back (its IP header and at least 8 bytes of its data: the UDP or TCP ports, an echo request's identifier and sequence number), len bytes. The library's does nothing. Do not send or poll from it. The stack also acts on them itself: a connected UDP socket's next call fails with ECONNREFUSED (port or protocol unreachable) or EHOSTUNREACH, a TCP connect still waiting for the SYN-ACK at once; net_ping gets those for its requests.",
+   "mega65Only": true
   },
   {
    "name": "net_info",
@@ -3899,13 +4052,15 @@
    "name": "net_irq",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_irq(unsigned char on)",
-   "doc": "Receiving by interrupt (#882): net_irq(1) has the controller's RX interrupt copy each frame, as it arrives, by DMA into a ring in far memory (16 KB from the far heap, bank 5 else 4; NET_IRQ_RING(n) / #pragma cc45 net_irq_ring(n) at file scope: n bytes, 2048 to 32768, even), which net_poll (and every call that waits) then takes them from: a program busy elsewhere (drawing, disk I/O) no longer loses the frames that come meanwhile (the controller itself holds only a few). Frames lost to a full ring are counted in net_stats()->rx_lost. Call it after net_init (net_init keeps it on). net_irq(0), and the program's exit (atexit), turn it off: the KERNAL's IRQ vector ($0314) back and what the ring held lost. 0, or -1 and errno ENOMEM. The handler is chained in the KERNAL's IRQ vector, beside <hw_raster.h>'s and the program's; it runs only while interrupts are on (not under sei, nor in the KERNAL's disk routines). A program starting DMA jobs by hand starts them with interrupts held off, as the library does (the handler's own jobs come between). Not with hw_eth_recv_packet (the handler takes the frames). On a MEGA65: xemu raises no Ethernet interrupt."
+   "doc": "Receiving by interrupt (#882): net_irq(1) has the controller's RX interrupt copy each frame, as it arrives, by DMA into a ring in far memory (16 KB from the far heap, bank 5 else 4; NET_IRQ_RING(n) / #pragma cc45 net_irq_ring(n) at file scope: n bytes, 2048 to 32768, even), which net_poll (and every call that waits) then takes them from: a program busy elsewhere (drawing, disk I/O) no longer loses the frames that come meanwhile (the controller itself holds only a few). Frames lost to a full ring are counted in net_stats()->rx_lost. Call it after net_init (net_init keeps it on). net_irq(0), and the program's exit (atexit), turn it off: the KERNAL's IRQ vector ($0314) back and what the ring held lost. 0, or -1 and errno ENOMEM. The handler is chained in the KERNAL's IRQ vector, beside <hw_raster.h>'s and the program's; it runs only while interrupts are on (not under sei, nor in the KERNAL's disk routines). A program starting DMA jobs by hand starts them with interrupts held off, as the library does (the handler's own jobs come between). Not with hw_eth_recv_packet (the handler takes the frames). On a MEGA65: xemu raises no Ethernet interrupt.",
+   "mega65Only": true
   },
   {
    "name": "net_join",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_join(in_addr_t group)",
-   "doc": "Multicast (#887): the host joins a group (224.0.0.0-239.255.255.255, network order: inet_addr(\"239.1.2.3\")); a datagram sent to it is taken by the UDP socket bound to its port, as any other. Up to 4 groups at once; IGMPv2 reports and leaves for the routers and switches (RFC 2236). Sending to a group (sendto a multicast address) needs this part linked too: a program that only sends calls net_join once (or names net_join). 0, or -1 with errno EINVAL (not a multicast address; net_leave: not joined), ENOMEM (4 joined). E.g. mDNS: net_join(inet_addr(\"224.0.0.251\")), port 5353."
+   "doc": "Multicast (#887): the host joins a group (224.0.0.0-239.255.255.255, network order: inet_addr(\"239.1.2.3\")); a datagram sent to it is taken by the UDP socket bound to its port, as any other. Up to 4 groups at once; IGMPv2 reports and leaves for the routers and switches (RFC 2236). Sending to a group (sendto a multicast address) needs this part linked too: a program that only sends calls net_join once (or names net_join). 0, or -1 with errno EINVAL (not a multicast address; net_leave: not joined), ENOMEM (4 joined). E.g. mDNS: net_join(inet_addr(\"224.0.0.251\")), port 5353.",
+   "mega65Only": true
   },
   {
    "name": "net_join6",
@@ -3917,7 +4072,8 @@
    "name": "net_leave",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_leave(in_addr_t group)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_leave6",
@@ -3929,7 +4085,8 @@
    "name": "net_link",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_link(void)",
-   "doc": "The PHY's link: 1 up, 0 down, -1 no PHY answers (MII register 1 bit 2)"
+   "doc": "The PHY's link: 1 up, 0 down, -1 no PHY answers (MII register 1 bit 2)",
+   "mega65Only": true
   },
   {
    "name": "net_log",
@@ -4007,43 +4164,50 @@
    "name": "net_release",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_release(void)",
-   "doc": "DHCPRELEASE to the server, and the address dropped (net_info()->ip 0): 0; -1 EINVAL when net_dhcp gave no address, ETIMEDOUT when the server's MAC was not found by ARP in 2 s (the address dropped all the same)"
+   "doc": "DHCPRELEASE to the server, and the address dropped (net_info()->ip 0): 0; -1 EINVAL when net_dhcp gave no address, ETIMEDOUT when the server's MAC was not found by ARP in 2 s (the address dropped all the same)",
+   "mega65Only": true
   },
   {
    "name": "net_select",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_select(net_pollfd_t *fds, unsigned int n, unsigned int timeout)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_slaac",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_slaac(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_sntp",
    "header": "net.h",
    "signature": "__fastcall__ signed int net_sntp(const char *server, struct timespec *t)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_stats",
    "header": "net.h",
    "signature": "__fastcall__ const net_stats_t *net_stats(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_tap_rx",
    "header": "net.h",
    "signature": "__fastcall__ void net_tap_rx(const unsigned char *frame, unsigned int len)",
-   "doc": "Frame taps: define either in the program and it is called with every frame the stack takes (rx: after the controller's checks, before the protocols) or sends (tx); the library's do nothing. Do not send or poll from them."
+   "doc": "Frame taps: define either in the program and it is called with every frame the stack takes (rx: after the controller's checks, before the protocols) or sends (tx); the library's do nothing. Do not send or poll from them.",
+   "mega65Only": true
   },
   {
    "name": "net_tap_tx",
    "header": "net.h",
    "signature": "__fastcall__ void net_tap_tx(const unsigned char *frame, unsigned int len)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "net_timeout",
@@ -4067,55 +4231,64 @@
    "name": "palette_get_color",
    "header": "palette.h",
    "signature": "__fastcall__ int palette_get_color(int index, rgb_color_t *out)",
-   "doc": "Entry index's colour into *out; 0 (-1 for an index out of 0-255)"
+   "doc": "Entry index's colour into *out; 0 (-1 for an index out of 0-255)",
+   "mega65Only": true
   },
   {
    "name": "palette_restore",
    "header": "palette.h",
    "signature": "__fastcall__ void palette_restore(int first, int count, const uint8_t *buf)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "palette_rotate",
    "header": "palette.h",
    "signature": "__fastcall__ void palette_rotate(int start, int end, int direction)",
-   "doc": "Rotate entries start..end by one: direction > 0 moves each colour to the next entry (end's to start), < 0 the other way (colour cycling)"
+   "doc": "Rotate entries start..end by one: direction > 0 moves each colour to the next entry (end's to start), < 0 the other way (colour cycling)",
+   "mega65Only": true
   },
   {
    "name": "palette_save",
    "header": "palette.h",
    "signature": "__fastcall__ void palette_save(int first, int count, uint8_t *buf)",
-   "doc": "Copy count entries from first into buf (3 x count bytes: the registers as they are, all the reds, the greens, the blues) and put them back"
+   "doc": "Copy count entries from first into buf (3 x count bytes: the registers as they are, all the reds, the greens, the blues) and put them back",
+   "mega65Only": true
   },
   {
    "name": "palette_set_color",
    "header": "palette.h",
    "signature": "__fastcall__ void palette_set_color(int index, uint8_t r, uint8_t g, uint8_t b)",
-   "doc": "Set entry index (0-255) to r, g, b (0-255 each)"
+   "doc": "Set entry index (0-255) to r, g, b (0-255 each)",
+   "mega65Only": true
   },
   {
    "name": "palette_set_color_rgb",
    "header": "palette.h",
    "signature": "__fastcall__ void palette_set_color_rgb(int index, rgb_color_t color)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "palette_set_range",
    "header": "palette.h",
    "signature": "__fastcall__ void palette_set_range(int first, int count, const uint8_t *rgb)",
-   "doc": "Set count entries from first: rgb holds r, g, b for each (3 x count bytes)"
+   "doc": "Set count entries from first: rgb holds r, g, b for each (3 x count bytes)",
+   "mega65Only": true
   },
   {
    "name": "particle_burst",
    "header": "particle.h",
    "signature": "__fastcall__ unsigned char particle_burst(particle_emitter_t *e, unsigned char n)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "particle_clear",
    "header": "particle.h",
    "signature": "void particle_clear(particle_emitter_t *e)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "particle_draw",
@@ -4139,31 +4312,36 @@
    "name": "particle_init",
    "header": "particle.h",
    "signature": "void particle_init(particle_emitter_t *e, particle_t *pool, unsigned char size, const particle_style_t *style)",
-   "doc": "The pool emptied, the emitter at (0, 0), stopped, floor at the screen's bottom (tgi_getmaxy)"
+   "doc": "The pool emptied, the emitter at (0, 0), stopped, floor at the screen's bottom (tgi_getmaxy)",
+   "mega65Only": true
   },
   {
    "name": "particle_rand",
    "header": "particle.h",
    "signature": "__fastcall__ unsigned int particle_rand(void)",
-   "doc": "the library's own fast generator (xorshift)"
+   "doc": "the library's own fast generator (xorshift)",
+   "mega65Only": true
   },
   {
    "name": "particle_seed",
    "header": "particle.h",
    "signature": "__fastcall__ void particle_seed(unsigned int seed)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "particle_spawn",
    "header": "particle.h",
    "signature": "__fastcall__ particle_t *particle_spawn(particle_emitter_t *e)",
-   "doc": "spawned (fewer when full)"
+   "doc": "spawned (fewer when full)",
+   "mega65Only": true
   },
   {
    "name": "particle_update",
    "header": "particle.h",
    "signature": "__fastcall__ void particle_update(particle_emitter_t *e)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "path_bezier",
@@ -4181,7 +4359,8 @@
    "name": "path_heading",
    "header": "path.h",
    "signature": "__fastcall__ unsigned char path_heading(const path_follow_t *f)",
-   "doc": "The direction of travel at the point path_step returned last (before the first step: the first point), in <sincos.h>'s units: 0 right, 64 up the screen (y falling), 128 left, 192 down; e.g. a bob's rotation frame. From that point to the next (at an open path's end: from the one before); 0 for a path of fewer than 2 points"
+   "doc": "The direction of travel at the point path_step returned last (before the first step: the first point), in <sincos.h>'s units: 0 right, 64 up the screen (y falling), 128 left, 192 down; e.g. a bob's rotation frame. From that point to the next (at an open path's end: from the one before); 0 for a path of fewer than 2 points",
+   "mega65Only": true
   },
   {
    "name": "path_lines",
@@ -4193,13 +4372,15 @@
    "name": "path_start",
    "header": "path.h",
    "signature": "void path_start(path_follow_t *f, const path_t *p, unsigned int speed, signed int ox, signed int oy)",
-   "doc": "Follow p from its first point, speed points a step (8.8), (ox, oy) added"
+   "doc": "Follow p from its first point, speed points a step (8.8), (ox, oy) added",
+   "mega65Only": true
   },
   {
    "name": "path_step",
    "header": "path.h",
    "signature": "__fastcall__ unsigned char path_step(path_follow_t *f, signed int *x, signed int *y)",
-   "doc": "One step: *x, *y the point now (plus the offset), then on by the speed. Returns 1 while on the path, 0 at its end (*x, *y its last point); a PATH_LOOP path wraps round and never ends. An empty path: 0, the offset"
+   "doc": "One step: *x, *y the point now (plus the offset), then on by the speed. Returns 1 while on the path, 0 at its end (*x, *y its last point); a PATH_LOOP path wraps round and never ends. An empty path: 0, the offset",
+   "mega65Only": true
   },
   {
    "name": "perror",
@@ -4517,19 +4698,22 @@
    "name": "romram_enable",
    "header": "rom_ram.h",
    "signature": "__fastcall__ unsigned char romram_enable(unsigned char regions)",
-   "doc": "Writes to the ROM area on; 1 when each of the regions (ROMRAM_... bits) takes a write (a byte of each changed and read back, then restored), 0 otherwise (an unknown region bit, or the protection stayed)"
+   "doc": "Writes to the ROM area on; 1 when each of the regions (ROMRAM_... bits) takes a write (a byte of each changed and read back, then restored), 0 otherwise (an unknown region bit, or the protection stayed)",
+   "mega65Only": true
   },
   {
    "name": "romram_protect",
    "header": "rom_ram.h",
    "signature": "__fastcall__ void romram_protect(void)",
-   "doc": "Writes to the ROM area off again (the contents stay as they are)"
+   "doc": "Writes to the ROM area off again (the contents stay as they are)",
+   "mega65Only": true
   },
   {
    "name": "romram_ranges",
    "header": "rom_ram.h",
    "signature": "__fastcall__ const unsigned long *romram_ranges(unsigned char region)",
-   "doc": "A region's ranges: their count, then first / last address pairs (28-bit); NULL for an unknown region"
+   "doc": "A region's ranges: their count, then first / last address pairs (28-bit); NULL for an unknown region",
+   "mega65Only": true
   },
   {
    "name": "round",
@@ -4619,61 +4803,71 @@
    "name": "seam_cell",
    "header": "seam.h",
    "signature": "__fastcall__ unsigned long seam_cell(const seam_screen_t *s, unsigned char x, unsigned char y)",
-   "doc": "the linear address of cell x, y's screen bytes; of its colour RAM bytes"
+   "doc": "the linear address of cell x, y's screen bytes; of its colour RAM bytes",
+   "mega65Only": true
   },
   {
    "name": "seam_cells",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_cells(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned long numbers, unsigned int n)",
-   "doc": "n cells from x, y (along the row and on: the screen's cells are one run) from character numbers at a linear address (two bytes each, low byte first: a picture's cells); their colours stay"
+   "doc": "n cells from x, y (along the row and on: the screen's cells are one run) from character numbers at a linear address (two bytes each, low byte first: a picture's cells); their colours stay",
+   "mega65Only": true
   },
   {
    "name": "seam_clear",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_clear(const seam_screen_t *s, unsigned char colour)",
-   "doc": "Fill it with spaces in colour"
+   "doc": "Fill it with spaces in colour",
+   "mega65Only": true
   },
   {
    "name": "seam_colour",
    "header": "seam.h",
    "signature": "__fastcall__ unsigned long seam_colour(const seam_screen_t *s, unsigned char x, unsigned char y)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "seam_hide",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_hide(seam_screen_t *s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "seam_init",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_init(seam_screen_t *s, unsigned long screen, unsigned int colour, unsigned char cols, unsigned char rows)",
-   "doc": "Describe a screen of cols x rows cells and clear it (spaces, colour 1)"
+   "doc": "Describe a screen of cols x rows cells and clear it (spaces, colour 1)",
+   "mega65Only": true
   },
   {
    "name": "seam_put",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_put(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned int ch, unsigned char colour)",
-   "doc": "A cell: character number ch, colour (0-15; a full-colour character's $FF pixels)"
+   "doc": "A cell: character number ch, colour (0-15; a full-colour character's $FF pixels)",
+   "mega65Only": true
   },
   {
    "name": "seam_row",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_row(const seam_screen_t *s, unsigned char x, unsigned char y, unsigned char n, const void *codes, const void *colours)",
-   "doc": "n cells from x, y from a one-byte screen's characters and colours (bank 0: a row of a text screen's buffers)"
+   "doc": "n cells from x, y from a one-byte screen's characters and colours (bank 0: a row of a text screen's buffers)",
+   "mega65Only": true
   },
   {
    "name": "seam_show",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_show(seam_screen_t *s)",
-   "doc": "Show it (CHR16 and FCLRHI on); put back what was shown"
+   "doc": "Show it (CHR16 and FCLRHI on); put back what was shown",
+   "mega65Only": true
   },
   {
    "name": "seam_text",
    "header": "seam.h",
    "signature": "__fastcall__ void seam_text(const seam_screen_t *s, unsigned char x, unsigned char y, const void *codes, unsigned char n, unsigned char colour)",
-   "doc": "n screen codes (one byte each, characters 0-255, in bank 0) from x, y in colour"
+   "doc": "n screen codes (one byte each, characters 0-255, in bank 0) from x, y in colour",
+   "mega65Only": true
   },
   {
    "name": "send",
@@ -4691,61 +4885,71 @@
    "name": "ser_close",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_close(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_get",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_get(char *b)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_install",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_install(const void *driver)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_ioctl",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_ioctl(unsigned char code, void *data)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_load_driver",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_load_driver(const char *driver)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_open",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_open(const struct ser_params *params)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_put",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_put(char b)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_status",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_status(unsigned char *status)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_uninstall",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_uninstall(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ser_unload",
    "header": "serial.h",
    "signature": "__fastcall__ unsigned char ser_unload(void)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "setbuf",
@@ -4769,7 +4973,8 @@
    "name": "setsockopt",
    "header": "net.h",
    "signature": "__fastcall__ signed int setsockopt(signed int s, signed int level, signed int optname, const void *optval, socklen_t optlen)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "setvbuf",
@@ -5015,7 +5220,8 @@
    "name": "sleep",
    "header": "unistd.h",
    "signature": "__fastcall__ unsigned int sleep(unsigned int seconds)",
-   "doc": "Waits seconds seconds (clock()'s frames); 0"
+   "doc": "Waits seconds seconds (clock()'s frames); 0",
+   "mega65Only": true
   },
   {
    "name": "snprintf",
@@ -5279,7 +5485,8 @@
    "name": "ssh_auth_password",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_auth_password(ssh_t *c, const char *user, const char *password)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_auth_publickey",
@@ -5291,37 +5498,43 @@
    "name": "ssh_close",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_close(ssh_t *c)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_connect",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_connect(ssh_t *c, signed int s)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_eof",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_eof(ssh_t *c)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_exec",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_exec(ssh_t *c, const char *command)",
-   "doc": "A channel without a terminal (#1126), for programs whose output is a protocol or a file (sftp, scp), in place of ssh_shell after the login: ssh_exec(&c, \"scp -t dir\") a command (an exec request, RFC 4254 6.5): no pseudo-terminal, so the bytes are not changed (line ends, echo, control keys) ssh_subsystem(&c, \"sftp\") a subsystem (the same with a subsystem request) ssh_eof(&c) the end of what is sent (CHANNEL_EOF, RFC 4254 5.3): the command sees the end of its input; ssh_send fails after it (ENOTCONN), ssh_recv goes on 0, or -1: ECONNREFUSED (the channel, the command or the subsystem refused: ssh_close then), EMSGSIZE (a command over about 230 characters), ENOTCONN (not logged in, or a channel open already), EPROTO, the socket's. The command and the name are cc45's strings, their letters sent as ASCII as the user name's (above); other bytes as they are. c.exit_status is the command's once it has come (before ssh_recv's 0). Its stderr (#1127): on such a channel ssh_recv gives the command's output only. What comes on stderr is passed over, unless the program takes it with ssh_recv_stderr(&c, buf, len): what has come on stderr, without waiting: its bytes, or 0 when none is waiting. Its first call keeps stderr from then on (call it once after ssh_exec to keep it all): while stderr waits, ssh_recv fails with EAGAIN, so a loop n = ssh_recv(&c, buf, sizeof buf); if (n < 0 && errno == EAGAIN) { m = ssh_recv_stderr(&c, err, sizeof err); (0: the socket's EAGAIN) ... } takes both. (A packet is kept until it is taken: the far buffer holds one.) On ssh_shell's channel stderr comes through ssh_recv, with the rest, as a terminal shows it, and ssh_recv_stderr gives 0."
+   "doc": "A channel without a terminal (#1126), for programs whose output is a protocol or a file (sftp, scp), in place of ssh_shell after the login: ssh_exec(&c, \"scp -t dir\") a command (an exec request, RFC 4254 6.5): no pseudo-terminal, so the bytes are not changed (line ends, echo, control keys) ssh_subsystem(&c, \"sftp\") a subsystem (the same with a subsystem request) ssh_eof(&c) the end of what is sent (CHANNEL_EOF, RFC 4254 5.3): the command sees the end of its input; ssh_send fails after it (ENOTCONN), ssh_recv goes on 0, or -1: ECONNREFUSED (the channel, the command or the subsystem refused: ssh_close then), EMSGSIZE (a command over about 230 characters), ENOTCONN (not logged in, or a channel open already), EPROTO, the socket's. The command and the name are cc45's strings, their letters sent as ASCII as the user name's (above); other bytes as they are. c.exit_status is the command's once it has come (before ssh_recv's 0). Its stderr (#1127): on such a channel ssh_recv gives the command's output only. What comes on stderr is passed over, unless the program takes it with ssh_recv_stderr(&c, buf, len): what has come on stderr, without waiting: its bytes, or 0 when none is waiting. Its first call keeps stderr from then on (call it once after ssh_exec to keep it all): while stderr waits, ssh_recv fails with EAGAIN, so a loop n = ssh_recv(&c, buf, sizeof buf); if (n < 0 && errno == EAGAIN) { m = ssh_recv_stderr(&c, err, sizeof err); (0: the socket's EAGAIN) ... } takes both. (A packet is kept until it is taken: the far buffer holds one.) On ssh_shell's channel stderr comes through ssh_recv, with the rest, as a terminal shows it, and ssh_recv_stderr gives 0.",
+   "mega65Only": true
   },
   {
    "name": "ssh_fingerprint",
    "header": "ssh.h",
    "signature": "__fastcall__ void ssh_fingerprint(const ssh_t *c, unsigned char fp[32])",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_key_format",
    "header": "ssh.h",
    "signature": "signed int ssh_key_format(char *out, unsigned int size, const ssh_key_t *k, const char *comment)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_key_format_pass",
@@ -5333,7 +5546,8 @@
    "name": "ssh_key_generate",
    "header": "ssh.h",
    "signature": "void ssh_key_generate(ssh_key_t *k)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_key_load",
@@ -5363,7 +5577,8 @@
    "name": "ssh_key_public_line",
    "header": "ssh.h",
    "signature": "signed int ssh_key_public_line(char *out, unsigned int size, const unsigned char pub[32], const char *comment)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_key_save",
@@ -5399,37 +5614,43 @@
    "name": "ssh_recv",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_recv(ssh_t *c, void *buf, unsigned int len)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_recv_stderr",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_recv_stderr(ssh_t *c, void *buf, unsigned int len)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_send",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_send(ssh_t *c, const void *buf, unsigned int len)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_shell",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_shell(ssh_t *c, const char *term, unsigned int cols, unsigned int rows)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_subsystem",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_subsystem(ssh_t *c, const char *name)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "ssh_window",
    "header": "ssh.h",
    "signature": "__fastcall__ signed int ssh_window(ssh_t *c, unsigned int cols, unsigned int rows)",
-   "doc": "The terminal's new size after ssh_shell (window-change, RFC 4254 6.7): 0, or -1 (ENOTCONN before the shell, or the socket's error)"
+   "doc": "The terminal's new size after ssh_shell (window-change, RFC 4254 6.7): 0, or -1 (ENOTCONN before the shell, or the socket's error)",
+   "mega65Only": true
   },
   {
    "name": "stoa",
@@ -6161,25 +6382,29 @@
    "name": "tls_close",
    "header": "tls.h",
    "signature": "signed int tls_close(tls_t *t)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "tls_connect",
    "header": "tls.h",
    "signature": "signed int tls_connect(tls_t *t, signed int s, const char *host)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "tls_recv",
    "header": "tls.h",
    "signature": "signed int tls_recv(tls_t *t, void *buf, unsigned int len)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "tls_send",
    "header": "tls.h",
    "signature": "signed int tls_send(tls_t *t, const void *data, unsigned int len)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "tmpfile",
@@ -6527,7 +6752,8 @@
    "name": "vspr_done",
    "header": "sprites.h",
    "signature": "__fastcall__ void vspr_done(void)",
-   "doc": "The interrupt's line cleared, the multiplexer's hardware sprites off"
+   "doc": "The interrupt's line cleared, the multiplexer's hardware sprites off",
+   "mega65Only": true
   },
   {
    "name": "vspr_init",
@@ -6563,43 +6789,50 @@
    "name": "vt_init",
    "header": "vt100.h",
    "signature": "__fastcall__ void vt_init(vt_t *t)",
-   "doc": ""
+   "doc": "",
+   "mega65Only": true
   },
   {
    "name": "vt_key",
    "header": "vt100.h",
    "signature": "__fastcall__ unsigned char vt_key(const vt_t *t, unsigned char key, unsigned char *out)",
-   "doc": "A key as cgetc / input_key give it, as the bytes a terminal sends, in out (4 bytes at least): their count, 0 for a key that sends nothing. Letters as ASCII, RETURN CR, DEL 127, the cursor keys ESC [ A-D (ESC O A-D in VT_APPKEYS mode), HOME ESC [ H, F1-F4 ESC O P-S, RUN/STOP 3 (CTRL+C), other ASCII as it is. (CTRL+Q, S, T and ] give the cursor down, HOME, DEL and cursor right's codes, so they send those.)"
+   "doc": "A key as cgetc / input_key give it, as the bytes a terminal sends, in out (4 bytes at least): their count, 0 for a key that sends nothing. Letters as ASCII, RETURN CR, DEL 127, the cursor keys ESC [ A-D (ESC O A-D in VT_APPKEYS mode), HOME ESC [ H, F1-F4 ESC O P-S, RUN/STOP 3 (CTRL+C), other ASCII as it is. (CTRL+Q, S, T and ] give the cursor down, HOME, DEL and cursor right's codes, so they send those.)",
+   "mega65Only": true
   },
   {
    "name": "vt_putc",
    "header": "vt100.h",
    "signature": "__fastcall__ void vt_putc(vt_t *t, unsigned char c)",
-   "doc": "One byte"
+   "doc": "One byte",
+   "mega65Only": true
   },
   {
    "name": "vt_reply",
    "header": "vt100.h",
    "signature": "__fastcall__ unsigned char vt_reply(vt_t *t, unsigned char *out)",
-   "doc": "The answer to a query that came (CSI 6 n, CSI c), to be sent back, in out (12 bytes at least): its length, 0 for none (then cleared)"
+   "doc": "The answer to a query that came (CSI 6 n, CSI c), to be sent back, in out (12 bytes at least): its length, 0 for none (then cleared)",
+   "mega65Only": true
   },
   {
    "name": "vt_screen",
    "header": "vt100.h",
    "signature": "__fastcall__ void vt_screen(unsigned long addr)",
-   "doc": "The screen the VIC-IV shows moved to addr (28 bits: $D060-$D063), e.g. a buffer far_malloc'd in bank 4 or 5 (80 x 25: 2000 bytes), freeing $0800 for <ssh.h>'s SSH_LOW_RAM; before vt_init. Colour RAM stays where it is."
+   "doc": "The screen the VIC-IV shows moved to addr (28 bits: $D060-$D063), e.g. a buffer far_malloc'd in bank 4 or 5 (80 x 25: 2000 bytes), freeing $0800 for <ssh.h>'s SSH_LOW_RAM; before vt_init. Colour RAM stays where it is.",
+   "mega65Only": true
   },
   {
    "name": "vt_write",
    "header": "vt100.h",
    "signature": "__fastcall__ void vt_write(vt_t *t, const unsigned char *s, unsigned int n)",
-   "doc": "n bytes the other end sent"
+   "doc": "n bytes the other end sent",
+   "mega65Only": true
   },
   {
    "name": "waitvsync",
    "header": "cbm.h",
    "signature": "__fastcall__ void waitvsync(void)",
-   "doc": "Until the raster starts the next frame"
+   "doc": "Until the raster starts the next frame",
+   "mega65Only": true
   },
   {
    "name": "wherex",

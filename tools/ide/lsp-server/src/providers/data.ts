@@ -22,7 +22,11 @@ export interface OpcodeInfo {
   simulated?: boolean; syntax?: string;
 }
 export interface DirectiveInfo { name: string; description: string; syntax: string; example?: string }
-export interface FunctionInfo { name: string; header: string; signature: string; doc: string }
+export interface FunctionInfo {
+  name: string; header: string; signature: string; doc: string;
+  /** not in the C64's library (lib/build/c64/c64.lib; #1425) */
+  mega65Only?: boolean;
+}
 export interface PragmaInfo { name: string; syntax: string; description: string }
 
 export interface ReferenceData {
@@ -117,6 +121,12 @@ export function cpuOf(text: string, asflags: string[]): Cpu {
 }
 
 /** The machine a CPU's code runs on: its ROM and I/O names */
+/** a library function's hover text; under --target=c64 one the C64's library lacks says so (#1425) */
+export function functionMarkdown(f: FunctionInfo, c64: boolean): string {
+  const note = c64 && f.mega65Only ? '\n\n(MEGA65 only): not in the C64\'s library (--target=c64)' : '';
+  return `\`\`\`c\n${f.signature}\n\`\`\`\n${f.doc ? f.doc + '\n\n' : ''}<${f.header}>${note}`;
+}
+
 export function machineOf(cpu: Cpu): string {
   return cpu === '45gs02' ? 'mega65' : 'c64';
 }

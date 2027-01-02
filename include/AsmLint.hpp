@@ -33,6 +33,7 @@ void runPatterns(lint::Engine& e, AssemblerParser& p, const std::string& mainFil
 // the parameter block and library temporaries across calls, declared
 // clobbers. patched: the statements a store patches (self-modified).
 void registerFlowRules(lint::Engine& e);
+void registerC64Rules(lint::Engine& e);   // (the C64's, al45's and cl45's: #1425)
 void runFlow(lint::Engine& e, AssemblerParser& p, const std::string& mainFile,
              const std::set<const void*>& patched, bool suggestClobbers, std::ostream* suggestOut);
 

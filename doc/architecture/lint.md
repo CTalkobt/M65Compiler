@@ -137,6 +137,7 @@ ca45's parsing options accepted (`-D`, `-I`, `.cpu`); the Makefile's
 | `mega65-rom-call-bp` | cc45 | warning | `jsr` to `$E000`+ / KERNAL vectors not bracketed by `__bp_rom`/`__bp_prog` or `__rom_call` |
 | `mega65-bp-unreserved` | cc45 | warning | a fixed base-page byte in `$80`–`$F1` (ln45's area for the functions' blocks and `__zp` variables) with no `.bpreserve` covering it (#1101) |
 | `mega65-unnamed-proc-attrs` | all | warning | function attributes in an unnamed `proc` |
+| `mega65-c64-cpu-port`, `mega65-c64-kernal-zp`, `mega65-c64-mega65-io` | all, cc45, all | warning | `--target=c64` (#1425): writes to `$00`/`$01`, writes to the KERNAL's zero page `$90`-`$FA`, a MEGA65 register (`$D02F`-`$D07F`, `$D600`-`$D7FF`); the rules on B, the 16-bit stack, DMA and the knock are not checked there |
 | `mega65-style-*` | all | off | columns, comment spacing, naming (regexes in the config): implemented (#611; `src/main/AsmStyle.cpp`, from the source text; [al45](../bin/al45.md#style-rules)) |
 
 ### Phase 3: flow analysis: done
@@ -218,6 +219,8 @@ The "Needs" column is where the rule is checked, as built (above).
 | `mega65-narrow-param` | info | IRBuilder | an `int` parameter that every call passes 0-255 (cc45's note, through `lintOr`) |
 | `mega65-wide-arith` | info | IR pattern | `long` arithmetic whose operands and result fit 16 bits |
 | `mega65-signedness` | warning | IRBuilder, constant folder | a plain (unsigned) `int`/`char` compared with a negative constant or assigned one (`char c = -1` is 255), a division or `>>` whose result differs from standard C's |
+| `mega65-c64-cpu-port`, `mega65-c64-kernal-zp`, `mega65-c64-mega65-io` | warning | IR | `--target=c64` (#1425): as al45's, on constant addresses; `mega65-dma-trigger-order` and `mega65-io-personality` not checked |
+| `mega65-c64-far-no-reu` | info (cc45) | IR | `--target=c64`: far memory in main's file with no `reu_init` call |
 | `mega65-implicit-narrowing` | info | IRBuilder | a wider value assigned to a narrower integer without a cast |
 | `mega65-unpack-format` | warning (cc45) | AST (`UnpackFormats.cpp`), the file's `asm` | in the file with `main()`, a pack45 stream whose format byte is visible (an array initialized in the file, `#embed` too; `load_unpack` of a name whose file is beside the source or in a `-I` directory) unpacked with no decoder of that format named (`UNPACK_FORMAT1` / `UNPACK_FORMAT2`, #666). cc45 records the same streams in the object (`cc45.unpackfmt.*`) and ln45 checks the whole program |
 

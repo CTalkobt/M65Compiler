@@ -21,6 +21,7 @@ struct Context {
     // headers in these directories (the system headers) are not reported
     std::vector<std::string> systemDirs;
     bool staticAlloc = true;         // -fstaticalloc in force
+    bool c64 = false;                // --target=c64: the C64's rules, not the MEGA65's DMA and I/O (#1425)
     // #pragma cc45 lint(ignore | restore, id) as the preprocessor met them
     struct Pragma { std::string file; int line; std::string id; bool restore; };
     void addPragmas(const std::vector<Pragma>& ps);
