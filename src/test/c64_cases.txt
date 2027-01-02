@@ -43,3 +43,21 @@ test_switch_continue_undoc_st | src/test-resources/test_switch_continue_xemu.c  
 # __interrupt handlers (#1419): a raster interrupt through the KERNAL's vector, the zero page they use saved
 test_c64_isr_zp    | src/test-resources/test_c64_isr.c |              | C0C0 | 8 | 01 01 01 01 01 01 01 AA
 test_c64_isr_stack | src/test-resources/test_c64_isr.c | -fno-zpcall  | C0C0 | 8 | 01 01 01 01 01 01 01 AA
+# the xemu suite's far memory tests on an REU (#1421): a 512 KB one (the far heap's banks 4 and 5);
+# attic RAM, a 16 MB one's top 8 MB
+test_far2_zp_reu | src/test-resources/test_far2_xemu.c | | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far2_stack_reu | src/test-resources/test_far2_xemu.c | -fno-zpcall | C0C0 | 9 | 01 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_malloc_zp_reu | src/test-resources/test_far_malloc_xemu.c | | C0C0 | 11 | 01 01 01 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_malloc_stack_reu | src/test-resources/test_far_malloc_xemu.c | -fno-zpcall | C0C0 | 11 | 01 01 01 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_ops_zp_reu | src/test-resources/test_far_ops_xemu.c | | C0C0 | 8 | 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_ops_stack_reu | src/test-resources/test_far_ops_xemu.c | -fno-zpcall | C0C0 | 8 | 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_string_zp_reu | src/test-resources/test_far_string_xemu.c | | C0C0 | 8 | 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_string_stack_reu | src/test-resources/test_far_string_xemu.c | -fno-zpcall | C0C0 | 8 | 01 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_dma_far_zp_reu | src/test-resources/test_dma_far_xemu.c | | C0C0 | 6 | 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_dma_far_stack_reu | src/test-resources/test_dma_far_xemu.c | -fno-zpcall | C0C0 | 6 | 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_dma_mem_zp_reu | src/test-resources/test_dma_mem_xemu.c | | C0C0 | 7 | 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_dma_mem_stack_reu | src/test-resources/test_dma_mem_xemu.c | -fno-zpcall | C0C0 | 7 | 01 01 01 01 01 01 AA | c64; expansion port reu 512K
+test_far_attic_zp_reu16m | src/test-resources/test_far_attic_xemu.c | | C0C0 | 12 | 01 01 01 01 01 01 01 01 01 01 01 AA | c64; expansion port reu 16M
+test_far_attic_stack_reu16m | src/test-resources/test_far_attic_xemu.c | -fno-zpcall | C0C0 | 12 | 01 01 01 01 01 01 01 01 01 01 01 AA | c64; expansion port reu 16M
+test_far_attic_hook_zp_reu16m | src/test-resources/test_far_attic_hook_xemu.c | | C0C0 | 3 | 01 01 AA | c64; expansion port reu 16M
+test_far_attic_hook_stack_reu16m | src/test-resources/test_far_attic_hook_xemu.c | -fno-zpcall | C0C0 | 3 | 01 01 AA | c64; expansion port reu 16M

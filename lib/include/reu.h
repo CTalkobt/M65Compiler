@@ -11,7 +11,8 @@
  *   }
  *
  * reu_init finds the REU and counts its 64 KB banks (0: none, 256: 16 MB);
- * it writes the first byte of each bank. reu_banks gives the count again.
+ * it writes the first byte of each bank and puts it back (#1421). reu_banks
+ * gives the count again.
  * reu_stash / reu_fetch move len bytes from the C64 to the REU's address
  * and back (len 0 moves nothing); the C64's side is the bus as the CPU sees
  * it under $01 (the ROMs and I/O where they are mapped).

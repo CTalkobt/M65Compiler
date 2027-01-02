@@ -9,7 +9,9 @@
 ; unsigned int reu_init(void): an REU found ($DF02-$DF05 read back what is
 ; written; nothing there reads open bus), its size counted in 64 KB banks
 ; (each bank's first byte written: the banks past the REU's end wrap onto
-; the first): ___reu_banks, returned (0: none; 256: 16 MB)
+; the first; the bytes kept and put back after, #1421): ___reu_banks,
+; returned (0: none; 256: 16 MB). The far heap (far_heap.s45) calls it the
+; first time it needs the size.
 ; unsigned int reu_banks(void): reu_init's count (0 before it)
 ; void reu_stash(unsigned long reu, const void *c64, unsigned int len)
 ; void reu_fetch(void *c64, unsigned long reu, unsigned int len)
@@ -47,6 +49,7 @@ REU_CTL  = $DF0A
 .segment "bss"
 ___reu_banks:   .res 2
 __reu_b:        .res 1      ; a byte moved (reu_init, memset)
+__reu_keep:     .res 256    ; reu_init: each bank's first byte, put back
 ___reu_mem:     .res 1      ; 1: memcpy / memmove / memset through the REU
 __rm_c:         .res 2      ; a run's C64 address
 __rm_r:         .res 2      ; its REU address in bank 0
@@ -96,6 +99,16 @@ proc _reu_init
     sta REU_LEN
     lda #0
     sta REU_LEN+1
+    ldy #$FF                ; each bank's first byte kept
+@keep:
+    jsr @at
+    lda #$91
+    jsr ___reu_go
+    lda __reu_b
+    sta __reu_keep,y
+    dey
+    cpy #$FF
+    bne @keep
     ldy #$FF                ; bank Y's first byte Y: from the top down, so a
 @mark:                      ; bank past the end leaves the one it wraps to
     sty __reu_b             ; holding the lower number
@@ -119,6 +132,15 @@ proc _reu_init
 @size:
     sty ___reu_banks
 @out:
+    ldy #0                  ; the first bytes back (a bank past the end: the
+@back:                      ; one it wraps to, its own byte as kept)
+    lda __reu_keep,y
+    sta __reu_b
+    jsr @at
+    lda #$90
+    jsr ___reu_go
+    iny
+    bne @back
     lda #1                  ; memcpy and the rest through it from now on
     sta ___reu_mem
 @none:

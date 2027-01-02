@@ -17,9 +17,11 @@
  * (far_attic_init / far_attic_enable: power-of-two blocks).
  * Format: [BANK:8][OFFSET:16]
  * On the C64 (__C64__; #1305) far memory is an REU's (<reu.h>, after
- * reu_init): bank 0 is the C64's RAM, banks 1-255 the REU's at the same
- * address (no attic RAM: banks $80-$FF are the REU's too); the allocator's
- * banks 4 and 5 need a 512 KB REU (far_malloc gives NULL past its end).
+ * reu_init; the far heap calls it the first time): bank 0 is the C64's
+ * RAM, banks 1-255 the REU's at the same address; the allocator's banks 4
+ * and 5 need a 512 KB REU (far_malloc gives NULL past its end). Attic RAM
+ * is a 16 MB REU's top 8 MB, banks $80-$FF as on the MEGA65 (linear
+ * $8000000 up: c64/dma_far.s45 takes them there; #1421).
  * far_malloc, far_free, far_size_long, far_reserve, bank_reset and
  * bank_reset_all are assembly (lib/stdlib_asm/far_heap.s45): __fastcall__,
  * the ZP convention in both libraries.
@@ -73,20 +75,12 @@ static inline uint16_t far_offset(far_ptr_t ptr) {
  * are attic RAM */
 static inline unsigned long far_to_linear(far_ptr_t ptr) {
     unsigned long off = (unsigned long)ptr.bytes[1] | ((unsigned long)ptr.bytes[2] << 8);
-#ifdef __C64__
-    /* (the C64: bank 0 the C64's RAM, banks 1-255 the REU's: <reu.h>) */
-    return ((unsigned long)ptr.bytes[0] << 16) | off;
-#endif
     if (ptr.bytes[0] & 0x80) return 0x8000000UL + ((unsigned long)(ptr.bytes[0] & 0x7F) << 16) + off;
     return ((unsigned long)ptr.bytes[0] << 16) | off;
 }
 static inline far_ptr_t far_of_linear(unsigned long a) {
     far_ptr_t p;
-#ifdef __C64__
-    p.bytes[0] = (unsigned char)(a >> 16);
-#else
     p.bytes[0] = a >= 0x8000000UL ? (unsigned char)(0x80 | ((a - 0x8000000UL) >> 16)) : (unsigned char)(a >> 16);
-#endif
     p.bytes[1] = (unsigned char)a;
     p.bytes[2] = (unsigned char)(a >> 8);
     return p;

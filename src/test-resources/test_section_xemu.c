@@ -22,9 +22,22 @@
 #define OUT ((volatile unsigned char *)0xC0C0)
 #define AT(a) ((volatile unsigned char *)(a))
 
+#ifdef __C64__
+/* (the C64, #1421: the program loads at $0801; the sections at $C200 up) */
+#pragma section("SCREEN", 0xC200)
+#pragma section("TABLES", $C600)
+#pragma section("CODE", 0xC800)
+#define SCR 0xC200u
+#define TAB 0xC600u
+#define COD 0xC800u
+#else
 #pragma section("SCREEN", 0x0800)
 #pragma section("TABLES", $0C00)
 #pragma section("CODE", 0x0E00)
+#define SCR 0x0800u
+#define TAB 0x0C00u
+#define COD 0x0E00u
+#endif
 
 __section("SCREEN") char screen[400];
 __section("SCREEN") char row[80];
@@ -57,29 +70,29 @@ int main(void) {
 
     for (i = 0; i < 4; i++) screen[i] = i + 1;
     row[0] = 0x55;
-    OUT[0] = (unsigned)screen == 0x0800 && *AT(0x0800) == 1 && *AT(0x0803) == 4 && (unsigned)row == 0x0800 + 400 &&
-             *AT(0x0800 + 400) == 0x55 && sizeof screen == 400;
+    OUT[0] = (unsigned)screen == SCR && *AT(SCR) == 1 && *AT(SCR + 3) == 4 && (unsigned)row == SCR + 400 &&
+             *AT(SCR + 400) == 0x55 && sizeof screen == 400;
 
-    ok = (unsigned)msg == 0x0C00 && strcmp((const char *)AT(0x0C00), "HELLO") == 0 && sizeof msg == 6;
-    if ((unsigned)squares != 0x0C06 || squares[2] != 4 || squares[3] != -9 || *AT(0x0C06 + 6) != (unsigned char)-9) ok = 0;
+    ok = (unsigned)msg == TAB && strcmp((const char *)AT(TAB), "HELLO") == 0 && sizeof msg == 6;
+    if ((unsigned)squares != TAB + 6 || squares[2] != 4 || squares[3] != -9 || *AT(TAB + 6 + 6) != (unsigned char)-9) ok = 0;
     OUT[1] = ok;
 
-    ok = (unsigned)&mark == 0x0C0E && mark == 7;
+    ok = (unsigned)&mark == TAB + 0x0E && mark == 7;
     mark = 9;
-    if (*AT(0x0C0E) != 9) ok = 0;
-    if (count() != 1 || count() != 2 || *AT(0x0C11) != 2) ok = 0;
+    if (*AT(TAB + 0x0E) != 9) ok = 0;
+    if (count() != 1 || count() != 2 || *AT(TAB + 0x11) != 2) ok = 0;
     OUT[2] = ok;
 
-    OUT[3] = (unsigned)gcc_placed == 0x0C0F && ((unsigned)gcc_ignored < 0x0800 || (unsigned)gcc_ignored > 0x0FFF);
+    OUT[3] = (unsigned)gcc_placed == TAB + 0x0F && ((unsigned)gcc_ignored < SCR || (unsigned)gcc_ignored > COD + 0x1FF);
 
     where.x = 10;
     where.y = 20;
     move(&where, 5);
-    OUT[4] = (unsigned)&where == 0x0800 + 480 && where.x == 15 && where.y == 15 && *AT(0x0800 + 480) == 15;
+    OUT[4] = (unsigned)&where == SCR + 480 && where.x == 15 && where.y == 15 && *AT(SCR + 480) == 15;
     {
         unsigned char (*fp)(unsigned char) = twice;
-        ok = (unsigned)checksum == 0x0E00 && checksum("ABC") == ((unsigned)'A' * 3 + 'B') * 3 + 'C';
-        if ((unsigned)twice <= 0x0E00 || (unsigned)twice >= 0x0F00 || fp(21) != 42) ok = 0;
+        ok = (unsigned)checksum == COD && checksum("ABC") == ((unsigned)'A' * 3 + 'B') * 3 + 'C';
+        if ((unsigned)twice <= COD || (unsigned)twice >= COD + 0x100 || fp(21) != 42) ok = 0;
         if ((unsigned)&code_var <= (unsigned)twice || code_var != 5) ok = 0;
         OUT[5] = ok;
     }

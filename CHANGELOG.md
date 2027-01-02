@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### C64: far memory, attic RAM and section variables on an REU (#1421)
+
+- The far heap (`far_malloc` and the rest) calls `reu_init` the first time it needs the REU's size, so a
+  program that never called it gets banks 4 and 5 too. `reu_init` puts back the byte it writes in each
+  bank, and memcpy's choice (`reu_mem`) stays the program's.
+- Attic RAM on the C64 is a 16 MB REU's top 8 MB: far banks `$80`-`$FF` and linear `$8000000`-`$87FFFFF`,
+  as on the MEGA65 (`far_to_linear` / `far_of_linear` are the MEGA65's now; `c64/dma_far.s45` takes
+  attic addresses there). `far_attic_init` finds none on a smaller REU, whose banks there are mirrors.
+  `far_attic.c` and `far_attic_init.c` join the C64's library.
+- ln45 copies section variables' initial values on the 6502 with a CPU loop (`--target=c64` refused them:
+  the MEGA65's DMA jobs). The loop's addresses are set on each run, so a second RUN copies again.
+- The xemu suite's far tests run on an REU in `c64_cases.txt`: `test_far2`, `test_far_malloc`, `test_far_ops`,
+  `test_far_string`, `test_dma_far` (its check [2] the C64's colour RAM) and `test_dma_mem` on 512 KB,
+  `test_far_attic` and `test_far_attic_hook` on 16 MB, both conventions. `test_section` passes on the C64
+  (its sections at `$C200` there) and is off `c64_known_failures.txt`. The BASIC 65 runtime's tests
+  (`test_basic_fns`, `_items`, `_ti`) stay MEGA65-only: basic45 has no C64 target.
+
 ### C64: <ringbuf.h> and <bitset.h> off the KERNAL's zero page (#1430)
 
 - `ringbuf.s45` and `bitset.s45` kept their temporaries at `$F6`-`$FB`. On the C64 the KERNAL's interrupt
