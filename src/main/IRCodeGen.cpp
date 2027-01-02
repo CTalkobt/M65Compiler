@@ -4581,7 +4581,12 @@ void IRCodeGen::generate(const ir::Module& mod, const CodegenOptions& opts) {
     // page isn't relocated)
     bool hasInterrupt = false;
     for (const auto& fn : mod.functions) if (fn.isInterrupt) hasInterrupt = true;
-    if (hasInterrupt) {
+    if (hasInterrupt && opts_.target == "c64") {
+        // (the C64: no base page of its own; ln45 makes __isr_zpsave /
+        // __isr_zprestore save the base-page bytes the handlers reach, #1419)
+        emit(".extern __isr_depth, __isr_zpsave, __isr_zprestore");
+        if (relocMode) emit(".extern __jsr_isr_save, __jsr_isr_restore, __rc_isr_save, __rc_isr_restore");
+    } else if (hasInterrupt) {
         if (relocMode) {
             emit(".extern __zp_page_isr");
             emit(".extern __isr_depth");
@@ -8057,8 +8062,19 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
     lastLocLine_ = -1;
     lastLocFile_.clear();
 
+    // __interrupt on the C64 (#1419): A, X and Y on the stack; the 6502 has
+    // no base page of its own for the handler, so __isr_zpsave (ln45's: the
+    // bytes of the base page the handlers and what they call use, Z's $02
+    // among them) pushes those bytes, and __isr_zprestore pulls them
+    if (fn.isInterrupt && opts_.target == "c64") {
+        emit("pha"); emit("txa"); emit("pha"); emit("tya"); emit("pha");
+        emit("cld", "(an interrupt leaves D as the interrupted code had it)");
+        emit("inc __isr_depth");
+        if (relocMode) { emit("jsr __jsr_isr_save"); emit("jsr __rc_isr_save"); }
+        emit("jsr __isr_zpsave");
+    }
     // __interrupt: save all registers at entry
-    if (fn.isInterrupt) {
+    else if (fn.isInterrupt) {
         emit("pha"); emit("phx"); emit("phy"); emit("phz");
         // The ROM IRQ entry sets the base page to 0; switch to the interrupt
         // handlers' own page (saving the interrupted B) so the zero page of
@@ -8638,8 +8654,16 @@ void IRCodeGen::emitFunction(const ir::Function& fn, bool relocMode, bool isMain
             }
         }
 
+        // __interrupt on the C64: the base-page bytes, then the registers back (#1419)
+        if (fn.isInterrupt && opts_.target == "c64") {
+            emit("jsr __isr_zprestore");
+            if (relocMode_) { emit("jsr __rc_isr_restore"); emit("jsr __jsr_isr_restore"); }
+            emit("dec __isr_depth");
+            emit("pla"); emit("tay"); emit("pla"); emit("tax"); emit("pla");
+            emit("rti");
+        }
         // __interrupt: restore registers and return with RTI
-        if (fn.isInterrupt) {
+        else if (fn.isInterrupt) {
             // (the math unit's inputs back first: a division restarts, and has
             // the rest of the epilogue to settle before the interrupted code
             // reads it)

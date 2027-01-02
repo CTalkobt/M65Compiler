@@ -67,9 +67,6 @@ test_hw_raster_stack
 test_hw_scroll_stack
 test_hyppo_stack
 test_input_stack
-test_isr_jsr_stack
-test_isr_math_stack
-test_isr_page_stack
 test_jsr_stack
 test_libcall_conv_stack
 test_mouse_stack
@@ -118,9 +115,6 @@ test_hw_scroll_zp
 test_hyppo_zp
 test_hyppo_zp_O0
 test_input_zp
-test_isr_jsr_zp
-test_isr_math_zp
-test_isr_page_zp
 test_jsr_zp
 test_libcall_conv_zp
 test_misc
@@ -293,7 +287,13 @@ test_mega65_version_zp
 test_time2_stack
 test_time2_zp
 
-# __interrupt handlers: the MEGA65's base-page switch (__zp_page_isr; no C64 version yet)
+# __interrupt handlers: [0] the MEGA65's base page of their own (__zp_page_isr; a C64
+# handler saves the zero page it uses instead, #1419); the math unit and hw_raster
+test_isr_math_stack
+test_isr_math_zp
+test_isr_page_stack
+test_isr_page_zp
+# [1]: the 3-byte deque's model test fails depending on code layout (#1430)
 test_ringbuf_stack
 test_ringbuf_zp
 

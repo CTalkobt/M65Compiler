@@ -17,6 +17,9 @@
  */
 #include <string.h>
 #include <ringbuf.h>
+#ifdef __C64__
+#include <c64.h>
+#endif
 
 #define OUT ((volatile unsigned char *)0xC0C0)
 #define REG(a) (*(volatile unsigned char *)(a))
@@ -152,6 +155,17 @@ __interrupt void producer(void) {
     REG(0xD019) = 0x01;
 }
 
+#ifdef __C64__
+/* the C64 (#1419): through the KERNAL's vector, <c64.h>'s calls */
+static void irq_install(void) {
+    c64_irq_set(producer, 0);
+    c64_raster_irq(0x10);
+}
+
+static void irq_remove(void) {
+    c64_irq_reset();
+}
+#else
 static void irq_install(void) {
     static const unsigned char stub[] = {
         0xAD, 0x19, 0xD0, 0x29, 0x01, 0xD0, 0x03, 0x6C, 0x00, 0x00,
@@ -185,6 +199,7 @@ static void irq_remove(void) {
     REG(0xD019) = 0x0F;
     __asm__("cli");
 }
+#endif
 
 static int t_interrupt(void) {
     unsigned int gotb = 0, gotw = 0, w, spin;

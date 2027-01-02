@@ -1,3 +1,4 @@
+#include <bitset>
 #include "BudgetCheck.hpp"
 #include "O45Linker.hpp"
 #include "Pack45.hpp"
@@ -2487,6 +2488,8 @@ std::vector<uint8_t> O45Linker::linkOnce(std::string& errorMsg, bool isPrg) {
     generateZarWrappers();
     // Generate thunks for convention mismatches (appends to mergedText_)
     generateThunks();
+    // The C64's interrupt handlers' base-page save (appended to mergedText_)
+    generateIsrZpSave();
     // Copies of the __zp variables' initial values (appended to mergedText_)
     try { generateZpInit(); } catch (const std::runtime_error& e) { errorMsg = e.what(); return {}; }
     // (crt0's call of it is a .linkif section: kept when the walk saw a
@@ -3913,6 +3916,7 @@ bool O45Linker::placeZpVars(std::string& errorMsg) {
 // base-page operand of a __zp variable (R_LOWX against it) in code a handler
 // reaches would use that page's byte. Absolute references are fine.
 void O45Linker::checkZpVarsInIsr() {
+    if (cpu6502_) return;   // (the C64: a handler uses the program's base page, #1419)
     if (zpVarAddr_.empty() && zpSegAt_ < 0) return;
     std::set<std::string> isrFuncs;
     for (const auto& [name, attrs] : funcAttrs_)
@@ -4221,6 +4225,92 @@ void O45Linker::generateZarWrappers() {
             Logger::stream(LogLevel::DEBUG) << "base-page wrapper for " << entry << " at $" << std::hex << wrap << std::dec << "\n";
         }
     }
+}
+
+// An __interrupt handler on the C64 (#1419) has no base page of its own (the
+// MEGA65's B register): it calls __isr_zpsave on entry and __isr_zprestore
+// before its RTI (cc45), which crt0_c64 defines as RTS. With handlers in the
+// program they are made here: push, and pull, each base-page byte in the
+// program's area ($02-$8F, $FB-$FE) that the handlers or anything they reach
+// names: ca45's cc45.zpuse.<f> (its fixed bytes: the register pool, Z's $02,
+// the scratch and temps), and the blocks (.zar) of the functions they call.
+// (A handler's own block shares bytes with no other: its address is taken.)
+// A function reached without a record (an object from an older ca45, or
+// other code) makes them save the whole area: a warning. The return address
+// goes through X and Y, which the handler has pushed, so a handler that
+// interrupts another (an NMI's) is safe. __zp variables are not saved: data
+// the handler shares with the program, like any global.
+void O45Linker::generateIsrZpSave() {
+    isrZpBytes_.clear();
+    if (!cpu6502_) return;
+    std::vector<std::string> isrs;
+    for (const auto& [name, attrs] : funcAttrs_)
+        if (attrs.flags & FUNC_FLAG_ISR) isrs.push_back(name);
+    if (isrs.empty()) return;
+    // each function's fixed bytes (cc45.zpuse.<f>.<k>: bit b = byte 32k + b)
+    std::map<std::string, std::bitset<256>> uses;
+    const std::string ZU = "cc45.zpuse.";
+    for (const auto& input : objects_)
+        for (const auto& exp : input.obj.exports) {
+            if (exp.name.rfind(ZU, 0) != 0) continue;
+            size_t dot = exp.name.rfind('.');
+            if (dot == std::string::npos || dot <= ZU.size()) continue;
+            int k = std::atoi(exp.name.c_str() + dot + 1);
+            if (k < 0 || k > 7) continue;
+            auto& m = uses[exp.name.substr(ZU.size(), dot - ZU.size())];
+            for (int b = 0; b < 32; b++) if (exp.offset & (1u << b)) m.set(k * 32 + b);
+        }
+    auto plain = [](std::string f) {
+        if (f.size() > 5 && f.compare(f.size() - 5, 5, "__sac") == 0) f.resize(f.size() - 5);
+        return f;
+    };
+    std::bitset<256> save;
+    std::string unknown;
+    std::set<std::string> seen;
+    for (const auto& isr : isrs) {
+        std::vector<std::string> todo{isr};
+        while (!todo.empty()) {
+            std::string f = plain(todo.back());
+            todo.pop_back();
+            if (!seen.insert(f).second) continue;
+            auto u = uses.find(f);
+            if (u != uses.end()) save |= u->second;
+            else if (globalSymbols_.count(f) && unknown.empty()) unknown = f;
+            auto z = zarOffset_.find(f);
+            if (z != zarOffset_.end() && f != isr)
+                for (uint32_t k = 0; k < zarSize_[f]; k++) save.set((z->second + k) & 0xFF);
+            for (const std::string& name : {f, f + "__sac"}) {
+                auto it = callGraph_.find(name);
+                if (it != callGraph_.end()) for (const auto& c : it->second) todo.push_back(c);
+            }
+        }
+    }
+    auto inArea = [&](int b) { return (b >= 0x02 && b < 0x90) || (b >= 0xFB && b <= 0xFE); };
+    if (!unknown.empty()) {
+        for (int b = 0; b < 0x100; b++) if (inArea(b)) save.set(b);
+        if (warnStream_)
+            *warnStream_ << "ln45: warning: interrupt handler '" << isrs[0] << "' reaches '" << unknown
+                         << "', which has no record of its base-page bytes (assembled by an older ca45?): "
+                            "the handlers save the whole base-page area on entry" << std::endl;
+    }
+    for (int b = 0; b < 0x100; b++) if (save.test(b) && inArea(b)) isrZpBytes_.push_back((uint8_t)b);
+    if (isrZpBytes_.empty()) return;   // (crt0_c64's RTS stand)
+    auto& t = mergedText_;
+    auto routine = [&](const std::string& name, bool push) {
+        uint32_t at = textBase_ + (uint32_t)t.size();
+        thunkAddresses_[name] = at;
+        globalSymbols_[name] = at;
+        t.insert(t.end(), {0x68, 0xAA, 0x68, 0xA8});           // PLA; TAX; PLA; TAY (the return address)
+        if (push)
+            for (uint8_t b : isrZpBytes_) t.insert(t.end(), {0xA5, b, 0x48});    // LDA b; PHA
+        else
+            for (auto it = isrZpBytes_.rbegin(); it != isrZpBytes_.rend(); ++it)
+                t.insert(t.end(), {0x68, 0x85, *it});                          // PLA; STA b
+        t.insert(t.end(), {0x98, 0x48, 0x8A, 0x48, 0x60});     // TYA; PHA; TXA; PHA; RTS
+    };
+    routine("__isr_zpsave", true);
+    routine("__isr_zprestore", false);
+    ln45info() << "interrupt handlers save " << isrZpBytes_.size() << " base-page bytes\n";
 }
 
 // =============================================================================

@@ -1,4 +1,6 @@
 #pragma once
+#include <bitset>
+#include <map>
 #include <vector>
 #include <string>
 #include <ostream>
@@ -400,6 +402,16 @@ public:
     // the end of the register pool ($30-$7F) the code names directly (ln45
     // places the functions' base-page blocks above it: cc45.bptop)
     int bpPoolTop() const { return bpPoolTop_; }
+    /** The fixed base-page bytes (not a block's or a __zp variable's) each
+     *  proc's instructions name, with the bytes an indexed operand reaches.
+     *  ca45 exports them as cc45.zpuse.<proc>.<k> on the 6502 (#1419: what
+     *  an interrupt handler on the C64 saves) */
+    const std::map<std::string, std::bitset<256>>& procZpUses() const { return procZpUses_; }
+    void setProcName(const std::string& n) { procName_ = n; if (!n.empty()) procZpUses_[n]; }
+    /** The fixed base-page operands outside any proc (hand-written code):
+     *  where (the operand byte's address), the byte, the bytes it reaches */
+    struct ZpUse { uint32_t at; uint8_t byte; int width; };
+    const std::vector<ZpUse>& outsideZpUses() const { return outsideZpUses_; }
     // the next instruction's operand width when it is a Q instruction (4)
     void setQuadNext(bool q) { quadNext_ = q; }
     // the bytes the next instruction's indexed base-page operand reaches (0: all above it)
@@ -437,6 +449,9 @@ private:
     std::vector<SymbolReloc> symbolRelocs_;
     int zarStart_ = -1, zarLen_ = 0;
     int bpPoolTop_ = 0;
+    std::map<std::string, std::bitset<256>> procZpUses_;
+    std::string procName_;
+    std::vector<ZpUse> outsideZpUses_;
     bool quadNext_ = false;
     int indexReach_ = 0;
     bool objectMode_ = false;

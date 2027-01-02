@@ -38,6 +38,8 @@ cc45.icallinfo = 1
 .weak ___exit_hook          ; (a test run's)
 .weak ___dbgmon_init
 .weak ___mainargs
+.weak __jsr_isr_save, __jsr_isr_restore, __rc_isr_save, __rc_isr_restore
+.weak __isr_zpsave, __isr_zprestore
 .weak ___atexit_run
 .extern _main
 
@@ -198,8 +200,21 @@ __abort:
 .nosplit
 
 ; ROM calls: the base page is page 0 already (no B register)
+;
+; An __interrupt handler calls the __isr_ hooks at its start and end (#1419):
+; the library's cbm_args.s45 and rom_call.s45 save and restore their state the
+; interrupted code may be using; __isr_zpsave / __isr_zprestore are ln45's,
+; made for the program: they push and pull the base-page bytes its handlers
+; (and what they call) use. Here, with none of those linked, they do nothing
+; (the same RTS: no byte more in a program without handlers).
 __bp_rom:
 __bp_prog:
+__jsr_isr_save:
+__jsr_isr_restore:
+__rc_isr_save:
+__rc_isr_restore:
+__isr_zpsave:
+__isr_zprestore:
     rts
 __isr_depth:
     .byte 0

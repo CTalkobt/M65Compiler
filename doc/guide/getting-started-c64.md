@@ -199,13 +199,59 @@ With the ZP convention ln45 may warn here that a drawing routine "needs ... byte
 active together with it use": the C64 leaves the program less of the zero page than the MEGA65 does, so those
 calls save and restore the bytes they share. The program is correct, a little slower.
 
+### Interrupt handlers
+
+An `__interrupt` function works on the C64 too: it saves A, X and Y and the zero-page bytes that it and the
+functions it calls use, and ends with `RTI`. ln45 works out those bytes when it links, so a small handler saves
+only a few. (The MEGA65 switches to a base page of the handler's own instead.) `<c64.h>` installs one:
+- `c64_irq_set(handler, kernal)` points the KERNAL's IRQ vector (`$0314`) at it. With `kernal` = 1 the KERNAL's
+  own interrupt (the keyboard scan, the jiffy clock) runs after it.
+- `c64_raster_irq(line)` turns on the VIC-II's raster interrupt at that line (0-311) and CIA 1's interrupts off.
+  The handler acknowledges it (`VIC.irr = VIC_IRQ_RASTER`).
+- `c64_irq_reset()` puts the KERNAL's interrupt back.
+
+With the KERNAL banked out, write the handler's address to `$FFFE` instead.
+
+A border that changes colour at line 100 each frame:
+
+<!-- guide: file split.c -->
+```c
+#include <c64.h>
+#include <conio.h>
+
+volatile unsigned char frames;
+
+__interrupt void split(void) {
+    VIC.irr = VIC_IRQ_RASTER;               /* acknowledged */
+    VIC.border = frames & 1 ? COLOR_RED : COLOR_BLUE;
+    ++frames;
+}
+
+int main(void) {
+    c64_irq_set(split, 1);                  /* the KERNAL's interrupt after it */
+    c64_raster_irq(100);
+    cputsxy(10, 12, "PRESS A KEY");
+    cgetc();                                /* the keyboard scan still runs */
+    c64_irq_reset();
+    return 0;
+}
+```
+
+<!-- guide: run -->
+```console
+$ cc45 --target=c64 -O2 split.c -o split.prg
+Linked 1 object to split.prg
+```
+
+A function that both the handler and the program call needs `#pragma cc45 recurse`, so that its variables are on
+the stack, not in static storage. ln45 stops with an error when it is missing.
+
 ## 5. What is not on the C64
 
 The MEGA65's own hardware has no C64 version: attic RAM, DMA (an REU stands in for far memory: `<reu.h>`
 above), `__far` variables and pointers (the CPU reaches 64 KB), the VIC-IV's modes (full colour,
 bitplanes, RRB), the audio mixer and DMA audio (the tune player's digi voices), Ethernet (`<net.h>` only on a C64
-Ultimate, above), overlays, the hypervisor calls,
-`__interrupt` handlers. A program that calls them fails to link (or, for `__far`, to compile). Use `#ifdef
+Ultimate, above), overlays, the hypervisor calls. A program that calls them fails to link (or, for `__far`, to compile). Use `#ifdef
 __C64__` where one source builds for both machines.
 
 ## 6. Assembly

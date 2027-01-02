@@ -543,6 +543,34 @@ and has the rest of the epilogue to settle before the interrupted code reads it.
 some object has an `__interrupt` function. The epilogue undoes all of this
 and ends in `rti`. The handler never uses SAC.
 
+### 6.4 `__interrupt` on the C64
+
+The 6502 has no base-page register, so a C64 handler saves the zero-page bytes it uses instead (#1419):
+
+```
+pha / txa / pha / tya / pha    save registers
+cld
+inc __isr_depth
+jsr __jsr_isr_save             (relocatable code, as on the MEGA65)
+jsr __rc_isr_save
+jsr __isr_zpsave               push the zero-page bytes the handler can reach
+```
+
+The epilogue is the reverse, ending in `rti`.
+
+- ca45 records, for the 6502, the fixed zero-page bytes each function names: the absolute symbols
+  `cc45.zpuse.<function>.<k>`. Bit b of word k is byte 32k+b. Hand-written code outside a `proc` counts for each
+  exported label, from the label to the end of its segment.
+- ln45 generates `__isr_zpsave` and `__isr_zprestore`. They cover the union of the bytes of everything reachable
+  from the handlers, plus the base-page blocks of the functions they call, within the program's zero page
+  (`$02-$8F`, `$FB-$FE`). Each byte goes on the stack, so a handler that is interrupted by another stays correct.
+- A reachable function without a record (an object from an older ca45) makes ln45 warn and save the whole area.
+  `__zp` variables are not saved.
+- crt0_c64 defines the hooks as weak `rts` routines, for a program without handlers.
+
+`<c64.h>`'s `c64_irq_set` installs a handler through the KERNAL's vector. The KERNAL's entry pushes A, X and Y, and a
+trampoline pulls them again, so the handler starts as the hardware entered it.
+
 ## 7. Mixing conventions: ln45 thunks
 
 cc45 marks each object with `cc45.mode_zp` or `cc45.mode_stack`, and marks each

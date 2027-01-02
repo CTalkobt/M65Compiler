@@ -312,6 +312,7 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                 if (stmt->instr.mnemonic == "proc") {
                     pass2ProcStack.push_back(currentPass2Proc);
                     currentPass2Proc = stmt->procCtx;
+                    e.setProcName(currentPass2Proc ? currentPass2Proc->name : std::string());
                     if (currentPass2Proc && currentPass2Proc->zarLen > 0 && e.objectMode())
                         e.setZar(currentPass2Proc->zarStart, currentPass2Proc->zarLen, currentPass2Proc->name + "__zar");
                     else
@@ -327,6 +328,7 @@ void AssemblerGenerator::generate(AssemblerParser* parser, M65Emitter& e, const 
                     }
                     currentPass2Proc = pass2ProcStack.empty() ? nullptr : pass2ProcStack.back();
                     if (!pass2ProcStack.empty()) pass2ProcStack.pop_back();
+                    e.setProcName(currentPass2Proc ? currentPass2Proc->name : std::string());
                     if (currentPass2Proc && currentPass2Proc->zarLen > 0 && e.objectMode())
                         e.setZar(currentPass2Proc->zarStart, currentPass2Proc->zarLen, currentPass2Proc->name + "__zar");
                     else

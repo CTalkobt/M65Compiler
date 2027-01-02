@@ -704,6 +704,10 @@ private:
     static uint32_t zarKey(int ovl, uint32_t addr) { return ((uint32_t)ovl << 16) | (addr & 0xFFFF); }
     // Maps callee name → thunk address (for mismatched call sites)
     std::map<std::string, uint32_t> thunkAddresses_;
+    // The C64's interrupt handlers (#1419): __isr_zpsave / __isr_zprestore,
+    // made for the base-page bytes the handlers and what they call use
+    void generateIsrZpSave();
+    std::vector<uint8_t> isrZpBytes_;   // (the bytes saved: the map file, tests)
     // Per-call-site override: (objectIdx, relocIdx) → thunk target address
     // __thunk_s2z_<f> names imported: ZP functions' addresses taken in
     // stack-convention code (#1335), made by generateThunks

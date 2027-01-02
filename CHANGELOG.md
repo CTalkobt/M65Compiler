@@ -4,6 +4,23 @@ All notable changes to the cc45 / ca45 suite will be documented in this file.
 
 ## [Unreleased]
 
+### `__interrupt` handlers on the C64 (#1419)
+
+`__interrupt` functions now build with `--target=c64`. Before, linking stopped at `__zp_page_isr`.
+
+- **The handler.** It saves A, X and Y and the zero-page bytes that it and its callees use, and ends with `RTI`.
+  The 6502 has no base-page register, so the handler can't switch to a page of its own as on the MEGA65.
+- **ca45** records the fixed zero-page bytes of each 6502 function (`cc45.zpuse.<function>.<k>`).
+- **ln45** generates `__isr_zpsave` and `__isr_zprestore` from the bytes of everything reachable from the
+  handlers. The bytes go on the stack, so nested interrupts work. A small handler saves a byte or two. A callee
+  without a record makes ln45 warn and save the program's whole zero page.
+- **`<c64.h>`** adds `c64_irq_set(handler, kernal)` (through the KERNAL's `$0314`, optionally with the KERNAL's
+  interrupt after it), `c64_raster_irq(line)` and `c64_irq_reset()`.
+- **Tests.** A new C64 test, `test_c64_isr`: a raster interrupt while the program works in the zero page.
+  `test_isr_jsr` now passes on the C64. `test_ringbuf` has a C64 interrupt path, and its interrupt check passes;
+  its [1] fails depending on code layout (#1430, a bug already on main).
+- MEGA65 output is unchanged.
+
 ### A C64 game among the examples: Colony Rescue
 
 - `examples/c64/c/colony_rescue`: a horizontally scrolling rescue shooter for the C64 (and C64 Ultimate).

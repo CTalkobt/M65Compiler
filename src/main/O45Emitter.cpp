@@ -1,3 +1,4 @@
+#include <bitset>
 #include "BudgetCheck.hpp"
 #include "O45Emitter.hpp"
 #include "AssemblerOpcodeDatabase.hpp"
@@ -88,6 +89,8 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
     // space in relocatable mode, so an address alone can't identify it)
     std::vector<std::string> spBaseRelocSeg, symbolRelocSeg, immediateRelocSeg;
     int bpPoolTop = 0x30;   // (cc45.bptop: the register pool's bytes the code names)
+    std::map<std::string, std::bitset<256>> procZp;   // (cc45.zpuse: each proc's fixed base-page bytes, #1419)
+    std::map<std::string, std::vector<M65Emitter::ZpUse>> outsideZp;   // (and those outside procs, by segment)
 
     for (const auto& segName : allSegNames) {
         auto seg = parser.segments[segName];
@@ -122,6 +125,8 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
         immediateRelocSeg.insert(immediateRelocSeg.end(), immRelocs.size(), segName);
 
         bpPoolTop = std::max(bpPoolTop, e.bpPoolTop());
+        for (const auto& [name, m] : e.procZpUses()) procZp[name] |= m;
+        outsideZp[segName] = e.outsideZpUses();
         segBodies[segName] = {segName, seg->startAddress, body};
     }
 
@@ -179,6 +184,32 @@ std::vector<uint8_t> emitO45(AssemblerParser& parser, const std::string& asmVers
     // states it instead
     if (parser.bpTop >= 0) bpPoolTop = parser.bpTop;
     if (!syms.isExported("cc45.bptop")) syms.addExport("cc45.bptop", SEG_ABSOLUTE, bpPoolTop, true);
+    // The 6502 (#1419): each proc's fixed base-page bytes, 32 to a symbol
+    // (cc45.zpuse.<proc>.<k>: bit b is byte 32k + b; .0 always, so a proc
+    // with it is known), for ln45: an __interrupt handler on the C64 saves
+    // the bytes the handlers and what they call use
+    // (hand-written code, outside procs: each exported code label has the
+    // bytes named from it to the end of its segment, since code may fall
+    // through into the next label's)
+    if (parser.cpu6502)
+        for (const auto& name : parser.globalSymbols) {
+            if (procZp.count(name)) continue;
+            auto* sym = parser.resolveSymbol(name);
+            if (!sym || !sym->isAddress || sym->segment.empty() || segIdFromName(sym->segment) != SEG_TEXT) continue;
+            auto& m = procZp[name];
+            auto it = outsideZp.find(sym->segment);
+            if (it == outsideZp.end()) continue;
+            for (const auto& u : it->second)
+                if (u.at >= sym->value)
+                    for (int k = 0; k < u.width && u.byte + k < 0x100; k++) m.set(u.byte + k);
+        }
+    if (parser.cpu6502)
+        for (const auto& [name, m] : procZp)
+            for (int k = 0; k < 8; k++) {
+                uint32_t w = 0;
+                for (int b = 0; b < 32; b++) if (m.test(k * 32 + b)) w |= 1u << b;
+                if (w || k == 0) syms.addExport("cc45.zpuse." + name + "." + std::to_string(k), SEG_ABSOLUTE, w, true);
+            }
     // .bpreserve (#1075): cc45.bpreserve.<lo> = the byte after the range
     for (const auto& [lo, hi] : parser.bpReserve) {
         char n[32];
