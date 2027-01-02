@@ -916,6 +916,7 @@ private:   // the area's end: below the lowest .bpreserve range in it (#1075)
     bool placeZpVars(std::string& errorMsg);
     void checkZpVarsInIsr();      // base-page uses from code an interrupt handler reaches
     void generateZpInit();
+    void generateSectInit6502(const std::vector<std::string>& sectInits);   // --target=c64 (#1421)
     void patchZpInit();
     void layoutBss();                  // BSS layout (objects, then the SAC overlay area)
     void generateThunks();
