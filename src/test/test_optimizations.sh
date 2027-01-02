@@ -1184,5 +1184,29 @@ printf 'zs = $0A\n.segment "code"\nproc _f\n    struct_elem.16 $30, zs, #0\n    
 ./bin/ca45 -c $T/se.s45 -o $T/se.o45 > /dev/null 2>&1
 ./bin/objdump45 -d $T/se.o45 2>/dev/null | grep -q "a5 0a" && pass || fail "struct_elem.16's base-page name read as absolute"
 
+# ca45's loop registers decide each proc on its own (#1418): a rewrite in
+# one proc that cuts A's sweep short (sieve's 16-bit compare, #1407) put the
+# pass before rows' lda $i / tay became ldy $i, and rows' index stayed in
+# memory. Both functions in one file: rows' ldy $i still eliminated
+cat > $T/lr.c <<'END'
+unsigned char flags[2000], s0[80], s1[80], scr[1000];
+unsigned int size, col;
+unsigned int sieve(void) {
+    unsigned int i, k, n = 0;
+    for (i = 2; i < size; ++i) if (!flags[i]) { ++n; for (k = i + i; k < size; k += i) flags[k] = 1; }
+    return n;
+}
+void rows(void) {
+    const unsigned char *a = s0 + col, *b = s1 + col;
+    unsigned char i;
+    for (i = 0; i < 40; ++i) { (scr + 280)[i] = a[i]; (scr + 440)[i] = b[i]; }
+}
+END
+./bin/cc45 --target=c64 -O2 -S $T/lr.c -o $T/lr.s45 2>/dev/null
+lrr=$(./bin/ca45 --target=c64 -O2 -Roptimizer -c $T/lr.s45 -o $T/lr.o45 2>&1 >/dev/null)
+lrc=$(echo "$lrr" | grep -cE '\[(cmp16-hi|join-reload)\]')
+lre=$(echo "$lrr" | grep -cE 'lr\.c:1[12]: \[loop-regs\] ldy .* eliminated')
+[ "$lrc" -ge 1 ] && [ "$lre" -ge 4 ] && pass || fail "loop registers in rows beside sieve: $lre ldy eliminated ($lrc sweep cuts)"
+
 echo "Optimization switch tests: $passed passed, $failed failed"
 [ $failed -eq 0 ]
