@@ -926,6 +926,19 @@ a 32-bit result in A/X/Y/Z, an ltoa-style conversion.
 
 ## The C64 and the C64 Ultimate
 
+### colony_rescue
+
+[Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c64/c/colony_rescue) —
+a horizontally scrolling rescue shooter. Raiders drop out of the sky to carry off
+the colonists; shoot them down, catch a colonist as they fall or land beside one,
+and fly up to three back to the base. The main loop waits for raster lines to
+split the screen (the score bar and scanner stay still while the playfield
+scrolls a pixel at a time); the VIC-II sees bank 3, with a character set of ROM
+letters and tiles of its own; all eight sprites, the collision register and three
+SID voices; joystick in port 2. It keeps to 50 frames a second: rows drawn only
+when they change, through pointers indexed with Y, and the frame's work placed
+around the beam. A demo plays itself on the title screen.
+
 ### sid_tunes
 
 [Source](https://github.com/CTalkobt/m65compiler-examples/tree/main/c64/c/sid_tunes) —
