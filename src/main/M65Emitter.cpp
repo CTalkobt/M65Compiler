@@ -492,6 +492,13 @@ uint8_t M65Emitter::zarOperand(uint8_t value, int width) {
         }
     if (value + width > 0x30 && value < 0x80)
         bpPoolTop_ = std::max(bpPoolTop_, std::min(value + width, 0x80));
+    if (mode == Mode::BINARY) {
+        if (procName_.empty()) outsideZpUses_.push_back({currentAddress, value, width});
+        else {
+            auto& m = procZpUses_[procName_];
+            for (int k = 0; k < width && value + k < 0x100; k++) m.set(value + k);
+        }
+    }
     return value;
 }
 

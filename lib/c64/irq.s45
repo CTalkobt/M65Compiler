@@ -1,0 +1,123 @@
+; SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-cc45-runtime-exception
+; irq.s45 — the C64's interrupt handlers through the KERNAL's vector (#1419)
+;
+; void c64_irq_set(void (*handler)(void), unsigned char kernal)
+;   HANDLER (an __interrupt function: it saves what it uses and ends with
+;   RTI) runs on each IRQ, through $0314. The KERNAL's entry ($FF48) has
+;   pushed A, X and Y before it jumps there; __irq_plain pulls them, so the
+;   handler starts as the hardware entered (P and the return address on the
+;   stack). KERNAL = 1: after the handler the KERNAL's own interrupt runs
+;   too ($EA31: the keyboard scan, the jiffy clock, the cursor): __irq_chain
+;   pushes a return to $EA31 as an interrupt would, and the handler's RTI
+;   goes there.
+; void c64_irq_reset(void)
+;   the KERNAL's interrupt back ($0314 = $EA31), CIA 1's timer interrupt on,
+;   the VIC-II's interrupts off.
+; void c64_raster_irq(unsigned line)
+;   the VIC-II's raster interrupt at LINE (0-311: $D012 and $D011 bit 7) on,
+;   CIA 1's interrupts off (the KERNAL's timer: a handler then sees only the
+;   raster's; with c64_irq_set(h, 1) the KERNAL's interrupt runs once a
+;   frame instead of 60 times a second).
+; (Each keeps the interrupt flag as the caller had it.)
+
+.weak cc45.icallinfo
+cc45.icallinfo = 1
+
+.global _c64_irq_set, _c64_irq_reset, _c64_raster_irq
+
+.segment "code"
+
+proc _c64_irq_set
+    .zp_uses $10, $11, $12
+    .reg_clobbers A, X
+    .flag_clobbers N, Z
+    php
+    sei
+    lda $10
+    sta __irq_jmp+1
+    lda $11
+    sta __irq_jmp+2
+    lda #<__irq_plain
+    ldx #>__irq_plain
+    ldy $12
+    beq @set
+    lda #<__irq_chain
+    ldx #>__irq_chain
+@set:
+    sta $0314
+    stx $0315
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+proc _c64_irq_reset
+    .reg_clobbers A
+    .flag_clobbers N, Z
+    php
+    sei
+    lda #0
+    sta $D01A               ; the VIC-II's interrupts off
+    lda #$0F
+    sta $D019               ; (and any pending acknowledged)
+    lda #$81
+    sta $DC0D               ; CIA 1's timer A interrupt on (the KERNAL's)
+    lda #$31
+    sta $0314
+    lda #$EA
+    sta $0315
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+proc _c64_raster_irq
+    .zp_uses $10, $11
+    .reg_clobbers A
+    .flag_clobbers C, N, Z
+    php
+    sei
+    lda #$7F
+    sta $DC0D               ; CIA 1's interrupts off
+    lda $DC0D               ; (one pending cleared)
+    lda $10
+    sta $D012
+    lda $11
+    lsr a                   ; bit 8 of the line into C
+    lda $D011
+    and #$7F
+    bcc @lo
+    ora #$80
+@lo:
+    sta $D011
+    lda #$0F
+    sta $D019               ; pending ones acknowledged
+    lda #$01
+    sta $D01A               ; the raster interrupt on
+    plp
+    rts
+    .func_flags zp_call
+endproc
+
+; From the KERNAL's IRQ entry (A, X, Y pushed): as the hardware entered
+__irq_plain:
+    pla
+    tay
+    pla
+    tax
+    pla
+__irq_jmp:
+    jmp $0000               ; (the handler: c64_irq_set writes it)
+
+; The KERNAL's interrupt after the handler: its RTI returns to __irq_cont
+; (an RTI takes the address as pushed, no + 1), with the KERNAL's pushes of
+; A, X and Y still below, as $EA31 ends ($EA81: PLA TAY PLA TAX PLA RTI)
+__irq_chain:
+    lda #>__irq_cont
+    pha
+    lda #<__irq_cont
+    pha
+    php
+    jmp __irq_jmp
+__irq_cont:
+    jmp $EA31

@@ -217,3 +217,24 @@ struct cia6526_regs {
 /* 1 while the key (a KEY_ code of <cbm_keys.h>) is held down: CIA 1's
  * matrix scanned with interrupts off (a joystick shares its lines) */
 __regparm unsigned char key_pressed(unsigned char keycode);
+
+/* ===== Interrupt handlers =====
+ * An __interrupt function saves the registers and the zero-page bytes it
+ * (and what it calls) uses, and ends with RTI. Through the KERNAL's vector:
+ *
+ *   __interrupt void split(void) {
+ *       VIC.irr = VIC_IRQ_RASTER;       (acknowledged)
+ *       VIC.border = COLOR_RED;
+ *   }
+ *   c64_irq_set(split, 0);             (it runs on each IRQ)
+ *   c64_raster_irq(100);               (the VIC-II's at line 100, CIA 1's off)
+ *   ...
+ *   c64_irq_reset();                   (the KERNAL's interrupt back)
+ *
+ * KERNAL = 1 runs the KERNAL's interrupt after the handler's (the keyboard
+ * scan and jiffy clock: once per raster interrupt). With the KERNAL banked
+ * out, write the handler's address to $FFFE/$FFFF (the RAM there) instead:
+ * the handler is entered from the hardware directly. */
+__fastcall__ void c64_irq_set(void (*handler)(void), unsigned char kernal);
+__fastcall__ void c64_irq_reset(void);
+__fastcall__ void c64_raster_irq(unsigned line);

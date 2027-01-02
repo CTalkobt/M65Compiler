@@ -40,3 +40,6 @@ test_c64u_turbo_eb_zp     | src/test-resources/test_c64u.c | -DC64U -DTURBO     
 test_flag_reload_undoc        | src/test-resources/test_flag_reload_xemu.c       | -fundocumented              | C0C0 | 8 | 01 02 03 04 05 06 07 AA
 test_switch_continue_undoc    | src/test-resources/test_switch_continue_xemu.c   | -fundocumented              | C0C0 | 7 | 01 01 01 01 01 01 AA
 test_switch_continue_undoc_st | src/test-resources/test_switch_continue_xemu.c   | -fundocumented -fno-zpcall  | C0C0 | 7 | 01 01 01 01 01 01 AA
+# __interrupt handlers (#1419): a raster interrupt through the KERNAL's vector, the zero page they use saved
+test_c64_isr_zp    | src/test-resources/test_c64_isr.c |              | C0C0 | 8 | 01 01 01 01 01 01 01 AA
+test_c64_isr_stack | src/test-resources/test_c64_isr.c | -fno-zpcall  | C0C0 | 8 | 01 01 01 01 01 01 01 AA

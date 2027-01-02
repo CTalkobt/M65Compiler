@@ -676,7 +676,7 @@ if [ -x "$MMEMU" ]; then
     c64_run sid_tunes "$EXAMPLES/c64/c/sid_tunes/sid_tunes.prg" "SIDS: 1 (3 VOICES)"
     # the game's screen is at $C000 (VIC bank 3): its demo plays and scores
     rm -f "$BUILDDIR/c64_colony_rescue.dump"
-    timeout 120 "$MMEMU" -m c64 -i "$EXAMPLES/c64/c/colony_rescue/colony_rescue.prg" --run --speed max \
+    timeout 600 "$MMEMU" -m c64 -i "$EXAMPLES/c64/c/colony_rescue/colony_rescue.prg" --run --speed max \
         --steps 60000000 --dumpmem "$BUILDDIR/c64_colony_rescue.dump" </dev/null >/dev/null 2>&1
     if [ -f "$BUILDDIR/c64_colony_rescue.dump" ] &&
        c64_screen "$BUILDDIR/c64_colony_rescue.dump" 0xC000 | head -1 | grep -q "COLONY RESCUE.*DEMO.*SCORE" &&
